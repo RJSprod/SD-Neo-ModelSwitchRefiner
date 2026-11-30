@@ -7,11 +7,18 @@ two wildcard picks of 250 and 254 tokens became 31,750 tokens each, and every
 wildcard batch ran the user's 24 GB card out of memory. ``mc_prompt_padding``
 wraps the host's function and answers such a call with the old padding.
 
+Since 2d79fc2f (2026-10-31) Forge hands prompts of different lengths back
+unstacked and runs each length as a model pass of its own; the wrapper then
+goes on ``stack_conditioning`` and stacks the batch into one tensor again, so
+it is one pass (handoff 82, at the user's word: "I should get the faster
+version that is using padding").
+
 The host's code below is Forge Neo's own, copied as it stands at 49bc706
-(``FORGE_TODAY``, ``RECONSTRUCT``) and as it stood before it
-(``FORGE_BEFORE``), run against a numpy stand-in for torch: this container has
-no torch, and the stand-in raises where torch raises (``stack`` of unequal
-shapes) and tiles where torch's ``repeat`` tiles.
+(``FORGE_TODAY``, ``RECONSTRUCT``), as it stood before it (``FORGE_BEFORE``)
+and as it stands since 2d79fc2f (``FORGE_GROUPS``, ``FORGE_CONDITION``, from
+Forge Neo's ``696fe35``), run against a numpy stand-in for torch: this
+container has no torch, and the stand-in raises where torch raises (``stack``
+of unequal shapes) and tiles where torch's ``repeat`` tiles.
 """
 
 from __future__ import annotations
@@ -94,6 +101,132 @@ def reconstruct_multicond_batch(c: MulticondLearnedConditioning, current_step: i
 '''
 
 
+FORGE_GROUPS = '''
+class DictWithShape(dict):
+    def __init__(self, x, shape=None):
+        super().__init__()
+        self.update(x)
+
+    @property
+    def shape(self):
+        return self["crossattn"].shape
+
+    def to(self, *args, **kwargs):
+        for k in self.keys():
+            if isinstance(self[k], torch.Tensor):
+                self[k] = self[k].to(*args, **kwargs)
+        return self
+
+    def advanced_indexing(self, item):
+        result = {}
+        for k in self.keys():
+            if isinstance(self[k], torch.Tensor):
+                result[k] = self[k][item]
+        return DictWithShape(result)
+
+
+def reconstruct_cond_batch(c: list[list[ScheduledPromptConditioning]], current_step):
+    tensors = []
+    for cond_schedule in c:
+        target_index = 0
+        for current, entry in enumerate(cond_schedule):
+            if current_step <= entry.end_at_step:
+                target_index = current
+                break
+        tensors.append(cond_schedule[target_index].cond)
+    return stack_conditioning(tensors)
+
+
+def stack_conds(tensors: list[torch.Tensor]) -> torch.Tensor:
+    if any(x.shape != tensors[0].shape for x in tensors):
+        raise NotImplementedError("Stacking conditioning with varying shapes is not supported...\\nPlease use batch count instead of batch size...")
+    return torch.stack(tensors)
+
+
+def stack_conditioning(tensors):
+    shapes = [tuple((k, v.shape) for k, v in x.items()) if isinstance(x, dict) else x.shape for x in tensors]
+    if any(shape != shapes[0] for shape in shapes):
+        return tensors
+    if isinstance(tensors[0], dict):
+        return DictWithShape({k: stack_conds([x[k] for x in tensors]) for k in tensors[0]})
+    return stack_conds(tensors)
+
+
+def reconstruct_multicond_batch(c: MulticondLearnedConditioning, current_step: int):
+    tensors = []
+    conds_list = []
+
+    for composable_prompts in c.batch:
+        conds_for_batch = []
+
+        for composable_prompt in composable_prompts:
+            target_index = 0
+            for current, entry in enumerate(composable_prompt.schedules):
+                if current_step <= entry.end_at_step:
+                    target_index = current
+                    break
+
+            conds_for_batch.append((len(tensors), composable_prompt.weight))
+            tensors.append(composable_prompt.schedules[target_index].cond)
+
+        conds_list.append(conds_for_batch)
+
+    return conds_list, stack_conditioning(tensors)
+'''
+
+FORGE_CONDITION = '''
+class Condition:
+    def __init__(self, cond):
+        self.cond = cond
+
+
+class ConditionCrossAttn(Condition):
+    pass
+
+
+def conditioning_shape(row):
+    return tuple((k, v.shape) for k, v in row.items()) if isinstance(row, dict) else row.shape
+
+
+def compile_conditions(cond):
+    if cond is None:
+        return None
+    if isinstance(cond, list):
+        from modules.prompt_parser import stack_conditioning
+
+        groups = {}
+        for i, row in enumerate(cond):
+            groups.setdefault(conditioning_shape(row), []).append(i)
+        result = []
+        for indices in groups.values():
+            compiled = compile_conditions(stack_conditioning([cond[i] for i in indices]))[0]
+            compiled["batch_indices"] = indices
+            result.append(compiled)
+        return result
+
+    if isinstance(cond, torch.Tensor):
+        result = dict(
+            cross_attn=cond,
+            model_conds=dict(c_crossattn=ConditionCrossAttn(cond)),
+        )
+        return [result]
+
+    cross_attn = cond["crossattn"]
+    pooled_output = cond["vector"]
+
+    result = dict(
+        cross_attn=cross_attn,
+        pooled_output=pooled_output,
+        model_conds=dict(c_crossattn=ConditionCrossAttn(cross_attn), y=Condition(pooled_output)),
+    )
+
+    if "guidance" in cond:
+        result["model_conds"]["guidance"] = Condition(cond["guidance"])
+
+    return [result]
+'''
+
+
 class Tensor:
     """Enough of a torch tensor for the code above, over a numpy array."""
 
@@ -155,6 +288,7 @@ def forge_module(torch, *sources):
     module = types.ModuleType("modules.prompt_parser")
     module.torch = torch
     module.MulticondLearnedConditioning = object
+    module.ScheduledPromptConditioning = object
     module.DictWithShape = dict
     for source in sources:
         exec(source, module.__dict__)  # noqa: S102 -- the host's code, verbatim
@@ -179,6 +313,25 @@ def before(torch, monkeypatch, host):
     mc_prompt_padding.forget()
     yield module
     mc_prompt_padding.forget()
+
+
+@pytest.fixture
+def grouped(torch, monkeypatch, host):
+    """Forge Neo since 2d79fc2f (2026-10-31), as ``modules.prompt_parser``."""
+    module = forge_module(torch, FORGE_GROUPS)
+    _as_the_hosts(monkeypatch, module)
+    mc_prompt_padding.forget()
+    yield module
+    mc_prompt_padding.forget()
+
+
+@pytest.fixture
+def condition(torch):
+    """Forge Neo's ``backend/sampling/condition.py`` since 2d79fc2f: how a stack becomes model calls."""
+    module = types.ModuleType("backend.sampling.condition")
+    module.torch = torch
+    exec(FORGE_CONDITION, module.__dict__)  # noqa: S102 -- the host's code, verbatim
+    return module
 
 
 def _as_the_hosts(monkeypatch, module):
@@ -430,14 +583,14 @@ class TestTheLog:
         assert "switch is off" in line
 
     def test_a_forge_that_pads_itself_is_said_to_need_no_padding(self, before, caplog):
-        """Forge before 49bc706, or a Forge Neo that has fixed it: the start says
-        the extension's padding changes nothing and can be retired."""
+        """Forge before 49bc706: the start says the extension's padding changes nothing."""
         with caplog.at_level(logging.INFO, logger="model_chain"):
             mc_prompt_padding.on_app_started()
 
         assert not [m for m in caplog.messages if "common multiple" in m]
-        [line] = [m for m in caplog.messages if "can be retired" in m]
+        [line] = [m for m in caplog.messages if "itself on this build" in m]
         assert "pads a batch's prompts of different lengths itself" in line
+        assert "changes nothing here" in line
         assert getattr(before.stack_conds, "__wrapped__", None) is not None
 
     def test_a_padded_batch_is_said_once_for_each_set_of_lengths(self, today, caplog):
@@ -480,3 +633,212 @@ class TestTheLog:
             today.stack_conds([prompt(6), prompt(6)])
 
         assert not [m for m in caplog.messages if "were padded" in m]
+
+
+def negatives(*conds):
+    """The negatives' schedules, as ``reconstruct_cond_batch`` takes them: one plain prompt per image."""
+    return [[types.SimpleNamespace(end_at_step=99, cond=cond)] for cond in conds]
+
+
+class TestForgeSinceOctober31:
+    """Forge Neo since 2d79fc2f: prompts of different lengths are a model pass each.
+
+    ``compile_conditions`` gives every group of one length its own entry with
+    its ``batch_indices``, and ``calc_cond_uncond_batch`` never runs two entries
+    with different ``batch_indices`` in one model call (``can_concat_cond``).
+    So the number of entries is the number of model passes a step at CFG 1.
+    """
+
+    def test_a_wildcard_batch_is_handed_back_unstacked_and_runs_a_pass_per_length(self, grouped,
+                                                                                    condition):
+        _, cond = grouped.reconstruct_multicond_batch(
+            batch(prompt(250), prompt(254, seed=1), prompt(251, seed=2)), 0)
+
+        assert isinstance(cond, list)
+        entries = condition.compile_conditions(cond)
+        assert [entry["batch_indices"] for entry in entries] == [[0], [1], [2]]
+
+    def test_its_stack_conds_refuses_prompts_of_different_lengths(self, grouped):
+        with pytest.raises(NotImplementedError):
+            grouped.stack_conds([prompt(3), prompt(5)])
+
+    def test_a_batch_of_one_length_is_one_pass_already(self, grouped, condition):
+        _, cond = grouped.reconstruct_multicond_batch(batch(prompt(250), prompt(250, seed=1)), 0)
+
+        [entry] = condition.compile_conditions(cond)
+        assert "batch_indices" not in entry
+        assert entry["cross_attn"].shape == (2, 250, 3, 4)
+
+    def test_the_probe_reads_the_grouping(self, grouped):
+        assert mc_prompt_padding.probe(grouped.stack_conditioning) == mc_prompt_padding.GROUPS
+
+    def test_the_probe_cannot_read_its_stack_conds(self, grouped):
+        assert mc_prompt_padding.probe(grouped.stack_conds) == mc_prompt_padding.UNKNOWN
+
+
+class TestThePaddingSinceOctober31:
+    def test_a_wildcard_batch_is_one_padded_stack_through_forges_own_caller(self, grouped):
+        assert mc_prompt_padding.install() is True
+        short, long = prompt(250), prompt(254, seed=1)
+
+        _, stacked = grouped.reconstruct_multicond_batch(batch(short, long), 0)
+
+        assert stacked.shape == (2, 254, 3, 4)
+        assert np.array_equal(stacked.array[0, :250], short.array)
+        assert np.array_equal(stacked.array[0, 250:], np.repeat(short.array[-1:], 4, axis=0))
+        assert np.array_equal(stacked.array[1], long.array)
+
+    def test_so_the_batch_is_one_model_pass(self, grouped, condition):
+        mc_prompt_padding.install()
+
+        _, cond = grouped.reconstruct_multicond_batch(
+            batch(prompt(250), prompt(254, seed=1), prompt(251, seed=2)), 0)
+
+        [entry] = condition.compile_conditions(cond)
+        assert "batch_indices" not in entry
+        assert entry["cross_attn"].shape == (3, 254, 3, 4)
+
+    @pytest.mark.parametrize("lengths", [(250, 254), (7, 3), (5, 9, 5, 2), (1, 300)])
+    def test_the_padding_is_the_old_code_exactly(self, grouped, torch, lengths):
+        old = forge_module(torch, FORGE_BEFORE)
+        conds = [prompt(n, seed=i) for i, n in enumerate(lengths)]
+        mc_prompt_padding.install()
+
+        ours = grouped.stack_conditioning(conds)
+
+        assert np.array_equal(ours.array, old.stack_conds(conds).array)
+
+    def test_the_negatives_are_padded_too(self, grouped):
+        mc_prompt_padding.install()
+
+        stacked = grouped.reconstruct_cond_batch(negatives(prompt(6), prompt(9, seed=1)), 0)
+
+        assert stacked.shape == (2, 9, 3, 4)
+
+    def test_a_dictionary_condition_is_padded_key_by_key_into_forges_dict(self, grouped, condition):
+        mc_prompt_padding.install()
+        conds = [{"crossattn": prompt(77), "vector": prompt(1, width=(8,))},
+                 {"crossattn": prompt(154, seed=1), "vector": prompt(1, width=(8,), seed=1)}]
+
+        _, stacked = grouped.reconstruct_multicond_batch(batch(*conds), 0)
+
+        assert isinstance(stacked, grouped.DictWithShape)
+        assert stacked.shape == (2, 154, 3, 4)
+        assert stacked["vector"].shape == (2, 1, 8)
+        assert np.array_equal(stacked["vector"].array[1], conds[1]["vector"].array)
+        [entry] = condition.compile_conditions(stacked)
+        assert "batch_indices" not in entry
+
+    def test_one_length_is_the_hosts_own_stack(self, grouped):
+        calls = []
+        host_stack = grouped.stack_conditioning
+
+        def spy(tensors):
+            calls.append([t.shape[0] for t in tensors])
+            return host_stack(tensors)
+
+        module = types.ModuleType("spy")
+        module.stack_conditioning = spy
+        mc_prompt_padding.install(module)
+        calls.clear()  # the probe's call
+
+        stacked = module.stack_conditioning([prompt(250), prompt(250, seed=1)])
+        assert calls == [[250, 250]]
+        assert stacked.shape == (2, 250, 3, 4)
+
+        module.stack_conditioning([prompt(250), prompt(254, seed=1)])
+        assert calls == [[250, 250]]
+
+    def test_a_dictionary_batch_of_one_shape_is_the_hosts_own_stack(self, grouped):
+        calls = []
+        host_stack = grouped.stack_conditioning
+
+        def spy(tensors):
+            calls.append(len(tensors))
+            return host_stack(tensors)
+
+        module = types.ModuleType("spy")
+        module.stack_conditioning = spy
+        mc_prompt_padding.install(module)
+        calls.clear()  # the probe's call
+        conds = [{"crossattn": prompt(77), "vector": prompt(1, width=(8,))},
+                 {"crossattn": prompt(77, seed=1), "vector": prompt(1, width=(8,), seed=1)}]
+
+        stacked = module.stack_conditioning(conds)
+
+        assert calls == [2]
+        assert isinstance(stacked, grouped.DictWithShape)
+
+    def test_shapes_that_differ_past_their_length_are_left_to_the_host(self, grouped):
+        mc_prompt_padding.install()
+        conds = [prompt(5, width=(3,)), prompt(6, width=(4,))]
+
+        assert grouped.stack_conditioning(conds) == conds
+
+    def test_a_dictionary_whose_keys_differ_past_their_length_is_left_to_the_host(self, grouped):
+        mc_prompt_padding.install()
+        conds = [{"crossattn": prompt(6), "vector": prompt(1, width=(8,))},
+                 {"crossattn": prompt(9, seed=1), "vector": prompt(1, width=(9,), seed=1)}]
+
+        assert grouped.stack_conditioning(conds) == conds
+
+    def test_the_switch_off_leaves_forges_grouping(self, grouped, host, condition):
+        mc_prompt_padding.install()
+        switched_off(host)
+
+        _, cond = grouped.reconstruct_multicond_batch(batch(prompt(6), prompt(9, seed=1)), 0)
+
+        assert isinstance(cond, list)
+        assert len(condition.compile_conditions(cond)) == 2
+
+    def test_the_switch_is_read_on_every_call(self, grouped, host):
+        mc_prompt_padding.install()
+        switched_off(host)
+        assert isinstance(grouped.stack_conditioning([prompt(6), prompt(9)]), list)
+        host.shared.opts.set(mc_prompt_padding.OPT_ENABLED, True)
+        assert grouped.stack_conditioning([prompt(6), prompt(9)]).shape == (2, 9, 3, 4)
+
+    def test_it_goes_on_stack_conditioning_once_and_leaves_stack_conds_alone(self, grouped):
+        original, stack_conds = grouped.stack_conditioning, grouped.stack_conds
+        assert mc_prompt_padding.install() is True
+        wrapper = grouped.stack_conditioning
+        assert mc_prompt_padding.install() is True
+
+        assert grouped.stack_conditioning is wrapper
+        assert wrapper.__wrapped__ is original
+        assert grouped.stack_conds is stack_conds
+
+    def test_unloading_puts_the_hosts_function_back(self, grouped):
+        original = grouped.stack_conditioning
+        mc_prompt_padding.install()
+
+        assert mc_prompt_padding.uninstall() is True
+        assert grouped.stack_conditioning is original
+        assert mc_prompt_padding.uninstall() is False
+
+    def test_the_start_says_forge_groups_and_the_batch_is_padded(self, grouped, caplog):
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            mc_prompt_padding.on_app_started()
+
+        [line] = [m for m in caplog.messages if "a model pass for each length" in m]
+        assert "padded to the longest instead, so the batch is one pass" in line
+        assert not [m for m in caplog.messages if "is off on this Forge build" in m]
+        assert getattr(grouped.stack_conditioning, "__wrapped__", None) is not None
+
+    def test_the_start_says_the_switch_is_off(self, grouped, host, caplog):
+        switched_off(host)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            mc_prompt_padding.on_app_started()
+
+        [line] = [m for m in caplog.messages if "a model pass for each length" in m]
+        assert "switch is off" in line
+
+    def test_a_padded_batch_says_how_many_passes_it_saved(self, grouped, caplog):
+        mc_prompt_padding.install()
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            grouped.stack_conditioning([prompt(6), prompt(9), prompt(7)])
+
+        [line] = [m for m in caplog.messages if "were padded" in m]
+        assert "6 to 9 tokens long and were padded to 9" in line
+        assert "would have run 3 model passes a step in place of one" in line
+        assert "repeated" not in line

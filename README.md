@@ -449,10 +449,14 @@ Order matters and is never rearranged. The Decoupled gallery has the same
 append / replace / delete / clear controls as ImageStitch's, so a set can be
 built and reordered without leaving the panel.
 
-Pass Through only ever *reads* ImageStitch's gallery, and uses ImageStitch's own
-**Maximum Side Length** for sizing. Your Stage 1 selection is never cleared,
-reordered or replaced. Decoupled has its own maximum-side-length slider, since
-Model Chain owns that set.
+Pass Through only ever *reads* ImageStitch's gallery, and leaves the sizing to
+ImageStitch's own rule. On a Forge Neo from before 2026-11-12 that is
+ImageStitch's **Maximum Side Length**. Since then ImageStitch has no size of its
+own (Forge's `caaa2cca`): every engine sizes a reference itself, by **Maximum
+Side Length for Reference Images** on the Settings page, and Pass Through hands
+the pictures over as they are, so they are sized exactly as ImageStitch's own
+are. Your Stage 1 selection is never cleared, reordered or replaced. Decoupled
+has its own maximum-side-length slider, since Model Chain owns that set.
 
 **Which models can use them.** Reference conditioning is an engine feature, not
 a universal one:
@@ -592,8 +596,8 @@ what it says of itself were rewritten for readability.
 - **Count each image once in Forge's VRAM request at CFG 1** (default **on**,
   pinned to the Forge build it was turned on with) — see
   [Counting each image once at CFG 1](#counting-each-image-once-at-cfg-1).
-- **Pad a batch's prompts to the longest, as Forge did before October 30**
-  (default **on**) — see
+- **Pad a batch's prompts to the longest, so a batch with wildcards runs as one
+  pass** (default **on**) — see
   [A batch's prompts of different lengths](#a-batchs-prompts-of-different-lengths).
 - **Keep Stage 1's text encoder and VAE in VRAM during Stage 2** (default on) —
   see [Pinning Stage 1's encoders](#pinning-stage-1s-encoders).
@@ -1636,70 +1640,64 @@ host's flag either way, so it always says what the host will actually ask.
 ##### A batch's prompts of different lengths
 
 Before every sampling step Forge stacks the conditioning of every image in the
-batch into one tensor. When the images' prompts differ in length — a wildcard
-picked per image does that — they have to be made one length first. Until
-2026-10-30 Forge Neo padded the shorter ones to the longest with copies of their
-last token. Its commit `49bc706` ("batching") repeats every prompt whole
-instead, up to the least common multiple of all the lengths, with no limit. For
-CLIP's 77-token chunks that multiple stays small. Krea 2's text encoder gives
-every token 12 layers × 2560 float32 values (120 KiB), unpadded, and two prompts
-a few tokens apart become tens of thousands of tokens each:
+batch. When the images' prompts differ in length — a wildcard picked per image
+does that — they cannot be stacked as they are, and what Forge Neo does with
+them has changed twice:
 
-| Prompt lengths | Padded (before 2026-10-30) | Repeated (Forge since) |
+| Forge Neo | Prompts of different lengths | A batch of two, 250 and 254 tokens, on Krea 2 |
 |---|---|---|
-| 250 and 254 tokens | 254 each, 0.06 GB for a batch of two | 31,750 each, 7.3 GB |
-| 300 and 301 tokens | 301 each, 0.07 GB | 90,300 each, 20.7 GB |
+| Until 2026-10-30 | Padded to the longest with copies of their last token | One model pass a step, 254 tokens each |
+| 2026-10-30 (`49bc706`) | Repeated whole up to the least common multiple of the lengths | 31,750 tokens each, 7.3 GB: out of memory |
+| Since 2026-10-31 (`2d79fc2f`) | Grouped by length, each group a model pass of its own | Two model passes a step, one image each |
 
-Forge builds that in system RAM and moves it onto the card beside the model,
-which then has to attend over all of it. Every wildcard batch above one ran a
-24 GB card out of memory, and the same batch without the wildcard worked.
+Krea 2's text encoder gives every token 12 layers × 2560 float32 values
+(120 KiB), unpadded, which is why the repeat ran a 24 GB card out of memory on
+every wildcard batch above one. Forge's grouping since 2026-10-31 is bounded and
+exact — each image is what its prompt gives alone — but a batch whose prompts
+are all of different lengths is then one pass per image every step, the batch
+in name only; above CFG 1 the negative prompts cannot join those passes either.
 
-**Pad a batch's prompts to the longest, as Forge did before October 30**, under
-Settings → Model Chain, default **on**, puts the old padding back. Forge's
-`stack_conds` is wrapped: a call whose prompts differ only in length gets the
-old code's result exactly, and every other call, including every batch whose
-prompts are one length, is Forge's own. Off leaves Forge's repeat. The switch is
-read on every call, so a change applies from the next sampling step.
+**Pad a batch's prompts to the longest, so a batch with wildcards runs as one
+pass**, under Settings → Model Chain, default **on**, puts the old padding back
+on every one of those builds: the shorter prompts are padded as Forge padded
+them before 2026-10-30 and the batch is stacked into one tensor, so it is one
+model pass, as a batch without wildcards is. Every other batch, including every
+batch whose prompts are one length, is Forge's own. The cost is the old one: a
+shorter prompt sees a few copies of its last token, so its image differs very
+slightly from the same prompt made alone. Off leaves Forge's own way. The
+switch is read on every call, so a change applies from the next sampling step.
 
-It is not pinned to a Forge build the way counting each image once is: a pin
-would turn it off at every Forge update and bring the error back until the
-switch was turned off and on again. It is tied to the host by what the host
-does instead. At every start Forge's function is asked what it makes of a
-3-token and a 5-token tensor: 15 tokens back is the repeat this was written
-against, 5 is the padding it puts back (a Forge that pads again, or caps the
-repeat, is padded exactly as before), and any other answer leaves Forge's
-function alone, with a warning in the log that the padding is off on that build.
+How much faster one pass is than a pass per length depends on how busy the card
+already is with one image; it was not measured on a GPU. To see it on yours,
+generate a batch of two at a fixed seed twice with the switch off — once with a
+plain prompt, once with a wildcard whose picks differ in length — and compare
+the seconds per step: the plain prompt's is what the padding gives the wildcard
+batch.
+
+Forge's function is wrapped where it stacks: `stack_conditioning` since
+2026-10-31, `stack_conds` on the 2026-10-30 build. It is not pinned to a Forge
+build the way counting each image once is; it is tied to the host by what the
+host does. At every start the function is asked what it makes of a 3-token and
+a 5-token tensor: the two handed back unstacked is the grouping, 15 tokens the
+repeat, 5 the padding (a Forge that pads itself is padded exactly as before),
+and any other answer leaves Forge's function alone, with a warning in the log
+that the padding is off on that build — Forge changed the function again, and
+its new code is to be read.
 
 The log:
 
 ```
-Model Chain: Forge repeats a batch's prompts of different lengths up to a common
-             multiple of their lengths; they are padded to the longest instead, as
-             Forge did before 2026-10-30
+Model Chain: Forge runs a batch's prompts of different lengths as a model pass for
+             each length; they are padded to the longest instead, so the batch is
+             one pass, as Forge did before 2026-10-30
 Model Chain: a batch's prompts were 250 and 254 tokens long and were padded to 254,
-             as Forge did before 2026-10-30; Forge's own stacking would have repeated
-             each to 31,750 tokens, 7.3 GB for the batch
+             as Forge did before 2026-10-30; Forge's own batching would have run 2
+             model passes a step in place of one
 ```
 
-The second line is said once a session for each set of lengths.
-
-**Once Forge Neo fixes this itself, the padding is retired.** It exists only
-because of Forge's `49bc706`. Forge has fixed it when its own stacking no longer
-repeats a batch's prompts past four times the shortest: it pads them again,
-caps the repeat as its cond/uncond batching does, or batches them some other
-bounded way. The start of the log then says so in place of the first line
-above:
-
-```
-Model Chain: Forge pads a batch's prompts of different lengths itself on this build,
-             so the extension's padding changes nothing here; once Forge Neo's own
-             releases do this again, the padding can be retired
-```
-
-or warns that Forge's answer was not one this extension knows, which means
-Forge changed the function and its new code is to be read. To confirm, turn the
-switch off and generate a wildcard batch above one; if it fits, the padding is
-removed from the extension in the next round.
+The second line is said once a session for each set of lengths. On the
+2026-10-30 build the first line says Forge *repeats* the prompts and the second
+gives the size the repeat would have built.
 
 ##### What the pass really used
 

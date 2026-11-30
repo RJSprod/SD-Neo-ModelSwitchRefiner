@@ -44,6 +44,12 @@ MODES = (DISABLED, PASS_THROUGH, DECOUPLED)
 DEFAULT_MAX_DIM = 1024
 """Matches ImageStitch's own "Maximum Side Length" default."""
 
+HOST_SIZES = None
+"""``max_dim`` for a host that sizes every reference itself: the picture is passed as it is.
+
+Forge Neo since 2026-11-12, whose ImageStitch has no Maximum Side Length of its
+own (:func:`stitch_arguments`)."""
+
 ALIGNMENT = 64
 """Reference images are snapped to this grid, as ImageStitch snaps its own."""
 
@@ -93,6 +99,14 @@ def stitch_arguments(p):
     ``ImageStitch.cached_parameters`` or any other internal state, and nothing is
     written back: the user's Stage 1 gallery is left exactly as they arranged it.
 
+    Until 2026-11-12 ImageStitch had a Maximum Side Length of its own, a third
+    control. Forge Neo's ``caaa2cca`` ("references") took it out: ImageStitch is
+    the switch and the gallery alone, and every engine sizes a reference itself,
+    by the Settings page's *Maximum Side Length for Reference Images*
+    (``opts.reference_max_side``). On such a host ``max_dim`` is
+    :data:`HOST_SIZES`, and the pictures go to the engine as they are, as
+    ImageStitch's own do.
+
     Returns None when ImageStitch is not present or its arguments cannot be
     located, which the caller reports as a non-fatal notice.
     """
@@ -112,12 +126,14 @@ def stitch_arguments(p):
     except (TypeError, KeyError):
         return None
 
-    if len(args) < 3:
+    if len(args) < 2:
         return None
 
-    enabled, gallery, max_dim = args[0], args[1], args[2]
+    enabled, gallery = args[0], args[1]
+    if len(args) < 3:
+        return bool(enabled), gallery, HOST_SIZES
     try:
-        max_dim = int(max_dim)
+        max_dim = int(args[2])
     except (TypeError, ValueError):
         max_dim = DEFAULT_MAX_DIM
     return bool(enabled), gallery, max_dim
@@ -265,14 +281,19 @@ def _image_from_string(value: str):
         return None
 
 
-def preprocess(image, limit: int):
+def preprocess(image, limit: int | None):
     """Size a reference image the way ImageStitch sizes its own.
 
     The longest side is capped at ``limit`` (0 means no cap) and both sides are
     snapped to a multiple of 64. Mirrored rather than invented so a reference
     reaches the encoder in the same shape it would have through the native path;
-    the engines round again to their own grid on top of this.
+    the engines round again to their own grid on top of this. ``limit`` of
+    :data:`HOST_SIZES` is a host whose ImageStitch sizes nothing: the picture is
+    returned as it is, and the engine sizes it as it sizes ImageStitch's.
     """
+    if limit is HOST_SIZES:
+        return image
+
     width, height = image.size
     limit = max(int(limit or 0), 0)
 
@@ -355,7 +376,7 @@ def conditioning_enabled(override: dict):
                 )
 
 
-def encode(images: list, max_dim: int = DEFAULT_MAX_DIM) -> int:
+def encode(images: list, max_dim: int | None = DEFAULT_MAX_DIM) -> int:
     """Register ``images`` as ordered references on the loaded model.
 
     Returns how many the model actually took. That is the number to trust: it is

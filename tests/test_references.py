@@ -81,13 +81,21 @@ class PlainEngine:
         self.ini_latent = None
 
 
-def attach_stitch(p, images, *, enabled=True, max_dim=1024):
-    """Give ``p`` an ImageStitch script with ``images`` in its input gallery."""
+def attach_stitch(p, images, *, enabled=True, max_dim=1024, sized_by_host=False):
+    """Give ``p`` an ImageStitch script with ``images`` in its input gallery.
+
+    ``sized_by_host`` is Forge Neo's ImageStitch since 2026-11-12 (``caaa2cca``):
+    the switch and the gallery alone, its Maximum Side Length taken out.
+    """
     stitch = FakeStitch()
     FakeStitch.cached_parameters = ["from an earlier generation"]
     gallery = [(image, None) for image in images]
     p.scripts = types.SimpleNamespace(alwayson_scripts=[stitch])
-    p.script_args = [None, enabled, gallery, max_dim]
+    if sized_by_host:
+        stitch.args_to = 3
+        p.script_args = [None, enabled, gallery]
+    else:
+        p.script_args = [None, enabled, gallery, max_dim]
     return stitch, gallery
 
 
@@ -332,6 +340,48 @@ class TestPassThrough:
         )
 
         assert seen == [768]
+
+    def test_an_imagestitch_without_a_size_of_its_own_still_passes_its_references(
+        self, refs, host, image_factory
+    ):
+        """Forge Neo since 2026-11-12: ImageStitch is the switch and the gallery alone.
+
+        The references reach Stage 2 in order and as they are -- the engine sizes
+        them by Forge's Maximum Side Length for Reference Images, as it sizes
+        ImageStitch's own -- rather than being dropped as "not found".
+        """
+        a, b = image_factory(500, 300, (1, 0, 0)), image_factory(1500, 900, (0, 1, 0))
+
+        _, processed = run(
+            refs,
+            host,
+            image_factory,
+            batch_size=2,
+            stitch={"images": [a, b], "sized_by_host": True},
+            reference_mode=mc_references.PASS_THROUGH,
+        )
+
+        assert refs.seen == [[a, b]] * 2
+        assert "ImageStitch was not found" not in processed.comments
+
+    def test_an_imagestitch_without_a_size_of_its_own_leaves_the_sizing_to_forge(
+        self, refs, host, image_factory, monkeypatch
+    ):
+        seen = []
+        monkeypatch.setattr(
+            mc_references, "preprocess", lambda image, limit: seen.append(limit) or image
+        )
+
+        run(
+            refs,
+            host,
+            image_factory,
+            stitch={"images": [image_factory(512, 512)], "sized_by_host": True},
+            reference_mode=mc_references.PASS_THROUGH,
+            reference_max_dim=256,
+        )
+
+        assert seen == [mc_references.HOST_SIZES]
 
 
 # --------------------------------------------------------------------------- #
@@ -1055,6 +1105,26 @@ class TestStitchArguments:
         assert max_dim == 768
         assert mc_references.extract_images(gallery) == images
 
+    def test_an_imagestitch_without_a_size_of_its_own_is_read_as_sized_by_the_host(
+        self, host, image_factory
+    ):
+        p = make_p(host)
+        images = [image_factory(512, 512) for _ in range(2)]
+        attach_stitch(p, images, enabled=True, sized_by_host=True)
+
+        enabled, gallery, max_dim = mc_references.stitch_arguments(p)
+
+        assert enabled is True
+        assert max_dim is mc_references.HOST_SIZES
+        assert mc_references.extract_images(gallery) == images
+
+    def test_a_span_of_one_argument_reads_as_nothing(self, host, image_factory):
+        p = make_p(host)
+        stitch, _ = attach_stitch(p, [image_factory(512, 512)])
+        stitch.args_to = 2
+
+        assert mc_references.stitch_arguments(p) is None
+
     def test_a_missing_script_reads_as_nothing(self, host):
         assert mc_references.stitch_arguments(make_p(host)) is None
 
@@ -1133,6 +1203,10 @@ class TestPreprocess:
     def test_an_already_conforming_image_is_returned_untouched(self, image_factory):
         image = image_factory(1024, 512)
         assert mc_references.preprocess(image, 1024) is image
+
+    def test_a_host_that_sizes_references_itself_gets_the_picture_as_it_is(self, image_factory):
+        image = image_factory(500, 300)
+        assert mc_references.preprocess(image, mc_references.HOST_SIZES) is image
 
     def test_a_tiny_image_never_snaps_to_nothing(self, image_factory):
         result = mc_references.preprocess(image_factory(20, 20), 0)
