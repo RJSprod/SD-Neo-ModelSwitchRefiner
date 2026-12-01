@@ -746,9 +746,19 @@ def _overhead(gguf: mc_gguf.Gguf | None, placement: Placement) -> tuple[int, boo
 def record_observation(model: str | Path, placement: Placement, observed_bytes: int) -> bool:
     """Fold a real measurement into the estimate for this configuration.
 
-    ``observed_bytes`` is the VRAM the card actually lost across the load. The
-    weights and cache the arithmetic already predicts are subtracted, and what
-    is left is the overhead worth remembering.
+    ``observed_bytes`` is what the load really took: the VRAM the card lost
+    across it, or for an Intel GPU, the buffers llama.cpp itself reported
+    allocating (see ``mc_llm_runtime.Offload.footprint_bytes``). The weights,
+    cache and recurrent state the arithmetic already predicts are subtracted,
+    and what is left is the overhead worth remembering.
+
+    The cache subtracted is **every slot's**, which is what :func:`estimate`
+    adds back. Subtracting one slot's, as this first did, filed the other
+    slots' caches under the overhead: a measurement taken with six warm caches
+    then priced the same model with one cache as if it still had five more,
+    and with six as if it had eleven. The overhead is the server's, not a
+    slot's, so a measurement at one count of caches now prices every other count
+    by the cache arithmetic alone.
 
     Returns whether anything was stored. A measurement smaller than the
     predicted weights alone is discarded rather than clamped: it means
@@ -758,8 +768,11 @@ def record_observation(model: str | Path, placement: Placement, observed_bytes: 
     if described is None or not described.usable:
         return False
 
-    predicted = weights_bytes(described, placement) + int(
-        kv_bytes_per_token(described, placement) * max(placement.context, 0))
+    slots = max(int(placement.slots), 1)
+    predicted = (weights_bytes(described, placement)
+                 + int(kv_bytes_per_token(described, placement)
+                       * max(placement.total_context, 0))
+                 + recurrent_bytes(described, placement) * slots)
     overhead = int(observed_bytes) - predicted
     if overhead <= 0 or overhead > 8 * _GB:
         logger.debug("Model Chain: discarding implausible LLM calibration (%s bytes overhead)",

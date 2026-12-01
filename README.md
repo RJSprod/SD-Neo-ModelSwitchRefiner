@@ -5595,8 +5595,11 @@ only matter on a shared card:
 
 The runtime reserve starts as a coarse allowance and is then replaced by
 measurement: the first real load of a given model and placement records what the
-card actually lost, and the panel says **calibrated** instead of **estimated**
-from then on.
+card actually lost — on the Intel GPU, the buffers llama.cpp reports allocating —
+and the panel says **calibrated** instead of **estimated** from then on. What is
+kept is the server's own overhead, with every warm cache's key/value cache taken
+out of it, so a load measured with six caches prices one cache, or three, by the
+cache arithmetic alone.
 
 ### Sharing the card
 
@@ -6047,10 +6050,10 @@ collapsed into one:
 
 The Windows *Adapter RAM* field — 2 GB on that machine — is recorded for the
 label and used for nothing; a model far larger than it loads whenever the
-numbers above permit. When they do not, the context gives ground first, down
-to its floor, and below that the request is refused in a sentence with both
-numbers in it rather than started on a machine that would page the model
-against itself:
+numbers above permit. When they do not, the warm prompt caches give ground
+first, straight to one, then the context, down to its floor, and below that
+the request is refused in a sentence with both numbers in it rather than
+started on a machine that would page the model against itself:
 
 ```
 The requested model and context need 18.4 GB of shared system memory; 4.0 GB is
@@ -6086,6 +6089,28 @@ serves every mode that shares its settings, each mode's prompt warm in a cache
 of its own. The status line says "Shared system memory: about
 17.2 GB (estimated)" rather than a VRAM figure, because nothing outside the
 process can measure what it took from the shared pool.
+
+**What a start took is what the next is priced at.** llama.cpp writes in its
+own log every buffer it allocates — the weights on the Intel GPU and the copy
+of the embeddings it keeps on the host, the cache, the compute and output
+buffers — and after an Intel start those figures are recorded for that model
+and placement, as a card's start records the VRAM it took. The next start is
+admitted at them rather than at the estimate's coarse allowance for scratch,
+and so is the charge the *in our language models* figure and stopping the
+server mean. The vision projector stays charged apart, at its file size and a
+quarter. The ready line then says *16.1 GB of shared system memory, as
+llama.cpp reported its buffers*, and the status line *Shared system memory:
+16.1 GB, as llama.cpp reported it*; before a start has reported, both still say
+estimated. From a user's log, the session that crashed: Gemma 4 26B-A4B with
+six warm caches was admitted at 17.1 GB — 15.4 GB of weights and cache, a
+0.3 GB compute allowance and 1.4 GB for the projector — against 17.3 GB safe.
+llama.cpp's own buffers came to 16.1 GB before the projector's 1.3 GB, and
+system RAM read 1.7 GB after the load, under the 2.0 GB floor. Priced at what
+it took, the same start gives its caches back to one (*warm prompt caches
+reduced from 6 to 1 to fit the shared system memory that is safe to use*) and
+leaves about 4.6 GB more of the machine free, context unchanged. The first
+start of a model on the Intel GPU is still admitted at the estimate, because
+nothing has reported yet.
 
 **A different processor.** An Intel LLM and an NVIDIA image generation share
 no processor, so they run at the same time; two Intel requests still take turns.

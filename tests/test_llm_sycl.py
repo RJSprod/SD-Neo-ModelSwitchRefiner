@@ -1218,6 +1218,214 @@ class TestIntelMemoryIsHostRam:
         assert not managed.running()
 
 
+def llama_report(*, weights_mib, host_mib, kv_mib, slots, context=8192):
+    """llama.cpp b10621's load report, as an Intel start writes it.
+
+    The lines and their spacing are the user's own log's, with the sizes made
+    parameters. The vision projector's compute buffers are in it because they
+    are in every vision-loaded start's log, written from a function of the
+    projector's own, and charged apart from the model's.
+    """
+    return (
+        "load_tensors: offloaded 33/33 layers to GPU\n"
+        f"load_tensors:        SYCL0 model buffer size = {weights_mib:.2f} MiB\n"
+        f"load_tensors:    SYCL_Host model buffer size =   {host_mib:.2f} MiB\n"
+        f"llama_context: n_seq_max             = {slots}\n"
+        f"llama_context: n_ctx_seq             = {context}\n"
+        f"llama_context: n_ctx_seq ({context}) < n_ctx_train (131072) -- the full capacity "
+        "of the model will not be utilized\n"
+        "llama_context:  SYCL_Host  output buffer size =     6.00 MiB\n"
+        f"llama_kv_cache:      SYCL0 KV buffer size =   {kv_mib:.2f} MiB\n"
+        "sched_reserve:      SYCL0 compute buffer size =   114.17 MiB\n"
+        "sched_reserve:  SYCL_Host compute buffer size =    28.51 MiB\n"
+        "clip_ctx: CLIP using SYCL0 backend\n"
+        "reserve_compute_meta:      SYCL0 compute buffer size =   150.63 MiB\n"
+        "reserve_compute_meta:        CPU compute buffer size =     6.77 MiB\n")
+
+
+class ReportingProcess(FakeProcess):
+    """A llama-server that writes a load report into its log as it starts."""
+
+    def __init__(self, started: list, report: str):
+        super().__init__(started)
+        self._report = report
+
+    def start(self, *args, **kwargs):
+        super().start(*args, **kwargs)
+        with open(args[6], "a", encoding="utf-8") as log:
+            log.write(self._report)
+
+
+def reporting(monkeypatch, managed, started, report):
+    monkeypatch.setattr(managed, "_new_process", lambda: ReportingProcess(started, report))
+
+
+SCRATCH_MIB = 6.00 + 114.17 + 28.51
+"""The model's output and compute buffers in :func:`llama_report`."""
+
+
+class TestAnIntelStartIsPricedAtWhatItTook:
+    """The next start of a placement is admitted at what this one allocated.
+
+    From a user's log, the session that crashed: Gemma 4 26B-A4B on the Arc,
+    six warm caches, admitted at 17.1 GB against 17.3 GB safe. llama.cpp's own
+    buffers came to 16.1 GB before the vision projector, where the estimate had
+    put 15.4 GB beside a coarse compute allowance -- it had no term for the
+    compute and output buffers or for the host's copy of the tied embeddings.
+    System RAM read 1.7 GB after the load, under the 2.0 GB floor. Priced at
+    what it took, the same start gives its caches back to one and leaves the
+    machine above the floor.
+    """
+
+    def test_the_report_itemises_the_models_buffers_and_not_the_projectors(self):
+        offload = runtime.read_offload(llama_report(
+            weights_mib=10186.15, host_mib=577.50, kv_mib=5610.00, slots=6))
+
+        assert offload.footprint_bytes == int(
+            (10186.15 + 577.50 + 5610.00 + SCRATCH_MIB) * _MB)
+        assert offload.granted_slots == 6
+        assert offload.granted_context == 8192
+        assert dict(offload.scratch) == {"SYCL_Host output": 6.00, "SYCL0 compute": 114.17,
+                                         "SYCL_Host compute": 28.51}
+
+    def test_a_reserve_made_again_replaces_the_one_before(self):
+        offload = runtime.read_offload(
+            llama_report(weights_mib=100, host_mib=2, kv_mib=50, slots=1)
+            + "sched_reserve:      SYCL0 compute buffer size =   200.00 MiB\n")
+
+        assert dict(offload.scratch)["SYCL0 compute"] == 200.00
+
+    def test_a_report_that_does_not_itemise_the_cache_is_no_footprint(self):
+        """Part of a server recorded as the whole would price the next start
+        too low, which is the one direction this must never be wrong in."""
+        offload = runtime.read_offload(
+            "load_tensors:        SYCL0 model buffer size = 10186.15 MiB\n"
+            "sched_reserve:      SYCL0 compute buffer size =   114.17 MiB\n")
+
+        assert offload.footprint_bytes == 0
+
+    def test_a_start_records_what_llama_cpp_allocated(self, placed, server, tmp_path,
+                                                      monkeypatch, caplog):
+        managed, started = server
+        configuration = configure_intel(monkeypatch, tmp_path)
+        budget_of(monkeypatch, 40)
+        placement = ctx.Placement(gpu_layers=ctx.ALL_LAYERS, on_gpu=True, uma=True)
+        kv_mib = ctx.estimate(configuration.model, placement).kv_bytes / _MB
+        reporting(monkeypatch, managed, started, llama_report(
+            weights_mib=64, host_mib=2, kv_mib=kv_mib, slots=1))
+        taken = int((64 + 2 + kv_mib + SCRATCH_MIB) * _MB)
+        assert not ctx.estimate(configuration.model, placement).calibrated
+
+        with caplog.at_level("INFO", logger="model_chain"):
+            managed.client()
+
+        found = ctx.estimate(configuration.model, placement)
+        assert found.calibrated
+        assert found.total_bytes == pytest.approx(taken, abs=_MB)
+        assert runtime.host_ram_demand(configuration, placement) == found.total_bytes
+        ready = next(r.getMessage() for r in caplog.records
+                     if "llama-server ready" in r.getMessage())
+        assert f"{taken / _GB:.1f} GB of shared system memory, as llama.cpp reported" in ready
+        assert "estimated" not in ready
+
+    def test_the_status_line_shows_what_llama_cpp_reported(self, placed, server, tmp_path,
+                                                            monkeypatch):
+        import mc_llm_studio
+        import mc_llm_ui as ui
+
+        managed, started = server
+        configure_intel(monkeypatch, tmp_path)
+        budget_of(monkeypatch, 40)
+        reporting(monkeypatch, managed, started, llama_report(
+            weights_mib=64, host_mib=2, kv_mib=1024, slots=1))
+        managed.client()
+
+        detail = mc_llm_studio._runtime_detail(managed.status())
+
+        taken = int((64 + 2 + 1024 + SCRATCH_MIB) * _MB)
+        assert f"Shared system memory: {ui.gigabytes(taken)}, as llama.cpp reported it" in detail
+        assert "(estimated)" not in detail
+
+    def test_without_a_report_the_line_still_says_it_is_an_estimate(
+            self, placed, server, tmp_path, monkeypatch, caplog):
+        import mc_llm_studio
+
+        managed, _started = server
+        configuration = configure_intel(monkeypatch, tmp_path)
+        budget_of(monkeypatch, 40)
+
+        with caplog.at_level("INFO", logger="model_chain"):
+            managed.client()
+
+        ready = next(r.getMessage() for r in caplog.records
+                     if "llama-server ready" in r.getMessage())
+        assert "(estimated — shared system memory is not measured" in ready
+        placement = ctx.Placement(gpu_layers=ctx.ALL_LAYERS, on_gpu=True, uma=True)
+        assert not ctx.estimate(configuration.model, placement).calibrated
+        assert "Shared system memory: about" in mc_llm_studio._runtime_detail(managed.status())
+
+    def test_six_caches_that_would_take_the_machine_below_its_floor_go_back_to_one(
+            self, placed, server, tmp_path, monkeypatch, host):
+        """The crash's start, replayed with the test model's own cache width.
+
+        Six caches fit the uncalibrated estimate with room to spare and do not
+        fit what llama.cpp allocated last time; one cache fits either. The
+        context is kept: a cache is the cheaper thing to give up.
+        """
+        from modules import shared
+
+        shared.opts.model_chain_llm_prompt_caches = "6"
+        monkeypatch.setattr(runtime, "runtime_supports", lambda flag, configuration=None: True)
+        managed, started = server
+        configuration = configure_intel(monkeypatch, tmp_path)
+        weighing(monkeypatch, 10186.15 / 1024)
+        six = ctx.Placement(gpu_layers=ctx.ALL_LAYERS, on_gpu=True, uma=True, slots=6)
+        kv_mib = ctx.estimate(configuration.model, six).kv_bytes / _MB
+        guessed = ctx.estimate(configuration.model, six).total_bytes
+        reporting(monkeypatch, managed, started, llama_report(
+            weights_mib=10186.15, host_mib=577.50, kv_mib=kv_mib, slots=6))
+        taken = (10186.15 + 577.50 + kv_mib + SCRATCH_MIB) * _MB
+        # Between the two, and nearer what was taken than to it less the host's
+        # copy of the embeddings or the compute buffers: either left out of the
+        # measurement keeps all six caches.
+        safe = (taken - SCRATCH_MIB / 2 * _MB) / _GB
+        assert guessed / _GB < safe < taken / _GB
+
+        budget_of(monkeypatch, 40)
+        managed.client()
+        assert managed.placement().slots == 6
+        budget_of(monkeypatch, host_gb=safe + 2.0)
+
+        negotiated = runtime.negotiate(configuration)
+
+        assert negotiated.fits
+        assert negotiated.placement.slots == 1
+        assert negotiated.placement.context == 8192
+        assert any("warm prompt caches reduced from 6 to 1" in note
+                   for note in negotiated.notes)
+
+    def test_the_measurement_is_filed_under_the_caches_llama_cpp_built(
+            self, placed, server, tmp_path, monkeypatch):
+        """The buffers belong to the context llama.cpp built, which is not
+        always the one asked for: filed under the asked-for count, three
+        caches' buffers would read as six caches' and price both wrongly."""
+        managed, started = server
+        configuration = configure_intel(monkeypatch, tmp_path)
+        budget_of(monkeypatch, 40)
+        three = ctx.Placement(gpu_layers=ctx.ALL_LAYERS, on_gpu=True, uma=True, slots=3)
+        kv_mib = ctx.estimate(configuration.model, three).kv_bytes / _MB
+        reporting(monkeypatch, managed, started, llama_report(
+            weights_mib=64, host_mib=2, kv_mib=kv_mib, slots=3))
+
+        managed.client()
+
+        assert managed.placement().slots == 1, "asked for one, as Automatic does here"
+        found = ctx.estimate(configuration.model, three)
+        assert found.calibrated
+        assert found.total_bytes == pytest.approx((64 + 2 + kv_mib + SCRATCH_MIB) * _MB,
+                                                  abs=_MB)
+
+
 class TestTakingTurnsOnTheIntelGpu:
     """Asked for: one llama-server evicting another when the memory is needed.
 

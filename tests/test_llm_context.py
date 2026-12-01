@@ -232,6 +232,35 @@ class TestCalibration:
         assert not ctx.record_observation(model, placement, 1024)
         assert not ctx.estimate(model, placement).calibrated
 
+    def test_a_measurement_with_six_caches_prices_six_at_what_was_measured(self, tmp_path):
+        """Every slot's cache is the arithmetic's, so none of it is overhead.
+        Subtracting one slot's filed the other five under the overhead, and the
+        estimate then added all six back on top of it."""
+        model = build_model(tmp_path)
+        six = ctx.Placement(context=8192, slots=6)
+        observed = ctx.estimate(model, six).resident_bytes + 700 * _MB
+
+        assert ctx.record_observation(model, six, observed)
+
+        after = ctx.estimate(model, six)
+        assert after.compute_bytes == pytest.approx(700 * _MB, rel=0.01)
+        assert after.total_bytes == pytest.approx(observed, rel=0.001)
+
+    def test_and_one_cache_at_that_less_five_caches(self, tmp_path):
+        """The overhead is the server's, not a slot's: a count the measurement
+        was not taken at is priced by the cache arithmetic alone. Which is the
+        count a start falls back to when six do not fit."""
+        model = build_model(tmp_path)
+        six = ctx.Placement(context=8192, slots=6)
+        observed = ctx.estimate(model, six).resident_bytes + 700 * _MB
+        ctx.record_observation(model, six, observed)
+        per_slot = ctx.estimate(model, six.with_slots(1)).kv_bytes
+
+        one = ctx.estimate(model, six.with_slots(1))
+
+        assert one.calibrated
+        assert one.total_bytes == pytest.approx(observed - 5 * per_slot, rel=0.001)
+
 
 class TestPartialExpertResidency:
     """A mixture-of-experts model's experts, moved a few blocks at a time.

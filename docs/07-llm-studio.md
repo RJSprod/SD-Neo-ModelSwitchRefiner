@@ -5628,3 +5628,77 @@ unsaved change before it is thrown away or another set is shown.
 through `_enhance`, an external request through the queue), the API, the route on
 a real FastAPI app where there is one, and the button; `tests/test_sheet_layout.py`
 the editor in Chromium against the route's own answers.
+
+## 53. An Intel start priced at what it took (1 December 2026)
+
+Asked of a crash: two logs, `model_chain.log` and `llama-server.log`, with neither
+holding the crash itself. Forge died within seven seconds of 11:22:13 -- every
+Generate since 09:29 ran three batches whose next began three to seven seconds
+after the last, and the third press's second batch never began -- while system RAM
+sat at this extension's 2.0 GB floor for most of the hour before. The language model
+on the Arc held 17.1 GB of it, by this extension's own count; at 10:57 its start had
+left the machine at 1.7 GB, under the floor. Whether RAM is what killed Forge the
+logs cannot say (a press at 10:58 ran with 1.3 GB and finished); Forge's console and
+Windows' event log can.
+
+### 53.1 What the admission got wrong, and by how much
+
+The start was admitted exactly as §37 says: 17.1 GB against 17.3 GB safe. Of the
+17.1, 15.4 GB was weights and cache, 0.3 GB the compute allowance (192 MiB and
+48 KiB a unit of embedding width) and 1.4 GB the projector (its file and a quarter).
+llama.cpp's own log itemised 16.1 GB before the projector: 10186 MiB of weights on
+the device, 577.5 MiB of embeddings kept on the host -- Gemma 4 ties its output head
+to its embeddings, and llama.cpp keeps the input copy on the host beside the
+device's -- 5610 MiB of cache, and 149 MiB of compute and output buffers. The
+estimate had no term for the host's copy, and the allowance stood in for the rest
+on every start, because an Intel start never recorded a measurement: a card's start
+corrects its estimate from the VRAM the card lost (`record_observation`), and
+nothing outside a process measures shared memory. So the admission's margin of
+0.2 GB was smaller than its error, and the machine ended under its floor.
+
+### 53.2 What was built
+
+**llama.cpp's report is the measurement.** `read_offload` reads the compute and
+output buffers as well (`_SCRATCH`, by the functions that write them, so the vision
+projector's own `reserve_compute_meta` lines stay out; a reserve made again
+replaces the one before) and the sequences the context was built for
+(`n_seq_max`). `Offload.footprint_bytes` is every buffer the model holds, wherever
+it is, and nothing when the report does not itemise both the weights and the cache.
+After an Intel start, `_calibrate_shared_memory` records it for the model and
+placement, filed under the caches and context llama.cpp built, so the next start of
+that placement is admitted at it -- and the warm caches go back to one, then the
+context gives ground, when the full set would cross the floor. The charge
+(`host_ram_demand`) reads the same calibrated estimate. The ready line says *N GB of
+shared system memory, as llama.cpp reported its buffers*, and the status line
+*Shared system memory: N GB, as llama.cpp reported it*; without a report both still
+say estimated.
+
+**A measurement with several caches prices one.** `record_observation` subtracted
+one slot's cache from a measurement and `estimate` added every slot's back, so a
+load measured with six caches filed five under the overhead and priced six as
+eleven -- on a card as much as on the Arc, wherever a server ran more than one
+cache. It subtracts every slot's cache and recurrent state now; the overhead is the
+server's, and every other count is priced by the cache arithmetic alone. A stored
+calibration taken the old way prices high, the safe direction, until that
+placement's next start records it again.
+
+Replayed with the user's figures, the 10:56 start becomes *warm prompt caches
+reduced from 6 to 1 to fit the shared system memory that is safe to use*, at
+8,192 tokens, and leaves about 4.6 GB more of the machine free.
+
+### 53.3 What it does not do
+
+The floor is unchanged: a start may still take the machine to it, as §37 defines
+safe. What the driver takes beyond llama.cpp's own buffers is not counted -- RAM
+fell by about 17.6 GB at that start, where llama.cpp itemised 17.4 with the
+projector -- and the projector's file-and-a-quarter, 0.1 GB over its real 1.3 GB
+there, covers most of it. A model's first Intel start is still admitted at the
+estimate. And the setting that put six caches on the Arc was the user's own:
+*Warm prompt caches llama-server keeps* was Six, where Automatic keeps one on the
+Intel GPU.
+
+`tests/test_llm_sycl.py` (`TestAnIntelStartIsPricedAtWhatItTook`) replays the start
+with a llama.cpp report in b10621's own lines; `tests/test_llm_context.py` and
+`tests/test_llm_accel.py` hold the arithmetic at six caches and for a hybrid's state.
+Eleven mutations each fail a test, and the replay alone fails each of the four that
+decide the outcome.
