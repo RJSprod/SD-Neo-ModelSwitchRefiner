@@ -841,7 +841,14 @@ def _runtime_detail(state=None) -> str:
     if state["running"] and state["resident_bytes"]:
         parts.append(f"VRAM: {ui.gigabytes(state['resident_bytes'])}")
     report = state["report"]
-    if (state["running"] and state.get("backend") == "sycl" and report is not None
+    reported = (getattr(getattr(report, "offload", None), "footprint_bytes", 0)
+                if report is not None else 0)
+    if state["running"] and state.get("backend") == "sycl" and reported > 0:
+        # What llama.cpp itemised in its own log, which is what this placement's
+        # next start is priced at. See ``mc_llm_runtime._calibrate_shared_memory``.
+        parts.append(f"Shared system memory: {ui.gigabytes(reported)}, "
+                     f"as llama.cpp reported it")
+    elif (state["running"] and state.get("backend") == "sycl" and report is not None
             and report.estimate is not None):
         # The figure a CUDA placement prints as VRAM, in the words this memory
         # deserves: an estimate, because nothing outside the process can

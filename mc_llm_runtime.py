@@ -1670,6 +1670,20 @@ def _minimum_expert_layers(configuration: Config, placement, gguf,
 _LAYERS = re.compile(r"offloaded\s+(\d+)\s*/\s*(\d+)\s+layers to GPU")
 _WEIGHTS = re.compile(r"load_tensors:\s*(.+?)\s+(?:model\s+)?buffer size\s*=\s*([0-9.]+)\s*MiB")
 _CACHE = re.compile(r"(\S+)\s+KV buffer size\s*=\s*([0-9.]+)\s*MiB")
+_SCRATCH = re.compile(
+    r"(?:sched_reserve|llama_context|llama_new_context_with_model|llama_init_from_model|"
+    r"llama_output_reserve):\s*(\S+)\s+(compute|output) buffer size\s*=\s*([0-9.]+)\s*MiB")
+"""The language model's compute and output buffers, by the functions that write them.
+
+Named by function rather than matched on any ``compute buffer size`` line,
+because the vision projector writes the same words from functions of its own
+(``reserve_compute_meta`` in b10621) and its memory is charged apart from the
+model's, by :func:`projector_bytes`. Older builds wrote the model's from
+``llama_new_context_with_model``; b10621 writes them from ``sched_reserve`` and
+the output buffer from ``llama_context``.
+"""
+_SLOTS_BUILT = re.compile(r"\bn_seq_max\s*=\s*(\d+)")
+"""How many sequences -- warm prompt caches -- the context was built for."""
 
 # The second format, and the reason there is a second one. A 2025 build logs
 # none of the three above: it fits the model to the device itself, says so, and
@@ -1754,6 +1768,12 @@ class Offload:
     a build with its own fitter adjusts it to what it thinks will fit."""
     device_free: tuple[tuple[str, int, int], ...] = ()
     """``(device, total MiB, free MiB)`` as llama.cpp saw it at start."""
+    scratch: tuple[tuple[str, float], ...] = ()
+    """The compute and output buffers, ``("SYCL0 compute", MiB)``: the last each
+    buffer was reported at, because a reserve made again replaces the one before
+    it rather than adding to it."""
+    granted_slots: int = 0
+    """The sequences -- warm prompt caches -- llama.cpp built the context for."""
 
     @property
     def known(self) -> bool:
@@ -1783,6 +1803,25 @@ class Offload:
         anything else on the machine moving in between two readings.
         """
         return self._bytes(self.weights, False) + self._bytes(self.cache, False)
+
+    @property
+    def footprint_bytes(self) -> int:
+        """Every buffer llama.cpp says the language model holds, wherever it is.
+
+        The weights on the device and on the host, the cache, and the compute
+        and output buffers: for an Intel GPU, whose device memory is the
+        system's, the whole of what the server took from system RAM, read from
+        the process that allocated it. Not the vision projector's, which is
+        charged apart (:func:`projector_bytes`).
+
+        0 unless the report itemised both the weights and the cache. A report
+        missing either describes part of a server, and recording a part as the
+        whole would price the next start too low.
+        """
+        if not self.weights or not self.cache:
+            return 0
+        return int(sum(size for _name, size in self.weights + self.cache + self.scratch)
+                   * _MB)
 
     @property
     def system_share(self) -> float:
@@ -1831,9 +1870,59 @@ def read_offload(text: str) -> Offload:
     if not devices:
         devices = tuple((name.upper(), 0, int(free_mib))
                         for name, free_mib in _DEVICE_AT_LOAD.findall(text))
+    scratch: dict[str, float] = {}
+    for name, kind, size in _SCRATCH.findall(text):
+        scratch[f"{name.strip()} {kind}"] = float(size)
+    slots = _SLOTS_BUILT.findall(text)
     return Offload(layers=layers, total_layers=total, weights=weights, cache=cache,
                    granted_context=int(granted[-1]) if granted else 0,
-                   device_free=devices)
+                   device_free=devices, scratch=tuple(scratch.items()),
+                   granted_slots=int(slots[-1]) if slots else 0)
+
+
+def _calibrate_shared_memory(configuration: Config, placement: mc_llm_context.Placement,
+                             offload: Offload | None) -> int:
+    """Price the next Intel start of this placement at what this one took.
+
+    Returns the footprint llama.cpp reported, or 0 when its log itemised none.
+
+    An Intel start is admitted against what system RAM can spare above the
+    reserve (:func:`_negotiate_uma`), so the estimate it is admitted at is the
+    whole margin between the machine and its floor. A card's start corrects its
+    estimate from the VRAM the card lost (:func:`mc_llm_context.record_observation`);
+    an Intel start never did, because nothing outside the process measures
+    shared memory -- and the estimate's weakest term, the coarse compute
+    allowance, stood in for every start. From a user's log, a Gemma 4 26B-A4B
+    with six warm caches was admitted at 17.1 GB against 17.3 GB safe, and
+    llama.cpp's own buffers came to 16.1 GB before its vision projector: the
+    estimate had no place for the compute and output buffers or for the host's
+    copy of the embeddings that a model with tied embeddings keeps beside the
+    device's. System RAM after the load read 1.7 GB, under the 2.0 GB floor, and
+    stayed near it for the rest of the session.
+
+    llama.cpp itemises what it allocated (:attr:`Offload.footprint_bytes`), from
+    inside the process that allocated it, and that is recorded as this
+    placement's measurement -- filed under the caches and the context llama.cpp
+    says it built, which are the ones the buffers belong to. The next start of
+    the same model and placement is priced at it, so the warm caches a user
+    asked for are given back to one, and then the context gives ground, when the
+    full set would take the machine below its floor. The vision projector is
+    not part of it: it is charged apart, by :func:`projector_bytes`.
+    """
+    measured = offload.footprint_bytes if offload is not None else 0
+    if measured <= 0:
+        return 0
+    built = placement
+    if offload.granted_slots > 0 and offload.granted_slots != built.slots:
+        built = built.with_slots(offload.granted_slots)
+    if offload.granted_context > 0 and offload.granted_context != built.context:
+        built = built.with_context(offload.granted_context)
+    try:
+        mc_llm_context.record_observation(configuration.model, built, measured)
+    except Exception:
+        logger.debug("Model Chain: could not record what the Intel server took",
+                     exc_info=True)
+    return measured
 
 
 @dataclass(frozen=True)
@@ -5759,12 +5848,16 @@ class Runtime:
         # GPU 0 can leave a server on GPU 1 alone (invariant I-3).
         card = self._card if self._card is not None else card_of(configuration)
         uma = bool(getattr(negotiated.placement, "uma", False))
+        reported = 0
         if uma:
             # Design intent invariant I-5: an Intel GPU's model memory is host
             # RAM. It is counted there, by host_ram_demand, and appears in the
             # VRAM register of no card -- so no image shortfall on any card can
             # ever pick it as a victim, and no card's budget subtracts it.
             mc_broker.retire(self.residency_key)
+            # Before the lines below, which read the charge this changes.
+            reported = _calibrate_shared_memory(configuration, negotiated.placement,
+                                                offload)
         elif negotiated.placement.on_gpu and observed > 0:
             mc_broker.declare(mc_broker.FAMILY_LLM, self.residency_key, self._label(configuration),
                               observed, rank=mc_broker.RANK_HOT, card=card)
@@ -5802,6 +5895,14 @@ class Runtime:
             unit, caveat = "GB VRAM", (
                 " (estimated — the card reported no change in free VRAM after the server "
                 "started, so nothing here has measured what it actually took)")
+        qualifier = caveat if estimated else ""
+        if uma and reported > 0:
+            # What llama.cpp says it allocated, which is what the next start of
+            # this placement is priced at now. The estimate it stands in for
+            # left out the compute buffers and the host's copy of the embeddings:
+            # from a user's log, 15.4 GB on this line where llama.cpp's own
+            # buffers came to 16.1 GB.
+            shown, qualifier = reported, ", as llama.cpp reported its buffers"
         logger.info(
             "Model Chain: %sllama-server ready — %s, %s token context, %.1f %s%s%s",
             self._said_for(),
@@ -5809,7 +5910,7 @@ class Runtime:
             f"{negotiated.placement.context:,}",
             max(shown, 0) / _GB,
             unit,
-            caveat if estimated else "",
+            qualifier,
             "" if not said else f" ({'; '.join(said)})",
         )
         self._report_host_ram(negotiated)

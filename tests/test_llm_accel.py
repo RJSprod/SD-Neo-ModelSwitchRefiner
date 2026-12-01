@@ -449,6 +449,20 @@ class TestHybridState:
         assert found.resident_bytes == (found.weights_bytes + found.kv_bytes
                                         + found.state_bytes)
 
+    def test_a_measurement_files_none_of_the_state_under_the_overhead(self, tmp_path):
+        """The estimate adds every slot's state back, so a measurement takes
+        every slot's out: left in, it was charged twice at the count it was
+        measured at, and again at every other."""
+        model = hybrid_model(tmp_path / "hybrid.gguf")
+        three = ctx.Placement(context=8192, slots=3)
+        observed = ctx.estimate(model, three).resident_bytes + 300 * _MB
+
+        assert ctx.record_observation(model, three, observed)
+
+        found = ctx.estimate(model, three)
+        assert found.compute_bytes == pytest.approx(300 * _MB, rel=0.01)
+        assert found.total_bytes == pytest.approx(observed, rel=0.001)
+
 
 # --------------------------------------------------------------------------- #
 # LLM priority, and the card it is scoped to (test plan G and J)
