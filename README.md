@@ -8203,6 +8203,27 @@ and clear icons over the picture are hidden. The overlay covers the whole
 preview, thumbnail strip included, as the standalone drew it; the clicks are
 read against the picture itself.
 
+**On a wide gallery with a mouse, the zones are a pad at one side.** With the
+settings column in the Forge Assistant's panel, the gallery is the width of the
+window, and five zones across the whole of it made nearly every click on the
+picture do something. So when the preview is at least 900 px wide and half
+again as wide as it is tall, and the pointer is a mouse, the overlay is a
+column 240 px wide at one side of the picture, 8 px in from the preview's
+edges and as tall as the picture (the thumbnails under it stay clear): a
+grip along its top, then the same five zones in the same places within it,
+always faintly drawn so it can be found. A click is read against the pad's
+cells; a click on the picture outside the pad does nothing (it is taken, so it
+never leaves the preview by surprise as Gradio's own click on the picture
+would). **Drag the grip** along the preview and let go: the pad goes to the
+nearer side. **Click the grip** and it goes to the other side. It starts on
+the right, and the side is kept for the browser. A phone, a touch screen and
+the split view's column (no wider than it is tall) keep the whole preview, as
+does **On a wide gallery with a mouse, the zones as a pad at one side**
+switched off in the same Settings section (on by default). The pad follows
+the preview's size as it changes. It is drawn only under this extension's
+own listener: a gallery the standalone extension reached first keeps the
+whole preview, because the standalone reads its clicks that way.
+
 The script, the stylesheet section and the markers it leaves are the
 standalone's own, so a page with that extension still enabled draws one overlay
 and takes one action: whichever script reaches a gallery first marks it and the

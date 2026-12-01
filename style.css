@@ -641,8 +641,9 @@
    Model Chain -- Gallery Quadrant
    ==========================================================================
    The user's own sd-gallery-quadrant extension's overlay styles, carried in
-   as they were (mc_gallery_quadrant.py says why); the one addition is the
-   result shown in the top-left zone after a save to a folder.
+   as they were (mc_gallery_quadrant.py says why); the additions are a
+   refused save's tint in the top-left zone and, on a wide preview with a
+   mouse, the pad at the section's end.
 
    Layout: 5 zones on a 6-column grid
    ┌─────────┬─────────┬─────────┐
@@ -726,6 +727,67 @@
 
 .gqa-overlay.gqa-titles-visible .gqa-bl,
 .gqa-cell.gqa-highlight-visible.gqa-bl { border-right: 1px solid rgba(255,255,255,0.12); }
+
+/* The pad (2026-12-01, this extension's own): on a wide preview with a mouse
+   the overlay is a column at one side of the picture -- a grip, then the same
+   five zones -- instead of the whole preview, and the only part of it that
+   takes the pointer. Its height is the picture's part of the preview, less
+   8 px above and below, written by the script (`--gqa-pad-height`), so the
+   thumbnails under the picture stay clear; its side is `data-side`.
+   Always drawn, faintly, so it can be found. */
+.gqa-grip { display: none; }
+
+.gqa-overlay.gqa-pad {
+    inset: auto;
+    top: 8px;
+    height: var(--gqa-pad-height, calc(100% - 16px));
+    width: 240px;
+    grid-template-rows: 18px 1fr 1fr;
+    pointer-events: auto;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+    touch-action: none;
+}
+
+.gqa-overlay.gqa-pad[data-side="left"] { left: 8px; }
+.gqa-overlay.gqa-pad[data-side="right"] { right: 8px; }
+
+.gqa-overlay.gqa-pad .gqa-grip {
+    display: block;
+    grid-column: 1 / 7;
+    grid-row: 1;
+    cursor: grab;
+}
+
+/* Two short lines across the grip's middle. */
+.gqa-overlay.gqa-pad .gqa-grip::before {
+    content: "";
+    display: block;
+    box-sizing: border-box;
+    width: 28px;
+    height: 6px;
+    margin: 6px auto 0;
+    border-top: 2px solid rgba(255, 255, 255, 0.6);
+    border-bottom: 2px solid rgba(255, 255, 255, 0.6);
+}
+
+.gqa-overlay.gqa-pad.gqa-pad-dragging,
+.gqa-overlay.gqa-pad.gqa-pad-dragging .gqa-grip { cursor: grabbing; }
+
+.gqa-overlay.gqa-pad .gqa-tl,
+.gqa-overlay.gqa-pad .gqa-tm,
+.gqa-overlay.gqa-pad .gqa-tr { grid-row: 2; }
+
+.gqa-overlay.gqa-pad .gqa-bl,
+.gqa-overlay.gqa-pad .gqa-br { grid-row: 3; }
+
+.gqa-overlay.gqa-pad .gqa-cell {
+    color: rgba(255, 255, 255, 0.85);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 1);
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    cursor: pointer;
+}
 
 /* ==========================================================================
    Model Chain -- the theme

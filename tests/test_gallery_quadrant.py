@@ -51,10 +51,12 @@ class TestTheSettings:
     def test_the_section_holds_the_switch_the_destination_and_the_folder(self):
         found = quadrant.settings(host_shared())
 
-        assert list(found) == [quadrant.OPT_ENABLED, quadrant.OPT_DESTINATION, quadrant.OPT_FOLDER]
+        assert list(found) == [quadrant.OPT_ENABLED, quadrant.OPT_DESTINATION, quadrant.OPT_FOLDER,
+                               quadrant.OPT_PAD]
         assert found[quadrant.OPT_ENABLED].default is True, "on by default, as the standalone was"
         assert found[quadrant.OPT_DESTINATION].default == quadrant.DESTINATION_BROWSER
         assert found[quadrant.OPT_FOLDER].default == ""
+        assert found[quadrant.OPT_PAD].default is True, "the pad on a wide gallery, on by default"
         assert quadrant.SECTION == ("model_chain_gallery_quadrant", "Model Chain: Gallery Quadrant")
         assert quadrant.DESTINATIONS == (quadrant.DESTINATION_BROWSER, quadrant.DESTINATION_FOLDER)
 
