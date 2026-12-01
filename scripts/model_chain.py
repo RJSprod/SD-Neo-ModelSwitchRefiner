@@ -1197,6 +1197,16 @@ except Exception:
     errors.report("Model Chain: could not register the batch-count override's record",
                   exc_info=True)
 
+# The batch padding's record: the switch turned on once for the new Forge
+# (mc_prompt_padding.switch_on_once), whatever was stored before.
+try:
+    shared.options_templates.update(
+        shared.options_section(mc_prompt_padding.HIDDEN_SECTION,
+                               mc_prompt_padding.hidden_settings(shared)))
+except Exception:
+    errors.report("Model Chain: could not register the batch padding's record",
+                  exc_info=True)
+
 # Gallery Quadrant: the five tap zones over the gallery's preview, carried in
 # from the user's standalone extension, with the top-left zone's destination.
 try:
@@ -2268,7 +2278,9 @@ class ScriptModelChain(scripts.Script):
             decoupled = mode == mc_references.DECOUPLED
             return (
                 gr.update(visible=decoupled),
-                gr.update(visible=decoupled),
+                # Not on a host that sizes every reference itself: Forge's own
+                # Maximum Side Length for Reference Images is the size there.
+                gr.update(visible=decoupled and not mc_references.host_sizes_references()),
                 _reference_notice(mode, target_name, stitch_gallery, decoupled_gallery),
             )
 
@@ -3097,7 +3109,8 @@ class ScriptModelChain(scripts.Script):
                 modules=modules,
                 reference_mode=reference_mode,
                 reference_count=len(self._references[0]) if self._references else 0,
-                reference_max_dim=reference_max_dim,
+                # Recorded only where the slider is the size the pictures had.
+                reference_max_dim=mc_references.decoupled_size(reference_max_dim),
             )
         )
 
@@ -3168,7 +3181,7 @@ class ScriptModelChain(scripts.Script):
         images = mc_references.extract_images(gallery)
         if not images:
             return (), max_dim, "no Stage 2 reference images have been added"
-        return tuple(images), max_dim, ""
+        return tuple(images), mc_references.decoupled_size(max_dim), ""
 
     def process_before_every_sampling(self, p, *args, **kwargs):
         """Record the latent Stage 1 is about to sample from.

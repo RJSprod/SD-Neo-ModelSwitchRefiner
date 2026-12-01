@@ -39,7 +39,10 @@ missing. Every refusal is a sentence the page shows in the zone.
 
 All the settings live in one section, *Model Chain: Gallery Quadrant*
 (:data:`SECTION`): the switch, on by default, as the standalone's was; the
-destination; the folder.
+destination; the folder; and the pad (:data:`OPT_PAD`, on): on a wide
+preview with a mouse the zones are a column at one side of the picture,
+dragged to either side, rather than the whole preview -- the script's to
+draw (``javascript/model_chain_gallery_quadrant.js``, "The pad").
 """
 
 from __future__ import annotations
@@ -74,6 +77,7 @@ SECTION = ("model_chain_gallery_quadrant", "Model Chain: Gallery Quadrant")
 OPT_ENABLED = "model_chain_gallery_quadrant"
 OPT_DESTINATION = "model_chain_gallery_quadrant_destination"
 OPT_FOLDER = "model_chain_gallery_quadrant_folder"
+OPT_PAD = "model_chain_gallery_quadrant_pad"
 
 DESTINATION_BROWSER = "The browser's downloads"
 DESTINATION_FOLDER = "A folder on this machine"
@@ -142,6 +146,16 @@ def settings(shared) -> dict:
             "an absolute path, or one relative to the WebUI's data directory; made if it "
             "is missing. Empty with the folder chosen above, the zone says so instead of "
             "saving"
+        ),
+        OPT_PAD: OptionInfo(
+            True,
+            "On a wide gallery with a mouse, the zones as a pad at one side",
+        ).info(
+            "when the preview is at least 900 px wide and half again as wide as it is tall "
+            "-- the gallery alone, its settings in the Forge Assistant's panel -- the five "
+            "zones are a column 240 px wide at one side of the picture; drag its grip to the "
+            "other side, or click the grip. The rest of the picture does nothing. A phone "
+            "and the split view keep the whole preview"
         ),
     }
 

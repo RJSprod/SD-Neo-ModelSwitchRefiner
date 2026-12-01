@@ -35,10 +35,41 @@ def _interpreter() -> str:
     return python
 
 
-def test_the_row_works_on_a_real_gradio_page():
+BUNDLES = ("stock", "forge")
+"""The Gradio page bundle a live check runs on: stock 4.40.0's, and Forge Neo's.
+
+Forge Neo serves Gradio's ``Blocks`` bundle patched since 2026-11-30
+(``GradioFastPropChangeMiddleware``), so the user's page runs code a stock page
+does not. The ``forge`` run installs Forge's own class, read at run time from
+the checkout ``MC_FORGE_ROOT`` names (``tests/live/forge_bundle.py``), and
+skips without one."""
+
+
+def _environment(bundle: str) -> dict:
+    """The live script's environment for ``bundle``: the Forge checkout passed on or taken out."""
+    environment = dict(os.environ)
+    if bundle == "stock":
+        environment.pop("MC_FORGE_ROOT", None)
+        return environment
+    root = environment.get("MC_FORGE_ROOT", "").strip()
+    if not root:
+        pytest.skip("MC_FORGE_ROOT names no Forge Neo checkout")
+    source = Path(root) / "modules" / "initialize_util.py"
+    try:
+        text = source.read_text(encoding="utf-8")
+    except OSError:
+        pytest.skip(f"MC_FORGE_ROOT has no {source.relative_to(root)}")
+    if "class GradioFastPropChangeMiddleware" not in text:
+        pytest.skip("this Forge Neo has no Gradio bundle patch (before 2026-11-30)")
+    return environment
+
+
+@pytest.mark.parametrize("bundle", BUNDLES)
+def test_the_row_works_on_a_real_gradio_page(bundle):
     python = _interpreter()
+    environment = _environment(bundle)
     run = subprocess.run([python, str(LIVE)], capture_output=True, text=True, timeout=600,
-                         cwd=str(ROOT))
+                         cwd=str(ROOT), env=environment)
     lines = [line for line in run.stdout.splitlines() if line.strip()]
     report = None
     # The script prints one JSON object; Gradio may print a line of its own first.

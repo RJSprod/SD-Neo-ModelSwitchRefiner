@@ -1103,8 +1103,10 @@ class TestTheEditorIsNinetyPercentOfTheWindow:
         assert "resize: none" in text
 
     def test_a_phones_box_is_sixteen_pixels_or_it_zooms_the_page(self):
+        """Sixteen until the reader moves the prompt editor's text size slider
+        (mc_sheet.js, textSizer), whose size is the custom property."""
         assert re.search(r"@media \(pointer: coarse\) \{\s*\.mc-sheet \.mc-sheet-text,\s*"
-                         r"\.mc-sheet \.mc-sheet-mono \{ font-size: 16px; \}", CSS)
+                         r"\.mc-sheet \.mc-sheet-mono \{ font-size: var\(--mc-sheet-text-size, 16px\); \}", CSS)
 
     def test_it_is_sized_by_its_edges_and_not_by_the_viewport_width(self):
         """100vw reaches under the page's scrollbar, where the way out is."""

@@ -35,17 +35,23 @@ STYLE = ROOT / "style.css"
 ORIGIN = "http://forge-quadrant.test"
 IMAGE = "/file=/data/outputs/txt2img-images/2026-10-17/00001-42.png"
 
-HOST_CSS = """
-*, ::before, ::after { box-sizing: border-box; }
-body { margin: 0; background: #111; color: #eee; font: 14px sans-serif; }
-.gradio-gallery { position: relative; width: 640px; margin: 20px; }
-.gradio-gallery > button.preview { display: block; width: 600px; padding: 0; border: 0; background: #222; }
-.gradio-gallery .image-button { display: block; width: 600px; height: 400px; padding: 0; border: 0; background: #333; }
-.gradio-gallery .image-button img { display: block; width: 600px; height: 400px; }
-.gradio-gallery .icon-buttons { position: absolute; top: 4px; right: 4px; z-index: 30; }
-.gradio-gallery .thumbnails { display: flex; height: 60px; }
-.gradio-gallery .thumbnail-item { width: 60px; height: 60px; }
+def host_css(width: int = 600, height: int = 400) -> str:
+    """The gallery's preview: a picture ``width`` by ``height`` with a 60 px
+    strip of thumbnails under it, as Gradio 4.40 draws it."""
+    return f"""
+*, ::before, ::after {{ box-sizing: border-box; }}
+body {{ margin: 0; background: #111; color: #eee; font: 14px sans-serif; }}
+.gradio-gallery {{ position: relative; width: {width + 40}px; margin: 20px; }}
+.gradio-gallery > button.preview {{ display: block; width: {width}px; padding: 0; border: 0; background: #222; }}
+.gradio-gallery .image-button {{ display: block; width: {width}px; height: {height}px; padding: 0; border: 0; background: #333; }}
+.gradio-gallery .image-button img {{ display: block; width: {width}px; height: {height}px; }}
+.gradio-gallery .icon-buttons {{ position: absolute; top: 4px; right: 4px; z-index: 30; }}
+.gradio-gallery .thumbnails {{ display: flex; height: 60px; }}
+.gradio-gallery .thumbnail-item {{ width: 60px; height: 60px; }}
 """
+
+
+HOST_CSS = host_css()
 
 # The gallery in Gradio 4.40's preview shape: button.preview > (.icon-buttons,
 # button.image-button > img, .thumbnails). Built through the DOM, because
@@ -100,10 +106,10 @@ function buildGallery(id, preview) {
 """
 
 
-def page_html(opts: dict) -> str:
+def page_html(opts: dict, css: str = HOST_CSS) -> str:
     build = BUILD_GALLERY % {"image": json.dumps(ORIGIN + IMAGE)}
     return f"""<!doctype html><html><head><meta charset="utf-8">
-<style>{HOST_CSS}</style>
+<style>{css}</style>
 <link rel="stylesheet" href="/style.css">
 </head><body>
 <script>
@@ -191,9 +197,9 @@ class Served:
             route.fulfill(status=404, body="")
 
 
-def open_page(browser, opts=None):
-    page = browser.new_page(viewport={"width": 900, "height": 700})
-    served = Served(page_html(dict(ON, **(opts or {}))))
+def open_page(browser, opts=None, css=HOST_CSS, viewport=None, **context):
+    page = browser.new_page(viewport=viewport or {"width": 900, "height": 700}, **context)
+    served = Served(page_html(dict(ON, **(opts or {})), css))
     page.route(ORIGIN + "/**", served)
     page.goto(ORIGIN + "/")
     page.wait_for_function("!!window.mcGalleryQuadrant")
@@ -210,7 +216,7 @@ STATE = """() => {
     const gallery = document.querySelector("#txt2img_gallery");
     const preview = gallery.querySelector("button.preview");
     const overlays = [...document.querySelectorAll(".gqa-overlay")];
-    const cells = overlays.length ? [...overlays[0].children] : [];
+    const cells = overlays.length ? [...overlays[0].querySelectorAll(".gqa-cell")] : [];
     const icons = gallery.querySelector(".icon-buttons");
     return {
         overlays: overlays.length,
@@ -227,7 +233,7 @@ ZONES = """() => {
     const image = document.querySelector("#txt2img_gallery .image-button").getBoundingClientRect();
     const preview = document.querySelector("#txt2img_gallery button.preview").getBoundingClientRect();
     const overlay = document.querySelector(".gqa-overlay").getBoundingClientRect();
-    const cells = [...document.querySelector(".gqa-overlay").children].map((cell) => {
+    const cells = [...document.querySelector(".gqa-overlay").querySelectorAll(".gqa-cell")].map((cell) => {
         const r = cell.getBoundingClientRect();
         return {cls: cell.className.split(" ")[1], left: r.left - preview.left, top: r.top - preview.top,
                 right: r.right - preview.left, bottom: r.bottom - preview.top,
@@ -412,6 +418,7 @@ class TestTheContract:
         assert names["OPT_DESTINATION"] == quadrant.OPT_DESTINATION
         assert names["DESTINATION_FOLDER"] == quadrant.DESTINATION_FOLDER
         assert names["ROUTE"] == quadrant.ROUTE
+        assert names["OPT_PAD"] == quadrant.OPT_PAD
         page.close()
 
     def test_the_stylesheet_carries_the_standalones_section(self):
@@ -419,7 +426,272 @@ class TestTheContract:
         start = css.index("Model Chain -- Gallery Quadrant")
         section = css[start:]
         for cls in (".gqa-overlay", ".gqa-tl", ".gqa-tm", ".gqa-tr", ".gqa-bl", ".gqa-br", ".gqa-cell",
-                    ".gqa-titles-visible", ".gqa-highlight-visible", ".gqa-refused-visible"):
+                    ".gqa-titles-visible", ".gqa-highlight-visible", ".gqa-refused-visible",
+                    ".gqa-pad", ".gqa-grip"):
             assert cls in section, cls
         assert ".gqa-result-visible" not in section, "a save's result is no longer written into the zone"
         assert ".gradio-gallery > button.preview .icon-buttons" in section
+
+
+# --------------------------------------------------------------------------- #
+# The pad
+# --------------------------------------------------------------------------- #
+
+#: A wide preview: the gallery alone across the window, as it is with the
+#: settings column in the Forge Assistant's panel -- 1200 by 560 with its
+#: thumbnails, more than half again as wide as it is tall.
+WIDE = host_css(1200, 500)
+WIDE_VIEW = {"width": 1300, "height": 800}
+
+PAD = """() => {
+    const preview = document.querySelector("#txt2img_gallery button.preview").getBoundingClientRect();
+    const image = document.querySelector("#txt2img_gallery .image-button").getBoundingClientRect();
+    const overlay = document.querySelector(".gqa-overlay");
+    const box = overlay.getBoundingClientRect();
+    const grip = overlay.querySelector(".gqa-grip");
+    const g = grip.getBoundingClientRect();
+    const cells = {};
+    overlay.querySelectorAll(".gqa-cell").forEach((cell) => {
+        const r = cell.getBoundingClientRect();
+        cells[cell.className.split(" ")[1]] = {x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2,
+                                                color: getComputedStyle(cell).color,
+                                                lit: cell.classList.contains("gqa-highlight-visible")};
+    });
+    return {pad: overlay.classList.contains("gqa-pad"), side: overlay.dataset.side || "",
+            pointer: getComputedStyle(overlay).pointerEvents, transform: overlay.style.transform,
+            left: box.left - preview.left, right: preview.right - box.right, width: box.width,
+            top: box.top - image.top, bottom: image.bottom - box.bottom,
+            gripShown: getComputedStyle(grip).display !== "none", grip: {x: (g.left + g.right) / 2, y: (g.top + g.bottom) / 2,
+                                                                        height: g.height},
+            image: {x: (image.left + image.right) / 2, y: (image.top + image.bottom) / 2},
+            preview: {left: preview.left, right: preview.right, width: preview.width},
+            cells, kept: localStorage.getItem("mc-gallery-quadrant:pad-side")};
+}"""
+
+
+def open_wide(browser, opts=None, **context):
+    return open_page(browser, opts, css=WIDE, viewport=WIDE_VIEW, **context)
+
+
+def pad(page):
+    return page.evaluate(PAD)
+
+
+def drag_grip(page, by, steps=8, hold_ms=0):
+    found = pad(page)
+    page.mouse.move(found["grip"]["x"], found["grip"]["y"])
+    page.mouse.down()
+    page.mouse.move(found["grip"]["x"] + by, found["grip"]["y"], steps=steps)
+    middle = pad(page)
+    if hold_ms:
+        page.wait_for_timeout(hold_ms)
+    page.mouse.up()
+    page.wait_for_timeout(100)
+    return middle
+
+
+class TestThePad:
+    """Asked for on 2026-12-01, with the settings column in the Forge
+    Assistant's panel and the gallery the width of the window: "the gallery
+    buttons overlay ... was never meant for that wide of a page ... allow the
+    user to drag the section of buttons that lives as the overlay from side
+    left or right side, it doesnt need to be full width"."""
+
+    def test_a_wide_preview_with_a_mouse_has_the_zones_as_a_pad_at_the_right(self, browser):
+        page, _ = open_wide(browser)
+        page.wait_for_timeout(300)  # the cells' 0.12 s colour transition
+        found = pad(page)
+
+        assert found["pad"] and found["side"] == "right", found
+        assert found["width"] == 240 and found["right"] == 8, "a column 240 px wide, 8 px in from the right"
+        assert found["top"] == 8 and found["bottom"] == 8, "over the picture's part of the preview, the thumbnails clear"
+        assert found["gripShown"] and found["grip"]["height"] == 18
+        assert found["pointer"] == "auto", "the pad takes the pointer; the rest of the preview is Gradio's"
+        for cls in ("gqa-tl", "gqa-tm", "gqa-tr", "gqa-bl", "gqa-br"):
+            assert found["cells"][cls]["color"] == "rgba(255, 255, 255, 0.85)", "always drawn, so it can be found"
+        # The same five zones in the same places, within the pad.
+        cells = found["cells"]
+        assert cells["gqa-tl"]["x"] < cells["gqa-tm"]["x"] < cells["gqa-tr"]["x"]
+        assert cells["gqa-bl"]["x"] < cells["gqa-br"]["x"] and cells["gqa-tl"]["y"] < cells["gqa-bl"]["y"]
+        page.close()
+
+    def test_each_zone_in_the_pad_does_its_action_and_the_click_goes_no_further(self, browser):
+        page, _ = open_wide(browser)
+        cells = pad(page)["cells"]
+        page.mouse.click(cells["gqa-tl"]["x"], cells["gqa-tl"]["y"])
+        page.wait_for_function("window.downloads.length === 1")
+        for cls in ("gqa-tm", "gqa-tr", "gqa-bl", "gqa-br"):
+            page.mouse.click(cells[cls]["x"], cells[cls]["y"])
+        found = page.evaluate(STATE)
+
+        assert found["downloads"] == ["00001-42.png"]
+        assert found["iconClicks"] == ["Clear"]
+        assert found["calls"] == ["saveImage", "modalImageSwitch:-1", "modalImageSwitch:1"]
+        assert found["documentClicks"] == 0
+        page.close()
+
+    def test_the_rest_of_the_picture_does_nothing(self, browser):
+        """Taken, so it never leaves the preview by surprise as Gradio's own
+        click on the picture would, and nothing else is done."""
+        page, _ = open_wide(browser)
+        found = pad(page)
+        page.mouse.click(found["image"]["x"], found["image"]["y"])           # the middle
+        page.mouse.click(found["preview"]["left"] + 100, found["image"]["y"])  # the far side
+        state = page.evaluate(STATE)
+
+        assert state["calls"] == [] and state["downloads"] == [] and state["iconClicks"] == []
+        assert state["documentClicks"] == 0
+        page.close()
+
+    def test_the_thumbnails_are_still_gradios(self, browser):
+        page, _ = open_wide(browser)
+        page.click("#txt2img_gallery .thumbnail-item >> nth=1")
+
+        assert page.evaluate("window.thumbClicks") == [2]
+        assert page.evaluate("window.calls") == []
+        page.close()
+
+    def test_the_grip_drags_the_pad_and_it_goes_to_the_nearer_side(self, browser):
+        page, _ = open_wide(browser)
+        middle = drag_grip(page, -300)
+        assert middle["transform"] == "translateX(-300px)", "the pad follows the drag"
+        stayed = pad(page)
+        assert stayed["side"] == "right" and stayed["right"] == 8 and stayed["transform"] == "", \
+            "let go nearer its own side, it goes back there"
+
+        drag_grip(page, -800)
+        moved = pad(page)
+        assert moved["side"] == "left" and moved["left"] == 8 and moved["transform"] == "", moved
+        assert moved["kept"] == "left", "the side is kept for the browser"
+        state = page.evaluate(STATE)
+        assert state["calls"] == [] and state["iconClicks"] == [] and state["downloads"] == [], \
+            "a drag is no zone's press"
+
+        drag_grip(page, 2000)
+        back = pad(page)
+        assert back["side"] == "right" and back["right"] == 8, "and back, held inside the preview on the way"
+        page.close()
+
+    def test_a_drag_let_go_over_where_the_grip_lands_is_no_click_on_it(self, browser):
+        """The click a drag ends with is the drag's: let go just where the
+        left pad's grip will be, it is not a click that sends it back."""
+        page, _ = open_wide(browser)
+        found = pad(page)
+        target = found["preview"]["left"] + 8 + 120
+        drag_grip(page, target - found["grip"]["x"])
+        page.wait_for_timeout(300)
+
+        assert pad(page)["side"] == "left" and pad(page)["left"] == 8
+        page.close()
+
+    def test_a_drag_never_leaves_the_preview(self, browser):
+        page, _ = open_wide(browser)
+        middle = drag_grip(page, 3000)
+        assert middle["transform"] == "translateX(0px)", "already at the right: nowhere further to go"
+        middle = drag_grip(page, -3000)
+        assert middle["left"] == 8, "held 8 px inside the preview's left edge"
+        page.close()
+
+    def test_a_click_on_the_grip_sends_the_pad_to_the_other_side(self, browser):
+        page, _ = open_wide(browser)
+        found = pad(page)
+        page.mouse.click(found["grip"]["x"], found["grip"]["y"])
+        assert pad(page)["side"] == "left" and pad(page)["left"] == 8
+        found = pad(page)
+        page.mouse.click(found["grip"]["x"], found["grip"]["y"])
+        assert pad(page)["side"] == "right" and pad(page)["kept"] == "right"
+        assert page.evaluate("window.calls") == [] and page.evaluate("window.iconClicks") == []
+        page.close()
+
+    def test_the_side_is_kept_for_the_next_page(self, browser):
+        page, _ = open_wide(browser)
+        found = pad(page)
+        page.mouse.click(found["grip"]["x"], found["grip"]["y"])
+        page.reload()
+        page.wait_for_function("!!window.mcGalleryQuadrant")
+        update(page)
+
+        assert pad(page)["side"] == "left" and pad(page)["left"] == 8
+        page.close()
+
+    def test_a_zone_is_lit_only_inside_the_pad_and_by_the_pads_own_cells(self, browser):
+        """Read where the two disagree: the picture's top left, which is the
+        whole preview's top-left zone, lights nothing; the pad's top-left
+        cell, at the whole preview's top right, lights its own cell."""
+        page, _ = open_wide(browser)
+        found = pad(page)
+        page.mouse.move(found["preview"]["left"] + 200, found["image"]["y"] - 150, steps=4)
+        assert not any(cell["lit"] for cell in pad(page)["cells"].values()), "the picture outside the pad lights nothing"
+        page.mouse.move(found["cells"]["gqa-tl"]["x"], found["cells"]["gqa-tl"]["y"], steps=4)
+        lit = pad(page)["cells"]
+        assert lit["gqa-tl"]["lit"] and not lit["gqa-tr"]["lit"], lit
+        page.close()
+
+    def test_a_narrow_preview_keeps_the_whole_preview(self, browser):
+        page, _ = open_page(browser)
+        found = page.evaluate(ZONES)
+
+        assert not page.evaluate("document.querySelector('.gqa-overlay').classList.contains('gqa-pad')")
+        assert found["overlay"]["width"] == found["width"]
+        page.close()
+
+    @pytest.mark.parametrize("width, height", [(1000, 840), (800, 400)])
+    def test_a_preview_too_tall_or_too_narrow_keeps_the_whole_preview(self, browser, width, height):
+        """1000 by 900 is the split view's column on a large screen, wide
+        but no wider than it is tall; 800 by 460 is wide for its height but
+        narrow."""
+        page, _ = open_page(browser, css=host_css(width, height), viewport=WIDE_VIEW)
+
+        assert not pad(page)["pad"]
+        page.close()
+
+    def test_a_gallery_the_standalone_listens_to_keeps_the_whole_preview(self, browser):
+        """Its listener reads the whole preview, so a pad there would show
+        zones its clicks are not read by."""
+        page, _ = open_wide(browser)
+        assert pad(page)["pad"]
+        page.evaluate("delete document.querySelector('#txt2img_gallery').dataset.gqaPads")
+        update(page)
+
+        assert not pad(page)["pad"]
+        page.close()
+
+    def test_the_setting_off_keeps_the_whole_preview(self, browser):
+        page, _ = open_wide(browser, {quadrant.OPT_PAD: False})
+        found = page.evaluate(ZONES)
+
+        assert not pad(page)["pad"] and found["overlay"]["width"] == found["width"]
+        assert pad(page)["pointer"] == "none"
+        page.close()
+
+    def test_a_touch_screen_keeps_the_whole_preview(self, browser):
+        page, _ = open_wide(browser, has_touch=True, is_mobile=True)
+
+        assert page.evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches") is False
+        assert not pad(page)["pad"]
+        page.close()
+
+    def test_the_pad_follows_the_preview_s_width(self, browser):
+        page, _ = open_wide(browser)
+        page.evaluate("document.querySelector('#txt2img_gallery > button.preview').style.width = '600px'")
+        page.wait_for_function("!document.querySelector('.gqa-overlay').classList.contains('gqa-pad')")
+        page.evaluate("document.querySelector('#txt2img_gallery > button.preview').style.width = ''")
+        page.wait_for_function("document.querySelector('.gqa-overlay').classList.contains('gqa-pad')")
+        page.close()
+
+    def test_an_update_on_a_settled_page_changes_nothing(self, browser):
+        """Forge runs every after-update callback a quarter second after any
+        change to the page, so one that writes on every run is a loop
+        (CLAUDE.md's trap)."""
+        page, _ = open_wide(browser)
+        update(page)
+        page.evaluate("""() => {
+            window.changes = [];
+            new MutationObserver((records) => window.changes.push(...records.map((r) => r.type + ":" + r.attributeName)))
+                .observe(document.body, {childList: true, subtree: true, attributes: true});
+        }""")
+        update(page, 3)
+        page.wait_for_timeout(100)
+
+        assert page.evaluate("window.changes") == []
+        page.close()

@@ -4994,3 +4994,23 @@ rule spares it. `documentKey` leaves Escape to an open sheet, which takes it on 
 window first anyway. `TestTheGearInTheAssistantsDock` in `tests/test_sheet_layout.py`
 holds both: the gear pressed in the docked column, the edge tapped, the panel still
 open and the text in the box.
+
+## 3.59 The prompt editor's text size (2026-12-01)
+
+The user, of the gear's editor: "i want that view to have a text size slider that
+is remembered for that view. i need that so i can easily see the text i am editing.
+the default browser size is too small." `mc_sheet.js`'s prompt editor
+(`prompt()`, so the gear's view and Mini Paint NEO's Send to WanGP editor alike)
+has a slider at the start of its foot, between a small and a large A
+(`textSizer`): 12 to 40 pixels, a step a notch, the keyboard's arrows moving it as
+the slider's own. It writes one custom property on the sheet,
+`--mc-sheet-text-size`, which the box and an Enhance result read and nothing else
+does, so the title, the buttons and the slider stay as they are; the stylesheet's
+own size (15 px, 16 on a coarse pointer, so a phone still does not zoom on the box)
+is the property's fallback and what the slider shows until it is moved. The size
+is kept in the browser per view, `localStorage["mc-sheet:text-size:<name>"]`: the
+gear's four boxes open one view (`forge-prompt`), Mini Paint's another
+(`wangp-prompt`); a kept size outside the range is not used, and a browser that
+keeps nothing still sizes the editor that is open. The system prompt editors have
+no slider: the user asked for the gear's view. `TestTheTextSize` in
+`tests/test_sheet_layout.py` holds it, in Chromium.

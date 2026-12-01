@@ -29,6 +29,8 @@ import sys
 import time
 from pathlib import Path
 
+import forge_bundle
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # What the panel writes first in every message (mc_llm_chat_panel._meta), and
@@ -132,8 +134,10 @@ def main() -> int:
 
     demo = build()
     port = free_port()
-    demo.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True,
-                quiet=True, show_api=False, share=False)
+    app, _url, _share = demo.launch(server_name="127.0.0.1", server_port=port,
+                                    prevent_thread_lock=True, quiet=True, show_api=False,
+                                    share=False)
+    bundle = forge_bundle.install(app)
     url = f"http://127.0.0.1:{port}/"
     found: dict = {}
     errors: list = []
@@ -153,6 +157,8 @@ def main() -> int:
                     if message.type == "error" and "Failed to load resource" not in message.text else None)
             page.goto(url)
             page.wait_for_selector('#mc-llm-chat-transcript button[data-testid="bot"]', timeout=30000)
+            if bundle == "forge":
+                found["forge_bundle_served"] = forge_bundle.served(page)
             # The script wires after the host's update; give it its frame.
             page.wait_for_function(
                 'document.querySelectorAll("#mc-llm-chat-transcript .mc-llm-message-actions").length >= 1',
@@ -281,6 +287,8 @@ def main() -> int:
             found["clipboard"] in ("Blue, on a clear day.",) or str(found["clipboard"]).startswith("unavailable"),
         "no page errors": not errors,
     }
+    if bundle == "forge":
+        checks["Forge's patched Gradio bundle is the page's"] = bool(found.get("forge_bundle_served"))
     found["checks"] = checks
     found["errors"] = errors
     print(json.dumps(found, indent=1, default=str))

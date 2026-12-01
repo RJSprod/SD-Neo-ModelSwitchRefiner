@@ -48,6 +48,16 @@
  * The layer is the dialog (role="dialog", aria-modal): focus mode's path rule
  * spares whatever says it is one, and so does the assistant's tap outside.
  *
+ * THE PROMPT EDITOR'S TEXT SIZE IS THE READER'S. Asked on 2026-12-01: "i want
+ * that view to have a text size slider that is remembered for that view. i
+ * need that so i can easily see the text i am editing. the default browser
+ * size is too small." A slider between a small and a large A at the start of
+ * the editor's foot sets the size of the box and of an Enhance result beside
+ * it, and the browser keeps it for that view -- the sheet's name, so the
+ * gear's boxes (all four are "forge-prompt") share one size and Mini Paint's
+ * Send to WanGP editor keeps its own. Until it is moved the box has the
+ * stylesheet's size, which the slider shows.
+ *
  * CLOSING NEVER THROWS TYPING AWAY. A prompt editor closed by Escape, the
  * edge or the cross keeps what was typed, as Done does; only Cancel puts the
  * text back. A system prompt with an unsaved change asks first: save,
@@ -98,6 +108,12 @@ window.mcSheet = window.mcSheet || (function () {
         ["img2img_neg_prompt", "Negative prompt", "img2img", "img2img_negative_token_counter"]
     ];
     const NOTES_KEPT = 30;
+    //: The prompt editor's text size, in CSS pixels, kept per view (the
+    //: sheet's name) in this browser under TEXT_SIZE_KEY + name.
+    const TEXT_SIZE_KEY = "mc-sheet:text-size:";
+    const TEXT_SIZE_MIN = 12;
+    const TEXT_SIZE_MAX = 40;
+    const TEXT_SIZE_VAR = "--mc-sheet-text-size";
 
     const S = {
         //: The sheets open now, bottom first.
@@ -586,6 +602,67 @@ window.mcSheet = window.mcSheet || (function () {
     }
 
     /* ------------------------------------------------------------------ */
+    /* The prompt editor's text size                                        */
+    /* ------------------------------------------------------------------ */
+
+    /** The size this browser keeps for the view called ``name``, or 0. */
+    function keptTextSize(name) {
+        let value = 0;
+        try { value = Number(window.localStorage.getItem(TEXT_SIZE_KEY + name)); } catch (e) { return 0; }
+        if (!isFinite(value) || value < TEXT_SIZE_MIN || value > TEXT_SIZE_MAX) { return 0; }
+        return Math.round(value);
+    }
+
+    function keepTextSize(name, size) {
+        try { window.localStorage.setItem(TEXT_SIZE_KEY + name, String(size)); } catch (e) { /* this page keeps it */ }
+    }
+
+    /**
+     * A text size slider at the start of ``sheet``'s foot for ``box``, kept for
+     * the sheet's view. The size is a custom property on the sheet the box and
+     * an Enhance result read, so nothing else in the sheet changes size.
+     */
+    function textSizer(sheet, box) {
+        const holder = el("label", CLASS + "-size");
+        holder.title = "Text size";
+        const small = el("span", CLASS + "-size-small", "A");
+        const large = el("span", CLASS + "-size-large", "A");
+        small.setAttribute("aria-hidden", "true");
+        large.setAttribute("aria-hidden", "true");
+        const range = document.createElement("input");
+        range.type = "range";
+        range.className = CLASS + "-size-range";
+        range.min = String(TEXT_SIZE_MIN);
+        range.max = String(TEXT_SIZE_MAX);
+        range.step = "1";
+        range.setAttribute("aria-label", "Text size");
+        holder.appendChild(small);
+        holder.appendChild(range);
+        holder.appendChild(large);
+        sheet.start.appendChild(holder);
+
+        function apply(size) {
+            sheet.dialog.style.setProperty(TEXT_SIZE_VAR, size + "px");
+            sheet.dialog.dataset.textSize = String(size);
+            range.setAttribute("aria-valuetext", size + " pixels");
+        }
+
+        const kept = keptTextSize(sheet.name);
+        if (kept) { apply(kept); }
+        // Shown at the size the box has: the kept one, else the stylesheet's.
+        const drawn = Math.round(parseFloat(getComputedStyle(box).fontSize)) || 15;
+        range.value = String(kept || Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, drawn)));
+        if (!kept) { range.setAttribute("aria-valuetext", range.value + " pixels"); }
+        range.addEventListener("input", function () {
+            const size = Math.round(Number(range.value));
+            if (!(size >= TEXT_SIZE_MIN && size <= TEXT_SIZE_MAX)) { return; }
+            apply(size);
+            keepTextSize(sheet.name, size);
+        });
+        return range;
+    }
+
+    /* ------------------------------------------------------------------ */
     /* The prompt editor                                                    */
     /* ------------------------------------------------------------------ */
 
@@ -675,6 +752,7 @@ window.mcSheet = window.mcSheet || (function () {
         const enhanceButton = o.enhance ? button(CLASS + "-enhance", "Enhance", "Write this prompt through the enhancer and show what it wrote") : null;
         const systemButton = typeof o.systemPrompt === "function"
             ? button(CLASS + "-system-open", "System prompt", "Edit the instructions the enhancer writes under") : null;
+        textSizer(sheet, box);
         if (enhanceButton) { sheet.start.appendChild(enhanceButton); }
         if (systemButton) { sheet.start.appendChild(systemButton); }
         const cancelButton = button(CLASS + "-cancel", "Cancel", "Put the text back as it was and close");

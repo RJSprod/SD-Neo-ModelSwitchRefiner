@@ -20,6 +20,14 @@
 // The class names and the data markers are the standalone's: a page where it
 // is still enabled draws one overlay, because whichever script reaches a
 // gallery first marks it and the other skips it.
+//
+// The second change, 2026-12-01: on a wide preview with a mouse the five
+// zones are a PAD at one side of the picture rather than the whole of it --
+// "the gallery buttons overlay ... was never meant for that wide of a page
+// ... allow the user to drag the section of buttons that lives as the
+// overlay from side left or right side, it doesnt need to be full width"
+// (the gallery alone, its settings column in the Forge Assistant's panel).
+// See "The pad" below.
 
 (function () {
     "use strict";
@@ -42,6 +50,21 @@
 
     var TITLE_DOWNLOAD = "⬇ Download";
     var TITLE_FOLDER   = "⬇ Folder";
+
+    // The pad (see "The pad" below). A preview at least PAD_FROM_PX wide and
+    // PAD_ASPECT times as wide as it is tall -- the gallery alone across the
+    // window, not the split view's column -- with a mouse.
+    var OPT_PAD      = "model_chain_gallery_quadrant_pad";
+    var PAD_FROM_PX  = 900;
+    var PAD_ASPECT   = 1.5;
+    var PAD_INSET    = 8;
+    var PAD_SIDE_KEY = "mc-gallery-quadrant:pad-side";
+    var MOUSE        = "(hover: hover) and (pointer: fine)";
+    // A press on the grip that moves this far is a drag; less is a click,
+    // which sends the pad to the other side.
+    var DRAG_PX      = 4;
+    // The click a drag ends with arrives this soon after it, and is the drag's.
+    var DRAG_CLICK_MS = 400;
 
     function setting(name, fallback) {
         try {
@@ -163,9 +186,12 @@
     //  Action dispatcher
     // ------------------------------------------------------------------ //
     function galleryZoneAction(evt, imageButton, galleryEl) {
-        var zone = getZoneIndex(evt, imageButton);
+        zoneAction(getZoneIndex(evt, imageButton), imageButton, galleryEl);
+    }
+
+    function zoneAction(zone, imageButton, galleryEl) {
         if (zone === ZONE_TL) {
-            var img = imageButton.querySelector("img");
+            var img = imageButton && imageButton.querySelector("img");
             if (!img) return;
             if (savesToFolder()) gallerySaveToFolder(img.src, galleryEl);
             else galleryDownloadToBrowser(img.src);
@@ -210,9 +236,13 @@
     function attachGalleryListener(galleryEl) {
         if (galleryEl.dataset.gqaAttached) return;
         galleryEl.dataset.gqaAttached = true;
+        // This copy's listener, which reads the pad; the standalone's reads
+        // only the whole preview, so a pad is drawn only under this one.
+        galleryEl.dataset.gqaPads = "1";
         galleryEl.addEventListener("click", function (evt) {
             if (!enabled())       return;
             if (evt.button !== 0) return;
+            if (padClick(evt, galleryEl)) return;
             var imageBtn = findImageButton(evt.target, galleryEl);
             if (!imageBtn) return;
             evt.preventDefault();
@@ -270,14 +300,21 @@
         }
 
         previewButton.addEventListener("mousemove", function (evt) {
-            // Use the image-button's rect so zone boundaries match click detection
-            var imageBtn = previewButton.querySelector("button.image-button");
-            var referenceEl = imageBtn || previewButton;
-            var idx = getZoneIndex(evt, referenceEl);
+            var idx;
+            var pad = padOf(previewButton);
+            if (pad) {
+                // The pad's own cells, and none outside it.
+                idx = padZoneAt(pad, evt.clientX, evt.clientY);
+            } else {
+                // Use the image-button's rect so zone boundaries match click detection
+                var imageBtn = previewButton.querySelector("button.image-button");
+                var referenceEl = imageBtn || previewButton;
+                idx = getZoneIndex(evt, referenceEl);
+            }
             if (idx !== lastIdx) {
                 if (lastIdx !== -1) resetCell(lastIdx);
                 lastIdx = idx;
-                showCell(idx);
+                if (idx !== -1) showCell(idx);
             }
         });
         previewButton.addEventListener("mouseleave", function () {
@@ -310,9 +347,169 @@
             overlay.appendChild(cell);
             cells.push(cell);
         });
+        // The pad's grip, drawn only while the overlay is a pad.
+        var grip = document.createElement("div");
+        grip.className = "gqa-grip";
+        grip.title = "Drag to either side, or click to send it to the other side";
+        overlay.appendChild(grip);
         previewButton.appendChild(overlay);
         setupOverlayHints(previewButton, overlay);
         setupCellHighlights(previewButton, cells);
+        setupPadDrag(previewButton, overlay, grip);
+        if (typeof ResizeObserver === "function") {
+            // The preview's own size, which this never sets.
+            new ResizeObserver(function () { layoutPad(previewButton); }).observe(previewButton);
+        }
+        layoutPad(previewButton);
+    }
+
+    // ------------------------------------------------------------------ //
+    //  The pad
+    //  On a preview at least PAD_FROM_PX wide and PAD_ASPECT times as wide as
+    //  it is tall, with a mouse (a phone and the split view's column keep the
+    //  whole preview), the overlay is a column at one side of the picture:
+    //  a grip, then the same five zones in the same places within it. A
+    //  click is read against the pad's cells; a click on the picture outside
+    //  the pad is taken and does nothing, so it never leaves the preview by
+    //  surprise (Gradio's own click on the picture would). The grip drags the
+    //  pad along the preview, and where it is let go it goes to the nearer
+    //  side; a click on the grip sends it to the other side. The side is kept
+    //  per browser. Only the pad itself takes the pointer, so the thumbnails
+    //  under the picture are Gradio's as ever.
+    // ------------------------------------------------------------------ //
+    function finePointer() {
+        try { return !!(window.matchMedia && window.matchMedia(MOUSE).matches); } catch (e) { return false; }
+    }
+
+    function padSide() {
+        try { return window.localStorage.getItem(PAD_SIDE_KEY) === "left" ? "left" : "right"; } catch (e) { return "right"; }
+    }
+
+    function keepPadSide(side) {
+        try { window.localStorage.setItem(PAD_SIDE_KEY, side); } catch (e) { /* this page's alone */ }
+    }
+
+    function padAllowed(previewButton) {
+        var owner = previewButton.closest ? previewButton.closest("[data-gqa-attached]") : null;
+        return !!owner && owner.dataset.gqaPads === "1";
+    }
+
+    function padWanted(previewButton) {
+        if (!enabled() || !setting(OPT_PAD, true) || !finePointer()) return false;
+        var width = previewButton.clientWidth, height = previewButton.clientHeight;
+        return width >= PAD_FROM_PX && width >= height * PAD_ASPECT;
+    }
+
+    /** This preview's overlay when it is a pad, or null. */
+    function padOf(previewButton) {
+        var overlay = previewButton && previewButton.querySelector(".gqa-overlay");
+        return overlay && overlay.classList.contains("gqa-pad") ? overlay : null;
+    }
+
+    // This runs after every update the host makes and on every change of the
+    // preview's size, so it writes only what changed (a class or an attribute
+    // written again is a mutation every observer on the page hears; a style
+    // property set to the value it holds is none).
+    function layoutPad(previewButton) {
+        var overlay = previewButton.querySelector(".gqa-overlay");
+        if (!overlay || !overlay.querySelector(".gqa-grip")) return;  // the standalone's
+        var on = padAllowed(previewButton) && padWanted(previewButton);
+        if (overlay.classList.contains("gqa-pad") !== on) overlay.classList.toggle("gqa-pad", on);
+        if (!on) return;
+        var side = padSide();
+        if (overlay.dataset.side !== side) overlay.dataset.side = side;
+        // The picture's part of the preview, which Gradio puts first in it:
+        // the thumbnails under it stay clear.
+        var image = previewButton.querySelector("button.image-button");
+        var height = image ? image.offsetHeight : previewButton.clientHeight;
+        overlay.style.setProperty("--gqa-pad-height", Math.max(0, height - 2 * PAD_INSET) + "px");
+    }
+
+    function inside(rect, x, y) {
+        return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+    }
+
+    /** The zone under a point in the pad's cells, or -1. */
+    function padZoneAt(pad, x, y) {
+        var first = pad.querySelector(".gqa-tl"), last = pad.querySelector(".gqa-br");
+        if (!first || !last) return -1;
+        var a = first.getBoundingClientRect(), b = last.getBoundingClientRect();
+        var area = {left: a.left, top: a.top, right: b.right, bottom: b.bottom};
+        if (!inside(area, x, y)) return -1;
+        return zoneAt(x - area.left, y - area.top, area.right - area.left, area.bottom - area.top);
+    }
+
+    /** A click while the preview is a pad: true when the pad has taken it. */
+    function padClick(evt, galleryEl) {
+        var previewButton = galleryEl.querySelector("button.preview");
+        var pad = padOf(previewButton);
+        if (!pad) return false;
+        var take = function () {
+            evt.preventDefault();
+            evt.stopPropagation();
+            evt.stopImmediatePropagation();
+            return true;
+        };
+        if (pad.gqaDragged && Date.now() - pad.gqaDragged < DRAG_CLICK_MS) return take();
+        var grip = pad.querySelector(".gqa-grip");
+        if (grip && inside(grip.getBoundingClientRect(), evt.clientX, evt.clientY)) {
+            take();
+            movePad(previewButton, pad, pad.dataset.side === "left" ? "right" : "left");
+            return true;
+        }
+        var zone = padZoneAt(pad, evt.clientX, evt.clientY);
+        if (zone !== -1) {
+            take();
+            zoneAction(zone, previewButton.querySelector("button.image-button"), galleryEl);
+            return true;
+        }
+        // The rest of the picture does nothing; the thumbnails are Gradio's.
+        if (findImageButton(evt.target, galleryEl)) return take();
+        return false;
+    }
+
+    function movePad(previewButton, pad, side) {
+        keepPadSide(side);
+        pad.style.transform = "";
+        layoutPad(previewButton);
+    }
+
+    function setupPadDrag(previewButton, overlay, grip) {
+        var drag = null;
+        grip.addEventListener("pointerdown", function (evt) {
+            if (!overlay.classList.contains("gqa-pad")) return;
+            if (!evt.isPrimary || (evt.pointerType === "mouse" && evt.button !== 0)) return;
+            // No selection and no native drag of the picture under it.
+            evt.preventDefault();
+            var box = overlay.getBoundingClientRect(), room = previewButton.getBoundingClientRect();
+            drag = {id: evt.pointerId, x: evt.clientX, moved: false,
+                    min: room.left + PAD_INSET - box.left,
+                    max: room.right - PAD_INSET - box.right,
+                    left: box.left, width: box.width, room: room};
+            try { grip.setPointerCapture(evt.pointerId); } catch (e) { /* gone already */ }
+        });
+        grip.addEventListener("pointermove", function (evt) {
+            if (!drag || evt.pointerId !== drag.id) return;
+            var dx = evt.clientX - drag.x;
+            if (!drag.moved && Math.abs(dx) < DRAG_PX) return;
+            if (!drag.moved) { drag.moved = true; overlay.classList.add("gqa-pad-dragging"); }
+            drag.dx = Math.max(drag.min, Math.min(drag.max, dx));
+            overlay.style.transform = "translateX(" + drag.dx + "px)";
+        });
+        var end = function (evt, cancelled) {
+            if (!drag || evt.pointerId !== drag.id) return;
+            var done = drag;
+            drag = null;
+            overlay.classList.remove("gqa-pad-dragging");
+            if (!done.moved) return;  // a click: the click itself moves it
+            overlay.gqaDragged = Date.now();
+            if (cancelled) { overlay.style.transform = ""; return; }
+            // Let go: the nearer side.
+            var middle = done.left + (done.dx || 0) + done.width / 2;
+            movePad(previewButton, overlay, middle < done.room.left + done.room.width / 2 ? "left" : "right");
+        };
+        grip.addEventListener("pointerup", function (evt) { end(evt, false); });
+        grip.addEventListener("pointercancel", function (evt) { end(evt, true); });
     }
 
     // The top-left title follows the destination setting, which can change
@@ -336,8 +533,10 @@
         gradioApp().querySelectorAll(".gradio-gallery > button.preview").forEach(function (previewButton) {
             attachQuadrantOverlay(previewButton);
             syncTitle(previewButton);
+            layoutPad(previewButton);
         });
     }
+
 
     if (typeof onAfterUiUpdate === "function") {
         onAfterUiUpdate(function () {
@@ -349,6 +548,7 @@
         OPT_ENABLED: OPT_ENABLED, OPT_DESTINATION: OPT_DESTINATION,
         DESTINATION_FOLDER: DESTINATION_FOLDER, ROUTE: ROUTE,
         TITLE_DOWNLOAD: TITLE_DOWNLOAD, TITLE_FOLDER: TITLE_FOLDER,
+        OPT_PAD: OPT_PAD, PAD_FROM_PX: PAD_FROM_PX, PAD_ASPECT: PAD_ASPECT, PAD_SIDE_KEY: PAD_SIDE_KEY,
         zoneAt: zoneAt, update: update,
     };
 })();

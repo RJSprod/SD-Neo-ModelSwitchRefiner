@@ -449,10 +449,21 @@ Order matters and is never rearranged. The Decoupled gallery has the same
 append / replace / delete / clear controls as ImageStitch's, so a set can be
 built and reordered without leaving the panel.
 
-Pass Through only ever *reads* ImageStitch's gallery, and uses ImageStitch's own
-**Maximum Side Length** for sizing. Your Stage 1 selection is never cleared,
-reordered or replaced. Decoupled has its own maximum-side-length slider, since
-Model Chain owns that set.
+Pass Through only ever *reads* ImageStitch's gallery, and leaves the sizing to
+ImageStitch's own rule. On a Forge Neo from before 2026-11-12 that is
+ImageStitch's **Maximum Side Length**. Since then ImageStitch has no size of its
+own (Forge's `caaa2cca`): every engine sizes a reference itself, by **Maximum
+Side Length for Reference Images** on the Settings page, and Pass Through hands
+the pictures over as they are, so they are sized exactly as ImageStitch's own
+are. Your Stage 1 selection is never cleared, reordered or replaced. Decoupled
+has its own maximum-side-length slider, since Model Chain owns that set -- on a
+Forge Neo from before 2026-11-12. Since then the slider is not shown: Forge
+sizes every reference picture by its own **Maximum Side Length for Reference
+Images**, by area rather than by the longest side (a smaller picture is scaled
+up to it), so Decoupled hands its pictures over as they are too, and they are
+sized once, by Forge's rule, as ImageStitch's and the img2img input's are. A
+picture capped to the slider first was sized twice, the second time back up.
+Change that setting on the Settings page to make every reference smaller.
 
 **Which models can use them.** Reference conditioning is an engine feature, not
 a universal one:
@@ -592,8 +603,8 @@ what it says of itself were rewritten for readability.
 - **Count each image once in Forge's VRAM request at CFG 1** (default **on**,
   pinned to the Forge build it was turned on with) — see
   [Counting each image once at CFG 1](#counting-each-image-once-at-cfg-1).
-- **Pad a batch's prompts to the longest, as Forge did before October 30**
-  (default **on**) — see
+- **Pad a batch's prompts to the longest, so a batch with wildcards runs as one
+  pass** (default **on**) — see
   [A batch's prompts of different lengths](#a-batchs-prompts-of-different-lengths).
 - **Keep Stage 1's text encoder and VAE in VRAM during Stage 2** (default on) —
   see [Pinning Stage 1's encoders](#pinning-stage-1s-encoders).
@@ -1636,70 +1647,72 @@ host's flag either way, so it always says what the host will actually ask.
 ##### A batch's prompts of different lengths
 
 Before every sampling step Forge stacks the conditioning of every image in the
-batch into one tensor. When the images' prompts differ in length — a wildcard
-picked per image does that — they have to be made one length first. Until
-2026-10-30 Forge Neo padded the shorter ones to the longest with copies of their
-last token. Its commit `49bc706` ("batching") repeats every prompt whole
-instead, up to the least common multiple of all the lengths, with no limit. For
-CLIP's 77-token chunks that multiple stays small. Krea 2's text encoder gives
-every token 12 layers × 2560 float32 values (120 KiB), unpadded, and two prompts
-a few tokens apart become tens of thousands of tokens each:
+batch. When the images' prompts differ in length — a wildcard picked per image
+does that — they cannot be stacked as they are, and what Forge Neo does with
+them has changed twice:
 
-| Prompt lengths | Padded (before 2026-10-30) | Repeated (Forge since) |
+| Forge Neo | Prompts of different lengths | A batch of two, 250 and 254 tokens, on Krea 2 |
 |---|---|---|
-| 250 and 254 tokens | 254 each, 0.06 GB for a batch of two | 31,750 each, 7.3 GB |
-| 300 and 301 tokens | 301 each, 0.07 GB | 90,300 each, 20.7 GB |
+| Until 2026-10-30 | Padded to the longest with copies of their last token | One model pass a step, 254 tokens each |
+| 2026-10-30 (`49bc706`) | Repeated whole up to the least common multiple of the lengths | 31,750 tokens each, 7.3 GB: out of memory |
+| Since 2026-10-31 (`2d79fc2f`) | Grouped by length, each group a model pass of its own | Two model passes a step, one image each |
 
-Forge builds that in system RAM and moves it onto the card beside the model,
-which then has to attend over all of it. Every wildcard batch above one ran a
-24 GB card out of memory, and the same batch without the wildcard worked.
+Krea 2's text encoder gives every token 12 layers × 2560 float32 values
+(120 KiB), unpadded, which is why the repeat ran a 24 GB card out of memory on
+every wildcard batch above one. Forge's grouping since 2026-10-31 is bounded and
+exact — each image is what its prompt gives alone — but a batch whose prompts
+are all of different lengths is then one pass per image every step, the batch
+in name only; above CFG 1 the negative prompts cannot join those passes either.
 
-**Pad a batch's prompts to the longest, as Forge did before October 30**, under
-Settings → Model Chain, default **on**, puts the old padding back. Forge's
-`stack_conds` is wrapped: a call whose prompts differ only in length gets the
-old code's result exactly, and every other call, including every batch whose
-prompts are one length, is Forge's own. Off leaves Forge's repeat. The switch is
-read on every call, so a change applies from the next sampling step.
+**Pad a batch's prompts to the longest, so a batch with wildcards runs as one
+pass**, under Settings → Model Chain, default **on**, puts the old padding back
+on every one of those builds: the shorter prompts are padded as Forge padded
+them before 2026-10-30 and the batch is stacked into one tensor, so it is one
+model pass, as a batch without wildcards is. Every other batch, including every
+batch whose prompts are one length, is Forge's own. The cost is the old one: a
+shorter prompt sees a few copies of its last token, so its image differs very
+slightly from the same prompt made alone. Off leaves Forge's own way. The
+switch is read on every call, so a change applies from the next sampling step.
 
-It is not pinned to a Forge build the way counting each image once is: a pin
-would turn it off at every Forge update and bring the error back until the
-switch was turned off and on again. It is tied to the host by what the host
-does instead. At every start Forge's function is asked what it makes of a
-3-token and a 5-token tensor: 15 tokens back is the repeat this was written
-against, 5 is the padding it puts back (a Forge that pads again, or caps the
-repeat, is padded exactly as before), and any other answer leaves Forge's
-function alone, with a warning in the log that the padding is off on that build.
+The padding is **on after the update to the new Forge whatever the switch said
+before**: a WebUI whose settings had it off — saved while it was on its way to
+being retired, or turned off to compare — is switched on once at the first
+start of this build, the log saying so, and the change written to the settings
+file. That happens once (a hidden record, `model_chain_pad_batch_prompts_record`,
+says when and what the switch had been); turned off afterwards, it stays off,
+and no later update of Forge or of this extension turns it on again.
+
+How much faster one pass is than a pass per length depends on how busy the card
+already is with one image; it was not measured on a GPU. To see it on yours,
+generate a batch of two at a fixed seed twice with the switch off — once with a
+plain prompt, once with a wildcard whose picks differ in length — and compare
+the seconds per step: the plain prompt's is what the padding gives the wildcard
+batch.
+
+Forge's function is wrapped where it stacks: `stack_conditioning` since
+2026-10-31, `stack_conds` on the 2026-10-30 build. It is not pinned to a Forge
+build the way counting each image once is; it is tied to the host by what the
+host does. At every start the function is asked what it makes of a 3-token and
+a 5-token tensor: the two handed back unstacked is the grouping, 15 tokens the
+repeat, 5 the padding (a Forge that pads itself is padded exactly as before),
+and any other answer leaves Forge's function alone, with a warning in the log
+that the padding is off on that build — Forge changed the function again, and
+its new code is to be read.
 
 The log:
 
 ```
-Model Chain: Forge repeats a batch's prompts of different lengths up to a common
-             multiple of their lengths; they are padded to the longest instead, as
-             Forge did before 2026-10-30
+Model Chain: Forge runs a batch's prompts of different lengths as a model pass for
+             each length; they are padded to the longest instead, so the batch is
+             one pass, as Forge did before 2026-10-30
 Model Chain: a batch's prompts were 250 and 254 tokens long and were padded to 254,
-             as Forge did before 2026-10-30; Forge's own stacking would have repeated
-             each to 31,750 tokens, 7.3 GB for the batch
+             as Forge did before 2026-10-30; Forge's own batching would have run 2
+             model passes a step in place of one
 ```
 
-The second line is said once a session for each set of lengths.
-
-**Once Forge Neo fixes this itself, the padding is retired.** It exists only
-because of Forge's `49bc706`. Forge has fixed it when its own stacking no longer
-repeats a batch's prompts past four times the shortest: it pads them again,
-caps the repeat as its cond/uncond batching does, or batches them some other
-bounded way. The start of the log then says so in place of the first line
-above:
-
-```
-Model Chain: Forge pads a batch's prompts of different lengths itself on this build,
-             so the extension's padding changes nothing here; once Forge Neo's own
-             releases do this again, the padding can be retired
-```
-
-or warns that Forge's answer was not one this extension knows, which means
-Forge changed the function and its new code is to be read. To confirm, turn the
-switch off and generate a wildcard batch above one; if it fits, the padding is
-removed from the extension in the next round.
+The second line is said once a session for each set of lengths. On the
+2026-10-30 build the first line says Forge *repeats* the prompts and the second
+gives the size the repeat would have built.
 
 ##### What the pass really used
 
@@ -8190,6 +8203,27 @@ and clear icons over the picture are hidden. The overlay covers the whole
 preview, thumbnail strip included, as the standalone drew it; the clicks are
 read against the picture itself.
 
+**On a wide gallery with a mouse, the zones are a pad at one side.** With the
+settings column in the Forge Assistant's panel, the gallery is the width of the
+window, and five zones across the whole of it made nearly every click on the
+picture do something. So when the preview is at least 900 px wide and half
+again as wide as it is tall, and the pointer is a mouse, the overlay is a
+column 240 px wide at one side of the picture, 8 px in from the preview's
+edges and as tall as the picture (the thumbnails under it stay clear): a
+grip along its top, then the same five zones in the same places within it,
+always faintly drawn so it can be found. A click is read against the pad's
+cells; a click on the picture outside the pad does nothing (it is taken, so it
+never leaves the preview by surprise as Gradio's own click on the picture
+would). **Drag the grip** along the preview and let go: the pad goes to the
+nearer side. **Click the grip** and it goes to the other side. It starts on
+the right, and the side is kept for the browser. A phone, a touch screen and
+the split view's column (no wider than it is tall) keep the whole preview, as
+does **On a wide gallery with a mouse, the zones as a pad at one side**
+switched off in the same Settings section (on by default). The pad follows
+the preview's size as it changes. It is drawn only under this extension's
+own listener: a gallery the standalone extension reached first keeps the
+whole preview, because the standalone reads its clicks that way.
+
 The script, the stylesheet section and the markers it leaves are the
 standalone's own, so a page with that extension still enabled draws one overlay
 and takes one action: whichever script reaches a gallery first marks it and the
@@ -8462,6 +8496,14 @@ text in the pop-over; **Done** (or Escape, or the edge, or the cross) writes it
 back as typing would, **Cancel** leaves the box as it was. A tap into the box
 itself types there, as it always did. The gear works where the box is: on the
 page, or in the Forge Assistant's panel with the settings column docked.
+
+**Text size.** The prompt editor has a slider between a small and a large **A**
+at the start of its bottom row (since 2026-12-01): it sizes the text in the box,
+and an Enhance result beside it, from 12 to 40 pixels, and nothing else in the
+pop-over. Your browser keeps the size for that view: the gear's four boxes share
+one, and Mini Paint NEO's Send to WanGP editor keeps its own. Until you move it
+the box has the pop-over's own size (15 pixels, 16 on a touch screen), which the
+slider shows. The system prompt editors have no slider.
 
 ## LoRA Viewer
 
@@ -9313,7 +9355,7 @@ dispatched at the real listener list has to reach the native submission, no
 timer may be armed by a press or by an hour of nobody touching anything, and the
 hidden roll button the old gate pressed has to go unpressed. Those are the
 properties that make a generation survive a hidden tab and a closed one. It
-skips where node is absent, as `tests/test_llm_studio_js.py` does. `tests/test_llm_studio_live.py` goes one step further for the conversation's action row: it runs the real script on a real Gradio 4.40.0 page in Chromium (`tests/live/llm_studio_row_live.py`) when `MC_GRADIO_PYTHON` names a venv that has Gradio 4.40.0 and Playwright, and skips otherwise — because a node stand-in for Gradio's bubbles passed a build on which no tap worked.
+skips where node is absent, as `tests/test_llm_studio_js.py` does. `tests/test_llm_studio_live.py` goes one step further for the conversation's action row: it runs the real script on a real Gradio 4.40.0 page in Chromium (`tests/live/llm_studio_row_live.py`) when `MC_GRADIO_PYTHON` names a venv that has Gradio 4.40.0 and Playwright, and skips otherwise — because a node stand-in for Gradio's bubbles passed a build on which no tap worked. Each of the four real-Gradio checks runs twice: on stock Gradio 4.40.0's page bundle, and on the bundle as Forge Neo serves it since 2026-11-30 (its `GradioFastPropChangeMiddleware`), installed from the Forge Neo checkout `MC_FORGE_ROOT` names (`tests/live/forge_bundle.py`; skipped without one). The second run fails when Forge's patch no longer applies to this Gradio, since then the user's page runs stock code again.
 
 `tests/test_krea_progress.py` covers the other half of the same change: that the
 roll reports itself on the bar the generation already has without ever starting
