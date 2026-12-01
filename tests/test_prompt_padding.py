@@ -23,6 +23,7 @@ of unequal shapes) and tiles where torch's ``repeat`` tiles.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import sys
@@ -360,6 +361,12 @@ def switched_off(host):
     host.shared.opts.set(mc_prompt_padding.OPT_ENABLED, False)
 
 
+def already_switched_on_once(host):
+    """A machine whose start has switched the padding on once (``switch_on_once``),
+    so a switch turned off after it stays off."""
+    host.shared.opts.set(mc_prompt_padding.OPT_RECORD, '{"set": false}')
+
+
 class TestTheHostsOwnCode:
     """What the wrapper is up against, shown on the host's own source."""
 
@@ -575,6 +582,7 @@ class TestTheLog:
         assert not [m for m in caplog.messages if "can be retired" in m]
 
     def test_the_start_says_the_switch_is_off(self, today, host, caplog):
+        already_switched_on_once(host)
         switched_off(host)
         with caplog.at_level(logging.INFO, logger="model_chain"):
             mc_prompt_padding.on_app_started()
@@ -826,6 +834,7 @@ class TestThePaddingSinceOctober31:
         assert getattr(grouped.stack_conditioning, "__wrapped__", None) is not None
 
     def test_the_start_says_the_switch_is_off(self, grouped, host, caplog):
+        already_switched_on_once(host)
         switched_off(host)
         with caplog.at_level(logging.INFO, logger="model_chain"):
             mc_prompt_padding.on_app_started()
@@ -842,3 +851,59 @@ class TestThePaddingSinceOctober31:
         assert "6 to 9 tokens long and were padded to 9" in line
         assert "would have run 3 model passes a step in place of one" in line
         assert "repeated" not in line
+
+
+class TestSwitchedOnOnceForTheNewForge:
+    """At the user's word on 2026-12-01: "Make it the default so i dont have to
+    fiddle with setting after update forge neo." A stored off -- handoff 61 asked
+    for one, to test -- is turned on once; after that the switch is the user's."""
+
+    def test_a_stored_off_is_turned_on_once_and_said(self, host, caplog):
+        host.shared.opts.set(mc_prompt_padding.OPT_ENABLED, False)
+        saved = []
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            record = mc_prompt_padding.switch_on_once(host.shared.opts, save=lambda: saved.append(1))
+
+        assert host.shared.opts.data[mc_prompt_padding.OPT_ENABLED] is True
+        assert mc_prompt_padding.enabled() is True
+        assert record["was"] is False and record["set"] is True
+        assert json.loads(host.shared.opts.data[mc_prompt_padding.OPT_RECORD]) == record
+        assert saved == [1]
+        assert [m for m in caplog.messages if "is on again, once" in m]
+
+    def test_off_again_afterwards_stays_off(self, host):
+        host.shared.opts.set(mc_prompt_padding.OPT_ENABLED, False)
+        mc_prompt_padding.switch_on_once(host.shared.opts)
+        switched_off(host)
+
+        assert mc_prompt_padding.switch_on_once(host.shared.opts) is None
+        assert host.shared.opts.data[mc_prompt_padding.OPT_ENABLED] is False
+
+    def test_a_switch_never_touched_is_left_on_and_recorded(self, host, caplog):
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            record = mc_prompt_padding.switch_on_once(host.shared.opts)
+
+        assert record["set"] is False and record["was"] is True
+        assert mc_prompt_padding.OPT_ENABLED not in host.shared.opts.data
+        assert mc_prompt_padding.enabled() is True
+        assert not [m for m in caplog.messages if "is on again" in m]
+
+    def test_a_host_whose_settings_cannot_be_read_records_nothing(self):
+        assert mc_prompt_padding.switch_on_once(types.SimpleNamespace()) is None
+
+    def test_the_start_switches_it_on(self, grouped, host):
+        host.shared.opts.set(mc_prompt_padding.OPT_ENABLED, False)
+        host.shared.opts.save = lambda *args: None
+
+        mc_prompt_padding.on_app_started()
+
+        assert mc_prompt_padding.enabled() is True
+        stacked = grouped.stack_conditioning([prompt(6), prompt(9, seed=1)])
+        assert stacked.shape == (2, 9, 3, 4)
+
+    def test_the_record_is_registered_and_never_drawn(self, host):
+        import model_chain  # noqa: F401  -- registers the settings
+
+        option = host.shared.options_templates[mc_prompt_padding.OPT_RECORD]
+        assert option.section[0] is None

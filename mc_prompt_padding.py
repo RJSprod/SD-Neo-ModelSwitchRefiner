@@ -66,13 +66,27 @@ of different lengths its own way", handoff 61 and handoff 82 are the record.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
+import time
 
 logger = logging.getLogger("model_chain")
 
 OPT_ENABLED = "model_chain_pad_batch_prompts"
 ENABLED_DEFAULT = True
+
+OPT_RECORD = "model_chain_pad_batch_prompts_record"
+"""The record of the one-time switch-on (:func:`switch_on_once`): ``{"when", "was", "set"}``.
+
+At the user's word on 2026-12-01, before their Forge Neo update: "Make it the
+default so i dont have to fiddle with setting after update forge neo." It was
+already on by default; but handoff 61 had asked for the switch to be turned off
+for a test, and a stored off outlives every update. So the first start with
+this record missing turns the switch on, whatever was stored, and writes the
+record; from then on the switch is the user's again, and off stays off."""
+
+HIDDEN_SECTION = (None, "Model Chain: batch padding (hidden)")
 
 FORGE_CHANGE = "2026-10-30"
 """The day Forge Neo's ``stack_conds`` stopped padding (commit ``49bc706``)."""
@@ -117,6 +131,43 @@ def settings(shared) -> dict:
             "is one pass; each image then differs very slightly from its prompt made alone"
         ),
     }
+
+
+def hidden_settings(shared) -> dict:
+    """The record, registered by the main script under a section the host draws nothing for."""
+    return {
+        OPT_RECORD: shared.OptionInfo("", "The record of the batch padding switched on once for the new Forge"),
+    }
+
+
+def switch_on_once(opts, *, save=None, now=None) -> dict | None:
+    """The padding switched on once, whatever was stored (:data:`OPT_RECORD`).
+
+    Returns the record, or None when there was nothing to do: already done,
+    or a host whose settings cannot be read (nothing is recorded then).
+    """
+    data = getattr(opts, "data", None)
+    if not isinstance(data, dict) or data.get(OPT_RECORD):
+        return None
+    was = data.get(OPT_ENABLED, ENABLED_DEFAULT)
+    turned = was is not True
+    if turned:
+        opts.set(OPT_ENABLED, True)
+    record = {
+        "when": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now() if now else time.time())),
+        "was": was if isinstance(was, bool) else str(was),
+        "set": turned,
+    }
+    opts.set(OPT_RECORD, json.dumps(record, ensure_ascii=False))
+    if save is not None:
+        try:
+            save()
+        except Exception:
+            logger.warning("Model Chain: the batch padding's switch could not be saved", exc_info=True)
+    if turned:
+        logger.info("Model Chain: the padding of a batch's prompts was switched off and is on again, "
+                    "once, for the new Forge; Settings, Model Chain turns it off for good")
+    return record
 
 
 def enabled() -> bool:
@@ -299,6 +350,12 @@ def on_app_started(_demo=None, _app=None) -> None:
 
     Signature is ``script_callbacks.on_app_started``'s.
     """
+    try:
+        from modules import shared
+
+        switch_on_once(shared.opts, save=lambda: shared.opts.save(shared.config_filename))
+    except Exception:
+        logger.debug("Model Chain: could not switch the batch padding on", exc_info=True)
     try:
         module, _name, original = hosts_function()
         if original is None:

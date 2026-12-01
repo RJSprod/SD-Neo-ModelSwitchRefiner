@@ -1197,6 +1197,16 @@ except Exception:
     errors.report("Model Chain: could not register the batch-count override's record",
                   exc_info=True)
 
+# The batch padding's record: the switch turned on once for the new Forge
+# (mc_prompt_padding.switch_on_once), whatever was stored before.
+try:
+    shared.options_templates.update(
+        shared.options_section(mc_prompt_padding.HIDDEN_SECTION,
+                               mc_prompt_padding.hidden_settings(shared)))
+except Exception:
+    errors.report("Model Chain: could not register the batch padding's record",
+                  exc_info=True)
+
 # Gallery Quadrant: the five tap zones over the gallery's preview, carried in
 # from the user's standalone extension, with the top-left zone's destination.
 try:

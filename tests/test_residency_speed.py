@@ -1610,9 +1610,12 @@ class TestSettingsRegistration:
         # be changed by hand. Not settings, so not drawn.
         import mc_batch_once
         import mc_extra_networks_sort
+        import mc_prompt_padding
 
+        # And the batch padding's one-time switch-on, at the user's word.
         records = {mc_theme.OPT_IMPORT, mc_extra_networks_sort.OPT_RECORD,
-                   mc_batch_once.OPT_RECORD, mc_lora_settings.OPT_IMPORT}
+                   mc_batch_once.OPT_RECORD, mc_lora_settings.OPT_IMPORT,
+                   mc_prompt_padding.OPT_RECORD}
         for name, option in host.shared.options_templates.items():
             if name in records:
                 assert option.section[0] is None, f"{name} is a record and must not be drawn"

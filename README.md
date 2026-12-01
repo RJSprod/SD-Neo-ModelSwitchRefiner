@@ -1674,6 +1674,14 @@ shorter prompt sees a few copies of its last token, so its image differs very
 slightly from the same prompt made alone. Off leaves Forge's own way. The
 switch is read on every call, so a change applies from the next sampling step.
 
+The padding is **on after the update to the new Forge whatever the switch said
+before**: a WebUI whose settings had it off — saved while it was on its way to
+being retired, or turned off to compare — is switched on once at the first
+start of this build, the log saying so, and the change written to the settings
+file. That happens once (a hidden record, `model_chain_pad_batch_prompts_record`,
+says when and what the switch had been); turned off afterwards, it stays off,
+and no later update of Forge or of this extension turns it on again.
+
 How much faster one pass is than a pass per length depends on how busy the card
 already is with one image; it was not measured on a GPU. To see it on yours,
 generate a batch of two at a fixed seed twice with the switch off — once with a
