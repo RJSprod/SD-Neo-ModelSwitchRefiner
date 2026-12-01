@@ -36,6 +36,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import forge_bundle
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # Forge's script.js, as far as this extension leans on it (as in
@@ -204,8 +206,10 @@ def main() -> int:
     made = threads(data)
     demo = build()
     port = free_port()
-    demo.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True,
-                quiet=True, show_api=False, share=False)
+    app, _url, _share = demo.launch(server_name="127.0.0.1", server_port=port,
+                                    prevent_thread_lock=True, quiet=True, show_api=False,
+                                    share=False)
+    bundle = forge_bundle.install(app)
     url = f"http://127.0.0.1:{port}/"
     found: dict = {}
     errors: list = []
@@ -219,6 +223,8 @@ def main() -> int:
                     if message.type == "error" and "Failed to load resource" not in message.text else None)
             page.goto(url)
             page.wait_for_selector("#mc-llm-chat-to-conversation", timeout=30000)
+            if bundle == "forge":
+                found["forge_bundle_served"] = forge_bundle.served(page)
 
             found["chips"] = page.evaluate("""() => [...document.querySelectorAll(
                 '.mc-llm-chat-header button')].map((b) => b.textContent.trim()).filter(Boolean)""")
@@ -610,6 +616,8 @@ def main() -> int:
                                               or "")),
         "no script errors": not errors,
     }
+    if bundle == "forge":
+        checks["Forge's patched Gradio bundle is the page's"] = bool(found.get("forge_bundle_served"))
     print(json.dumps({"checks": checks, "found": found, "errors": errors, "made": made}, indent=1))
     return 0 if all(checks.values()) else 1
 

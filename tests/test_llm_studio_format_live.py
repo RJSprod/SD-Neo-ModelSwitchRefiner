@@ -13,16 +13,20 @@ import json
 import subprocess
 from pathlib import Path
 
-from test_llm_studio_live import _interpreter
+import pytest
+
+from test_llm_studio_live import BUNDLES, _environment, _interpreter
 
 ROOT = Path(__file__).resolve().parent.parent
 LIVE = ROOT / "tests" / "live" / "llm_studio_format_live.py"
 
 
-def test_the_formatting_holds_on_a_real_gradio_page():
+@pytest.mark.parametrize("bundle", BUNDLES)
+def test_the_formatting_holds_on_a_real_gradio_page(bundle):
     python = _interpreter()
+    environment = _environment(bundle)
     run = subprocess.run([python, str(LIVE)], capture_output=True, text=True, timeout=600,
-                         cwd=str(ROOT))
+                         cwd=str(ROOT), env=environment)
     lines = [line for line in run.stdout.splitlines() if line.strip()]
     report = None
     for start in range(len(lines)):

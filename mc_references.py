@@ -50,6 +50,13 @@ HOST_SIZES = None
 Forge Neo since 2026-11-12, whose ImageStitch has no Maximum Side Length of its
 own (:func:`stitch_arguments`)."""
 
+HOST_SIZE_OPTION = "reference_max_side"
+"""Forge Neo's own *Maximum Side Length for Reference Images*, since 2026-11-12 (``caaa2cca``).
+
+Registered in the same commit that took ImageStitch's own size away and made
+every engine size a reference itself, so a host that registers it is one that
+sizes every reference picture -- the img2img input's and ImageStitch's -- by it."""
+
 ALIGNMENT = 64
 """Reference images are snapped to this grid, as ImageStitch snaps its own."""
 
@@ -137,6 +144,36 @@ def stitch_arguments(p):
     except (TypeError, ValueError):
         max_dim = DEFAULT_MAX_DIM
     return bool(enabled), gallery, max_dim
+
+
+def host_sizes_references() -> bool:
+    """Whether the host sizes every reference picture itself (Forge Neo since 2026-11-12).
+
+    Read from the host's registry of settings: :data:`HOST_SIZE_OPTION` exists
+    exactly where its engines resize a reference on their own. False when the
+    host cannot be asked.
+    """
+    try:
+        from modules import shared
+
+        import mc_arch
+
+        return mc_arch._host_has_option(shared.opts, HOST_SIZE_OPTION)
+    except Exception:
+        return False
+
+
+def decoupled_size(max_dim):
+    """The ``max_dim`` Decoupled's own pictures are encoded at.
+
+    Model Chain's slider on a host whose engines take a picture as they are
+    given it. On a host that sizes every reference itself, :data:`HOST_SIZES`:
+    the engine sizes Decoupled's pictures by Forge's own setting, as it sizes
+    ImageStitch's and the img2img input's, and a picture sized here first would
+    be resized twice -- Forge's rule is an area, so a picture capped to the
+    slider's longest side came back up to it.
+    """
+    return HOST_SIZES if host_sizes_references() else max_dim
 
 
 def invalidate_stitch_cache(p=None) -> None:

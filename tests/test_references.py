@@ -405,6 +405,45 @@ class TestDecoupled:
         assert refs.seen == [[a, b]] * 3
         assert len(refs.refine_calls) == 3
 
+    def test_on_a_host_that_sizes_references_its_pictures_go_as_they_are(
+        self, refs, host, image_factory
+    ):
+        """Forge Neo since 2026-11-12 sizes every reference itself, by an area: a
+        picture capped to the slider's longest side first was resized twice."""
+        host.shared.opts.reference_max_side = 1024
+        a, b = image_factory(500, 300, (1, 0, 0)), image_factory(1500, 900, (0, 1, 0))
+
+        run(
+            refs,
+            host,
+            image_factory,
+            reference_mode=mc_references.DECOUPLED,
+            reference_images=[(a, None), (b, None)],
+            reference_max_dim=256,
+        )
+
+        assert refs.seen == [[a, b]]
+
+    def test_on_a_host_that_sizes_references_the_slider_is_not_used(
+        self, refs, host, image_factory, monkeypatch
+    ):
+        host.shared.opts.reference_max_side = 1024
+        seen = []
+        monkeypatch.setattr(
+            mc_references, "preprocess", lambda image, limit: seen.append(limit) or image
+        )
+
+        run(
+            refs,
+            host,
+            image_factory,
+            reference_mode=mc_references.DECOUPLED,
+            reference_images=[(image_factory(512, 512), None)],
+            reference_max_dim=256,
+        )
+
+        assert seen == [mc_references.HOST_SIZES]
+
     def test_stage_1_imagestitch_references_are_not_included(self, refs, host, image_factory):
         """Acceptance: native Stage 1 references do not leak into Stage 2."""
         stitched = image_factory(512, 512, (1, 0, 0))
@@ -1046,6 +1085,35 @@ class TestInfotext:
         assert p.extra_generation_params[mc_infotext.REFERENCE_MODE] == mc_references.DECOUPLED
         assert p.extra_generation_params[mc_infotext.REFERENCE_COUNT] == 2
 
+    def test_decoupleds_slider_is_recorded_where_it_sized_the_pictures(
+        self, refs, host, image_factory
+    ):
+        p, _ = run(
+            refs,
+            host,
+            image_factory,
+            reference_mode=mc_references.DECOUPLED,
+            reference_images=[(image_factory(512, 512), None)],
+            reference_max_dim=768,
+        )
+
+        assert p.extra_generation_params[mc_infotext.REFERENCE_MAX_DIM] == 768
+
+    def test_and_not_where_forge_sized_them(self, refs, host, image_factory):
+        host.shared.opts.reference_max_side = 1024
+
+        p, _ = run(
+            refs,
+            host,
+            image_factory,
+            reference_mode=mc_references.DECOUPLED,
+            reference_images=[(image_factory(512, 512), None)],
+            reference_max_dim=768,
+        )
+
+        assert p.extra_generation_params[mc_infotext.REFERENCE_MODE] == mc_references.DECOUPLED
+        assert mc_infotext.REFERENCE_MAX_DIM not in p.extra_generation_params
+
     def test_a_dropped_set_is_recorded_as_zero(self, refs, host, image_factory):
         p, _ = run(
             refs,
@@ -1150,6 +1218,26 @@ class TestStitchArguments:
         _, _, max_dim = mc_references.stitch_arguments(p)
 
         assert max_dim == mc_references.DEFAULT_MAX_DIM
+
+
+class TestTheHostsSizing:
+    def test_a_host_without_the_setting_does_not_size_references(self, host):
+        assert mc_references.host_sizes_references() is False
+        assert mc_references.decoupled_size(768) == 768
+
+    def test_a_host_with_the_setting_sizes_them(self, host):
+        host.shared.opts.reference_max_side = 1024
+
+        assert mc_references.host_sizes_references() is True
+        assert mc_references.decoupled_size(768) is mc_references.HOST_SIZES
+
+    def test_the_hosts_registry_is_the_authority(self, host):
+        """Forge's ``Options`` keeps its settings in ``data_labels``."""
+        host.shared.opts.data_labels = {"reference_max_side": object()}
+        assert mc_references.host_sizes_references() is True
+
+        host.shared.opts.data_labels = {"img2img_background_color": object()}
+        assert mc_references.host_sizes_references() is False
 
 
 class TestExtractImages:
@@ -1375,6 +1463,25 @@ class TestStatusWiring:
         wired = self.changes(self.mode_control(returned))
         assert len(wired) == 1
         assert wired[0]["inputs"][-1] is gallery
+
+    def test_decoupled_shows_its_slider_on_a_host_that_takes_pictures_as_given(self, chain, host):
+        returned = chain.script.ui(is_img2img=False)
+        [wired] = self.changes(self.mode_control(returned))
+
+        panel, slider, _notice = wired["fn"](mc_references.DECOUPLED, "klein.safetensors", [])
+
+        assert panel["visible"] is True
+        assert slider["visible"] is True
+
+    def test_decoupled_hides_its_slider_where_forge_sizes_every_reference(self, chain, host):
+        host.shared.opts.reference_max_side = 1024
+        returned = chain.script.ui(is_img2img=False)
+        [wired] = self.changes(self.mode_control(returned))
+
+        panel, slider, _notice = wired["fn"](mc_references.DECOUPLED, "klein.safetensors", [])
+
+        assert panel["visible"] is True
+        assert slider["visible"] is False
 
     def test_a_second_gallery_cannot_wire_the_same_handlers_twice(self, chain, host):
         host.scripts.scripts_txt2img.alwayson_scripts.append(FakeStitch())

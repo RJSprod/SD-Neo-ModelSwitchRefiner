@@ -13325,7 +13325,9 @@ div.form > div.mc-lv-launch {
     background: var(--input-background-fill, transparent);
     color: var(--body-text-color, inherit);
     font: inherit;
-    font-size: 15px;
+    /* The reader's size from the editor's slider (mc_sheet.js, textSizer),
+       else the sheet's own. */
+    font-size: var(--mc-sheet-text-size, 15px);
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-y: auto;
@@ -13341,7 +13343,7 @@ div.form > div.mc-lv-launch {
    the keyboard; the sheet is already as large as it can be. */
 @media (pointer: coarse) {
     .mc-sheet .mc-sheet-text,
-    .mc-sheet .mc-sheet-mono { font-size: 16px; }
+    .mc-sheet .mc-sheet-mono { font-size: var(--mc-sheet-text-size, 16px); }
 }
 .mc-sheet-columns {
     display: flex;
@@ -13408,7 +13410,7 @@ div.form > div.mc-lv-launch {
     overscroll-behavior: contain;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: 14px;
+    font-size: var(--mc-sheet-text-size, 14px);
     line-height: 1.5;
     -webkit-user-select: text;
     user-select: text;
@@ -13432,6 +13434,30 @@ div.form > div.mc-lv-launch {
     flex: 0 0 auto;
 }
 .mc-sheet-foot-end { margin-left: auto; }
+/* The prompt editor's text size (mc_sheet.js, textSizer): a slider between a
+   small and a large A, at the start of the foot. */
+.mc-sheet-size {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    min-height: 36px;
+    color: var(--body-text-color-subdued, inherit);
+    user-select: none;
+    cursor: pointer;
+}
+.mc-sheet-size-small { font-size: 11px; line-height: 1; }
+.mc-sheet-size-large { font-size: 18px; line-height: 1; }
+.mc-sheet .mc-sheet-size-range {
+    width: 120px;
+    min-width: 0;
+    margin: 0;
+    accent-color: var(--color-accent, #ff7c00);
+    cursor: pointer;
+}
+@media (pointer: coarse) {
+    .mc-sheet .mc-sheet-size-range { width: 140px; height: 32px; }
+}
 .mc-sheet-result-actions button,
 .mc-sheet-foot button,
 .mc-sheet-confirm button {

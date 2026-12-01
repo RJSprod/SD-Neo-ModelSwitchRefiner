@@ -793,6 +793,131 @@ class TestTheGear:
             close_page(page, served)
 
 
+SIZES = """() => {
+    const sheet = document.querySelectorAll('.mc-sheet')[document.querySelectorAll('.mc-sheet').length - 1];
+    const range = sheet.querySelector('.mc-sheet-size-range');
+    const px = (node) => node ? parseFloat(getComputedStyle(node).fontSize) : null;
+    return {range: range ? {value: Number(range.value), min: Number(range.min), max: Number(range.max),
+                            label: range.getAttribute('aria-label'),
+                            inFootStart: !!range.closest('.mc-sheet-foot-start')} : null,
+            text: px(sheet.querySelector('.mc-sheet-text')),
+            result: px(sheet.querySelector('.mc-sheet-result-text')),
+            title: px(sheet.querySelector('.mc-sheet-title')),
+            button: px(sheet.querySelector('.mc-sheet-done'))};
+}"""
+
+
+def slide(page, steps):
+    """Move the top sheet's text size slider ``steps`` notches, as the keyboard does."""
+    page.locator(".mc-sheet-layer").last.locator(".mc-sheet-size-range").focus()
+    key = "ArrowRight" if steps > 0 else "ArrowLeft"
+    for _ in range(abs(steps)):
+        page.keyboard.press(key)
+
+
+def reopen(page):
+    page.reload()
+    page.wait_for_function("!!window.mcSheet")
+    page.evaluate("hooks.loaded.forEach((fn) => fn())")
+
+
+class TestTheTextSize:
+    """Asked on 2026-12-01: "i want that view to have a text size slider that is
+    remembered for that view ... the default browser size is too small"."""
+
+    def test_the_gears_view_has_one_at_the_start_of_its_foot_showing_the_boxs_size(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.locator("#txt2img_prompt .mc-prompt-gear").click()
+            sizes = page.evaluate(SIZES)
+            assert sizes["range"] == {"value": 15, "min": 12, "max": 40, "label": "Text size",
+                                      "inFootStart": True}, sizes
+            assert sizes["text"] == 15
+        finally:
+            close_page(page, served)
+
+    def test_moving_it_sizes_the_text_and_an_enhance_result_and_nothing_else(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.evaluate(MINI_PAINT_PROMPT, "a castle")
+            before = page.evaluate(SIZES)
+            slide(page, 9)
+            after = page.evaluate(SIZES)
+            assert after["range"]["value"] == 24
+            assert after["text"] == 24 and after["result"] == 24
+            assert after["title"] == before["title"] and after["button"] == before["button"]
+            slide(page, -12)
+            assert page.evaluate(SIZES)["text"] == 12
+        finally:
+            close_page(page, served)
+
+    def test_it_is_remembered_for_the_gears_view_across_its_boxes_and_a_reload(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.locator("#txt2img_prompt .mc-prompt-gear").click()
+            slide(page, 7)
+            page.keyboard.press("Control+Enter")
+            page.locator("#txt2img_neg_prompt .mc-prompt-gear").click()
+            again = page.evaluate(SIZES)
+            assert again["range"]["value"] == 22 and again["text"] == 22
+            page.keyboard.press("Escape")
+
+            reopen(page)
+            page.evaluate("document.getElementById('tab_img2img').style.display = 'block'")
+            page.locator("#img2img_prompt .mc-prompt-gear").click()
+            reloaded = page.evaluate(SIZES)
+            assert reloaded["range"]["value"] == 22 and reloaded["text"] == 22
+        finally:
+            close_page(page, served)
+
+    def test_another_view_keeps_its_own(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.locator("#txt2img_prompt .mc-prompt-gear").click()
+            slide(page, 7)
+            page.keyboard.press("Escape")
+
+            page.evaluate(MINI_PAINT_PROMPT, "a castle")
+            wangp = page.evaluate(SIZES)
+            assert wangp["range"]["value"] == 15 and wangp["text"] == 15
+            slide(page, 15)
+            page.keyboard.press("Escape")
+
+            page.locator("#txt2img_prompt .mc-prompt-gear").click()
+            assert page.evaluate(SIZES)["text"] == 22
+            kept = page.evaluate("""() => ({gear: localStorage.getItem('mc-sheet:text-size:forge-prompt'),
+                                             wangp: localStorage.getItem('mc-sheet:text-size:wangp-prompt')})""")
+            assert kept == {"gear": "22", "wangp": "30"}
+        finally:
+            close_page(page, served)
+
+    def test_a_kept_size_out_of_range_is_not_used(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.evaluate("localStorage.setItem('mc-sheet:text-size:forge-prompt', '400')")
+            page.locator("#txt2img_prompt .mc-prompt-gear").click()
+            sizes = page.evaluate(SIZES)
+            assert sizes["range"]["value"] == 15 and sizes["text"] == 15
+        finally:
+            close_page(page, served)
+
+    def test_a_browser_that_keeps_nothing_still_sizes_the_open_editor(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.evaluate("""() => {
+                window.pageErrors = [];
+                window.addEventListener('error', (e) => window.pageErrors.push(String(e.message)));
+                Storage.prototype.getItem = () => { throw new Error('blocked'); };
+                Storage.prototype.setItem = () => { throw new Error('blocked'); };
+            }""")
+            page.locator("#txt2img_prompt .mc-prompt-gear").click()
+            slide(page, 5)
+            assert page.evaluate(SIZES)["text"] == 20
+            assert page.evaluate("pageErrors") == []
+        finally:
+            close_page(page, served)
+
+
 class TestTheGearInTheAssistantsDock:
     """The settings column, prompt boxes and all, drawn in the Forge Assistant's
     panel: the gear is pressed inside the panel, and the panel must still be

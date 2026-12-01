@@ -456,7 +456,14 @@ own (Forge's `caaa2cca`): every engine sizes a reference itself, by **Maximum
 Side Length for Reference Images** on the Settings page, and Pass Through hands
 the pictures over as they are, so they are sized exactly as ImageStitch's own
 are. Your Stage 1 selection is never cleared, reordered or replaced. Decoupled
-has its own maximum-side-length slider, since Model Chain owns that set.
+has its own maximum-side-length slider, since Model Chain owns that set -- on a
+Forge Neo from before 2026-11-12. Since then the slider is not shown: Forge
+sizes every reference picture by its own **Maximum Side Length for Reference
+Images**, by area rather than by the longest side (a smaller picture is scaled
+up to it), so Decoupled hands its pictures over as they are too, and they are
+sized once, by Forge's rule, as ImageStitch's and the img2img input's are. A
+picture capped to the slider first was sized twice, the second time back up.
+Change that setting on the Settings page to make every reference smaller.
 
 **Which models can use them.** Reference conditioning is an engine feature, not
 a universal one:
@@ -8461,6 +8468,14 @@ back as typing would, **Cancel** leaves the box as it was. A tap into the box
 itself types there, as it always did. The gear works where the box is: on the
 page, or in the Forge Assistant's panel with the settings column docked.
 
+**Text size.** The prompt editor has a slider between a small and a large **A**
+at the start of its bottom row (since 2026-12-01): it sizes the text in the box,
+and an Enhance result beside it, from 12 to 40 pixels, and nothing else in the
+pop-over. Your browser keeps the size for that view: the gear's four boxes share
+one, and Mini Paint NEO's Send to WanGP editor keeps its own. Until you move it
+the box has the pop-over's own size (15 pixels, 16 on a touch screen), which the
+slider shows. The system prompt editors have no slider.
+
 ## LoRA Viewer
 
 Every LoRA in the prompt, with its picture, its trigger words and a slider for
@@ -9311,7 +9326,7 @@ dispatched at the real listener list has to reach the native submission, no
 timer may be armed by a press or by an hour of nobody touching anything, and the
 hidden roll button the old gate pressed has to go unpressed. Those are the
 properties that make a generation survive a hidden tab and a closed one. It
-skips where node is absent, as `tests/test_llm_studio_js.py` does. `tests/test_llm_studio_live.py` goes one step further for the conversation's action row: it runs the real script on a real Gradio 4.40.0 page in Chromium (`tests/live/llm_studio_row_live.py`) when `MC_GRADIO_PYTHON` names a venv that has Gradio 4.40.0 and Playwright, and skips otherwise — because a node stand-in for Gradio's bubbles passed a build on which no tap worked.
+skips where node is absent, as `tests/test_llm_studio_js.py` does. `tests/test_llm_studio_live.py` goes one step further for the conversation's action row: it runs the real script on a real Gradio 4.40.0 page in Chromium (`tests/live/llm_studio_row_live.py`) when `MC_GRADIO_PYTHON` names a venv that has Gradio 4.40.0 and Playwright, and skips otherwise — because a node stand-in for Gradio's bubbles passed a build on which no tap worked. Each of the four real-Gradio checks runs twice: on stock Gradio 4.40.0's page bundle, and on the bundle as Forge Neo serves it since 2026-11-30 (its `GradioFastPropChangeMiddleware`), installed from the Forge Neo checkout `MC_FORGE_ROOT` names (`tests/live/forge_bundle.py`; skipped without one). The second run fails when Forge's patch no longer applies to this Gradio, since then the user's page runs stock code again.
 
 `tests/test_krea_progress.py` covers the other half of the same change: that the
 roll reports itself on the bar the generation already has without ever starting

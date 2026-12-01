@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import forge_bundle  # noqa: E402
 import llm_studio_row_live as live  # noqa: E402
 import mc_llm_format as fmt  # noqa: E402
 
@@ -86,8 +87,10 @@ def main() -> int:
 
     demo = build()
     port = live.free_port()
-    demo.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True,
-                quiet=True, show_api=False, share=False)
+    app, _url, _share = demo.launch(server_name="127.0.0.1", server_port=port,
+                                    prevent_thread_lock=True, quiet=True, show_api=False,
+                                    share=False)
+    bundle = forge_bundle.install(app)
     url = f"http://127.0.0.1:{port}/"
     found: dict = {}
     errors: list = []
@@ -103,6 +106,8 @@ def main() -> int:
             page.on("pageerror", lambda error: errors.append(f"pageerror: {error}"))
             page.goto(url)
             page.wait_for_selector('#mc-llm-chat-transcript button[data-testid="bot"]', timeout=30000)
+            if bundle == "forge":
+                found["forge_bundle_served"] = forge_bundle.served(page)
             page.wait_for_function(
                 "document.querySelectorAll('#mc-llm-chat-transcript .katex').length >= 6", timeout=15000)
             page.wait_for_function(
@@ -148,6 +153,8 @@ def main() -> int:
             or ("$\\rightarrow$" in found["clipboard"] and "→" not in found["clipboard"]),
         "no page errors": not errors,
     }
+    if bundle == "forge":
+        checks["Forge's patched Gradio bundle is the page's"] = bool(found.get("forge_bundle_served"))
     found["checks"] = checks
     found["errors"] = errors
     print(json.dumps(found, indent=1, default=str, ensure_ascii=False))

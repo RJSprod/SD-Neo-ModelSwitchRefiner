@@ -36,6 +36,8 @@ import sys
 from functools import wraps
 from pathlib import Path
 
+import forge_bundle
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # Forge's script.js, as far as the script leans on it: gradioApp(), the
@@ -286,8 +288,11 @@ def main() -> int:
     install_assets()
     demo = build()
     port = free_port()
-    demo.queue().launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True,
-                        quiet=True, show_api=False, share=False, allowed_paths=[str(ROOT)])
+    app, _url, _share = demo.queue().launch(server_name="127.0.0.1", server_port=port,
+                                            prevent_thread_lock=True, quiet=True,
+                                            show_api=False, share=False,
+                                            allowed_paths=[str(ROOT)])
+    bundle = forge_bundle.install(app)
     checks: dict = {}
     found: dict = {}
     errors: list = []
@@ -297,6 +302,8 @@ def main() -> int:
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(f"http://127.0.0.1:{port}/")
         page.wait_for_selector("#txt2img_hr")
+        if bundle == "forge":
+            checks["Forge's patched Gradio bundle is the page's"] = forge_bundle.served(page)
         page.wait_for_function("!!window.mcSettingsManager")
         page.wait_for_timeout(600)
         before = page.evaluate(SIGNATURE)
