@@ -631,9 +631,12 @@ the Settings Manager](#settings-in-accordions-and-the-settings-manager)),
 columns, swapped by a double tap](#the-two-columns-swapped-by-a-double-tap)) and
 **Quieter night mode** (default on, [A quieter night mode](#a-quieter-night-mode)).
 
-**Model Chain: LLM Studio** — the tab, the vision projector, the prompt caches,
-VRAM residency and the persistent LLM budget, WanGP's card, the roles, the
-data directory and the context: see [LLM Studio](#llm-studio),
+**Model Chain: LLM Studio** — **Show the LLM Studio tab**, and a line saying where
+the rest went: since 2026-12-06 every other LLM setting -- the vision projector,
+the prompt caches, VRAM residency and the persistent LLM budget, WanGP's card,
+the prompt writers, the data folder -- is drawn in LLM Studio's own
+[Setup](#the-setup), stored under the key and with the default it always had, so
+a value saved here before carries over. See also
 [Generation Memory & Persistent LLM](#generation-memory--persistent-llm),
 [Sharing the card](#sharing-the-card) and [WanGP on the other card](#wangp-on-the-other-card).
 
@@ -981,13 +984,14 @@ those 3.6 GB of phantom reserve were the entire difference between a language
 model with layers on the GPU and one running from system RAM at a fifth of the
 prompt speed.
 
-**Persistent LLM VRAM** in Settings controls the ceiling:
+**VRAM the LLM may keep**, in LLM Studio → Setup → *Sharing the cards* (it was
+*Persistent LLM VRAM* on the Settings page), controls the ceiling:
 
-| Setting | Effect |
+| Choice | Effect |
 | --- | --- |
-| **Auto** (default) | size llama-server from what the plan leaves over |
-| **Custom** | a lower ceiling than the calculated allowance |
-| **Off** | no persistent residency; the whole arena is the image plan's |
+| **Automatic** (default) | size llama-server from what the plan leaves over |
+| **Custom**, with its amount in GB | a lower ceiling than the calculated allowance |
+| **None** | no persistent residency; the whole arena is the image plan's |
 
 A lower Custom cap means more image headroom, fewer GPU-resident expert layers,
 lower tokens per second, and a greater chance the server survives every phase
@@ -3357,7 +3361,7 @@ Chain already owns image residency, so it owns the LLM's too.
 | **Conversation** | Threaded chat with persistent histories, and per-message actions. Characters are files in a `characters/` folder in the layout oobabooga uses, so cards import and export; chats are documents filed per character. |
 | **MiniMax H3** | The prompt enhancer, as its own workflow. FL2VA and REF2VA variants, an optional reference frame that is captioned first and shown to you, and its own history. **System prompt**, under the variant, opens the writers' instructions in the editor every door shares (*The writers' instructions are kept here*, below): what is saved there is what this workspace writes under. |
 | **Krea 2** | Krea 2 image prompts, written by the local model from Krea's own prompt expansion instruction. Text alone, or text plus up to four reference images numbered by the slot they sit in — each one described first, in order, so that "the woman from image 2" survives the trip into the finished prompt. [Creative Mode](#krea-creative-mode) and its ten art-direction axes, shared with txt2img. Writes prompts; generates no images. Its own history. |
-| **Setup** | The runtime, the [managed backbone catalogue](#managed-backbones), which GGUF runs, what context fits, and what is currently resident on the card. Everything here needs a file dialog, a download, an estimate or a table — the plain values live on the Settings page instead. |
+| **Setup** | Every LLM choice there is ([The Setup](#the-setup)): the device it runs on, priced before anything running stops; the model, from the [managed backbone catalogue](#managed-backbones) or a file of your own, and the file each device runs; the required context and the caches; the prompt writers; sharing the cards with image generation and WanGP; the model folders, downloads and moves; and what is loaded now. The WebUI's Settings page keeps only whether this tab is shown. |
 
 They share one loaded model and one runtime. They do not share a history, an
 output format, or a screen. Switching modes hides a workspace rather than
@@ -3368,15 +3372,89 @@ The tab opens on the mode you left it on.
 
 The top of the tab is a menu, the name of the workspace you are in, and a state
 chip reading *Loaded*, *Unloaded* or *Not set up*. **☰** opens the workspace
-chooser and closes it again; the chip does the same for the model sheet. Both are overlays: they open over the
+chooser and closes it again; the chip does the same for the
+[Quick switch](#switching-models). Both are overlays: they open over the
 tab and close again, so no workspace is ever laid out around them, and on a
 phone nothing they contain can push the thing you were using off the bottom of
 the window.
 
 Conversation hides that bar and draws the same three affordances into its own
-header, beside the character and the thread. **Model / Runtime**, **Setup** and
-**Switch mode** are also in its menu, which is where you leave Conversation from
-without going back to a row of pills above the transcript.
+header, beside the character and the thread: its **● Model** chip opens the
+Quick switch, and its **☰** the workspace chooser, which also has **Model**. That
+chooser is where you leave Conversation from without going back to a row of
+pills above the transcript.
+
+### The Setup
+
+**Setup** is one page, and since 2026-12-06 it holds every LLM choice there is:
+the WebUI's Settings page keeps only *Show the LLM Studio tab*. Each control
+writes the option the Settings page used to, under the same key, so a value
+saved there before carries over. Top to bottom, with two columns beside them:
+
+- **The running line** -- *Running: Qwen4 35B-A3B · UD-IQ4_XS on RTX 3090 ·
+  262,144 tokens*; while a start waits for WanGP, the runtime's own words
+  (*Waiting for WanGP to give back the RTX 5090*).
+- **Run on** -- a tile a device: each card once, the Intel GPU and the
+  processor, each with its memory and the file it runs (*· not downloaded* when
+  that file is not here). Pressing a tile **prices** that device and stops
+  nothing: *N tokens fit on the RTX 3090*, then what goes on the card, what goes
+  to system RAM (every expert or a share of them, and any whole blocks a partial
+  offload leaves there) and what is read from the disk as it is used (Qwen4's
+  n-gram table). **Switch to …** records the device, its llama.cpp build --
+  downloaded the first time a device needs one -- and the file, and starts the
+  model; a start refused after all, or one that fails, puts every record back
+  (*The previous setup is recorded again*). A switch is refused while a reply is
+  being written, as a backbone switch always was. A refusal records nothing and
+  stops nothing, says which, and offers only what fits it: **Switch when WanGP
+  is idle** (recorded, not started: the next message waits for WanGP), **Start
+  once at N tokens** (that start only, never done for you) and **Try again**.
+- **Model** -- one entry a model, and **A file of your own…**, which keeps the
+  GGUF and projector paths with *Use this model* and *Find the projector beside
+  it*. Under it a table: each device, the file it runs, its size and where it
+  is, with **Change…** on each row, listing that model's files -- *in use*,
+  *downloaded* or *not downloaded* -- so **Use this file** keeps one for that
+  device. A device nobody chose a file for runs the catalogue's recommendation
+  for its memory ([Managed backbones](#managed-backbones)).
+- **Context** -- the model's **Required context** ([Context, and what it
+  costs](#context-and-what-it-costs)) and what it costs, **Warm caches** (*One
+  at 1M, plus a small one* for a required context of 131,072 or more), and
+  **Saved prompt caches** with the disk space they may take.
+- **Prompt writers** -- the Neutralizer, Creative and Spatial roles, each on
+  LLM Studio's model or on a model and device of its own, and the two choices
+  about servers ([More than one llama-server](#more-than-one-llama-server-the-two-settings)).
+- **Sharing the cards**, folded -- with image generation
+  ([Sharing the card](#sharing-the-card),
+  [Generation Memory & Persistent LLM](#generation-memory--persistent-llm)) and
+  with WanGP ([WanGP on the other card](#wangp-on-the-other-card)).
+- **Advanced**, folded -- *Weights on the card* (Automatic, All or do not start,
+  Every expert in RAM, None), the cache type for this model, the built-in draft
+  (MTP), Pictures, Gemma 4 (shown for a Gemma model only), and Files: a
+  `llama-server` of your own (**Use your own build**) and the **LLM data
+  folder**.
+- Beside them, **Model folders** ([Model folders](#model-folders)), and
+  **Loaded now**: each device and what is on it -- our model, *WanGP, idle* or
+  *WanGP, generating*, or nothing -- system RAM, **Unload the LLM**, and the
+  residency table under *Details*.
+
+**A download is one chooser, one status line and one button**, as every
+download this extension makes is. It is offered in Run on when the pressed
+device's file is not here. The first time, before any models folder has been
+chosen, the row asks where models go -- a **Drive**, the roomiest preselected,
+and a folder on it, with Browse -- and **Use this folder** makes that folder the
+default for downloads. After that the row has **Download to** (every models
+folder with its free space, the default preselected where the file fits, the
+first that fits otherwise), **Make this the default for downloads**, and
+**Download and use**, with Gradio's progress bar and **Cancel**. The status line
+shows the steps (*Download the 19.4 GB file · Running · 42%*; *Reuse the 11.5 GB
+n-gram table already in D:\Models · Linked, no download*). The download itself
+selects and starts nothing: *and use* is the switch that follows, priced and
+refusable like any other. Cancel keeps what arrived, so pressing again carries
+on from there.
+
+**A move** -- **Move…** on a model under Model folders -- asks for the folder
+(*Move to*, the default preselected) and shows its steps: copy, check, restart
+from the copy -- only the servers that ran from it, and none left on the copy if
+that restart fails -- and delete the original ([Model folders](#model-folders)).
 
 ### Seeds
 
@@ -3419,11 +3497,12 @@ discard their single token.
 
 ### Managed backbones
 
-**Setup → Managed backbones** is a short list of models this extension was
-tested against. Pick one, press the button, and that is the whole decision:
-the exact weights and the matching vision projector are downloaded, every byte
-is checked against a checksum stored in the extension, and the model is started
-at settings chosen for it.
+The **Model** chooser in [Setup](#the-setup) lists the models this extension was
+tested against, one entry a model, and the table under it says which of its
+files each device runs. Choose one, press a device in **Run on**, and that is
+the whole decision: the exact weights and the matching vision projector are
+downloaded, every byte is checked against a checksum stored in the extension,
+and the model is started at settings chosen for it.
 
 | Backbone | |
 | --- | --- |
@@ -3484,12 +3563,13 @@ the machine's own memory; a smaller card is offered the largest weight that fits
 in nine tenths of it. The same rule offers the Gemma 26B group its **Balanced
 (Q3_K_P)** from 17 GB and the Qwen 3.8 27B group its **Medium (Q5_K_M)** from 23 GB.
 
-The button says **Download & Use** when the files are not here and **Use** when
-they are, so what pressing it costs is on the button rather than in a dialog
-afterwards. Anything already on disk is used from disk — a backbone you have
-downloaded once is never downloaded again, including one you downloaded, moved
-away from, and came back to. An interrupted download says so and carries on
-from where it stopped when you press again.
+**Run on** offers **Download and use** when the file a device runs is not here
+and **Switch to …** when it is, so what pressing it costs is on the button rather
+than in a dialog afterwards. Anything already on disk is used from disk — a
+backbone you have downloaded once is never downloaded again, including one you
+downloaded, moved away from, and came back to. An interrupted or cancelled
+download keeps what arrived and carries on from where it stopped when you press
+again.
 
 **Every download asks which model folder it goes to** (see [Model folders](#model-folders)),
 the default preselected; until you have chosen a default the first download asks for one.
@@ -3500,19 +3580,22 @@ Whichever backbone you are using is the backbone **every** mode uses: Prompt
 Studio, Conversation, MiniMax, Krea 2 and Creative Mode all resolve the same
 model, and switching takes effect without restarting Forge.
 
-**Your own model still works exactly as it did.** The path boxes take any GGUF on
-the machine, and a model chosen that way runs on the context and cache type kept
-for it in Setup's **Context** section (see
+**Your own model still works exactly as it did.** **A file of your own…**, the
+Model chooser's last entry, keeps the path boxes: they take any GGUF on the
+machine, with *Use this model* and *Find the projector beside it*, and every
+device runs that file. A model chosen that way runs on the context and cache
+type kept for it in Setup's **Context** and **Advanced** sections (see
 [Context, and what it costs](#context-and-what-it-costs)). The two routes know
 about each other in one direction only: pick a stranger's file and the
-catalogue's settings stop applying; pick a downloaded backbone's own weights
-out of the ordinary model chooser and they start again, because the alternative
-is a curated model quietly running as an anonymous one.
+catalogue's settings stop applying; put a downloaded backbone's own weights in
+the path box and they start again, because the alternative is a curated model
+quietly running as an anonymous one.
 
 What you will not find anywhere in Setup is a temperature, a top-k, a min-p, a
-repetition penalty, a KV cache type or a template flag for a managed backbone.
-Those were decided when the entry was written and are not settings; the reason
-to have a curated list is that choosing the model is the whole of the choice.
+repetition penalty or a template flag. A model's sampling defaults are its own,
+starting at what its catalogue entry or its card recommends, and are changed in
+Conversation's [Generation settings](#generation-settings), for a thread or for
+the model; its context and cache type are kept per model, in Setup.
 **Creativity 0–10 is unchanged and still means what it always meant**, on every
 backbone.
 
@@ -3525,7 +3608,7 @@ Nothing about a failure costs you the model you were using.
 | Download interrupted, or cancelled | What arrived is kept. Press again to carry on. Your current model never stopped. |
 | Checksum does not match | Nothing is installed. The published file has changed since this release, so the extension needs updating — it will not quietly install something else instead. |
 | Disk too full | Refused before anything is downloaded, with the numbers. |
-| The new backbone will not start | The previous one is put back and restarted, and the download you paid for stays on disk. |
+| The new backbone will not start | Every record is put back as it was (*The previous setup is recorded again*): a server that was still running keeps running, one already stopped starts again with the next message, and the download you paid for stays on disk. |
 | Something is generating | The switch is refused with a sentence. Weights are never taken out from under a running request. |
 
 Exactly one model is ever intentionally in VRAM: the old llama-server is
@@ -3627,30 +3710,34 @@ accelerated rate is never averaged into an ordinary one.
 
 ### Switching models
 
-The model sheet — the state chip, or **Model / Runtime** in either menu — holds
-a model **chooser**, a rescan, **Load**, **Unload**, and the state in full:
-which model, on which device, at what context, with a route on to Setup for the
-residency and the estimate. It is a sheet rather than a permanent row because
-everything a top bar takes is taken from the conversation under it.
+The **Quick switch** — the state chip, Conversation's **● Model** chip, or
+**Model** in the workspace chooser — is Setup's Run on and Model in a small
+sheet, drawn again each time it opens: *Loaded: …*, the devices with the file
+each runs, the model chooser, the plan in a line (*19.0 GB on the card, 5.0 GB
+of experts in system RAM*), and **Switch to …**, **Switch when WanGP is idle**
+or **Start once at N tokens** as the plan allows, **Unload** and **Setup…**. A
+switch to another file says so first: *Another file, so this conversation is
+read again there from the start*. When a device's file is not here it offers
+**Download …**, which opens Setup at its download row on the same device and
+model, because a download asks where it goes. It is a sheet rather than a
+permanent row because everything a top bar takes is taken from the conversation
+under it.
 
-**A tap outside a sheet closes it** — the model sheet, the workspace chooser
+**A tap outside a sheet closes it** — the Quick switch, the workspace chooser
 and the Conversation pop-up alike (since 2026-11-06). The first tap
 outside does only that, as the Forge Assistant's Tap Outside to Close does:
 nothing under it is pressed. A scroll, a drag, a tap on the bars that open the
 sheets, in the Forge Assistant or in a dialog is left alone. On a phone a sheet
 covers the whole workspace, so the page around it is outside.
 
-The chooser lists every `.gguf` under your models folder — the **LLM models
-folder** setting, or `models/` inside the LLM data directory — walked a few
-levels deep so a `publisher/repo/model.gguf` layout is found, with vision
-projectors and every shard of a split model but the first left out, because
-neither is something you would choose to *run*. Whatever is recorded right now
-is always in the list too, even when it lives somewhere else entirely.
+Its model chooser lists the catalogue's models, as Setup's does. A file of your
+own is chosen in Setup (**A file of your own…**), and every model in every
+[model folder](#model-folders) is listed under Setup's **Model folders**, with
+its size and **Move…**.
 
-Choosing records the model; it does not load it. **Load** starts llama-server
-on what is recorded and reports where it landed — the placement, the context it
-got, and anything that had to be reduced to fit. **Unload** stops it and gives
-back every byte of VRAM. Both are also what happens on their own when you send
+**Switch to …** records the device and the file and starts llama-server on
+them, and the first line then says where it landed and at what context.
+**Unload** stops it and gives back every byte of VRAM. Both are also what happens on their own when you send
 a message or when an image generation needs the card, so the buttons are for
 when you want to decide rather than for making it work.
 
@@ -3716,7 +3803,7 @@ wire as its text under a note that a picture was there (`[image: name.jpg]`),
 and is never decoded for it. One still is what a conversation is usually about,
 and it is what keeps llama.cpp's prompt cache useful — a new picture rewrites
 only the previous picture's message, which is recent, so everything before it
-is resumed from the cache rather than read again. **Settings → Model Chain →
+is resumed from the cache rather than read again. **Setup → Advanced →
 Show the model every picture in the conversation** sends every picture in the
 window as a still instead, the way it was before: each costs about 300 tokens
 of the context, so a thread full of pictures keeps fewer turns for them, and
@@ -5349,7 +5436,7 @@ while it was out of view is on screen.
 paperclip — or attached for you by **Auto Attach**, above. One per message, and
 a second one asks whether to replace the first. Only the newest picture in a
 thread is shown to the model unless **Show the model every picture in the
-conversation** is on in Settings; the older ones stay in the thread and are
+conversation** is on in LLM Studio's Setup; the older ones stay in the thread and are
 named to it, and no picture reaches the model larger than 640 pixels on its
 longer side (see *Pictures in a conversation*). A message's picture shows on it
 in the panel, fetched with the page's key like every other request the panel
@@ -5477,11 +5564,12 @@ when adding a workspace adapter or a message action are in
 ### Where the log is
 
 `<LLM data directory>/logs/llama-server.log` — beside the runtime and the
-models. The LLM data directory is the **LLM data directory** setting, or
-`model_chain_llm` inside your WebUI data directory when that is empty; not the
-extension folder, which an update overwrites. The full path is printed to the
-console on every llama-server start and shown in Setup's residency panel, so
-finding it should never involve guessing.
+models. The LLM data directory is Setup's **LLM data folder** (*Advanced →
+Files*), or `model_chain_llm` inside your WebUI data directory when that is
+empty; not the extension folder, which an update overwrites. The console names
+the file and its folder at every llama-server start, and the full path is shown
+in Setup under **Loaded now → Details**, so finding it should never involve
+guessing.
 
 ### What the log never contains
 
@@ -5520,7 +5608,7 @@ llama-server ready — all layers on the GPU, 7,168 token context, 18.1 GB VRAM
 llama.cpp reports 31/31 layers on the GPU, CUDA0 16.6 GB, CPU_Mapped 0.3 GB, CUDA0 KV 0.9 GB
 ```
 
-The same summary is in the model sheet and in Setup. A 2026 llama.cpp build
+The same summary is in Setup, under **Loaded now → Details**. A 2026 llama.cpp build
 writes that report only at its *trace* verbosity, above the level the server
 starts at, so the start passes `--log-verbosity 4` when the build's own help
 text shows that scale; an older build spelling the same flag on a different
@@ -5549,7 +5637,7 @@ gigabytes free, that gap is why.
 ### When it is slower than it should be
 
 Four numbers separate the causes, and they are all in the console at every
-start and in Setup's residency panel:
+start and in Setup under **Loaded now → Details**:
 
 - **"N GB of the card is in use by something this WebUI is not managing"** —
   another process has it. Nothing here can reclaim VRAM it did not allocate;
@@ -5575,8 +5663,8 @@ the same card, 7.2 to 8.1 tokens a second text-only against 7.3 to 7.6 with the
 projector loaded, the difference tracking context length and not the
 projector.) What it costs is over a gigabyte of the same VRAM the weights want,
 at start; placement counts it, so on a tight card the backbone may land with
-fewer layers on the GPU than it would text-only. **Settings → Model Chain →
-When the vision projector is loaded** keeps the old rule as a choice, *When a
+fewer layers on the GPU than it would text-only. **Setup → Advanced →
+Vision projector** keeps the old rule as a choice, *When a
 picture is attached*: text turns start without it, and the first picture
 restarts the server once with the projector, which then stays. Under either
 rule vision is a capability a server acquires, not a mode each message switches
@@ -5644,7 +5732,7 @@ in-process cache can offer.
 weights under a data directory, in this order:
 
 1. `PROMPT_MASTER_ROOT`, the standalone application's own environment variable;
-2. the **LLM data directory** setting;
+2. Setup's **LLM data folder** (*Advanced → Files*);
 3. `<WebUI data directory>/model_chain_llm`.
 
 The first two exist so an existing Prompt Master install is reused as-is —
@@ -5659,7 +5747,7 @@ other server of ours running from it, the pinned build is fetched and swapped
 into that very folder, and LLM Studio says *Updating llama.cpp from b10621 to
 b13007* meanwhile. A failed update leaves the start on the older build with a
 line in the log; a model the older build cannot read is refused in a sentence
-naming the update. A build you gave it yourself (Use this runtime) is marked
+naming the update. A build you gave it yourself (Use your own build) is marked
 adopted and never replaced. What b13007 reads differently is handled:
 `--load-mode none` in place of `--no-mmap`, version-4 saved caches,
 `"echo": true` on every chat request so a continued reply's opening comes back
@@ -5668,23 +5756,21 @@ to be taken off, and thinking turned off in the model's own words (Qwen4's
 
 ### First-time setup
 
-Everything is in **Setup**, and it is two steps in order: a runtime, then a
-model. There is nothing to run a GGUF with until the first one is done, so the
-panel does that one first.
+Everything is in **Setup**, and most of it happens by itself: press a device in
+**Run on**, choose a model in **Model**, and the first switch to a device gets
+what it lacks.
 
-**1. llama.cpp runtime.** Three routes, and the panel tells you which apply:
-
-- **Detect** — picks up a build already sitting in `<data directory>/runtime/`,
-  including one left there by a standalone install you pointed at.
-- **Use this runtime** — give it the path to a `llama-server` binary (or the
-  folder holding it) from any llama.cpp release you already have, and it is
-  copied into the data directory. This route works on every platform.
-- **Download the pinned build** — fetches and SHA-256-verifies llama.cpp b13007
-  as pinned in `mc_llm_runtime_components.py` (see [What runs it](#what-runs-it)).
-  Those are **Windows x64 archives only**, so this button is disabled elsewhere
-  and the panel says why. With an Intel device selected it fetches the SYCL
-  build instead, into a runtime directory of its own — see
-  [Intel Arc through SYCL](#intel-arc-through-sycl).
+**The llama.cpp runtime.** Each device gets its build the first time it needs
+one. A build already sitting in `<data directory>/runtime/` is used -- including
+one left there by a standalone install you pointed at -- and otherwise the
+switch fetches and SHA-256-verifies llama.cpp b13007 as pinned in
+`mc_llm_runtime_components.py` (see [What runs it](#what-runs-it)), the SYCL build
+for the Intel GPU, into a runtime directory of its own (see
+[Intel Arc through SYCL](#intel-arc-through-sycl)). Those are **Windows x64
+archives only**. Elsewhere, or for a build of your own, **Advanced → Files →
+Use your own build** takes the path to a `llama-server` binary (or the folder
+holding it) from any llama.cpp release you already have, and it is copied into
+the data directory; that route works on every platform.
 
 The runtime is copied in rather than referenced where it lies, because it is a
 program this extension *starts* — unlike the weights, which it only reads. A
@@ -5693,8 +5779,10 @@ beside the server; a distribution-packaged `llama-server` that finds its
 libraries on the system path is copied on its own, and the panel says so,
 because that one stops working if the package is removed.
 
-**2. Which model runs.** Any GGUF on disk, with or without a projector. That
-changes two lines of state and downloads nothing. The **Find the projector
+**The model.** A catalogue model from the **Model** chooser, downloaded where
+you say ([The Setup](#the-setup)), or **A file of your own…**: any GGUF on disk,
+with or without a projector. A file of your own changes two lines of state and
+downloads nothing. The **Find the projector
 beside it** button suggests a neighbouring `mmproj` file — check it belongs to
 that model, because nothing in a filename proves it does.
 
@@ -5762,25 +5850,22 @@ stages through when a long prompt is first read (2 GB at a million). The
 experts' share is read from the file's tensor table (88% of Qwen4, where the
 header's arithmetic said 98%).
 
-Three budgets, kept separate because they behave differently:
+Two costs, kept separate because they behave differently:
 
-- **context size** — tokens asked of llama.cpp;
-- **context / VRAM buffer** — memory set aside for the key/value cache that
-  context implies;
+- **the cache** — memory for the key/value cache a context implies, which
+  Setup's **Context** section shows for the required context;
 - **runtime reserve** — llama.cpp's scratch space, which exists whether the
   context is 512 tokens or 128k.
 
-The panel estimates the second from the model's own GGUF header rather than from
-a tokens-per-gigabyte rule of thumb, because a rule of thumb is wrong for every
+The cache is worked out from the model's own GGUF header rather than from a
+tokens-per-gigabyte rule of thumb, because a rule of thumb is wrong for every
 model. A grouped-query model with 8 KV heads costs a quarter of what a 32-head
 model of the same width costs, and the header is where that is written down.
 
-It shows a buffer → estimated → recommended table, the model's own context
-ceiling (which always wins over what VRAM would allow), and the two answers that
-only matter on a shared card:
-
-> how much context fits **while keeping the image model resident**, and how much
-> the card would give it **with no image model loaded**.
+Where it fits is what **Run on** answers: pressing a device prices it -- *N
+tokens fit on the RTX 3090*, then what goes on the card, what goes to system RAM
+and what is read from the disk as it is used -- against what is free there now,
+the image model and WanGP counted, and stops nothing to find out.
 
 The runtime reserve starts as a coarse allowance and is then replaced by
 measurement: the first real load of a given model and placement records what the
@@ -5939,13 +6024,13 @@ servers of one model are two copies of it.
 
 #### More than one llama-server: the two settings
 
-Two settings in **Settings → Model Chain** decide how many servers there are and
-what happens when they want the same memory:
+Two choices under **Setup → Prompt writers** decide how many servers there are
+and what happens when they want the same memory:
 
-| Setting | Choices | What it decides |
+| Choice | Choices | What it decides |
 | --- | --- | --- |
-| **When the Neutralizer, Creative and Spatial roles are configured identically** | *One server* (default) · *One each* | Whether roles with identical settings share the shared server. One server is one process and one copy of the weights; each mode keeps its own system prompt warm in a cache of its own on it (*Warm prompt caches llama-server keeps*). One each gives every role a server of its own, and on a card or the Intel GPU a copy of the model each. |
-| **When two roles want the same memory** | *Automatic* (default) · *Take turns* · *Coexist* | What a start does about another of our servers in the same memory. Take turns stops the others first, every time. Coexist never stops anything. Automatic takes turns on one card, and in system RAM — the processor and the Intel GPU — lets them coexist until a start would not fit, and then takes turns. |
+| **When two use the same model and device** | *One server* (default) · *One each* | Whether roles with identical settings share the shared server. One server is one process and one copy of the weights; each mode keeps its own system prompt warm in a cache of its own on it (*Warm caches*, in Setup → Context). One each gives every role a server of its own, and on a card or the Intel GPU a copy of the model each. |
+| **When two want the same memory** | *Automatic* (default) · *Take turns* · *Coexist* | What a start does about another of our servers in the same memory. Take turns stops the others first, every time. Coexist never stops anything. Automatic takes turns on one card, and in system RAM — the processor and the Intel GPU — lets them coexist until a start would not fit, and then takes turns. |
 
 Taking turns works in both directions — a role's start stands the shared server
 down and the shared server's start stands a role's down — and never stops a
@@ -6029,9 +6114,9 @@ tokens short of the last prompt to the whole of it.
 - **The copies are kept in `chat_templates`** under the LLM data root, each
   named for its own content.
 
-**Settings → Model Chain → Keep Gemma's empty thought marker on its past
-replies** is on by default; off, llama-server uses the model's own template as
-it always did. Either way takes effect at the next start of llama-server.
+**Setup → Advanced → Gemma 4 → Empty thought marker on past replies** is
+*Keep* by default; with *Drop*, llama-server uses the model's own template as it
+always did. Either way takes effect at the next start of llama-server.
 
 If a turn still reads the last reply again, llama-server's log says how far
 each prompt matched (`checking sim`). The first thing to look at is whether the
@@ -6088,10 +6173,9 @@ model:
   have been without saving, and the console says where it parted from the saved
   one.
 
-It costs disk, not memory. **Disk space for saved prompt caches** caps the folder
-(4 GB by default) and removes the least recently used first; 0, or turning off
-**Save each conversation's prompt cache to disk and read it back after a
-restart**, saves nothing. Both are in Setup's **Context** section. The console
+It costs disk, not memory. **Disk space for them (GB)** caps the folder (4 GB by
+default) and removes the least recently used first; 0, or **Saved prompt
+caches** *Off*, saves nothing. Both are in Setup's **Context** section. The console
 says each step:
 
 ```
@@ -6210,13 +6294,13 @@ tokens or more takes turns with WanGP on WanGP's card, as you chose:
 - **A card too small even with WanGP at rest** is refused at once, with the
   numbers.
 
-**Settings**, under *Model Chain* in the Settings tab:
+In LLM Studio's **Setup → Sharing the cards → With WanGP**:
 
-| Setting | Default | What it decides |
+| Choice | Default | What it decides |
 | --- | --- | --- |
-| **WanGP on the other card** | On WanGP's terms | Off makes WanGP invisible to placement, as before this existed. |
-| **VRAM kept free for WanGP on its card (GB)** | 4 | Room above WanGP's peak for its next allocation. It is the time between WanGP starting to grow and llama-server being gone; raise it if WanGP has ever run out of memory with llama-server beside it. |
-| **Processor threads for llama-server while WanGP is running** | 0 (half the physical cores) | How many cores a placement that touches the processor may take while WanGP is up. |
+| **WanGP on its card** | On WanGP's terms | Off makes WanGP invisible to placement, as before this existed. |
+| **Kept free for WanGP (GB)** | 4 | Room above WanGP's peak for its next allocation. It is the time between WanGP starting to grow and llama-server being gone; raise it if WanGP has ever run out of memory with llama-server beside it. |
+| **Processor threads while WanGP runs** | 0 (half the physical cores) | How many cores a placement that touches the processor may take while WanGP is up. |
 
 **What the console says**, once per change rather than once per rung of the
 ladder:
@@ -6232,7 +6316,7 @@ Model Chain: stopped llama-server on GPU 1 for WanGP — WanGP has grown into th
              page cache, and the next request places again against what WanGP now leaves
 ```
 
-LLM Studio's residency panel carries the same picture as one line — *WanGP:
+LLM Studio's residency table (Setup → **Loaded now → Details**) carries the same picture as one line — *WanGP:
 running on GPU 1 and idle — holds 12.0 GB (peak 26.0 GB this session); 4.0 GB
 stays free for it, so the LLM may hold up to 2.0 GB there* — and the VRAM that
 neither family accounts for, which on that card is WanGP's, is named as WanGP's
@@ -6286,9 +6370,9 @@ collapsed into one:
 
 | Number | What it is | Where you see it |
 | --- | --- | --- |
-| Shared GPU limit | The ceiling Windows may let graphics use — 54.4 GB on the machine this was built against. A limit, not free memory, and not memory set aside. | The menu line and the estimator |
-| Available host RAM | What the machine has free right now | The residency panel |
-| Safe for LLM now | Available RAM above this extension's host reserve, capped by what remains under the shared limit once its own Intel servers are counted | The estimator; the number placement is admitted against |
+| Shared GPU limit | The ceiling Windows may let graphics use — 54.4 GB on the machine this was built against. A limit, not free memory, and not memory set aside. | A refusal on the Intel GPU, which names it |
+| Available host RAM | What the machine has free right now | Setup's **Loaded now** |
+| Safe for LLM now | Available RAM above this extension's host reserve, capped by what remains under the shared limit once its own Intel servers are counted | The number placement is admitted against; a refusal names it |
 
 The Windows *Adapter RAM* field — 2 GB on that machine — is recorded for the
 label and used for nothing; a model far larger than it loads whenever the
@@ -6417,26 +6501,26 @@ So the Intel target is not the fast option, it is the option that **leaves your
 NVIDIA card alone**. For speed, put the language model on the card: a 3090 has
 roughly ten times the memory bandwidth of a laptop's system memory.
 
-**Where the shared memory goes.** Two settings dominate it, and both are yours.
-Warm prompt caches multiply the whole cache, and `--swa-full` — which this
+**Where the shared memory goes.** Two choices dominate it, and both are yours.
+Warm caches multiply the whole cache, and `--swa-full` — which this
 extension passes on every device by default, so llama.cpp can resume a cached
 prompt exactly rather than at a checkpoint — holds the sliding-window layers at
 the full context instead of `n_swa + n_ubatch` cells. On the 26B-A4B backbone at
 8,192 tokens:
 
-| Warm prompt caches | `--swa-full` | Key/value cache |
+| Warm caches | `--swa-full` | Key/value cache |
 | --- | --- | --- |
 | Six | on (the default) | 10.3 GB |
 | Six | off (the window, when chosen) | 2.7 GB |
 | One | on | 1.7 GB |
 | One | off | 0.45 GB |
 
-If shared memory is tight, **Prompt caches** in Settings is the larger lever of
-the two.
+If shared memory is tight, **Warm caches** in Setup → Context is the larger
+lever of the two.
 
-**What the window costs and what it saves.** The choice is **Settings → Model
-Chain → Key/value cache on a sliding-window model**: *Automatic* (the full cache
-on every device), *Always the full cache*, or *Always the window*. The memory is
+**What the window costs and what it saves.** The choice is **Setup → Advanced
+→ Gemma 4 → Sliding-window cache**: *Full cache* (the default, on every device)
+or *Window*. The memory is
 the table above. The time is what made the full cache the default on the Intel
 GPU too, where the window was the default for a while. With the window,
 llama.cpp takes context checkpoints as it reads a prompt — at the last user
