@@ -632,6 +632,35 @@ class TestWaitingForWanGP:
 
         assert looks == []
 
+    def test_each_poll_of_the_wait_is_a_sentence_for_the_status_line(self, waiting):
+        """What a conversation's request shows while it waits (mc_llm_sessions)."""
+        managed, script, looks, clock = waiting
+        script.extend(["wangp", "wangp", "fits"])
+
+        said = list(managed.wangp_waits())
+
+        polls = clock.slept
+        assert len(said) == polls and polls >= 2
+        assert all(line.startswith("Waiting for WanGP to give back ") for line in said)
+        assert managed.waiting == ""
+
+    def test_no_wait_says_nothing(self, waiting):
+        managed, script, looks, clock = waiting
+        script.append("fits")
+
+        assert list(managed.wangp_waits()) == []
+
+    def test_a_caller_that_stops_listening_leaves_nothing_said(self, waiting):
+        managed, script, looks, clock = waiting
+        script.append("wangp")
+
+        waits = managed.wangp_waits()
+        assert next(waits).startswith("Waiting for WanGP")
+        assert managed.waiting
+        waits.close()
+
+        assert managed.waiting == ""
+
     def test_nothing_waits_without_wangp_on_the_card(self, waiting, monkeypatch):
         import mc_wangp
 

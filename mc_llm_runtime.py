@@ -5341,6 +5341,20 @@ class Runtime:
     def _wait_out_wangp(self, cancel=None) -> None:
         """Wait while WanGP holds the room a long required context needs.
 
+        :meth:`wangp_waits`, run to its end: what :meth:`client` does for a
+        caller that has nobody to tell. A conversation's request waits in
+        :mod:`mc_llm_sessions` instead, where every poll's sentence reaches the
+        status line.
+        """
+        for _sentence in self.wangp_waits(cancel):
+            pass
+
+    def wangp_waits(self, cancel=None):
+        """Generator: the sentence to show, once a poll, while WanGP holds the room.
+
+        Yields nothing at all when no wait is needed, so a caller can run it
+        before every start at no cost.
+
         The Setup's promise for Qwen4 on WanGP's card: it steps off the card
         while WanGP generates (the WanGP watch stops it, :mod:`mc_wangp`), a
         message sent meanwhile waits, and the model comes back -- from its saved
@@ -5401,6 +5415,7 @@ class Runtime:
                         self.waiting = f"Waiting for WanGP to give back {where}"
                         logger.info("Model Chain: %swaiting for WanGP before starting on "
                                     "%s — %s", self._said_for(), where, refusal)
+                yield self.waiting
                 time.sleep(WANGP_POLL_SECONDS)
         finally:
             self.waiting = ""
