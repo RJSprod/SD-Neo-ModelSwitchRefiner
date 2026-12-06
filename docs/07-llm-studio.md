@@ -5954,6 +5954,63 @@ every model of that file name here that the vector fits; a name no model here ha
 
 ### 54.7 LLM Studio's Setup, the Quick switch and the Settings page
 
+**The Setup** (`mc_llm_setup_panel`, the Setup tab `mc_llm_studio` builds; the mockup the user
+approved on 2026-12-06: "setup mockup approved, build it"). One page, in the screen's order:
+the running line; **Run on**, a tile per device -- each card once, the Intel GPU, the
+processor -- with its memory and the file it runs; **Model** (the chooser by group, the file
+each device runs with Change…, and *A file of your own…*, which keeps today's paths);
+**Context**; **Prompt writers**; **Sharing the cards** and **Advanced**, folded; and beside
+them **Model folders** and **Loaded now**. A card's four entries in the old device list are
+one tile: how much of the model goes on the card is Advanced -> *Weights on the card*
+(`PREF_WEIGHTS` in the preferences file; Automatic, All or do not start, Every expert in RAM,
+None, compute only -- the old Mixed Aggressive, GPU / VRAM Only, Mixed Minimum and Mixed
+Conservative, `_PREFIX_OF`), kept and recorded on the card in use.
+
+**A press prices; a switch records and starts.** Pressing a tile prices that device and
+stops nothing (`price`, `plan`): what goes on the card, in system RAM and read from disk as
+it is used (the shared n-gram table), from the runtime's own estimate on a card and from
+`_host_estimate` on the Intel GPU and the processor, where the runtime's estimate is zero;
+the whole blocks a partial offload leaves in RAM are counted with the experts
+(`_blocks_in_ram`). **Switch** (`switch`) prices again, records the device, its llama.cpp
+build and the file, and starts the model the way Load does; a start refused or failed puts
+every record back and takes a *Start once* length back, and the device's file is remembered
+only once a start has run (`_remember_file`). A refusal records nothing and stops nothing,
+and offers only what its reason allows: *Switch when WanGP is idle* (recorded without a
+start, the next message waiting for WanGP, §54.4), *Start once at N tokens* (§54.3), *Try
+again*. **A reply being written refuses a switch** (`busy`: `mc_broker.active()` holding an
+LLM workload), as the managed switch's `Busy` always did, so the weights are never taken out
+from under a request; an image on the card is no reason to refuse. The **Quick switch**
+(`build_quick_switch`, the model sheet that was, behind LLM Studio's Model button) is the
+same plan in a line or two with the same buttons, drawn again each time it opens; its
+*Download …* opens the Setup at the download row for the same device and model.
+
+**Download and Move.** A device whose file is not on disk shows the download row. The first
+time no models folder has been chosen it asks for one -- a drive, the roomiest preselected, a
+folder on it with Browse, *Use this folder* -- which becomes the default for downloads;
+after that it is *Download to* (every folder with its free space, the default preselected
+where the file fits, a folder that cannot hold it saying why), *Make this the default for
+downloads* and one *Download and use* with Gradio's progress and Cancel, the library doing
+the work (§54.6) and the status line showing its steps. A cancelled download keeps what
+arrived -- `mc_llm_managed_models` keeps a cancelled download's part files -- and the next
+press carries on from it (the page's first draft said the half-downloaded file was gone,
+which it never was). A finished download keeps the file for the device and switches, priced
+and refusable like any switch. Model folders' *Move…* copies, checks, restarts only the
+servers that ran from the original and deletes it; a restart that fails leaves no server on
+the copy and puts everything back. There is no button to take a folder off the list.
+
+**Every choice is saved as it is made.** Each control writes the option it wrote on the
+Settings page, key and value -- never its label (`write_option`; a stored label is still read
+as its value, `chosen`) -- and a number as it is typed. Every pick, every number and the
+hidden nomination are bound with `trigger_mode="always_last"` (`mc_llm_ui.CHOSEN_TRIGGER`,
+the Conversation panel's too; the trap in CLAUDE.md), because Gradio 4.40 drops a change
+made while another is pending; the actions keep `"once"`, so a second press of Switch, Start
+once, Download and use or Move while the first runs is ignored. Gradio 4.40's `Number` has no
+blur event (change, input, submit, focus), so the first build's numbers, saved on blur, were
+saved on Enter alone on a real page; they are saved through `input` now. `build()` returns
+every control it draws, and `tests/test_llm_setup_panel.py` holds that every setting the
+Settings page gave up is written by one of them and that every option the Setup writes is
+one the host registered, since Forge's `Options.set` refuses any other.
+
 **The file each device runs** (`mc_llm_device_files`). One model, and the file each device
 runs: per model group and per device, a catalogue id or the path of a file of the user's
 own, kept in `<LLM data>/data/device-files.json`. It is kept by the device's *place* -- a
@@ -5974,7 +6031,10 @@ as the theme's records are), so a saved value is read as before and every reader
 option keeps working; `model_chain.LLM_STORED` lists them. Four of them have no control any
 more -- the context sizing, the context size and the two cache types are the defaults
 `mc_llm_model_settings` reads for a file of the user's own (§54.3) -- and *LLM context /
-VRAM buffer* none at all, because nothing reads it.
+VRAM buffer* none at all, because nothing reads it. The old *LLM models folder*
+(`mc_llm_paths.OPT_MODELS`) has none either: it still says which folder is *today's
+folder*, and another is added to the library's list of folders (§54.6) rather than put in
+its place.
 
 ### 54.8 The Conversation pop-up as screens, defaults per model, and Thinking for Qwen4
 
