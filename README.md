@@ -6013,9 +6013,11 @@ tokens or more takes turns with WanGP on WanGP's card, as you chose:
 - **A message waits** while WanGP holds room it gives back at rest — the least it
   has held this session — and the model starts again once that room has stayed
   free for ten seconds (WanGP's next queued task may be about to load), picking
-  the conversation up from its saved cache. LLM Studio says *Waiting for WanGP to
-  give back the NVIDIA GeForce RTX 5090* meanwhile; a cancelled request ends the
-  wait, and a wait of 45 minutes is refused instead.
+  the conversation up from its saved cache. LLM Studio and the Forge Assistant's
+  panel say *Waiting for WanGP to give back the NVIDIA GeForce RTX 5090…*
+  meanwhile, where they used to say *Starting llama-server…*, and the message
+  holds nothing another request needs while it waits; a cancelled request ends
+  the wait, and a wait of 45 minutes is refused instead.
 - **A card too small even with WanGP at rest** is refused at once, with the
   numbers.
 

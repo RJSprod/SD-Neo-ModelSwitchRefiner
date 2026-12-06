@@ -5837,11 +5837,14 @@ the conversation up from its saved cache." So a long required context *steps asi
 - the watch stops it when free memory falls into the reserve, or when WanGP is
   generating and it holds more than the peak leaves (`_squeeze(..., aside=True)`);
 - a start refused because WanGP holds room it gives back at rest -- the least WanGP has
-  held this session (`Observation.floor`, `room_at_rest`) -- waits
-  (`Runtime._wait_out_wangp`): polled every 2 s, started once the room has stayed for
-  10 s (`WANGP_SETTLE_SECONDS`, because WanGP's next queued task may be about to load),
-  ended by a cancel, refused after 45 minutes; `Runtime.waiting` carries *Waiting for
-  WanGP to give back ...* for the status line meanwhile;
+  held this session (`Observation.floor`, `room_at_rest`) -- waits, before the request
+  takes the card (`_Gpu.acquire` in `mc_llm_sessions`, through `Runtime.wangp_waits`;
+  `Runtime._wait_out_wangp` for a caller with nobody to tell): polled every 2 s, started
+  once the room has stayed for 10 s (`WANGP_SETTLE_SECONDS`, because WanGP's next queued
+  task may be about to load), ended by a cancel, refused after 45 minutes; the status
+  line says *Waiting for WanGP to give back ...* once meanwhile (`Runtime.waiting`), and
+  the request holds no lock while it waits, because the card's lock is every other
+  request's too;
 - a card too small even with WanGP at rest is refused at once.
 
 Mini Paint's `generating` is three-valued and comes from the bridge's last hello within

@@ -671,3 +671,106 @@ class TestWaitingForWanGP:
         managed._wait_out_wangp()
 
         assert looks == []
+
+
+class TestAMessageWaitingForWanGPSaysSo:
+    """The wait, as LLM Studio and the panel see it (mc_llm_sessions._Gpu.acquire).
+
+    The runtime's wait used to run inside the start, under "Starting
+    llama-server…": a message that waited the length of a WanGP generation said
+    nothing of why, and held the card's lock every other request takes.
+    """
+
+    @staticmethod
+    def _acquire(gpu):
+        """Every status a request's acquisition says, the card it held as each
+        was said, and whether it was let through."""
+        said, held = [], []
+        steps = gpu.acquire()
+        while True:
+            try:
+                event = next(steps)
+            except StopIteration as done:
+                return said, held, done.value
+            said.append(event.text)
+            held.append(mc_broker.active())
+
+    @staticmethod
+    def _serving(monkeypatch, managed, asked=None):
+        import mc_llm_sessions as sessions
+
+        def runtime_for(role=""):
+            if asked is not None:
+                asked.append(role)
+            return types.SimpleNamespace(runtime=managed)
+
+        monkeypatch.setattr(sessions, "_runtime_for", runtime_for)
+        return sessions
+
+    def test_a_message_says_what_it_waits_for_and_holds_no_card_meanwhile(
+            self, waiting, monkeypatch):
+        managed, script, looks, clock = waiting
+        script.extend(["wangp", "wangp", "fits"])
+        sessions = self._serving(monkeypatch, managed)
+        gpu = sessions._Gpu("a conversation reply", sessions.Cancellation())
+        try:
+            said, held, acquired = self._acquire(gpu)
+
+            assert acquired is True and mc_broker.active() is not None
+            assert len(said) == 1, "the sentence is said once, not once a poll"
+            assert said[0].startswith("Waiting for WanGP to give back ")
+            assert said[0].endswith("…")
+            assert held == [None], "the wait held the lock every other request takes"
+            settled = [at for at, found in looks if found == "fits"]
+            assert settled[-1] - settled[0] >= runtime.WANGP_SETTLE_SECONDS
+        finally:
+            gpu.release()
+
+    def test_a_message_stopped_while_it_waits_takes_nothing(self, waiting, monkeypatch):
+        managed, script, looks, clock = waiting
+        script.append("wangp")
+        sessions = self._serving(monkeypatch, managed)
+        cancel = sessions.Cancellation()
+        gpu = sessions._Gpu("a conversation reply", cancel)
+        steps = gpu.acquire()
+
+        assert next(steps).text.startswith("Waiting for WanGP")
+        cancel.cancel()
+        with pytest.raises(StopIteration) as done:
+            next(steps)
+
+        assert done.value.value is False
+        assert mc_broker.active() is None and managed.waiting == ""
+        assert len(looks) == 1, "the Stop did not reach the wait, which went on looking"
+
+    def test_each_request_asks_the_server_its_own_role_resolves_to(self, waiting,
+                                                                   monkeypatch):
+        import mc_llm_roles
+
+        managed, script, looks, clock = waiting
+        script.append("fits")
+        asked = []
+        sessions = self._serving(monkeypatch, managed, asked)
+        gpu = sessions._Gpu("a Krea prompt", sessions.Cancellation(), mc_llm_roles.CREATIVE)
+        try:
+            said, held, acquired = self._acquire(gpu)
+        finally:
+            gpu.release()
+
+        assert acquired is True and said == []
+        assert asked and asked[0] == mc_llm_roles.CREATIVE
+
+    def test_a_server_that_cannot_be_asked_does_not_stop_a_request(self, monkeypatch):
+        import mc_llm_sessions as sessions
+
+        def runtime_for(role=""):
+            raise RuntimeError("no runtime")
+
+        monkeypatch.setattr(sessions, "_runtime_for", runtime_for)
+        gpu = sessions._Gpu("a conversation reply", sessions.Cancellation())
+        try:
+            said, held, acquired = self._acquire(gpu)
+
+            assert acquired is True and said == [] and mc_broker.active() is not None
+        finally:
+            gpu.release()

@@ -262,6 +262,24 @@ class _Gpu:
             logger.debug("Model Chain: could not ask whose turn the card is", exc_info=True)
             return ""
 
+    def _wangp_waits(self):
+        """Generator: the wait for WanGP before this request's start, a sentence a poll.
+
+        :meth:`mc_llm_runtime.Runtime.wangp_waits` of the server this request's
+        role resolves to: nothing at all unless a long required context is
+        waiting for WanGP to give its card back -- the Setup's promise for
+        Qwen4 on the 5090, "any message you send waits" -- and then the
+        runtime's sentence each poll until the room is back, ended by this
+        request's Stop. A server that cannot be asked yields nothing: its start
+        is what says what is wrong.
+        """
+        try:
+            waits = _runtime_for(self.role).runtime.wangp_waits(self.cancel.event)
+            yield from waits
+        except Exception:
+            logger.debug("Model Chain: could not ask whether this start waits for WanGP",
+                         exc_info=True)
+
     def acquire(self):
         """Generator: yields status events until this request may begin.
 
@@ -282,7 +300,19 @@ class _Gpu:
         for this. The lock is still taken -- two LLM turns still serialise --
         and that wait terminates, because the turn ahead is running rather than
         waiting on anything the image job holds.
+
+        Before either, the wait for WanGP (:meth:`_wangp_waits`): a long required
+        context on the card WanGP generates on waits for WanGP to give the card
+        back, and says so once, in the runtime's words, so the status line reads
+        what the message is waiting for and not "Starting llama-server…". It
+        holds nothing meanwhile: the lock is every other request's too, and the
+        wait can be the whole of WanGP's generation.
         """
+        said = ""
+        for sentence in self._wangp_waits():
+            if sentence and sentence != said:
+                said = sentence
+                yield Event(STATUS, f"{sentence}…")
         started = time.monotonic()
         announced = False
         while True:

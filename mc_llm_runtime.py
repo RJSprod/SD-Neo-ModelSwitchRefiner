@@ -5342,9 +5342,10 @@ class Runtime:
         """Wait while WanGP holds the room a long required context needs.
 
         :meth:`wangp_waits`, run to its end: what :meth:`client` does for a
-        caller that has nobody to tell. A conversation's request waits in
-        :mod:`mc_llm_sessions` instead, where every poll's sentence reaches the
-        status line.
+        caller that has nobody to tell. Every request of :mod:`mc_llm_sessions`
+        has waited already, before it took the card (``_Gpu.acquire``), with
+        the sentence on its status line, so this finds the room there unless
+        WanGP took it back in the moment between.
         """
         for _sentence in self.wangp_waits(cancel):
             pass
