@@ -392,9 +392,9 @@ class TestLLMStudiosSizes:
                                         listening: documentListeners.length - before}));
         """)
 
-        assert found["wired"] == {"expanded": "false", "controls": "mc-llm-chat-text-sizes",
+        assert found["wired"] == {"expanded": "false", "controls": "mc-llm-text-sizes",
                                   "label": "Text size"}
-        assert found["shown"]["role"] == "dialog" and found["shown"]["id"] == "mc-llm-chat-text-sizes"
+        assert found["shown"]["role"] == "dialog" and found["shown"]["id"] == "mc-llm-text-sizes"
         assert found["shown"]["top"] == "58px", "under the header, whatever its height"
         assert found["shown"]["kinds"] == ["messages", "typing"]
         assert found["shown"]["expanded"] == "true" and found["shown"]["focused"] is True

@@ -335,7 +335,7 @@ STRIP = """() => {
 
 # The two sliders under the header.
 SLIDERS = """() => {""" + COLOUR + """
-    const panel = document.getElementById('mc-llm-chat-text-sizes');
+    const panel = document.getElementById('mc-llm-text-sizes');
     const aa = document.getElementById('mc-llm-chat-text-size');
     if (!panel) return {open: false, expanded: aa && aa.getAttribute('aria-expanded'),
                         focused: document.activeElement === aa};
@@ -506,7 +506,7 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
 
     def slide(page, index: int, target: int) -> None:
         """Move the ``index``-th slider to ``target`` with the arrow keys."""
-        range_ = page.locator("#mc-llm-chat-text-sizes input[type=range]").nth(index)
+        range_ = page.locator("#mc-llm-text-sizes input[type=range]").nth(index)
         range_.focus()
         now = int(range_.input_value())
         for _ in range(abs(target - now)):
@@ -547,7 +547,7 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
 
             # Aa: the two sliders under the header.
             page.click("#mc-llm-chat-text-size")
-            page.wait_for_selector("#mc-llm-chat-text-sizes", timeout=5000)
+            page.wait_for_selector("#mc-llm-text-sizes", timeout=5000)
             found["sliders_open"] = page.evaluate(SLIDERS)
             slide(page, 0, MESSAGES)
             slide(page, 1, TYPING)
@@ -559,7 +559,7 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
             page.evaluate(FRAMES, 2)
             found["sliders_escaped"] = page.evaluate(SLIDERS)
             page.click("#mc-llm-chat-text-size")
-            page.wait_for_selector("#mc-llm-chat-text-sizes", timeout=5000)
+            page.wait_for_selector("#mc-llm-text-sizes", timeout=5000)
             page.mouse.click(40, 400)
             page.evaluate(FRAMES, 2)
             found["sliders_outside"] = page.evaluate(SLIDERS)
@@ -572,7 +572,7 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
             page.evaluate(FRAMES, 3)
             found["box_short"] = page.evaluate(BOX)
             page.click("#mc-llm-chat-text-size")
-            page.wait_for_selector("#mc-llm-chat-text-sizes", timeout=5000)
+            page.wait_for_selector("#mc-llm-text-sizes", timeout=5000)
             slide(page, 1, TYPING_AGAIN)
             page.keyboard.press("Escape")
             page.wait_for_timeout(150)

@@ -2347,7 +2347,10 @@
     // size on the send box (and handed to the message editor's box). A size not
     // chosen is the page's own, and nothing is written for it.
     const TEXT_SIZE_BUTTON = "mc-llm-chat-text-size";
-    const TEXT_SIZES_PANEL = "mc-llm-chat-text-sizes";
+    // The sliders' box is the script's own, so its id is outside the
+    // mc-llm-chat- names, which are the components Python builds
+    // (tests/test_llm_conversation_screens.py holds every one of those).
+    const TEXT_SIZES_PANEL = "mc-llm-text-sizes";
     const TEXT_SIZE_VIEW = "llm-studio";
     const TEXT_SIZE_KINDS = ["messages", "typing"];
     const TEXT_SIZE_VARIABLE = {messages: "--mc-llm-message-size",
