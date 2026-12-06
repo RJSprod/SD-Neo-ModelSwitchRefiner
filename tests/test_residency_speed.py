@@ -1619,8 +1619,15 @@ class TestSettingsRegistration:
         for name, option in host.shared.options_templates.items():
             if name in records:
                 assert option.section[0] is None, f"{name} is a record and must not be drawn"
+        # LLM Studio's settings are stored where they always were and drawn in
+        # its Setup (the user's approved mapping); only the tab's switch is
+        # left on the Settings page.
+        stored = set(model_chain.LLM_STORED)
+        for name in stored:
+            option = host.shared.options_templates[name]
+            assert option.section == model_chain.LLM_HIDDEN_SECTION, name
         for name, option in host.shared.options_templates.items():
-            if not name.startswith("model_chain_") or name in records:
+            if not name.startswith("model_chain_") or name in records or name in stored:
                 continue
             assert option.section in known, (
                 f"{option.label} is in {option.section}, which is none of this "

@@ -310,6 +310,11 @@ them, so there is nothing to tick.
 """
 
 LLM_SECTION = ("model_chain_llm", "Model Chain: LLM Studio")
+LLM_HIDDEN_SECTION = (None, "Model Chain: LLM Studio (hidden)")
+"""Where LLM Studio's settings are stored now that its Setup draws them: the
+host's idiom for a setting it stores but never draws (``ui_settings`` skips a
+section whose id is None), as ``mc_theme.HIDDEN_SECTION`` is for the theme's
+records. Only the tab's switch is left on the Settings page."""
 ASSISTANT_SECTION = ("model_chain_assistant", "Model Chain: Forge Assistant")
 PROGRESS_SECTION = ("model_chain_progress", "Model Chain: Progress bar")
 PAGE_SECTION = ("model_chain_page", "Model Chain: Page")
@@ -549,222 +554,236 @@ shared.options_templates.update(
                 "Show the LLM Studio tab",
             ).info(
                 "The local-LLM workspace: conversation, prompt writing and the MiniMax H3 "
-                "enhancer. Off keeps the extension to its image features"
-            ),
-            mc_llm_vision.OPT_PROJECTOR: shared.OptionInfo(
-                mc_llm_vision.PROJECTOR_ALWAYS,
-                "When the vision projector is loaded",
-                gr.Radio,
-                {"choices": [label for _, label in mc_llm_vision.PROJECTOR_MODES]},
-            ).info(
-                "From the start costs the projector's VRAM (about 1.3 GB for a 26B backbone) "
-                "and a few seconds at each start, and a picture never restarts the server. "
-                "When a picture is attached saves that VRAM at the price of one restart and "
-                "a cold prompt cache then"
-            ),
-            mc_llm_vision.OPT_EVERY_PICTURE: shared.OptionInfo(
-                False,
-                "Show the model every picture in the conversation",
-            ).info(
-                "Off shows the model the newest picture and names the older ones. On sends "
-                "every picture in the window, about 300 tokens each, so fewer turns fit. "
-                "No picture reaches the model larger than 768 pixels on its longer side"
-            ),
-            mc_llm_runtime.OPT_FULL_WINDOW: shared.OptionInfo(
-                mc_llm_runtime.FULL_WINDOW_AUTO,
-                "Key/value cache on a sliding-window model (Gemma)",
-                gr.Radio,
-                {"choices": [label for _, label in mc_llm_runtime.FULL_WINDOW_MODES]},
-            ).info(
-                "The full cache resumes any cached prompt exactly and costs the whole "
-                "context on every block. The window costs less VRAM but reads each turn in "
-                "several batches and cannot resume a saved prompt cache. Automatic is the "
-                "full cache on every device"
-            ),
-            mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(
-                True,
-                "Save each conversation's prompt cache to disk and read it back after a "
-                "restart",
-            ).info(
-                "After a restart, an Unload or a model change, the first reply then reads "
-                "only what is new instead of the whole conversation. Costs disk, not memory. "
-                "A sliding-window model is saved only with the full cache, and read back "
-                "only when the new prompt continues the saved one exactly"
-            ),
-            mc_llm_template.OPT_KEEP_MARKER: shared.OptionInfo(
-                True,
-                "Keep Gemma's empty thought marker on its past replies",
-            ).info(
-                "Gemma 4's template strips the marker from past replies, so every turn "
-                "re-reads the last reply. On, llama-server is given a template that keeps "
-                "it and a turn reads only what is new. Takes effect at the next start; other "
-                "templates are not affected"
-            ),
-            mc_llm_slot_cache.OPT_BUDGET_GB: shared.OptionInfo(
-                mc_llm_slot_cache.DEFAULT_BUDGET_GB,
-                "Disk space for saved prompt caches (GB)",
-                gr.Number,
-            ).info("The least recently used caches are removed beyond this. 0 saves nothing"),
-            mc_broker.OPT_MODE: shared.OptionInfo(
-                mc_broker.MODE_HYBRID,
-                "VRAM residency mode",
-                gr.Radio,
-                {"choices": [label for _, label in mc_broker.MODES]},
-            ).info(
-                "Whether a warm llama-server in the VRAM left beside the image model stays "
-                "up when a generation starts, or is stopped so the pass has every byte. The "
-                "image model always keeps its VRAM, and neither choice starts a server"
-            ),
-            mc_plan.OPT_CAP_MODE: shared.OptionInfo(
-                mc_plan.CAP_AUTO,
-                "Persistent LLM VRAM",
-                gr.Radio,
-                {"choices": [label for _, label in mc_plan.CAP_MODES]},
-            ).info(
-                "Auto sizes llama-server from what the generation's largest phase leaves "
-                "over. Custom lowers that ceiling, trading tokens per second for image "
-                "headroom. Off keeps no persistent residency"
-            ),
-            mc_plan.OPT_CAP_GB: shared.OptionInfo(
-                0.0,
-                "Custom persistent LLM cap (GB)",
-                gr.Number,
-            ).info(
-                "Read only when the setting above is Custom. Can lower the calculated "
-                "allowance, never raise it"
-            ),
-            mc_plan.OPT_SAFETY_GB: shared.OptionInfo(
-                0.0,
-                "Extra image safety headroom (GB)",
-                gr.Number,
-            ).info(
-                "Added to the automatic reserve and taken off what the LLM may hold. Raise "
-                "it if a generation has ever had to evict llama-server to finish"
-            ),
-            mc_llm_runtime.OPT_RELEASE: shared.OptionInfo(
-                mc_llm_runtime.RELEASE_STOP,
-                "When the image side needs the LLM's VRAM back",
-                gr.Radio,
-                {"choices": [label for _, label in mc_llm_runtime.RELEASE_MODES]},
-            ).info(
-                "Stopping llama-server releases all of its VRAM and leaves the weights in "
-                "the page cache, so a restart reads from RAM. Keeping it running moves the "
-                "model to system RAM instead: no reload, much slower, and the RAM stays spent"
-            ),
-            mc_wangp.OPT_MODE: shared.OptionInfo(
-                mc_wangp.MODE_SHARE,
-                "WanGP on the other card",
-                gr.Radio,
-                {"choices": [label for _, label in mc_wangp.MODES]},
-            ).info(
-                "On the card WanGP runs on, llama-server is sized to what WanGP has not "
-                "needed and stopped the moment WanGP grows into the reserve below. Any other "
-                "card is the LLM's in full. Needs Mini Paint NEO"
-            ),
-            mc_wangp.OPT_RESERVE_GB: shared.OptionInfo(
-                mc_wangp.DEFAULT_RESERVE_GB,
-                "VRAM kept free for WanGP on its card (GB)",
-                gr.Number,
-            ).info(
-                "Left free above the most WanGP has been seen holding, as room for its next "
-                "allocation. Raise it if WanGP has run out of memory beside llama-server"
-            ),
-            mc_wangp.OPT_THREADS: shared.OptionInfo(
-                0,
-                "Processor threads for llama-server while WanGP is running",
-                gr.Number,
-            ).info(
-                "A start that uses the processor is held to this many threads while WanGP "
-                "is up, so it does not starve a video generation. 0 means half the physical "
-                "cores"
-            ),
-            mc_llm_runtime.OPT_LLM_SLOTS: shared.OptionInfo(
-                mc_llm_runtime.SLOTS_AUTOMATIC,
-                "Warm prompt caches llama-server keeps",
-                gr.Radio,
-                {"choices": [label for _, label in mc_llm_runtime.SLOT_MODES]},
-            ).info(
-                "A cache per mode keeps each system prompt warm, at a key/value cache each. "
-                "Automatic buys them only from VRAM left once the model fits, and gives them "
-                "back first under pressure"
-            ),
-            mc_llm_runtime.OPT_ROLE_PROCESSES: shared.OptionInfo(
-                mc_llm_runtime.PROCESSES_SHARED,
-                "When the Neutralizer, Creative and Spatial roles are configured identically",
-                gr.Radio,
-                {"choices": [label for _, label in mc_llm_runtime.PROCESS_MODES]},
-            ).info(
-                "One server shares one process and one copy of the weights between them, "
-                "each role's prompt warm in a cache of its own. One each gives every role "
-                "its own server, and on a GPU its own copy of the model"
-            ),
-            mc_llm_runtime.OPT_ROLE_SHARING: shared.OptionInfo(
-                mc_llm_runtime.SHARE_AUTO,
-                "When two roles want the same memory",
-                gr.Radio,
-                {"choices": [label for _, label in mc_llm_runtime.SHARING_MODES]},
-            ).info(
-                "Take turns stops one server before starting another, never mid-reply. "
-                "Coexist leaves every server up to compete. Automatic takes turns on a card "
-                "and coexists in system RAM until a start would not fit"
-            ),
-            mc_llm_paths.OPT_ROOT: shared.OptionInfo(
-                "",
-                "LLM data directory",
-                gr.Textbox,
-            ).info(
-                "Where LLM Studio keeps its runtime, models, characters and chats. Empty "
-                "uses a folder in the WebUI data directory"
-            ),
-            mc_llm_paths.OPT_MODELS: shared.OptionInfo(
-                "",
-                "LLM models folder",
-                gr.Textbox,
-            ).info(
-                "Scanned for .gguf files to fill the model chooser. Empty scans the models "
-                "folder inside the LLM data directory"
-            ),
-            mc_llm_state.OPT_CONTEXT_MODE: shared.OptionInfo(
-                mc_llm_state.label_for_context_mode("auto"),
-                "LLM context sizing",
-                gr.Radio,
-                {"choices": [label for _, label in mc_llm_state.CONTEXT_MODES]},
-            ).info(
-                "Automatic budgets the key/value cache from the VRAM free once the weights "
-                "and the reserve are accounted for. Fixed buffer spends the number below and "
-                "no more"
-            ),
-            mc_llm_state.OPT_CONTEXT_BUFFER: shared.OptionInfo(
-                4.0,
-                "LLM context / VRAM buffer (GB)",
-                gr.Number,
-            ).info("Memory for the key/value cache under Fixed buffer"),
-            mc_llm_state.OPT_CONTEXT_SIZE: shared.OptionInfo(
-                8192,
-                "LLM context size (tokens)",
-                gr.Number,
-            ).info("Under Fixed buffer; never past the model's own ceiling"),
-            mc_llm_state.OPT_KV_TYPE_K: shared.OptionInfo(
-                "f16",
-                "LLM K cache type",
-                gr.Dropdown,
-                {"choices": [name for name, _ in _kv_types()]},
-            ).info(
-                "Quantising the key cache buys context at some cost in reply quality. f16 "
-                "is what the estimator's numbers assume"
-            ),
-            mc_llm_state.OPT_KV_TYPE_V: shared.OptionInfo(
-                "f16",
-                "LLM V cache type",
-                gr.Dropdown,
-                {"choices": [name for name, _ in _kv_types()]},
-            ).info(
-                "The value half of the cache. If llama-server will not start after a "
-                "change, put it back to f16"
+                "enhancer. Off keeps the extension to its image features. Its models, "
+                "devices, context and how it shares the cards are set in LLM Studio → Setup"
             ),
         },
     )
 )
+
+_LLM_STORED = {
+    mc_llm_vision.OPT_PROJECTOR: shared.OptionInfo(
+        mc_llm_vision.PROJECTOR_ALWAYS,
+        "When the vision projector is loaded",
+        gr.Radio,
+        {"choices": [label for _, label in mc_llm_vision.PROJECTOR_MODES]},
+    ).info(
+        "From the start costs the projector's VRAM (about 1.3 GB for a 26B backbone) "
+        "and a few seconds at each start, and a picture never restarts the server. "
+        "When a picture is attached saves that VRAM at the price of one restart and "
+        "a cold prompt cache then"
+    ),
+    mc_llm_vision.OPT_EVERY_PICTURE: shared.OptionInfo(
+        False,
+        "Show the model every picture in the conversation",
+    ).info(
+        "Off shows the model the newest picture and names the older ones. On sends "
+        "every picture in the window, about 300 tokens each, so fewer turns fit. "
+        "No picture reaches the model larger than 768 pixels on its longer side"
+    ),
+    mc_llm_runtime.OPT_FULL_WINDOW: shared.OptionInfo(
+        mc_llm_runtime.FULL_WINDOW_AUTO,
+        "Key/value cache on a sliding-window model (Gemma)",
+        gr.Radio,
+        {"choices": [label for _, label in mc_llm_runtime.FULL_WINDOW_MODES]},
+    ).info(
+        "The full cache resumes any cached prompt exactly and costs the whole "
+        "context on every block. The window costs less VRAM but reads each turn in "
+        "several batches and cannot resume a saved prompt cache. Automatic is the "
+        "full cache on every device"
+    ),
+    mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(
+        True,
+        "Save each conversation's prompt cache to disk and read it back after a "
+        "restart",
+    ).info(
+        "After a restart, an Unload or a model change, the first reply then reads "
+        "only what is new instead of the whole conversation. Costs disk, not memory. "
+        "A sliding-window model is saved only with the full cache, and read back "
+        "only when the new prompt continues the saved one exactly"
+    ),
+    mc_llm_template.OPT_KEEP_MARKER: shared.OptionInfo(
+        True,
+        "Keep Gemma's empty thought marker on its past replies",
+    ).info(
+        "Gemma 4's template strips the marker from past replies, so every turn "
+        "re-reads the last reply. On, llama-server is given a template that keeps "
+        "it and a turn reads only what is new. Takes effect at the next start; other "
+        "templates are not affected"
+    ),
+    mc_llm_slot_cache.OPT_BUDGET_GB: shared.OptionInfo(
+        mc_llm_slot_cache.DEFAULT_BUDGET_GB,
+        "Disk space for saved prompt caches (GB)",
+        gr.Number,
+    ).info("The least recently used caches are removed beyond this. 0 saves nothing"),
+    mc_broker.OPT_MODE: shared.OptionInfo(
+        mc_broker.MODE_HYBRID,
+        "VRAM residency mode",
+        gr.Radio,
+        {"choices": [label for _, label in mc_broker.MODES]},
+    ).info(
+        "Whether a warm llama-server in the VRAM left beside the image model stays "
+        "up when a generation starts, or is stopped so the pass has every byte. The "
+        "image model always keeps its VRAM, and neither choice starts a server"
+    ),
+    mc_plan.OPT_CAP_MODE: shared.OptionInfo(
+        mc_plan.CAP_AUTO,
+        "Persistent LLM VRAM",
+        gr.Radio,
+        {"choices": [label for _, label in mc_plan.CAP_MODES]},
+    ).info(
+        "Auto sizes llama-server from what the generation's largest phase leaves "
+        "over. Custom lowers that ceiling, trading tokens per second for image "
+        "headroom. Off keeps no persistent residency"
+    ),
+    mc_plan.OPT_CAP_GB: shared.OptionInfo(
+        0.0,
+        "Custom persistent LLM cap (GB)",
+        gr.Number,
+    ).info(
+        "Read only when the setting above is Custom. Can lower the calculated "
+        "allowance, never raise it"
+    ),
+    mc_plan.OPT_SAFETY_GB: shared.OptionInfo(
+        0.0,
+        "Extra image safety headroom (GB)",
+        gr.Number,
+    ).info(
+        "Added to the automatic reserve and taken off what the LLM may hold. Raise "
+        "it if a generation has ever had to evict llama-server to finish"
+    ),
+    mc_llm_runtime.OPT_RELEASE: shared.OptionInfo(
+        mc_llm_runtime.RELEASE_STOP,
+        "When the image side needs the LLM's VRAM back",
+        gr.Radio,
+        {"choices": [label for _, label in mc_llm_runtime.RELEASE_MODES]},
+    ).info(
+        "Stopping llama-server releases all of its VRAM and leaves the weights in "
+        "the page cache, so a restart reads from RAM. Keeping it running moves the "
+        "model to system RAM instead: no reload, much slower, and the RAM stays spent"
+    ),
+    mc_wangp.OPT_MODE: shared.OptionInfo(
+        mc_wangp.MODE_SHARE,
+        "WanGP on the other card",
+        gr.Radio,
+        {"choices": [label for _, label in mc_wangp.MODES]},
+    ).info(
+        "On the card WanGP runs on, llama-server is sized to what WanGP has not "
+        "needed and stopped the moment WanGP grows into the reserve below. Any other "
+        "card is the LLM's in full. Needs Mini Paint NEO"
+    ),
+    mc_wangp.OPT_RESERVE_GB: shared.OptionInfo(
+        mc_wangp.DEFAULT_RESERVE_GB,
+        "VRAM kept free for WanGP on its card (GB)",
+        gr.Number,
+    ).info(
+        "Left free above the most WanGP has been seen holding, as room for its next "
+        "allocation. Raise it if WanGP has run out of memory beside llama-server"
+    ),
+    mc_wangp.OPT_THREADS: shared.OptionInfo(
+        0,
+        "Processor threads for llama-server while WanGP is running",
+        gr.Number,
+    ).info(
+        "A start that uses the processor is held to this many threads while WanGP "
+        "is up, so it does not starve a video generation. 0 means half the physical "
+        "cores"
+    ),
+    mc_llm_runtime.OPT_LLM_SLOTS: shared.OptionInfo(
+        mc_llm_runtime.SLOTS_AUTOMATIC,
+        "Warm prompt caches llama-server keeps",
+        gr.Radio,
+        {"choices": [label for _, label in mc_llm_runtime.SLOT_MODES]},
+    ).info(
+        "A cache per mode keeps each system prompt warm, at a key/value cache each. "
+        "Automatic buys them only from VRAM left once the model fits, and gives them "
+        "back first under pressure"
+    ),
+    mc_llm_runtime.OPT_ROLE_PROCESSES: shared.OptionInfo(
+        mc_llm_runtime.PROCESSES_SHARED,
+        "When the Neutralizer, Creative and Spatial roles are configured identically",
+        gr.Radio,
+        {"choices": [label for _, label in mc_llm_runtime.PROCESS_MODES]},
+    ).info(
+        "One server shares one process and one copy of the weights between them, "
+        "each role's prompt warm in a cache of its own. One each gives every role "
+        "its own server, and on a GPU its own copy of the model"
+    ),
+    mc_llm_runtime.OPT_ROLE_SHARING: shared.OptionInfo(
+        mc_llm_runtime.SHARE_AUTO,
+        "When two roles want the same memory",
+        gr.Radio,
+        {"choices": [label for _, label in mc_llm_runtime.SHARING_MODES]},
+    ).info(
+        "Take turns stops one server before starting another, never mid-reply. "
+        "Coexist leaves every server up to compete. Automatic takes turns on a card "
+        "and coexists in system RAM until a start would not fit"
+    ),
+    mc_llm_paths.OPT_ROOT: shared.OptionInfo(
+        "",
+        "LLM data directory",
+        gr.Textbox,
+    ).info(
+        "Where LLM Studio keeps its runtime, models, characters and chats. Empty "
+        "uses a folder in the WebUI data directory"
+    ),
+    mc_llm_paths.OPT_MODELS: shared.OptionInfo(
+        "",
+        "LLM models folder",
+        gr.Textbox,
+    ).info(
+        "Scanned for .gguf files to fill the model chooser. Empty scans the models "
+        "folder inside the LLM data directory"
+    ),
+    mc_llm_state.OPT_CONTEXT_MODE: shared.OptionInfo(
+        mc_llm_state.label_for_context_mode("auto"),
+        "LLM context sizing",
+        gr.Radio,
+        {"choices": [label for _, label in mc_llm_state.CONTEXT_MODES]},
+    ).info(
+        "Automatic budgets the key/value cache from the VRAM free once the weights "
+        "and the reserve are accounted for. Fixed buffer spends the number below and "
+        "no more"
+    ),
+    mc_llm_state.OPT_CONTEXT_BUFFER: shared.OptionInfo(
+        4.0,
+        "LLM context / VRAM buffer (GB)",
+        gr.Number,
+    ).info("Memory for the key/value cache under Fixed buffer"),
+    mc_llm_state.OPT_CONTEXT_SIZE: shared.OptionInfo(
+        8192,
+        "LLM context size (tokens)",
+        gr.Number,
+    ).info("Under Fixed buffer; never past the model's own ceiling"),
+    mc_llm_state.OPT_KV_TYPE_K: shared.OptionInfo(
+        "f16",
+        "LLM K cache type",
+        gr.Dropdown,
+        {"choices": [name for name, _ in _kv_types()]},
+    ).info(
+        "Quantising the key cache buys context at some cost in reply quality. f16 "
+        "is what the estimator's numbers assume"
+    ),
+    mc_llm_state.OPT_KV_TYPE_V: shared.OptionInfo(
+        "f16",
+        "LLM V cache type",
+        gr.Dropdown,
+        {"choices": [name for name, _ in _kv_types()]},
+    ).info(
+        "The value half of the cache. If llama-server will not start after a "
+        "change, put it back to f16"
+    ),
+}
+
+LLM_STORED = tuple(_LLM_STORED)
+"""Every LLM Studio setting but the tab's switch, by key: stored where it always
+was, with its default, and drawn in LLM Studio's Setup rather than on the
+Settings page (the user's approved mapping). The context sizing, size, buffer
+and the two cache types have no control any more: a model's own context and
+cache type are kept per model (``mc_llm_model_settings``), and these are the
+defaults it reads for a file of the user's own."""
+
+shared.options_templates.update(shared.options_section(LLM_HIDDEN_SECTION, _LLM_STORED))
 
 shared.options_templates.update(
     shared.options_section(

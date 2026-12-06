@@ -64,10 +64,11 @@ class TestTheSections:
         (mc_memory.OPT_VRAM_RESERVE, "SETTINGS_SECTION"),
         (mc_progress.OPT_PROGRESS, "PROGRESS_SECTION"),
         (mc_llm_studio.OPT_ENABLE, "LLM_SECTION"),
-        (mc_broker.OPT_MODE, "LLM_SECTION"),
-        (mc_plan.OPT_CAP_MODE, "LLM_SECTION"),
-        (mc_wangp.OPT_MODE, "LLM_SECTION"),
-        (mc_llm_paths.OPT_ROOT, "LLM_SECTION"),
+        # Stored, and drawn in LLM Studio's Setup (TestLLMStudiosSettings).
+        (mc_broker.OPT_MODE, "LLM_HIDDEN_SECTION"),
+        (mc_plan.OPT_CAP_MODE, "LLM_HIDDEN_SECTION"),
+        (mc_wangp.OPT_MODE, "LLM_HIDDEN_SECTION"),
+        (mc_llm_paths.OPT_ROOT, "LLM_HIDDEN_SECTION"),
         (mc_turns.OPT_IMAGE_RETURN, "VOICE_BOX_SECTION"),
         (mc_turns.OPT_KEEP_WARM, "VOICE_BOX_SECTION"),
         (mc_assistant_settings.OPT_ENABLED, "ASSISTANT_SECTION"),
@@ -90,6 +91,52 @@ class TestTheSections:
         for key in (model_chain.OPT_SMOOTH, model_chain.OPT_STYLE_ENABLE,
                     model_chain.OPT_STYLE_THEME, model_chain.OPT_STYLE_COMPLETE):
             assert section_of(templates, key) == model_chain.PROGRESS_SECTION
+
+
+class TestLLMStudiosSettings:
+    """The user's approved mapping: the Settings page keeps only "Show the LLM
+    Studio tab", with a line saying the rest is in LLM Studio's Setup; every
+    other LLM Studio setting is stored as it was, key and default, and drawn
+    there."""
+
+    BEFORE = (
+        "model_chain_llm_vision_projector", "model_chain_llm_every_picture",
+        "model_chain_llm_full_window", "model_chain_llm_saved_caches",
+        "model_chain_llm_keep_thought_marker", "model_chain_llm_saved_caches_gb",
+        "model_chain_memory_mode", "model_chain_llm_cap_mode", "model_chain_llm_cap_gb",
+        "model_chain_plan_safety_gb", "model_chain_llm_release", "model_chain_wangp_mode",
+        "model_chain_wangp_reserve_gb", "model_chain_wangp_threads",
+        "model_chain_llm_prompt_caches", "model_chain_llm_role_processes",
+        "model_chain_llm_role_sharing", "model_chain_llm_root", "model_chain_llm_models_dir",
+        "model_chain_llm_context_mode", "model_chain_llm_context_buffer_gb",
+        "model_chain_llm_context_size", "model_chain_llm_kv_type_k",
+        "model_chain_llm_kv_type_v")
+    """What the section held besides the tab's switch, by key, before the Setup."""
+
+    def test_only_the_tabs_switch_is_left_on_the_settings_page(self, registered):
+        model_chain, templates = registered
+        drawn = [key for key, info in templates.items()
+                 if info.section == model_chain.LLM_SECTION]
+        assert drawn == [mc_llm_studio.OPT_ENABLE]
+
+    def test_its_line_says_where_the_rest_is(self, registered):
+        _model_chain, templates = registered
+        assert "LLM Studio → Setup" in templates[mc_llm_studio.OPT_ENABLE].comment_after
+
+    def test_every_other_setting_is_still_stored_and_never_drawn_here(self, registered):
+        model_chain, templates = registered
+        assert model_chain.LLM_HIDDEN_SECTION[0] is None
+        assert set(model_chain.LLM_STORED) == set(self.BEFORE)
+        for key in self.BEFORE:
+            assert templates[key].section == model_chain.LLM_HIDDEN_SECTION, key
+
+    def test_a_stored_setting_keeps_its_default(self, registered):
+        _model_chain, templates = registered
+        assert templates[mc_broker.OPT_MODE].default == mc_broker.MODE_HYBRID
+        assert templates[mc_llm_paths.OPT_ROOT].default == ""
+        assert templates["model_chain_llm_context_size"].default == 8192
+        assert templates["model_chain_llm_kv_type_k"].default == "f16"
+        assert templates["model_chain_llm_saved_caches"].default is True
 
 
 class TestTheDescriptions:
