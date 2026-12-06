@@ -5153,6 +5153,10 @@ the same thread keeping the reader's place; drawn again after a reply landed
 while hidden, at the end. The anchoring tests before them pass unchanged. Eight
 mutations each fail a test. Not run on real Gradio 4.40 or on the user's machine.
 
+Amended by §56: a wheel turned up no longer undocks before it scrolls -- only
+the scroll the reader makes does -- so a wheel that scrolls nothing leaves the
+reader docked, and the button shows only once they have scrolled away.
+
 ## 48. Each thread's generation settings, more of them, and the thread lists folded (9 November 2026)
 
 > "It seems for LLM studio that my generation settings (like temperature) are
@@ -6306,3 +6310,67 @@ event that answers is answered, and once the wrapper is off nothing is written.
 Seventy-three mutations of the server side each fail a test, and six of the wrapper
 -- the failure swallowed, one key for every event, nothing wrapped, nothing put back,
 WARNING for ERROR, no traceback -- each fail the live check.
+
+## 56. Docked until the reader scrolls (6 December 2026)
+
+> "the chat conversation view keep undocking from bottom, so i have to keep
+> tapping jump to last reply to see whats new. Please make it so it always shows
+> the last reply unless I explicitly scroll. It seems like a screen resize or
+> window resize or some other actions cause it to lose the dock. I need to dock
+> the stick until I explicitly start scrolling the page."
+
+The rule is the Forge Assistant's (docs/22 §3.62), written here in
+`javascript/llm_studio.js`: `watch`, `scrolled`, `wheeled`, `hold`, `letGo`,
+`follow`, `paintDock`, `observeContent`. What undocked LLM Studio's transcript
+was what undocked the panel's -- a gesture read as leaving before it scrolled
+anything (a wheel turned up, Ctrl with the wheel, a finger's 4 px, ↑, Page Up,
+Home), and the browser's scroll anchoring -- and two things of its own:
+
+- **Its scroller, while a reply was pending.** `scroller()` took the first box
+  that overflowed. While a reply is pending Gradio 4.40's Chatbot draws a line
+  for screen readers (`span.sr-only`, absolutely placed) after the messages;
+  its containing block is the wrapper *around* the scroller, so the wrapper and
+  the transcript's own box -- `overflow: hidden`, style.css -- overflowed by
+  the whole thread for as long as it showed, and the transcript's own box was
+  taken. A script can scroll a box the reader cannot: moved to its end, it
+  carried the whole transcript up out of its frame (26 of about 120 frames of
+  a streamed reply on the test page), and a second dock state on it, docked,
+  painted Jump to latest hidden against the first. Only a box the browser lets
+  the reader scroll is the scroller now (`scrollable`: `overflow-y` auto,
+  scroll or overlay; a page with no styles to ask is taken at its overflow).
+- **Changes of size it did not hear.** The holder alone was observed; a
+  message that grew with no node added -- a picture, a formula, a row shown by
+  a class -- moved the end and nothing followed. The scroller and what it holds
+  are observed too (`observeContent`, observed again only when they change).
+
+**The rule**: undocked only by a scroll the reader makes, upward and away from
+the end -- theirs when their hand was heard in the last `HOLD_MS` (300 ms: a
+wheel turned up, a finger, a press, a key that reads back) or when the box and
+its content were as they were (`note`); any other scroll is the layout's and,
+docked, the transcript goes back to its end. The hand holds the transcript
+still and is let go of 300 ms after it was last heard (`letGoLater`, one timer
+at a time), when a docked transcript goes to the latest. Ctrl or Cmd with the
+wheel is ignored, two fingers are a pinch, a wheel or one finger pushing down
+at the end docks. No scroll anchoring while docked (`overflow-anchor: none`
+inline, given back while reading). Jump to latest and a thread opened drop the
+hold.
+
+**Verified.** `tests/test_llm_studio_js.py::TestDockedUntilTheReaderScrolls`
+(21, with a clock and timers the scenario moves) and the anchoring and jump
+tests before it, translated where a gesture used to leave; the harnesses are
+handed to node on standard input, because the script and a harness together
+passed Linux's 128 KiB limit on one argument. On a real Gradio 4.40 page in
+Chromium, `tests/live/llm_studio_dock_live.py` (run by
+`tests/test_llm_studio_dock_live.py` when `MC_GRADIO_PYTHON` names a venv, on
+stock 4.40 and, with `MC_FORGE_ROOT`, on Forge's patched bundle): the panel's
+own layout -- the workspace the script measures to the window, its stage, the
+Chatbot, a composer -- opened at the end; four window sizes; a message above
+that grows and shrinks; a reply streamed through Gradio's queue, every frame
+drawn at the end and never undocked, the transcript's own box never scrolled; a
+wheel that scrolls nothing (with Ctrl and without); a press during which a reply
+lands, held and then followed; a wheel that scrolls up (undocked, the anchoring
+back, Jump to latest shown); a reply and a resize while reading (nothing moved);
+Jump to latest, and the next reply followed. On the previous script the
+transcript's own box was scrolled in 26 frames of the stream and the wheel that
+scrolled nothing undocked it, the next reply left unfollowed. Mutations of the
+rule each fail a node test. Not run in a Gecko build or on the user's machine.

@@ -3395,3 +3395,118 @@ def test_the_conversation_is_at_its_latest_message_whenever_it_shows(browser):
         assert jumped["following"] is True and jumped["gap"] <= 2 and jumped["jump"] is True, jumped
     finally:
         page.close()
+
+
+DOCK_STATE = """() => { const t = document.querySelector('.forge-assistant-transcript');
+    return {gap: Math.round(t.scrollHeight - t.scrollTop - t.clientHeight), top: Math.round(t.scrollTop),
+            height: t.clientHeight, following: forgeAssistant.shell.following,
+            anchoring: getComputedStyle(t).overflowAnchor,
+            shown: !document.querySelector('.forge-assistant-jump').hidden}; }"""
+
+# What the panel does after it draws a reply (`renderTranscript`'s tail): the
+# new messages observed, and the latest followed while docked.
+DRAWN = "() => { const shell = forgeAssistant.shell; shell.observeRows(); shell.followNow(); }"
+
+
+def test_the_conversation_stays_docked_until_the_reader_scrolls(browser):
+    """2026-12-06: "the chat conversation view keep undocking from bottom ...
+    It seems like a screen resize or window resize or some other actions cause
+    it to lose the dock. I need to dock the stick until I explicitly start
+    scrolling the page." On a real page: the window resized, a message that
+    grows with no node added, a wheel that scrolls nothing (Ctrl's zoom, a
+    pinch, a notch at rest) and a press on the transcript all leave it docked
+    at the latest; a wheel that scrolls it up is the reader, and undocks."""
+    page = open_page(browser, 1600, 900)
+    try:
+        page.evaluate("""() => { const shell = forgeAssistant.shell; shell.open();
+            shell.state.conversationExpanded = true; shell.applyChat(); }""")
+        for _ in range(10):
+            page.evaluate(GROW, 300)
+        page.evaluate("() => { forgeAssistant.shell.observeRows(); forgeAssistant.shell.toLatest(); }")
+        settle(page, 4)
+        page.wait_for_timeout(100)
+
+        def docked(state) -> bool:
+            return (state["following"] is True and state["gap"] <= 2 and state["shown"] is False
+                    and state["anchoring"] == "none")
+
+        start = page.evaluate(DOCK_STATE)
+        assert docked(start), start
+
+        # The window resized: the conversation's box with it.
+        heights = set()
+        for width, height in ((1100, 600), (700, 500), (1600, 900)):
+            page.set_viewport_size({"width": width, "height": height})
+            settle(page, 6)
+            page.wait_for_timeout(150)
+            state = page.evaluate(DOCK_STATE)
+            heights.add(state["height"])
+            assert docked(state), ((width, height), state)
+        assert len(heights) >= 2, heights
+
+        # A message above the view grows, as a picture or a formula does, and
+        # shrinks back: no node added, only its size heard.
+        for size in ("900px", "300px"):
+            page.evaluate("""(size) => { document.querySelector('.forge-assistant-transcript')
+                .children[2].style.height = size; }""", size)
+            settle(page, 6)
+            page.wait_for_timeout(100)
+            state = page.evaluate(DOCK_STATE)
+            assert docked(state), (size, state)
+
+        # A wheel turned up that scrolls nothing: with Ctrl (a zoom, a
+        # touchpad's pinch), and a notch the transcript did not move for.
+        page.evaluate("""() => { const t = document.querySelector('.forge-assistant-transcript');
+            for (const ctrlKey of [true, false]) {
+                t.dispatchEvent(new WheelEvent('wheel', {deltaY: -300, ctrlKey, bubbles: true,
+                                                          cancelable: true}));
+            } }""")
+        page.evaluate(GROW, 400)
+        page.evaluate(DRAWN)
+        page.wait_for_timeout(450)
+        settle(page, 4)
+        state = page.evaluate(DOCK_STATE)
+        assert docked(state), state
+
+        # A press on the transcript holds it; a reply drawn meanwhile is
+        # followed once the hand lets go.
+        box = page.evaluate("""() => { const r = document.querySelector('.forge-assistant-transcript')
+            .getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }""")
+        page.mouse.move(*box)
+        page.mouse.down()
+        page.evaluate(GROW, 500)
+        page.evaluate(DRAWN)
+        held = page.evaluate(DOCK_STATE)
+        assert held["following"] is True and held["gap"] >= 400, held
+        page.mouse.up()
+        page.wait_for_timeout(450)
+        settle(page, 4)
+        state = page.evaluate(DOCK_STATE)
+        assert docked(state), state
+
+        # A wheel that scrolls it up is the reader: undocked, the browser's
+        # anchoring back, Jump to latest shown, and a reply that lands then
+        # moves nothing -- nor does the window resized.
+        page.mouse.move(*box)
+        page.mouse.wheel(0, -900)
+        page.wait_for_timeout(450)
+        settle(page, 4)
+        away = page.evaluate(DOCK_STATE)
+        assert away["following"] is False and away["gap"] > 300 and away["shown"] is True, away
+        assert away["anchoring"] == "auto", away
+        page.evaluate(GROW, 400)
+        page.evaluate(DRAWN)
+        settle(page, 4)
+        still = page.evaluate(DOCK_STATE)
+        assert still["following"] is False and abs(still["top"] - away["top"]) <= 2, (away, still)
+        page.set_viewport_size({"width": 1100, "height": 600})
+        settle(page, 6)
+        page.wait_for_timeout(150)
+        reading = page.evaluate(DOCK_STATE)
+        assert reading["following"] is False and reading["shown"] is True, reading
+
+        page.click(".forge-assistant-jump")
+        settle(page, 4)
+        assert docked(page.evaluate(DOCK_STATE))
+    finally:
+        page.close()

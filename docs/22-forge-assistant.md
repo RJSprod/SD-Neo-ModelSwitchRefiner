@@ -2447,6 +2447,11 @@ Held by `tests/test_assistant_js.py::TestLeavingTheEnd` and
 `tests/test_llm_studio_js.py::TestAnchoringTheTranscript`; the old "inside the
 slack still follows" tests were rewritten to the new rule.
 
+Amended by §3.62 (2026-12-06): a gesture no longer undocks by itself. Only the
+scroll the reader makes does, a scroll that came with the box or its content
+changed is the layout's, and the reader's hand holds the transcript still
+instead of leaving it.
+
 ## 3.33 One space around the gallery, and a grid of whole rows
 
 Reported against §3.29 with three full-screen screenshots (focus with the
@@ -5097,3 +5102,85 @@ lines not, the line drawn when the log throws; `TestItsRedLinesAreLogged` in
 `tests/test_sheet_layout.py` holds the pop-over's lines and a failed Enhance in
 Chromium; and `tests/test_assistant_journal.py` the `shown` entry. Mutations: 29 of the
 script, 15 of the hooks, 15 of the pop-over's and 12 of the journal's, each caught.
+
+## 3.62 Docked until the reader scrolls (2026-12-06)
+
+Asked of both conversations: "the chat conversation view keep undocking from
+bottom, so i have to keep tapping jump to last reply to see whats new. Please
+make it so it always shows the last reply unless I explicitly scroll. It seems
+like a screen resize or window resize or some other actions cause it to lose
+the dock. I need to dock the stick until I explicitly start scrolling the
+page."
+
+**What undocked it, or left it short of the end.** §3.32 read the reader's
+gesture as it began, before any scroll, so that a chunk arriving in the same
+instant could not pin them back. Every gesture that began that way undocked,
+whatever it then did:
+
+- **A wheel turned up that scrolled nothing.** Ctrl with the wheel zooms the
+  page -- a touchpad's pinch arrives as exactly that -- and scrolls nothing
+  here, and neither does a wheel event the transcript did not move for; each
+  undocked, and the next reply was not followed. On a real page in Chromium
+  (below) the previous script left the panel 407 px short of a reply drawn
+  after one, with Jump to latest shown.
+- **A finger 4 px down the glass**: a tap's tremble, the first finger of a
+  pinch.
+- **↑, Page Up and Home** pressed anywhere on the transcript, before they moved
+  it.
+- **A window resized.** The panel followed a change of its box only when the
+  conversation was drawn again after a time with none (§3.25); a window made
+  smaller left the transcript 79 px short of the end on the same page, with no
+  button, until the next chunk.
+- **The browser's scroll anchoring**, which keeps what is on screen still when
+  something above it changes size -- a reflowed message, a typeset formula, a
+  turned phone -- by moving the scroll; a move upward away from the end is
+  what undocking read. Chromium did not move it at the end on the test page;
+  Gecko's anchoring is its own, and the user's browser is Gecko.
+
+**The rule now**, the same here and in LLM Studio (docs/07 §56):
+
+- **Undocked only by a scroll the reader makes**: upward, and away from the end
+  by more than `FOLLOW_END_PX`. A scroll is the reader's when their hand is on
+  the transcript, or when it came with the transcript's box and its content as
+  they were (`noteScroll` keeps both with every position) -- a scroll bar in a
+  browser that reports no press on it, a search that went to a word. Any other
+  scroll is the layout's, changes nothing about the dock, and docked, the
+  transcript goes back to its end (`scrolledTranscript`).
+- **The hand holds; it does not leave.** A wheel turned up (`wheelTranscript`),
+  a finger (`touchTranscript`), a press (`pointerdown`: on the scroll bar before
+  it is dragged, on a message before its actions open) or a key that reads back
+  on the transcript (`readsBack`: ↑, Page Up, Home, Shift+Space, not typed in a
+  box and not with Ctrl, Alt or Cmd) holds the transcript still for
+  `TRANSCRIPT_HOLD_MS` (300 ms) after it was last heard (`holdTranscript`), and
+  every scroll it makes meanwhile holds it again. Held, nothing follows the
+  latest out from under it (`followNow` waits); let go, a docked transcript is
+  put at the latest (`settleTranscript`), a reply that arrived meanwhile
+  included.
+- **Ctrl or Cmd with the wheel** is the page's zoom and nothing of the
+  transcript's; **two fingers** are a pinch, read for the hold alone.
+- **Docked** by a scroll downward that reaches the end, or by a wheel or a
+  single finger pushing down at the end, where no scroll event can come.
+- **No scroll anchoring while docked** (`paintDock`: `overflow-anchor: none`
+  inline on the transcript; given back while reading, where the browser's help
+  keeps what is being read still).
+- **Every change of size follows while docked**: the transcript's box and every
+  message in it are observed (`observeRows` after each drawing), and
+  `transcriptShown` goes to the end on any change -- the window or the panel
+  resized, a phone turned, a picture arriving, a formula typeset.
+- **Jump to latest and another conversation** take no notice of a hand heard a
+  moment before (`heldUntil` cleared).
+- One timer at a time, and a stand-in clock that runs a timer as it is set is
+  not the hand letting go (`settleTranscriptLater`'s `returned`).
+
+**Checked.** `tests/test_assistant_js.py`: `TestDockedUntilTheReaderScrolls` and
+the scroll tests before it, the rules of §3.32 translated to these (a wheel, a
+finger and a key now hold, and their scroll leaves). In Chromium,
+`tests/test_assistant_layout.py::test_the_conversation_stays_docked_until_the_reader_scrolls`
+on the layout page: three window sizes, a message above that grows and shrinks,
+a wheel that scrolls nothing (with Ctrl and without), a press during which a
+reply is drawn -- all docked at the end -- then a wheel that scrolls up
+(undocked, the anchoring back, Jump to latest shown), a reply and a resize while
+reading (nothing moved), Jump to latest. With the previous script the panel was
+79 px short after the resize and undocked by the wheel that scrolled nothing.
+Mutations of the rule, here and in LLM Studio's script, each fail a test. Not
+run in a Gecko build or on the user's machine.

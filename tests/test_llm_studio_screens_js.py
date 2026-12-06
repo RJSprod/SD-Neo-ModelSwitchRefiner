@@ -303,7 +303,7 @@ def page(scenario: str, *, setup: str = "", shared_sheet: bool = True,
                .replace("SHARED_SHEET", json.dumps(shared_sheet))
                .replace("UPDATE_INPUT", json.dumps(update_input))
                .replace("SOURCE", SCRIPT.read_text(encoding="utf-8")))
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     found = json.loads(result.stdout.strip().splitlines()[-1])

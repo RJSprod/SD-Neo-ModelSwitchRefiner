@@ -150,18 +150,33 @@
     //: Docked to the end of the transcript, and leaving it. The rule, as asked
     //: for: "The moment i scroll away from the bottom of the view, i should be
     //: undocked from the bottom ... If i scroll to the bottom again, and reach
-    //: the end of scroll, then i become docked again". Any upward wheel, a
-    //: finger moved this far down the glass, or a scroll upward that leaves the
-    //: end undocks; a scroll downward that reaches the end -- within
-    //: FOLLOW_END_PX of it, for the fractional pixels of a scaled page -- or a
-    //: wheel or finger pushing down while already there, docks again. There is
-    //: no slack: an earlier build counted the last 100 px as "the end" and
-    //: wanted a whole wheel notch before it let go, and a reader inside that
-    //: slack while a reply streamed was put back at the end by every chunk.
+    //: the end of scroll, then i become docked again"; and on 2026-12-06:
+    //: "make it so it always shows the last reply unless I explicitly scroll
+    //: ... a screen resize or window resize or some other actions cause it to
+    //: lose the dock". Only a scroll the reader makes undocks: upward, leaving
+    //: the end. A hand on the transcript -- a wheel turned up, a finger, a
+    //: press, a key that reads back -- is not a scroll (a tap trembles, a
+    //: pinch and a Ctrl+wheel zoom the page): it holds the transcript still
+    //: for TRANSCRIPT_HOLD_MS after it was last heard, so a reply arriving
+    //: meanwhile is not followed out from under a scroll that is starting, and
+    //: the scroll it makes is what undocks. A scroll the layout made -- the box or its
+    //: content changed with it -- is not the reader's either, and docked, the
+    //: transcript goes back to its end for it as for every change of size. A
+    //: scroll downward that reaches the end -- within FOLLOW_END_PX of it, for
+    //: the fractional pixels of a scaled page -- or a wheel or finger pushing
+    //: down while already there, docks again. There is no slack: an earlier
+    //: build counted the last 100 px as "the end" and wanted a whole wheel
+    //: notch before it let go, and a reader inside that slack while a reply
+    //: streamed was put back at the end by every chunk.
     const FOLLOW_END_PX = 2;
+    //: A finger moved this far up the glass, at the end, is the reader pushing
+    //: past the latest, not the tremble of a tap.
     const LEAVE_TOUCH_PX = 4;
     //: A wheel reported in lines (Firefox does) or pages, as pixels.
     const WHEEL_LINE_PX = 16;
+    //: How long the reader's hand is taken to be on the transcript after it was
+    //: last heard: a wheel, a finger, a press, a key, or a scroll it made.
+    const TRANSCRIPT_HOLD_MS = 300;
 
     // How long the answer to a press holds the status line against "Ready.".
     // See `tell`.
@@ -2722,39 +2737,41 @@
         });
         this.on(nodes.dictate, "click", () => this.dictate());
         this.on(nodes.readAloud, "click", () => this.toggleReadAloud());
-        this.on(nodes.jump, "click", () => {
-            this.following = true;
-            this.toBottom();
-            nodes.jump.hidden = true;
-        });
+        this.on(nodes.jump, "click", () => this.toLatest());
         this.on(nodes.transcript, "scroll", () => this.scrolledTranscript());
-        // The transcript drawn again after a time with no box -- the panel
-        // put away, the conversation folded, a menu or the docked settings in
-        // its place. A reply that landed meanwhile could not be followed (a
-        // box with no height has nowhere to scroll), so the place is put right
-        // as it shows. See `transcriptShown`.
+        // A change of size, of the transcript's box or of a message in it: the
+        // transcript drawn again after a time with no box -- the panel put
+        // away, the conversation folded, a menu or the docked settings in its
+        // place -- when a reply that landed meanwhile could not be followed (a
+        // box with no height has nowhere to scroll); the panel or the window
+        // resized, turned or zoomed; a picture or a formula that grew. See
+        // `transcriptShown`, and `observeRows` for the messages.
         if (typeof ResizeObserver === "function" && nodes.transcript) {
             const shown = new ResizeObserver(() => this.transcriptShown());
             shown.observe(nodes.transcript);
+            this.transcriptSized = shown;
+            this.observedRows = [];
             this.disposers.push(() => shown.disconnect());
         }
-        // Leaving the end is read from the gesture, not from where it left the
-        // transcript. See `leaveBottom`. Passive: nothing here prevents a scroll.
+        // The reader's hand on the transcript, which holds it still and undocks
+        // nothing by itself. See `holdTranscript`. Passive: nothing here
+        // prevents a scroll.
         this.on(nodes.transcript, "wheel", (event) => this.wheelTranscript(event),
                 {passive: true});
         this.on(nodes.transcript, "touchstart", (event) => this.touchTranscript(event, true),
                 {passive: true});
         this.on(nodes.transcript, "touchmove", (event) => this.touchTranscript(event, false),
                 {passive: true});
+        // A press: on the scroll bar, before it is dragged; on a message,
+        // before its actions open.
+        this.on(nodes.transcript, "pointerdown", () => this.holdTranscript(), {passive: true});
         // A tap on a message shows its actions. See `tapBubble`.
         this.on(nodes.transcript, "click", (event) => this.tapBubble(event));
         this.on(nodes.transcript, "keydown", (event) => this.bubbleKey(event));
         // A picture in a bubble arrives after the bubble does and grows it,
         // which moves the bottom out from under a reader who was at it. Caught
         // in the capture phase because `load` does not bubble.
-        this.on(nodes.transcript, "load", () => {
-            if (this.following) this.toBottom();
-        }, true);
+        this.on(nodes.transcript, "load", () => this.followNow(), true);
         // The edge and the corner are one machine (`startResize`).
         [nodes.resize, nodes.corner].forEach((handle) => {
             if (!handle) return;
@@ -7252,6 +7269,8 @@
         if (epoch !== this.shownEpoch) {
             this.shownEpoch = epoch;
             this.following = true;
+            // Whatever the reader's hand was doing in the conversation before.
+            this.heldUntil = 0;
             this.lastRendered = "";
             this.settled = false;
         }
@@ -7331,17 +7350,18 @@
         transcript.innerHTML = "";
         wanted.forEach((node) => transcript.appendChild(node));
         this.lastRendered = fingerprint;
+        this.observeRows();
         if (this.revealed) this.reveal(this.revealed);
         this.markEditTarget();
 
         if (wasFollowing) {
-            this.toBottom();
+            this.followNow();
         } else {
             const now = transcript.querySelector("[data-index]");
             if (now) transcript.scrollTop += now.getBoundingClientRect().top - offset;
             // Our own move, not the reader's: the scroll event it fires must
             // not read as them coming back down.
-            this.lastScrollTop = transcript.scrollTop;
+            this.noteScroll();
         }
         this.showJump(view);
     };
@@ -7349,45 +7369,151 @@
     // -- Following the end, and leaving it ------------------------------------- //
     //
     // Docked: following the latest while the reader is at the end. Undocked the
-    // moment they move away from it, by however little, and left exactly where
-    // they are while a reply streams on below. Docked again only when they come
-    // back down to the very end. Leaving is read from the gesture -- a wheel
-    // upward, a finger down the glass, a key that reads back -- the moment it
-    // starts, before the scroll it causes, because a chunk can arrive between
-    // the gesture and its first scroll event and would otherwise put the reader
-    // back. A scroll upward that leaves the end (a scrollbar dragged) undocks
-    // too. A move this code made itself is never read as the reader's:
-    // `lastScrollTop` is written with every such move.
+    // moment they scroll away from it, by however little, and left exactly
+    // where they are while a reply streams on below. Docked again only when
+    // they come back down to the very end.
+    //
+    // Only a scroll the reader makes undocks (2026-12-06: "always shows the
+    // last reply unless I explicitly scroll"). Their hand on the transcript --
+    // a wheel turned up, a finger, a press, a key that reads back -- is not a
+    // scroll: a tap trembles, a pinch and a Ctrl+wheel zoom the page. It holds
+    // the transcript still for TRANSCRIPT_HOLD_MS after it was last heard
+    // (`holdTranscript`), because a chunk can arrive between the gesture and
+    // its first scroll event and would otherwise put the reader back, and the
+    // scroll it makes is what undocks. A scroll made while nothing of the
+    // reader's was heard, with the box and its content as they were, is theirs
+    // too (a scroll bar in a browser that reports no press on it); one that
+    // came with the box or the content changed is the layout's -- the panel or
+    // the window resized, turned or zoomed, a picture that grew, the browser
+    // keeping the scroll in range -- and moves nothing about the dock.
+    // A move this code made itself is never read as the reader's: the scroll
+    // and the sizes it was made in are written down with every such move
+    // (`noteScroll`).
 
     function distanceToEnd(transcript) {
         return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight;
     }
 
+    function clock() {
+        const timing = typeof performance === "object" && performance;
+        return timing && typeof timing.now === "function" ? timing.now() : Date.now();
+    }
+
+    // A key whose own work is scrolling back, pressed on the transcript and not
+    // in a box being typed in.
+    function readsBack(event) {
+        if (!event || event.ctrlKey || event.metaKey || event.altKey) return false;
+        const field = event.target;
+        if (field && (field.isContentEditable
+                      || /^(INPUT|TEXTAREA|SELECT)$/.test(String(field.tagName || "")))) {
+            return false;
+        }
+        const key = event.key;
+        return key === "ArrowUp" || key === "PageUp" || key === "Home"
+            || (key === " " && !!event.shiftKey);
+    }
+
     Shell.prototype.scrolledTranscript = function () {
         const transcript = this.nodes.transcript;
         if (!transcript) return;
+        const holding = this.transcriptHeld();
+        // Nothing written down to compare with is no evidence of the layout.
+        const same = typeof this.lastScrollHeight !== "number"
+            || (transcript.scrollHeight === this.lastScrollHeight
+                && transcript.clientHeight === this.lastClientHeight);
+        if (!holding && !same) {
+            this.followNow();
+            this.noteScroll();
+            return;
+        }
         const distance = distanceToEnd(transcript);
         const last = typeof this.lastScrollTop === "number" ? this.lastScrollTop : transcript.scrollTop;
         const moved = transcript.scrollTop - last;
-        this.lastScrollTop = transcript.scrollTop;
+        this.noteScroll();
         if (moved < 0 && distance > FOLLOW_END_PX) this.following = false;
         else if (moved > 0 && distance <= FOLLOW_END_PX) this.following = true;
+        // A scroll the hand is making keeps it on the transcript.
+        if (holding) this.holdTranscript();
         this.showJumpNow();
     };
 
+    /** The scroll, and the box and content it was in, as last known. */
+    Shell.prototype.noteScroll = function () {
+        const transcript = this.nodes && this.nodes.transcript;
+        if (!transcript) return;
+        this.lastScrollTop = transcript.scrollTop;
+        this.lastScrollHeight = transcript.scrollHeight;
+        this.lastClientHeight = transcript.clientHeight;
+    };
+
     Shell.prototype.showJumpNow = function () {
+        this.paintDock();
         const jump = this.nodes.jump;
         if (!jump) return;
         if (this.following) jump.hidden = true;
         else if (this.settled) jump.hidden = false;
     };
 
-    // Stop following the latest, now, because the reader asked to.
-    Shell.prototype.leaveBottom = function () {
-        if (!this.following) return false;
-        this.following = false;
-        this.showJumpNow();
-        return true;
+    /** No scroll anchoring while docked. The browser's anchoring keeps what is
+     *  on screen still when content above it changes size -- a reflowed
+     *  message, a formula typeset, a window turned -- by moving the scroll,
+     *  and a move upward away from the end is what undocking reads. Docked,
+     *  the end is what is kept, by this file; reading, the browser's is the
+     *  right help, and it is given back. */
+    Shell.prototype.paintDock = function () {
+        const transcript = this.nodes && this.nodes.transcript;
+        const style = transcript && transcript.style;
+        if (!style) return;
+        const wanted = this.following ? "none" : "";
+        if ((style.overflowAnchor || "") !== wanted) style.overflowAnchor = wanted;
+    };
+
+    /** The reader's hand on the transcript, heard now: nothing follows the
+     *  latest out from under it for TRANSCRIPT_HOLD_MS, and then the
+     *  transcript is put where it belongs (`settleTranscript`). */
+    Shell.prototype.holdTranscript = function () {
+        this.heldUntil = clock() + TRANSCRIPT_HOLD_MS;
+        this.settleTranscriptLater(TRANSCRIPT_HOLD_MS);
+    };
+
+    Shell.prototype.transcriptHeld = function () {
+        return typeof this.heldUntil === "number" && clock() < this.heldUntil;
+    };
+
+    // One timer at a time. A stand-in clock that runs a timer the moment it is
+    // set is not the hand having let go: the next thing that would move the
+    // transcript does the settling instead.
+    Shell.prototype.settleTranscriptLater = function (delay) {
+        if (this.letGoTimer || typeof window.setTimeout !== "function") return;
+        this.letGoTimer = true;
+        let returned = false;
+        window.setTimeout(() => {
+            this.letGoTimer = false;
+            if (returned) this.settleTranscript();
+        }, Math.max(1, Math.ceil(delay)));
+        returned = true;
+    };
+
+    /** The hand let go: docked, the latest goes on screen -- a reply perhaps
+     *  having arrived meanwhile. */
+    Shell.prototype.settleTranscript = function () {
+        const left = (this.heldUntil || 0) - clock();
+        if (left > 0) {
+            this.settleTranscriptLater(left);
+            return;
+        }
+        this.followNow();
+    };
+
+    /** Docked, to the end -- unless the reader's hand is on the transcript,
+     *  when it waits for the hand to let go. */
+    Shell.prototype.followNow = function () {
+        if (!this.following || !this.nodes || !this.nodes.transcript) return;
+        if (this.transcriptHeld()) {
+            this.settleTranscriptLater(TRANSCRIPT_HOLD_MS);
+            return;
+        }
+        this.toBottom();
     };
 
     // Follow the latest again, because the reader is at the end and pushing
@@ -7407,36 +7533,35 @@
         return dy;
     }
 
-    // Any wheel upward leaves, when there is anything above to go to; a wheel
-    // downward at the end docks.
+    // A wheel turned up is the reader's hand, not yet a scroll: the scroll it
+    // makes is what undocks, and it makes none in a transcript with nowhere to
+    // go. Turned down at the very end, where nothing can scroll, it docks. With
+    // Ctrl or Cmd held it zooms the page -- a touchpad's pinch arrives as
+    // exactly that -- and scrolls nothing here.
     Shell.prototype.wheelTranscript = function (event) {
-        const transcript = this.nodes.transcript;
-        const delta = wheelPixels(event, transcript);
+        if (!event || event.ctrlKey || event.metaKey) return false;
+        const delta = wheelPixels(event, this.nodes.transcript);
         if (delta < 0) {
-            if (transcript && transcript.scrollTop <= 0) return false;
-            return this.leaveBottom();
+            this.holdTranscript();
+            return false;
         }
         if (delta > 0) return this.reachBottom();
         return false;
     };
 
-    // A finger moved down the glass is the transcript scrolling up under it;
-    // moved up at the end, it is the reader pushing past the latest.
+    // A finger on the transcript is the reader's hand, trembling or not; two
+    // are a pinch. One moved up the glass at the end, where nothing can
+    // scroll, is the reader pushing past the latest.
     Shell.prototype.touchTranscript = function (event, starting) {
-        const touch = event && event.touches && event.touches[0];
-        if (!touch) return false;
+        const touches = event && event.touches;
+        if (!touches || !touches.length) return false;
+        this.holdTranscript();
         if (starting) {
-            this.touchY = touch.clientY;
+            this.touchY = touches.length === 1 ? touches[0].clientY : null;
             return false;
         }
-        if (typeof this.touchY !== "number") return false;
-        const moved = touch.clientY - this.touchY;
-        if (moved >= LEAVE_TOUCH_PX) {
-            const transcript = this.nodes.transcript;
-            if (transcript && transcript.scrollTop <= 0) return false;
-            return this.leaveBottom();
-        }
-        if (moved <= -LEAVE_TOUCH_PX) return this.reachBottom();
+        if (touches.length !== 1 || typeof this.touchY !== "number") return false;
+        if (touches[0].clientY - this.touchY <= -LEAVE_TOUCH_PX) return this.reachBottom();
         return false;
     };
 
@@ -7453,14 +7578,19 @@
         const transcript = this.nodes.transcript;
         if (!transcript) return;
         transcript.scrollTop = transcript.scrollHeight;
-        this.lastScrollTop = transcript.scrollTop;
+        this.noteScroll();
+        this.paintDock();
         if (this.settling) return;
         this.settling = true;
         window.requestAnimationFrame(() => {
             this.settling = false;
             if (!this.following || !this.nodes.transcript) return;
-            this.nodes.transcript.scrollTop = this.nodes.transcript.scrollHeight;
-            this.lastScrollTop = this.nodes.transcript.scrollTop;
+            // A hand that arrived meanwhile is not pulled from; its letting go
+            // puts the latest on screen.
+            if (!this.transcriptHeld()) {
+                this.nodes.transcript.scrollTop = this.nodes.transcript.scrollHeight;
+                this.noteScroll();
+            }
             this.settled = true;
         });
     };
@@ -7470,35 +7600,63 @@
     // section was expanded, a picture finished loading. Following means the
     // latest message, whatever the box did.
     Shell.prototype.pin = function (following) {
-        if (following) this.toBottom();
+        if (following) this.followNow();
     };
 
-    /** Follow the latest message again, and go to it. */
+    /** Follow the latest message again, and go to it -- the reader asked for
+     *  it, so nothing their hand was doing a moment ago holds it back. */
     Shell.prototype.toLatest = function () {
         this.following = true;
+        this.heldUntil = 0;
         this.toBottom();
         if (this.nodes && this.nodes.jump) this.nodes.jump.hidden = true;
     };
 
-    /** The transcript has a box again after it had none: following, at the
-     *  end; reading, where the reader was. */
+    /** The transcript's box, or a message in it, changed size. Following, the
+     *  latest goes on screen, whatever the change was -- a box drawn again
+     *  after a time with none, the panel or the window resized, a picture or a
+     *  formula that grew. Reading, the transcript drawn again is where the
+     *  reader was. */
     Shell.prototype.transcriptShown = function () {
         const transcript = this.nodes && this.nodes.transcript;
         if (!transcript) return;
         const shown = transcript.clientHeight > 0;
         const was = this.transcriptDrawn;
         this.transcriptDrawn = shown;
-        if (!shown || was) return;
+        if (!shown) return;
         if (this.following) {
-            this.toBottom();
-        } else if (typeof this.lastScrollTop === "number" && transcript.scrollTop !== this.lastScrollTop) {
+            this.followNow();
+        } else if (!was && typeof this.lastScrollTop === "number"
+                   && transcript.scrollTop !== this.lastScrollTop) {
             transcript.scrollTop = this.lastScrollTop;
         }
         this.showJumpNow();
     };
 
+    /** The messages a change of size is heard on, as drawn now: one grows
+     *  without a redraw when its picture arrives or its formula is typeset.
+     *  Observed again only when what is drawn changed. */
+    Shell.prototype.observeRows = function () {
+        const sized = this.transcriptSized;
+        const transcript = this.nodes && this.nodes.transcript;
+        if (!sized || !transcript) return;
+        const rows = Array.prototype.slice.call(transcript.children || []);
+        const had = this.observedRows || [];
+        if (had.length === rows.length && had.every((node, at) => node === rows[at])) return;
+        const keep = new Set(rows);
+        const old = new Set(had);
+        had.forEach((node) => {
+            if (!keep.has(node) && typeof sized.unobserve === "function") sized.unobserve(node);
+        });
+        rows.forEach((node) => {
+            if (!old.has(node)) sized.observe(node);
+        });
+        this.observedRows = rows;
+    };
+
     Shell.prototype.showJump = function (view) {
         const jump = this.nodes.jump;
+        this.paintDock();
         if (!jump) return;
         jump.hidden = !!this.following;
         // Honest about which it is. "New response" on a button that has been
@@ -7759,9 +7917,10 @@
 
     /** Enter or Space on a focused message does what a tap does. */
     Shell.prototype.bubbleKey = function (event) {
-        // A key that reads back is leaving the end; the browser still scrolls.
-        if (event && (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home")) {
-            this.leaveBottom();
+        // A key that reads back is the reader's hand; the browser scrolls, and
+        // the scroll is what undocks.
+        if (readsBack(event)) {
+            this.holdTranscript();
             return false;
         }
         if (!event || (event.key !== "Enter" && event.key !== " ")) return false;
@@ -7828,7 +7987,7 @@
             const edge = transcript.getBoundingClientRect();
             if (box.bottom > edge.bottom) {
                 transcript.scrollTop += box.bottom - edge.bottom;
-                this.lastScrollTop = transcript.scrollTop;
+                this.noteScroll();
             }
         }
     };
