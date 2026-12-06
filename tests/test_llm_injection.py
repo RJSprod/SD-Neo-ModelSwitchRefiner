@@ -615,6 +615,7 @@ class TestTheClientSendsThem:
         monkeypatch.setattr(llama_client.httpx, "Client", Http)
         client = llama_client.LlamaClient.__new__(llama_client.LlamaClient)
         client.base_url, client.api_key, client.sampling = "http://127.0.0.1:1", "k", {}
+        client.request_fields = {}
 
         client.stream_chat([{"role": "user", "content": "hi"}], 8, 1, lambda text: None,
                            logit_bias=[[5, 2.0]])
@@ -626,7 +627,7 @@ class TestTheClientSendsThem:
 
         made = mc_llm_slot_cache._define_client()
         client = made.__new__(made)
-        client.sampling = {}
+        client.sampling, client.request_fields = {}, {}
 
         body = client.request_body([{"role": "user", "content": "hi"}], 8, 1, 0.8, 0.9,
                                    {"min_p": 0.1}, [[5, 2.0]])

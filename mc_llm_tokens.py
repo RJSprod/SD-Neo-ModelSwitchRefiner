@@ -28,6 +28,8 @@ import math
 import threading
 from collections import OrderedDict
 
+import mc_llm_thinking
+
 logger = logging.getLogger("model_chain")
 
 ESTIMATE_RATIO = 1 / 3.2
@@ -262,8 +264,7 @@ class Counter:
         if self.client is not None:
             try:
                 rendered = self._post("/apply-template", {
-                    "messages": plain, "reasoning_effort": "none",
-                    "chat_template_kwargs": {"enable_thinking": False, "thinking": False}})
+                    "messages": plain, **mc_llm_thinking.fields_of(self.client)})
                 prompt = rendered.get("prompt") if isinstance(rendered, dict) else None
             except Exception as exc:
                 self._lost(exc)

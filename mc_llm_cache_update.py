@@ -64,6 +64,8 @@ import logging
 import threading
 import time
 
+import mc_llm_thinking
+
 logger = logging.getLogger("model_chain")
 
 LABEL = "the cache update"
@@ -304,8 +306,7 @@ def continues(client, messages) -> bool:
 def _render(client, messages) -> str:
     import httpx
 
-    body = {"messages": messages, "reasoning_effort": "none",
-            "chat_template_kwargs": {"enable_thinking": False, "thinking": False}}
+    body = {"messages": messages, **mc_llm_thinking.fields_of(client)}
     try:
         with httpx.Client(timeout=httpx.Timeout(RENDER_TIMEOUT, connect=5),
                           headers={"Authorization": f"Bearer {client.api_key}"}) as http:

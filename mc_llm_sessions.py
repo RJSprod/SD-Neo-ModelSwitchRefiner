@@ -469,8 +469,17 @@ def _preparing(role: str = "") -> str:
     for.
     """
     try:
-        if _runtime_for(role).runtime.running():
+        resolved = _runtime_for(role)
+        if resolved.runtime.running():
             return "Preparing…"
+        # A build of ours from an older llama.cpp release is replaced before
+        # this start (mc_llm_runtime._bring_up_to_date): minutes of download
+        # under "Starting llama-server…" would read as a hang.
+        import mc_llm_setup
+
+        updating = mc_llm_setup.update_caption(resolved.configuration.runtime)
+        if updating:
+            return updating
     except Exception:  # a runtime that cannot say is a runtime about to start
         logger.debug("Model Chain: could not ask the LLM runtime whether it is up",
                      exc_info=True)

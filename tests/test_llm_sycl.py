@@ -385,14 +385,15 @@ class TestTheSyclRuntimeFamily:
     def test_the_exact_release_and_sha256_are_pinned(self):
         found = pinned.components()["llama-runtime-sycl"]
 
-        assert found.url.endswith("/b10621/llama-b10621-bin-win-sycl-x64.zip")
+        assert found.url.endswith("/b13007/llama-b13007-bin-win-sycl-x64.zip")
         assert found.url.startswith("https://github.com/ggml-org/llama.cpp/releases/download/")
-        assert found.sha256 == ("9744eb81396e5b52ecb85591c1c9a5e767de5ce8aedb741bd971d89e"
-                                "14295004")
-        assert found.version == "b10621-sycl"
-        # The vendored families come through the same door, untouched.
-        assert "llama-runtime-cuda12" in pinned.components()
-        assert "llama-runtime-cpu" in pinned.components()
+        assert found.sha256 == ("7843ed9eb6cb3886ec17bef5ab3b57f21fada99c1402009d1dccde01"
+                                "197407af")
+        assert found.version == "b13007-sycl"
+        # The CUDA and processor families are pinned here too, at the same
+        # release, since every family moved to b13007 together.
+        assert pinned.components()["llama-runtime-cuda12"].version.startswith("b13007-")
+        assert pinned.components()["llama-runtime-cpu"].version.startswith("b13007-")
 
     def test_the_vendored_manifest_is_not_edited(self):
         import json
@@ -1030,7 +1031,7 @@ class TestIntelMemoryIsHostRam:
                                                           monkeypatch):
         """Weights, cache and compute buffers: the whole device footprint, and the
         projector when one is loaded. Not the file size -- the file is read into
-        those buffers and not kept (``--no-mmap``)."""
+        those buffers and not kept (``--load-mode none``; ``--no-mmap`` on an older build)."""
         configuration = configure_intel(monkeypatch, tmp_path)
         projector = tmp_path / "mmproj.gguf"
         projector.write_bytes(b"x" * 4096)

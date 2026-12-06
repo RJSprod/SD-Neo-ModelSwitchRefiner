@@ -72,6 +72,110 @@ or to overwrite, which is the failure this exists to prevent.
 """
 
 
+RELEASE_MARKER = ".llama-release"
+"""File inside a runtime directory naming the llama.cpp release it holds.
+
+Written beside :data:`RUNTIME_MARKER` by :func:`download`, and read by
+:func:`outdated`: a directory this extension downloaded, holding a release
+other than the one pinned now, is replaced by the pinned build the next time
+something starts from it. A build somebody adopted carries neither marker and
+is never replaced -- it is theirs, whatever release it is.
+"""
+
+ADOPTED_MARKER = ".adopted"
+"""File inside a runtime directory saying a build somebody chose is in it.
+
+Written by :func:`adopt`. A directory copy carries no family marker anyway, but
+a single executable is copied *into* the runtime directory, beside whatever a
+download left there -- markers included -- and without this the next start
+would take the directory for one of ours and replace the user's build with the
+pinned one. :func:`outdated` answers ``""`` for any directory carrying it.
+"""
+
+
+def release_in(directory) -> str:
+    """Which llama.cpp release ``directory`` holds, or ``""`` when it does not say.
+
+    Empty for every directory downloaded before the marker existed -- which is
+    every b10621 install -- and for every build somebody adopted.
+    """
+    try:
+        return (Path(directory) / RELEASE_MARKER).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def outdated(executable) -> str:
+    """The release an older build of ours holds, or ``""`` when there is nothing to update.
+
+    Only a directory :func:`download` filled is ever considered: it carries the
+    family marker, and so it holds exactly what this extension put there. Its
+    release is the marker's, or "b10621" for a directory from before the
+    release marker existed -- the release every download before this one was
+    pinned to. An adopted build, a build outside the data directory, and the
+    pinned release itself all answer ``""``.
+    """
+    import mc_llm_runtime_components as pinned
+
+    path = mc_llm_files.to_path(executable)
+    if path is None:
+        return ""
+    directory = path.parent
+    if not family_in(directory) or (directory / ADOPTED_MARKER).exists():
+        return ""
+    held = release_in(directory) or PREVIOUS_RELEASE
+    return "" if held == pinned.LLAMA_RELEASE else held
+
+
+PREVIOUS_RELEASE = "b10621"
+"""The release every download made before :data:`RELEASE_MARKER` existed holds."""
+
+
+def update(executable, device, on_status=None, on_progress=None) -> Path:
+    """Replace an older build of ours with the pinned one, in the same directory.
+
+    The same download every first install makes, for the family the directory
+    already holds, swapped in over it by :func:`download`'s own atomic
+    replace -- so the path every state file records stays the path, and a
+    failure leaves the older build exactly where it was. ``device`` is the
+    device the build is for, which is what decides the family; the caller
+    passes the one the start is for, and the family is the directory's own.
+    """
+    held = outdated(executable)
+    if not held:
+        return Path(executable)
+    import mc_llm_runtime_components as pinned
+
+    say = on_status or (lambda _text: None)
+    directory = mc_llm_files.to_path(executable).parent
+    family = family_in(directory)
+    say(update_caption(executable))
+    logger.info("Model Chain: updating llama.cpp from %s to %s (%s build)", held,
+                pinned.LLAMA_RELEASE, family)
+    return download(device, on_status=on_status, on_progress=on_progress, family=family,
+                    into=directory)
+
+
+def update_caption(executable) -> str:
+    """What a start from ``executable`` says while an older build of ours is replaced.
+
+    ``""`` when there is nothing to replace, so a caller can put it in front of
+    its own sentence or leave its own sentence alone.
+    """
+    try:
+        held = outdated(executable)
+    except Exception:
+        logger.debug("Model Chain: could not ask which llama.cpp release is installed",
+                     exc_info=True)
+        return ""
+    if not held:
+        return ""
+    import mc_llm_runtime_components as pinned
+
+    return (f"Updating llama.cpp from {held} to {pinned.LLAMA_RELEASE} — a one-time "
+            f"download — then starting llama-server…")
+
+
 def family_dirname(component_id: str) -> str:
     """Where a runtime family lives when it is not the installation's first.
 
@@ -331,6 +435,7 @@ def adopt(source: str | Path) -> tuple[Path, str]:
     if _is_build_directory(directory):
         _check_copyable(directory)
         placed = _copy_tree(directory, destination)
+        _mark_adopted(placed)
         return (_server_in(placed) or placed / resolved.name,
                 f"Copied the llama.cpp build from {directory} into {destination}.")
 
@@ -338,11 +443,21 @@ def adopt(source: str | Path) -> tuple[Path, str]:
     target = destination / resolved.name
     shutil.copy2(resolved, target)
     _make_executable(target)
+    _mark_adopted(destination)
     return target, (
         f"Copied {resolved.name} into {destination}. Its folder did not look like a "
         f"llama.cpp release, so only the executable was taken — it will load its shared "
         f"libraries from the system, and will stop working if that package is removed."
     )
+
+
+def _mark_adopted(directory: Path) -> None:
+    """Say the build in ``directory`` is the user's, so no update replaces it."""
+    try:
+        (Path(directory) / ADOPTED_MARKER).write_text("adopted\n", encoding="utf-8")
+    except OSError:
+        logger.warning("Model Chain: could not mark the adopted llama.cpp build as the "
+                       "user's own", exc_info=True)
 
 
 def _server_in(directory: Path) -> Path | None:
@@ -541,13 +656,21 @@ def _make_executable(path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def download(device=None, on_status=None, on_progress=None) -> Path:
+def download(device=None, on_status=None, on_progress=None, family: str = "",
+             into=None) -> Path:
     """Fetch and extract the pinned llama.cpp runtime. Weights are not touched.
 
     Deliberately not ``installer.provision``, which also downloads the pinned
     16-27 GiB model and its projector. Somebody who already has a GGUF wants the
     runtime and only the runtime, so this reuses the same verified download and
     the same atomic extract for the runtime components alone.
+
+    ``family`` names the build outright, for :func:`update`: a directory being
+    brought up to the pinned release gets the family it already holds, which
+    is not always the one its device would choose -- the processor runs from
+    whatever build is there, a CUDA one included. ``into`` is that directory:
+    the one replaced is the one every state file records, never wherever
+    :func:`runtime_directory` would put a fresh install today.
     """
     import mc_llm_runtime_components as pinned
     from prompt_master.provisioning.downloader import download as fetch
@@ -565,12 +688,15 @@ def download(device=None, on_status=None, on_progress=None) -> Path:
 
     say = on_status or (lambda _text: None)
     tick = on_progress or (lambda _fraction: None)
-    gpu = device or preferred_device()
+    # A named family needs no device to choose one, and asking for the
+    # preferred device means asking nvidia-smi -- seconds, for nothing.
+    gpu = device or (None if family else preferred_device())
     paths = mc_llm_paths.app_paths()
     paths.create_managed_dirs()
 
     components = load_components()
-    ids = runtime_component_ids(gpu)
+    wanted = str(family or "").strip() or runtime_component_id(gpu)
+    ids = (_family_archives(wanted) if family else runtime_component_ids(gpu))
     missing = [key for key in ids if key not in components]
     if missing:
         raise SetupError(f"The release manifest has no {', '.join(missing)}")
@@ -585,14 +711,15 @@ def download(device=None, on_status=None, on_progress=None) -> Path:
 
     say("Extracting the runtime…")
     tick(share * len(ids))
-    destination = runtime_directory(runtime_component_id(gpu), paths.root)
+    destination = Path(into) if into is not None else runtime_directory(wanted, paths.root)
     # Extracted beside the runtime and swapped in, rather than over it. The
     # vendored extractor clears its destination with ``rmtree`` before moving
     # the new build into place, and a runtime with a file held open is then
     # half-deleted rather than left alone: a download that failed took the
     # working llama.cpp with it. Nothing here touches the old directory until
     # there is a complete new one to put in its place.
-    incoming = paths.root / f".{RUNTIME_DIRNAME}.incoming"
+    # Beside the destination, so the swap is a rename on one drive.
+    incoming = destination.parent / f".{RUNTIME_DIRNAME}.incoming"
     shutil.rmtree(incoming, ignore_errors=True)
     try:
         extract_zips_atomic(archives, incoming)
@@ -602,7 +729,8 @@ def download(device=None, on_status=None, on_progress=None) -> Path:
         # marker that says which family it holds -- the next install reads that
         # to decide whether it may reuse this directory or needs its own.
         try:
-            (incoming / RUNTIME_MARKER).write_text(runtime_component_id(gpu), encoding="utf-8")
+            (incoming / RUNTIME_MARKER).write_text(wanted, encoding="utf-8")
+            (incoming / RELEASE_MARKER).write_text(pinned.LLAMA_RELEASE, encoding="utf-8")
         except OSError:
             logger.warning("Model Chain: could not record which llama.cpp family was installed",
                            exc_info=True)
@@ -614,6 +742,15 @@ def download(device=None, on_status=None, on_progress=None) -> Path:
         raise SetupError("The downloaded archives contain no llama-server executable")
     tick(1.0)
     return executable
+
+
+def _family_archives(family: str) -> tuple[str, ...]:
+    """The archives one family is installed from: a CUDA build and its cudart, or one zip."""
+    import mc_llm_runtime_components as pinned
+
+    if family in ("llama-runtime-cpu", pinned.SYCL_RUNTIME):
+        return (family,)
+    return (family, f"{family}-cudart")
 
 
 # --------------------------------------------------------------------------- #

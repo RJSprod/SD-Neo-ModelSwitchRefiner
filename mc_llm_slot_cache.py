@@ -114,11 +114,24 @@ written by llama-server, and every request has a deadline."""
 SEQUENCE_MAGIC = 0x67677371
 """``ggsq``: llama.cpp's sequence state file (``LLAMA_STATE_SEQ_MAGIC``)."""
 
-SEQUENCE_VERSION = 2
-"""``LLAMA_STATE_SEQ_VERSION`` at b10621."""
+SEQUENCE_VERSION = 4
+"""``LLAMA_STATE_SEQ_VERSION`` at b13007, the release this extension pins."""
+
+SEQUENCE_VERSIONS = (2, SEQUENCE_VERSION)
+"""Every sequence-file version :func:`saved_tokens` reads.
+
+The header -- magic, version, token count, tokens -- is the same at b10621's
+version 2 and b12971's version 4; what changed is after the tokens, where a
+version-4 file appends the server's context checkpoints and its draft state.
+Only the header is read here, so both are read alike. Refusing version 4 would
+have failed closed: every windowed model's saved cache skipped and the
+conversation read again in full, which is what Gemma 4 would have done after
+the update. A version-2 file never reaches a b13007 server anyway -- the saved
+cache's identity carries the runtime's own stamp -- but one is still read
+correctly where an adopted older build wrote it."""
 
 PACKED_VERSION = 1
-"""``SERVER_TOKENS_STATE_VERSION`` at b10621: how the server packs its tokens."""
+"""``SERVER_TOKENS_STATE_VERSION``: how the server packs its tokens. 1 at both releases."""
 
 NULL_TOKEN = -1
 """``LLAMA_TOKEN_NULL``: the packed layout's first word, and a picture's place."""
@@ -524,11 +537,12 @@ class Server:
 def saved_tokens(path: Path) -> list[int] | None:
     """The token list a slot file was saved with, or None.
 
-    llama.cpp's sequence file: ``ggsq``, version 2, a token count and that many
-    32-bit tokens, then the state. The b10621 server packs its own structure
-    into those tokens -- a null marker, its version (1), the text tokens, the
-    positions of any pictures and the pictures themselves -- and a file with
-    pictures in it is None here, as is any layout this does not recognise.
+    llama.cpp's sequence file: ``ggsq``, version 2 or 4 (:data:`SEQUENCE_VERSIONS`),
+    a token count and that many 32-bit tokens, then the state. The server packs
+    its own structure into those tokens -- a null marker, its version (1), the
+    text tokens, the positions of any pictures and the pictures themselves --
+    and a file with pictures in it is None here, as is any layout this does not
+    recognise.
     """
     try:
         with open(path, "rb") as handle:
@@ -536,7 +550,7 @@ def saved_tokens(path: Path) -> list[int] | None:
             if len(head) != 12:
                 return None
             magic, version, count = struct.unpack("<III", head)
-            if magic != SEQUENCE_MAGIC or version != SEQUENCE_VERSION or count == 0:
+            if magic != SEQUENCE_MAGIC or version not in SEQUENCE_VERSIONS or count == 0:
                 return None
             raw = handle.read(4 * count)
     except OSError:
@@ -720,7 +734,7 @@ _client_class = None
 _client_class_lock = threading.Lock()
 
 
-def client(base_url: str, api_key: str, sampling, server: Server):
+def client(base_url: str, api_key: str, sampling, server: Server, request_fields=None):
     """A :class:`LlamaClient` that can also save and restore a conversation.
 
     Defined on first use rather than at import, because nothing in this
@@ -732,7 +746,7 @@ def client(base_url: str, api_key: str, sampling, server: Server):
     with _client_class_lock:
         if _client_class is None:
             _client_class = _define_client()
-    return _client_class(base_url, api_key, sampling, server)
+    return _client_class(base_url, api_key, sampling, server, request_fields)
 
 
 def _define_client():
@@ -751,8 +765,8 @@ def _define_client():
         the two cannot drift apart unnoticed -- with :func:`slot_fields` added.
         """
 
-        def __init__(self, base_url, api_key, sampling, server: Server):
-            super().__init__(base_url, api_key, sampling)
+        def __init__(self, base_url, api_key, sampling, server: Server, request_fields=None):
+            super().__init__(base_url, api_key, sampling, request_fields)
             self.saved_caches = server
 
         def request_body(self, messages, max_tokens, seed, temperature, top_p,
@@ -762,6 +776,9 @@ def _define_client():
                        "max_tokens": max_tokens, "seed": seed, "stream": True,
                        "reasoning_effort": "none",
                        "chat_template_kwargs": {"enable_thinking": False, "thinking": False}}
+            # What this model says about thinking, and the echo of a
+            # continued reply's opening, as the vendored client lays them.
+            payload.update(self.request_fields)
             payload.update(self.sampling)
             # The thread's own choices after the profile's, as the vendored
             # client puts them (mc_llm_generation).

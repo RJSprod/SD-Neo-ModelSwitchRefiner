@@ -666,7 +666,8 @@ def _load_model(progress=gr.Progress()):
         # The same caption the backbone switch uses, for the same reason: an
         # Intel GPU start compiles llama.cpp's kernels first, and minutes of
         # "Starting llama-server…" at nothing reads as a hang.
-        progress(0, desc=f"Starting llama-server…{_compiling_suffix()}")
+        progress(0, desc=(_update_caption()
+                          or f"Starting llama-server…{_compiling_suffix()}"))
         mc_llm_runtime.runtime.client()
     except Exception as exc:
         logger.warning("Model Chain: llama-server could not be started: %s", ui.failure(exc))
@@ -675,6 +676,18 @@ def _load_model(progress=gr.Progress()):
                _residency_html(), _estimator_html())
         return
     yield _runtime_line(), _residency_html(), _estimator_html()
+
+
+def _update_caption() -> str:
+    """The one-time llama.cpp update's caption, when Load will make it first."""
+    try:
+        import mc_llm_runtime
+        import mc_llm_setup
+
+        return mc_llm_setup.update_caption(mc_llm_runtime.runtime.configuration().runtime)
+    except Exception:
+        logger.debug("Model Chain: could not read the update caption", exc_info=True)
+        return ""
 
 
 def _compiling_suffix() -> str:

@@ -57,6 +57,7 @@ import mc_llm_paths
 import mc_llm_slot_cache
 import mc_llm_state
 import mc_llm_template
+import mc_llm_thinking
 import mc_llm_vision
 
 if TYPE_CHECKING:
@@ -1144,7 +1145,7 @@ def host_ram_demand(configuration: Config | None,
       pool, and counting it anywhere else would be the double count design
       intent section 4.4 forbids. It is the estimate the placement was admitted
       against, not the file size: the file is read into those buffers once
-      (:data:`NO_MMAP_FLAG`) and not kept, so the buffers are what the server
+      (:func:`no_mapping_flags`) and not kept, so the buffers are what the server
       holds and what stopping it gives back. Before a placement is decided the
       file size stands in, as it always did;
     * a partial offload needs the share that is not on the card. Counted in
@@ -1707,6 +1708,8 @@ extension cannot take for itself.
 _ALLOC_FAILED = re.compile(
     r"allocating\s+([0-9.]+)\s*MiB on device\s*(\d+):\s*(?:cudaMalloc|.*?)\s*failed:?\s*(.*)")
 _LOAD_FAILED = re.compile(r"(?:error loading model|failed to load model|exiting due to)[^\n]*")
+_UNKNOWN_ARCHITECTURE = re.compile(r"unknown model architecture:\s*'([^']+)'")
+"""llama.cpp's line for a model newer than the build: Qwen4 (``qwen4exp``) on b10621."""
 _NO_DEVICE = re.compile(
     r"invalid value for main_gpu:\s*(-?\d+)\s*\(available devices:\s*0\s*\)")
 """A start told to use a GPU by a process that can see none. See :func:`without_gpu_selection`."""
@@ -2056,6 +2059,39 @@ reasons -- the mapping *is* the weights there, shared by every server that
 names the file -- and the flag would trade a slower start for nothing.
 """
 
+LOAD_MODE_FLAG = "--load-mode"
+"""How llama.cpp reads the weights, and ``--no-mmap``'s replacement.
+
+``--load-mode none`` is exactly what ``--no-mmap`` was: b10621's handler for
+the old flag sets ``load_mode = LLAMA_LOAD_MODE_NONE``, and ``--load-mode`` has
+existed beside it since before that release. b12971 removed ``--no-mmap``
+outright, and because a flag is only ever passed when the build's help names
+it, a b13007 start would have dropped it without a word and mapped the file
+again -- the Intel GPU's model in RAM twice, as before :data:`NO_MMAP_FLAG` was
+added. So the new spelling is asked for first and the old one only from a build
+that has no other (:func:`no_mapping_flags`), and the two are never passed
+together: b10621 warns about that and takes the last.
+
+One thing it does not stop, and is not meant to: a tensor over 4 GiB that
+llama.cpp reads lazily (``--lazy-mode auto``, the default) is mapped whatever
+the load mode says. Qwen4's n-gram table is such a tensor -- read from disk as
+it is used, which is the whole point of keeping it in a file of its own.
+"""
+
+
+def no_mapping_flags(configuration) -> list[str]:
+    """The flags that read the weights into buffers instead of mapping the file.
+
+    ``--load-mode none`` from a build that has it, ``--no-mmap`` from an older
+    one that does not, and nothing from a build that has neither.
+    """
+    if runtime_supports(LOAD_MODE_FLAG, configuration):
+        return [LOAD_MODE_FLAG, "none"]
+    if runtime_supports(NO_MMAP_FLAG, configuration):
+        return [NO_MMAP_FLAG]
+    return []
+
+
 NO_KV_OFFLOAD_FLAG = "--no-kv-offload"
 """Keep the key/value cache in system RAM rather than on the card.
 
@@ -2207,7 +2243,7 @@ _TRACE_SCALE = re.compile(r"--log-verbosity[\s\S]{0,900}?\b4\s*:\s*trace", re.IG
 """The help text of a build whose load report sits at verbosity four."""
 
 OPTIONAL_FLAGS = frozenset({
-    CPU_MOE_FLAG, N_CPU_MOE_FLAG, FLASH_ATTENTION_FLAG, NO_MMAP_FLAG,
+    CPU_MOE_FLAG, N_CPU_MOE_FLAG, FLASH_ATTENTION_FLAG, NO_MMAP_FLAG, LOAD_MODE_FLAG,
     NO_KV_OFFLOAD_FLAG, OP_OFFLOAD_FLAG, FULL_ATTENTION_WINDOW_FLAG,
     CHECKPOINT_SPACING_FLAG, LOG_VERBOSITY_FLAG, mc_llm_slot_cache.SLOT_SAVE_FLAG,
     mc_llm_template.TEMPLATE_FILE_FLAG, mc_llm_control_vector.FLAG,
@@ -2446,8 +2482,8 @@ def accelerator_flags(configuration: Config, placement) -> list[str]:
     experts = expert_flags(configuration, placement)
     flags.extend(experts)
     uma = bool(getattr(placement, "uma", False))
-    if (experts or uma) and runtime_supports(NO_MMAP_FLAG, configuration):
-        flags.append(NO_MMAP_FLAG)
+    if experts or uma:
+        flags.extend(no_mapping_flags(configuration))
     if placement.gpu_layers == mc_llm_context.NO_LAYERS:
         return flags
     if runtime_supports(FLASH_ATTENTION_FLAG, configuration):
@@ -3731,6 +3767,15 @@ def read_failure(text: str) -> Failure:
             "the extension: the flag pair is removed there now. Otherwise the card is "
             "not reaching llama.cpp — CUDA_VISIBLE_DEVICES set in the environment, or a "
             "runtime build without the CUDA backend beside it.")
+    unknown = _UNKNOWN_ARCHITECTURE.search(text)
+    if unknown:
+        import mc_llm_runtime_components
+
+        return Failure(
+            f"This llama.cpp build cannot load {unknown.group(1)} models — the model is newer "
+            f"than the build. The extension's pinned build, "
+            f"{mc_llm_runtime_components.LLAMA_RELEASE}, can: update it under LLM Studio → "
+            f"Setup → Advanced → Files, or point that at a newer build of your own.")
     failure = _LOAD_FAILED.search(text)
     if failure:
         return Failure(failure.group(0).strip())
@@ -4070,6 +4115,76 @@ def _warn_about_an_idle_card(configuration: Config, layers: str) -> None:
                 "or pick a backbone that is faster in system RAM (a mixture-of-experts "
                 "one is several times faster there than a dense one of the same size).",
                 configuration.device_name or configuration.device)
+
+
+def _bring_up_to_date(configuration: Config, said_for: str = "") -> None:
+    """Replace an older llama.cpp build of ours before a server starts from it.
+
+    The user's choice when b13007 was pinned (2026-12-06): every family moves
+    to the new release together, and each device gets its build the first time
+    it needs it. A directory this extension downloaded that still holds an
+    older release is therefore updated here, at the first start from it, in
+    place -- the path every state file records does not change.
+
+    Never while another server of ours is running from that directory: the
+    swap would fail on Windows with the files held open, and stopping a server
+    somebody else is waiting on to save a minute is not this start's call. That
+    server's build is updated at the next start nobody else is holding. A
+    failed update -- no network, a full disk -- leaves the older build in
+    place and this start goes ahead on it, said in the log; a model only the
+    new build can load is then refused by llama.cpp's own sentence, which
+    :func:`read_failure` turns into one that names the fix.
+    """
+    import mc_llm_runtime_components
+    import mc_llm_setup
+
+    executable = configuration.runtime
+    if executable is None:
+        return
+    try:
+        held = mc_llm_setup.outdated(executable)
+    except Exception:
+        logger.debug("Model Chain: could not ask which llama.cpp release is installed",
+                     exc_info=True)
+        return
+    if not held:
+        return
+    directory = Path(executable).parent
+    if _directory_running(directory):
+        logger.info("Model Chain: %sllama.cpp %s stays for this start — another server of "
+                    "this extension is running from it, and it is updated to %s at the next "
+                    "start nobody else is holding", said_for, held,
+                    mc_llm_runtime_components.LLAMA_RELEASE)
+        return
+    try:
+        mc_llm_setup.update(executable, None)
+    except Exception as exc:
+        logger.warning("Model Chain: %sllama.cpp could not be updated from %s to %s, so this "
+                       "start uses the build already installed: %s", said_for, held,
+                       mc_llm_runtime_components.LLAMA_RELEASE, exc)
+
+
+def _directory_running(directory: Path) -> bool:
+    """Whether a server of ours is running from the build in ``directory``."""
+    try:
+        wanted = Path(directory).resolve()
+    except OSError:
+        return True
+    for found in registry.all():
+        if not _is_running(found):
+            continue
+        try:
+            runtime = found.configuration().runtime
+        except Exception:
+            return True
+        if runtime is None:
+            continue
+        try:
+            if Path(runtime).resolve().parent == wanted:
+                return True
+        except OSError:
+            return True
+    return False
 
 
 def _layers_argument(placement: mc_llm_context.Placement,
@@ -4958,6 +5073,11 @@ class Runtime:
                 return self._client(configuration)
 
             self._stop_locked("making way for a new placement")
+            # Only now, with this server stopped and a new one about to start:
+            # a build of ours from an older release is replaced by the pinned
+            # one first, in its own directory, so every role recording that
+            # path starts the new build. See :func:`_bring_up_to_date`.
+            _bring_up_to_date(configuration, self._said_for())
 
             # The card said it had room and the driver disagreed. That is not a
             # hypothetical: a 24 GB card with 22.8 GB free refuses a single
@@ -5137,7 +5257,7 @@ class Runtime:
         # words (see mc_memory.make_host_ram_room): "the weights that are in
         # system RAM are a stake, not a demand". Same rule, other family.
         # Not for an Intel placement, which reads the file into buffers of its
-        # own (NO_MMAP_FLAG): another server's mapping of it saves that start
+        # own (no_mapping_flags): another server's mapping of it saves that start
         # nothing.
         shared = 0 if getattr(placement, "uma", False) else registry.mapped_host_ram_bytes(
             getattr(configuration, "model", None), excluding=self)
@@ -5488,12 +5608,16 @@ class Runtime:
 
         address = f"http://127.0.0.1:{self._process.port}"
         sampling = managed_profiles.sampler_arguments(configuration.profile)
+        # Thinking off in this model's own words, and the echo a continued
+        # reply needs from a llama.cpp of b12971 on. See mc_llm_thinking.
+        fields = mc_llm_thinking.request_fields(configuration.model)
         saving = getattr(self, "_saved_caches", None)
         if saving is not None:
             # The same client with one method more, which only a conversation
             # reply calls. See :mod:`mc_llm_slot_cache`.
-            return mc_llm_slot_cache.client(address, self._process.api_key, sampling, saving)
-        return LlamaClient(address, self._process.api_key, sampling)
+            return mc_llm_slot_cache.client(address, self._process.api_key, sampling, saving,
+                                            fields)
+        return LlamaClient(address, self._process.api_key, sampling, fields)
 
     def _outgrown(self, configuration: Config, ours: int, vision: bool = False) -> bool:
         """Whether the card could now hold more of the model than this server does.
@@ -6120,7 +6244,7 @@ class Runtime:
                 return "", 0
             if getattr(self._placement, "uma", False):
                 # Its own buffers, read out of the file rather than mapped from
-                # it (NO_MMAP_FLAG): nothing another server holds is shared, so
+                # it (no_mapping_flags): nothing another server holds is shared, so
                 # the claim is keyed on nothing and counted on its own.
                 return "", held
             return mapped_key(getattr(configuration, "model", None)), held
@@ -7228,7 +7352,7 @@ class RuntimeRegistry:
 
         Counted per *GGUF* and not per server, which is the whole of the
         correction. llama.cpp reads a model through ``mmap`` -- deliberately, on
-        every placement that is entirely in system RAM, and :data:`NO_MMAP_FLAG`
+        every placement that is entirely in system RAM, and :func:`no_mapping_flags`
         exists to say which single placement is the exception -- so two servers
         that name one file are two mappings of one set of physical pages. The
         weights are in memory once however many roles are answering from them.
