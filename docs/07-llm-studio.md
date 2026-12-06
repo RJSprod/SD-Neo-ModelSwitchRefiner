@@ -5952,6 +5952,30 @@ own by where it is, carried by a move. A choice kept the old way is carried over
 every model of that file name here that the vector fits; a name no model here has is dropped
 (the log gives the count, never a name).
 
+### 54.7 LLM Studio's Setup, the Quick switch and the Settings page
+
+**The file each device runs** (`mc_llm_device_files`). One model, and the file each device
+runs: per model group and per device, a catalogue id or the path of a file of the user's
+own, kept in `<LLM data>/data/device-files.json`. It is kept by the device's *place* -- a
+card by its index, the Intel GPU by its SYCL ordinal, the processor -- and not by the whole
+device token, which also says how a card holds its weights (`gpu:0`, `mixed_aggressive:0`,
+`minimum:0`): that is Advanced -> Weights on the card, and a change of it is no change of
+file (`place_of`). Unset, a device runs what the library recommends for its memory: a card
+is asked by its own total VRAM, the Intel GPU and the processor as the machine's memory
+(`mc_llm_library.recommended_tier`), and a card that is not there gets nothing. A move's
+`repoint` follows into it; catalogue ids are left alone, being the same wherever their
+folder is.
+
+**The Settings page.** Settings -> Model Chain: LLM Studio keeps only *Show the LLM Studio
+tab*, whose line says the rest is in LLM Studio -> Setup. Every other LLM Studio setting is
+registered as it was, key and default, in a section the host stores and never draws
+(`LLM_HIDDEN_SECTION`, id None -- the host's way for a setting it keeps and does not show,
+as the theme's records are), so a saved value is read as before and every reader of the
+option keeps working; `model_chain.LLM_STORED` lists them. Four of them have no control any
+more -- the context sizing, the context size and the two cache types are the defaults
+`mc_llm_model_settings` reads for a file of the user's own (§54.3) -- and *LLM context /
+VRAM buffer* none at all, because nothing reads it.
+
 ### 54.9 Not built: reading files into a conversation, for Qwen4 on the 5090
 
 Asked about with the rest and set aside at the user's word, as a note for later, and
