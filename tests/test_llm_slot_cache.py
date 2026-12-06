@@ -222,6 +222,9 @@ def server(monkeypatch):
 @pytest.fixture
 def folder(tmp_path, monkeypatch, host):
     monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path)
+    # A drive with room, whatever the machine running the tests has: a save
+    # that would not fit is ``tests/test_llm_saved_cache_drive.py``'s.
+    monkeypatch.setattr(cache, "free_bytes", lambda where: 1024 * GB)
     made = tmp_path / cache.DIRNAME
     made.mkdir()
     return made

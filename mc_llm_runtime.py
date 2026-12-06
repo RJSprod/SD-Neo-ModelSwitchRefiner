@@ -4736,11 +4736,39 @@ def _saved_caches_for(process, flags, executable, configuration: Config,
             executable, configuration.model, projector,
             full_cache=FULL_ATTENTION_WINDOW_FLAG in given, cache_types=cache_types,
             template=template, steering=steering)
-        return mc_llm_slot_cache.started(process, flags, made, model=configuration.model)
+        per_token, fixed = _saved_cache_weights(configuration, placement)
+        return mc_llm_slot_cache.started(process, flags, made, model=configuration.model,
+                                         per_token=per_token, fixed=fixed)
     except Exception:
         logger.debug("Model Chain: could not set up saved prompt caches for this start",
                      exc_info=True)
         return None
+
+
+def _saved_cache_weights(configuration: Config,
+                         placement: mc_llm_context.Placement) -> tuple[float, int]:
+    """What one token of this start's cache, and its recurrent state, weigh in a slot file.
+
+    The whole model's, wherever its blocks run: a slot file holds every block's
+    cache, the ones in system RAM as much as the ones on the card, so the
+    placement is read as if every block were offloaded. ``(0.0, 0)`` when the
+    header cannot be read, and a save is then checked against the drive's
+    reserve alone (:meth:`mc_llm_slot_cache.Server.save`).
+    """
+    try:
+        import dataclasses
+
+        described = mc_gguf.describe(Path(configuration.model))
+        if described is None:
+            return 0.0, 0
+        whole = dataclasses.replace(placement, on_gpu=True,
+                                    gpu_layers=mc_llm_context.ALL_LAYERS)
+        return (float(mc_llm_context.kv_bytes_per_token(described, whole)),
+                int(mc_llm_context.recurrent_bytes(described, whole)))
+    except Exception:
+        logger.debug("Model Chain: could not weigh this start's saved prompt cache",
+                     exc_info=True)
+        return 0.0, 0
 
 
 def _room_clause(configuration: Config, before: int) -> str:
