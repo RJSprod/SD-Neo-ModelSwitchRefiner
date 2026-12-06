@@ -2764,7 +2764,7 @@ the account's, was the one every caller got -- are one, with that body, so
 the quiet-page watch names nodes as it did.
 
 The journal (`mc_assistant_journal`) keeps one kind, the quiet-page watch's
-`churn` (§3.36), and refuses an entry without a kind instead of taking it for
+`churn` (§3.36) -- and since §3.61 a second, `shown` -- and refuses an entry without a kind instead of taking it for
 a drag. A `drag` entry -- which a page loaded before the update still sends
 after every drag until it is reloaded -- is answered `{"ok": true, "file":
 null}` and never written: a refusal would put a line on that page's console
@@ -5036,3 +5036,64 @@ messages carry each reply's (`thinking`, from `mc_llm_conversation_service`'s
 `_with_thinking`). Copy, Read aloud and Voice Chat's speech read only the answer.
 `tests/test_assistant_thinking_js.py` holds the fold and `TestMore` in
 `tests/test_assistant_emotion_js.py` the menu.
+
+## 3.61 Every red line in the log: the journal's `shown` kind (2026-12-06)
+
+Asked for: "i need all errors in logs. it flashes some red text but you don't see it
+in logs?" A red or amber line the server draws is written where it is drawn
+(`mc_log_shown`, docs/07 §55). A line a page script draws on its own had nothing
+behind it and lived and died in the browser. `javascript/mc_shown.js` is the page's
+half: `window.mcShown.say(text, kind, where)` for a `warn` or `error` line as it is
+drawn, and `caught(what, error, where)` for an error a helper caught and put on the
+console. Each is posted to the journal (`POST /model-chain/conversation/v2/journal`,
+kind `shown`) through the Forge Assistant's store, with the page's key and an
+eight-second deadline, and the journal writes it as the server writes its own:
+`Model Chain: <where> showed: <words>`, at WARNING or ERROR.
+
+**Who hands lines over.** The panel's status line (`Shell.say`, its `warn` and
+`error` lines, as *the Forge Assistant*); a view that threw while the store announced
+(`viewFailed`, which still puts it on the console); the message editor's red note,
+never the message; the character's system prompt editor, whose `note` now tells the
+sheet red from amber; the pop-over's own message (`say(text, failure)`, `"warn"` for
+amber) and an Enhance that failed or was lost (*Not enhanced: …*, its result's words,
+never what was typed), as *the pop-over (<the sheet's name>)*, the name being its
+opener's word for it; the Voice Box's status line; Voice Chat's, which hands the log
+words of its own where the page names the microphone (`say(text, kind, logged)`); and
+`attempt` in `llm_studio.js` and `model_chain_theme.js`, the helper every step of
+their wiring runs through, on a step that threw. And an error no script of this
+extension's caught: the window's `error` and `unhandledrejection` are heard, and one
+from a file in `mc_shown.js`'s own folder (where Forge serves every script of this
+extension's, read off `document.currentScript`), or whose stack passes through one,
+is sent as *a page script showed: <message>* with up to twelve lines of its stack
+under it. Nothing is prevented or stopped; the console keeps it.
+
+**What it keeps out.** Every address in a message or a stack is cut to its file's
+name with its line and column (`fileOf`): no host, folder or query. The text is cut at
+1,000 characters and the place at 80. What a line quotes is left out on the server
+(docs/07 §55), the same for a page's lines as for the server's.
+
+**Never in the way.** A line is sent once in five minutes, the window sliding with
+every sighting (200 lines remembered); at most twenty a minute; without the store or
+the page's key a line waits at most a minute (twelve tries five seconds apart, twenty
+lines kept) and is then dropped; a journal that refuses or is not there is nothing at
+all; and every call is inside a `try`, so a log that throws never keeps a line off the
+screen.
+
+**The journal** (`mc_assistant_journal.shown`) takes `{kind, where, level, text}` and,
+for an uncaught error, `detail`, and refuses anything else with a sentence: another
+key, a level that is not `warn` or `error`, an empty or over-long place, text or
+detail (80, 2,000 and 8,000 characters, more than the page ever sends). A kind it does
+not keep is refused with *The journal keeps two kinds of entry: churn and shown.*; a
+retired `drag` is still answered and not written. It writes through
+`mc_log_shown.shown`, so the same line from two tabs is one line, and a failure the
+server has written with its cause (`explained`) is not written again when a page shows
+its words.
+
+Tests: `tests/test_log_shown_js.py` runs the script in node -- the post and its body,
+once a window, the cap, the wait for the store, the address cut, uncaught errors of
+this extension's and of others; `tests/test_log_shown_hooks_js.py` runs each script
+that draws a line in its own harness -- its red and amber lines handed over, its other
+lines not, the line drawn when the log throws; `TestItsRedLinesAreLogged` in
+`tests/test_sheet_layout.py` holds the pop-over's lines and a failed Enhance in
+Chromium; and `tests/test_assistant_journal.py` the `shown` entry. Mutations: 29 of the
+script, 15 of the hooks, 15 of the pop-over's and 12 of the journal's, each caught.

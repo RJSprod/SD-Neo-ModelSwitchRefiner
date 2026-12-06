@@ -1033,7 +1033,8 @@ what is already streaming keeps arriving until it does. "Reply complete.",
 "Cancelled." and every error are `ui.notice`, because a bar still sweeping
 under a finished run says the opposite of the sentence printed beside it. The
 top bar's state chip does the same thing where there is room for a dot and not
-for a bar: `Loading…` pulses.
+for a bar: `Loading…` pulses. Since §55 a `warn` or `error` notice is a line in
+`model_chain.log` as well.
 
 Two details are worth their lines. The bar is a `<span>` this extension emits
 rather than a `::after` on the status line, for the reason the rest of the
@@ -6228,3 +6229,80 @@ guard line and MTP's note are the first things to read.
 device) writes the selection once; it is priced as the unfused path, the larger, which is
 what the 5090 ran. The draft is given up only once every expert is in system RAM, so a
 card that could hold MTP or more experts holds MTP; which is faster was not measured.
+
+## 55. Every notice in the log (6 December 2026)
+
+The user: "i need all errors in logs. it flashes some red text but you don't see it in
+logs?" Until then LLM Studio's red and amber lines reached `model_chain.log` only when
+the code behind them logged as well, and the most common one did not: `ui.failure(exc)`,
+which turns an exception into the words of a red notice, wrote its traceback at DEBUG,
+which the logger, at INFO, drops before the file or the console sees it. A failed run
+logged its words and never its cause.
+
+`mc_log_shown` is the one place a red or amber line becomes a log line:
+
+- **`ui.notice`** with `kind` `warn` or `error` hands its words to
+  `mc_log_shown.shown`, named for the screen whose module asked (`surface_of` and the
+  table `SURFACES`: *LLM Studio's Setup*, *LLM Studio's Conversation*, the MiniMax,
+  Krea and Prompt Studio workspaces, else *LLM Studio*; the Voice Box, Voice Chat,
+  LoRA Details and its Mix, the LoRA dialog and Creative Mode the same way). The line
+  is `Model Chain: <where> showed: <words>`, at WARNING for amber and ERROR for red,
+  its markup taken out, its entities read, folded onto one line and cut at 500
+  characters. `info`, `ok` and the busy lines are what the page says while things go
+  right, and are not written.
+- **Once.** The key is the place, the level and the words, and every sighting moves
+  the window, so a line redrawn on every poll is one line, and another only after five
+  minutes off the screen (`first`, 256 remembered).
+- **`ui.failure`** writes the failure through `mc_log_shown.failed`: `Model Chain:
+  <where> failed: <Type>: <words>` at WARNING, with the traceback unless the failure
+  is a sentence and nothing more, once; then `explained(words)`, so the notice that
+  shows those words -- alone or inside a longer sentence, on this screen or another,
+  from the server or a page -- adds no line of its own while it keeps being shown. A
+  sentence and nothing more (`sentence_only`) is an exception this extension raises
+  with a sentence for the screen (a name ending `Refused`, `Refusal` or `Rejected`,
+  or one of `SENTENCE_TYPES`), what llama-server answered as the vendored client words
+  it (`LLM error:`, `LLM HTTP `, `LLM connection failed:`), or a connection that went
+  or never came, its cause included; its traceback would say only where the sentence
+  was written.
+- **A run's failure** (`mc_llm_sessions`): every `FAILED` event carries the exception
+  (`Event.error`, never shown), and the *LLM run failed — <label> after Ns* line it
+  already wrote at WARNING now says the type and carries the traceback by the same
+  rule, then explains its words.
+- **What a line quotes** is left out: everything between double quotation marks --
+  straight, curly or angled -- becomes `“…”`, because a message names a thing of the
+  user's there (a sample, a render, a library file). A message that names one outside
+  quotes hands the log a sentence of its own: `mc_lora_render.notice`'s `logged`, *a
+  library CSV could not be read: <why>*. Absolute paths are `NoPaths`'s, as on every
+  line.
+- **Nothing raises.** A log line that cannot be written is never the reason a screen
+  did not draw.
+
+The same module writes LoRA Details' notices (`mc_lora_render.notice`), Creative
+Mode's hints (`scripts/model_chain_krea_creative.py`) and the Gallery Quadrant's
+refusals (`_refused`, as *the Gallery Quadrant*); a page script's own lines come in
+through the Forge Assistant's journal (docs/22 §3.61) and are written by
+`mc_log_shown.shown` too.
+
+Two failures drew nothing red at all. A Gradio event of this extension's that raised
+was Gradio's to print, on the console only, and the page was told *Error*.
+`mc_log_uncaught` wraps Gradio 4.40's `route_utils.call_process_api` at app start --
+the queue and the `/run/predict` route an event with `queue=False` takes both call it
+-- and for a failure whose handler is this extension's (its code in this folder,
+`functools.partial` unwrapped) or whose traceback passes through it, writes `Model
+Chain: a page event failed in <module.function>: <Type>: <words>` at ERROR with the
+traceback, once a window, and raises it again so Gradio tells the page as before; a
+cancelled event is no `Exception` and never reaches it. A thread of this extension's
+that stops on an error is the other: a `threading.excepthook`, chained to the one
+before it, writes *a background thread (<name>) stopped on an error* the same way.
+Both come off at script unload, Gradio's function and the earlier hook put back.
+
+Tests: `tests/test_log_shown.py` (the module, `ui.notice` and `ui.failure`, the runs,
+LoRA Details, Creative Mode, the Gallery Quadrant, and the wrapper and the hook against
+a stand-in of `gradio.route_utils`), and `tests/test_log_uncaught_live.py`, which runs
+`tests/live/log_uncaught_live.py` on a real Gradio 4.40 server when `MC_GRADIO_PYTHON`
+names one: a queued event and a `queue=False` event that raise are one ERROR line each
+with its traceback, a second failure is no second line, the page is told it failed, an
+event that answers is answered, and once the wrapper is off nothing is written.
+Seventy-three mutations of the server side each fail a test, and six of the wrapper
+-- the failure swallowed, one key for every event, nothing wrapped, nothing put back,
+WARNING for ERROR, no traceback -- each fail the live check.

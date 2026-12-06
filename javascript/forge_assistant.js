@@ -7115,11 +7115,22 @@
 
     // -- rendering ---------------------------------------------------------------- //
 
+    /** A red or amber line, to the extension's log as well (`mc_shown.js`:
+     *  once, and only its words). The user's word: "it flashes some red text
+     *  but you don't see it in logs?" */
+    function logShown(text, kind, where) {
+        try {
+            const shown = window.mcShown;
+            if (shown && typeof shown.say === "function") shown.say(text, kind, where);
+        } catch (error) { /* the log is never why the panel did not draw */ }
+    }
+
     Shell.prototype.say = function (text, kind) {
         const status = this.nodes.status;
         if (!status) return;
         status.textContent = text;
         status.dataset.kind = kind || "info";
+        if (kind === "warn" || kind === "error") logShown(text, kind, "the Forge Assistant");
     };
 
     /** Say something about a press, and keep it on screen long enough to read.

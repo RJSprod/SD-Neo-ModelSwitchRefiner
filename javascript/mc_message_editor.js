@@ -215,6 +215,14 @@
         if (!note) return;
         note.textContent = text || "";
         note.dataset.kind = kind || "info";
+        // A red or amber note -- an edit refused -- is the extension's log's
+        // as well (mc_shown.js: once, its words only; never the message).
+        if (text && (kind === "warn" || kind === "error")) {
+            try {
+                const shown = window.mcShown;
+                if (shown && typeof shown.say === "function") shown.say(text, kind, "the message editor");
+            } catch (error) { /* the log is never why the note was not drawn */ }
+        }
     };
 
     /** Where it goes and how big it is, from the glass.

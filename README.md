@@ -5597,6 +5597,54 @@ alone (*Breeze TTS 2*), never a render's name, so the card's lines — *asked
 for*, *has*, *stays warm* — and the image model's park reasons name no render
 of yours.
 
+### Every error the page shows is in the log
+
+A red or amber line anywhere this extension draws one is a line in
+`model_chain.log` as well, and on the console: *Model Chain: LLM Studio's Setup
+showed: …* followed by the words that were on the screen, at WARNING for amber
+and ERROR for red. That covers the lines the server draws — LLM Studio's
+notices, in its Setup, its Conversation and its workspaces, LoRA Details and
+its Mix, Creative Mode's hints and the Gallery Quadrant's refusals — and the
+lines a page draws on its own, which reach the log through the Forge
+Assistant's journal: the Forge Assistant's status line, Voice Chat's and the
+Voice Box's, the pop-over's message and an Enhance that failed in it, and the
+notes of the message editor and the character's system prompt editor. Until
+then a red line reached the log only when the code behind it happened to log
+the same thing, and much of it did not.
+
+It stays a log rather than a transcript of the screen:
+
+- **Once.** A status line is drawn again on every poll, so a message is one
+  line however often it shows, and another only after it has been off the
+  screen for five minutes. The same line from two tabs is one line.
+- **The cause, where there is one.** A failed LLM Studio operation writes its
+  error's type and its traceback, at WARNING (they used to be written at a
+  level the log drops); a failed run says them on its own *LLM run failed*
+  line. A refusal, a lost connection or llama-server's own answer is a
+  sentence and nothing more, and is written as its sentence. Either way the
+  notice that then shows the words adds no second line.
+- **None of yours.** Markup is taken out and a line is cut at 500 characters;
+  whatever a line quotes — a sample's name, a render's — is left out as “…”;
+  and a line that names something of yours outside quotation marks is written
+  in other words: a LoRA library file that cannot be read is *a library CSV
+  could not be read*, and a recording from a Bluetooth headset is *recorded
+  from a Bluetooth microphone*, never by the headset's name.
+
+Two kinds of failure had no red line at all and were the console's alone. A
+Gradio event of this extension's that raised — Gradio prints the traceback to
+the console and tells the page *Error* — is now one ERROR line, *a page event
+failed in …*, with its traceback; so is a background thread of the
+extension's that stopped on an error. An error a page script of this
+extension's did not catch is sent as well, as *a page script showed: …* with
+its stack under it, every address in it cut to its file's name. Nothing is
+taken from the page or the console: Gradio still tells the page, and the
+browser's console still has every error.
+
+A log line is never the reason a screen did not draw. Nothing on the server
+side of this raises, and the page sends at most twenty lines a minute, each
+with a deadline, waits a minute for the Forge Assistant to be ready and drops
+a line it cannot send. docs/07 §55 and docs/22 §3.61 have the rest.
+
 ### Is it really on the GPU?
 
 The placement line says where the model was *sent*. The line after it says what

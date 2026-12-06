@@ -625,8 +625,9 @@ def set_system_prompt(body: dict) -> tuple[dict, int]:
 def journal(body: dict) -> tuple[dict, int]:
     """One entry of what the page saw, into the extension's log.
 
-    The quiet-page watch's ``churn`` line (``mc_assistant_journal``): one line
-    of ``model_chain.log`` through the ``model_chain`` logger, with the other
+    The quiet-page watch's ``churn`` line, or a red or amber line a page
+    script drew, ``shown`` (``mc_assistant_journal``): one line of
+    ``model_chain.log`` through the ``model_chain`` logger, with the other
     logging content. A drag's account, from a page loaded before the drag's
     logs were removed, is answered and not written (``file`` is None). A body
     that is not an entry is refused.

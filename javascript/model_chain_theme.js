@@ -362,7 +362,18 @@
     }
 
     function attempt(what, run) {
-        try { run(); } catch (error) { console.error("Model Chain theme: could not " + what, error); }
+        try {
+            run();
+        } catch (error) {
+            console.error("Model Chain theme: could not " + what, error);
+            // And the extension's log (mc_shown.js), once.
+            try {
+                const shown = window.mcShown;
+                if (shown && typeof shown.caught === "function") {
+                    shown.caught("The Model Chain theme could not " + what, error, "the Model Chain theme");
+                }
+            } catch (ignored) { /* the log is never a second failure */ }
+        }
     }
 
     function make(tag, className, attrs) {
