@@ -264,6 +264,16 @@ def build() -> dict:
                 header = gr.HTML(_heading(who, opened),
                                  elem_id=ui.ident("chat", "title"),
                                  elem_classes=ui.classes("chat-title"))
+                # The conversation's text sizes (2026-12-06: "I should be able
+                # to not only resize the text in the conversation, but resize
+                # the text in the input field i use to send"). Two sliders
+                # under this button, drawn and kept by the browser
+                # (javascript/llm_studio.js with javascript/mc_text_size.js):
+                # a size is how this browser shows the conversation, so
+                # nothing here has a handler and nothing is sent anywhere.
+                gr.Button("Aa", size="sm", scale=0, min_width=44,
+                          elem_id=ui.ident("chat", "text-size"),
+                          elem_classes=ui.classes("icon-button", "text-size-button"))
                 # One button for everything about the conversation (2026-11-06):
                 # "make these all just one "Conversation" button". It opens the
                 # one pop-up (CONVERSATION_SHEET above); the dot the stylesheet
@@ -419,118 +429,166 @@ def build() -> dict:
                                     elem_id=ui.ident("chat", "context"))
             context_now = gr.Button("Read how full the context is", visible=False,
                                     elem_id=ui.ident("chat", "context-now"))
+            # The pictures your next message carries (mc_llm_window), over the
+            # composer the way a picture waiting to be sent is: "make sure the
+            # image attachment is always there visible so it does not get
+            # mistakenly attached" (2026-12-06). Drawn with the meter from one
+            # reading (``_context_now``) and hidden while there are none; its ✕
+            # presses the first hidden button, and the pop-up's Show again the
+            # second.
+            pictures_strip = gr.HTML("", visible=False, elem_id=ui.ident("chat", "pictures"),
+                                     elem_classes=ui.classes("pictures-strip"))
+            pictures_unsee = gr.Button("Put the pictures out of view", visible=False,
+                                       elem_id=PICTURES_UNSEE)
+            pictures_all = gr.Button("Show every picture again", visible=False,
+                                     elem_id=PICTURES_ALL)
 
-            with gr.Row(elem_id=ui.ident("chat", "composer"),
-                        elem_classes=ui.classes("composer")) as composer:
-                attach = gr.Button("\U0001f4ce", size="sm", scale=0, min_width=44,
-                                   elem_id=ui.ident("chat", "attach"),
-                                   elem_classes=ui.classes("icon-button"))
-                # A chip beside the composer, and nothing at all until there is
-                # a picture in it. It was a full-width drop target above the
-                # composer, opened by the paperclip -- a panel's worth of empty
-                # dashed border to say "no picture yet", on the one surface
-                # that must not grow.
-                #
-                # The paperclip opens the browser's own file picker, which is
-                # what tapping the drop target did anyway; javascript/
-                # llm_studio.js forwards the press to this component's file
-                # input. The Python handler beside it makes the chip visible,
-                # so a browser that never ran the script still gets a target it
-                # can click rather than nothing at all.
-                #
-                # type="pil" and not "filepath": Gradio's filepath preprocess
-                # calls ``processing_utils.save_pil_to_cache`` with a ``name``
-                # argument, and this WebUI replaces that function with an older
-                # one that has no such parameter -- so every filepath image
-                # input in the host raises ``TypeError`` before a handler is
-                # ever reached.
-                # ``sources`` is one, and that is what makes the paperclip
-                # work: with more than one, Gradio draws a chooser and the file
-                # input is not in the DOM until somebody has picked "upload".
-                # A chip this size has room for a picture and nothing else
-                # anyway.
-                attachment = gr.Image(label="Next message", type="pil", visible=False,
-                                      sources=["upload"], show_label=False,
-                                      show_download_button=False, container=False,
-                                      scale=0, min_width=0,
-                                      elem_id=ui.ident("chat", "image"),
-                                      elem_classes=ui.classes("attachment"))
-                # One line, and never more than six: the composer is the one
-                # thing that must stay on screen, so it grows with what is
-                # being written and then stops, and a longer message scrolls
-                # inside its own box. Gradio's own rule for a box declared one
-                # line tall is that Enter submits and Shift+Enter breaks the
-                # line, which is what a messaging application does and what the
-                # placeholder therefore says -- and the box is bound to
-                # ``submit`` as well as to the button below, so the two agree.
+            # The composer as a messaging application draws one (2026-12-06:
+            # "i want message input box in chat to be full width, make a row
+            # below contain the buttons, send, microphone, attachment icon,
+            # and images that are attached ... the message in out field should
+            # not share horizontal space"): the box on a line of its own, and
+            # under it the tools -- the paperclip and the picture it picked at
+            # the left, the microphone and Send at the right, where Stop takes
+            # Send's place. The order on the page is the order a keyboard
+            # reaches them in. The Forge Assistant's panel has drawn its
+            # composer this way all along. On a phone the one row could not
+            # hold all of it: Send ran off the screen's edge and the box was
+            # squeezed to Gradio's 160-pixel floor. ``scale=0``: Gradio writes a
+            # column's share of the stage inline, which no rule of the
+            # stylesheet's outranks, and at its default the composer took
+            # every pixel the transcript did not ask for.
+            with gr.Column(scale=0, elem_id=ui.ident("chat", "composer"),
+                           elem_classes=ui.classes("composer", "composer-stack")) as composer:
+                # One line to start, and it grows as the words wrap, the way a
+                # messaging application's box does (2026-12-06: "If i type
+                # something that is long the input field should grow as it
+                # wraps text"). Gradio grows a box to ``max_lines`` lines of
+                # its own 21 pixels whatever the text size, so six held a
+                # bigger typing size to four lines: the number here is only
+                # Gradio's ceiling, and the real one is the stylesheet's, a
+                # share of the workspace's measured height, past which a long
+                # message scrolls inside its own box -- the composer stays on
+                # screen and the transcript gives way above it. Gradio's own
+                # rule for a box declared one line tall is that Enter submits
+                # and Shift+Enter breaks the line, which is what a messaging
+                # application does -- and the box is bound to ``submit`` as well
+                # as to the button below, so the two agree. The placeholder is
+                # one word, the Forge Assistant's: it said the two keys as well
+                # until 2026-12-06, and at a larger typing size or on a phone
+                # it wrapped, so an empty box stood two to four lines tall.
                 message = gr.Textbox(
-                    label=None, lines=1, max_lines=6, show_label=False, container=False,
-                    scale=1, placeholder="Message…  Enter sends, Shift+Enter for a new line.",
+                    label=None, lines=1, max_lines=COMPOSER_MAX_LINES, show_label=False,
+                    container=False, placeholder="Message…",
                     elem_id=ui.ident("chat", "message"))
-                # Slide right and hold to dictate. Everything it does happens
-                # in the browser -- the gesture, the capture, the encoding -- so
-                # there is no click handler here at all: a Gradio round trip to
-                # start a recording would put a network hop between the gesture
-                # and the microphone opening.
-                # Built and not held: everything it does happens in the
-                # browser, so there is no Python handler to wire it to and
-                # nothing here needs a reference to it afterwards.
-                mc_voice_ui.microphone()
-                # Send and Stop are one control in two states, in one place.
-                # Two components rather than one because a single button cannot
-                # carry two click handlers without both of them firing; only
-                # ever one of them is on screen.
-                send = gr.Button("Send", variant="primary", size="sm", scale=0, min_width=88,
-                                 elem_id=ui.ident("chat", "send"))
-                # Hidden, and interactive anyway. Those are two different
-                # questions and building Stop with both answers set to "no" was
-                # the bug: the browser reveals Stop for a Voice-only phase, but
-                # a Gradio button built ``interactive=False`` is rendered
-                # ``disabled``, so what appeared was a Stop that could not be
-                # pressed while the speaker was still talking. Visibility is
-                # shared between Python and the browser; enablement is not
-                # something either of them has a reason to withdraw.
-                stop = gr.Button("Stop", variant="stop", size="sm", scale=0, min_width=88,
-                                 visible=False, interactive=True,
-                                 elem_id=ui.ident("chat", "stop"))
+                with gr.Row(elem_id=ui.ident("chat", "composer-tools"),
+                            elem_classes=ui.classes("composer-tools")):
+                    attach = gr.Button("\U0001f4ce", size="sm", scale=0, min_width=44,
+                                       elem_id=ui.ident("chat", "attach"),
+                                       elem_classes=ui.classes("icon-button"))
+                    # A chip beside the paperclip, and nothing at all until there
+                    # is a picture in it. It was a full-width drop target above the
+                    # composer, opened by the paperclip -- a panel's worth of empty
+                    # dashed border to say "no picture yet", on the one surface
+                    # that must not grow.
+                    #
+                    # The paperclip opens the browser's own file picker, which is
+                    # what tapping the drop target did anyway; javascript/
+                    # llm_studio.js forwards the press to this component's file
+                    # input. The Python handler beside it makes the chip visible,
+                    # so a browser that never ran the script still gets a target it
+                    # can click rather than nothing at all.
+                    #
+                    # type="pil" and not "filepath": Gradio's filepath preprocess
+                    # calls ``processing_utils.save_pil_to_cache`` with a ``name``
+                    # argument, and this WebUI replaces that function with an older
+                    # one that has no such parameter -- so every filepath image
+                    # input in the host raises ``TypeError`` before a handler is
+                    # ever reached.
+                    # ``sources`` is one, and that is what makes the paperclip
+                    # work: with more than one, Gradio draws a chooser and the file
+                    # input is not in the DOM until somebody has picked "upload".
+                    # A chip this size has room for a picture and nothing else
+                    # anyway.
+                    attachment = gr.Image(label="Next message", type="pil", visible=False,
+                                          sources=["upload"], show_label=False,
+                                          show_download_button=False, container=False,
+                                          scale=0, min_width=0,
+                                          elem_id=ui.ident("chat", "image"),
+                                          elem_classes=ui.classes("attachment"))
+                    # Slide right and hold to dictate. Everything it does happens
+                    # in the browser -- the gesture, the capture, the encoding -- so
+                    # there is no click handler here at all: a Gradio round trip to
+                    # start a recording would put a network hop between the gesture
+                    # and the microphone opening.
+                    # Built and not held: everything it does happens in the
+                    # browser, so there is no Python handler to wire it to and
+                    # nothing here needs a reference to it afterwards.
+                    mc_voice_ui.microphone()
+                    # Send and Stop are one control in two states, in one place.
+                    # Two components rather than one because a single button cannot
+                    # carry two click handlers without both of them firing; only
+                    # ever one of them is on screen.
+                    send = gr.Button("Send", variant="primary", size="sm", scale=0, min_width=88,
+                                     elem_id=ui.ident("chat", "send"))
+                    # Hidden, and interactive anyway. Those are two different
+                    # questions and building Stop with both answers set to "no" was
+                    # the bug: the browser reveals Stop for a Voice-only phase, but
+                    # a Gradio button built ``interactive=False`` is rendered
+                    # ``disabled``, so what appeared was a Stop that could not be
+                    # pressed while the speaker was still talking. Visibility is
+                    # shared between Python and the browser; enablement is not
+                    # something either of them has a reason to withdraw.
+                    stop = gr.Button("Stop", variant="stop", size="sm", scale=0, min_width=88,
+                                     visible=False, interactive=True,
+                                     elem_id=ui.ident("chat", "stop"))
 
             # MESSAGE_EDIT_MODE. The composer's space, borrowed: the transcript
             # stays visible above it, which is the whole reason an edit does not
-            # open a panel of its own.
-            with gr.Row(visible=False, elem_id=ui.ident("chat", "edit"),
-                        elem_classes=ui.classes("composer", "composer-edit")) as edit_row:
+            # open a panel of its own. Laid out as the composer is since
+            # 2026-12-06 -- the box on a line of its own, the tools in a row
+            # under it -- with Save where Send is and Cancel before it, the
+            # order the message editor's dialog draws over this row.
+            with gr.Column(visible=False, scale=0, elem_id=ui.ident("chat", "edit"),
+                           elem_classes=ui.classes("composer", "composer-edit",
+                                                   "composer-stack")) as edit_row:
                 # Said on the row rather than left to the buttons: a composer
                 # that has quietly filled itself with a message from halfway up
-                # the transcript is a composer somebody sends by accident.
+                # the transcript is a composer somebody sends by accident. A
+                # line over the box, as a messaging application says it, and
+                # not in the tools: beside a picture, Cancel and Save, the row
+                # was wider than a phone.
                 gr.HTML(f'<div class="{ui.PREFIX}-editing">\u270e Editing</div>',
                         elem_classes=ui.classes("editing"))
-                # The same paperclip and the same chip as the composer, for
-                # the same reason: a message that was sent with a picture is
-                # edited as a whole, so the picture has to be changeable and
-                # removable here rather than only at the moment it was first
-                # attached. Empty for a message that has none, which is also
-                # how one is added to a message that never had one.
-                edit_attach = gr.Button("\U0001f4ce", size="sm", scale=0, min_width=44,
-                                        elem_id=ui.ident("chat", "edit-attach"),
-                                        elem_classes=ui.classes("icon-button"))
-                edit_image = gr.Image(label="This message", type="pil", visible=False,
-                                      sources=["upload"], show_label=False,
-                                      show_download_button=False, container=False,
-                                      scale=0, min_width=0,
-                                      elem_id=ui.ident("chat", "edit-image"),
-                                      elem_classes=ui.classes("attachment"))
-                edit_box = gr.Textbox(label="Editing message", lines=2, max_lines=8,
-                                      show_label=False, container=False, scale=1,
-                                      placeholder="Editing this message…",
+                edit_box = gr.Textbox(label="Editing message", lines=2,
+                                      max_lines=COMPOSER_MAX_LINES, show_label=False,
+                                      container=False, placeholder="Editing this message…",
                                       elem_id=ui.ident("chat", "editor"))
-                # Named for the browser: javascript/llm_studio.js opens the
-                # message editor's dialog over this row and presses these two
-                # with the dialog's answer. Without the script the row is the
-                # editor, as it always was.
-                save_edit = gr.Button("Save", variant="primary", size="sm", scale=0,
-                                      min_width=80, elem_id=ui.ident("chat", "edit-save"))
-                cancel_edit = gr.Button("Cancel", size="sm", scale=0, min_width=80,
-                                        elem_id=ui.ident("chat", "edit-cancel"))
+                with gr.Row(elem_id=ui.ident("chat", "edit-tools"),
+                            elem_classes=ui.classes("composer-tools")):
+                    # The same paperclip and the same chip as the composer, for
+                    # the same reason: a message that was sent with a picture
+                    # is edited as a whole, so the picture has to be changeable
+                    # and removable here rather than only at the moment it was
+                    # first attached. Empty for a message that has none, which
+                    # is also how one is added to a message that never had one.
+                    edit_attach = gr.Button("\U0001f4ce", size="sm", scale=0, min_width=44,
+                                            elem_id=ui.ident("chat", "edit-attach"),
+                                            elem_classes=ui.classes("icon-button"))
+                    edit_image = gr.Image(label="This message", type="pil", visible=False,
+                                          sources=["upload"], show_label=False,
+                                          show_download_button=False, container=False,
+                                          scale=0, min_width=0,
+                                          elem_id=ui.ident("chat", "edit-image"),
+                                          elem_classes=ui.classes("attachment"))
+                    # Named for the browser: javascript/llm_studio.js opens the
+                    # message editor's dialog over this row and presses these
+                    # two with the dialog's answer. Without the script the row
+                    # is the editor, as it always was.
+                    cancel_edit = gr.Button("Cancel", size="sm", scale=0, min_width=80,
+                                            elem_id=ui.ident("chat", "edit-cancel"))
+                    save_edit = gr.Button("Save", variant="primary", size="sm", scale=0,
+                                          min_width=80, elem_id=ui.ident("chat", "edit-save"))
 
         # -- CONVERSATION_SHEET --------------------------------------------- #
         #
@@ -644,6 +702,12 @@ def build() -> dict:
                         generation_save = gr.Button("Save as defaults", size="sm", min_width=0,
                                                     variant="primary",
                                                     elem_id=ui.ident("chat", "generation-save"))
+                # Which of the thread's pictures the model sees (mc_llm_window):
+                # the last one, the default, or every one -- and the pictures
+                # the ✕ over the composer put out of view, to bring back.
+                with gr.Column(elem_classes=ui.classes("card", "pictures-card")):
+                    pictures_choice = _pictures_control()
+                    pictures_note = gr.HTML("", elem_id=ui.ident("chat", "pictures-note"))
                 more_row = gr.HTML(_more_row(who, initial_thread),
                                    elem_id=ui.ident("chat", "more-row"))
 
@@ -1005,7 +1069,7 @@ def build() -> dict:
     # The cards on top and the lists a step in: what ``_conversation_cards``
     # answers, as the pop-up opens and whenever the page steps back to them.
     cards = [thread_card, system_card, character_card, edit_character, more_row, more_rows,
-             character_rows, thread_danger, favourites_section]
+             character_rows, thread_danger, pictures_choice, pictures_note, favourites_section]
     # The Context section and the meter: what ``_context_view`` answers.
     context_drawn = [context_section, context_info, context_keep, context_summary,
                      context_cancel, context_meter]
@@ -1187,8 +1251,9 @@ def build() -> dict:
     # (javascript/llm_studio.js); the section's actions draw it themselves.
     # Compact follows the summary being written until it is done, on the
     # status line, and draws the section again after it.
-    context_now.click(fn=_context_meter, inputs=[character, thread_state],
-                      outputs=[context_meter], queue=False, show_progress="hidden")
+    context_now.click(fn=_context_now, inputs=[character, thread_state],
+                      outputs=[context_meter, pictures_strip], queue=False,
+                      show_progress="hidden")
     context_trim.click(fn=_context_trim, inputs=[character, thread_state, context_keep],
                        outputs=context_drawn + [status], queue=False)
     context_clear.click(fn=_context_clear, inputs=[character, thread_state, context_keep],
@@ -1198,6 +1263,22 @@ def build() -> dict:
     compacted = context_compact.click(
         fn=_context_compact, inputs=[character, thread_state, context_keep, context_length],
         outputs=context_drawn + [status], show_progress="hidden")
+
+    # -- the pictures the model sees ----------------------------------------- #
+    #
+    # The choice is the person's alone (``input``, never a redraw's change),
+    # and the latest of a quick to-and-fro is the one kept; the ✕ over the
+    # composer and Show again are hidden buttons the page presses. Each draws
+    # the note, the meter and the strip again from the answer's reading.
+    pictures_drawn = [pictures_note, context_meter, pictures_strip, status]
+    pictures_choice.input(fn=_pictures_chosen,
+                          inputs=[character, thread_state, pictures_choice],
+                          outputs=pictures_drawn, queue=False, trigger_mode="always_last",
+                          show_progress="hidden")
+    pictures_unsee.click(fn=_pictures_unseen, inputs=[character, thread_state],
+                         outputs=pictures_drawn, queue=False, show_progress="hidden")
+    pictures_all.click(fn=_pictures_back, inputs=[character, thread_state],
+                       outputs=pictures_drawn, queue=False, show_progress="hidden")
     for done in (compacted,):
         done.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
                   show_progress="hidden")
@@ -2839,12 +2920,14 @@ def _about_row(description) -> str:
 def _conversation_cards(who, identifier) -> list:
     """The cards on top and the lists a step in, in ``cards``' order: the thread,
     the system prompt, the character, Edit, More and its rows, the characters,
-    the thread's Danger zone, and whether there are favourites."""
+    the thread's Danger zone, the pictures the model sees and their note, and
+    whether there are favourites."""
     conversation = _load(who, identifier) if who and identifier else None
     return [_thread_card(who, identifier, conversation), _system_card(who, identifier),
             _character_card(who), gr.update(value=_edit_label(who), interactive=bool(who)),
             _more_row(who, identifier), _more_rows(who, identifier), _character_rows(who),
-            _thread_danger(who, identifier, conversation), _favourites_section()]
+            _thread_danger(who, identifier, conversation),
+            *_pictures_card(_context_reading(who, identifier)), _favourites_section()]
 
 
 # -- the thread's generation settings, and the model's defaults -------------------- #
@@ -3844,6 +3927,171 @@ def _context_meter(who, identifier=None, reading=None) -> str:
     return (f'<span class="mc-llm-context" data-state="{_context_state(reading)}" '
             f'title="{escape(_context_title(reading), quote=True)}">'
             f'{escape(_context_numbers(reading))}</span>')
+
+
+def _context_now(who, identifier) -> list:
+    """The meter and the strip over the composer, from one reading: what the page
+    asks for whenever the status line changes."""
+    reading = _context_reading(who, identifier)
+    return [_context_meter(who, identifier, reading),
+            _pictures_strip(who, identifier, reading)]
+
+
+# -- the pictures the model sees ------------------------------------------------ #
+#
+# "for vision capable models, i need an option that lets the model see all
+# images in a thread, or just the last one ive shared. By default, it should be
+# just the last" (2026-12-06): the thread's own choice (mc_llm_window), a card on
+# the Conversation pop-up's top. And, of a picture that went with the next
+# message unseen, "make sure the image attachment is always there visible so it
+# does not get mistakenly attached": the pictures the next message carries,
+# drawn over the composer with a ✕ that puts them out of view.
+
+PICTURE_CHOICES = (("The last one", "last"), ("Every one", "every"))
+"""The pictures a thread's model sees, as the pop-up offers them."""
+
+PICTURES_UNSEE = ui.ident("chat", "pictures-unsee")
+PICTURES_ALL = ui.ident("chat", "pictures-all")
+
+PICTURES_SHOWN = 4
+"""How many of the pictures in view the strip draws; it counts the rest."""
+
+COMPOSER_MAX_LINES = 20
+"""Gradio's ceiling for the send box, in its own 21-pixel lines (441 pixels).
+
+Not the box's real ceiling, which is the stylesheet's -- a share of the
+workspace's height, so a phone's box stops well before this and a long message
+scrolls inside it. High enough that a bigger typing size still grows the box
+line by line rather than stopping at four lines of six.
+"""
+
+CROSS = ('<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" '
+         'focusable="false"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" '
+         'stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>')
+"""The strip's ✕, drawn: a theme that swaps glyphs for icons takes a cross out
+of the text it finds one in (CLAUDE.md, the Lobe theme's icon swap)."""
+
+
+def _pictures_of(reading) -> dict:
+    return (reading or {}).get("pictures") or {}
+
+
+def _pictures_control():
+    """The last one or every one: what the thread's next message carries."""
+    control = gr.Radio(choices=list(PICTURE_CHOICES), value="last", interactive=True,
+                       label="Pictures the model sees",
+                       elem_id=ui.ident("chat", "pictures-choice"),
+                       elem_classes=ui.classes("pictures-choice"))
+    # Out of Forge's ui-config.json, as every control of a thread's is: the
+    # host would write a stored value back over the thread's own.
+    control.do_not_save_to_config = True
+    return control
+
+
+def _pictures_note(reading) -> str:
+    """Under the choice: that it is Setup's default until the thread chooses,
+    and the pictures out of view, with Show again."""
+    pictures = _pictures_of(reading)
+    if not pictures:
+        return ""
+    prefix = ui.PREFIX
+    lines = []
+    if not pictures.get("chosen"):
+        lines.append(f'<span>{ui.escape("Setup’s default, until this thread chooses.")}'
+                     f'</span>')
+    hidden = int(pictures.get("out_of_view") or 0)
+    if hidden:
+        said = "1 earlier picture is" if hidden == 1 else f"{hidden} earlier pictures are"
+        lines.append(f'<span>{ui.escape(said)} out of view. '
+                     f'<button type="button" class="{prefix}-card-link" '
+                     f'data-mc-press="{PICTURES_ALL}">Show again</button></span>')
+    if not lines:
+        return ""
+    return f'<div class="{prefix}-pictures-note">{"".join(lines)}</div>'
+
+
+def _pictures_card(reading) -> list:
+    """The choice in force and its note, in ``cards``' order."""
+    pictures = _pictures_of(reading)
+    return [gr.update(value=pictures.get("choice") or "last",
+                      interactive=bool(pictures)),
+            _pictures_note(reading)]
+
+
+def _pictures_strip(who, identifier, reading=None):
+    """The pictures your next message carries, over the composer: each one's
+    thumbnail, a sentence, and the ✕ that puts them out of view. Hidden while
+    the next message carries none."""
+    if reading is None:
+        reading = _context_reading(who, identifier)
+    pictures = _pictures_of(reading)
+    shown = [int(index) for index in pictures.get("in_view") or ()]
+    if not shown:
+        return gr.update(value="", visible=False)
+    conversation = _load(who, identifier)
+    messages = list(getattr(conversation, "messages", None) or ())
+    prefix = ui.PREFIX
+    thumbs = [mc_llm_attachments.markup(messages[index].image_path, "",
+                                        css_class=f"{prefix}-pictures-thumb")
+              for index in shown[-PICTURES_SHOWN:]
+              if 0 <= index < len(messages) and messages[index].image_path]
+    more = len(shown) - len(thumbs)
+    if more > 0:
+        thumbs.append(f'<span class="{prefix}-pictures-more">+{more}</span>')
+    one = len(shown) == 1
+    words = ("Goes with your next message too" if one
+             else f"These {len(shown)} go with your next message too")
+    unsee = ("Stop showing the model this picture" if one
+             else "Stop showing the model these pictures")
+    return gr.update(visible=True, value=(
+        f'<div class="{prefix}-pictures" data-choice="{ui.escape(pictures.get("choice") or "")}" '
+        f'data-count="{len(shown)}">'
+        f'<span class="{prefix}-pictures-thumbs">{"".join(thumbs)}</span>'
+        f'<span class="{prefix}-pictures-words">{ui.escape(words)}</span>'
+        f'<button type="button" class="{prefix}-pictures-unsee" '
+        f'data-mc-press="{PICTURES_UNSEE}" title="{ui.escape(unsee)}" '
+        f'aria-label="{ui.escape(unsee)}">{CROSS}</button></div>'))
+
+
+def _pictures_command(who, identifier, payload, done: str) -> list:
+    """One SET_PICTURES, and what it changed drawn again: the note, the meter,
+    the strip and the status line, from the answer's own reading."""
+    import mc_llm_conversation_service as service
+
+    if not who or not identifier:
+        return ["", _context_meter(who, identifier), gr.update(value="", visible=False),
+                ui.notice("Choose a character and a thread first.", "warn")]
+    outcome = _command(service.SET_PICTURES, who, identifier, payload=payload)
+    if not outcome.get("ok"):
+        note, kind = _refused(outcome)
+        reading = _context_reading(who, identifier)
+        notice = ui.notice(note, kind)
+    else:
+        reading = outcome.get("context") or _context_reading(who, identifier)
+        notice = ui.notice(done)
+    return [_pictures_note(reading), _context_meter(who, identifier, reading),
+            _pictures_strip(who, identifier, reading), notice]
+
+
+def _pictures_chosen(who, identifier, choice) -> list:
+    """The thread's choice of pictures, kept."""
+    if choice not in dict((value, label) for label, value in PICTURE_CHOICES):
+        return [gr.update(), gr.update(), gr.update(), gr.update()]
+    said = ("The model sees every picture in this thread." if choice == "every"
+            else "The model sees the last picture in this thread.")
+    return _pictures_command(who, identifier, {"pictures": choice}, said)
+
+
+def _pictures_unseen(who, identifier) -> list:
+    """The ✕ over the composer: every picture so far out of view."""
+    return _pictures_command(who, identifier, {"sight": "now"},
+                             "Out of view: the model no longer sees those pictures.")
+
+
+def _pictures_back(who, identifier) -> list:
+    """Show again: every picture in the thread back in view."""
+    return _pictures_command(who, identifier, {"sight": "all"},
+                             "Every picture in this thread is back in view.")
 
 
 def _context_label(reading) -> str:
@@ -5298,7 +5546,7 @@ def completed_reply(operation_id: str = "") -> str:
     return found.final_text
 
 
-def _with_pictures(messages, every_picture: bool = False):
+def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
     """Read the attached stills back for the request about to be built.
 
     The conversation on disk holds paths; the vendored prompt builder wants the
@@ -5319,11 +5567,25 @@ def _with_pictures(messages, every_picture: bool = False):
     could not be moved onto disk -- is sized here to the same cap as the rest,
     so nothing larger than :data:`mc_llm_attachments.VISION_MAX_SIDE` reaches
     the model by any route.
+
+    The pictures on the first ``sight`` messages are out of view
+    (``mc_llm_window``, the composer's ✕): none is read, and one a message
+    carries inline is left out of a copy of it, so the builder sends the words
+    alone and the thread keeps its picture.
     """
+    import copy
+
     from prompt_master.chat.prompt import stills_carried
     from prompt_master.imaging.preprocess import fit_data_url
 
-    pictures = [message for message in (messages or ())
+    messages = messages if isinstance(messages, list) else list(messages or ())
+    sight = min(max(int(sight or 0), 0), len(messages))
+    for at in range(sight):
+        if getattr(messages[at], "image", None):
+            unseen = copy.copy(messages[at])
+            unseen.image = ""
+            messages[at] = unseen
+    pictures = [message for message in messages[sight:]
                 if getattr(message, "image_path", None) or getattr(message, "image", None)]
     allowance = stills_carried(len(pictures), every_picture)
     for message in reversed(pictures):

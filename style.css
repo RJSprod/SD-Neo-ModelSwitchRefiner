@@ -2833,6 +2833,21 @@
     width: auto;
 }
 
+/* On a phone the words keep their width and lose some air: with Aa on the bar
+   (2026-12-06), a window 360 pixels wide left the character's name two
+   letters and an ellipsis. */
+@media (max-width: 400px) {
+    #mc-llm-studio .mc-llm-chat-header {
+        gap: 0.25em;
+    }
+
+    #mc-llm-studio .mc-llm-chat-header .mc-llm-chip-button,
+    #mc-llm-studio .mc-llm-chat-header button.mc-llm-chip-button {
+        padding-left: 0.45em;
+        padding-right: 0.45em;
+    }
+}
+
 /* The one Conversation button (2026-11-06, in place of Threads, Character,
    Emotion, Start with, You and Voice). A dot in the accent while this thread
    has an emotion or a start set -- read off the heading beside it, which every
@@ -3588,26 +3603,17 @@
    Two things, because one of them is not enough in a long thread. A face
    beside each message says whose it is at a glance -- Gradio draws yours on
    the right and the character's on the left, which is where the eye is already
-   looking -- and an edge on the bubble says it again for a reader who has
-   scrolled past the face, or whose thread is one long reply.
+   looking -- and the bubble says it again for a reader who has scrolled past
+   the face, or whose thread is one long reply.
 
-   An edge and not a wash. A background strong enough to distinguish two
-   speakers on a dark theme is a background strong enough to be the loudest
-   thing on the page, and the transcript's job is to be read. Two pixels of the
-   host's own accent on the side the message is aligned to costs nothing and is
-   unmistakable at any scroll position.
-
-   The accent is the host's, so a theme's own colour is what appears; the
-   fallback is `currentColor`, which is legible under every theme by
-   construction because it is the text that is already there. */
-#mc-llm-studio .mc-llm-transcript .message.user {
-    border-inline-end: 2px solid var(--color-accent, currentColor);
-}
-
-#mc-llm-studio .mc-llm-transcript .message.bot {
-    border-inline-start: 2px solid var(--border-color-accent, var(--border-color-primary,
-                                                                 currentColor));
-}
+   It was two pixels of the host's accent on the side the message is aligned
+   to, drawn on the text box inside the bubble, which put it a padding's width
+   in from the bubble's edge. Since 2026-12-06 the bubble itself says it, as a
+   messaging app's does: yours a fill of its own and an edge in the accent,
+   the reply the neutral surface, each with its tail corner on its own side --
+   see "The conversation, as a messaging app draws one" below. Still never a
+   wash taken from the accent: a fill strong enough to be the loudest thing on
+   the page would be, and the transcript's job is to be read. */
 
 /* -- quoted words and typeset math -----------------------------------------
    Asked for: "when text is in quotes like "this" i want it to be slightly more
@@ -3654,6 +3660,28 @@
     height: 100%;
     object-fit: cover;
     width: 100%;
+}
+
+/* And the face fills its circle. Gradio pads the picture six pixels inside
+   the ring it draws, which in a circle two letters wide left a disc of twelve
+   pixels and a letter too small to read (2026-12-06, the user's "bc"). */
+#mc-llm-studio .mc-llm-transcript .avatar-container img {
+    padding: 0;
+}
+
+/* A face that does not load is an empty disc, never its alternative text. That
+   text is Gradio's -- "bot avatar", "user avatar" -- and a browser draws it in
+   the picture's place at the page's size, so in a circle two letters wide it
+   read as "bc" cut off at the edge (2026-12-06: the faces' URL had lost its
+   slash, mc_llm_attachments.file_data). The disc is the surface the bubbles
+   stand on. */
+#mc-llm-studio .mc-llm-transcript .avatar-container {
+    background: var(--background-fill-secondary, transparent);
+}
+
+#mc-llm-studio .mc-llm-transcript .avatar-container img {
+    color: transparent;
+    font-size: 0;
 }
 
 /* The two pickers that choose them, in the Character and You screens. Square,
@@ -4006,7 +4034,11 @@
    picker now, and what appears afterwards is the picture itself, beside the
    box the message is written in. */
 #mc-llm-studio .mc-llm-attachment {
-    flex: 0 0 auto;
+    /* The one thing in the tools row that gives way: on a phone 360 pixels
+       wide the paperclip, the picture, the microphone's track and Send came
+       to ten pixels more than the row, and Send is the one that has to stay
+       whole. The picture is cropped to the chip anyway (object-fit, below). */
+    flex: 0 1 auto;
     margin: 0;
     min-width: 0;
     width: 4.5em;
@@ -4037,6 +4069,93 @@
 #mc-llm-studio .mc-llm-attachment .wrap span,
 #mc-llm-studio .mc-llm-attachment .wrap .or {
     display: none;
+}
+
+/* -- the pictures your next message carries -------------------------------
+   Over the composer, the way a picture waiting to be sent is (2026-12-06:
+   "make sure the image attachment is always there visible so it does not get
+   mistakenly attached"): each picture's thumbnail, what happens to it, and a
+   drawn cross that puts it out of view. Only there while the next message
+   carries a picture (mc_llm_chat_panel._pictures_strip). */
+#mc-llm-studio #mc-llm-chat-pictures {
+    background: transparent;
+    border: none;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 0;
+}
+
+#mc-llm-studio .mc-llm-pictures {
+    align-items: center;
+    background: var(--background-fill-secondary, transparent);
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: var(--radius-lg, 8px);
+    display: flex;
+    gap: 0.6em;
+    padding: 0.3em 0.35em 0.3em 0.3em;
+}
+
+#mc-llm-studio .mc-llm-pictures-thumbs {
+    align-items: center;
+    display: flex;
+    flex: 0 0 auto;
+    gap: 0.25em;
+}
+
+#mc-llm-studio .mc-llm-pictures-thumb {
+    border-radius: var(--radius-md, 6px);
+    display: block;
+    height: 2.75em;
+    object-fit: cover;
+    width: 2.75em;
+}
+
+#mc-llm-studio .mc-llm-pictures-more,
+#mc-llm-studio .mc-llm-pictures-words {
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.85em;
+}
+
+#mc-llm-studio .mc-llm-pictures-words {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+#mc-llm-studio .mc-llm-pictures-unsee {
+    align-items: center;
+    background: transparent;
+    border: none;
+    border-radius: 50%;
+    color: var(--body-text-color, inherit);
+    cursor: pointer;
+    display: inline-flex;
+    flex: 0 0 auto;
+    height: 2.4em;
+    justify-content: center;
+    min-width: 2.4em;
+    padding: 0;
+    width: 2.4em;
+}
+
+#mc-llm-studio .mc-llm-pictures-unsee:hover,
+#mc-llm-studio .mc-llm-pictures-unsee:focus-visible {
+    background: var(--background-fill-primary, transparent);
+}
+
+/* A picture waiting in the composer is the newest: under "the last one" it
+   takes the place of the one in view, so the strip has nothing true to say
+   until that message is sent. Under "every one" both go, and it stays. */
+#mc-llm-studio:has(#mc-llm-chat-image img) #mc-llm-chat-pictures:has(.mc-llm-pictures[data-choice="last"]) {
+    display: none !important;
+}
+
+#mc-llm-studio .mc-llm-pictures-note {
+    color: var(--body-text-color-subdued, inherit);
+    display: flex;
+    flex-direction: column;
+    font-size: 0.85em;
+    gap: 0.25em;
+    padding: 0.25em 0.1em 0;
 }
 
 /* -- a picture inside the transcript --------------------------------------
@@ -4074,13 +4193,74 @@
     overflow-y: auto;
 }
 
+/* The composer as a messaging application draws one (2026-12-06: "i want
+   message input box in chat to be full width, make a row below contain the
+   buttons, send, microphone, attachment icon, and images that are attached
+   ... the message in out field should not share horizontal space"): the box
+   on a line of its own, the width of the column, and the tools in a row
+   under it (mc_llm_chat_panel) -- the paperclip and the picture it picked at
+   the left, the microphone and Send pushed to the right, Stop in Send's
+   place. No cap on the whole: the box stops at its own share of the
+   workspace (below), and a cap on the two would cut the tools off the bottom
+   of a short window first. */
+#mc-llm-studio .mc-llm-composer.mc-llm-composer-stack {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 0.35em;
+    max-height: none;
+}
+
+#mc-llm-studio .mc-llm-composer-tools {
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 0.4em;
+}
+
+#mc-llm-studio .mc-llm-composer-tools .mc-llm-voice-track {
+    margin-left: auto;
+}
+
+/* The edit row's tools, in the composer's order: the paperclip and the
+   message's picture at the left, Cancel and Save at the right, Save where
+   Send is. What the row is, a line over its box. */
+#mc-llm-studio .mc-llm-composer-tools #mc-llm-chat-edit-cancel {
+    margin-left: auto;
+}
+
+#mc-llm-studio .mc-llm-composer-stack .mc-llm-editing {
+    padding-bottom: 0;
+}
+
+/* The send box grows as the words wrap, line by line, to a third of the
+   workspace's measured height and no further (2026-12-06: "If i type
+   something that is long the input field should grow as it wraps text").
+   Gradio writes the box's height inline on every key, up to its own ceiling
+   of max_lines lines of 21 pixels (mc_llm_chat_panel.COMPOSER_MAX_LINES); a
+   max-height caps an inline height whatever its specificity, so this is the
+   ceiling that holds, and the em floor keeps three lines on a short window.
+   --mc-llm-available is the workspace's height in pixels
+   (javascript/llm_studio.js, `fit`); the fallback is for the moment before
+   it is measured. */
+#mc-llm-studio #mc-llm-chat-message textarea,
+#mc-llm-studio #mc-llm-chat-editor textarea {
+    max-height: max(4.4em, calc(var(--mc-llm-available, 60vh) * 0.35));
+}
+
 /* Which state the composer is in, said on the row itself. */
 #mc-llm-studio .mc-llm-editing {
     color: var(--body-text-color-subdued, inherit);
-    font-size: 0.85em;
+    font-size: 0.9em;
     font-weight: 600;
     padding-bottom: 0.5em;
     white-space: nowrap;
+}
+
+/* Once. Gradio puts an HTML block's classes on the block and again on the
+   prose inside it, and the words are a third element with the class, so a
+   size relative to its parent was taken three times: "Editing" was drawn at
+   about nine pixels. */
+#mc-llm-studio .mc-llm-editing .mc-llm-editing {
+    font-size: inherit;
 }
 
 #mc-llm-studio .mc-llm-composer button {
@@ -9338,8 +9518,56 @@
     overflow-wrap: anywhere;
 }
 
-/* The box. Its height is the script's, from the words and the room; 16px so
-   a phone does not zoom the page when it is tapped. */
+/* The message's picture, above its words as in the bubble (2026-12-06: "I
+   should see that message image in the edit pop up"). Shown whole, never
+   cropped; its height at most is the script's, a share of the room the glass
+   gives the dialog, so the words keep their box under it. A frame the script
+   hides stays hidden: this rule sets a display, which beats the browser's
+   own rule for [hidden]. */
+.mc-message-editor-figure {
+    box-sizing: border-box;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 4px;
+    border: 1px solid var(--border-color-primary);
+    border-radius: 8px;
+    background: var(--background-fill-secondary, transparent);
+}
+
+.mc-message-editor-figure[hidden] {
+    display: none !important;
+}
+
+.mc-message-editor-picture {
+    display: block;
+    max-width: 100%;
+    max-height: 240px;
+    border-radius: 6px;
+    object-fit: contain;
+}
+
+.mc-message-editor-picture-note {
+    display: none;
+    padding: 0.6em 0.4em;
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.9em;
+}
+
+.mc-message-editor-figure-missing .mc-message-editor-picture {
+    display: none;
+}
+
+.mc-message-editor-figure-missing .mc-message-editor-picture-note {
+    display: block;
+}
+
+/* The box. Its height is the script's, from the words and the room; its size
+   the opener's typing size (--mc-message-editor-size, written by the script),
+   and never under 16px, so a phone does not zoom the page when it is
+   tapped. */
 .mc-message-editor-text {
     box-sizing: border-box;
     flex: 0 1 auto;
@@ -9352,7 +9580,7 @@
     background: var(--input-background-fill, var(--background-fill-secondary, transparent));
     color: var(--body-text-color, inherit);
     font: inherit;
-    font-size: max(16px, 1em);
+    font-size: max(16px, var(--mc-message-editor-size, 1em));
     line-height: 1.45;
     resize: none;
     overflow-y: auto;
@@ -9413,6 +9641,77 @@
     background: var(--button-primary-background-fill, var(--color-accent, #2563eb));
     color: var(--button-primary-text-color, white);
     font-weight: 600;
+}
+
+/* The conversation's text sizes (javascript/mc_text_size.js): a row per kind
+   -- its name, a small A, the slider, a large A and the size -- and Reset.
+   Drawn the way the prompt editor's slider is (.mc-sheet-size), a finger tall
+   on a touch screen; LLM Studio puts them under its Aa button, the Forge
+   Assistant's panel in its ⋯ menu. */
+.mc-text-size {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25em;
+}
+
+.mc-text-size-row {
+    display: grid;
+    grid-template-columns: 5.2em auto minmax(0, 1fr) auto 4.2em;
+    align-items: center;
+    gap: 0.45em;
+    min-height: 40px;
+    margin: 0;
+    cursor: pointer;
+    user-select: none;
+}
+
+.mc-text-size-name {
+    font-weight: 600;
+}
+
+.mc-text-size-small,
+.mc-text-size-large,
+.mc-text-size-value {
+    color: var(--body-text-color-subdued, inherit);
+    line-height: 1;
+}
+
+.mc-text-size-small { font-size: 11px; }
+.mc-text-size-large { font-size: 18px; }
+
+.mc-text-size-range {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    accent-color: var(--color-accent, currentColor);
+    cursor: pointer;
+}
+
+.mc-text-size-value {
+    font-size: 0.85em;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+}
+
+/* Two classes and the element: Gradio's container takes every button's
+   padding away with one class and the element, which drew Reset as a circle
+   around its own word inside LLM Studio. */
+.mc-text-size button.mc-text-size-reset {
+    align-self: flex-end;
+    min-height: 36px;
+    padding: 0 0.9em;
+    border: 1px solid var(--border-color-primary);
+    border-radius: 999px;
+    background: var(--background-fill-secondary, transparent);
+    color: inherit;
+    font: inherit;
+    font-size: 0.85em;
+    cursor: pointer;
+}
+
+@media (pointer: coarse) {
+    .mc-text-size-row { min-height: 44px; }
+    .mc-text-size-range { height: 32px; }
 }
 
 /* The unread count on the launcher. Its fill was the theme's soft accent too,
@@ -9908,13 +10207,16 @@
     overscroll-behavior: contain;
 }
 
+/* A message's words at the panel's own size when one is chosen (⋯ → Text
+   size, javascript/mc_text_size.js), else the Settings page's Conversation
+   text size, else the page's. */
 .forge-assistant-bubble {
     max-width: var(--forge-assistant-bubble, 75%);
     padding: 0.45em 0.65em;
     border: 1px solid var(--border-color-primary);
     border-radius: var(--radius-lg, 10px);
     background: var(--background-fill-secondary, transparent);
-    font-size: var(--forge-assistant-text, inherit);
+    font-size: var(--forge-assistant-message-size, var(--forge-assistant-text, inherit));
     word-break: break-word;
 }
 
@@ -10450,6 +10752,10 @@
     gap: 0.3em;
 }
 
+/* The send box at the panel's typing size when one is chosen (⋯ → Text
+   size), else the Settings page's Conversation text size, else the page's.
+   Its line height is stated, because the script grows the box a line at a
+   time from it (`grow`), and "normal" is a number no script can read. */
 .forge-assistant-input {
     width: 100%;
     min-height: 36px;
@@ -10460,8 +10766,14 @@
     background: var(--background-fill-primary);
     color: inherit;
     font: inherit;
-    font-size: var(--forge-assistant-text, inherit);
+    font-size: var(--forge-assistant-typing-size, var(--forge-assistant-text, inherit));
+    line-height: 1.4;
     resize: none;
+}
+
+/* The Text size submenu's rows sit in the menu as its entries do. */
+.forge-assistant-text-sizes {
+    padding: 0.2em 0.5em 0.4em;
 }
 
 .forge-assistant-toolbar {
@@ -10530,6 +10842,35 @@
     height: 44px;
     object-fit: cover;
     border-radius: var(--radius-sm, 6px);
+}
+
+/* What else the next message carries, over the draft (2026-12-06: "make sure
+   the image attachment is always there visible so it does not get mistakenly
+   attached"): the thread's pictures the model still sees with every message,
+   and what Auto Attach takes on Send. Dashed and quieter than the draft's own
+   chip, which holds the picture you chose; each has its ✕. */
+.forge-assistant-seen,
+.forge-assistant-auto-chip {
+    border-style: dashed;
+    color: var(--body-text-color-subdued, inherit);
+}
+
+.forge-assistant-seen-thumbs {
+    align-items: center;
+    display: flex;
+    flex: 0 0 auto;
+    gap: 0.25em;
+}
+
+.forge-assistant-seen .forge-assistant-chip-state,
+.forge-assistant-auto-chip .forge-assistant-chip-state {
+    flex: 1 1 auto;
+    font-size: 0.9em;
+    min-width: 0;
+}
+
+.forge-assistant-seen-more {
+    font-size: 0.85em;
 }
 
 /* Inside the panel, in the conversation's place. It was fixed to the window
@@ -11652,6 +11993,140 @@ body.forge-assistant-focused[data-forge-assistant-focus-rail="right"] .forge-ass
     #mc-llm-studio .mc-llm-transcript .message-row > .flex-wrap {
         max-width: max(var(--forge-assistant-bubble, 75%), 90%);
     }
+}
+
+/* The conversation, as a messaging app draws one
+   ==============================================
+
+   2026-12-06: "this page needs to work more like imessage / other mobile
+   message apps ... Dont remove any features, i really like that i can tap any
+   message and get options, but my big problem right now is font size and text
+   editing, because its so small right now."
+
+   So the sizes first. The Aa button in the header keeps two
+   (javascript/llm_studio.js, javascript/mc_text_size.js) and says each on
+   the tab's root as a custom property, with an attribute that says one is
+   chosen; nothing is declared for a size not chosen, and the page's own
+   stands. A message's words are Gradio's own variable, which its Chatbot sets
+   on the body from the theme's text size -- declared on the transcript it is
+   the nearer ancestor and wins, for the words and the markdown inside them
+   alike. Gradio pins a formula to --text-lg; under a chosen size it follows
+   the words. The typing size is the send box's, and the edit row's box (the
+   message editor's dialog is handed it too). */
+#mc-llm-studio[data-mc-message-size] .mc-llm-transcript {
+    --chatbot-body-text-size: var(--mc-llm-message-size);
+}
+
+#mc-llm-studio[data-mc-message-size] .mc-llm-transcript span.katex {
+    font-size: 1.15em;
+}
+
+#mc-llm-studio[data-mc-typing-size] #mc-llm-chat-message textarea,
+#mc-llm-studio[data-mc-typing-size] #mc-llm-chat-editor textarea {
+    font-size: var(--mc-llm-typing-size);
+}
+
+/* The two sliders, under the header at the right, over the transcript and
+   under the sheets. The button's own rules are the header's icon buttons'. */
+#mc-llm-studio .mc-llm-text-sizes {
+    box-sizing: border-box;
+    position: absolute;
+    right: 0.5em;
+    z-index: 6;
+    width: min(24em, calc(100% - 1em));
+    padding: 0.6em 0.75em;
+    border: 1px solid var(--border-color-primary);
+    border-radius: var(--radius-lg, 10px);
+    background: var(--background-fill-primary, var(--body-background-fill, inherit));
+    color: var(--body-text-color, inherit);
+    box-shadow: var(--shadow-drop-lg);
+}
+
+#mc-llm-studio .mc-llm-text-size-button button,
+#mc-llm-studio button.mc-llm-text-size-button {
+    font-weight: 600;
+}
+
+/* The bubbles. Rounded, with the corner at the speaker's own side tucked in
+   as a messaging app's tail is; the text's line height a little more open;
+   no drop shadow; and the rhythm tighter than Gradio's, whose bubble rows
+   stand about fifty pixels apart. The bubble is the one surface: the text
+   box inside it paints nothing of its own, so a reply's words and yours sit
+   on one fill each.
+
+   Yours and the character's are told apart by the fill as well as by the
+   side and the face: yours a step from the page towards its own ink, the
+   reply the neutral surface it always had -- neither taken from an accent,
+   the rule the transcript keeps since the theme that painted one side white
+   (above), and both readable under the body text by construction, because
+   each is the page's own background moved at most a few percent. Your
+   bubble's edge carries the accent, which an edge may. */
+#mc-llm-studio .mc-llm-transcript .message-wrap {
+    gap: 0.55em;
+}
+
+#mc-llm-studio .mc-llm-transcript .message-row.bubble {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+#mc-llm-studio .mc-llm-transcript .message-row.bubble:last-of-type {
+    margin-bottom: 1em;
+}
+
+#mc-llm-studio .mc-llm-transcript .message-row > .flex-wrap {
+    border-radius: 1.15em;
+    box-shadow: none;
+    line-height: 1.45;
+    padding: 0.5em 0.85em;
+}
+
+#mc-llm-studio .mc-llm-transcript .message-row.user-row > .flex-wrap {
+    border-bottom-right-radius: 0.35em;
+    border-color: var(--color-accent, var(--border-color-primary, currentColor));
+    background: var(--background-fill-secondary, var(--background-fill-primary, transparent));
+}
+
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+    #mc-llm-studio .mc-llm-transcript .message-row.user-row > .flex-wrap {
+        border-color: color-mix(in srgb, var(--color-accent, currentColor) 55%,
+                                var(--border-color-primary, transparent));
+        background: color-mix(in srgb, var(--body-text-color, currentColor) 10%,
+                              var(--background-fill-primary, transparent));
+    }
+}
+
+#mc-llm-studio .mc-llm-transcript .message-row.bot-row > .flex-wrap {
+    border-bottom-left-radius: 0.35em;
+    border-color: var(--border-color-primary, currentColor);
+    background: var(--background-fill-secondary, var(--background-fill-primary, transparent));
+}
+
+#mc-llm-studio .mc-llm-transcript .flex-wrap > .message {
+    background: transparent;
+    border: 0;
+}
+
+/* The composer as a messaging app's: the box a rounded field the words sit
+   comfortably in, never under 16 pixels (a phone zooms the page for a
+   smaller box), and Send a pill under it. The edit row's box is the same
+   field. */
+#mc-llm-studio #mc-llm-chat-message textarea,
+#mc-llm-studio #mc-llm-chat-editor textarea {
+    border-radius: 1.2em;
+    font-size: max(16px, var(--input-text-size, 1em));
+    line-height: 1.4;
+    padding: 0.5em 0.9em;
+    resize: none;
+}
+
+#mc-llm-studio #mc-llm-chat-send,
+#mc-llm-studio #mc-llm-chat-stop,
+#mc-llm-studio #mc-llm-chat-attach,
+#mc-llm-studio #mc-llm-chat-edit-save,
+#mc-llm-studio #mc-llm-chat-edit-cancel,
+#mc-llm-studio #mc-llm-chat-edit-attach {
+    border-radius: 999px;
 }
 
 .forge-assistant-menu-empty {

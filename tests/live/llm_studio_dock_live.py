@@ -25,7 +25,8 @@ touching the screen, dpad, or scroll wheel"): Gradio's Textbox fits itself on
 every key by setting its height to one pixel, reading its scroll height and
 setting it back, and in that instant the transcript is taller by the composer
 and the browser pulls its scroll into range. The composer here is the panel's
-own -- one line, up to six, no container, beside Send -- so a key moves the
+own -- the box on a line of its own, one line that grows to the panel's
+ceiling, no container, and Send in a row under it -- so a key moves the
 transcript as it does on the user's page.
 
 Run by ``tests/test_llm_studio_dock_live.py`` in the interpreter
@@ -64,6 +65,15 @@ def exchange(index: int, paragraphs: int = 2) -> list:
 ROWS = [exchange(index) for index in range(16)]
 
 
+def composer_max_lines() -> int:
+    """The panel's own ceiling for the send box (``COMPOSER_MAX_LINES``), read
+    from its source: the panel cannot be imported in this interpreter."""
+    import re
+
+    source = (ROOT / "mc_llm_chat_panel.py").read_text(encoding="utf-8")
+    return int(re.search(r"^COMPOSER_MAX_LINES = (\d+)$", source, re.MULTILINE).group(1))
+
+
 def build():
     import gradio as gr
 
@@ -99,16 +109,20 @@ def build():
                                       render_markdown=True, value=ROWS,
                                       elem_id="mc-llm-chat-transcript",
                                       elem_classes=["mc-llm-transcript"], **extra)
-                    # The composer's row as mc_llm_chat_panel builds it: one
-                    # line that grows to six, no container, beside Send -- the
-                    # box whose fitting itself moved the transcript.
-                    with gr.Row(elem_id="mc-llm-chat-composer", elem_classes=["mc-llm-composer"]):
-                        gr.Textbox(label=None, lines=1, max_lines=6, show_label=False,
-                                   container=False, scale=1,
-                                   placeholder="Message…  Enter sends, Shift+Enter for a new line.",
+                    # The composer as mc_llm_chat_panel builds it: a column at
+                    # its own height, the box on a line of its own -- one line
+                    # that grows to the panel's ceiling, no container -- and
+                    # Send in the row under it. The box whose fitting itself
+                    # moved the transcript.
+                    with gr.Column(scale=0, elem_id="mc-llm-chat-composer",
+                                   elem_classes=["mc-llm-composer", "mc-llm-composer-stack"]):
+                        gr.Textbox(label=None, lines=1, max_lines=composer_max_lines(),
+                                   show_label=False, container=False, placeholder="Message…",
                                    elem_id="mc-llm-chat-message")
-                        gr.Button("Send", variant="primary", size="sm", scale=0, min_width=88,
-                                  elem_id="mc-llm-chat-send")
+                        with gr.Row(elem_id="mc-llm-chat-composer-tools",
+                                    elem_classes=["mc-llm-composer-tools"]):
+                            gr.Button("Send", variant="primary", size="sm", scale=0, min_width=88,
+                                      elem_id="mc-llm-chat-send")
             add_now = gr.Button("add", visible=False, elem_id="dock-add")
             stream_now = gr.Button("stream", visible=False, elem_id="dock-stream")
             add_now.click(fn=add, inputs=[chat], outputs=[chat], queue=False)

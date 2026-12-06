@@ -3765,9 +3765,9 @@ described under *When it is slower than it should be*.
 
 ### Pictures in a conversation
 
-Press the paperclip beside the composer and the browser's own file picker opens.
-What comes back is a small chip to the left of the message box, and the box
-takes the rest of the room; sending clears it.
+Press the paperclip under the message box and the browser's own file picker
+opens. What comes back is a small chip beside the paperclip, in the row under
+the box; sending clears it.
 
 A picture that has been sent is **kept**, and kept where you can find it:
 
@@ -3797,27 +3797,55 @@ file. Those are moved out the first time the thread is opened — once, per
 thread, without being asked — and the chat file gets smaller by however much
 base64 it was carrying.
 
-**What the model is shown.** Every picture stays in the thread, but by default
-the model is shown only the newest one: an older picture's message goes on the
-wire as its text under a note that a picture was there (`[image: name.jpg]`),
-and is never decoded for it. One still is what a conversation is usually about,
-and it is what keeps llama.cpp's prompt cache useful — a new picture rewrites
-only the previous picture's message, which is recent, so everything before it
-is resumed from the cache rather than read again. **Setup → Advanced →
-Show the model every picture in the conversation** sends every picture in the
-window as a still instead, the way it was before: each costs about 300 tokens
-of the context, so a thread full of pictures keeps fewer turns for them, and
-nothing is ever taken off a message, so the cache holds either way. From one
-log, the old rule — every new picture taking the still off the *oldest*
-picture — read a prompt of five thousand tokens from its first token on every
-turn, which on an Intel GPU reading 25 to 50 tokens a second was three minutes
-of *Replying…* before a word appeared. What the rule costs is the older
-pictures being described to the model rather than seen by it. How much of a
-long conversation is sent is the next section's.
+**What the model is shown.** Every picture stays in the thread, and each thread
+chooses which of them the model is shown (2026-12-06): **Pictures the model
+sees** on the Conversation pop-up's first screen, and **⋯ → Pictures ›** in the
+Forge Assistant's panel, beside Auto Attach — **The last one** or **Every one**.
+A thread that has not chosen follows **Setup → Advanced → Show the model every
+picture in the conversation**, which is off, so the last one; a branch takes its
+thread's choice with it.
+
+*The last one* is the newest picture in the conversation, shown with every
+message until a newer one comes. An older picture's message goes on the wire as
+its text under a note that a picture was there (`[image: name.jpg]`), and is
+never decoded for it. One still is what a conversation is usually about, and it
+is what keeps llama.cpp's prompt cache useful — a new picture rewrites only the
+previous picture's message, which is recent, so everything before it is resumed
+from the cache rather than read again. *Every one* sends every picture in the
+window as a still, the way it was before: each costs about 300 tokens of the
+context, so a thread full of pictures keeps fewer turns for them, and nothing is
+ever taken off a message, so the cache holds either way. From one log, the old
+rule — every new picture taking the still off the *oldest* picture — read a
+prompt of five thousand tokens from its first token on every turn, which on an
+Intel GPU reading 25 to 50 tokens a second was three minutes of *Replying…*
+before a word appeared. What the rule costs is the older pictures being
+described to the model rather than seen by it. How much of a long conversation
+is sent is the next section's.
+
+**What goes with your next message.** A picture the model is still shown goes
+with your next message whether or not you attach anything — which, unseen, read
+as a picture attached by mistake (2026-12-06: "the next message has it already
+attached, but its no visible in the UI"). So whatever the next message carries
+is shown over the composer: in LLM Studio a strip of its pictures saying *Goes
+with your next message too* (*These 3 go with your next message too* for
+several; four are drawn and the rest counted), in the panel a chip over the
+draft saying the same. The **✕** puts them **out of view**: from then on the
+model is not shown the pictures sent so far — their messages go as text, as an
+older picture's always did — and a picture sent afterwards is shown as usual.
+Under the Pictures choice the pop-up says how many earlier pictures are out of
+view, with **Show again**, and the panel's Pictures menu offers the same. A
+picture of your own waiting in the composer is the newest, so under *The last
+one* it takes the shown picture's place and the strip steps aside until it is
+sent; under *Every one* both go, and the strip stays. In the panel, what **Auto
+Attach** will take is shown over the draft before Send too — *Auto Attach · from
+txt2img · goes with Send* — with a ✕ that leaves that picture out until the
+gallery shows another.
 
 **Editing.** Every message is edited the same way, yours and the character's
-alike: pick it, change the words, change or remove the picture, Save. It edits
-the thread. Replies that came after it stay where they are and now follow a turn
+alike: pick it, change the words, change or remove the picture, Save. The edit
+pop-up shows the message's picture above its words (2026-12-06: "I should see
+that message image in the edit pop up"), and a picture that is gone says so
+without naming the file. It edits the thread. Replies that came after it stay where they are and now follow a turn
 that says something else, which is the point — asking "why did you say the sun
 was blue" only works if the earlier question really did change. **Branch from
 here** is one button along when you want the other thing.
@@ -3976,13 +4004,20 @@ one. A `.png` character card imported with a picture already has its face.
 Whoever has not chosen one gets a drawn stand-in — a letter on a coloured disc,
 with the colour taken from the name so two characters are told apart at a
 glance. The two sides of one conversation are drawn half a colour wheel apart,
-so yours and the character's can never come out the same shade.
+so yours and the character's can never come out the same shade. The letter is
+drawn at its size and centred on its own ink, and fills its circle. Until
+2026-12-06 no face loaded at all: each one's address had lost its leading slash,
+so the browser drew Gradio's alternative text in its place — "bot avatar" cut to
+the circle, the "bc" beside every reply. Faces drawn by an earlier build are
+drawn again, once.
 
 The bubbles say it a second way, for a reader who has scrolled past the face or
-whose thread is one long reply: a thin edge in the theme's accent on the side
-each message is aligned to. An edge rather than a background wash — a tint
-strong enough to separate two speakers on a dark theme is a tint strong enough
-to be the loudest thing on a page whose job is to be read.
+whose thread is one long reply, as a messaging app's do: rounded, with the
+corner at the speaker's own side tucked in, and yours a fill of its own — a step
+from the page towards its ink — with an edge in the theme's accent, the reply
+on the page's neutral surface. Never a wash taken from the accent: a fill strong
+enough to be the loudest thing on the page would be, and the transcript's job is
+to be read.
 
 ### How a message is drawn
 
@@ -4039,6 +4074,43 @@ it (nothing in a reply makes the page fetch anything), the few inline tags a
 model writes bare — `<br>`, `<b>`, `<i>`, `<u>`, `<sup>`, `<sub>`, `<mark>`,
 `<kbd>` and their like — are drawn, any other HTML is shown as text, and
 entities such as `&rarr;` are their characters.
+
+### Reading and typing
+
+2026-12-06: "this page needs to work more like imessage / other mobile message
+apps ... my big problem right now is font size and text editing, because its so
+small right now."
+
+**Text size.** **Aa** on the Conversation tab's header opens two sliders under
+it — **Messages**, the words of every message, and **Typing**, the words you
+type: the send box, the edit row and the edit pop-up — each from 12 to 40
+pixels, applied as it moves, with **Reset** to go back to the page's own. Escape
+or a press outside puts them away. The sizes are this browser's and kept in it
+(nothing is sent anywhere); the Forge Assistant's panel has its own pair under
+**⋯ → Text size ›**, in its Panel group, which say what they are set to. Until a
+size is chosen, the Settings page's **Conversation text size** — which has
+always set the panel's — sets LLM Studio's messages and boxes too; a size chosen
+with Aa wins over it. A box you type in is never under 16 pixels, because a
+phone zooms the whole page for a smaller one.
+
+**The send box grows as you type.** It starts one line tall and takes a line at
+a time as the words wrap, up to about a third of the workspace's height, then
+scrolls inside itself — the composer stays on screen and the conversation gives
+way above it. A new typing size fits the words already in the box at once.
+Enter sends and Shift+Enter starts a new line. In the panel the box grows to
+eight lines of its own size or about a third of the window, whichever is less.
+
+**The composer** (2026-12-06: "i want message input box in chat to be full
+width, make a row below contain the buttons, send, microphone, attachment icon,
+and images that are attached"): the box has a line of its own, the full width,
+and the tools are a row under it — the paperclip and the picture it picked at
+the left, the microphone and **Send** at the right, **Stop** in Send's place
+while a reply is written. On a phone too narrow for all four, the picture's chip
+gives way, never Send. The panel's composer has been laid out this way all
+along. Editing a message in the tab borrows the composer's place in the same
+shape: *✎ Editing* over the box, the paperclip and the message's picture at the
+left, **Cancel** and **Save** at the right — the order the edit pop-up draws over
+it.
 
 ### The Conversation pop-up
 
@@ -4372,8 +4444,9 @@ under it that says "blue", is a conversation you can then ask about. What was
 said is what the file says was said, and the file is the only record there is.
 Nothing is regenerated to match: rewriting a question does not silently spend a
 GPU minute rewriting every answer below it. The editor is a small dialog over
-the tab — the message's words in a box, **Cancel** and **Done**, Enter for Done
-and Shift+Enter for a new line — the same one the Forge Assistant's Edit opens,
+the tab — the message's picture, when it has one, over its words in a box typed
+at your typing size, **Cancel** and **Done**, Enter for Done and Shift+Enter for
+a new line — the same one the Forge Assistant's Edit opens,
 sized to the screen you have rather than filling it. Done writes the words
 back and the thread is where you left it; Cancel leaves the message as it was,
 and the composer is not touched either way. (Without the tab's script the
@@ -5103,8 +5176,8 @@ entries act on, and a **Cancel**:
 | Group | Entries |
 | --- | --- |
 | **Chat**, headed by the character's name | **New thread**, **Threads ›**, **System prompt…** and **More ›**, in the order of LLM Studio's Conversation pop-up (since 2026-12-05). More opens **Emotion ›**, **Context ›** and **Injection ›** (*A thread's emotion*, *The context window* and *Injection*, above). There are no generation settings here: the panel's replies use the thread's own and its model's defaults (*Generation settings*, above). |
-| **Composer** | **Auto Attach**, **Send to Generate** |
-| **Panel** | **Free Float Button**, **Free Float Panel**, **Tab Bar in Focus**, **Tap Outside to Close**, **Transpose View ›**, **Customize…** |
+| **Composer** | **Auto Attach**, **Pictures ›** (which of the thread's pictures the model sees, and the ones out of view: *Pictures in a conversation*), **Send to Generate** |
+| **Panel** | **Text size ›** (*Reading and typing*), **Free Float Button**, **Free Float Panel**, **Tab Bar in Focus**, **Tap Outside to Close**, **Transpose View ›**, **Customize…** |
 | **Models** | **Unload All Models**, **Unload LLM** |
 
 A menu opens inside the panel, in the conversation's place — or the workspace
@@ -5156,9 +5229,9 @@ cases send your words without the picture and say why in the status line:
 - the model running cannot see pictures, so the message would be refused;
 - the picture could not be read or uploaded;
 - it is the same picture Auto Attach sent last time in this conversation, and
-  the thread still carries it. The model already keeps up to four pictures from
-  the thread in view, so a second copy costs context and changes nothing. Make
-  a new picture and it is attached as usual.
+  the thread still carries it: the model is still shown it (*Pictures in a
+  conversation*), so a second copy costs context and changes nothing. Make a new
+  picture and it is attached as usual.
 
 A picture in a format the upload does not take, or larger than it takes, is
 redrawn as a JPEG first (no more than 2048 pixels on its long edge — the model
@@ -5453,8 +5526,9 @@ while it was out of view is on screen.
 **Pictures** can be pasted into either composer, or chosen with the panel's
 paperclip — or attached for you by **Auto Attach**, above. One per message, and
 a second one asks whether to replace the first. Only the newest picture in a
-thread is shown to the model unless **Show the model every picture in the
-conversation** is on in LLM Studio's Setup; the older ones stay in the thread and are
+thread is shown to the model unless the thread chooses every one (**⋯ →
+Pictures ›**, or Setup's **Show the model every picture in the conversation**
+for a thread that has not chosen); the older ones stay in the thread and are
 named to it, and no picture reaches the model larger than 640 pixels on its
 longer side (see *Pictures in a conversation*). A message's picture shows on it
 in the panel, fetched with the page's key like every other request the panel

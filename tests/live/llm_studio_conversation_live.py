@@ -189,10 +189,13 @@ def build():
 
     import mc_llm_chat_panel
 
-    # No faces beside the messages: they are files Forge serves through routes
-    # of its own, which stock Gradio's Image cannot resolve (its file-url throws
-    # "Invalid URL" for each) -- an error of the stand-in, not of the pop-up.
-    mc_llm_chat_panel._faces = lambda who: [None, None]
+    # The faces beside the messages are files in LLM Studio's data folder,
+    # served by Gradio's own ``/file=`` route as the WebUI serves its data
+    # folder (``allowed_paths`` at the launch). Until 2026-12-06 this page drew
+    # none: each face's address had lost its slash
+    # (mc_llm_attachments.file_data), Gradio's file-url threw "Invalid URL"
+    # for each, and that was taken for the stand-in's failing -- it was the
+    # user's "bc", a face's alternative text cut to its circle.
     script = (ROOT / "javascript" / "llm_studio.js").read_text(encoding="utf-8")
     sheet = (ROOT / "javascript" / "mc_sheet.js").read_text(encoding="utf-8")
     css = (ROOT / "style.css").read_text(encoding="utf-8")
@@ -308,7 +311,7 @@ def main() -> int:  # noqa: C901 -- one walk through the pop-up, in order
     port = free_port()
     app, _url, _share = demo.launch(server_name="127.0.0.1", server_port=port,
                                     prevent_thread_lock=True, quiet=True, show_api=False,
-                                    share=False)
+                                    share=False, allowed_paths=[str(data)])
     bundle = forge_bundle.install(app)
     url = f"http://127.0.0.1:{port}/"
     found: dict = {}

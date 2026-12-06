@@ -2230,6 +2230,14 @@
     const EDIT_BOX = "mc-llm-chat-editor";
     const EDIT_SAVE = "mc-llm-chat-edit-save";
     const EDIT_CANCEL = "mc-llm-chat-edit-cancel";
+    // The message's picture, in the row's own image chip
+    // (mc_llm_chat_panel._editable_picture): shown in the dialog too, since
+    // 2026-12-06 -- "I should see that message image in the edit pop up".
+    const EDIT_IMAGE = "mc-llm-chat-edit-image";
+    // How long the dialog waits for the chip's picture to be drawn: the row,
+    // the words and the picture arrive in one update, and the picture's
+    // element can follow the row by a frame or two.
+    const EDIT_PICTURE_WAIT_MS = 3000;
 
     function editorLoaded() {
         return !!(window.mcMessageEditor && typeof window.mcMessageEditor.open === "function");
@@ -2262,6 +2270,8 @@
                 title: "Edit message",
                 text: field.value,
                 placeholder: "The message’s new words…",
+                picture: editPicture(),
+                textSize: typingSize(),
                 done: function (words) {
                     field.value = words;
                     // Gradio reads the box on `input`, not on assignment.
@@ -2281,6 +2291,202 @@
         } else {
             open();
         }
+    }
+
+    /** The edited message's picture for the dialog, or null for a message
+     *  without one: the row's chip is shown exactly when the message has a
+     *  picture to show. */
+    function editPicture() {
+        const holder = byId(EDIT_IMAGE);
+        if (!holder || !holder.offsetParent) return null;
+        return {alt: "This message’s picture", load: function () { return pictureIn(holder); }};
+    }
+
+    /** The address of the picture Gradio draws in ``holder``, now or once it
+     *  is drawn; refused when none comes. */
+    function pictureIn(holder) {
+        const found = function () {
+            const image = holder.querySelector("img");
+            return (image && (image.getAttribute("src") || image.src)) || "";
+        };
+        const now = found();
+        if (now) return Promise.resolve(now);
+        return new Promise(function (resolve, reject) {
+            let settled = false;
+            let timer = 0;
+            const observer = new MutationObserver(function () {
+                const address = found();
+                if (!address || settled) return;
+                settled = true;
+                observer.disconnect();
+                clearTimeout(timer);
+                resolve(address);
+            });
+            observer.observe(holder, {childList: true, subtree: true, attributes: true,
+                                      attributeFilter: ["src"]});
+            timer = setTimeout(function () {
+                if (settled) return;
+                settled = true;
+                observer.disconnect();
+                reject(new Error("The message's picture was not drawn."));
+            }, EDIT_PICTURE_WAIT_MS);
+        });
+    }
+
+    // -- the conversation's text sizes --------------------------------------- //
+    //
+    // "I want the conversation view to have a scroll bar just like that one we
+    // added to the gear icon in the text to image / image to image prompt input
+    // pop up ... I should be able to not only resize the text in the
+    // conversation, but resize the text in the input field i use to send"
+    // (2026-12-06). The Aa button in the header opens two sliders under it --
+    // Messages and Typing, drawn by javascript/mc_text_size.js and kept in this
+    // browser -- and each size is a custom property on the tab's root with an
+    // attribute saying one is chosen, which the stylesheet reads: the messages'
+    // as Gradio's own --chatbot-body-text-size on the transcript, the typing
+    // size on the send box (and handed to the message editor's box). A size not
+    // chosen is the page's own, and nothing is written for it.
+    const TEXT_SIZE_BUTTON = "mc-llm-chat-text-size";
+    const TEXT_SIZES_PANEL = "mc-llm-chat-text-sizes";
+    const TEXT_SIZE_VIEW = "llm-studio";
+    const TEXT_SIZE_KINDS = ["messages", "typing"];
+    const TEXT_SIZE_VARIABLE = {messages: "--mc-llm-message-size",
+                                typing: "--mc-llm-typing-size"};
+    const TEXT_SIZE_MARK = {messages: "data-mc-message-size", typing: "data-mc-typing-size"};
+    let textSizes = null;
+
+    function textSizer() {
+        const sizes = window.mcTextSize;
+        return sizes && typeof sizes.kept === "function" && typeof sizes.rows === "function"
+            ? sizes : null;
+    }
+
+    /** The typing size this browser keeps for the tab, or 0 for the page's. */
+    function typingSize() {
+        const sizes = textSizer();
+        return sizes ? sizes.kept(TEXT_SIZE_VIEW, "typing") : 0;
+    }
+
+    /** One size onto the tab's root. Writes only what changed: this runs on
+     *  every update the host makes. */
+    function applyTextSize(kind, size) {
+        const studio = byId(STUDIO_ROOT);
+        if (!studio || !TEXT_SIZE_VARIABLE[kind]) return;
+        const name = TEXT_SIZE_VARIABLE[kind];
+        const mark = TEXT_SIZE_MARK[kind];
+        const was = studio.getAttribute(mark);
+        if (size) {
+            const value = size + "px";
+            if (studio.style.getPropertyValue(name) !== value) studio.style.setProperty(name, value);
+            if (was !== String(size)) studio.setAttribute(mark, String(size));
+        } else {
+            if (studio.style.getPropertyValue(name)) studio.style.removeProperty(name);
+            if (was !== null) studio.removeAttribute(mark);
+        }
+        if (kind === "typing" && was !== (size ? String(size) : null)) refitTyping();
+    }
+
+    /** The send box and the edit row's box, fitted again to their words at a
+     *  new typing size. Gradio fits a box only on `input`, so a box it has
+     *  sized -- one with a height of its own written on it, which is any box
+     *  typed into and every box after a send -- keeps the old size's height
+     *  until the next key: a line cut in half, or room for a line that is not
+     *  there. The box is asked through Gradio's own listener, with an `input`
+     *  that does not bubble and changes no value, so nothing but the fitting
+     *  hears it. A box Gradio never sized is as tall as its line already. */
+    function refitTyping() {
+        ["mc-llm-chat-message", "mc-llm-chat-editor"].forEach(function (id) {
+            const holder = byId(id);
+            const field = holder && (holder.tagName === "TEXTAREA" ? holder
+                : holder.querySelector("textarea"));
+            if (!field || !field.style || !field.style.height) return;
+            field.dispatchEvent(new Event("input"));
+        });
+    }
+
+    /** What the page shows now, for a slider with nothing kept. */
+    function drawnTextSize(kind) {
+        let node = null;
+        if (kind === "typing") {
+            const holder = byId("mc-llm-chat-message");
+            node = holder && (holder.tagName === "TEXTAREA" ? holder
+                : holder.querySelector("textarea"));
+        } else {
+            const transcript = byId("mc-llm-chat-transcript");
+            node = transcript && (transcript.querySelector(".message") || transcript);
+        }
+        if (!node || typeof window.getComputedStyle !== "function") return 0;
+        return Math.round(parseFloat(window.getComputedStyle(node).fontSize)) || 0;
+    }
+
+    function wireTextSizes() {
+        const sizes = textSizer();
+        if (!sizes) return;
+        TEXT_SIZE_KINDS.forEach(function (kind) {
+            applyTextSize(kind, sizes.kept(TEXT_SIZE_VIEW, kind));
+        });
+        const button = clickable(TEXT_SIZE_BUTTON);
+        if (!button || button.dataset.mcLlmTextSize === "1") return;
+        button.dataset.mcLlmTextSize = "1";
+        button.setAttribute("aria-expanded", "false");
+        button.setAttribute("aria-controls", TEXT_SIZES_PANEL);
+        button.title = "Text size";
+        button.setAttribute("aria-label", "Text size");
+        button.addEventListener("click", function (event) {
+            event.preventDefault();
+            if (textSizes) closeTextSizes(false);
+            else openTextSizes(button);
+        });
+    }
+
+    function openTextSizes(button) {
+        const sizes = textSizer();
+        const stage = byId("mc-llm-chat-stage");
+        if (!sizes || !stage) return false;
+        const panel = document.createElement("div");
+        panel.id = TEXT_SIZES_PANEL;
+        panel.className = "mc-llm-text-sizes";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Text size");
+        panel.appendChild(sizes.rows({view: TEXT_SIZE_VIEW, kinds: TEXT_SIZE_KINDS,
+                                      apply: applyTextSize, drawn: drawnTextSize}));
+        // Under the header, whatever the header's height is today.
+        const header = stage.querySelector(".mc-llm-chat-header");
+        if (header) panel.style.top = Math.round((header.offsetTop || 0)
+                                                 + (header.offsetHeight || 0) + 4) + "px";
+        stage.appendChild(panel);
+        const outside = function (event) {
+            const shown = textSizes;
+            if (!shown) return;
+            const target = event.target;
+            if (shown.panel.contains(target) || shown.button.contains(target)) return;
+            closeTextSizes(false);
+        };
+        const keyed = function (event) {
+            if (event.key !== "Escape" || !textSizes) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeTextSizes(true);
+        };
+        document.addEventListener("pointerdown", outside, true);
+        document.addEventListener("keydown", keyed, true);
+        textSizes = {panel, button, outside, keyed};
+        button.setAttribute("aria-expanded", "true");
+        const first = panel.querySelector("input");
+        if (first && typeof first.focus === "function") first.focus();
+        return true;
+    }
+
+    function closeTextSizes(refocus) {
+        const shown = textSizes;
+        if (!shown) return false;
+        textSizes = null;
+        document.removeEventListener("pointerdown", shown.outside, true);
+        document.removeEventListener("keydown", shown.keyed, true);
+        if (shown.panel.parentNode) shown.panel.parentNode.removeChild(shown.panel);
+        shown.button.setAttribute("aria-expanded", "false");
+        if (refocus && typeof shown.button.focus === "function") shown.button.focus();
+        return true;
     }
 
     // Each concern on its own. Polish must never be able to break the tab it is
@@ -2609,6 +2815,35 @@
         askContext();
     }
 
+    // -- the pictures your next message carries ----------------------------- //
+
+    // "make sure the image attachment is always there visible so it does not
+    // get mistakenly attached" (2026-12-06). Python draws the strip over the
+    // composer with the meter, from one reading (mc_llm_chat_panel.
+    // _pictures_strip): the pictures the next message carries, and a ✕ that
+    // names the hidden button putting them out of view. The strip is outside
+    // the Conversation pop-up, so its press is heard here; one inside the
+    // pop-up (Show again) is the pop-up's own `data-mc-press`.
+    const PICTURES_STRIP = "mc-llm-chat-pictures";
+    let picturesWired = false;
+
+    function onPicturesClick(event) {
+        const target = event.target;
+        if (!target || typeof target.closest !== "function") return;
+        const strip = byId(PICTURES_STRIP);
+        if (!strip || !strip.contains(target)) return;
+        const pressing = target.closest("[data-mc-press]");
+        if (!pressing) return;
+        event.preventDefault();
+        press(pressing.getAttribute("data-mc-press"));
+    }
+
+    function wirePictures() {
+        if (picturesWired) return;
+        picturesWired = true;
+        document.addEventListener("click", onPicturesClick);
+    }
+
     function attempt(what, run) {
         try {
             run();
@@ -2638,6 +2873,8 @@
         attempt("wire the pop-up's rows", wireRows);
         attempt("count the seconds", function () { watchActivity(); tick(); });
         attempt("show how full the context is", wireContext);
+        attempt("put the pictures out of view", wirePictures);
+        attempt("size the conversation's text", wireTextSizes);
         attempt("fit the workspace", function () { watchWindow(); fit(); });
     }
 

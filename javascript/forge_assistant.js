@@ -46,6 +46,10 @@
     const NS = (window.forgeAssistant = window.forgeAssistant || {});
 
     const ROOT_ID = "forge-assistant-root";
+    // The send box's ceiling: this many lines of its own size, and never more
+    // than this share of the window.
+    const COMPOSER_LINES = 8;
+    const COMPOSER_SHARE = 0.35;
     const ANCHORS = ["top-left", "top-center", "top-right",
                      "bottom-left", "bottom-center", "bottom-right"];
     const DEFAULT_ANCHOR = "bottom-right";
@@ -663,9 +667,11 @@
         this.studio = null;
         this.studioKept = false;
         this.applyFocusBar();
-        // Which picture Auto Attach last sent, per conversation. See
-        // `autoAttachable`.
+        // Which picture Auto Attach last sent, per conversation, and which one
+        // its chip's ✕ left out. See `autoAttachable` and `renderAutoChip`.
         this.autoSent = new Map();
+        this.autoSkipped = new Map();
+        this.autoPicture = null;
     }
 
     /** The state's names for where `node` rests: the open panel's own or
@@ -1208,6 +1214,13 @@
         // `startEdit` -- so nothing here changes shape around an edit.
         const chip = element("div", "forge-assistant-chip");
         chip.hidden = true;
+        // What else the next message carries, said where it is written
+        // (`renderSeen`, `renderAutoChip`): the thread's pictures the model
+        // still sees with every message, and what Auto Attach takes on Send.
+        const seen = element("div", "forge-assistant-chip forge-assistant-seen");
+        seen.hidden = true;
+        const autoChip = element("div", "forge-assistant-chip forge-assistant-auto-chip");
+        autoChip.hidden = true;
         const input = element("textarea", "forge-assistant-input");
         input.rows = 1;
         input.setAttribute("aria-label", "Message");
@@ -1258,6 +1271,8 @@
         toolbar.appendChild(start);
         toolbar.appendChild(send);
         toolbar.appendChild(stop);
+        composer.appendChild(seen);
+        composer.appendChild(autoChip);
         composer.appendChild(chip);
         composer.appendChild(input);
         composer.appendChild(toolbar);
@@ -1265,7 +1280,8 @@
         body.appendChild(composer);
         emotion.addEventListener("click", () => this.openEmotion());
         start.addEventListener("click", () => this.openStart());
-        Object.assign(this.nodes, {composer, chip, input, toolbar, attach, dictate,
+        Object.assign(this.nodes, {composer, chip, seen, autoChip, input, toolbar, attach,
+                                   dictate,
                                    readAloud, emotion, emotionWord: emotionWordNode, start,
                                    send, stop, filePicker});
 
@@ -1300,6 +1316,7 @@
         this.applyMinimize();
         this.applyTranspose();
         this.applyChat();
+        this.applyTextSizes();
     };
 
     /** Everything that follows from whether the conversation is showing --
@@ -2959,12 +2976,26 @@
         this.grow();
     };
 
+    /** The box grows as the words wrap, a line at a time, to COMPOSER_LINES
+     *  lines of its own size -- the typing size, when one is chosen -- or
+     *  COMPOSER_SHARE of the window, whichever is less (never under three
+     *  lines), and scrolls past that. It was
+     *  six lines of a fixed 20 pixels, which held a bigger typing size to
+     *  four (2026-12-06: "If i type something that is long the input field
+     *  should grow as it wraps text"). */
     Shell.prototype.grow = function () {
         const input = this.nodes.input;
+        if (!input) return;
         input.style.height = "auto";
-        const lineHeight = 20;
-        // Six lines, and past that it scrolls.
-        const max = lineHeight * 6 + 12;
+        const style = typeof window.getComputedStyle === "function"
+            ? window.getComputedStyle(input) : null;
+        const size = style ? parseFloat(style.fontSize) : NaN;
+        const line = style ? parseFloat(style.lineHeight) : NaN;
+        const lineHeight = line > 0 ? line : (size > 0 ? size * 1.4 : 20);
+        // A window that says nothing of its height caps nothing.
+        const tall = window.innerHeight || 0;
+        const room = tall ? Math.max(lineHeight * 3, tall * COMPOSER_SHARE) : Infinity;
+        const max = Math.round(Math.min(lineHeight * COMPOSER_LINES + 12, room));
         input.style.height = Math.min(input.scrollHeight, max) + "px";
         input.style.overflowY = input.scrollHeight > max ? "auto" : "hidden";
     };
@@ -4697,7 +4728,9 @@
                             : (which === "injection" ? this.injectionItems()
                                 : (which === "transpose" ? this.transposeItems()
                                     : (which === "more" ? this.moreItems()
-                                        : this.utilityItems())))))));
+                                        : (which === "pictures" ? this.pictureItems()
+                                            : (which === "text-size" ? this.textSizeItems()
+                                                : this.utilityItems())))))))));
         items.forEach((item) => menu.appendChild(item));
         menu.appendChild(this.cancelItem());
         menu.hidden = false;
@@ -4939,10 +4972,10 @@
                        this.newChatItem(), this.threadsItem()];
         if (NS.systemEditor) items.push(this.systemPromptItem());
         items.push(this.moreItem());
-        items.push(this.groupLabel("Composer"), this.autoAttachItem(),
+        items.push(this.groupLabel("Composer"), this.autoAttachItem(), this.picturesItem(),
                    this.sendToGenerateItem());
-        items.push(this.groupLabel("Panel"), this.floatItem("launcher"), this.floatItem("panel"),
-                   this.focusBarItem(),
+        items.push(this.groupLabel("Panel"), this.textSizeItem(), this.floatItem("launcher"),
+                   this.floatItem("panel"), this.focusBarItem(),
                    this.tapToCloseItem(), this.transposeItem());
         if (NS.look) items.push(this.customizeItem());
         const utilities = this.host.listUtilities();
@@ -6276,6 +6309,359 @@
         attach.setAttribute("aria-label", title);
     };
 
+    // -- the pictures the model sees ------------------------------------------ //
+    //
+    // "for vision capable models, i need an option that lets the model see all
+    // images in a thread, or just the last one ive shared. By default, it
+    // should be just the last ... as well in the flyout menu "..." somewhere
+    // near the auto attach image option" -- and "make sure the image
+    // attachment is always there visible so it does not get mistakenly
+    // attached" (2026-12-06). The thread's choice (the server's
+    // mc_llm_window) is ⋯ → Pictures, beside Auto Attach; over the draft, a
+    // chip says which of the thread's pictures the model still sees with
+    // every message, and another what Auto Attach takes on Send.
+
+    const PICTURE_CHOICES = [["last", "The last one"], ["every", "Every one"]];
+
+    // How many of the pictures in view the chip draws; it counts the rest.
+    const SEEN_DRAWN = 3;
+
+    /** The open thread's pictures as the server reads them, or null. */
+    function shownPictures(view) {
+        if (!view || !view.selection || !view.selection.thread) return null;
+        const context = shownContext(view);
+        return (context && context.pictures) || null;
+    }
+    NS.shownPictures = shownPictures;
+
+    /** "The last one", "Every one · 2 out of view". */
+    function picturesSaid(pictures) {
+        if (!pictures) return "";
+        const found = PICTURE_CHOICES.find(([choice]) => choice === pictures.choice);
+        const hidden = Number(pictures.out_of_view || 0);
+        return (found ? found[1] : "The last one") + (hidden ? " \u00b7 " + hidden
+            + " out of view" : "");
+    }
+
+    // -- the conversation's text sizes ------------------------------------- //
+    //
+    // The panel's half of 2026-12-06's "I should be able to not only resize
+    // the text in the conversation, but resize the text in the input field i
+    // use to send": ⋯ → Text size, two sliders drawn by
+    // javascript/mc_text_size.js -- Messages and Typing -- kept in this
+    // browser for the panel apart from LLM Studio's, which is a page of its
+    // own at another width. Each is a custom property on the panel's root the
+    // stylesheet reads, over the Settings page's Conversation text size and
+    // the theme's; a size not chosen writes nothing. The typing size is the
+    // send box's and the edit pop-up's (mc_message_editor.js `textSize`).
+    const TEXT_SIZE_VIEW = "panel";
+    const TEXT_SIZE_KINDS = ["messages", "typing"];
+    const TEXT_SIZE_VARIABLE = {messages: "--forge-assistant-message-size",
+                                typing: "--forge-assistant-typing-size"};
+
+    function textSizer() {
+        const sizes = window.mcTextSize;
+        return sizes && typeof sizes.kept === "function" && typeof sizes.rows === "function"
+            ? sizes : null;
+    }
+
+    Shell.prototype.applyTextSize = function (kind, size) {
+        const root = this.nodes.root;
+        const name = TEXT_SIZE_VARIABLE[kind];
+        if (!root || !root.style || !name) return;
+        if (size) root.style.setProperty(name, size + "px");
+        else root.style.removeProperty(name);
+        // A bigger or smaller typing size is a taller or shorter box.
+        if (kind === "typing") this.grow();
+    };
+
+    Shell.prototype.applyTextSizes = function () {
+        const sizes = textSizer();
+        if (!sizes) return;
+        TEXT_SIZE_KINDS.forEach((kind) => this.applyTextSize(kind, sizes.kept(TEXT_SIZE_VIEW, kind)));
+    };
+
+    /** The typing size this browser keeps for the panel, or 0. */
+    Shell.prototype.typingSize = function () {
+        const sizes = textSizer();
+        return sizes ? sizes.kept(TEXT_SIZE_VIEW, "typing") : 0;
+    };
+
+    /** What the panel shows now, for a slider with nothing kept. */
+    Shell.prototype.drawnTextSize = function (kind) {
+        const node = kind === "typing" ? this.nodes.input
+            : (this.nodes.transcript && this.nodes.transcript.querySelector(".forge-assistant-bubble"))
+                || this.nodes.root;
+        if (!node || typeof window.getComputedStyle !== "function") return 0;
+        return Math.round(parseFloat(window.getComputedStyle(node).fontSize)) || 0;
+    };
+
+    function textSizesSaid(sizes) {
+        const said = (kind) => {
+            const size = sizes.kept(TEXT_SIZE_VIEW, kind);
+            return size ? size + " px" : "default";
+        };
+        return "Messages " + said("messages") + " \u00b7 Typing " + said("typing");
+    }
+
+    /** Into Text size. */
+    Shell.prototype.textSizeItem = function () {
+        const sizes = textSizer();
+        const item = element("button",
+                             "forge-assistant-menu-item forge-assistant-submenu "
+                             + "forge-assistant-text-size-item", "Text size");
+        item.type = "button";
+        item.setAttribute("role", "menuitem");
+        item.setAttribute("aria-haspopup", "menu");
+        item.disabled = !sizes;
+        item.title = "The size of the conversation's words, and of what you type";
+        if (sizes) menuSubtitle(item, textSizesSaid(sizes));
+        item.addEventListener("click", () => this.showMenu("text-size"));
+        return item;
+    };
+
+    /** The Text size submenu: a slider for the messages and one for typing,
+     *  each applied as it moves, and Reset. */
+    Shell.prototype.textSizeItems = function () {
+        const items = [this.backItem(), this.groupLabel("Text size")];
+        const sizes = textSizer();
+        if (!sizes) return items;
+        const rows = sizes.rows({
+            view: TEXT_SIZE_VIEW, kinds: TEXT_SIZE_KINDS,
+            apply: (kind, size) => this.applyTextSize(kind, size),
+            drawn: (kind) => this.drawnTextSize(kind),
+        });
+        if (rows.classList) rows.classList.add("forge-assistant-text-sizes");
+        items.push(rows);
+        return items;
+    };
+
+    /** Into Pictures: which of the thread's pictures the model sees. */
+    Shell.prototype.picturesItem = function () {
+        const view = this.store.snapshot();
+        const pictures = shownPictures(view);
+        const item = element("button",
+                             "forge-assistant-menu-item forge-assistant-submenu "
+                             + "forge-assistant-pictures-item", "Pictures");
+        item.type = "button";
+        item.setAttribute("role", "menuitem");
+        item.setAttribute("aria-haspopup", "menu");
+        item.disabled = !view.selection.thread;
+        item.title = view.selection.thread
+            ? "Which of this conversation's pictures the model sees"
+            : "Choose a conversation first";
+        if (pictures) menuSubtitle(item, picturesSaid(pictures));
+        item.addEventListener("click", () => this.showMenu("pictures"));
+        return item;
+    };
+
+    /** The Pictures submenu: the last one or every one, and the pictures in
+     *  view put out of it, or those out of view brought back. */
+    Shell.prototype.pictureItems = function () {
+        const view = this.store.snapshot();
+        const pictures = shownPictures(view);
+        const items = [this.backItem(), this.groupLabel("Pictures the model sees")];
+        if (!pictures) {
+            items.push(element("p", "forge-assistant-context-note",
+                               "Choose a conversation to choose its pictures."));
+            return items;
+        }
+        PICTURE_CHOICES.forEach(([choice, label]) => {
+            const row = element("button",
+                                "forge-assistant-menu-item forge-assistant-picture-choice", label);
+            row.type = "button";
+            row.setAttribute("role", "menuitemradio");
+            row.setAttribute("aria-checked", String(pictures.choice === choice));
+            row.dataset.pictures = choice;
+            row.addEventListener("click", () => this.choosePictures({pictures: choice}));
+            items.push(row);
+        });
+        if (!pictures.chosen) {
+            items.push(element("p", "forge-assistant-context-note",
+                               "Setup\u2019s default, until this conversation chooses."));
+        }
+        const shown = (pictures.in_view || []).length;
+        if (shown) {
+            const away = element("button", "forge-assistant-menu-item forge-assistant-pictures-away",
+                                 shown === 1 ? "Stop showing the picture in view"
+                                     : "Stop showing the " + shown + " pictures in view");
+            away.type = "button";
+            away.setAttribute("role", "menuitem");
+            away.addEventListener("click", () => this.choosePictures({sight: "now"}));
+            items.push(away);
+        }
+        const hidden = Number(pictures.out_of_view || 0);
+        if (hidden) {
+            const back = element("button", "forge-assistant-menu-item forge-assistant-pictures-back",
+                                 "Show again (" + hidden + " out of view)");
+            back.type = "button";
+            back.setAttribute("role", "menuitem");
+            back.addEventListener("click", () => this.choosePictures({sight: "all"}));
+            items.push(back);
+        }
+        return items;
+    };
+
+    /** One change of the thread's pictures, through the store; the snapshot
+     *  the answer brings is drawn, and the open submenu with it. */
+    Shell.prototype.choosePictures = function (values) {
+        const asked = values || {};
+        const menu = this.nodes.menu;
+        if (asked.pictures && menu && menu.querySelectorAll) {
+            // Checked at once; the snapshot the answer brings says it for good.
+            menu.querySelectorAll(".forge-assistant-picture-choice").forEach((row) => {
+                row.setAttribute("aria-checked", String(row.dataset.pictures === asked.pictures));
+            });
+        }
+        return this.store.setPictures(asked).then((outcome) => {
+            if (outcome && !outcome.ok) {
+                this.tell((outcome.error && outcome.error.message)
+                    || "That could not be changed.", "warn");
+            } else if (asked.pictures) {
+                this.tell(asked.pictures === "every"
+                    ? "The model sees every picture in this conversation."
+                    : "The model sees the last picture in this conversation.", "info");
+            } else if (asked.sight === "now") {
+                this.tell("Out of view: the model no longer sees those pictures.", "info");
+            } else if (asked.sight === "all") {
+                this.tell("Every picture in this conversation is back in view.", "info");
+            }
+            return this.store.refresh();
+        }).then(() => {
+            const open = this.nodes.menu;
+            if (open && !open.hidden && open.dataset.which === "pictures") {
+                this.showMenu("pictures");
+            }
+        });
+    };
+
+    /** The thread's pictures the model still sees with every message, over
+     *  the draft: each one's picture, a sentence, and a ✕ that puts them out
+     *  of view. Not while a picture of the draft's -- its own or Auto
+     *  Attach's -- takes the last one's place. Written only when what it says
+     *  changed: every render calls this, a streamed reply once a frame. */
+    Shell.prototype.renderSeen = function (view) {
+        const node = this.nodes.seen;
+        if (!node) return;
+        const pictures = shownPictures(view);
+        const shown = pictures && Array.isArray(pictures.in_view) ? pictures.in_view : [];
+        const messages = (view.conversation && view.conversation.messages) || [];
+        const replaced = !!(view.draft && view.draft.attachment) || !!this.autoPicture;
+        const every = !!pictures && pictures.choice === "every";
+        const urls = shown.map((index) => {
+            const attachment = messages[index] && messages[index].attachment;
+            return attachment && attachment.available && attachment.url ? attachment.url : "";
+        });
+        const key = shown.length && (every || !replaced)
+            ? [pictures.choice, shown.join(","), urls.join(",")].join("|") : "";
+        if (node.dataset.key === key) return;
+        node.dataset.key = key;
+        node.innerHTML = "";
+        node.hidden = !key;
+        if (!key) return;
+        const thumbs = element("span", "forge-assistant-seen-thumbs");
+        const store = this.store;
+        urls.slice(-SEEN_DRAWN).forEach((url) => {
+            const image = element("img", "forge-assistant-thumb");
+            image.alt = "";
+            image.hidden = true;
+            thumbs.appendChild(image);
+            if (!url || !store || typeof store.picture !== "function") return;
+            store.picture(url).then((made) => {
+                image.src = made;
+                image.hidden = false;
+            }, () => undefined);
+        });
+        if (shown.length > SEEN_DRAWN) {
+            thumbs.appendChild(element("span", "forge-assistant-seen-more",
+                                       "+" + (shown.length - SEEN_DRAWN)));
+        }
+        node.appendChild(thumbs);
+        const one = shown.length === 1;
+        node.appendChild(element("span", "forge-assistant-chip-state",
+                                 one ? "Goes with your next message too"
+                                     : "These " + shown.length + " go with your next message too"));
+        const said = one ? "Stop showing the model this picture"
+            : "Stop showing the model these pictures";
+        const remove = element("button", "forge-assistant-icon-button", "\u2715");
+        remove.type = "button";
+        remove.title = said;
+        remove.setAttribute("aria-label", said);
+        remove.addEventListener("click", () => this.choosePictures({sight: "now"}));
+        node.appendChild(remove);
+    };
+
+    /** What Auto Attach takes on Send, before Send: the picture showing in
+     *  txt2img or img2img, shown and said, with a ✕ that leaves that picture
+     *  out until the gallery shows another (`autoSkipped`). Asked again on
+     *  every render and whenever the gallery changes (`watchGallery`). */
+    Shell.prototype.renderAutoChip = function (view) {
+        const node = this.nodes.autoChip;
+        if (!node) return;
+        const current = view || this.store.snapshot();
+        const picture = this.autoAttachable(current).picture || null;
+        this.autoPicture = picture;
+        this.watchGallery();
+        const key = picture ? picture.src : "";
+        if (node.dataset.key === key) return;
+        node.dataset.key = key;
+        node.innerHTML = "";
+        node.hidden = !key;
+        if (!key) return;
+        const image = element("img", "forge-assistant-thumb");
+        image.src = picture.src;
+        image.alt = "";
+        node.appendChild(image);
+        node.appendChild(element("span", "forge-assistant-chip-state",
+                                 "Auto Attach \u00b7 from " + picture.label
+                                 + " \u00b7 goes with Send"));
+        const skip = element("button", "forge-assistant-icon-button", "\u2715");
+        skip.type = "button";
+        skip.title = "Do not attach this picture";
+        skip.setAttribute("aria-label", "Do not attach this picture");
+        skip.addEventListener("click", () => {
+            const now = this.store.snapshot();
+            this.autoSkipped.set(NS.conversationKey(now.selection.character,
+                                                    now.selection.thread), picture.src);
+            this.renderAutoChip(now);
+            this.renderSeen(now);
+        });
+        node.appendChild(skip);
+    };
+
+    /** Auto Attach's chip follows the gallery -- a picture clicked, a
+     *  generation finished -- through one observer per gallery, made when the
+     *  chip first asks. It only draws the two chips again, which write only
+     *  what changed, and never into the gallery it watches. */
+    Shell.prototype.watchGallery = function () {
+        if (!this.state.autoAttach || typeof MutationObserver !== "function") return;
+        const where = GALLERIES[this.host.getActiveWorkspace()];
+        const gallery = where ? hostElement(where.id) : null;
+        if (!gallery || typeof gallery.querySelector !== "function") return;
+        if (!this.watchedGalleries) this.watchedGalleries = [];
+        if (this.watchedGalleries.indexOf(gallery) >= 0) return;
+        this.watchedGalleries.push(gallery);
+        let queued = false;
+        const observer = new MutationObserver(() => {
+            if (queued) return;
+            queued = true;
+            const run = () => {
+                queued = false;
+                const now = this.store.snapshot();
+                this.renderAutoChip(now);
+                this.renderSeen(now);
+            };
+            if (typeof window.requestAnimationFrame === "function") {
+                window.requestAnimationFrame(run);
+            } else {
+                setTimeout(run, 16);
+            }
+        });
+        observer.observe(gallery, {childList: true, subtree: true, attributes: true,
+                                   attributeFilter: ["class", "src"]});
+        this.disposers.push(() => observer.disconnect());
+    };
+
     Shell.prototype.customizeItem = function () {
         const item = element("button", "forge-assistant-menu-item", "Customize\u2026");
         item.type = "button";
@@ -6898,10 +7284,15 @@
     // * the model running cannot see pictures -- the server refuses any
     //   message carrying one, so every message would bounce;
     // * it is the same picture Auto Attach sent last time in this conversation
-    //   and the conversation still has a picture in it. The model keeps up to
-    //   four pictures of a thread's history in view (`prompt_master/chat/
-    //   prompt.py`, MAX_IMAGES), so a second copy of the same one is context
-    //   spent on nothing. A new picture in the gallery is attached as usual.
+    //   and the conversation still has a picture in it. The model keeps the
+    //   newest picture of a thread in view -- or every one, the thread's
+    //   choice (the server's mc_llm_window) -- so a second copy of the same
+    //   one is context spent on nothing. A new picture in the gallery is
+    //   attached as usual.
+    //
+    // And what it will attach is never a surprise: its chip over the draft
+    // shows the picture before Send (`renderAutoChip`), and its ✕ leaves
+    // that picture out.
 
     const GALLERIES = {
         tab_txt2img: {id: "txt2img_gallery", label: "txt2img"},
@@ -6965,6 +7356,9 @@
                           + "see pictures.", kind: "warn"};
         }
         const key = NS.conversationKey(view.selection.character, view.selection.thread);
+        // Left out by the chip's ✕ (`renderAutoChip`): until the gallery
+        // shows another picture, and said there rather than here.
+        if (this.autoSkipped && this.autoSkipped.get(key) === picture.src) return {};
         const messages = (view.conversation && view.conversation.messages) || [];
         if (this.autoSent.get(key) === picture.src
             && messages.some((message) => message.attachment)) {
@@ -7227,6 +7621,8 @@
             this.grow();
         }
         this.renderChip(view.draft.attachment);
+        this.renderAutoChip(view);
+        this.renderSeen(view);
         this.renderAutoAttach();
         this.renderReadAloud(view);
         this.renderEmotion(view);
@@ -8364,6 +8760,8 @@
                 : "Edit your message",
             text: editing.text,
             placeholder: "The message’s new words…",
+            picture: this.editPicture(row),
+            textSize: this.typingSize(),
             done: (text) => this.saveEdit(text),
             // Its own edit's, not whichever is current: Edit on another
             // message replaces the dialog, and the first request is told it
@@ -8373,6 +8771,21 @@
             },
         });
         return true;
+    };
+
+    /** The edited message's picture for the dialog (2026-12-06: "I should see
+     *  that message image in the edit pop up"): fetched with the page's key,
+     *  as the bubble's is (`Store.picture`), or the frame saying it is gone;
+     *  null for a message without one. */
+    Shell.prototype.editPicture = function (row) {
+        const attachment = row && row.attachment;
+        if (!attachment) return null;
+        const store = this.store;
+        if (!attachment.url || !attachment.available || !store
+            || typeof store.picture !== "function") {
+            return {missing: true, alt: "This message’s picture"};
+        }
+        return {alt: "This message’s picture", load: () => store.picture(attachment.url)};
     };
 
     /** Whether Done can take effect now: the conversation is there, and no

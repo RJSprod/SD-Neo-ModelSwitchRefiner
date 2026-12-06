@@ -1234,17 +1234,19 @@ class TestTheAutoAttachSwitch:
 
     def test_the_menu_offers_it_in_the_composer_group(self):
         """Beside Send to Generate: the two switches about what a message
-        carries and what a reply's button does, under one heading."""
+        carries and what a reply's button does, under one heading -- and,
+        since 2026-12-06, Pictures between them: which of the thread's
+        pictures the model sees, "near the auto attach image option"."""
         found = run_auto(AUTO + """
             const shell = autoShell();
             shell.closeMenu = () => undefined;
             shell.host.listUtilities = () => [];
             const labels = shell.utilityItems().map((item) => item.textContent);
             const at = labels.indexOf("Composer");
-            console.log(JSON.stringify(labels.slice(at, at + 3)));
+            console.log(JSON.stringify(labels.slice(at, at + 4)));
         """)
 
-        assert found == ["Composer", "Auto Attach", "Send to Generate"]
+        assert found == ["Composer", "Auto Attach", "Pictures", "Send to Generate"]
 
     def test_the_paperclip_is_lit_while_it_is_on(self):
         on = rule('.forge-assistant-attach[data-auto="on"]')

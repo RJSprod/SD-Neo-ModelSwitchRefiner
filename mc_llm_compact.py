@@ -224,14 +224,14 @@ def start(key, keep_tokens: int, summary_tokens: int) -> dict:
     history = list(conversation.messages)
     window = mc_llm_window.for_thread(key.character, key.thread_id)
     counter = mc_llm_tokens.for_server(window.ratio)
-    every = ops._every_picture()
+    every = ops._every_picture(key)
     cut, _ = mc_llm_window.keep_latest(history, window, counter, keep_tokens, every)
     first = mc_llm_window.start_of(window, history)
     span = history[first:cut]
     if not any(message.text.strip() for message in span):
         raise Refused("Nothing older than that is being sent now. Keep fewer tokens to "
                       "compact more of the conversation.")
-    spent = mc_llm_window.costs(history, counter, every, start=first)
+    spent = mc_llm_window.costs(history, counter, every, start=first, sight=window.sight)
     tokens = sum(spent[first:cut])
     character = ops._character(key.character)
     persona = ops._persona()

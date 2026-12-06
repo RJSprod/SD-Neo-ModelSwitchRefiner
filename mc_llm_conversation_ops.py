@@ -564,7 +564,7 @@ def context_reading(key: Key) -> dict | None:
     # defaults (mc_llm_generation.thread_in_force), as _capture reads it.
     state = _thread_state(key)
     tokens = _reply_tokens(state.values if state is not None else _generation_of(key))
-    every = _every_picture()
+    every = _every_picture(key)
     import mc_llm_tokens
 
     counter = mc_llm_tokens.for_server(window.ratio)
@@ -582,7 +582,28 @@ def context_reading(key: Key) -> dict | None:
     reading = dict(found)
     reading["compacting"] = _compaction_progress(key)
     reading["updating"] = bool(_cache_pending(key))
+    reading["pictures"] = _pictures_view(history, window, every)
     return reading
+
+
+def _pictures_view(history, window, every: bool) -> dict:
+    """Which of the thread's pictures its next request carries, as a page shows
+    them: ``in_view``, the messages whose pictures go with your next message
+    (the composer's chip); ``choice``, ``last`` or ``every``, and whether the
+    thread ``chosen`` it or follows Setup's ``default``; ``out_of_view``, how
+    many pictures before ``sight`` were put out of view."""
+    import mc_llm_vision
+    import mc_llm_window
+
+    sight = min(max(int(window.sight or 0), 0), len(history))
+    return {"choice": mc_llm_window.EVERY if every else mc_llm_window.LAST,
+            "chosen": window.pictures in mc_llm_window.PICTURE_CHOICES,
+            "default": mc_llm_window.EVERY if mc_llm_vision.every_picture()
+            else mc_llm_window.LAST,
+            "in_view": mc_llm_window.in_view(history, window, every),
+            "out_of_view": sum(1 for message in history[:sight]
+                               if mc_llm_window.pictured(message)),
+            "sight": sight}
 
 
 def _thinking_memo(key: Key) -> str:
@@ -615,7 +636,8 @@ def _reading(key: Key, history, window, counter, tokens, every, emotion, steer) 
     used, exact = counter.prompt(_with_thinking(wire, reasoning))
     # The builder sends a picture only once its bytes are read off disk, which
     # a reading never does: the stills the window carries are charged here.
-    used += IMAGE_TOKENS * len([index for index in mc_llm_window.stills(history, every)
+    used += IMAGE_TOKENS * len([index for index in mc_llm_window.stills(history, every,
+                                                                         window.sight)
                                 if index >= plan.front])
     summary = None
     if window.summary:
@@ -928,7 +950,7 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
         resolved = draw_seed()
     asked = _whole(settings.get("seed"), RANDOM_SEED)
 
-    every = _every_picture()
+    every = _every_picture(key)
     context_size = _context_size()
     # The thread's emotion steers one of two ways (mc_llm_emotions): at the end
     # of its system prompt, for every request in it -- Continue too -- so the
@@ -942,7 +964,7 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     window, extra, _ = _windowed(key, list(history), character, persona, reply_limit=tokens,
                                  every=every, emotion=emotion, steer=steer,
                                  instruction=instruction, reasoning=reasoning)
-    wire = build(character, persona, _with_pictures(list(history)[window.front:], every),
+    wire = build(character, persona, _sent(history, window, every),
                  context_size=context_size, reply_tokens=tokens, instruction=instruction,
                  every_picture=every, system_extra=extra, trim=False)
     wire = _with_thinking(wire, reasoning)
@@ -1337,7 +1359,7 @@ def _thread_request(key: Key):
         return None
     character = _character(key.character)
     persona = _persona()
-    every = _every_picture()
+    every = _every_picture(key)
     history = list(conversation.messages)
     state = _thread_state(key)
     tokens = _reply_tokens(state.values if state is not None else _generation_of(key))
@@ -1349,7 +1371,7 @@ def _thread_request(key: Key):
     window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
                                  every=every, emotion=_emotion_of(key),
                                  steer=_emotion_mode(), reasoning=reasoning)
-    wire = build(character, persona, _with_pictures(history[window.front:], every),
+    wire = build(character, persona, _sent(history, window, every),
                  context_size=_context_size(), reply_tokens=tokens, every_picture=every,
                  system_extra=extra, trim=False)
     return sessions.ChatRequest(
@@ -1609,7 +1631,7 @@ def _cache_request(plan: dict, whole: str, thought: str = ""):
                                  every=every, emotion=plan.get("emotion") or "",
                                  steer=plan.get("emotion_mode") or _SYSTEM, persist=False,
                                  reasoning=reasoning if thinking else None)
-    wire = build(character, persona, _with_pictures(history[window.front:], every),
+    wire = build(character, persona, _sent(history, window, every),
                  context_size=plan.get("context_size") or _context_size(),
                  reply_tokens=tokens, every_picture=every, system_extra=extra, trim=False)
     asked = plan["request"]
@@ -1992,14 +2014,33 @@ def _context_size() -> int:
     return mc_llm_chat_panel._context_size()
 
 
-def _with_pictures(messages, every_picture: bool = False):
+def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
     import mc_llm_chat_panel
 
-    return mc_llm_chat_panel._with_pictures(messages, every_picture)
+    return mc_llm_chat_panel._with_pictures(messages, every_picture, sight)
 
 
-def _every_picture() -> bool:
-    """The *Show the model every picture* setting, read at the moment of the reply."""
+def _sent(history, window, every: bool):
+    """What a request sends of ``history``: the messages from the window's start
+    (``window`` is :class:`mc_llm_window.Plan`), the pictures in view read back
+    off disk and those out of view left out."""
+    return _with_pictures(list(history)[window.front:], every,
+                          max(int(getattr(window, "sight", 0) or 0) - window.front, 0))
+
+
+def _every_picture(key=None) -> bool:
+    """Whether the thread's requests carry every picture or the newest: its own
+    choice, else Setup's *Show the model every picture* -- read at the moment of
+    the reply (mc_llm_window.sees_every)."""
+    import mc_llm_window
+
+    if key is not None and getattr(key, "valid", True):
+        try:
+            return mc_llm_window.sees_every(mc_llm_window.for_thread(key.character,
+                                                                     key.thread_id))
+        except Exception:
+            logger.debug("Model Chain: could not read which pictures a thread shows",
+                         exc_info=True)
     import mc_llm_vision
 
     return mc_llm_vision.every_picture()

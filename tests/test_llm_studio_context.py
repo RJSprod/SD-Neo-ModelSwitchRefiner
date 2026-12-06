@@ -171,7 +171,7 @@ class TestTheWiring:
                          "context-compact": ["_context_compact"],
                          "context-clear": ["_context_clear"],
                          "context-cancel": ["_context_cancel"],
-                         "context-now": ["_context_meter"]}
+                         "context-now": ["_context_now"]}
 
     def test_the_pop_up_draws_it_again_as_it_opens(self, store, monkeypatch):
         built = _built(monkeypatch)

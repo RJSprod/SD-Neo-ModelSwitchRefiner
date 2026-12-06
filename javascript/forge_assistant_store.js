@@ -1416,6 +1416,22 @@
         });
     };
 
+    /** Which of the open thread's pictures the model sees (the server's
+     *  mc_llm_window): `pictures`, "last" or "every", and `sight`, "now" to put
+     *  every picture so far out of view or "all" to bring them back -- only
+     *  what is given. Kept beside the thread, so no revision is asked. */
+    Store.prototype.setPictures = function (values) {
+        const given = values || {};
+        const envelope = this.envelope("set_pictures", {expected_revision: null});
+        const payload = {};
+        if (given.pictures === "last" || given.pictures === "every") {
+            payload.pictures = given.pictures;
+        }
+        if (given.sight === "now" || given.sight === "all") payload.sight = given.sight;
+        envelope.payload = payload;
+        return this.send(envelope);
+    };
+
     /** No summary, and the newest messages that fit again. */
     Store.prototype.clearWindow = function () {
         return this.send(this.envelope("clear_window", {expected_revision: null}));

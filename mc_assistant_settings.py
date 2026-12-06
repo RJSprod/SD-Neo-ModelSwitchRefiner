@@ -177,4 +177,19 @@ def style() -> str:
              f"--mc-llm-column: {width}px;" if width else "--mc-llm-column: none;"]
     if size:
         rules.append(f"--forge-assistant-text: {size}px;")
-    return ":root{" + "".join(rules) + "}"
+    css = ":root{" + "".join(rules) + "}"
+    if size:
+        # The Conversation tab's half of "in the transcript and the composer",
+        # which until 2026-12-06 only the panel read: a message's words are
+        # Gradio's own variable on the transcript, the send box and the edit
+        # row's box their own size. Until this browser chooses a size with the
+        # Aa button, which says so with an attribute on the tab's root -- and
+        # never at the weight of the stylesheet's own rule for the box: Forge
+        # links style.css after everything Gradio draws, this <style> among
+        # it, so a tie is the stylesheet's.
+        css += (f"#mc-llm-studio:not([data-mc-message-size]) .mc-llm-transcript"
+                f"{{--chatbot-body-text-size: {size}px;}}"
+                f"#mc-llm-studio:not([data-mc-typing-size]) #mc-llm-chat-message textarea,"
+                f"#mc-llm-studio:not([data-mc-typing-size]) #mc-llm-chat-editor textarea"
+                f"{{font-size: {size}px;}}")
+    return css

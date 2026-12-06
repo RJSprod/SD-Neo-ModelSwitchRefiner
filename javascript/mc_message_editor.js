@@ -34,7 +34,24 @@
 //
 // The contract with whoever opens it
 // ----------------------------------
-//   window.mcMessageEditor.open({title, text, placeholder, done, cancel})
+//   window.mcMessageEditor.open({title, text, placeholder, done, cancel,
+//                                picture, textSize})
+//
+// `picture` is the message's picture, shown above the words (2026-12-06:
+// "add the attached image to the edit pop up when i edit a message i
+// previously sent with an image. I should see that message image in the edit
+// pop up"): `{src}` -- an address the page can load as it is -- or `{load}`, a
+// function answering the address or a promise of it, for a picture that has
+// to be fetched first (the panel's, behind the page's key); `{missing: true}`
+// for a message whose picture is gone, which the frame says without naming
+// anything; and `alt`, if the opener has better words than "This message’s
+// picture". Leave it out for a message without one. It is only shown: the
+// picture stays the message's whatever Done or Cancel does.
+//
+// `textSize` is the size, in pixels, the words are typed at -- the
+// conversation's own typing size, so the box an edit is typed in is the box
+// the message was typed in. Never under 16 (a phone zooms the page for a
+// smaller box); left out, the page's own size.
 //
 // `done(text)` is called with the box's words and may answer at once or with
 // a promise. An answer of `{ok: false, message}` keeps the dialog open with
@@ -54,6 +71,16 @@
     const MIN_HEIGHT = 160;
     // The box's floor: about four lines.
     const MIN_BOX = 96;
+    // The picture's height, at most: a share of the room the glass gives the
+    // dialog, between a thumbnail and a fair look at it, so the words always
+    // keep their box under it.
+    const PICTURE_SHARE = 0.3;
+    const PICTURE_MIN = 64;
+    const PICTURE_MAX = 280;
+    // The typing size's floor: under 16 px a phone zooms the page when the box
+    // is tapped.
+    const TEXT_FLOOR = 16;
+    const TEXT_CEILING = 48;
 
     function make(tag, className, text) {
         const node = document.createElement(tag);
@@ -90,6 +117,11 @@
         this.shown = false;
         this.busy = false;
         this.room = 0;
+        // Which open the picture being fetched belongs to: a second open
+        // while the first's picture is still on its way must not be shown
+        // the first's.
+        this.pictureTicket = 0;
+        this.pictureMissing = null;
     }
 
     Editor.prototype.isOpen = function () {
@@ -108,6 +140,8 @@
         c.text.value = String(options.text === undefined || options.text === null
             ? "" : options.text);
         c.text.placeholder = options.placeholder || "";
+        this.setTextSize(options.textSize);
+        this.showPicture(options.picture);
         this.note("", "info");
         this.setBusy(false);
         this.show();
@@ -203,6 +237,62 @@
         }
     };
 
+    /** The message's picture over the words, or no frame at all. A picture
+     *  that cannot be shown -- gone, refused, not a picture -- leaves the
+     *  frame saying so, never the file's name. */
+    Editor.prototype.showPicture = function (picture) {
+        const c = this.controls;
+        const ticket = ++this.pictureTicket;
+        const figure = c.figure;
+        const image = c.picture;
+        if (!figure || !image) return;
+        image.removeAttribute("src");
+        figure.classList.remove("mc-message-editor-figure-missing");
+        this.pictureMissing = null;
+        figure.hidden = !picture;
+        if (!picture) return;
+        image.alt = picture.alt || "This message’s picture";
+        const missing = () => {
+            if (ticket !== this.pictureTicket) return;
+            image.removeAttribute("src");
+            figure.classList.add("mc-message-editor-figure-missing");
+            if (this.shown) this.fit();
+        };
+        this.pictureMissing = missing;
+        if (picture.missing) {
+            missing();
+            return;
+        }
+        let source;
+        try {
+            source = typeof picture.load === "function" ? picture.load() : picture.src;
+        } catch (error) {
+            missing();
+            return;
+        }
+        Promise.resolve(source).then((address) => {
+            if (ticket !== this.pictureTicket) return;
+            if (!address) {
+                missing();
+                return;
+            }
+            image.src = String(address);
+        }, missing);
+    };
+
+    /** The words at the opener's typing size, never under the floor. */
+    Editor.prototype.setTextSize = function (size) {
+        const style = this.dialog && this.dialog.style;
+        if (!style || typeof style.setProperty !== "function") return;
+        const pixels = Number(size);
+        if (!size || !Number.isFinite(pixels) || pixels <= 0) {
+            style.removeProperty("--mc-message-editor-size");
+            return;
+        }
+        const held = Math.max(TEXT_FLOOR, Math.min(TEXT_CEILING, Math.round(pixels)));
+        style.setProperty("--mc-message-editor-size", held + "px");
+    };
+
     Editor.prototype.setBusy = function (on) {
         this.busy = !!on;
         const c = this.controls;
@@ -247,6 +337,12 @@
         style.right = "auto";
         style.bottom = "auto";
         style.margin = "0";
+        // The picture's share of the room, before the box is given the rest.
+        const picture = this.controls.picture;
+        if (picture && picture.style) {
+            const most = Math.max(PICTURE_MIN, Math.min(PICTURE_MAX, this.room * PICTURE_SHARE));
+            picture.style.maxHeight = Math.round(most) + "px";
+        }
         this.grow();
         // `tall` is at most the room, so the spare is at least two margins
         // and a third of it never reaches past the bottom one.
@@ -305,6 +401,25 @@
         heading.id = HEADING_ID;
         sheet.appendChild(heading);
 
+        // The message's picture, when it has one: above the words, as it sits
+        // above them in the bubble.
+        const figure = make("figure", "mc-message-editor-figure");
+        figure.hidden = true;
+        const picture = make("img", "mc-message-editor-picture");
+        picture.alt = "This message’s picture";
+        // A picture arriving changes the dialog's height, and so where it
+        // sits and what the box may take.
+        picture.addEventListener("load", () => {
+            if (this.shown) this.fit();
+        });
+        picture.addEventListener("error", () => {
+            if (picture.getAttribute("src") && this.pictureMissing) this.pictureMissing();
+        });
+        figure.appendChild(picture);
+        figure.appendChild(make("span", "mc-message-editor-picture-note",
+                                "\u{1F5BC} Picture unavailable"));
+        sheet.appendChild(figure);
+
         const text = make("textarea", "mc-message-editor-text");
         text.setAttribute("aria-labelledby", HEADING_ID);
         text.rows = 4;
@@ -346,7 +461,7 @@
             this.cancel();
         });
 
-        Object.assign(c, {heading, text, hint, note, cancel, done});
+        Object.assign(c, {heading, figure, picture, text, hint, note, cancel, done});
         document.body.appendChild(dialog);
         this.dialog = dialog;
     };
