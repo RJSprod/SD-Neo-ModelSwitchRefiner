@@ -3536,8 +3536,8 @@ side.
 downloaded with the weights. Nothing extra to install and nothing extra to find
 room for. A backbone either has them or does not — the three Qwen 3.8 tiers do
 — and the line under the controls says which. It also needs a llama.cpp that
-takes `draft-mtp` as a speculative type; b10621 does, older builds do not, and
-there the backbone decodes ordinarily and the status line says so.
+takes `draft-mtp` as a speculative type; b10621 and later do, older builds do
+not, and there the backbone decodes ordinarily and the status line says so.
 
 If a llama.cpp ever refuses one of these optional flags outright, the start is
 retried without it rather than failing: a flag this extension got wrong is not
@@ -5860,7 +5860,11 @@ on top of the model load.
 The conversation's cache is kept on disk:
 
 - **Saved after every completed reply**, by llama-server itself
-  (`--slot-save-path`), into `prompt_caches` under the LLM data root. The reply
+  (`--slot-save-path`), into a folder of their own in the **default models
+  folder**, `.prompt-caches` — on the drive you chose for models — or into
+  `prompt_caches` under the LLM data root until a default has been chosen
+  (*Model folders*, in Setup). A start that saves removes the caches kept in any
+  other of those folders, because no server reads them again. The reply
   asks llama-server which of its warm caches answered, so the right one is saved
   when several roles share the server. A stopped reply is not saved. A reply
   written with the thread's emotion is not saved either — its cache holds the
@@ -5881,7 +5885,9 @@ cache too. Checked against llama-server b10621 with a real save, restart and
 restore: with the window cache the restored slot was never resumed; with the
 full cache it was resumed exactly when the new prompt continued the saved one
 token for token, and anywhere else with part of the window missing for the
-tokens read again. So for such a model:
+tokens read again. (b13007 writes its files as version 4, with the server's
+context checkpoints after the cache; both versions are read.) So for such a
+model:
 
 - **It is saved only on the full cache** — the default, see *What the window
   costs and what it saves* — and for Gemma 4 only with its thought marker kept
@@ -5893,15 +5899,35 @@ tokens read again. So for such a model:
   have been without saving, and the console says where it parted from the saved
   one.
 
-It costs disk, not memory. **Settings → Model Chain → Disk space for saved prompt
-caches** caps the folder (4 GB by default) and removes the least recently used
-first; 0, or turning off **Save each conversation's prompt cache to disk and read
-it back after a restart**, saves nothing. The console says each step:
+It costs disk, not memory. **Disk space for saved prompt caches** caps the folder
+(4 GB by default) and removes the least recently used first; 0, or turning off
+**Save each conversation's prompt cache to disk and read it back after a
+restart**, saves nothing. Both are in Setup's **Context** section. The console
+says each step:
 
 ```
 Model Chain: saved this conversation's prompt cache — 4,861 tokens, 212 MB in 0.3s
 Model Chain: restored this conversation's saved prompt cache — 4,861 tokens, 212 MB
              in 0.8s; the reply reads only what is new since it was saved
+```
+
+**A save is made only when it fits.** A saved cache is the conversation's whole
+key/value cache: tens of megabytes for a short conversation, about 15 GB for
+Qwen4 at a million tokens. Before each save it is weighed — llama-server's own
+count of the slot's tokens, times what one token of the model's cache weighs at
+its cache types, with a hybrid model's recurrent state and the checkpoints
+llama.cpp appends to it — and made only when its drive keeps **2 GB free** after
+it. The conversation's previous file counts as room (llama-server writes over
+it), and so do the caches the budget would remove once the new one is written,
+which now go *before* the write rather than after it: a drive never holds one
+conversation's million-token cache and the next one's at once. The newest cache
+is still kept whatever it weighs, which is what lets a long conversation come
+back after a restart. A save that does not fit removes nothing, and says so:
+
+```
+Model Chain: this conversation's prompt cache was not saved: it takes about 14.6 GB
+             and the drive it is kept on has 9.3 GB free, and a save leaves 2 GB
+             there. Its next start reads the conversation in full
 ```
 
 The model still has to load: the first reply after a restart waits for
@@ -5961,7 +5987,8 @@ Three mechanisms carry the rule, and each is small:
 | **A watch that stops the server when it is squeezed** | Nothing in WanGP asks this extension for memory; it allocates, and either gets it or fails. So while a llama-server of ours holds VRAM on WanGP's card, a thread reads that card every two seconds and stops the server the moment it holds more than the ceiling allows — WanGP has grown into the reserve, or WanGP's known peak leaves no room for it — or the moment WanGP goes from idle to generating on a card whose needs have never been measured. Stopping is the only surrender a process has, and the weights stay warm in the page cache; the next request places again against what WanGP now leaves. |
 | **Fewer processor threads while WanGP is up** | A placement with weights in system RAM runs its arithmetic on the processor, and llama.cpp takes every core for it by default. WanGP needs the processor too — to encode a prompt, move tensors, decode a frame — so while WanGP is running, any start that leaves part of the model on the processor is held to half the physical cores (`--threads` and `--threads-batch`, in the spelling the build advertises). A full offload is not touched, whichever card it is on. |
 
-**What is remembered.** WanGP's peak on its card, for the session. The first
+**What is remembered.** WanGP's peak on its card, for the session, and the least
+it has held there, which is what a long required context waits for (below). The first
 generation after Forge starts is the one whose needs are unknown, so if the LLM
 is on that card when WanGP goes from idle to generating, the whole card is given
 back rather than a guess being bet on; once a generation has been watched
@@ -5969,6 +5996,28 @@ through, or has squeezed the server once, the peak is trusted and a server that
 fits under it stays put for every generation after. A server placed while a
 generation was already running was sized against that generation and is not
 sent away for it.
+
+**A long required context takes turns with WanGP instead.** Qwen4 at its million
+tokens on the 5090 cannot share the card with a WanGP generation — its cache alone
+is 15 GB — and a required context is never shrunk or sent to system RAM to fit
+(*Context, and what it costs*). So a model whose required context is 131,072
+tokens or more takes turns with WanGP on WanGP's card, as you chose:
+
+- **Sized to what WanGP holds now**, less the reserve, rather than to its peak —
+  the peak would keep the model off the card for the rest of the session once
+  WanGP had generated once. While WanGP is known to be generating, the peak is
+  the measure again.
+- **Stopped when WanGP needs the card.** The watch stops the server the moment
+  WanGP grows into the reserve, or starts generating while the model holds more
+  than WanGP's peak leaves.
+- **A message waits** while WanGP holds room it gives back at rest — the least it
+  has held this session — and the model starts again once that room has stayed
+  free for ten seconds (WanGP's next queued task may be about to load), picking
+  the conversation up from its saved cache. LLM Studio says *Waiting for WanGP to
+  give back the NVIDIA GeForce RTX 5090* meanwhile; a cancelled request ends the
+  wait, and a wait of 45 minutes is refused instead.
+- **A card too small even with WanGP at rest** is refused at once, with the
+  numbers.
 
 **Settings**, under *Model Chain* in the Settings tab:
 
@@ -5999,9 +6048,11 @@ neither family accounts for, which on that card is WanGP's, is named as WanGP's
 rather than as a stray to go hunting for with `nvidia-smi`.
 
 **What it does not do.** It never asks WanGP to give anything up, and it never
-refuses a request: a language model that cannot fit beside WanGP goes to system
-RAM, capped in threads, and says so — the fallback contract everywhere else in
-this extension. The watch is a reading every two seconds, so a WanGP that
+refuses a request it can place: a language model that cannot fit beside WanGP
+goes to system RAM, capped in threads, and says so — the fallback contract
+everywhere else in this extension. A required context is the exception, above:
+it waits for WanGP or is refused in a sentence, because the context is what it
+was asked to keep. The watch is a reading every two seconds, so a WanGP that
 allocates its whole model faster than that on a card the LLM was still holding
 can still run out before the server is gone; the reserve and the "unmeasured
 generation gives the whole card back" rule are what make that a first-time
@@ -6121,7 +6172,7 @@ spends compiling kernels.
 The console says so once: *image generation is on GPU 1 and the LLM is on the
 Intel GPU (SYCL0) — they use different processors and run at the same time.*
 
-**The runtime.** Download fetches the official `llama-b10621-bin-win-sycl-x64.zip`
+**The runtime.** Download fetches the official `llama-b13007-bin-win-sycl-x64.zip`
 — the same llama.cpp release every other family is pinned to, verified against
 the SHA-256 recorded in `mc_llm_runtime_components.py` — into
 `runtime-llama-runtime-sycl/` beside whatever CUDA or CPU family is already
