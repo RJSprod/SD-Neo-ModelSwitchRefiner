@@ -3438,6 +3438,14 @@ at settings chosen for it.
 | **Qwen 3.8 27B Abliterated — High** | High quality · ~22.4 GB + 928 MB vision · Q6_K |
 | **Qwen 3.8 27B Abliterated — Medium** | Recommended 27B · ~19.5 GB + 928 MB vision · Q5_K_M |
 | **Qwen 3.8 27B Abliterated — Low** | Smallest 27B · ~16.8 GB + 928 MB vision · Q4_K_M |
+| **Qwen4 35B-A3B Abliterated — UD-IQ2_XS** | Smallest · ~13.0 GB + 11.5 GB n-gram table + 903 MB vision |
+| **Qwen4 35B-A3B Abliterated — UD-Q2_K_XL** | Low memory · ~16.2 GB + 11.5 GB table + 903 MB vision |
+| **Qwen4 35B-A3B Abliterated — UD-Q3_K_XL** | Recommended for the Intel GPU and the processor · ~19.4 GB + 11.5 GB table + 903 MB vision |
+| **Qwen4 35B-A3B Abliterated — UD-IQ4_XS** | Recommended for a 24 GB card · ~20.5 GB + 11.5 GB table + 903 MB vision |
+| **Qwen4 35B-A3B Abliterated — UD-Q4_K_M** | Balanced · ~23.7 GB + 11.5 GB table + 903 MB vision |
+| **Qwen4 35B-A3B Abliterated — UD-Q4_K_XL** | Quality · ~24.7 GB + 11.5 GB table + 903 MB vision |
+| **Qwen4 35B-A3B Abliterated — UD-Q5_K_XL** | Recommended for a 32 GB card · ~27.8 GB + 15.4 GB table + 903 MB vision |
+| **Qwen4 35B-A3B Abliterated — UD-Q8_K_XL** | Highest quality · ~40.5 GB + 21.8 GB table + 903 MB vision |
 | **Gemma 4 26B-A4B Balanced** | Current large baseline · ~16.8 GB + 1.19 GB vision · Q4_K_M |
 
 The three **Qwen 3.8 27B** entries are one backbone at three weights, the same
@@ -3462,6 +3470,20 @@ Because those four name the same 1.19 GB projector, byte for byte, installing a
 second one does not download it again: the verified copy already on disk is
 linked into the new bundle, and copied where the filesystem will not link.
 
+**Qwen4 35B-A3B** is one model at eight weights, every one of them seeing
+pictures through the same 903 MB projector, and each weight is two files: the
+model, and an **n-gram table** llama.cpp maps from the disk as it reads and never
+puts on the card -- so the table costs drive space, not VRAM. Six of the eight
+carry the same 11.5 GB table byte for byte, and a model folder keeps it once:
+the second of those weights downloaded into a folder downloads its own model
+file only (a drive that cannot hard-link files -- some network shares, FAT and
+exFAT -- gets a copy, and the step says so). Which weight a device is offered
+first: **UD-Q5_K_XL** on a card of 30 GB or more (the RTX 5090), **UD-IQ4_XS** from
+22 GB (the RTX 3090), **UD-Q3_K_XL** on the Intel GPU and the processor, which use
+the machine's own memory; a smaller card is offered the largest weight that fits
+in nine tenths of it. The same rule offers the Gemma 26B group its **Balanced
+(Q3_K_P)** from 17 GB and the Qwen 3.8 27B group its **Medium (Q5_K_M)** from 23 GB.
+
 The button says **Download & Use** when the files are not here and **Use** when
 they are, so what pressing it costs is on the button rather than in a dialog
 afterwards. Anything already on disk is used from disk — a backbone you have
@@ -3469,20 +3491,19 @@ downloaded once is never downloaded again, including one you downloaded, moved
 away from, and came back to. An interrupted download says so and carries on
 from where it stopped when you press again.
 
-Downloads go to `models/managed/<backbone>/` inside the LLM data directory,
-which is the extension's own folder and deliberately *not* your **LLM models
-folder** — that one is very often another drive shared with another front end,
-and eight gigabytes of our download does not belong in it. Your own GGUFs are
-never moved, renamed or deleted by any of this.
+**Every download asks which model folder it goes to** (see [Model folders](#model-folders)),
+the default preselected; until you have chosen a default the first download asks for one.
+Your own GGUFs are never renamed or deleted by a download, and are moved only when you
+move them.
 
 Whichever backbone you are using is the backbone **every** mode uses: Prompt
 Studio, Conversation, MiniMax, Krea 2 and Creative Mode all resolve the same
 model, and switching takes effect without restarting Forge.
 
-**Your own model still works exactly as it did.** The path boxes under the
-catalogue take any GGUF on the machine, and a model chosen that way runs on the
-installation's own settings — the context size, buffer and cache types on the
-**Settings** page — precisely as before this list existed. The two routes know
+**Your own model still works exactly as it did.** The path boxes take any GGUF on
+the machine, and a model chosen that way runs on the context and cache type kept
+for it in Setup's **Context** section (see
+[Context, and what it costs](#context-and-what-it-costs)). The two routes know
 about each other in one direction only: pick a stranger's file and the
 catalogue's settings stop applying; pick a downloaded backbone's own weights
 out of the ordinary model chooser and they start again, because the alternative
@@ -3510,6 +3531,46 @@ Nothing about a failure costs you the model you were using.
 Exactly one model is ever intentionally in VRAM: the old llama-server is
 stopped and *observed to be gone* before the new one starts, and the new one
 has to answer a one-line test before it is called active.
+
+#### Model folders
+
+LLM Studio keeps a list of **model folders**, on any drive, and every list of
+models reads all of them. The folder it has always used, *Today's folder*, is on
+the list for as long as it exists. One folder is **the default for downloads**,
+preselected wherever a download asks where.
+
+- **Adding a folder** makes it if it is not there and proves it can be written to
+  by writing a small file and removing it. A folder inside another model folder,
+  or holding one, is refused, because its models would be listed twice.
+- **Taking a folder off the list** deletes nothing in it. Today's folder and the
+  folder of the model LLM Studio is set to use cannot be taken off.
+- **A download asks where**, and says for each folder whether it fits: what it
+  would add to that drive (a shared table already there costs nothing) with 5% --
+  at least 512 MB -- to spare. It is put together in a hidden `.downloads` folder
+  on that same drive, every file checked against its SHA-256, and only then
+  renamed into place, so a full drive never leaves half a model behind.
+- **Moving a model** to another folder copies it into a hidden `.moving` folder on
+  the drive it goes to, checks the copy's SHA-256, points LLM Studio at the copy --
+  restarting the model from it when it is running -- and only then deletes the
+  original. Everything kept about the model goes with it: the roles that use it,
+  the control vector chosen for it, and the file a device runs. Anything that
+  goes wrong leaves the original where it was, still in use, and takes the copy
+  away; a file another program still holds is left and deleted at the next start.
+- **After a restart of the computer** the extension puts right, before the page is
+  built, whatever a download or a move was in the middle of: a half-made copy is
+  taken away and the original kept; a copy LLM Studio already names is kept and
+  the original deleted; a paused download stays to carry on.
+
+Hidden folders of the extension's own inside a model folder -- `.downloads`,
+`.moving`, `.shared` (the one copy of a table several weights share) and
+`.prompt-caches` (the saved conversation caches, see
+[A conversation's cache across a restart](#a-conversations-cache-across-a-restart))
+-- are never listed as models, counted or moved.
+
+The control vector chosen for a model (see [Injection](#injection)) is now kept
+by which model it is, not by its file name: every catalogue model's file is
+`model.gguf`, so before this a vector chosen for one was given to whichever was
+started next.
 
 ### Performance
 

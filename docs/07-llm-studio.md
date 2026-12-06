@@ -5868,6 +5868,90 @@ append (`expected_bytes`) -- and made only when it leaves 2 GB free on its drive
 would remove anyway, which go before the write now rather than after. A save that does
 not fit removes nothing and says so in a line naming no folder.
 
+### 54.6 Model folders, a download that asks where, and a move that copies first
+
+**Qwen4 in the catalogue.** *Qwen4 35B-A3B Abliterated* (SC117's Unsloth Dynamic
+quantisations, pinned by commit) is eight catalogue tiers, `qwen4-35b-a3b-ud-<tier>`, from
+UD-IQ2_XS to UD-Q8_K_XL, each with the same BF16 vision projector (903 MB). Each tier is
+two files -- the model and an **n-gram table** llama.cpp maps from the disk as it reads and
+never puts on the card -- stored as `model-00001-of-00002.gguf` and
+`model-00002-of-00002.gguf`, because llama.cpp finds the second beside the first by that
+name. Six of the tiers carry the same 11.5 GB table byte for byte: a model folder keeps it
+once (`.shared/<sha256>.gguf`) and every bundle in it holds a hard link, so a second tier
+downloaded there costs its own weights only; a drive that cannot hard-link gets a copy and
+the step says so, and the table goes once no bundle uses it. The profile is Qwen 3.8 27B's
+sampler choices with the model's own 1,048,576 tokens recorded; how much of it a start asks
+for is §54.3's.
+
+**A model with tiers.** The catalogue is read as models, each with its tiers smallest
+first (`mc_llm_library.groups()`), every id anyone's setup records still valid. Which tier
+a device is offered first is the catalogue's `groups` table (`recommended_tier`): a card at
+least as large as a size it names gets that tier, a smaller one the largest tier that fits
+in nine tenths of it (else the smallest), and the Intel GPU and the processor, which use
+the machine's own memory, the tier named for the system. Qwen4: UD-Q5_K_XL from 30 GiB (the
+RTX 5090), UD-IQ4_XS from 22 GiB (the RTX 3090), UD-Q3_K_XL for the system. Gemma 4 26B and
+Qwen 3.8 27B get the row each calls Recommended -- Q3_K_P from 17 GiB, Q5_K_M from 23 GiB,
+and those on the system -- where the library's first build offered each one's first row,
+its Quality tier. A model the table says nothing about answers its first row.
+
+**The folders.** LLM Studio keeps a list of model folders in `<LLM data>/data/library.json`.
+*Today's folder* -- the models folder it has always scanned -- is on it while it exists
+and cannot be taken off. One folder is the default for downloads; until one is chosen,
+downloads go where they always went (`models/managed/<id>`), and the Setup asks before the
+first (`designated()`). A folder is added only once a small file has been written there and
+removed (a permission bit does not say what a network share or a virus scanner allows), and
+refused, in a sentence, when it is a file, relative, inside another model folder or holding
+one (its models would be listed twice), one of the extension's own, or not writable. Taking
+one off deletes nothing, and is refused for today's folder and for the folder of the model
+LLM Studio is set to use. Today's folder keeps its catalogue models in `managed/<id>/` as
+before; any other holds them directly, `D:\Models\<id>\`; a bundle is recognised by its
+`installed.json` wherever it is. Every list of models reads every folder, the default's
+first; a split file of one's own is one entry and a projector never one. The extension's
+own folders inside a model folder -- `.downloads`, `.moving`, `.shared`, `.prompt-caches`
+(§54.5) -- and a bundle set aside while a newer copy replaces it (`<id>.previous`) are never
+listed, counted or moved.
+
+**A download asks where.** Every download names a folder (`download(managed_id, folder)`).
+For each folder the Setup is told what the download would add to that drive -- a shared
+table already there costs nothing -- and whether it fits with 5% (at least 512 MB) to spare
+(`targets(managed_id)`); one that does not says how much it needs and has. The download is
+staged in `<folder>/.downloads/<id>/` on that same drive, every file checked against its
+SHA-256 and renamed into place, so a full drive or a failure never leaves half a model in
+the folder; Stop keeps what has arrived. A file the machine already has with the same bytes
+(the shared table, the projector Gemma 26B's tiers share) is linked or copied rather than
+downloaded, and checked like the rest. A model already on disk anywhere is not downloaded
+again. A download never selects a model or starts anything.
+
+**A move copies, checks, then deletes.** `move(model, folder)`: a catalogue model's whole
+bundle, or a file of one's own with its other part and its projector, keeping its place
+relative to its folder. *Copy* into `<folder>/.moving/` on the drive moved to, *Check
+SHA-256* (a catalogue file against the hash it was downloaded with, a file of one's own
+against the original's, read while copying), *Point LLM Studio at the copy* -- or *Restart
+from the copy* when the model is running -- and only then *Delete the original*. Everything
+LLM Studio records about the model moves with it (`repoint`): the installation's and every
+role's model and projector, the control vector chosen for it, and the file a device runs
+(§54.7). A file a program still holds is tried for a few seconds and then left, said in the
+step, and deleted at the next start. Stop, a copy that does not check, or a restart from the
+copy that fails leaves the original where it was, LLM Studio naming it, and takes the copy
+away. Refused in a sentence: a folder not on the list or not writable, a name already taken
+there, not enough room, a model not whole on disk or being downloaded, a second move, and a
+running model the caller gives no way to restart.
+
+**After a restart of the computer.** Before the page is built, what an interrupted download
+or move left is put right (`recover()`, from `model_chain._recover_llm_models` at
+`on_before_ui`; it asks only which files are there): a half-made copy is taken away and the
+original kept; a copy LLM Studio already names is kept and the original deleted; a finished
+download's leftovers go, a paused one stays to carry on; a bundle set aside is put back or
+removed. Saved prompt caches are never touched.
+
+**The control vector, kept per model.** A choice (§51) was kept under the model file's
+name, and every catalogue model's file is `model.gguf`, so all of them shared one choice: a
+vector chosen for one was handed to whichever started next. It is kept by the model's
+identity now (`key_of`): a catalogue model by its id wherever its folder is, a file of one's
+own by where it is, carried by a move. A choice kept the old way is carried over once, to
+every model of that file name here that the vector fits; a name no model here has is dropped
+(the log gives the count, never a name).
+
 ### 54.9 Not built: reading files into a conversation, for Qwen4 on the 5090
 
 Asked about with the rest and set aside at the user's word, as a note for later, and
