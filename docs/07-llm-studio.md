@@ -5702,3 +5702,175 @@ with a llama.cpp report in b10621's own lines; `tests/test_llm_context.py` and
 `tests/test_llm_accel.py` hold the arithmetic at six caches and for a hybrid's state.
 Eleven mutations each fail a test, and the replay alone fails each of the four that
 decide the outcome.
+
+
+## 54. Qwen4 35B-A3B, a million tokens it is never given less of, and llama.cpp b13007 (6 December 2026)
+
+Asked: Qwen4-35B-A3B from `SC117/Qwen4-35B-A3B-abliterated-UD-GGUF` in LLM Studio,
+with vision, on whichever device is chosen at the moment -- the RTX 5090, the RTX 3090,
+the Intel Arc or the processor -- at the tiers recommended for each (UD-Q5_K_XL on the
+5090, UD-IQ4_XS on the 3090, UD-Q3_K_XL or UD-IQ2_XS on the Arc or the processor); every
+llama.cpp family moved to one release together, with every model already in use still
+working; models kept in folders on any drive, with every download asking where and a move
+that copies, checks the copy and only then deletes; the LLM settings out of Forge's
+Settings page into a Setup of LLM Studio's own; and of Qwen4's context: "this model is
+supposed to have a 1m token context. I really need that ... please protect for it." Then a
+redesign of the conversation's settings, per model, with a Thinking mode for Qwen4 that
+starts Off. Reading files into a conversation was asked about and left for later (§54.9).
+
+### 54.1 llama.cpp b13007 for every family
+
+Qwen4 (`qwen4exp`) needs llama.cpp b12971 or later, and the user chose to move every
+family together rather than run two releases. `mc_llm_runtime_components.py` pins b13007
+for all of them, each archive's size and SHA-256 streamed from the release on the day:
+CUDA 12.4 with its cudart (the same cudart archive as b10621's), CUDA 13.5 with its own
+(13.3 is gone from the release), the processor build -- flat, `llama-server.exe` and its
+`-impl` library at the root -- and SYCL. The extension's pins win over the vendored
+`release-manifest.json`, which is left byte for byte as vendored.
+
+**An older build of ours is replaced where it stands.** A runtime folder this extension
+downloads carries a release marker now (`.llama-release`); one without it, and without
+the mark of a build the user gave it (`.adopted`), is b10621. At its first start with no
+other server of ours running from that folder, the pinned build is fetched and swapped
+into that very folder, so every path a state file records starts the new build; LLM
+Studio says *Updating llama.cpp from b10621 to b13007* while it happens. A failed update
+leaves the start on the older build with a line in the log, and a model the older build
+cannot read -- Qwen4 -- is refused with a sentence naming the update rather than with
+llama.cpp's *unknown model architecture*. An adopted build is never replaced.
+
+**What b13007 reads differently**, each found by reading its source against what this
+extension sends, and each handled:
+
+- `--no-mmap` is gone. `--load-mode none` takes its place where the build's help lists
+  it; `--no-mmap` only for a build without it; never both.
+- Saved prompt caches are version-4 files, with the server's context checkpoints and its
+  draft state after the tokens. Only the header is read here, and it is the same at
+  version 2, so both are read (`SEQUENCE_VERSIONS`).
+- A continued reply's opening is sent back only when asked: every chat request says
+  `"echo": true`, so *Start reply with* and the emotion's line are taken off exactly as
+  §40.6 does.
+- Thinking is turned off in the model's own words. Qwen4's template lists `off` among its
+  levels and writes the effort into the prompt, where every other template here reads
+  `none`, so `mc_llm_thinking` asks each model in its own word, and the token counter and
+  the cache update render with the same words as the reply they stand for. The vendored
+  client takes them as `request_fields`, laid over its fixed body (`VENDORED_FROM.txt`).
+
+### 54.2 A million tokens, priced as b13007 allocates it
+
+The estimate (§12, §37, §53) priced a context as its key/value cache plus a flat
+allowance sized for 8K contexts. At a million tokens three things that allowance never
+had to hold are larger than some whole models, so each is its own term now, read from
+b13007's source:
+
+- **The cache** is Qwen4's ten attention blocks alone: its other blocks keep a recurrent
+  state, and its draft block is cached only by a draft context this extension never
+  opens. Beside each attention block the sparse-attention indexer keeps its own keys, raw
+  and pooled (`indexer_rows`), in the key cache's type. 13,600 bytes a token in q8_0:
+  13.3 GB at 1,048,576 tokens (this extension's lines count a GB as 2^30 bytes).
+- **The mask** llama.cpp reserves with its compute buffer, f16, one entry for every cell
+  a prompt is read against for every token of a micro-batch -- for Qwen4 the sparse
+  attention's selection, the same shape (`mask_bytes`): 1 GB at a million cells. It is in
+  every measured start, so `record_observation` takes it out at the measured context and
+  `estimate` puts it back at the asked one.
+- **The staging.** With a quantized cache, the flash-attention kernels convert the
+  widest attending block's keys and values to f16 in the CUDA pool before reading a
+  prompt (`staging_bytes`): 2 GB at a million cells in q8_0. Taken when a long prompt is
+  first read, never at the start, so no measurement holds it and none is taken out.
+
+**The experts' share** decides how much moving them to system RAM frees. It is read from
+the file's tensor table when that adds up to the file: 88% of Qwen4, where the header's
+arithmetic said 98% and would have promised room that was not there.
+
+### 54.3 A required context per model, never shrunk
+
+Every context here could shrink on the way to a start: the catalogue's fixed 8,192, the
+automatic sizing to free memory, the cap at the header's own length, and above all the
+placement ladder, whose first rung on a short card was the context. The user's
+"please protect for it" is a context that is *required*:
+
+**Kept per model** (`mc_llm_model_settings`), where there had been two installation-wide
+settings that a catalogue profile silently overrode. The key is what the model is -- the
+architecture and the header's `general.name`, else the file's name without its
+quantisation and shard -- so a moved file keeps its settings and every size of a model
+shares one set. Until somebody sets them a model runs with what it ran with before: a
+catalogue model its profile's context and cache types, a file of the user's own the old
+Settings page's context in f16, and a model whose native length is the point of it --
+Qwen4 (`NATIVE_CONTEXT_ARCHITECTURES`) -- that length, 1,048,576, in q8_0. The cache
+types are passed to every start now; the old cache-type settings had been priced by the
+estimate and never passed to llama-server.
+
+**Never shrunk.** `required()` is every fixed context; *Automatic* is the one that grows
+into the free memory and gives ground first, as every context did before. A long
+required context (131,072 tokens or more, `_long_ladder`) gets room from the experts
+alone, then gives up the writers' room (below), then is refused; a short one moves
+experts, then whole blocks, then goes to system RAM.
+
+**Refused in a sentence, before anything stops.** `ContextRefused` (kind `card`,
+`wangp` or `ram`) is raised before the running server is stopped, so a refused switch
+leaves the conversation where it was. It carries the longest context that would fit
+(`fits_at`), searched on the same ladder the start would use -- a short trial found on
+the short ladder would have offered a context the long one could not place -- and the
+Setup offers it as **Start once at N tokens**: `start_once` keeps it in memory for the
+model's next start alone, which clears it. Never done for the user. A long required
+context on a card is also refused when the experts it would move do not fit in system
+RAM above the floor kept free; on the Intel GPU the shortfall of the shared memory that
+is safe to use is the refusal (`shortfall_sentence`).
+
+**The writers' room.** A million-token conversation is one cache, and a prompt writer
+sent to the same server would push it out. A long required context on a build that
+takes `--kv-unified`, `--no-cache-idle-slots` and `--parallel` runs one pool of its
+context plus 32,768 cells (`SIDE_CACHE_TOKENS`) shared by two slots; the launcher is
+given half the pool a slot, rounded up, which is how llama.cpp divides it.
+
+### 54.4 Qwen4 and WanGP on the 5090
+
+WanGP's rule (§28) sized the language model on WanGP's card against the most WanGP had
+held this session, because a video model loads and unloads around every task. For a
+million-token Qwen4 on the 5090 that bars the card for the rest of the session the
+moment WanGP has generated once. The user chose between two answers: "Qwen4 stops, and
+any message you send waits. When WanGP is idle, Qwen4 starts again on the 5090 and picks
+the conversation up from its saved cache." So a long required context *steps aside*
+(`mc_wangp.steps_aside`):
+
+- its ceiling on WanGP's card is the card less what WanGP holds now less the reserve --
+  WanGP's peak again only while WanGP is known to be generating (`cap_now`);
+- the watch stops it when free memory falls into the reserve, or when WanGP is
+  generating and it holds more than the peak leaves (`_squeeze(..., aside=True)`);
+- a start refused because WanGP holds room it gives back at rest -- the least WanGP has
+  held this session (`Observation.floor`, `room_at_rest`) -- waits
+  (`Runtime._wait_out_wangp`): polled every 2 s, started once the room has stayed for
+  10 s (`WANGP_SETTLE_SECONDS`, because WanGP's next queued task may be about to load),
+  ended by a cancel, refused after 45 minutes; `Runtime.waiting` carries *Waiting for
+  WanGP to give back ...* for the status line meanwhile;
+- a card too small even with WanGP at rest is refused at once.
+
+Mini Paint's `generating` is three-valued and comes from the bridge's last hello within
+fifteen seconds, so it is often unknown while WanGP is idle; unknown is treated as not
+generating, and the watch's reading of free memory is what moves the model.
+
+### 54.5 Saved caches on the models drive
+
+A saved cache (§30) is the conversation's whole key/value cache, written after every
+reply: about 15 GB for Qwen4 at a million tokens, into the LLM data folder, on the drive
+the user had said was nearly full, with the newest kept whatever it weighed. Once a
+default models folder has been chosen they are kept in a folder of their own inside it
+(`.prompt-caches`, `directory()`), and a start that saves sweeps the caches kept in any
+other of this extension's cache folders (`sweep`), since a server reads only from the
+folder it was started with. A save is weighed before it is made -- `n_prompt_tokens`
+from `/slots` (b13007's, else the slot's whole context) times the model's cache per
+token at the start's types, wherever its blocks run, with each token's own sixteen bytes
+and a hybrid model's recurrent state once and again for each checkpoint llama.cpp may
+append (`expected_bytes`) -- and made only when it leaves 2 GB free on its drive
+(`FREE_LEFT_BYTES`), counting the conversation's previous file and the caches the budget
+would remove anyway, which go before the write now rather than after. A save that does
+not fit removes nothing and says so in a line naming no folder.
+
+### 54.9 Not built: reading files into a conversation, for Qwen4 on the 5090
+
+Asked about with the rest and set aside at the user's word, as a note for later, and
+specifically for Qwen4 on the 5090. What limits it is reading speed, not context: a
+ten-page PDF is about 5,000 tokens, a minute and a half to two before the first word on
+the Arc and a second or two on the 5090, and with saved caches that is paid once per
+thread. What it would take: the text drawn out of the file in Forge's process (no model
+needed), sent as a part of the message, with the thread's window (§50) and compaction
+already handling the length.
