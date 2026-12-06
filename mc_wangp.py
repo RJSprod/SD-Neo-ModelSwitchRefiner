@@ -520,6 +520,11 @@ class Observation:
     """What ours may hold in total: the card, less the peak, less the reserve."""
     floor: int = 0
     """The least ``others`` has been this session: WanGP at rest, as far as seen."""
+    rested: int = -1
+    """The least ``others`` had been *before* this reading, or -1 when this is the
+    first: what tells WanGP grown into the reserve from the reserve filled by
+    something of ours (:func:`_ours_filled_it`), which a floor that includes
+    this very reading cannot."""
 
     @property
     def cap_now(self) -> int:
@@ -639,10 +644,13 @@ def observe(card, found: Presence | None = None) -> Observation | None:
     # of the session, long after the guest had gone.
     guests = max(int(mc_broker.held_bytes(mc_broker.FAMILY_VOICE, card=index)), 0)
     others = max(total - free - ours - guests, 0)
+    with _state_lock:
+        rested = _floors.get(_key(found.uuid))
     peak = _note_peak(found.uuid, others)
     floor = _note_floor(found.uuid, others)
     cap = max(total - max(peak, others) - reserve_bytes(), 0)
-    return Observation(index, free, total, ours, others, peak, cap, floor)
+    return Observation(index, free, total, ours, others, peak, cap, floor,
+                       -1 if rested is None else int(rested))
 
 
 def steps_aside(configuration) -> bool:
@@ -759,6 +767,8 @@ def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = Fals
     reserve = reserve_bytes()
     if aside:
         if seen.free < reserve:
+            if _ours_filled_it(seen):
+                return _overfilled(seen, reserve)
             return (f"WanGP has grown into the {reserve / _GB:.1f} GB kept for it on GPU "
                     f"{seen.card} ({seen.free / _GB:.1f} GB free), so the language model "
                     f"steps off the card until WanGP is idle")
@@ -772,6 +782,8 @@ def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = Fals
         return ""
     if seen.ours > seen.cap:
         if seen.free < reserve:
+            if _ours_filled_it(seen):
+                return _overfilled(seen, reserve)
             return (f"WanGP has grown into the {reserve / _GB:.1f} GB kept for it on GPU "
                     f"{seen.card} ({seen.free / _GB:.1f} GB free)")
         return (f"WanGP's peak on GPU {seen.card} ({seen.peak / _GB:.1f} GB) leaves the LLM "
@@ -780,6 +792,38 @@ def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = Fals
         return (f"WanGP has started generating on GPU {seen.card} and how much it needs "
                 f"there has not been measured yet, so the LLM gives it the whole card")
     return ""
+
+
+GROWTH_TOLERANCE = 512 * 1024 * 1024
+"""How far above its least WanGP may sit and still not have grown.
+
+An idle WanGP's footprint moves by a few hundred megabytes as its page and its
+allocator come and go; a generation moves it by gigabytes."""
+
+
+def _ours_filled_it(seen: Observation) -> bool:
+    """Whether the room kept for WanGP is gone with WanGP no bigger than at rest.
+
+    Then WanGP did not take it: what holds the card is ours, holding more than
+    it was placed to. With no reading before this one there is no rest to
+    compare with, and only a WanGP holding next to nothing is known not to have
+    grown: one holding gigabytes is WanGP's, as it always was.
+
+    From the user's 5090 (2026-12-06): a million-token start whose own buffers
+    came to more than the card had free -- the driver put the rest in shared
+    system memory, the card read 0.3 GB free, and the watch said
+    "WanGP has grown into the 2.0 GB kept for it" about a WanGP that was idle
+    -- and stopped the server mid-reply, for the next message to start the same
+    placement again.
+    """
+    return seen.others <= max(seen.rested, 0) + GROWTH_TOLERANCE
+
+
+def _overfilled(seen: Observation, reserve: int) -> str:
+    return (f"the language model holds more of GPU {seen.card} than it was placed to, "
+            f"leaving {seen.free / _GB:.1f} GB of the {reserve / _GB:.1f} GB kept for WanGP "
+            f"(WanGP itself holds no more than at rest), so it steps off the card and the "
+            f"next start is placed by what this one really took")
 
 
 def _our_cards() -> list:

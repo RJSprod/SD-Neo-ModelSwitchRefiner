@@ -279,10 +279,74 @@ class Gguf:
         """``nextn_predict_layers``: the built-in draft (MTP) blocks at the end of the file.
 
         llama.cpp runs them only in a draft context of its own, for speculative
-        decoding, which this extension does not turn on: the conversation's
-        cache has no rows for them (see :attr:`head_counts_kv`).
+        decoding: the conversation's cache has no rows for them (see
+        :attr:`head_counts_kv`). That draft context is built when a start passes
+        the MTP flags (``mc_llm_accel.mtp_flags``), and costs the card a cache
+        and a compute buffer of its own at the conversation's length -- see
+        ``mc_llm_context.draft_bytes``.
         """
         return _whole(self._arch("nextn_predict_layers", 0))
+
+    @property
+    def compress_ratio(self) -> int:
+        """The sparse attention's pool size: how many cells the indexer scores as one.
+
+        ``attention.compress_ratios``, one entry per block, as llama.cpp b13007
+        reads it for Qwen4 (``qwen4exp``): every attending block pools its
+        indexer keys in blocks of this many cells, one size for the whole model
+        (the loader refuses two), and zero for a block that does not. The one
+        size, or zero for a model without the key -- every model before Qwen4.
+
+        What it changes is the compute buffer a start reserves, not the cache:
+        the selection of the cells a prompt is read against is a scratch the
+        size of the whole cache for every token of a micro-batch, and its scores
+        one for every pool (``mc_llm_context.selection_bytes``).
+        """
+        raw = self._arch("attention.compress_ratios", 0)
+        if isinstance(raw, (list, tuple)):
+            return max((_whole(entry) for entry in raw), default=0)
+        return max(_whole(raw), 0)
+
+    @property
+    def hyper_connections(self) -> int:
+        """``hyper_connection.count``: how many residual streams a block carries.
+
+        Qwen4 carries four, so what one token hands its draft block is four
+        embeddings wide (:attr:`embedding_length_out`). Zero for every model
+        without hyper-connections.
+        """
+        return max(_whole(self._arch("hyper_connection.count", 0)), 0)
+
+    @property
+    def embedding_length_out(self) -> int:
+        """The width of what a token's last block hands on: llama.cpp's ``n_embd_out``.
+
+        The embedding length, times :attr:`hyper_connections` for a model that
+        has them. The draft (MTP) block reads the target's last hidden state at
+        this width, and llama.cpp keeps a device buffer of it for every token of
+        a batch (``h_nextn``).
+        """
+        return max(int(self.embedding_length), 0) * max(self.hyper_connections, 1)
+
+    @property
+    def draft_attention(self) -> tuple[tuple[int, int, int], ...]:
+        """``(kv heads, key width, value width)`` of each built-in draft block.
+
+        The last :attr:`nextn_blocks` blocks, read without the rule that keeps
+        them out of the conversation's cache (:attr:`head_counts_kv`): in the
+        draft context of their own they attend like any other block. Empty for
+        a model without draft blocks, or one whose per-block keys disagree on
+        how many blocks there are.
+        """
+        drafts = self.nextn_blocks
+        if drafts <= 0:
+            return ()
+        found = self._numbers("attention.head_count_kv")
+        heads = self._spread(found) if found else self.head_counts
+        keys, values = self.key_lengths, self.value_lengths
+        if not (len(heads) == len(keys) == len(values)) or drafts > len(heads):
+            return ()
+        return tuple(zip(heads[-drafts:], keys[-drafts:], values[-drafts:]))
 
     @property
     def swa_blocks(self) -> tuple[bool, ...]:

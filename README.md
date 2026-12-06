@@ -4389,14 +4389,21 @@ where it is (the picture cannot come back into the composer with it); **Send
 again from here** answers that one in place.
 
 The transcript is **docked to the bottom** while you are at the end of it, and
-follows a reply as it streams. Scroll away from the bottom by any amount — any
-turn of the wheel upward, a finger moved down the screen, ↑, Page Up or Home, or
-the scrollbar — and it is undocked at once: what you are reading stays where it
-is, and the reply carries on below, out of view. Scroll back down to the very
-end (or keep pushing down once you are there) and it is docked again. There is
-no "close enough to the bottom": the end is the end, so a streaming reply cannot
-pull you back while you are anywhere above it. Gradio's own Chatbot autoscroll
-is switched off; this rule is the only thing that moves the transcript.
+follows a reply as it streams. **Only a scroll you make undocks it**: scroll up
+away from the bottom by any amount — the wheel, a finger, ↑, Page Up, Home or the
+scrollbar — and what you are reading stays where it is while the reply carries on
+below, out of view. Scroll back down to the very end (or keep pushing down once
+you are there) and it is docked again. There is no "close enough to the bottom":
+the end is the end, so a streaming reply cannot pull you back while you are
+anywhere above it. Nothing else undocks it: the window or the panel resized, a
+phone turned, the page zoomed (Ctrl with the wheel, a touchpad's pinch, two
+fingers on a phone), a tap or a press on a message, a wheel turned up that
+scrolled nothing, a message above that grew when its picture or formula arrived
+— docked, it is put back at the end every time. While your hand is on the
+transcript (a finger, a press, a wheel or key that reads back) nothing pulls it
+out from under you, and a reply that arrived meanwhile is followed a moment after
+you let go. Gradio's own Chatbot autoscroll is switched off; this rule is the only
+thing that moves the transcript.
 While you are away from the end, a **↓ Jump to latest** button sits over the
 bottom of the transcript; it takes you to the latest message and docks you
 again, and it is never there while you are at the end. A thread you open
@@ -5421,11 +5428,14 @@ a reply, which lands after the words do and used to take the bottom with it.
 Scroll up and nothing moves you: the reply carries on arriving below and a
 button offers to take you back to it, saying whether there is something new
 down there or just the end of what you were already reading. The rule is the
-same as LLM Studio's: docked at the bottom, **undocked the moment you scroll
-away from it by any amount** — any wheel upward, a finger moved down the
-transcript, ↑, Page Up or Home, or the scrollbar, read from the gesture as it
-starts so a chunk arriving in the same instant cannot pin you back — and docked
-again only when you scroll down to the very end (or push down once there).
+same as LLM Studio's: docked at the bottom, **undocked only by a scroll you
+make** — up away from the end by any amount, with the wheel, a finger, ↑, Page
+Up, Home or the scrollbar — and docked again only when you scroll down to the
+very end (or push down once there). A resized window or panel, a turned phone, a
+zoom or a pinch, a tap, a wheel that scrolled nothing and a picture that grew
+never undock it; your hand on the transcript holds it still, so a chunk arriving
+in the same instant cannot pin you back, and once you let go a docked transcript
+goes to the latest.
 Opening the panel, or showing the conversation with **Chat**, always lands on
 the latest message and docks it again, wherever you had scrolled to before you
 put it away; and the conversation coming back from behind a menu or the docked
@@ -5596,6 +5606,54 @@ reply it is reading. And the Voice Box asks for a card under its engine's name
 alone (*Breeze TTS 2*), never a render's name, so the card's lines — *asked
 for*, *has*, *stays warm* — and the image model's park reasons name no render
 of yours.
+
+### Every error the page shows is in the log
+
+A red or amber line anywhere this extension draws one is a line in
+`model_chain.log` as well, and on the console: *Model Chain: LLM Studio's Setup
+showed: …* followed by the words that were on the screen, at WARNING for amber
+and ERROR for red. That covers the lines the server draws — LLM Studio's
+notices, in its Setup, its Conversation and its workspaces, LoRA Details and
+its Mix, Creative Mode's hints and the Gallery Quadrant's refusals — and the
+lines a page draws on its own, which reach the log through the Forge
+Assistant's journal: the Forge Assistant's status line, Voice Chat's and the
+Voice Box's, the pop-over's message and an Enhance that failed in it, and the
+notes of the message editor and the character's system prompt editor. Until
+then a red line reached the log only when the code behind it happened to log
+the same thing, and much of it did not.
+
+It stays a log rather than a transcript of the screen:
+
+- **Once.** A status line is drawn again on every poll, so a message is one
+  line however often it shows, and another only after it has been off the
+  screen for five minutes. The same line from two tabs is one line.
+- **The cause, where there is one.** A failed LLM Studio operation writes its
+  error's type and its traceback, at WARNING (they used to be written at a
+  level the log drops); a failed run says them on its own *LLM run failed*
+  line. A refusal, a lost connection or llama-server's own answer is a
+  sentence and nothing more, and is written as its sentence. Either way the
+  notice that then shows the words adds no second line.
+- **None of yours.** Markup is taken out and a line is cut at 500 characters;
+  whatever a line quotes — a sample's name, a render's — is left out as “…”;
+  and a line that names something of yours outside quotation marks is written
+  in other words: a LoRA library file that cannot be read is *a library CSV
+  could not be read*, and a recording from a Bluetooth headset is *recorded
+  from a Bluetooth microphone*, never by the headset's name.
+
+Two kinds of failure had no red line at all and were the console's alone. A
+Gradio event of this extension's that raised — Gradio prints the traceback to
+the console and tells the page *Error* — is now one ERROR line, *a page event
+failed in …*, with its traceback; so is a background thread of the
+extension's that stopped on an error. An error a page script of this
+extension's did not catch is sent as well, as *a page script showed: …* with
+its stack under it, every address in it cut to its file's name. Nothing is
+taken from the page or the console: Gradio still tells the page, and the
+browser's console still has every error.
+
+A log line is never the reason a screen did not draw. Nothing on the server
+side of this raises, and the page sends at most twenty lines a minute, each
+with a deadline, waits a minute for the Forge Assistant to be ready and drops
+a line it cannot send. docs/07 §55 and docs/22 §3.61 have the rest.
 
 ### Is it really on the GPU?
 
@@ -5817,8 +5875,10 @@ sizes the context to the free memory and gives ground first when a card is
 short, as every context did before. A number is never shrunk:
 
 - A long one -- 131,072 tokens or more -- gets room from the experts alone,
-  moved to system RAM; then gives up the writers' room beside it; then the start
-  is refused.
+  moved to system RAM; then leaves MTP off for that start, its draft context
+  being as long as the conversation's (5.6 GB for Qwen4 at a million tokens);
+  then gives up the writers' room beside it; then the start is refused. A model
+  with no draft blocks has no draft to give up.
 - A short one moves experts, then whole blocks, then runs in system RAM, as
   before; only the context no longer gives ground.
 - A refusal is a sentence, raised before anything running is stopped: the
@@ -5843,12 +5903,23 @@ they always were.
 **What a million tokens costs, priced as b13007 allocates it.** Qwen4's cache is
 its ten attention blocks and the sparse-attention indexer's keys beside each:
 13,600 bytes a token in q8_0, 13.3 GB at 1,048,576 (a GB here, as on every line
-the extension writes, is 2^30 bytes). On top: the mask llama.cpp reserves for
-every cell a prompt is read against (2 bytes x 512 x cells, 1 GB at a million),
-and with a quantized cache the f16 copy of the widest block's keys and values it
-stages through when a long prompt is first read (2 GB at a million). The
-experts' share is read from the file's tensor table (88% of Qwen4, where the
-header's arithmetic said 98%).
+the extension writes, is 2^30 bytes). On top of it, and all reserved when the
+server starts, so the card has to hold it before the first message:
+
+- the mask llama.cpp reserves for every cell a prompt is read against (2 bytes x
+  512 x cells, 1 GB at a million);
+- the sparse attention's selection beside it -- every pool's score, and which
+  cells each token attends to (1.8 GB at a million);
+- with a quantized cache, the f16 copy of the widest block's keys and values a
+  prompt is read through (2.1 GB at a million). On a CUDA card b13007 reserves it
+  with the rest, where b10621 took it only when a long prompt was first read;
+- with MTP, its draft context: a cache of its own in f16, a mask and a selection
+  as large as the conversation's, and a copy of the model's hidden states (5.6 GB
+  at a million).
+
+The 5090's first million-token start reported each of them within a percent
+(docs/07 §54.10). The experts' share is read from the file's tensor table (88%
+of Qwen4, where the header's arithmetic said 98%).
 
 Two costs, kept separate because they behave differently:
 
@@ -5874,6 +5945,30 @@ and the panel says **calibrated** instead of **estimated** from then on. What is
 kept is the server's own overhead, with every warm cache's key/value cache taken
 out of it, so a load measured with six caches prices one cache, or three, by the
 cache arithmetic alone.
+
+**A start llama.cpp says will not fit is stopped.** About a second into a start,
+b13007 writes what it will put on the card against what is free there, and when
+it has been told how many layers to put on the card it goes on regardless: on
+Windows the driver keeps what does not fit in shared system memory, read over
+PCIe on every token, and the card reads as full. So the start's own words are
+read as they are written: llama.cpp's projection, what it leaves out of it (the
+vision projector, MTP's copy of the hidden states) and what is kept on the card
+for others, against what was free, with a quarter of a gigabyte to spare. A
+start that would not fit is stopped before the weights load, the console says by
+how much --
+
+```
+Model Chain: llama.cpp projected 31.9 GB on the card, 1.2 GB more beside it, against
+             30.3 GB free: 3.0 GB short, so the start was stopped before the weights loaded
+```
+
+-- and the next try asks for that much more room, which moves experts to system
+RAM or leaves MTP off. A build that writes no projection is left alone. After a
+start, buffers that did not fit are said in numbers (*llama.cpp put 31.9 GB of
+buffers on a card that had 30.3 GB free … 2.8 GB did not fit*), and the start is
+recorded at what llama.cpp says it took, plus its own CUDA context, rather than
+at a card that read as full: the next start is priced at what this one really
+took.
 
 ### Sharing the card
 
@@ -6282,7 +6377,10 @@ tokens or more takes turns with WanGP on WanGP's card, as you chose:
   the measure again.
 - **Stopped when WanGP needs the card.** The watch stops the server the moment
   WanGP grows into the reserve, or starts generating while the model holds more
-  than WanGP's peak leaves.
+  than WanGP's peak leaves. A reserve filled by the model itself, with WanGP no
+  bigger than at rest, is not WanGP growing, and the console says so: *the
+  language model holds more of GPU 0 than it was placed to …*, and the next start
+  is placed by what this one really took.
 - **A message waits** while WanGP holds room it gives back at rest — the least it
   has held this session — and the model starts again once that room has stayed
   free for ten seconds (WanGP's next queued task may be about to load), picking

@@ -307,12 +307,24 @@
         this._restoreDrafts();
     }
 
+    /** A view that threw, on the console and in the extension's log
+     *  (mc_shown.js, once): a panel that did not draw says nothing itself. */
+    function viewFailed(error) {
+        console.error("Forge Assistant: a view failed to render", error);
+        try {
+            const shown = window.mcShown;
+            if (shown && typeof shown.caught === "function") {
+                shown.caught("A view of the Forge Assistant failed to render", error, "the Forge Assistant");
+            }
+        } catch (ignored) { /* the log is never a second failure */ }
+    }
+
     Store.prototype.subscribeState = function (listener) {
         this.listeners.add(listener);
         try {
             listener(this.snapshot());
         } catch (error) {
-            console.error("Forge Assistant: a view failed to render", error);
+            viewFailed(error);
         }
         return () => this.listeners.delete(listener);
     };
@@ -323,7 +335,7 @@
             try {
                 listener(view);
             } catch (error) {
-                console.error("Forge Assistant: a view failed to render", error);
+                viewFailed(error);
             }
         });
     };

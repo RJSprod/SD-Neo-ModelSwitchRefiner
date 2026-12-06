@@ -424,6 +424,55 @@ class TestTheWatch:
                    for decision in mc_broker.decisions())
         assert mc_wangp.learned(WANGP_UUID)
 
+    def test_a_reserve_filled_by_our_own_server_is_not_said_to_be_wangps(self, watched):
+        """WanGP idle at 4 GB before and after: the room went to ours, placed
+        past what the card had -- the 5090's million-token start that overflowed
+        the card (2026-12-06). It still steps off, and says why."""
+        scene, ours, theirs, watch = watched
+        assert watch.tick() == mc_wangp.KEPT  # WanGP seen at rest: 4 GB
+        ours.holds = 25 * _GB  # placed past what the card had beside the reserve
+        move(scene.readings, OTHER_CARD, free=3)  # 32 - 25 ours - 4 WanGP
+
+        released = watch.tick()
+
+        assert released == mc_wangp.RELEASED and ours.stopped
+        texts = [decision.text for decision in mc_broker.decisions()]
+        assert not any("grown into" in text for text in texts)
+        assert any("the language model holds more of GPU 1 than it was placed to" in text
+                   and "WanGP itself holds no more than at rest" in text for text in texts)
+
+    def test_wangp_grown_past_its_rest_is_still_wangps(self, watched):
+        scene, ours, theirs, watch = watched
+        assert watch.tick() == mc_wangp.KEPT  # at rest: 4 GB
+        move(scene.readings, OTHER_CARD, free=3)  # 21 GB: WanGP loading a model
+
+        assert watch.tick() == mc_wangp.RELEASED
+        assert any("grown into the 4.0 GB kept for it" in decision.text
+                   for decision in mc_broker.decisions())
+
+    def test_with_no_rest_before_it_a_wangp_holding_gigabytes_is_wangps(self, watched):
+        """The first reading names no rest to compare with, so a full card
+        beside a WanGP holding gigabytes is WanGP's, as it always was -- the
+        first test of this class."""
+        scene, ours, theirs, watch = watched
+        move(scene.readings, OTHER_CARD, free=3)
+        found = mc_wangp.presence(fresh=True)
+
+        seen = mc_wangp.observe(OTHER_CARD, found)
+
+        assert seen.rested == -1 and seen.floor == seen.others == 21 * _GB
+        assert not mc_wangp._ours_filled_it(seen)
+
+    def test_with_no_rest_before_it_a_wangp_holding_nothing_did_not_fill_it(self, scene):
+        scene.hold(Server(card=OTHER_CARD, holds=30 * _GB), "full")
+        move(scene.readings, OTHER_CARD, free=2)  # 32 - 30 ours: WanGP holds nothing
+        found = mc_wangp.presence(fresh=True)
+
+        seen = mc_wangp.observe(OTHER_CARD, found)
+
+        assert seen.rested == -1 and seen.others == 0
+        assert mc_wangp._ours_filled_it(seen)
+
     def test_a_server_that_fits_beside_wangp_stays(self, watched):
         scene, ours, theirs, watch = watched
 
@@ -659,6 +708,23 @@ class TestALongRequiredContextStepsAside:
         assert ours.stopped
         assert any("steps off the card until WanGP is idle" in decision.text
                    for decision in mc_broker.decisions())
+
+    def test_a_reserve_filled_by_the_model_itself_is_not_wangp_growing(self, scene):
+        """The 5090's million-token start (2026-12-06): WanGP idle, and the
+        model past what the card had. It still steps off, and says why."""
+        ours = scene.hold(Aside(card=OTHER_CARD, holds=24 * _GB), "qwen4")
+        move(scene.readings, OTHER_CARD, free=6)  # 32 - 24 ours - 2 WanGP
+        watch = mc_wangp.Watch()
+        assert watch.tick() == mc_wangp.KEPT
+        ours.holds = 28 * _GB                     # ours, past what it was placed to
+        move(scene.readings, OTHER_CARD, free=2)  # WanGP still at 2
+
+        assert watch.tick() == mc_wangp.RELEASED
+        assert ours.stopped
+        texts = [decision.text for decision in mc_broker.decisions()]
+        assert not any("grown into" in text for text in texts)
+        assert any("the language model holds more of GPU 1 than it was placed to" in text
+                   for text in texts)
 
     def test_the_watch_steps_it_off_when_wangp_starts_generating(self, scene):
         """Before WanGP has grown at all: a known generation needs the card."""

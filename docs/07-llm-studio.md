@@ -1033,7 +1033,8 @@ what is already streaming keeps arriving until it does. "Reply complete.",
 "Cancelled." and every error are `ui.notice`, because a bar still sweeping
 under a finished run says the opposite of the sentence printed beside it. The
 top bar's state chip does the same thing where there is room for a dot and not
-for a bar: `Loading…` pulses.
+for a bar: `Loading…` pulses. Since §55 a `warn` or `error` notice is a line in
+`model_chain.log` as well.
 
 Two details are worth their lines. The bar is a `<span>` this extension emits
 rather than a `::after` on the status line, for the reason the rest of the
@@ -5152,6 +5153,10 @@ the same thread keeping the reader's place; drawn again after a reply landed
 while hidden, at the end. The anchoring tests before them pass unchanged. Eight
 mutations each fail a test. Not run on real Gradio 4.40 or on the user's machine.
 
+Amended by §56: a wheel turned up no longer undocks before it scrolls -- only
+the scroll the reader makes does -- so a wheel that scrolls nothing leaves the
+reader docked, and the button shows only once they have scrolled away.
+
 ## 48. Each thread's generation settings, more of them, and the thread lists folded (9 November 2026)
 
 > "It seems for LLM studio that my generation settings (like temperature) are
@@ -5717,6 +5722,8 @@ Settings page into a Setup of LLM Studio's own; and of Qwen4's context: "this mo
 supposed to have a 1m token context. I really need that ... please protect for it." Then a
 redesign of the conversation's settings, per model, with a Thinking mode for Qwen4 that
 starts Off. Reading files into a conversation was asked about and left for later (§54.9).
+The same day the user's first million-token start on the 5090 showed what the price had
+missed, and what the extension misread after it (§54.10).
 
 ### 54.1 llama.cpp b13007 for every family
 
@@ -5758,24 +5765,40 @@ extension sends, and each handled:
 ### 54.2 A million tokens, priced as b13007 allocates it
 
 The estimate (§12, §37, §53) priced a context as its key/value cache plus a flat
-allowance sized for 8K contexts. At a million tokens three things that allowance never
-had to hold are larger than some whole models, so each is its own term now, read from
-b13007's source:
+allowance sized for 8K contexts. At a million tokens what that allowance never had to
+hold is larger than some whole models, so each is its own term now, read from b13007's
+source. The first build of these terms missed three, found by the 5090's first
+million-token start the same day; they are written here as corrected (§54.10).
 
 - **The cache** is Qwen4's ten attention blocks alone: its other blocks keep a recurrent
-  state, and its draft block is cached only by a draft context this extension never
-  opens. Beside each attention block the sparse-attention indexer keeps its own keys, raw
-  and pooled (`indexer_rows`), in the key cache's type. 13,600 bytes a token in q8_0:
-  13.3 GB at 1,048,576 tokens (this extension's lines count a GB as 2^30 bytes).
+  state, and its draft block is cached by MTP's draft context, priced apart below. Beside
+  each attention block the sparse-attention indexer keeps its own keys, raw and pooled
+  (`indexer_rows`), in the key cache's type. 13,600 bytes a token in q8_0: 13.3 GB at
+  1,048,576 tokens (this extension's lines count a GB as 2^30 bytes).
 - **The mask** llama.cpp reserves with its compute buffer, f16, one entry for every cell
-  a prompt is read against for every token of a micro-batch -- for Qwen4 the sparse
-  attention's selection, the same shape (`mask_bytes`): 1 GB at a million cells. It is in
-  every measured start, so `record_observation` takes it out at the measured context and
-  `estimate` puts it back at the asked one.
-- **The staging.** With a quantized cache, the flash-attention kernels convert the
-  widest attending block's keys and values to f16 in the CUDA pool before reading a
-  prompt (`staging_bytes`): 2 GB at a million cells in q8_0. Taken when a long prompt is
-  first read, never at the start, so no measurement holds it and none is taken out.
+  a prompt is read against for every token of a micro-batch (`mask_bytes`): 1 GB at a
+  million cells. For Qwen4, whose attending blocks build no ordinary mask, it is the
+  first of the sparse attention's two of that shape.
+- **The selection** (`selection_bytes`): b13007's `build_qsa_sel` scores every pool of
+  `compress_ratio` cells (f32), masks the pools no token may see (f16) and writes the
+  cells each token attends to as a second mask over every cell --
+  `ubatch x (2 x cells + 6 x cells / compress_ratio)`, 1.8 GB at a million cells. The
+  first build took the mask for the selection and priced one of the two.
+- **The staging.** With a quantized cache, the flash-attention kernels read a prompt
+  through an f16 copy of the widest attending block's keys and values (`staging_bytes`):
+  2.1 GB at a million cells in q8_0. Up to b10621 it came out of the CUDA pool when a
+  long prompt was first read; b13007 reserves it with the compute buffer, at the start,
+  on a CUDA card -- the first build priced it as taken later.
+- **MTP's draft context** (`draft_bytes`), when the start builds one: an f16 cache of
+  the draft block and its indexer at the conversation's length, a compute buffer with a
+  mask and a selection as large as the conversation's, and `h_nextn`, a batch of the
+  model's hidden states -- 5.6 GB at a million cells. The first build priced none of it.
+
+What a start reserves at its context -- the mask, the selection, on a CUDA card the
+staging, and a draft context it built (`_held_at_start`) -- is in every measured start,
+so `record_observation` takes it out at the measured context and `estimate` puts it back
+at the asked one. An Intel GPU's staging is left in its measurement, as before, because
+that backend's buffers were never shown to hold it.
 
 **The experts' share** decides how much moving them to system RAM frees. It is read from
 the file's tensor table when that adds up to the file: 88% of Qwen4, where the header's
@@ -5802,8 +5825,9 @@ estimate and never passed to llama-server.
 **Never shrunk.** `required()` is every fixed context; *Automatic* is the one that grows
 into the free memory and gives ground first, as every context did before. A long
 required context (131,072 tokens or more, `_long_ladder`) gets room from the experts
-alone, then gives up the writers' room (below), then is refused; a short one moves
-experts, then whole blocks, then goes to system RAM.
+alone, then leaves MTP's draft context off (§54.10), then gives up the writers' room
+(below), then is refused; a short one moves experts, then whole blocks, then goes to
+system RAM.
 
 **Refused in a sentence, before anything stops.** `ContextRefused` (kind `card`,
 `wangp` or `ram`) is raised before the running server is stopped, so a refused switch
@@ -5835,7 +5859,9 @@ the conversation up from its saved cache." So a long required context *steps asi
 - its ceiling on WanGP's card is the card less what WanGP holds now less the reserve --
   WanGP's peak again only while WanGP is known to be generating (`cap_now`);
 - the watch stops it when free memory falls into the reserve, or when WanGP is
-  generating and it holds more than the peak leaves (`_squeeze(..., aside=True)`);
+  generating and it holds more than the peak leaves (`_squeeze(..., aside=True)`); a
+  reserve the model filled itself, WanGP no bigger than at rest, is said as the model's
+  doing (`_ours_filled_it`, §54.10);
 - a start refused because WanGP holds room it gives back at rest -- the least WanGP has
   held this session (`Observation.floor`, `room_at_rest`) -- waits, before the request
   takes the card (`_Gpu.acquire` in `mc_llm_sessions`, through `Runtime.wangp_waits`;
@@ -6128,3 +6154,223 @@ the Arc and a second or two on the 5090, and with saved caches that is paid once
 thread. What it would take: the text drawn out of the file in Forge's process (no model
 needed), sent as a part of the message, with the thread's window (§50) and compaction
 already handling the length.
+
+### 54.10 The first million-token start on the 5090
+
+The user tried Qwen4 at its required 1,048,576 tokens on the RTX 5090 the day it was
+built, and sent both logs: every start failed the same way, and the extension misread
+what it saw afterwards.
+
+**What the logs showed.** Four starts at 1,081,344 cells (the conversation and the
+writers' room). A second into each, llama.cpp's own fit (`common_params_fit_impl`)
+projected 31.9 to 34.1 GB on the card against 30.3 GB free: 1.6 to 3.9 GB short before
+the vision projector's 1.1 GB. A start that names its layers -- this extension always
+passes `-ngl` -- is not adjusted by that fit: it says so and goes on. The last one's load
+report put 32,714 MiB of buffers on the card, with the projector's worst case of 1,134
+MiB to come, against 30,991 MiB free: 2,857 MiB did not fit. On Windows the CUDA driver's
+system-memory fallback kept the rest in shared system memory, read over PCIe on every
+token, and the card read 0.3 GB free. The report's compute buffers -- 5,324 MiB for the
+conversation's context, 2,989.5 for the draft's -- are the terms §54.2 lacked: the
+selection, the staging b13007 reserves at the start, and MTP's draft context; priced now,
+each matches the report within a percent.
+
+**What it misread afterwards.**
+
+- *The calibration.* A CUDA start is recorded at the free VRAM it took. With the
+  overflow in shared memory that is the whole card, whatever was allocated, and filed it
+  would have priced the next start at nearly 8 GB of overhead. A start is filed now at
+  the larger of the card's reading and llama.cpp's own account of its buffers plus what
+  the card lost before llama.cpp measured -- its CUDA context, about 0.74 GB on the 5090
+  (31.0 GB free before the server, 30.3 at the fit) -- less the vision projector, which
+  is priced apart and was priced twice (`_calibration_reading`). Every calibration of a
+  sparse-attention model from before stays unread (`/qsa` on its signature), and a start
+  that built a draft context says `/draft` on its own.
+- *The WanGP watch.* The reserve gone, it said "WanGP has grown into the 2.0 GB kept for
+  it" about an idle WanGP and stopped the server mid-reply, for the next message to
+  start the same placement again. Every reading now keeps the floor before it
+  (`Observation.rested`); a reserve gone with WanGP within half a gigabyte of that floor
+  is the model's doing (`_ours_filled_it`), said as such, and the next start is placed by
+  what this one took. With no reading before it, only a WanGP holding next to nothing is
+  known not to have grown.
+- *The load report.* "llama.cpp settled on a 1,081,344 token context, not the 1,048,576
+  asked for": llama.cpp reports a shared pool's whole for each sequence, so the
+  comparison is with the pool's cells (`stream_cells`). "82% of the weights are in system
+  RAM … check nvidia-smi": Qwen4's per-layer n-gram table is on the host by design and
+  the plan had moved experts there too, so the warning now needs the card to hold less
+  than 90% of what was planned for it and the placement to have moved no experts
+  (`_took_what_was_planned`). An overflow is said in its own numbers, read per context
+  from the report (`Offload.overflow_bytes`).
+
+**What was built.**
+
+- The price of §54.2: `selection_bytes`, the staging held at the start on a CUDA card,
+  `draft_bytes` and `draft_hidden_bytes`, from what `mc_gguf` now reads of the draft
+  block, the indexer and the pools (`draft_attention`, `embedding_length_out`,
+  `compress_ratio`).
+- The ladder (§54.3): a long required context gives up MTP's draft context after every
+  expert and before the writers' room, with a note on the status line. The negotiation
+  records it (`Negotiation.draft_given_up`) and the start leaves MTP's flags off
+  (`_plan_for`) -- read off the negotiation, because a model with no draft blocks has a
+  placement without a draft too, and keeps the MTP it was given. A warm server is
+  compared with the plan as chosen, so a warm turn does not restart it over a draft left
+  off, and the refusal's longest-that-fits is searched without the draft.
+- The guard (`_ProjectionGuard`): the start's own log, read from where the start began,
+  for the projection, for up to a minute. When the projection, what it leaves out (the
+  projector's estimate, the draft's `h_nextn`), what is kept on the card for others --
+  read before the server exists, so llama.cpp's CUDA context is not counted twice -- and
+  256 MiB more come to more than the free memory llama.cpp named, the server is ended
+  before the weights load and the start is tried again with that many bytes more
+  reserve: the rung a failed start already took, now with the number. A build that
+  writes no projection, the Intel GPU and the processor are not guarded.
+
+**Not run on the user's machine.** Priced as the logs found the 5090 -- about 29 GB to
+spend once what others hold and WanGP's 2 GB are kept -- the draft does not fit beside a
+million tokens even with every expert in system RAM, so the next start is likely to
+leave MTP off and bring some experts back to the card. The `llama.cpp reports` line, any
+guard line and MTP's note are the first things to read.
+
+**Not done.** The fused selection (`fused_top_k_mask`, which llama.cpp probes per
+device) writes the selection once; it is priced as the unfused path, the larger, which is
+what the 5090 ran. The draft is given up only once every expert is in system RAM, so a
+card that could hold MTP or more experts holds MTP; which is faster was not measured.
+
+## 55. Every notice in the log (6 December 2026)
+
+The user: "i need all errors in logs. it flashes some red text but you don't see it in
+logs?" Until then LLM Studio's red and amber lines reached `model_chain.log` only when
+the code behind them logged as well, and the most common one did not: `ui.failure(exc)`,
+which turns an exception into the words of a red notice, wrote its traceback at DEBUG,
+which the logger, at INFO, drops before the file or the console sees it. A failed run
+logged its words and never its cause.
+
+`mc_log_shown` is the one place a red or amber line becomes a log line:
+
+- **`ui.notice`** with `kind` `warn` or `error` hands its words to
+  `mc_log_shown.shown`, named for the screen whose module asked (`surface_of` and the
+  table `SURFACES`: *LLM Studio's Setup*, *LLM Studio's Conversation*, the MiniMax,
+  Krea and Prompt Studio workspaces, else *LLM Studio*; the Voice Box, Voice Chat,
+  LoRA Details and its Mix, the LoRA dialog and Creative Mode the same way). The line
+  is `Model Chain: <where> showed: <words>`, at WARNING for amber and ERROR for red,
+  its markup taken out, its entities read, folded onto one line and cut at 500
+  characters. `info`, `ok` and the busy lines are what the page says while things go
+  right, and are not written.
+- **Once.** The key is the place, the level and the words, and every sighting moves
+  the window, so a line redrawn on every poll is one line, and another only after five
+  minutes off the screen (`first`, 256 remembered).
+- **`ui.failure`** writes the failure through `mc_log_shown.failed`: `Model Chain:
+  <where> failed: <Type>: <words>` at WARNING, with the traceback unless the failure
+  is a sentence and nothing more, once; then `explained(words)`, so the notice that
+  shows those words -- alone or inside a longer sentence, on this screen or another,
+  from the server or a page -- adds no line of its own while it keeps being shown. A
+  sentence and nothing more (`sentence_only`) is an exception this extension raises
+  with a sentence for the screen (a name ending `Refused`, `Refusal` or `Rejected`,
+  or one of `SENTENCE_TYPES`), what llama-server answered as the vendored client words
+  it (`LLM error:`, `LLM HTTP `, `LLM connection failed:`), or a connection that went
+  or never came, its cause included; its traceback would say only where the sentence
+  was written.
+- **A run's failure** (`mc_llm_sessions`): every `FAILED` event carries the exception
+  (`Event.error`, never shown), and the *LLM run failed — <label> after Ns* line it
+  already wrote at WARNING now says the type and carries the traceback by the same
+  rule, then explains its words.
+- **What a line quotes** is left out: everything between double quotation marks --
+  straight, curly or angled -- becomes `“…”`, because a message names a thing of the
+  user's there (a sample, a render, a library file). A message that names one outside
+  quotes hands the log a sentence of its own: `mc_lora_render.notice`'s `logged`, *a
+  library CSV could not be read: <why>*. Absolute paths are `NoPaths`'s, as on every
+  line.
+- **Nothing raises.** A log line that cannot be written is never the reason a screen
+  did not draw.
+
+The same module writes LoRA Details' notices (`mc_lora_render.notice`), Creative
+Mode's hints (`scripts/model_chain_krea_creative.py`) and the Gallery Quadrant's
+refusals (`_refused`, as *the Gallery Quadrant*); a page script's own lines come in
+through the Forge Assistant's journal (docs/22 §3.61) and are written by
+`mc_log_shown.shown` too.
+
+Two failures drew nothing red at all. A Gradio event of this extension's that raised
+was Gradio's to print, on the console only, and the page was told *Error*.
+`mc_log_uncaught` wraps Gradio 4.40's `route_utils.call_process_api` at app start --
+the queue and the `/run/predict` route an event with `queue=False` takes both call it
+-- and for a failure whose handler is this extension's (its code in this folder,
+`functools.partial` unwrapped) or whose traceback passes through it, writes `Model
+Chain: a page event failed in <module.function>: <Type>: <words>` at ERROR with the
+traceback, once a window, and raises it again so Gradio tells the page as before; a
+cancelled event is no `Exception` and never reaches it. A thread of this extension's
+that stops on an error is the other: a `threading.excepthook`, chained to the one
+before it, writes *a background thread (<name>) stopped on an error* the same way.
+Both come off at script unload, Gradio's function and the earlier hook put back.
+
+Tests: `tests/test_log_shown.py` (the module, `ui.notice` and `ui.failure`, the runs,
+LoRA Details, Creative Mode, the Gallery Quadrant, and the wrapper and the hook against
+a stand-in of `gradio.route_utils`), and `tests/test_log_uncaught_live.py`, which runs
+`tests/live/log_uncaught_live.py` on a real Gradio 4.40 server when `MC_GRADIO_PYTHON`
+names one: a queued event and a `queue=False` event that raise are one ERROR line each
+with its traceback, a second failure is no second line, the page is told it failed, an
+event that answers is answered, and once the wrapper is off nothing is written.
+Seventy-three mutations of the server side each fail a test, and six of the wrapper
+-- the failure swallowed, one key for every event, nothing wrapped, nothing put back,
+WARNING for ERROR, no traceback -- each fail the live check.
+
+## 56. Docked until the reader scrolls (6 December 2026)
+
+> "the chat conversation view keep undocking from bottom, so i have to keep
+> tapping jump to last reply to see whats new. Please make it so it always shows
+> the last reply unless I explicitly scroll. It seems like a screen resize or
+> window resize or some other actions cause it to lose the dock. I need to dock
+> the stick until I explicitly start scrolling the page."
+
+The rule is the Forge Assistant's (docs/22 §3.62), written here in
+`javascript/llm_studio.js`: `watch`, `scrolled`, `wheeled`, `hold`, `letGo`,
+`follow`, `paintDock`, `observeContent`. What undocked LLM Studio's transcript
+was what undocked the panel's -- a gesture read as leaving before it scrolled
+anything (a wheel turned up, Ctrl with the wheel, a finger's 4 px, ↑, Page Up,
+Home), and the browser's scroll anchoring -- and two things of its own:
+
+- **Its scroller, while a reply was pending.** `scroller()` took the first box
+  that overflowed. While a reply is pending Gradio 4.40's Chatbot draws a line
+  for screen readers (`span.sr-only`, absolutely placed) after the messages;
+  its containing block is the wrapper *around* the scroller, so the wrapper and
+  the transcript's own box -- `overflow: hidden`, style.css -- overflowed by
+  the whole thread for as long as it showed, and the transcript's own box was
+  taken. A script can scroll a box the reader cannot: moved to its end, it
+  carried the whole transcript up out of its frame (26 of about 120 frames of
+  a streamed reply on the test page), and a second dock state on it, docked,
+  painted Jump to latest hidden against the first. Only a box the browser lets
+  the reader scroll is the scroller now (`scrollable`: `overflow-y` auto,
+  scroll or overlay; a page with no styles to ask is taken at its overflow).
+- **Changes of size it did not hear.** The holder alone was observed; a
+  message that grew with no node added -- a picture, a formula, a row shown by
+  a class -- moved the end and nothing followed. The scroller and what it holds
+  are observed too (`observeContent`, observed again only when they change).
+
+**The rule**: undocked only by a scroll the reader makes, upward and away from
+the end -- theirs when their hand was heard in the last `HOLD_MS` (300 ms: a
+wheel turned up, a finger, a press, a key that reads back) or when the box and
+its content were as they were (`note`); any other scroll is the layout's and,
+docked, the transcript goes back to its end. The hand holds the transcript
+still and is let go of 300 ms after it was last heard (`letGoLater`, one timer
+at a time), when a docked transcript goes to the latest. Ctrl or Cmd with the
+wheel is ignored, two fingers are a pinch, a wheel or one finger pushing down
+at the end docks. No scroll anchoring while docked (`overflow-anchor: none`
+inline, given back while reading). Jump to latest and a thread opened drop the
+hold.
+
+**Verified.** `tests/test_llm_studio_js.py::TestDockedUntilTheReaderScrolls`
+(21, with a clock and timers the scenario moves) and the anchoring and jump
+tests before it, translated where a gesture used to leave; the harnesses are
+handed to node on standard input, because the script and a harness together
+passed Linux's 128 KiB limit on one argument. On a real Gradio 4.40 page in
+Chromium, `tests/live/llm_studio_dock_live.py` (run by
+`tests/test_llm_studio_dock_live.py` when `MC_GRADIO_PYTHON` names a venv, on
+stock 4.40 and, with `MC_FORGE_ROOT`, on Forge's patched bundle): the panel's
+own layout -- the workspace the script measures to the window, its stage, the
+Chatbot, a composer -- opened at the end; four window sizes; a message above
+that grows and shrinks; a reply streamed through Gradio's queue, every frame
+drawn at the end and never undocked, the transcript's own box never scrolled; a
+wheel that scrolls nothing (with Ctrl and without); a press during which a reply
+lands, held and then followed; a wheel that scrolls up (undocked, the anchoring
+back, Jump to latest shown); a reply and a resize while reading (nothing moved);
+Jump to latest, and the next reply followed. On the previous script the
+transcript's own box was scrolled in 26 frames of the stream and the wheel that
+scrolled nothing undocked it, the next reply left unfollowed. Mutations of the
+rule each fail a node test. Not run in a Gecko build or on the user's machine.

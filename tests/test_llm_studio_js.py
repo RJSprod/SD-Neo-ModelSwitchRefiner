@@ -146,7 +146,9 @@ def published(top: int = 240, window: int = 900, scrolled: int = 0,
         .replace("TRAILING", json.dumps(trailing))
         .replace("SCROLLED", json.dumps(scrolled))
     )
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    # On standard input, not as `-e`: Linux takes no single argument over
+    # 128 KiB (MAX_ARG_STRLEN), and the script with a harness round it is more.
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -269,6 +271,9 @@ globalThis.setTimeout = (fn) => { fn(); return 0; };
 // Swallowed rather than run: a real interval keeps node alive after the
 // harness has printed its answer, and neither harness is about the clock.
 globalThis.setInterval = () => 0;
+// The clock the reader's hand is timed by, moved only by a {wait} step.
+let now = 1000;
+globalThis.performance = {now: () => now};
 globalThis.MutationObserver = function (callback) {
     mutations.push(callback);
     this.observe = () => {};
@@ -285,7 +290,9 @@ loaded.forEach((fn) => fn());
 
 // What the reader did, if anything, in order: a number is a scroll to that
 // position, reported the way a browser reports it; {wheel: dy} is a wheel
-// turned, which a browser reports before it scrolls anything.
+// turned, which a browser reports before it scrolls anything; {wait: ms} is
+// time passing; {box: px} is the box made that tall by the layout, which
+// fires no scroll when the position needs no clamping.
 const steps = READER_SCROLL_TOP === null ? []
     : (Array.isArray(READER_SCROLL_TOP) ? READER_SCROLL_TOP : [READER_SCROLL_TOP]);
 for (const step of steps) {
@@ -294,6 +301,10 @@ for (const step of steps) {
         scrollListeners.forEach((fn) => fn());
     } else if (step && typeof step.wheel === "number") {
         (listeners.wheel || []).forEach((fn) => fn({deltaY: step.wheel, deltaMode: 0}));
+    } else if (step && typeof step.wait === "number") {
+        now += step.wait;
+    } else if (step && typeof step.box === "number") {
+        bubbles.clientHeight = step.box;
     }
 }
 
@@ -316,7 +327,7 @@ def arrival(start: int = 600, reader=None, grown: int = 1600, collapse: bool = F
         .replace("GROWN_HEIGHT", json.dumps(grown))
         .replace("COLLAPSE", "true" if collapse else "false")
     )
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -344,26 +355,50 @@ class TestAnchoringTheTranscript:
         scrolled up less than that back at the end with every chunk."""
         assert arrival(start=600, reader=550, grown=1600)["scrollTop"] == 550
 
-    def test_a_wheel_upward_undocks_before_anything_has_scrolled(self):
-        """A chunk can land between the wheel and the scroll it causes."""
+    def test_a_chunk_that_lands_between_the_wheel_and_its_scroll_waits_for_it(self):
+        """A chunk can land between the wheel and the scroll it causes: the
+        wheel is the reader's hand on the transcript, and nothing is followed
+        out from under it."""
         assert arrival(start=600, reader=[{"wheel": -3}], grown=1600)["scrollTop"] == 600
+
+    def test_a_wheel_upward_that_scrolls_nothing_leaves_the_reader_docked(self):
+        """2026-12-06: "make it so it always shows the last reply unless I
+        explicitly scroll". A wheel is not a scroll -- a brush of a touchpad,
+        a zoom -- and once the hand has let go, a reader it never moved is
+        still at the end and follows the next reply."""
+        landed = arrival(start=600, reader=[{"wheel": -3}, {"wait": 400}], grown=1600)
+
+        assert landed["scrollTop"] == 1600
 
     def test_a_wheel_downward_does_not_undock(self):
         assert arrival(start=600, reader=[{"wheel": 100}], grown=1600)["scrollTop"] == 1600
 
     def test_reaching_the_end_again_docks_again(self):
-        landed = arrival(start=600, reader=[{"wheel": -100}, 300, 590, 600], grown=1600)
+        landed = arrival(start=600, reader=[{"wheel": -100}, 300, 590, 600, {"wait": 400}],
+                         grown=1600)
 
         assert landed["scrollTop"] == 1600
+
+    def test_while_the_hand_is_still_on_it_a_reply_waits(self):
+        landed = arrival(start=600, reader=[{"wheel": -100}, 300, 590, 600], grown=1600)
+
+        assert landed["scrollTop"] == 600
 
     def test_most_of_the_way_down_is_not_the_end(self):
         assert arrival(start=600, reader=[300, 590], grown=1600)["scrollTop"] == 590
 
     def test_a_wheel_downward_at_the_end_docks_without_a_scroll(self):
-        """At the very end nothing can scroll, so no scroll event comes."""
-        landed = arrival(start=600, reader=[{"wheel": -100}, {"wheel": 100}], grown=1600)
+        """At the very end nothing can scroll, so no scroll event comes. The
+        reader is undocked and at the end once the box has grown to meet them
+        (a composer that shrank), which moves nothing and fires nothing."""
+        landed = arrival(start=600, reader=[590, {"box": 410}, {"wheel": 100}], grown=1600)
 
         assert landed["scrollTop"] == 1600
+
+    def test_undocked_at_the_end_it_stays_undocked_until_the_reader_pushes(self):
+        landed = arrival(start=600, reader=[590, {"box": 410}], grown=1600)
+
+        assert landed["scrollTop"] == 590
 
     def test_a_reader_who_has_scrolled_away_is_left_where_they_are(self):
         landed = arrival(start=600, reader=120, grown=1600)
@@ -473,7 +508,7 @@ def clock(steps: list[dict]) -> list:
     """What the readout said at each step, driving the script's own timer."""
     harness = (CLOCK.replace("SOURCE", SCRIPT.read_text())
                .replace("STEPS", json.dumps(steps)))
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -616,7 +651,7 @@ def opened(top: int, height: int, view: int = 400, scrolled: int = 0,
                .replace("HEIGHT", json.dumps(height))
                .replace("VIEW", json.dumps(view))
                .replace("SCROLLED", json.dumps(scrolled)))
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -1045,7 +1080,7 @@ def row(bubbles=(("assistant", "reply 0"),), rehearsal: str = "", voice_box: boo
                .replace("__SETUP__", setup)
                .replace("__SHAPE__", json.dumps(shape))
                .replace("__VOICE_BOX__", "true" if voice_box else "false"))
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -1680,7 +1715,7 @@ def footer(options="{}", after=""):
     harness = (FOOTER.replace("SOURCE", SCRIPT.read_text())
                .replace("__OPTS__", declared.replace("OPTIONS", options or "{}"))
                .replace("__AFTER__", after))
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -1800,7 +1835,7 @@ console.log(JSON.stringify({opened, wired: Object.keys(elements["mc-llm-chat-att
 
 def picker(press: str = "") -> dict:
     harness = PICKER.replace("SOURCE", SCRIPT.read_text()).replace("__PRESS__", press)
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -1919,7 +1954,7 @@ def dialog(scenario: str = "", extra: str = "", showing: bool = False,
                .replace("__EXTRA__", extra)
                .replace("ROW_SHOWING", "true" if showing else "false")
                .replace("WITH_EDITOR", "true" if with_editor else "false"))
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -2282,7 +2317,7 @@ SCENARIO
 
 def jumping(scenario: str) -> dict:
     harness = JUMP.replace("SOURCE", SCRIPT.read_text()).replace("SCENARIO", scenario)
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
@@ -2353,3 +2388,468 @@ class TestJumpToLatest:
 
         assert found["before"]["top"] == 1600, "the reply could not be followed while hidden"
         assert found["shown"] == {"top": 2500, "hidden": True}
+
+
+# --------------------------------------------------------------------------- #
+# Docked until the reader scrolls (2026-12-06)
+# --------------------------------------------------------------------------- #
+#
+# "make it so it always shows the last reply unless I explicitly scroll. It
+# seems like a screen resize or window resize or some other actions cause it
+# to lose the dock. I need to dock the stick until I explicitly start
+# scrolling the page." A browser's box this time, with the things the old
+# rule read as the reader leaving: a scroll the layout made (a window turned,
+# a page zoomed), a wheel with Ctrl held, a finger that trembled, two fingers,
+# a key -- and a clock, so the reader's hand can be let go.
+
+DOCK = r"""
+const mutations = [];
+const resizes = [];
+const observed = new Set();
+const listeners = {};
+
+function made(tag) {
+    const node = {tagName: tag.toUpperCase(), hidden: false, attributes: {}, handlers: {},
+                  classList: {names: new Set(), contains(n) { return this.names.has(n); }},
+                  setAttribute(k, v) { this.attributes[k] = String(v); },
+                  getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; },
+                  addEventListener(kind, fn) { (this.handlers[kind] = this.handlers[kind] || []).push(fn); }};
+    Object.defineProperty(node, "className", {set(v) { v.split(/\s+/).forEach((n) => node.classList.names.add(n)); }});
+    return node;
+}
+
+const box = {height: 2000, client: 400, top: 1600};
+const content = {tagName: "DIV", name: "the messages"};
+const bubbles = {
+    tagName: "DIV", dataset: {}, style: {}, children: [content],
+    querySelectorAll: () => [], querySelector: () => null,
+    addEventListener: (kind, fn) => { (listeners[kind] = listeners[kind] || []).push(fn); },
+};
+Object.defineProperties(bubbles, {
+    scrollHeight: {get: () => box.height},
+    clientHeight: {get: () => box.client},
+    scrollTop: {get: () => box.top,
+                set: (v) => { box.top = Math.max(0, Math.min(v, box.height - box.client)); }},
+});
+
+const marker = {getAttribute: (k) => (k === "data-mc-key" ? "thread-a:0123456789ab" : null)};
+const holder = {
+    tagName: "DIV", dataset: {}, offsetParent: {}, children: [],
+    style: {setProperty() {}, removeProperty() {}, getPropertyValue: () => ""},
+    scrollHeight: 400, clientHeight: 400, scrollTop: 0,
+    querySelectorAll: () => [bubbles],
+    querySelector: (selector) => (selector === ".mc-llm-meta" ? marker : null),
+    appendChild(child) { this.children.push(child); return child; },
+    addEventListener() {},
+    getBoundingClientRect: () => ({top: 240, height: 400, bottom: 0, left: 0, right: 0}),
+};
+
+globalThis.document = {
+    documentElement: {scrollTop: 0, getAttribute: () => null, setAttribute() {}, removeAttribute() {}},
+    querySelector: (selector) => (selector === "#mc-llm-chat-transcript" ? holder : null),
+    createElement: (tag) => made(tag),
+    addEventListener() {},
+    readyState: "complete",
+};
+globalThis.window = globalThis;
+globalThis.innerHeight = 900;
+globalThis.scrollY = 0;
+globalThis.addEventListener = () => {};
+// A clock that moves only when a scenario waits, and timers that run then.
+let now = 1000;
+const timers = [];
+globalThis.performance = {now: () => now};
+globalThis.setTimeout = (fn, ms) => { timers.push({at: now + (Number(ms) || 0), fn}); return timers.length; };
+globalThis.clearTimeout = () => {};
+globalThis.setInterval = () => 0;
+globalThis.MutationObserver = function (callback) { mutations.push(callback); this.observe = () => {}; };
+globalThis.ResizeObserver = function (callback) {
+    resizes.push(callback);
+    this.observe = (node) => observed.add(node);
+    this.unobserve = (node) => observed.delete(node);
+};
+globalThis.gradioApp = () => globalThis.document;
+const loaded = [];
+globalThis.onUiLoaded = (fn) => loaded.push(fn);
+globalThis.onAfterUiUpdate = () => {};
+
+SOURCE
+
+SETUP
+
+loaded.forEach((fn) => fn());
+
+const fire = (kind, event) => (listeners[kind] || []).forEach((fn) => fn(event || {}));
+const jump = () => holder.children.find((c) => c.classList.contains("mc-llm-jump")) || null;
+// The reader's scroll, or the layout's: a new position, and -- when the
+// layout moved it -- the box and content it moved with.
+const scrollTo = (top) => { bubbles.scrollTop = top; fire("scroll"); };
+const layout = (change) => {
+    if (typeof change.height === "number") box.height = change.height;
+    if (typeof change.client === "number") box.client = change.client;
+    if (typeof change.top === "number") bubbles.scrollTop = change.top;
+    fire("scroll");
+};
+const wheel = (dy, keys) => fire("wheel", Object.assign({deltaY: dy, deltaMode: 0}, keys || {}));
+const touch = (kind, ys) => fire(kind, {touches: (ys || []).map((y) => ({clientY: y}))});
+const key = (name, target, keys) => fire("keydown", Object.assign({key: name, target: target || bubbles}, keys || {}));
+const arrive = (height) => { box.height = height; mutations.forEach((fn) => fn([])); };
+const resize = () => resizes.forEach((fn) => fn([]));
+const wait = (ms) => {
+    const until = now + ms;
+    for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        const next = timers[0];
+        if (!next || next.at > until) break;
+        timers.shift();
+        now = Math.max(now, next.at);
+        next.fn();
+    }
+    now = until;
+};
+const end = () => box.height - box.client;
+const seen = () => ({top: bubbles.scrollTop, end: end(), docked: !!(bubbles.mcLlmAnchor || {}).pinned,
+                     hidden: jump() ? jump().hidden : null, anchoring: bubbles.style.overflowAnchor || ""});
+
+SCENARIO
+"""
+
+
+def docking(scenario: str, setup: str = "") -> dict:
+    """Run ``scenario`` on the stand-in transcript; ``setup`` runs before the script wires it."""
+    harness = (DOCK.replace("SOURCE", SCRIPT.read_text()).replace("SETUP", setup)
+               .replace("SCENARIO", scenario))
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+class TestDockedUntilTheReaderScrolls:
+    """Only a scroll the reader makes undocks; the rest keeps the latest reply
+    on screen."""
+
+    def test_a_box_the_reader_cannot_scroll_is_never_the_scroller(self):
+        """While a reply is pending Gradio 4.40 draws a line for screen readers
+        after the messages, absolutely placed against the wrapper around the
+        scroller, and the wrapper and the transcript's own box -- overflow:
+        hidden -- overflow by the whole thread. Taking the first box that
+        overflowed, the script scrolled the transcript's own box: the whole
+        transcript went up out of its frame, and a second dock state on it
+        fought the first over Jump to latest (seen on a real Gradio 4.40 page,
+        tests/live/llm_studio_dock_live.py). Only a box the browser lets the
+        reader scroll is the scroller."""
+        found = docking("""
+            arrive(2600);
+            console.log(JSON.stringify({holder: holder.scrollTop, wrapper: wrapper.scrollTop,
+                                        holderWatched: !!holder.mcLlmAnchor,
+                                        wrapperWatched: !!wrapper.mcLlmAnchor, seen: seen()}));
+        """, setup="""
+            holder.scrollHeight = 6000;
+            const wrapper = {tagName: "DIV", dataset: {}, style: {}, children: [bubbles],
+                             scrollHeight: 6000, clientHeight: 400, scrollTop: 0,
+                             querySelectorAll: () => [], querySelector: () => null,
+                             addEventListener() {}};
+            holder.querySelectorAll = () => [wrapper, bubbles];
+            const overflowOf = new Map([[holder, "hidden"], [wrapper, "visible"], [bubbles, "auto"]]);
+            globalThis.getComputedStyle = (node) => ({overflowY: overflowOf.get(node) || "visible"});
+        """)
+
+        assert found["holder"] == 0 and found["wrapper"] == 0
+        assert found["holderWatched"] is False and found["wrapperWatched"] is False
+        assert found["seen"]["docked"] is True
+        assert found["seen"]["top"] == found["seen"]["end"] == 2200
+
+    def test_a_scroll_the_layout_made_is_not_the_reader_leaving(self):
+        """A phone turned: the box shorter, the messages shorter for the wider
+        line, and the browser's scroll moved upward with them -- the move the
+        old rule read as the reader scrolling away. It goes back to the end."""
+        found = docking("""
+            const before = seen();
+            layout({height: 1700, client: 260, top: 1200});
+            console.log(JSON.stringify({before, turned: seen()}));
+        """)
+
+        assert found["before"]["docked"] is True
+        assert found["turned"]["docked"] is True
+        assert found["turned"]["top"] == found["turned"]["end"] == 1440
+        assert found["turned"]["hidden"] is True
+
+    def test_a_scroll_with_nothing_else_changed_is_still_the_readers(self):
+        """A scroll bar dragged in a browser that tells the page nothing of the
+        press, a search that went to a word: no hand heard, the box and the
+        content as they were -- somebody scrolled."""
+        found = docking("""
+            scrollTo(900);
+            arrive(2600);
+            console.log(JSON.stringify(seen()));
+        """)
+
+        assert found["docked"] is False
+        assert found["top"] == 900
+        assert found["hidden"] is False
+
+    def test_ctrl_and_the_wheel_zoom_and_hold_nothing(self):
+        """A touchpad's pinch arrives as a wheel with Ctrl held: the page
+        zooms, the transcript does not scroll, and the next reply is followed
+        at once."""
+        found = docking("""
+            wheel(-120, {ctrlKey: true});
+            arrive(2600);
+            const zoomed = seen();
+            wheel(-120, {metaKey: true});
+            arrive(3000);
+            console.log(JSON.stringify({zoomed, again: seen()}));
+        """)
+
+        assert found["zoomed"]["docked"] is True and found["zoomed"]["top"] == 2200
+        assert found["again"]["top"] == 2600
+
+    def test_a_tap_that_trembles_is_not_a_scroll(self):
+        """A finger trembles a few pixels in a tap; the old rule took four of
+        them down the glass for leaving, and the reader was undocked by a tap
+        on a message."""
+        found = docking("""
+            touch("touchstart", [300]);
+            touch("touchmove", [306]);
+            touch("touchmove", [309]);
+            touch("touchend", []);
+            const tapped = seen();
+            arrive(2600);
+            const during = seen();
+            wait(400);
+            console.log(JSON.stringify({tapped, during, after: seen()}));
+        """)
+
+        assert found["tapped"]["docked"] is True and found["tapped"]["hidden"] is True
+        assert found["during"]["top"] == 1600, "nothing is followed while the hand is on it"
+        assert found["after"] == {"top": 2200, "end": 2200, "docked": True, "hidden": True,
+                                  "anchoring": "none"}
+
+    def test_two_fingers_are_a_pinch(self):
+        found = docking("""
+            touch("touchstart", [300, 500]);
+            touch("touchmove", [340, 460]);
+            touch("touchmove", [380, 420]);
+            touch("touchend", []);
+            wait(400);
+            arrive(2600);
+            console.log(JSON.stringify(seen()));
+        """)
+
+        assert found["docked"] is True and found["top"] == 2200
+
+    def test_a_finger_that_scrolls_undocks_and_a_reply_meanwhile_waits(self):
+        found = docking("""
+            touch("touchstart", [300]);
+            touch("touchmove", [340]);
+            arrive(2600);                    // before the scroll the finger makes
+            const before = seen();
+            scrollTo(1560);
+            touch("touchend", []);
+            wait(400);
+            arrive(3000);
+            console.log(JSON.stringify({before, after: seen()}));
+        """)
+
+        assert found["before"]["top"] == 1600 and found["before"]["docked"] is True
+        assert found["after"]["docked"] is False
+        assert found["after"]["top"] == 1560
+        assert found["after"]["hidden"] is False
+
+    def test_the_hand_let_go_puts_the_latest_on_screen_by_itself(self):
+        """A reply that landed while the hand was on the transcript, and no
+        other after it: the end is caught up with when the hand lets go, not
+        at the next reply."""
+        found = docking("""
+            wheel(-3);
+            arrive(2600);
+            const held = seen();
+            wait(350);
+            console.log(JSON.stringify({held, settled: seen()}));
+        """)
+
+        assert found["held"]["top"] == 1600
+        assert found["settled"]["top"] == 2200 and found["settled"]["docked"] is True
+
+    def test_scrolls_the_hand_makes_keep_it_held(self):
+        found = docking("""
+            wheel(-120);
+            wait(200);
+            scrollTo(1500);
+            wait(200);
+            scrollTo(1600);                  // back down to the end: docked again
+            wait(200);
+            arrive(2600);
+            const still = seen();
+            wait(200);
+            console.log(JSON.stringify({still, after: seen()}));
+        """)
+
+        assert found["still"]["top"] == 1600, "the hand was heard 200 ms ago"
+        assert found["after"]["top"] == 2200
+
+    def test_a_press_on_the_transcript_holds_it(self):
+        """A press on its scroll bar comes before the drag."""
+        found = docking("""
+            fire("pointerdown", {});
+            arrive(2600);
+            const pressed = seen();
+            scrollTo(1200);
+            console.log(JSON.stringify({pressed, dragged: seen()}));
+        """)
+
+        assert found["pressed"]["top"] == 1600
+        assert found["dragged"]["docked"] is False
+
+    def test_a_key_that_reads_back_holds_it_and_typing_does_not(self):
+        found = docking("""
+            const field = {tagName: "TEXTAREA"};
+            key("ArrowUp", field);
+            arrive(2600);
+            const typed = seen();
+            key("ArrowUp", undefined, {ctrlKey: true});
+            arrive(2800);
+            const chord = seen();
+            key("PageUp");
+            arrive(3000);
+            console.log(JSON.stringify({typed, chord, read: seen()}));
+        """)
+
+        assert found["typed"]["top"] == 2200
+        assert found["chord"]["top"] == 2400
+        assert found["read"]["top"] == 2400, "held for the scroll the key makes"
+
+    def test_every_change_of_size_puts_a_docked_reader_at_the_end(self):
+        """Not only the holder's: the scroller's own box, and what it holds --
+        a picture or a formula that grows changes no node the MutationObserver
+        hears."""
+        found = docking("""
+            const watched = [observed.has(holder), observed.has(bubbles), observed.has(content)];
+            box.height = 2300;               // a picture arrived in a message
+            resize();
+            const grown = seen();
+            box.client = 300;                // the composer grew a line
+            resize();
+            console.log(JSON.stringify({watched, grown, shrunk: seen()}));
+        """)
+
+        assert found["watched"] == [True, True, True]
+        assert found["grown"]["top"] == 1900
+        assert found["shrunk"]["top"] == 2000
+
+    def test_no_scroll_anchoring_while_docked(self):
+        """The browser's anchoring moves the scroll when content above the fold
+        changes -- the move that read as the reader leaving. Docked it is off;
+        reading it is the browser's again."""
+        found = docking("""
+            const docked = seen().anchoring;
+            scrollTo(900);
+            const reading = seen().anchoring;
+            scrollTo(1600);
+            console.log(JSON.stringify({docked, reading, back: seen().anchoring}));
+        """)
+
+        assert found == {"docked": "none", "reading": "", "back": "none"}
+
+    def test_jump_to_latest_is_not_held_back_by_the_hand(self):
+        found = docking("""
+            wheel(-120);
+            scrollTo(900);
+            (jump().handlers.click || []).forEach((fn) => fn({}));
+            arrive(2600);
+            console.log(JSON.stringify(seen()));
+        """)
+
+        assert found["top"] == 2200 and found["docked"] is True
+
+    def test_a_finger_set_down_holds_before_it_moves(self):
+        found = docking("""
+            touch("touchstart", [300]);
+            arrive(2600);
+            console.log(JSON.stringify(seen()));
+        """)
+
+        assert found["top"] == 1600
+
+    def test_a_finger_that_keeps_moving_keeps_holding(self):
+        """A slow drag: each move is the hand heard again."""
+        found = docking("""
+            touch("touchstart", [300]);
+            wait(250);
+            touch("touchmove", [302]);
+            wait(250);
+            arrive(2600);
+            console.log(JSON.stringify(seen()));
+        """)
+
+        assert found["top"] == 1600
+
+    def test_a_finger_pushing_up_at_the_end_docks_and_a_second_finger_does_not(self):
+        """Undocked and at the end once the box grew to meet the reader. A
+        move that lists a second finger -- one set down outside the
+        transcript, its touches in no order -- is no push."""
+        found = docking("""
+            scrollTo(1590);
+            box.client = 410;                // the end comes to the reader
+            const undocked = seen().docked;
+            touch("touchstart", [300]);
+            touch("touchmove", [280, 600]);
+            const two = seen().docked;
+            touch("touchmove", [290]);
+            console.log(JSON.stringify({undocked, two, pushed: seen().docked}));
+        """)
+
+        assert found == {"undocked": False, "two": False, "pushed": True}
+
+    def test_a_re_render_that_collapses_it_under_the_hand_is_still_put_back(self):
+        """A full re-render empties the list for an instant and the scroll is
+        clamped to the top; with the hand on the transcript nothing is
+        followed, but that is not the reader's doing either."""
+        found = docking("""
+            wheel(-3);
+            box.top = 0;
+            arrive(2000);
+            console.log(JSON.stringify(seen()));
+        """)
+
+        assert found["top"] == 1600
+
+    def test_after_a_reply_is_followed_a_scroll_with_no_hand_is_still_the_readers(self):
+        """The follow writes down the content it moved in, so the reader's next
+        scroll is not taken for the layout's."""
+        found = docking("""
+            arrive(2600);
+            scrollTo(900);
+            console.log(JSON.stringify(seen()));
+        """)
+
+        assert found["docked"] is False and found["top"] == 900
+
+    def test_a_hand_heard_again_while_waiting_is_let_go_of_when_it_last_stopped(self):
+        """The hold's one timer runs out while the hand is still being heard:
+        it waits again for what is left, rather than forgetting the end."""
+        found = docking("""
+            wheel(-120);                     // the hand, and its timer
+            wait(200);
+            fire("pointerdown", {});         // heard again while the timer waits
+            wait(150);                       // the first timer runs out
+            arrive(2600);
+            const held = seen().top;
+            wait(200);
+            console.log(JSON.stringify({held, after: seen().top}));
+        """)
+
+        assert found == {"held": 1600, "after": 2200}
+
+    def test_messages_drawn_again_are_observed_again(self):
+        """Gradio can draw the scroller's contents anew: the new box is the one
+        whose size says where the end is."""
+        found = docking("""
+            const again = {tagName: "DIV", name: "the messages, drawn again"};
+            bubbles.children = [again];
+            arrive(2600);
+            console.log(JSON.stringify({again: observed.has(again), old: observed.has(content)}));
+        """)
+
+        assert found == {"again": True, "old": False}

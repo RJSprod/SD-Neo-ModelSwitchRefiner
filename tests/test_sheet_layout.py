@@ -663,6 +663,182 @@ class TestTheSystemPromptEditor:
 
 
 # --------------------------------------------------------------------------- #
+# Its red lines, in the extension's log
+# --------------------------------------------------------------------------- #
+
+
+LISTEN = """() => {
+    window.shown = [];
+    window.mcShown = {say: (text, kind, where) => { window.shown.push({text, kind, where}); return true; }};
+    return true;
+}"""
+
+
+class TestItsRedLinesAreLogged:
+    """"i need all errors in logs. it flashes some red text but you don't see
+    it in logs?" (the user, 2026-12-06): what a sheet draws in red goes to
+    ``mcShown.say`` -- the extension's log, ``javascript/mc_shown.js`` --
+    named for the sheet, and what it draws otherwise does not."""
+
+    def test_a_refusal_on_the_message_line_is_an_error_and_a_status_is_nothing(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.evaluate(LISTEN)
+            open_instructions(page, variant="fl2va", mode="text")
+            page.evaluate("() => { const box = document.querySelector('.mc-sheet-text'); box.value = '  '; "
+                          "box.dispatchEvent(new Event('input')); }")
+            page.locator(".mc-sheet-save").click()
+            page.evaluate("() => { const box = document.querySelector('.mc-sheet-text'); box.value = 'Mine.'; "
+                          "box.dispatchEvent(new Event('input')); }")
+            page.locator(".mc-sheet-save").click()
+            page.wait_for_function("() => sp.state().view.source === 'override'")
+
+            assert page.evaluate("shown") == [{
+                "text": "A system prompt cannot be blank. Restore default puts the shipped one back.",
+                "kind": "error", "where": "the pop-over (system-prompt)"}]
+            assert page.evaluate("document.querySelector('.mc-sheet-message').textContent") != ""
+        finally:
+            close_page(page, served)
+
+    def test_the_message_line_says_red_as_an_error_and_warn_as_a_warning(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.evaluate(LISTEN)
+            page.evaluate("""() => { const sheet = mcSheet.open({name: 'probe', title: 'Probe'});
+                sheet.say('Careful: the set is not saved.', 'warn'); sheet.say('It broke.', true);
+                sheet.say('Saved.'); sheet.say(''); sheet.close(); }""")
+
+            assert page.evaluate("shown") == [
+                {"text": "Careful: the set is not saved.", "kind": "warn", "where": "the pop-over (probe)"},
+                {"text": "It broke.", "kind": "error", "where": "the pop-over (probe)"},
+            ]
+        finally:
+            close_page(page, served)
+
+    def test_a_log_that_throws_never_keeps_the_line_off_the_sheet(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.evaluate("() => { window.mcShown = {say() { throw new Error('the log is gone'); }}; }")
+            drawn = page.evaluate("""() => { const sheet = mcSheet.open({name: 'probe', title: 'Probe'});
+                sheet.say('It broke.', true);
+                const message = document.querySelector('.mc-sheet-message');
+                const found = {text: message.textContent, hidden: message.hidden};
+                sheet.close(); return found; }""")
+
+            assert drawn == {"text": "It broke.", "hidden": False}
+        finally:
+            close_page(page, served)
+
+    def test_a_stale_key_is_an_error_in_the_log(self, browser):
+        page, served = open_page(browser, key="a-key-from-before-a-restart")
+        try:
+            page.evaluate(LISTEN)
+            open_instructions(page, variant="fl2va", mode="text")
+
+            [said] = page.evaluate("shown")
+            assert said["kind"] == "error" and "Reload the page" in said["text"]
+            assert said["where"] == "the pop-over (system-prompt)"
+        finally:
+            close_page(page, served)
+
+    def test_a_writer_drawn_in_red_is_a_warning(self, browser, monkeypatch):
+        monkeypatch.setattr(route, "availability",
+                            lambda: {"state": "blocked", "text": "No language model is set up."})
+        page, served = open_page(browser)
+        try:
+            page.evaluate(LISTEN)
+            open_instructions(page, variant="fl2va", mode="text")
+
+            assert page.evaluate("shown") == [{"text": "No language model is set up.", "kind": "warn",
+                                               "where": "the pop-over (system-prompt)"}]
+        finally:
+            close_page(page, served)
+
+    @pytest.mark.parametrize("plan, said", [
+        ({"ok": False, "message": "Enhance needs a first frame."}, "Enhance needs a first frame."),
+        ({"ok": True, "available": False, "availability": {"text": "No language model is set up."}},
+         "No language model is set up."),
+    ], ids=["refused", "unavailable"])
+    def test_an_enhancer_that_cannot_write_now_is_a_warning(self, browser, plan, said):
+        page, served = open_page(browser)
+        try:
+            page.evaluate(LISTEN)
+            page.evaluate(ENHANCER, {"plan": plan})
+            page.wait_for_function("() => document.querySelector('.mc-sheet-info').dataset.state === 'blocked'")
+
+            assert page.evaluate("shown") == [{"text": said, "kind": "warn",
+                                               "where": "the pop-over (wangp-prompt)"}]
+        finally:
+            close_page(page, served)
+
+    @pytest.mark.parametrize("ending, logged", [
+        ("failed", "Not enhanced: The enhancement failed."),
+        ("lost", "Not enhanced: The enhancement failed."),
+        ("cancelled", None),
+        ("refused", "Not enhanced: Enhance is busy with another prompt."),
+    ])
+    def test_an_enhancement_that_failed_is_an_error_and_one_stopped_is_nothing(self, browser, ending, logged):
+        page, served = open_page(browser)
+        try:
+            page.evaluate(LISTEN)
+            page.evaluate(ENHANCER, {"refuse": "Enhance is busy with another prompt." if ending == "refused" else ""})
+            page.wait_for_function("() => document.querySelector('.mc-sheet-info').dataset.state === 'ready'")
+            page.locator(".mc-sheet-enhance").click()
+            if ending != "refused":
+                page.wait_for_function("() => writer.statuses >= 1", timeout=10000)
+                page.evaluate("(state) => { writer.state = state; }", ending)
+            page.wait_for_function("() => ['failed', 'lost', 'cancelled'].includes(mcSheet.top().state().state)",
+                                   timeout=10000)
+
+            assert page.evaluate("shown") == ([] if logged is None else [
+                {"text": logged, "kind": "error", "where": "the pop-over (wangp-prompt)"}])
+        finally:
+            close_page(page, served)
+
+    def test_an_enhancement_forge_stopped_answering_about_is_an_error(self, browser):
+        page, served = open_page(browser)
+        try:
+            page.evaluate(LISTEN)
+            page.evaluate(ENHANCER, {})
+            page.wait_for_function("() => document.querySelector('.mc-sheet-info').dataset.state === 'ready'")
+            page.evaluate("() => { writer.silent = true; }")
+            page.locator(".mc-sheet-enhance").click()
+            page.wait_for_function("() => mcSheet.top().state().state === 'lost'", timeout=30000)
+
+            assert page.evaluate("shown") == [{"text": "Not enhanced: Forge stopped answering about this "
+                                                       "enhancement.", "kind": "error",
+                                               "where": "the pop-over (wangp-prompt)"}]
+        finally:
+            close_page(page, served)
+
+
+# Mini Paint's Send to WanGP editor, as MINI_PAINT_PROMPT stands in for it, with
+# what the scenario sets: the plan, a refusal at the start, a status line that
+# says nothing (`silent`), the state the writer reports.
+ENHANCER = """(setup) => {
+    window.writer = Object.assign({
+        plan: {ok: true, available: true, variant: "ref2va", mode: "image",
+               variant_label: "MiniMax H3 Ref2VA", described: ["the reference"]},
+        state: "running", refuse: "", silent: false, statuses: 0}, setup || {});
+    window.promptSheet = mcSheet.prompt({
+        name: "wangp-prompt", title: "Prompt", subtitle: "Send to WanGP", text: "a lighthouse",
+        done: () => {}, cancel: () => {},
+        enhance: {
+            plan: () => Promise.resolve(window.writer.plan),
+            start: () => Promise.resolve(window.writer.refuse ? {ok: false, message: window.writer.refuse}
+                : {ok: true, llm_id: "llm-1", variant_label: "MiniMax H3 Ref2VA", described: ["the reference"],
+                   override: false}),
+            status: () => { window.writer.statuses += 1;
+                            return Promise.resolve(window.writer.silent ? {ok: false}
+                                : {ok: true, state: window.writer.state, prompt: "", stage: "Writing…"}); },
+            cancel: () => Promise.resolve({ok: true}),
+        },
+    });
+    return true;
+}"""
+
+
+# --------------------------------------------------------------------------- #
 # The gear on Forge's prompt boxes
 # --------------------------------------------------------------------------- #
 

@@ -153,7 +153,7 @@ def page(scenario: str, text: str = "4,401 / 8,192", state: str = "ok"):
                .replace("READING_TEXT", json.dumps(text))
                .replace("READING_STATE", json.dumps(state))
                .replace("SCENARIO", scenario))
-    result = subprocess.run(["node", "--input-type=module", "-e", harness],
+    result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])

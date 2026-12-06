@@ -223,6 +223,28 @@ class Placement:
     :attr:`total_context` is the pool.
     """
 
+    draft: bool = False
+    """Whether this start builds the model's built-in draft (MTP) context.
+
+    A model with draft blocks (``mc_gguf.Gguf.nextn_blocks``) decodes with them
+    when the start passes the MTP flags, and llama.cpp then builds a second
+    context for them beside the conversation's: a cache of its own at the
+    conversation's length, a compute buffer of its own, and a buffer of the
+    target's hidden states (:func:`draft_bytes`). At 8K that is a few hundred
+    megabytes; for Qwen4 at a million tokens it is five and a half gigabytes,
+    which the price left out until 2026-12-06 -- and llama.cpp itself said, a
+    second into each of the four million-token starts that day, that the card
+    was 1.6 to 3.9 GB short. A long required context gives it up before the
+    writers' room (``mc_llm_runtime``'s ``_keep_the_context``), and the start
+    then leaves the MTP flags off.
+    """
+
+    def with_draft(self, draft: bool = True) -> "Placement":
+        """The same placement with the draft context built, or without it."""
+        from dataclasses import replace
+
+        return replace(self, draft=bool(draft))
+
     def with_slots(self, slots: int) -> "Placement":
         from dataclasses import replace
 
@@ -328,7 +350,8 @@ class Placement:
         """
         return (f"{self.gpu_layers}/{self.kv_type_k}/{self.kv_type_v}/"
                 f"{int(self.on_gpu)}/{self.experts_key}{'/uma' if self.uma else ''}"
-                f"{'/shared' if self.unified_extra > 0 else ''}")
+                f"{'/shared' if self.unified_extra > 0 else ''}"
+                f"{'/draft' if self.draft else ''}")
 
     @property
     def speed_token(self) -> str:
@@ -420,6 +443,10 @@ class Estimate:
     """Recurrent state, for a hybrid model that keeps any. See
     :func:`recurrent_bytes`. Zero for every ordinary transformer, which is
     every model this catalogue held before Qwen 3.8."""
+    draft_bytes: int = 0
+    """What of :attr:`compute_bytes` is the draft (MTP) context, when the
+    placement builds one (:func:`draft_bytes`). Counted in the compute figure
+    so that every fit already pays for it; kept apart so it can be said."""
 
     @property
     def total_bytes(self) -> int:
@@ -645,27 +672,85 @@ def mask_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
     against (:attr:`Placement.stream_cells`: a slot's own cache, or the shared
     pool) for every token of a micro-batch: ``[cells, ubatch]``, a few megabytes at the 8K contexts
     this extension ran until Qwen4 and about a gigabyte at a million cells.
-    For Qwen4 it is the sparse attention's selection (``indexer_sel``, llama.cpp
-    b13007's ``build_qsa_sel``), which has the same shape and stands in for the
-    ordinary mask. Reserved when the server starts, so a measurement of the
-    start holds it: :func:`record_observation` takes it out at the measured
-    context and :func:`estimate` puts it back at the asked one.
+    For Qwen4, whose attending blocks build no ordinary mask, it is the first
+    of the sparse attention's two of that shape (:func:`selection_bytes` has the
+    second). Reserved when the server starts, so a measurement of the start
+    holds it: :func:`record_observation` takes it out at the measured context
+    and :func:`estimate` puts it back at the asked one.
     """
     if not _working(gguf, placement):
         return 0
     return int(2 * UBATCH * placement.stream_cells)
 
 
+def _pools(gguf, cells: int) -> int:
+    """How many pools the sparse attention scores ``cells`` cells as: ``n_pool``."""
+    ratio = int(getattr(gguf, "compress_ratio", 0) or 0)
+    if ratio <= 0:
+        return 0
+    return -(-max(int(cells), 0) // ratio)
+
+
+def _sparse(gguf) -> bool:
+    """Whether the model reads its cache through a sparse attention's selection.
+
+    Qwen4's QSA (``qwen4exp``): attending blocks that pool their indexer keys
+    (``mc_gguf.Gguf.compress_ratio``) and pick the cells to attend from the
+    pools' scores. Nothing before Qwen4 has both."""
+    return (int(getattr(gguf, "compress_ratio", 0) or 0) > 0
+            and int(getattr(gguf, "indexer_key_length", 0) or 0) > 0)
+
+
+def selection_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
+    """The sparse attention's scratch, beside the mask, reserved at the start.
+
+    llama.cpp b13007's ``build_qsa_sel`` (``qwen4exp.cpp``) picks the cells each
+    token attends to: it scores every pool of :attr:`compress_ratio
+    <mc_gguf.Gguf.compress_ratio>` cells (``indexer_score``, f32), masks the
+    pools no token may see (``pool_mask``, f16), and writes the choice as a mask
+    of its own over every cell (``mask_all`` and its contiguous copy
+    ``indexer_sel``, f16 -- the first of the two is :func:`mask_bytes`). Each
+    is as long as the cache for every token of a micro-batch::
+
+        ubatch * (2 * cells + (4 + 2) * cells / compress_ratio)
+
+    At a million cells and the default micro-batch of 512 that is 1.8 GB on top
+    of the mask's 1.0, and the user's 5090 reported exactly that inside its
+    5,324 MiB compute buffer (2026-12-06). Zero for every model without a
+    sparse attention. Reserved when the server starts, so a measurement holds it
+    and :func:`record_observation` takes it out as it does the mask.
+
+    The fused path (``fused_top_k_mask``, which llama.cpp probes per device)
+    writes the selection once rather than twice; the price is the unfused
+    path's, which is what the 5090 ran -- the larger of the two.
+    """
+    if not _working(gguf, placement) or not _sparse(gguf):
+        return 0
+    cells = placement.stream_cells
+    return int(UBATCH * (2 * cells + 6 * _pools(gguf, cells)))
+
+
 def staging_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
     """With a quantized cache, the f16 copy of one block's keys and values.
 
     The flash-attention kernels that read a prompt take f16 keys and values,
-    so ggml-cuda converts a quantized cache into its memory pool first -- the
-    widest attending block's, at every cell -- and gives the pool the memory
-    back after each block, to take it again for the next (``launch_fattn``).
-    About 2 GB for Qwen4 at a million cells in q8_0. Taken when a long prompt
-    is first read, never at the start, so no measurement of a start holds it:
-    :func:`estimate` adds it, :func:`record_observation` takes none of it out.
+    so ggml-cuda converts a quantized cache first -- the widest attending
+    block's, at every cell -- one block at a time. About 2 GB for Qwen4 at a
+    million cells in q8_0.
+
+    Where that copy lives changed with llama.cpp. Up to b10621 it came out of
+    ggml-cuda's memory pool when a long prompt was first read, so no
+    measurement of a start held it. b13007 reserves it *with the compute
+    buffer*, at the start: ``ggml_backend_cuda_buffer_type_get_alloc_size``
+    asks ``ggml_cuda_flash_attn_ext_get_alloc_size`` for every flash-attention
+    node, and that counts the f16 copy of a quantized K and V whenever the
+    kernel chosen for a micro-batch is the tile or the MMA one -- which it is
+    for a prompt. The 5090's 5,324 MiB compute buffer at a million cells held
+    exactly this 2,112 MiB beside the sparse attention's scratch, where its
+    draft context, whose cache is f16, held none. So on a CUDA card a
+    measurement holds it and :func:`record_observation` takes it out; an Intel
+    GPU's is left in the measurement as it always was, because that backend's
+    buffers were never shown to hold it.
     """
     if not _working(gguf, placement):
         return 0
@@ -679,13 +764,97 @@ def staging_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
 
 
 def working_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
-    """The scratch that grows with the context: :func:`mask_bytes` and :func:`staging_bytes`.
+    """The scratch that grows with the context: the mask, the sparse attention's
+    selection and the f16 staging (:func:`mask_bytes`, :func:`selection_bytes`,
+    :func:`staging_bytes`).
 
-    Neither is in the flat allowance of :func:`compute_bytes`, which was sized
-    for short contexts; both are counted in :func:`estimate`'s compute figure,
-    on top of the overhead whether that is guessed or measured.
+    None of them is in the flat allowance of :func:`compute_bytes`, which was
+    sized for short contexts; all are counted in :func:`estimate`'s compute
+    figure, on top of the overhead whether that is guessed or measured.
     """
-    return mask_bytes(gguf, placement) + staging_bytes(gguf, placement)
+    return (mask_bytes(gguf, placement) + selection_bytes(gguf, placement)
+            + staging_bytes(gguf, placement))
+
+
+def _held_at_start(gguf, placement: Placement) -> int:
+    """What of :func:`working_bytes` and :func:`draft_bytes` a start's
+    measurement holds: everything on a CUDA card, everything but the staging on
+    an Intel GPU (see :func:`staging_bytes`)."""
+    held = mask_bytes(gguf, placement) + selection_bytes(gguf, placement)
+    if not placement.uma:
+        held += staging_bytes(gguf, placement)
+    return held + draft_bytes(gguf, placement)
+
+
+DRAFT_CACHE_BYTES = 2.0
+"""Bytes per element of the draft context's cache: f16.
+
+llama.cpp gives the draft context the speculative parameters' own cache types
+(``--cache-type-k-draft``, ``--cache-type-v-draft``), f16 unless asked, and not
+the conversation's: the 5090's q8_0 conversation had an f16 draft cache."""
+
+DRAFT_BASE_BYTES = 96 * _MB
+"""The draft context's compute buffer beyond its mask and selection.
+
+The draft graph is one block deep, and Qwen4's reported 85.5 MiB beside the
+2,904 its selection took at a million cells; a round figure on the high side,
+for the reason :data:`COMPUTE_BASE_BYTES` gives."""
+
+BATCH = 2048
+"""llama-server's default logical batch (``-b``), which this extension never
+changes: the rows of the draft's hidden-state buffer (``h_nextn``)."""
+
+
+def draft_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
+    """What the draft (MTP) context costs the card, when the placement builds one.
+
+    llama.cpp b13007 builds it beside the conversation's
+    (``common_speculative_init_result``: "creating MTP draft context against
+    the target model") at the same length and the same number of sequences,
+    and it holds:
+
+    * a cache for the draft blocks alone, in f16 (:data:`DRAFT_CACHE_BYTES`),
+      with an indexer cache beside it for a sparse attention;
+    * a compute buffer of its own: the mask and, for a sparse attention, the
+      selection -- the same shapes as the conversation's, so as large -- and a
+      small remainder (:data:`DRAFT_BASE_BYTES`); no f16 staging, its cache
+      being f16 already;
+    * ``h_nextn``: the target's last hidden state, :attr:`embedding_length_out
+      <mc_gguf.Gguf.embedding_length_out>` wide in f32, for every row of a
+      batch and one more per sequence.
+
+    For Qwen4 at 1,081,344 cells that is 2,112 + 528 + 2,990 + 64 MiB, and the
+    5090 reported 2,112, 528, 2,989.5 and 64.06. Zero unless the placement
+    builds the context and the model has draft blocks to build it for.
+    """
+    if not _working(gguf, placement) or not placement.draft:
+        return 0
+    blocks = getattr(gguf, "draft_attention", ()) or ()
+    if not blocks:
+        return 0
+    cells = max(int(placement.total_context), 0)
+    cache = sum(heads * (key + value) for heads, key, value in blocks) * DRAFT_CACHE_BYTES
+    indexer = (int(getattr(gguf, "indexer_key_length", 0) or 0)
+               * int(getattr(gguf, "indexer_rows", 0) or 0) * DRAFT_CACHE_BYTES
+               * sum(1 for heads, _key, _value in blocks if heads > 0))
+    stream = placement.stream_cells
+    compute = (2 * UBATCH * stream + selection_bytes(gguf, placement) + DRAFT_BASE_BYTES)
+    return int((cache + indexer) * cells + compute + draft_hidden_bytes(gguf, placement))
+
+
+def draft_hidden_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
+    """The draft's copy of the target's hidden states (``h_nextn``), when built.
+
+    :attr:`embedding_length_out <mc_gguf.Gguf.embedding_length_out>` floats for
+    every row of a batch and one more per sequence. The one part of
+    :func:`draft_bytes` llama.cpp's own projection leaves out, so the start's
+    guard adds it (``mc_llm_runtime._ProjectionGuard``)."""
+    if not _working(gguf, placement) or not placement.draft:
+        return 0
+    if not getattr(gguf, "draft_attention", ()):
+        return 0
+    return int(int(getattr(gguf, "embedding_length_out", 0) or 0) * 4
+               * (BATCH + max(int(placement.slots), 1)))
 
 
 def estimate(model: str | Path, placement: Placement,
@@ -715,10 +884,12 @@ def estimate(model: str | Path, placement: Placement,
     per_token = kv_bytes_per_token(described, placement)
     weights = weights_bytes(described, placement)
     overhead, calibrated = _overhead(described, placement)
-    # The scratch that grows with the context, on top of the overhead either
-    # way: a calibration is stored with the mask taken out, and never held the
-    # staging. See :func:`working_bytes`.
-    overhead += working_bytes(described, placement)
+    # The scratch that grows with the context, and the draft context, on top of
+    # the overhead either way: a calibration is stored with what its start held
+    # of them taken out (:func:`_held_at_start`). See :func:`working_bytes` and
+    # :func:`draft_bytes`.
+    draft = draft_bytes(described, placement)
+    overhead += working_bytes(described, placement) + draft
     # Every slot gets its own cache, so the context cost is the per-slot
     # context multiplied by how many of them there are. ``total_context`` is
     # that multiplication, kept in one place so this and the command line
@@ -741,7 +912,7 @@ def estimate(model: str | Path, placement: Placement,
         model=path, context=int(placement.context), ceiling=described.context_length,
         weights_bytes=weights, kv_bytes=kv, compute_bytes=int(overhead),
         kv_bytes_per_token=per_token, calibrated=calibrated, placement=placement,
-        detail=detail, state_bytes=state,
+        detail=detail, state_bytes=state, draft_bytes=draft,
     )
 
 
@@ -826,10 +997,23 @@ def _store_path() -> Path:
         return Path(tempfile.gettempdir()) / FILENAME
 
 
+SPARSE_MARK = "/qsa"
+"""On the signature of every calibration of a model with a sparse attention.
+
+Every such measurement before 2026-12-06 is wrong and is left unread by it: the
+price had no selection or draft context in it, so the overhead stored held both
+-- and on the user's 5090 every one of those starts overflowed the card into
+shared system memory, where the VRAM the card lost across the start reads as
+the whole card, whatever was allocated (see ``mc_llm_runtime._observed_start``).
+A stored overhead of nearly eight gigabytes would otherwise have priced the
+next million-token start off the card altogether."""
+
+
 def _signature(gguf: mc_gguf.Gguf | None, placement: Placement) -> str:
     if gguf is None:
         return ""
-    return f"{gguf.path.name}:{gguf.file_bytes}:{placement.key}"
+    sparse = SPARSE_MARK if _sparse(gguf) else ""
+    return f"{gguf.path.name}:{gguf.file_bytes}:{placement.key}{sparse}"
 
 
 def _load() -> dict:
@@ -863,10 +1047,12 @@ def record_observation(model: str | Path, placement: Placement, observed_bytes: 
     ``observed_bytes`` is what the load really took: the VRAM the card lost
     across it, or for an Intel GPU, the buffers llama.cpp itself reported
     allocating (see ``mc_llm_runtime.Offload.footprint_bytes``). The weights,
-    cache, recurrent state and attention mask the arithmetic already predicts
-    are subtracted, and what is left is the overhead worth remembering. The
-    mask is subtracted because a start reserves it at its context; the f16
-    staging of :func:`staging_bytes` is not, because no start has taken it.
+    cache, recurrent state and the scratch a start reserves at its context --
+    the mask, a sparse attention's selection, on a CUDA card the f16 staging,
+    and a draft context when the placement built one (:func:`_held_at_start`)
+    -- are subtracted, and what is left is the overhead worth remembering.
+    Left in, each would be priced twice: once in the overhead and once again
+    by :func:`estimate`, at the asked context.
 
     The cache subtracted is **every slot's**, which is what :func:`estimate`
     adds back. Subtracting one slot's, as this first did, filed the other
@@ -889,7 +1075,7 @@ def record_observation(model: str | Path, placement: Placement, observed_bytes: 
                  + int(kv_bytes_per_token(described, placement)
                        * max(placement.total_context, 0))
                  + recurrent_bytes(described, placement) * slots
-                 + mask_bytes(described, placement))
+                 + _held_at_start(described, placement))
     overhead = int(observed_bytes) - predicted
     if overhead <= 0 or overhead > 8 * _GB:
         logger.debug("Model Chain: discarding implausible LLM calibration (%s bytes overhead)",

@@ -82,6 +82,7 @@ import mc_creative_profiles
 import mc_hint
 import mc_infotext
 import mc_llm_progress
+import mc_log_shown
 import mc_llm_sessions as sessions
 import mc_literal_prompts
 import mc_lora
@@ -138,9 +139,14 @@ def notice(text: str, kind: str = "info", hint: str = "") -> str:
     The text is escaped and the badge is not, which is the right way round: the
     text can contain a layout name somebody typed, and the badge is built here
     out of this extension's own words.
+
+    A ``warn`` or ``error`` line is written to the log as well, once
+    (:func:`mc_log_shown.shown`); the hint stays on the page.
     """
     import html
 
+    if kind in ("warn", "error"):
+        mc_log_shown.shown(text, kind, where="Creative Mode")
     return (f'<div class="{PREFIX}-notice {PREFIX}-notice-{kind}">'
             f'{html.escape(str(text or ""))}{mc_hint.badge(hint)}</div>')
 

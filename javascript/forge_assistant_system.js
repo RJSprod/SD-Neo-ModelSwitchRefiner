@@ -345,7 +345,7 @@
     Editor.prototype.note = function (text, kind) {
         const sheet = this.sheet;
         if (!sheet) return;
-        sheet.say(text || "", kind === "error" || kind === "warn");
+        sheet.say(text || "", kind === "error" ? "error" : kind === "warn" ? "warn" : false);
         if (sheet.message) sheet.message.dataset.kind = kind || "info";
     };
 

@@ -93,7 +93,25 @@
     // the Forge Assistant's conversation (`scrolledTranscript` there), as
     // asked for: "The moment i scroll away from the bottom of the view, i
     // should be undocked from the bottom ... If i scroll to the bottom again,
-    // and reach the end of scroll, then i become docked again".
+    // and reach the end of scroll, then i become docked again"; and then, on
+    // 2026-12-06: "make it so it always shows the last reply unless I
+    // explicitly scroll. It seems like a screen resize or window resize or
+    // some other actions cause it to lose the dock".
+    //
+    // So only a scroll the reader makes undocks. A hand on the transcript --
+    // a wheel turned up, a finger, a press, a key that reads back -- is not a
+    // scroll: a tap trembles, a pinch and a Ctrl+wheel zoom the page, a key
+    // can be a button's. It holds the transcript still for HOLD_MS after it
+    // was last heard (`hold`), so a reply arriving meanwhile is not followed
+    // out from under a scroll that is starting, and the scroll it makes, if
+    // it makes one, is what undocks (`scrolled`). A scroll that came with the
+    // box or its content changed is the layout's, not the reader's -- a
+    // window resized or turned, the page zoomed, a picture or a formula that
+    // grew, the browser keeping the scroll in range -- and docked, the
+    // transcript goes back to its end for it, as it does for every change of
+    // size (`wireTranscript`'s observers). While docked the browser's scroll
+    // anchoring is off (`paintDock`): its whole work is moving the scroll
+    // when content above the fold changes, and that moved it upward.
     //
     // There is no slack. This used to count the last 100 px as "the end", to
     // agree with Gradio's own Chatbot -- and both of them put a reader who had
@@ -102,10 +120,14 @@
     // mc_llm_chat_panel.py) and this is the only thing that follows.
     // FOLLOW_END_PX is for the fractional pixels of a scaled page.
     const FOLLOW_END_PX = 2;
-    // A finger moved this far is a scroll, not the tremble of a tap.
+    // A finger moved this far up the glass, at the end, is the reader pushing
+    // past the latest, not the tremble of a tap.
     const LEAVE_TOUCH_PX = 4;
     // A wheel reported in lines (Firefox does) or pages, as pixels.
     const WHEEL_LINE_PX = 16;
+    // How long the reader's hand is taken to be on the transcript after it was
+    // last heard: a wheel, a finger, a press, a key, or a scroll it made.
+    const HOLD_MS = 300;
 
     function root() {
         const app = typeof gradioApp === "function" ? gradioApp() : document;
@@ -163,20 +185,70 @@
     // -- follow a streaming reply ------------------------------------------ //
 
     function scroller(element) {
-        // The scrolling element is whichever descendant actually overflows.
-        // Asked for rather than assumed, because which one it is depends on
-        // the theme.
-        if (element.scrollHeight > element.clientHeight + 1) return element;
+        // The scrolling element is whichever box the browser lets scroll and
+        // that overflows. Asked for rather than assumed, because which one it
+        // is depends on the theme.
+        //
+        // Overflowing is not enough. While a reply is pending, Gradio 4.40's
+        // Chatbot puts a line for screen readers (`span.sr-only`, absolutely
+        // placed) after the messages, and its containing block is the wrapper
+        // *around* the scroller: for as long as it shows, the wrapper and the
+        // transcript's own box -- `overflow: hidden` in style.css -- overflow
+        // by the whole thread. A script can scroll a box the reader cannot,
+        // and the first build of this function chose the transcript's own box
+        // then: moved to its end, it carried the whole transcript up out of
+        // its frame, and a second dock state on it painted Jump to latest
+        // against the first (found on a real Gradio 4.40 page,
+        // tests/live/llm_studio_dock_live.py).
+        if (overflows(element) && scrollable(element)) return element;
         const children = element.querySelectorAll("div");
         for (let index = 0; index < children.length; index += 1) {
             const child = children[index];
-            if (child.scrollHeight > child.clientHeight + 1) return child;
+            if (overflows(child) && scrollable(child)) return child;
         }
         return null;
     }
 
+    function overflows(element) {
+        return element.scrollHeight > element.clientHeight + 1;
+    }
+
+    // Whether the browser lets the reader scroll this box: `overflow-y` auto,
+    // scroll or overlay. A page with no styles to ask -- the node harness's
+    // stand-ins -- is taken at its overflow.
+    function scrollable(element) {
+        if (typeof window.getComputedStyle !== "function") return true;
+        let overflow = "";
+        try {
+            const style = window.getComputedStyle(element);
+            overflow = String((style && (style.overflowY || style.overflow)) || "");
+        } catch (error) {
+            return true;
+        }
+        return !overflow || /^(auto|scroll|overlay)$/.test(overflow);
+    }
+
     function bottomGap(target) {
         return target.scrollHeight - target.scrollTop - target.clientHeight;
+    }
+
+    function clock() {
+        const timing = typeof performance === "object" && performance;
+        return timing && typeof timing.now === "function" ? timing.now() : Date.now();
+    }
+
+    // A key whose own work is scrolling back, pressed on the transcript and
+    // not in a box being typed in.
+    function readsBack(event) {
+        if (!event || event.ctrlKey || event.metaKey || event.altKey) return false;
+        const field = event.target;
+        if (field && (field.isContentEditable
+                      || /^(INPUT|TEXTAREA|SELECT)$/.test(String(field.tagName || "")))) {
+            return false;
+        }
+        const key = event.key;
+        return key === "ArrowUp" || key === "PageUp" || key === "Home"
+            || (key === " " && !!event.shiftKey);
     }
 
     // Whether the reader is docked, decided by what they do rather than read
@@ -187,67 +259,170 @@
     // in the DOM -- so a reply that added more than the slack made the answer
     // "no" for a reader who had been at the bottom a millisecond earlier.
     // Whether to follow is a question about where you *were*. So it is
-    // answered from the reader's own input -- a wheel or a finger the moment
-    // it starts, before the scroll it causes (a chunk can land in between),
-    // and the scroll events after it -- and the observer does what that says.
-    // Moves the observer makes itself are written into `last`, so they are
-    // never read as the reader's.
+    // answered from the scrolls the reader makes (`scrolled`), with their hand
+    // holding the transcript still while they make them (`hold`), and the
+    // observers do what that says. Moves this file makes itself are written
+    // into `last` (`note`), so they are never read as the reader's.
     function watch(target) {
         if (target.mcLlmAnchor) return target.mcLlmAnchor;
         // A scroller seen for the first time is a thread that has just been
         // opened, and a thread opens at its newest message.
         const state = {pinned: true, offset: target.scrollTop, last: target.scrollTop,
-                       touchY: null};
+                       height: target.scrollHeight, box: target.clientHeight,
+                       touchY: null, heldUntil: 0, timer: false};
         target.mcLlmAnchor = state;
         target.addEventListener("scroll", function () {
             scrolled(state, target);
         }, {passive: true});
         target.addEventListener("wheel", function (event) {
-            let dy = Number(event && event.deltaY) || 0;
-            if (event && event.deltaMode === 1) dy *= WHEEL_LINE_PX;
-            else if (event && event.deltaMode === 2) dy *= target.clientHeight || 400;
+            // Ctrl or Cmd with the wheel zooms the page -- a touchpad's pinch
+            // arrives as exactly that -- and scrolls nothing here.
+            if (!event || event.ctrlKey || event.metaKey) return;
+            let dy = Number(event.deltaY) || 0;
+            if (event.deltaMode === 1) dy *= WHEEL_LINE_PX;
+            else if (event.deltaMode === 2) dy *= target.clientHeight || 400;
             wheeled(state, target, dy);
         }, {passive: true});
         target.addEventListener("touchstart", function (event) {
-            const touch = event && event.touches && event.touches[0];
-            state.touchY = touch ? touch.clientY : null;
+            const touches = event && event.touches;
+            // One finger is read for a push past the end; two are a pinch,
+            // which zooms the page and scrolls nothing here.
+            state.touchY = touches && touches.length === 1 ? touches[0].clientY : null;
+            hold(state, target);
         }, {passive: true});
         target.addEventListener("touchmove", function (event) {
-            const touch = event && event.touches && event.touches[0];
-            if (!touch || typeof state.touchY !== "number") return;
-            const moved = touch.clientY - state.touchY;
-            // A finger down the glass scrolls the transcript up under it.
-            if (moved >= LEAVE_TOUCH_PX) wheeled(state, target, -moved);
-            else if (moved <= -LEAVE_TOUCH_PX) wheeled(state, target, -moved);
+            hold(state, target);
+            const touches = event && event.touches;
+            if (!touches || touches.length !== 1 || typeof state.touchY !== "number") return;
+            // A finger up the glass at the very end, where nothing can scroll
+            // and no scroll event comes: the reader pushing past the latest.
+            if (touches[0].clientY - state.touchY <= -LEAVE_TOUCH_PX) arrived(state, target);
+        }, {passive: true});
+        // A press: on a scroll bar, before it is dragged; on a message, before
+        // its row opens.
+        target.addEventListener("pointerdown", function () {
+            hold(state, target);
         }, {passive: true});
         target.addEventListener("keydown", function (event) {
-            const key = event && event.key;
-            if (key === "ArrowUp" || key === "PageUp" || key === "Home") {
-                wheeled(state, target, -1);
-            }
+            if (readsBack(event)) hold(state, target);
         });
+        paintDock(state, target);
         return state;
     }
 
-    // A scroll the reader made: upward and away from the end undocks; downward
-    // and reaching it docks.
-    function scrolled(state, position) {
-        const moved = position.scrollTop - state.last;
-        state.last = position.scrollTop;
-        state.offset = position.scrollTop;
-        const gap = bottomGap(position);
-        if (moved < 0 && gap > FOLLOW_END_PX) state.pinned = false;
-        else if (moved > 0 && gap <= FOLLOW_END_PX) state.pinned = true;
-        paintJump(state, position);
+    // The reader's hand on the transcript, heard now: nothing moves the
+    // transcript for HOLD_MS, and then it is put where it belongs (`letGo`).
+    function hold(state, target) {
+        state.heldUntil = clock() + HOLD_MS;
+        letGoLater(state, target, HOLD_MS);
     }
 
-    // A gesture, read as it starts: any upward one undocks when there is
-    // anything above to go to; a downward one at the very end (where no scroll
-    // event can come) docks.
-    function wheeled(state, position, dy) {
-        if (dy < 0 && position.scrollTop > 0) state.pinned = false;
-        else if (dy > 0 && bottomGap(position) <= FOLLOW_END_PX) state.pinned = true;
-        paintJump(state, position);
+    function held(state) {
+        return clock() < state.heldUntil;
+    }
+
+    // One timer at a time, never two. A stand-in clock that runs a timer the
+    // moment it is set is not the hand having let go: the next thing that
+    // would move the transcript does the settling instead.
+    function letGoLater(state, target, delay) {
+        if (state.timer || typeof window.setTimeout !== "function") return;
+        state.timer = true;
+        let returned = false;
+        window.setTimeout(function () {
+            state.timer = false;
+            if (returned) letGo(state, target);
+        }, Math.max(1, Math.ceil(delay)));
+        returned = true;
+    }
+
+    // The hand let go: the transcript is put where it belongs -- at its end if
+    // the reader is docked, a reply having perhaps arrived meanwhile.
+    function letGo(state, target) {
+        const left = state.heldUntil - clock();
+        if (left > 0) {
+            letGoLater(state, target, left);
+            return;
+        }
+        follow(state, target);
+    }
+
+    // Where the transcript should be, now (`anchorTo`), and the move written
+    // down as this file's own.
+    function follow(state, target) {
+        const wanted = anchorTo(state, {
+            scrollTop: target.scrollTop,
+            scrollHeight: target.scrollHeight,
+            clientHeight: target.clientHeight,
+        });
+        if (wanted !== null && wanted !== target.scrollTop) {
+            target.scrollTop = wanted;
+        }
+        note(state, target);
+        paintJump(state, target);
+    }
+
+    // The scroll, and the box and content it was in, as last known: a scroll
+    // event that reads the same is the echo of a move already counted.
+    function note(state, target) {
+        state.last = target.scrollTop;
+        state.height = target.scrollHeight;
+        state.box = target.clientHeight;
+    }
+
+    // A scroll. The reader's is one made while their hand is on the
+    // transcript, or one that came with nothing else changed -- the box and
+    // its content as they were: a scroll bar dragged in a browser that tells
+    // the page nothing of the press, a search that went to a word. Upward and
+    // away from the end it undocks; downward and reaching the end it docks.
+    // Any other scroll is the layout's, and changes nothing about where the
+    // reader wants to be: docked, the transcript goes back to its end.
+    function scrolled(state, target) {
+        const holding = held(state);
+        const same = target.scrollHeight === state.height && target.clientHeight === state.box;
+        if (!holding && !same) {
+            follow(state, target);
+            if (target.scrollTop > 0) state.offset = target.scrollTop;
+            return;
+        }
+        const moved = target.scrollTop - state.last;
+        note(state, target);
+        state.offset = target.scrollTop;
+        const gap = bottomGap(target);
+        if (moved < 0 && gap > FOLLOW_END_PX) state.pinned = false;
+        else if (moved > 0 && gap <= FOLLOW_END_PX) state.pinned = true;
+        // A scroll the hand is making keeps it on the transcript.
+        if (holding) hold(state, target);
+        paintJump(state, target);
+    }
+
+    // A wheel. Turned up, it is the reader's hand (`hold`), not yet a scroll:
+    // the scroll it makes is what undocks, and it makes none in a transcript
+    // that has nowhere to go. Turned down at the very end, where nothing can
+    // scroll and no scroll event comes, it is the reader arriving.
+    function wheeled(state, target, dy) {
+        if (dy < 0) hold(state, target);
+        else if (dy > 0) arrived(state, target);
+        paintJump(state, target);
+    }
+
+    // Pushing past the end: docked, when the end is where the reader is.
+    function arrived(state, target) {
+        if (state.pinned || bottomGap(target) > FOLLOW_END_PX) return;
+        state.pinned = true;
+        paintJump(state, target);
+    }
+
+    // No scroll anchoring while docked. The browser's anchoring keeps what is
+    // on screen still when content above it changes size -- a reflowed
+    // message, a formula typeset, a window turned -- by moving the scroll,
+    // and a move upward away from the end is what undocking reads. Docked,
+    // the end is what is kept, by this file. Reading, the browser's is the
+    // right help, and it is given back.
+    function paintDock(state, target) {
+        const style = target && target.style;
+        if (!style) return;
+        const wanted = state.pinned ? "none" : "";
+        if ((style.overflowAnchor || "") !== wanted) style.overflowAnchor = wanted;
     }
 
     // Jump to latest: shown while the reader is away from the end, never at
@@ -262,16 +437,20 @@
     }
 
     function paintJump(state, position) {
+        if (state) paintDock(state, position);
         const button = state && state.jump;
         if (!button) return;
         const hidden = !jumpWanted(state, position);
         if (button.hidden !== hidden) button.hidden = hidden;
     }
 
+    // Pressed, Jump to latest is the reader asking for the end: nothing their
+    // hand was doing a moment ago holds it back.
     function toLatest(state, target) {
         state.pinned = true;
+        state.heldUntil = 0;
         target.scrollTop = target.scrollHeight;
-        state.last = target.scrollTop;
+        note(state, target);
         state.offset = target.scrollTop;
         paintJump(state, target);
     }
@@ -332,50 +511,83 @@
         return button;
     }
 
+    // The boxes whose size says where the end is: the holder, the scroller,
+    // and what the scroller holds -- a message that grows without a node
+    // added (a picture arriving, a formula's font, a row shown by a class)
+    // grows these and nothing the MutationObserver hears. Observed again only
+    // when what is there changed.
+    function observeContent(holder, target) {
+        const sized = holder.mcLlmSized;
+        if (!sized) return;
+        const wanted = [holder, target];
+        const children = target.children || [];
+        for (let index = 0; index < children.length; index += 1) wanted.push(children[index]);
+        const had = holder.mcLlmObserved || [];
+        if (had.length === wanted.length && had.every(function (node, at) { return node === wanted[at]; })) {
+            return;
+        }
+        had.forEach(function (node) {
+            if (wanted.indexOf(node) < 0 && typeof sized.unobserve === "function") sized.unobserve(node);
+        });
+        wanted.forEach(function (node) {
+            if (had.indexOf(node) < 0) sized.observe(node);
+        });
+        holder.mcLlmObserved = wanted;
+    }
+
     function wireTranscript() {
         const holder = byId("mc-llm-chat-transcript");
         if (!holder || holder.dataset.mcLlmFollow === "1") return;
         if (typeof MutationObserver !== "function") return;
         holder.dataset.mcLlmFollow = "1";
 
-        // Where the transcript should be, now: on new content, on a box that
-        // changed -- the tab shown again after a reply landed while it was
-        // hidden, when nothing could scroll a box with no height, or the
-        // window resized -- and on a thread opened.
+        // Where the transcript should be, now: on new content, on a box or a
+        // message that changed size -- the tab shown again after a reply
+        // landed while it was hidden, when nothing could scroll a box with no
+        // height; the window resized, turned or zoomed; a picture or a formula
+        // that grew -- and on a thread opened.
         const anchor = function () {
             const target = scroller(holder);
             if (!target) return;
             const state = watch(target);
             state.jump = jumpButton(holder);
+            observeContent(holder, target);
             // A thread opens at its newest message, whatever the reader did
             // in the one before: Gradio keeps the same scroller for every
             // thread, so a reader who had scrolled up stayed undocked in the
             // next. Read off the first message's marker.
             const thread = threadOf(holder);
             if (thread && thread !== holder.mcLlmThread) {
-                if (holder.mcLlmThread !== undefined) state.pinned = true;
+                if (holder.mcLlmThread !== undefined) {
+                    state.pinned = true;
+                    state.heldUntil = 0;
+                }
                 holder.mcLlmThread = thread;
             }
-            const wanted = anchorTo(state, {
-                scrollTop: target.scrollTop,
-                scrollHeight: target.scrollHeight,
-                clientHeight: target.clientHeight,
-            });
-            if (wanted !== null && wanted !== target.scrollTop) {
-                target.scrollTop = wanted;
+            if (held(state)) {
+                // The reader's hand is on the transcript: nothing is followed
+                // out from under it until it lets go (`letGo`). A re-render
+                // that collapsed it to the top is still put back, before its
+                // scroll event can read as the reader's.
+                if (target.scrollTop === 0 && state.last > 0) {
+                    target.scrollTop = state.pinned ? state.last : state.offset;
+                }
+                letGoLater(state, target, HOLD_MS);
+                paintJump(state, target);
+                return;
             }
             // Ours, not the reader's: the scroll event this fires changes
             // nothing.
-            state.last = target.scrollTop;
-            paintJump(state, target);
+            follow(state, target);
         };
         // The jump button's own show and hide are attribute changes, which
         // this does not hear.
         const observer = new MutationObserver(anchor);
         observer.observe(holder, {childList: true, subtree: true, characterData: true});
         if (typeof ResizeObserver === "function") {
-            const sized = new ResizeObserver(anchor);
-            sized.observe(holder);
+            holder.mcLlmSized = new ResizeObserver(anchor);
+            holder.mcLlmSized.observe(holder);
+            holder.mcLlmObserved = [holder];
         }
 
         // Start watching now rather than at the first mutation, so the reader's
@@ -384,6 +596,7 @@
         if (target) {
             const state = watch(target);
             state.jump = jumpButton(holder);
+            observeContent(holder, target);
             holder.mcLlmThread = threadOf(holder);
             paintJump(state, target);
         }
@@ -2327,6 +2540,14 @@
             run();
         } catch (error) {
             console.error("Model Chain: LLM Studio could not " + what, error);
+            // And the extension's log (mc_shown.js), once: a tab that did
+            // not wire is a tab that draws wrong with nothing said.
+            try {
+                const shown = window.mcShown;
+                if (shown && typeof shown.caught === "function") {
+                    shown.caught("LLM Studio could not " + what, error, "LLM Studio");
+                }
+            } catch (ignored) { /* the log is never a second failure */ }
         }
     }
 

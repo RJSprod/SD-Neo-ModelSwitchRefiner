@@ -49,6 +49,7 @@ from typing import NamedTuple
 import mc_broker
 import mc_llm_roles
 import mc_llm_runtime
+import mc_log_shown
 
 logger = logging.getLogger("model_chain")
 """Handler is attached once, in mc_memory."""
@@ -93,6 +94,10 @@ class Event:
     read. Every other mode leaves it ``None`` and every existing consumer reads
     ``text`` exactly as it did.
     """
+    error: BaseException | None = None
+    """What a failed run raised, for its log line (:func:`_traced`): the type
+    and, unless it is a refusal or a lost connection, the traceback. Never
+    shown; ``text`` is what the screen says."""
 
     @property
     def terminal(self) -> bool:
@@ -624,9 +629,8 @@ def _prompt_studio(request, cancel: Cancellation):
         gpu.release()
         yield Event(DONE, f"Complete · Seed: {request.seed}")
     except Exception as exc:
-        logger.debug("Model Chain: Prompt Studio run failed", exc_info=True)
         gpu.release()
-        yield Event(FAILED, str(exc))
+        yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
 
@@ -897,9 +901,8 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         gpu.release()
         yield Event(DONE, text)
     except Exception as exc:
-        logger.debug("Model Chain: conversation run failed", exc_info=True)
         gpu.release()
-        yield Event(FAILED, str(exc))
+        yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
 
@@ -978,9 +981,8 @@ def _minimax(prompt: str, variant: str, image: str | None, seed: int,
         gpu.release()
         yield Event(DONE, cleaned)
     except Exception as exc:
-        logger.debug("Model Chain: MiniMax run failed", exc_info=True)
         gpu.release()
-        yield Event(FAILED, str(exc))
+        yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
 
@@ -1045,9 +1047,8 @@ def _ltx(prompt: str, image: str | None, seed: int, cancel: Cancellation,
         gpu.release()
         yield Event(DONE, cleaned)
     except Exception as exc:
-        logger.debug("Model Chain: %s run failed", name, exc_info=True)
         gpu.release()
-        yield Event(FAILED, str(exc))
+        yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
 
@@ -1171,9 +1172,8 @@ def _krea(prompt: str, references, seed: int, cancel: Cancellation, creativity=N
         gpu.release()
         yield Event(DONE, cleaned)
     except Exception as exc:
-        logger.debug("Model Chain: Krea run failed", exc_info=True)
         gpu.release()
-        yield Event(FAILED, str(exc))
+        yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
 
@@ -1254,9 +1254,8 @@ def _compose(source: str, scene: str, layout, ratio: str, seed: int,
         gpu.release()
         yield Event(DONE, composed, data={"scene": composed, "background": background})
     except Exception as exc:
-        logger.debug("Model Chain: the Spatial Composer failed", exc_info=True)
         gpu.release()
-        yield Event(FAILED, str(exc))
+        yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
 
@@ -1355,9 +1354,8 @@ def _neutralize(source: str, seed: int, cancel: Cancellation, reserve: int = 0):
         gpu.release()
         yield Event(DONE, cleaned, data={"removed": taken})
     except Exception as exc:
-        logger.debug("Model Chain: the prompt neutralizer failed", exc_info=True)
         gpu.release()
-        yield Event(FAILED, str(exc))
+        yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
 
@@ -1473,8 +1471,17 @@ def _traced(label: str, events):
                             label, time.monotonic() - started)
             elif event.kind == FAILED:
                 finished = True
-                logger.warning("Model Chain: LLM run failed — %s after %.1fs: %s",
-                               label, time.monotonic() - started, event.text)
+                error = event.error
+                # The type, and the traceback unless the failure is a sentence
+                # and nothing more (a refusal, a lost connection, the server's
+                # own words): the cause of a red line, once, in the log. The
+                # words are then explained, so the notice that shows them adds
+                # no second line (mc_log_shown).
+                logger.warning("Model Chain: LLM run failed — %s after %.1fs: %s%s",
+                               label, time.monotonic() - started,
+                               f"{type(error).__name__}: " if error is not None else "",
+                               event.text, exc_info=mc_log_shown.trace(error))
+                mc_log_shown.explained(event.text)
             yield event
     except GeneratorExit:
         if not finished:

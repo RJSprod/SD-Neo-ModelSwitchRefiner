@@ -2447,6 +2447,11 @@ Held by `tests/test_assistant_js.py::TestLeavingTheEnd` and
 `tests/test_llm_studio_js.py::TestAnchoringTheTranscript`; the old "inside the
 slack still follows" tests were rewritten to the new rule.
 
+Amended by §3.62 (2026-12-06): a gesture no longer undocks by itself. Only the
+scroll the reader makes does, a scroll that came with the box or its content
+changed is the layout's, and the reader's hand holds the transcript still
+instead of leaving it.
+
 ## 3.33 One space around the gallery, and a grid of whole rows
 
 Reported against §3.29 with three full-screen screenshots (focus with the
@@ -2764,7 +2769,7 @@ the account's, was the one every caller got -- are one, with that body, so
 the quiet-page watch names nodes as it did.
 
 The journal (`mc_assistant_journal`) keeps one kind, the quiet-page watch's
-`churn` (§3.36), and refuses an entry without a kind instead of taking it for
+`churn` (§3.36) -- and since §3.61 a second, `shown` -- and refuses an entry without a kind instead of taking it for
 a drag. A `drag` entry -- which a page loaded before the update still sends
 after every drag until it is reloaded -- is answered `{"ok": true, "file":
 null}` and never written: a refusal would put a line on that page's console
@@ -5036,3 +5041,146 @@ messages carry each reply's (`thinking`, from `mc_llm_conversation_service`'s
 `_with_thinking`). Copy, Read aloud and Voice Chat's speech read only the answer.
 `tests/test_assistant_thinking_js.py` holds the fold and `TestMore` in
 `tests/test_assistant_emotion_js.py` the menu.
+
+## 3.61 Every red line in the log: the journal's `shown` kind (2026-12-06)
+
+Asked for: "i need all errors in logs. it flashes some red text but you don't see it
+in logs?" A red or amber line the server draws is written where it is drawn
+(`mc_log_shown`, docs/07 §55). A line a page script draws on its own had nothing
+behind it and lived and died in the browser. `javascript/mc_shown.js` is the page's
+half: `window.mcShown.say(text, kind, where)` for a `warn` or `error` line as it is
+drawn, and `caught(what, error, where)` for an error a helper caught and put on the
+console. Each is posted to the journal (`POST /model-chain/conversation/v2/journal`,
+kind `shown`) through the Forge Assistant's store, with the page's key and an
+eight-second deadline, and the journal writes it as the server writes its own:
+`Model Chain: <where> showed: <words>`, at WARNING or ERROR.
+
+**Who hands lines over.** The panel's status line (`Shell.say`, its `warn` and
+`error` lines, as *the Forge Assistant*); a view that threw while the store announced
+(`viewFailed`, which still puts it on the console); the message editor's red note,
+never the message; the character's system prompt editor, whose `note` now tells the
+sheet red from amber; the pop-over's own message (`say(text, failure)`, `"warn"` for
+amber) and an Enhance that failed or was lost (*Not enhanced: …*, its result's words,
+never what was typed), as *the pop-over (<the sheet's name>)*, the name being its
+opener's word for it; the Voice Box's status line; Voice Chat's, which hands the log
+words of its own where the page names the microphone (`say(text, kind, logged)`); and
+`attempt` in `llm_studio.js` and `model_chain_theme.js`, the helper every step of
+their wiring runs through, on a step that threw. And an error no script of this
+extension's caught: the window's `error` and `unhandledrejection` are heard, and one
+from a file in `mc_shown.js`'s own folder (where Forge serves every script of this
+extension's, read off `document.currentScript`), or whose stack passes through one,
+is sent as *a page script showed: <message>* with up to twelve lines of its stack
+under it. Nothing is prevented or stopped; the console keeps it.
+
+**What it keeps out.** Every address in a message or a stack is cut to its file's
+name with its line and column (`fileOf`): no host, folder or query. The text is cut at
+1,000 characters and the place at 80. What a line quotes is left out on the server
+(docs/07 §55), the same for a page's lines as for the server's.
+
+**Never in the way.** A line is sent once in five minutes, the window sliding with
+every sighting (200 lines remembered); at most twenty a minute; without the store or
+the page's key a line waits at most a minute (twelve tries five seconds apart, twenty
+lines kept) and is then dropped; a journal that refuses or is not there is nothing at
+all; and every call is inside a `try`, so a log that throws never keeps a line off the
+screen.
+
+**The journal** (`mc_assistant_journal.shown`) takes `{kind, where, level, text}` and,
+for an uncaught error, `detail`, and refuses anything else with a sentence: another
+key, a level that is not `warn` or `error`, an empty or over-long place, text or
+detail (80, 2,000 and 8,000 characters, more than the page ever sends). A kind it does
+not keep is refused with *The journal keeps two kinds of entry: churn and shown.*; a
+retired `drag` is still answered and not written. It writes through
+`mc_log_shown.shown`, so the same line from two tabs is one line, and a failure the
+server has written with its cause (`explained`) is not written again when a page shows
+its words.
+
+Tests: `tests/test_log_shown_js.py` runs the script in node -- the post and its body,
+once a window, the cap, the wait for the store, the address cut, uncaught errors of
+this extension's and of others; `tests/test_log_shown_hooks_js.py` runs each script
+that draws a line in its own harness -- its red and amber lines handed over, its other
+lines not, the line drawn when the log throws; `TestItsRedLinesAreLogged` in
+`tests/test_sheet_layout.py` holds the pop-over's lines and a failed Enhance in
+Chromium; and `tests/test_assistant_journal.py` the `shown` entry. Mutations: 29 of the
+script, 15 of the hooks, 15 of the pop-over's and 12 of the journal's, each caught.
+
+## 3.62 Docked until the reader scrolls (2026-12-06)
+
+Asked of both conversations: "the chat conversation view keep undocking from
+bottom, so i have to keep tapping jump to last reply to see whats new. Please
+make it so it always shows the last reply unless I explicitly scroll. It seems
+like a screen resize or window resize or some other actions cause it to lose
+the dock. I need to dock the stick until I explicitly start scrolling the
+page."
+
+**What undocked it, or left it short of the end.** §3.32 read the reader's
+gesture as it began, before any scroll, so that a chunk arriving in the same
+instant could not pin them back. Every gesture that began that way undocked,
+whatever it then did:
+
+- **A wheel turned up that scrolled nothing.** Ctrl with the wheel zooms the
+  page -- a touchpad's pinch arrives as exactly that -- and scrolls nothing
+  here, and neither does a wheel event the transcript did not move for; each
+  undocked, and the next reply was not followed. On a real page in Chromium
+  (below) the previous script left the panel 407 px short of a reply drawn
+  after one, with Jump to latest shown.
+- **A finger 4 px down the glass**: a tap's tremble, the first finger of a
+  pinch.
+- **↑, Page Up and Home** pressed anywhere on the transcript, before they moved
+  it.
+- **A window resized.** The panel followed a change of its box only when the
+  conversation was drawn again after a time with none (§3.25); a window made
+  smaller left the transcript 79 px short of the end on the same page, with no
+  button, until the next chunk.
+- **The browser's scroll anchoring**, which keeps what is on screen still when
+  something above it changes size -- a reflowed message, a typeset formula, a
+  turned phone -- by moving the scroll; a move upward away from the end is
+  what undocking read. Chromium did not move it at the end on the test page;
+  Gecko's anchoring is its own, and the user's browser is Gecko.
+
+**The rule now**, the same here and in LLM Studio (docs/07 §56):
+
+- **Undocked only by a scroll the reader makes**: upward, and away from the end
+  by more than `FOLLOW_END_PX`. A scroll is the reader's when their hand is on
+  the transcript, or when it came with the transcript's box and its content as
+  they were (`noteScroll` keeps both with every position) -- a scroll bar in a
+  browser that reports no press on it, a search that went to a word. Any other
+  scroll is the layout's, changes nothing about the dock, and docked, the
+  transcript goes back to its end (`scrolledTranscript`).
+- **The hand holds; it does not leave.** A wheel turned up (`wheelTranscript`),
+  a finger (`touchTranscript`), a press (`pointerdown`: on the scroll bar before
+  it is dragged, on a message before its actions open) or a key that reads back
+  on the transcript (`readsBack`: ↑, Page Up, Home, Shift+Space, not typed in a
+  box and not with Ctrl, Alt or Cmd) holds the transcript still for
+  `TRANSCRIPT_HOLD_MS` (300 ms) after it was last heard (`holdTranscript`), and
+  every scroll it makes meanwhile holds it again. Held, nothing follows the
+  latest out from under it (`followNow` waits); let go, a docked transcript is
+  put at the latest (`settleTranscript`), a reply that arrived meanwhile
+  included.
+- **Ctrl or Cmd with the wheel** is the page's zoom and nothing of the
+  transcript's; **two fingers** are a pinch, read for the hold alone.
+- **Docked** by a scroll downward that reaches the end, or by a wheel or a
+  single finger pushing down at the end, where no scroll event can come.
+- **No scroll anchoring while docked** (`paintDock`: `overflow-anchor: none`
+  inline on the transcript; given back while reading, where the browser's help
+  keeps what is being read still).
+- **Every change of size follows while docked**: the transcript's box and every
+  message in it are observed (`observeRows` after each drawing), and
+  `transcriptShown` goes to the end on any change -- the window or the panel
+  resized, a phone turned, a picture arriving, a formula typeset.
+- **Jump to latest and another conversation** take no notice of a hand heard a
+  moment before (`heldUntil` cleared).
+- One timer at a time, and a stand-in clock that runs a timer as it is set is
+  not the hand letting go (`settleTranscriptLater`'s `returned`).
+
+**Checked.** `tests/test_assistant_js.py`: `TestDockedUntilTheReaderScrolls` and
+the scroll tests before it, the rules of §3.32 translated to these (a wheel, a
+finger and a key now hold, and their scroll leaves). In Chromium,
+`tests/test_assistant_layout.py::test_the_conversation_stays_docked_until_the_reader_scrolls`
+on the layout page: three window sizes, a message above that grows and shrinks,
+a wheel that scrolls nothing (with Ctrl and without), a press during which a
+reply is drawn -- all docked at the end -- then a wheel that scrolls up
+(undocked, the anchoring back, Jump to latest shown), a reply and a resize while
+reading (nothing moved), Jump to latest. With the previous script the panel was
+79 px short after the resize and undocked by the wheel that scrolled nothing.
+Mutations of the rule, here and in LLM Studio's script, each fail a test. Not
+run in a Gecko build or on the user's machine.
