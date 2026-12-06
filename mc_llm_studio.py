@@ -1498,7 +1498,7 @@ def _settings_pointer() -> str:
         "on, the model and the file each device runs, the required context, the caches and "
         "saved prompt caches, sharing the cards with image generation and WanGP, the model "
         "folders and the LLM data folder. The WebUI's **Settings** page keeps only *Show the "
-        "LLM Studio tab*, under **Model Chain**."
+        "LLM Studio tab*, under **Model Chain: LLM Studio**."
     )
 
 

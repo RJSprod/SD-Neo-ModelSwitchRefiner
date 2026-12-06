@@ -1150,6 +1150,11 @@ def switch(place_token, *, record_only: bool = False, once: int = 0, progress=No
     if choice is not None and not choice.installed:
         return Outcome(False, ui.notice(f"{choice.tier} is not downloaded yet. Download it "
                                         f"first.", "warn"))
+    working = busy()
+    if working:
+        return Outcome(False, ui.notice(
+            f"The LLM is busy ({working}). Switching would take the weights out from under "
+            f"it: press again when it has finished. Nothing was changed.", "warn"))
     if not record_only and not once:
         found = price(place, choice)
         if found.refusal is not None:
@@ -1198,6 +1203,25 @@ def switch(place_token, *, record_only: bool = False, once: int = 0, progress=No
     _remember_file(place, choice, group_name)
     logger.info("Model Chain: LLM Studio — switched to the %s", place.name)
     return Outcome(True, running_line())
+
+
+def busy() -> str:
+    """What the LLM is doing right now, or "".
+
+    A reply being written holds the broker as an LLM workload, and a switch
+    records a new device or file that the next start replaces the server with:
+    refused meanwhile, as a backbone switch always was
+    (``mc_llm_managed_models.Busy``), so the weights are never taken out from
+    under a running request. Never raises: a broker that cannot be read is no
+    reason to refuse.
+    """
+    try:
+        running = mc_broker.active()
+    except Exception:
+        return ""
+    if running is None or getattr(running, "family", None) != mc_broker.FAMILY_LLM:
+        return ""
+    return str(getattr(running, "label", "") or "a request")
 
 
 def _remember_file(place: Place, choice: FileChoice | None, group_name=None) -> None:
@@ -2394,8 +2418,11 @@ def on_download(token, group_name, target, make_default, progress=gr.Progress())
     steps = steps_html(watch.steps) if watch is not None else ""
     if watch is None or watch.error is not None:
         error = watch.error if watch is not None else RuntimeError("The download did not start.")
-        message = (ui.notice("Download cancelled. What was half downloaded is gone, and "
-                             "nothing else changed.", "warn") if _cancelled(error)
+        # What arrived is kept (mc_llm_managed_models keeps a cancelled
+        # download's part files), so the next press carries on from it.
+        message = (ui.notice("Download cancelled. What arrived is kept, so pressing "
+                             "Download and use again carries on from there. Nothing "
+                             "else changed.", "warn") if _cancelled(error)
                    else ui.notice(ui.failure(error), "error"))
         yield ordered(_safely(full_view, token, group_name, message, status=steps))
         return
@@ -2631,11 +2658,12 @@ def on_unload(token, group_name=None):
 # still on its way: "once", the trigger mode of every ``input``, ``submit``
 # and ``click`` that does not say otherwise. A second tile, a second choice or
 # the next digit typed on a slow connection never reached the server, and the
-# screen showed a choice that was not the one saved. "always_last" sends the
-# latest once the pending call has answered -- what LLM Studio's generation
-# controls say, for the same reason. The actions (Switch, Start once, Download
-# and use, Move) keep "once": a second press of one must not start it twice.
-PICKED_TRIGGER = "always_last"
+# screen showed a choice that was not the one saved. LLM Studio's one rule for
+# that (mc_llm_ui.CHOSEN_TRIGGER, which its generation controls say too) sends
+# the latest once the pending call has answered. The actions (Switch, Start
+# once, Download and use, Move) keep "once": a second press of one must not
+# start it twice.
+PICKED_TRIGGER = ui.CHOSEN_TRIGGER
 
 
 def _picked(component):
@@ -3180,6 +3208,16 @@ def build() -> dict:
         "wangp_mode": wangp_mode, "wangp_reserve": wangp_reserve,
         "wangp_threads": wangp_threads, "writer_editor": writer_editor,
         "writer_use": writer_use, "rescan": rescan_,
+        # Everything else the Setup draws, so whoever walks the returned
+        # components -- the tests that every stored setting has a control and
+        # that every pick is sent as it lands -- walks all of them.
+        "add": add, "close_picker": close_picker, "refresh": refresh, "suggest": suggest,
+        "use_build": use_build, "use_data": use_data, "use_own": use_own,
+        "picked_place": picked_place, "picker_title": picker_title,
+        "move_head": move_head, "move_key": move_key, "move_status": move_status,
+        "writer_cancel": writer_cancel, "writer_mmproj": writer_mmproj,
+        "writer_model": writer_model, "writer_place": writer_place,
+        "writer_role": writer_role, "writer_title": writer_title,
     })
     return built
 

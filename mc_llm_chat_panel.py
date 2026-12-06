@@ -2934,13 +2934,8 @@ def _marked(label: str, own: bool, mode: str) -> str:
     return f"{label} · {'this thread’s own' if mode == 'thread' else 'yours'}"
 
 
-CHOSEN_TRIGGER = "always_last"
-"""How a control's keeping event is sent while the last one is still on its
-way. Gradio's own default for ``input`` and ``release`` is ``once``: every
-event fired while one is pending is dropped, so a number typed into a slider's
-box -- one ``input`` a key -- kept its first digit ("0" of "0.9"), and nothing
-sent the rest. ``always_last`` sends the latest once the pending one answers,
-one at a time, so the value kept is the last one the person left."""
+CHOSEN_TRIGGER = ui.CHOSEN_TRIGGER
+"""LLM Studio's one rule for a kept control's event (:data:`mc_llm_ui.CHOSEN_TRIGGER`)."""
 
 
 def _chosen_events(control) -> list:

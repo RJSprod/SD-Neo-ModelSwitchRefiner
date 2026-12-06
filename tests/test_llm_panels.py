@@ -3249,6 +3249,8 @@ class TestRuntimeSetup:
         assert "Settings" in pointer and "Model Chain" in pointer
         assert "LLM Studio \u2192 Setup" in pointer
         assert "Show the LLM Studio tab" in pointer
+        # The section by the name the Settings page lists it under.
+        assert "**Model Chain: LLM Studio**" in pointer
         for moved in ("required context", "caches", "model folders", "WanGP"):
             assert moved in pointer
 

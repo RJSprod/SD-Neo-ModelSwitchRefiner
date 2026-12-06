@@ -263,7 +263,7 @@ class Shelf:
             self.started.set()
             if not cancel.wait(10):
                 raise AssertionError("the download was never cancelled")
-            raise Cancelled("Stopped. What was half downloaded is gone.")
+            raise Cancelled("Download cancelled. What has arrived is kept.")
         if self.download_error is not None:
             raise self.download_error
         if make_default:
@@ -795,6 +795,37 @@ class TestSwitch:
         assert machine.events == [] and machine.started == []
         assert table.calls == []
 
+    @pytest.mark.parametrize("record_only", [False, True])
+    def test_a_switch_waits_for_a_reply_being_written(self, machine, shelf, table,
+                                                      running_on_the_card, monkeypatch,
+                                                      record_only):
+        """A reply holds the broker as an LLM workload, and a switch records what
+        the next start replaces the server with: refused meanwhile, as the
+        backbone switch always was, so nothing is taken out from under it."""
+        import mc_broker
+
+        before = machine.state.read_bytes()
+        reply = types.SimpleNamespace(family=mc_broker.FAMILY_LLM, label="Conversation reply")
+        monkeypatch.setattr(mc_broker, "active", lambda: reply)
+
+        outcome = panel.switch("cpu", group_name=GROUP, record_only=record_only)
+
+        assert not outcome.ok
+        assert "The LLM is busy (Conversation reply)" in outcome.message
+        assert machine.state.read_bytes() == before
+        assert machine.events == [] and machine.started == []
+        assert table.calls == []
+
+    def test_an_image_on_the_card_is_no_reason_to_refuse_a_switch(self, machine, shelf, table,
+                                                                  running_on_the_card,
+                                                                  monkeypatch):
+        import mc_broker
+
+        image = types.SimpleNamespace(family=mc_broker.FAMILY_IMAGE, label="txt2img")
+        monkeypatch.setattr(mc_broker, "active", lambda: image)
+
+        assert panel.switch("cpu", group_name=GROUP).ok
+
     def test_a_switch_records_the_device_and_its_file_then_starts(self, machine, shelf, table,
                                                                   running_on_the_card):
         outcome = panel.switch("cpu", group_name=GROUP)
@@ -977,7 +1008,10 @@ class TestDownload:
                                            gr.Progress())))
         pressed.join(10)
 
-        assert "Download cancelled." in answer["notice"]
+        # The library keeps what arrived, and the sentence says so: one that
+        # said it was gone sent people to download it all again.
+        assert "Download cancelled. What arrived is kept" in answer["notice"]
+        assert "gone" not in answer["notice"]
         assert table.calls == [] and machine.started == []
         assert machine.state.read_bytes() == before
         assert "Nothing is running to cancel." in panel.on_cancel_download()
@@ -1524,6 +1558,66 @@ class TestTheWiring:
         assert answer["run_on"]["value"] == "cpu"
         assert answer["group"]["value"] == GROUP
         assert "UD-Q3_K_XL is not downloaded yet" in answer["plan"]
+
+
+# --------------------------------------------------------------------------- #
+# Nothing the Settings page gave up is left without a control
+# --------------------------------------------------------------------------- #
+
+
+class TestEveryStoredSettingHasItsControl:
+    """Settings -> Model Chain: LLM Studio keeps only the tab's switch; the rest
+    is stored where it always was and drawn here (docs/07 §54.7). A stored
+    setting no control of the Setup writes is one nobody can change any more,
+    and a control that writes an option nobody registered is refused by the
+    host's ``Options.set`` the moment it is used."""
+
+    def _written(self, built, monkeypatch, tmp_path) -> set:
+        written = set()
+        real = panel.write_option
+
+        def record(name, value):
+            written.add(name)
+            return real(name, value)
+
+        monkeypatch.setattr(panel, "write_option", record)
+        for component in _everything(built):
+            for kwargs in _bindings(component):
+                inputs = kwargs.get("inputs") or []
+                if kwargs["fn"] is panel.use_data_folder:
+                    kwargs["fn"](str(tmp_path))
+                    continue
+                _answers(kwargs["fn"], inputs)
+        return written
+
+    def test_every_stored_llm_setting_is_written_by_a_control_of_the_setup(
+            self, built, host, monkeypatch, tmp_path):
+        import mc_llm_paths
+        import mc_llm_state
+        import model_chain
+
+        # A model's own context and cache type are kept per model now
+        # (mc_llm_model_settings); these five are only the defaults a file of
+        # the user's own is read at. The models folders are the library's.
+        not_drawn = {mc_llm_state.OPT_CONTEXT_MODE, mc_llm_state.OPT_CONTEXT_BUFFER,
+                     mc_llm_state.OPT_CONTEXT_SIZE, mc_llm_state.OPT_KV_TYPE_K,
+                     mc_llm_state.OPT_KV_TYPE_V, mc_llm_paths.OPT_MODELS}
+        written = self._written(built, monkeypatch, tmp_path)
+
+        assert not_drawn <= set(model_chain.LLM_STORED)
+        missing = set(model_chain.LLM_STORED) - not_drawn - written
+        assert not missing, sorted(missing)
+        assert not written & not_drawn
+
+    def test_every_option_the_setup_writes_is_one_the_host_knows(
+            self, built, host, monkeypatch, tmp_path):
+        import model_chain  # noqa: F401  (registers the options)
+
+        written = self._written(built, monkeypatch, tmp_path)
+
+        assert written
+        unknown = written - set(host.shared.options_templates)
+        assert not unknown, sorted(unknown)
 
 
 # --------------------------------------------------------------------------- #
