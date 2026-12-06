@@ -3782,9 +3782,9 @@ every second message or so) it was most messages of a long thread.
   one; a reply much longer than any recent one, in a full window, can be cut
   short, and Continue carries it on.
 
-**Context controls** — the Conversation pop-up's **Context** section in LLM
-Studio, the ⋯ menu's **Context** submenu in the panel; a press on the numbers
-opens either. Both say how full the context is and act between whole messages,
+**Context controls** — **Context window**, under the Conversation pop-up's
+**More** in LLM Studio, and **More → Context** in the panel's ⋯ menu; a press on
+the numbers opens either. Both say how full the context is and act between whole messages,
 never inside one, and never into the last exchange. They write nothing in the
 thread, and the thread is read again in the background after each, so the next
 message reads only itself.
@@ -3804,7 +3804,7 @@ message reads only itself.
   thread's own sampling. While it is written the status line says how far it
   has got, a message in the thread is refused with a sentence, and **Cancel
   compacting** stops it. A thread edited under it keeps nothing. The summary is
-  never in the transcript; the Context section and submenu show it. Messages the
+  never in the transcript; Context window and the Context submenu show it. Messages the
   window had already left behind before a compaction are not read back for it.
 - **Clear** forgets the summary and the start: the thread sends its newest
   messages that fit again.
@@ -3817,9 +3817,9 @@ window and the summary of what it has.
 ### Injection
 
 Words a thread's replies lean towards, and a push applied inside the model's
-layers: the Conversation pop-up's **Injection** section in LLM Studio, the ⋯
-menu's **Injection** submenu in the panel. Its label says what is in force
-(*Injection · 3 words · odds and prompt · vector*).
+layers: **Injection**, under the Conversation pop-up's **More** in LLM Studio,
+and **More → Injection** in the panel's ⋯ menu. Its row says what is in force
+(*3 words · odds and prompt · vector*).
 
 **Words** are the thread's own, kept beside it (`injection.json` under the LLM
 data root, never in its file) and kept by a branch. One a line — commas part a
@@ -3882,7 +3882,7 @@ to the vector it was saved under.
 
 Every message carries a face: yours on the right of your messages, the
 character's on the left of its replies. Set them in the Conversation pop-up —
-the character editor's **Picture** and the **You** section — any image; it is copied, sized down and kept beside the thing it belongs to,
+the character editor's **Picture** and the **You** screen — any image; it is copied, sized down and kept beside the thing it belongs to,
 so the character's picture goes next to its file exactly where oobabooga keeps
 one. A `.png` character card imported with a picture already has its face.
 
@@ -3958,71 +3958,101 @@ entities such as `&rarr;` are their characters.
 Everything about the conversation is behind one button on its header,
 **Conversation** (since 2026-11-06: "make these all just one "Conversation"
 button"; until then Threads, Character, Emotion, Start with, You and Voice
-were six chips, each opening a menu of its own, and some of those menus showed
-inside others). A small dot on the button says this thread has an emotion or a
-start set. The pop-up is the one the chips' sheets were — over the
-conversation, put away by **‹ Back**, by **☰** or by a tap outside it — and
-reads, top to bottom:
+were six chips, each opening a menu of its own). A small dot on the button says
+this thread has an emotion or a start set.
+
+Since 2026-12-05 the pop-up shows **one screen at a time** (the user: "the views
+are hard to navigate ... top layer to nest: new thread, system prompt,
+character, generation settings that are simple not the complicated ones like
+repeat and penalty"). Until then it was one long list of folded sections. The
+simple things are on the top screen, and everything else is one step in:
+
+- The button opens the **top** screen, titled *Conversation*. Its **‹ Chat**
+  closes the pop-up.
+- Every other screen is a step in. Its **‹** steps back and says where to:
+  *‹ Conversation*, *‹ Threads*, *‹ Talking to*, *‹ Defaults*, *‹ More*.
+- A tap outside the pop-up closes it from any screen, and the button opens it
+  at the top again.
+- A step in starts at the top of its screen, and a step back finds the screen
+  scrolled where you left it. Moving between screens asks nothing of the server.
+
+The top screen, in order:
 
 | | |
 | --- | --- |
-| **+ New thread** | On the pop-up's head, beside ‹ Back: a new thread with the character you are talking to, at the default generation settings. |
-| **Favourites · 3** | Folded, its label counts them. Open, every thread you have starred, whoever it is with, most recently used first, each with the character's name beside it. One tap opens it — switching character if it is another's — and the pop-up goes. Not shown until a thread is starred. |
-| **Talking to** · **+ New** | Who you are talking to, from your characters, and a new one. Choosing another opens its newest thread. + New opens the character editor here, under the drop-down. |
-| **Threads** | Folded. Open, that character's threads, starred first, then the rest, most recently used first; a box finds one by its title. Tap a thread to open it. **Tap its star** (☆) to keep it at the top and in Favourites; tap the filled star again to let it go. |
-| **Emotion · …** | Folded, its label says the emotion on (*Emotion · Off* without one). Open, the list and the way it steers — *A thread's emotion*, below. |
-| **Start the next reply with · …** | Folded, its label says the words kept. Open, the box with **Clear** and **Set** — *Start reply with*, below. |
-| **Generation · …** | Folded, its label says what this thread chose (*Generation · Temperature 1.1 · DRY 0.8*; *Generation* when it chose nothing). Open, every sampling control, kept with the thread — *Generation settings*, below. |
-| **Voice** | What is installed and the two switches — *Voice Chat*, below. |
-| **Character** | **Edit**, **↻ Refresh** (re-reads the characters folder), **⤢ System prompt** (the full-page editor, below), **Import a character card**, and **Delete this character**. |
-| **This thread** | **Rename this thread**, and **Delete this thread**. |
-| **You** | Your name, picture and *About you*, with **Save**. |
+| **Thread** | The open thread's title, how many messages it has and when it was last written to, its star (*Favourite threads*, below), and a pencil to rename it. **+ New thread** starts a new thread with the character. **All threads ›** steps in to every thread. |
+| **System prompt** | Which prompt is in force (the character's override, or the default built from its Context and your persona), how it begins, and what this thread adds to it, such as an emotion or injected words. **Edit…** opens the full-window system prompt editor (below). |
+| **Talking to** | The character, with a step in to every character. **Edit <name>** and **+ New character** open the character editor. |
+| **Generation** | This thread's Thinking (Qwen4 only), Temperature, Top-p, Top-k, Min-p and Reply length, with **More settings ›** and **Defaults…**. See *Generation settings*, below. |
+| **More ›** | Emotion, Start reply with, Context window, Injection, Voice and You. Each row says what is in force and steps in to its section, which works as it did before. |
 
-Every section is folded until you open one, and **Favourites** and
-**Threads** are folded again every time the pop-up opens: a list is opened when
-there is something to choose from it (since 2026-11-09: "the favorite threads
-needs to be collapsed on open ... i dont want that at the top level, i should
-have to open up a menu to see those thread"). Each part is drawn again from
-what is saved every time the pop-up opens.
+**All threads** has the search box, then **Favourites** (every character's
+starred threads, shown once one is starred), then the character's threads with
+their stars, the open one marked. Tap a thread to open it: the pop-up goes back
+to the top, with that thread on its card. **+ New thread** does the same with a
+new one. Under the list, **Delete “<title>”…** asks before it deletes, with
+**Keep** and **Delete**.
 
-The pop-up stays where you scrolled it while you use what is in it — a slider,
-a box, a switch, an emotion, a star — and while the answer is drawn. Only
-opening a section moves it, and then only as far as it takes to show what the
-section opened (until 2026-11-09 every press did, and a control half way down
-Generation sent the pop-up back to Generation's heading).
+**Talking to** lists every character, the one in use marked. Tap one to talk to
+it: its first thread as listed opens, starred first, then the most recently used.
+Below the list are **+ New character**, **Import a character card…** (a `.yaml`,
+`.json`, or a `.png` V2/V3 card with its JSON inside) and **Reload character
+files**.
+
+A press on the context meter at the status line's right end opens *Context
+window*, with **‹ More** behind it.
+
+Long texts open in the large box of the pop-over that the gear on Forge's
+prompt boxes opens (*The pop-over and the gear*, under *LoRA Viewer*): a
+character's Greeting and Context, Injection's words, and You's About you. All
+four share one text size, which the pop-over keeps. On a page without the
+pop-over, the boxes are typed into where they are.
+
+Every screen is drawn again from what is saved each time it is shown. The
+pop-up stays where you scrolled it while you use what is in it (a slider, a
+box, a switch, an emotion, a star) and while the answer is drawn. Only a step
+in or back moves it.
 
 ### Characters
 
-**+ New** beside *Talking to* and **Edit** in the pop-up's **Character**
-section open the character editor under *Talking to* (brought into view,
-wherever you pressed), grouped in the order a character is written:
+**Edit <name>** and **+ New character** on the top screen, and **+ New
+character** under *Talking to*, step in to the character editor. It is titled
+with the character's name, or *New character*:
 
 | | |
 | --- | --- |
-| **Picture · Name · Greeting** | One row. The picture lives beside the character file as `<name>.png`; a card imported with one keeps it. |
-| **Context** | Who the character is; shown to the model before the first line. |
-| **System prompt** | *In force* is the prompt the model is actually given, composed as it will be sent, and it follows the boxes as you type. **Copy into override** puts it in the override box, where it becomes the character's own; empty the box again and the character goes back to the built prompt. It never overwrites an override already written. |
+| **Picture · Name** | One row. The picture lives beside the character file as `<name>.png`; a card imported with one keeps it. |
+| **Greeting** · **Context** | Rows that open the large box. Context is who the character is, and is shown to the model before the first line. |
+| **System prompt** | For a saved character, a row saying whether it has an override or the prompt built from its Context and your persona. It opens the full-window system prompt editor (below). |
 | **Voice** | Which voice reads the character aloud, and its own delivery if it has one. |
-| **Save character** / **Cancel** | Save creates when the editor is on a new character and edits when it is on an existing one; creating over a name already taken is refused. Changing the name renames, picture included. Cancel puts everything back. |
+| **Cancel** / **Save character** | Save edits an existing character, and creates a new one (the button then reads **Create character**). Creating over a name already taken is refused. Changing the name renames the character, picture included. Cancel steps back and saves nothing. |
+| **Delete <name>…** | Asks first, with **Keep** and **Delete**. The character file and its picture go; its threads stay on disk. |
 
-A reply is sampled at its thread's own settings, or the defaults —
-*Generation settings*, below. The temperature, top-p, reply tokens and seed a
-character's file may still hold (the old sliders wrote them there; an imported
-card can bring them) are not used, and **Save character** leaves them in the
-file as they are. In the **Character** section, **Import a character card** takes a `.yaml`,
-`.json`, or a `.png` V2/V3 card with its JSON inside, and **Delete this
-character** removes it and its picture and lands you on whichever is left.
+**Save character no longer writes a system prompt** (since 2026-12-05: "there
+is already a full page system prompt editor, can you make sure we reuse that
+whenever we want to edit? i tried to make it a common component"). The
+full-window editor below is the one place a system prompt changes. Until then
+the character editor had its own override box and **Copy into override**, so a
+prompt could be changed in two places and the editor had to keep the two in
+step.
+
+A reply is sampled at its thread's own settings, or at the model's defaults
+(*Generation settings*, below). Some character files still hold a temperature,
+top-p, reply tokens or seed: the old sliders wrote them there, and an imported
+card can bring them. Those values are not used, and **Save character** leaves
+them in the file as they are.
 
 #### The system prompt editor
 
-**⤢ System prompt** opens the character in *Talking to* in the pop-over every
-large editor here shares (*The pop-over and the gear*, under *LoRA Viewer*): 90%
-of the window with the page dimmed round its edge, most of it the prompt, the
-cursor in it — the same sheet, with the same buttons in the same places, as the
-writers' system prompt editor. The Forge Assistant's **⋯** menu opens the same
-editor (**System prompt…**). It opens on what the character is told now — its
-override if it has one, otherwise the prompt built from its Context and your
-persona — and the line under the box says which:
+**Edit…** on the top screen's **System prompt** card, and the character
+editor's **System prompt** row, open the character in the pop-over that every
+large editor here shares (*The pop-over and the gear*, under *LoRA Viewer*). It
+covers 90% of the window with the page dimmed round its edge, and most of it is
+the prompt, with the cursor in it. It is the same sheet, with the same buttons
+in the same places, as the writers' system prompt editor. The Forge Assistant's
+**⋯ → System prompt…** opens the same editor. It opens on what the character is
+told now (its override if it has one, otherwise the prompt built from its
+Context and your persona), and the line under the box says which:
 
 - **Default** for Ada, built from Ada's Context and your persona. Edit it and
   save an override to replace it.
@@ -4030,115 +4060,155 @@ persona — and the line under the box says which:
 
 | | |
 | --- | --- |
-| **Save override** | Saves the box as the character's own system prompt (Ctrl+Enter too). It is the override the character editor's box holds, so it is used wherever the character is talked to — here and in the Forge Assistant. |
+| **Save override** | Saves the box as the character's own system prompt (Ctrl+Enter too). It is used wherever the character is talked to, here and in the Forge Assistant. |
 | **Restore default** | Forgets the override. The character goes back to the built prompt. |
 | **Reload** | Reads the saved prompt again. |
 | **Close** | Puts the editor away; so do the cross, a tap on the dimmed edge and Escape. |
 
 Saving the built prompt untouched keeps no override, and neither does saving
-an empty box: the character goes on following its Context and your persona,
-which a frozen copy of today's prompt would silently stop doing. `{{char}}` and
-`{{user}}` work as they do in the override box. Close, Escape, the edge and Reload ask
-before an edit that has not been saved is thrown away — **Keep editing**,
-**Discard** or **Save**, the writers' editor's question — and nothing can be
-saved until the prompt has been read: an empty box saved would be *restore the
-default*. When the character editor above is open on the same
-character, its override box is updated to match, so its **Save** does not put
-the old prompt back.
+an empty box: the character goes on following its Context and your persona.
+A saved copy of today's prompt would silently stop following them. `{{char}}`
+and `{{user}}` work as they do anywhere else in a character. Close, Escape, the edge and
+Reload ask before an edit that has not been saved is thrown away: **Keep
+editing**, **Discard** or **Save**, as the writers' editor asks. Nothing can be
+saved until the prompt has been read, because an empty box saved would mean
+*restore the default*. The System prompt card and the character editor's row
+are drawn again whenever the editor saves or restores.
 
 The editor is drawn above everything, focus mode included, and fills what is
 actually on the screen rather than the page's layout: on a phone showing a page
 wider than itself, the second is wider and taller than the glass, and an editor
-sized to it had its buttons off the edge. It follows the screen as it changes —
-a rotation, a phone's keyboard coming up — so the buttons stay in reach.
+sized to it had its buttons off the edge. It follows the screen as it changes,
+such as a rotation or a phone's keyboard coming up, so the buttons stay in reach.
 
 ### Favourite threads
 
-Every thread in the Conversation pop-up has a **star**: tap it and the thread
-is a favourite — first in its character's **Threads**, and in **Favourites** at
-the top of the pop-up with every other character's, so a thread with any of
-your characters is one tap away; tap it again to let it go (since 2026-11-06:
-"make it easy to favorite an existing thread i have with one of my characters,
-so i can quickly load and continue. I need a star or a pin or something to keep
-it at top"; that morning's first build was a **Pin this thread** button for the
-open thread on the Threads screen). Favourites are most recently used first;
-the rest of a character's threads follow as before, and the search box matches
-the title alone. Opening a favourite with another character chooses that
-character and opens that thread, not its newest. The Forge Assistant's
-**⋯ → Threads** lists the starred first too, with a pin drawn beside them. A
-star is kept beside the chats (`.pins.json` in the character's folder), so
-starring rewrites no conversation and changes nobody's order of recency, and
-deleting a thread takes its star with it.
+Every thread in **All threads** has a **star**, and so does the open thread's
+card on the top screen. Tap it and the thread is a favourite. It is listed first
+among its character's threads, and in **Favourites** at the top of *All threads*
+with every other character's, so a thread with any of your characters is a tap
+or two away. Tap it again to let it go (since 2026-11-06: "make it easy to
+favorite an existing thread i have with one of my characters, so i can quickly
+load and continue. I need a star or a pin or something to keep it at top").
+Favourites are listed most recently used first; the rest of a character's
+threads follow, and the search box matches the title alone. Opening a favourite
+with another character chooses that character and opens that thread, not its
+newest. The Forge Assistant's **⋯ → Threads** lists the starred threads first
+too, with a pin drawn beside them. A star is kept beside the chats (`.pins.json`
+in the character's folder), so starring rewrites no conversation and changes
+nobody's order of recency. Deleting a thread takes its star with it.
 
-The same change fixed a phantom in the list: deleting a thread writes a small
-record beside the chats, and every character a thread had been deleted from
-listed an extra *New chat* that was that record. The folder's own files are never
-listed now.
+A record of a deleted thread kept beside the chats is never listed as a thread.
+Before 2026-11-06, every character a thread had been deleted from listed an
+extra *New chat* that was that record.
 
 ### Generation settings
 
-How a thread's replies are sampled is **kept with the thread** (since
-2026-11-09: "my generation settings (like temperature) are not being kept. I
-have to keep setting them again when i return to the conversation. These should
-be kept per conversation"). Until then the four controls there were saved on
-the character but drawn at the package's defaults whenever Forge built the
-page, and the tab sent what it drew with every reply — so after a reload the
-reply went out at the defaults while your choice sat in the file; and a seed
-typed once stayed in the file while the box showed −1, so every Regenerate
-came back the same.
+How a thread's replies are made is decided in two places. The **model's
+defaults** are what every thread on that model starts from. A **thread's own
+values** are what you change in it, and are kept for that thread across
+sessions. Every setting a thread has not changed follows its model's defaults,
+and follows them when they change. (Since 2026-12-05, at the user's word: "1. per
+model 2. 512". Until then the defaults were LLM Studio's own for every model, a
+temperature of 0.85 and 512 reply tokens.)
 
-Every thread is at the **defaults** until you change something in it, and
-what you change is kept for that thread, across sessions (the same day: "It
-should be default until I override for a thread. And then kept for that thread
-through sessions"). Open **Conversation → Generation**: each control is written
-for the open thread the moment it moves, and the section is drawn from what the
-thread keeps every time the pop-up opens. Every reply in the thread — Send,
-Regenerate, Continue, Send again, from LLM Studio or the Forge Assistant's
-panel — is made from it. The defaults are LLM Studio's own for temperature
-(0.85), top-p (0.95), reply tokens (512) and the seed (a new one each reply) —
-never what a character's file holds — and for the rest what llama-server uses:
-the managed model's profile, else the model file's own recommendation, else
-llama-server's default. That is what an untouched control shows, and only what
-a thread changed is sent beyond those four.
+Every reply in the thread is made from these: Send, Regenerate, Continue, Send
+again, from LLM Studio or the Forge Assistant's panel. The panel has no
+generation settings of its own; its replies use the thread's.
 
-| Variety | |
+**On the top screen**, the Generation card has the settings that change a reply
+most: **Thinking** (Qwen4 only, below), **Temperature**, **Top-p**, **Top-k**,
+**Min-p** and **Reply length**. The card's head names the model, and for Qwen4
+whether it is thinking. A value the thread has chosen says so in its label
+(*Temperature · this thread’s own*). Once the thread has any value of its own, a
+bar under the card says which, with two buttons:
+
+- **Back to defaults** forgets the thread's own values.
+- **Save as defaults** makes them the model's defaults.
+
+**More settings ›** steps in to everything else:
+
+| Thinking (Qwen4) | |
 | --- | --- |
-| **Temperature** | Higher is more varied. |
-| **Dynamic temperature** | 0 is off. The temperature moves this much either way, higher where the model is unsure of the next word. |
-| **Min-p** | 0 is off. Drops words far less likely than the likeliest; it keeps a high temperature coherent. |
-| **Top-p** | 1 is off. |
-| **XTC** · **XTC threshold** | 0 is off. How often the likeliest words are taken out of the running when others are likely too (above the threshold), so the model reaches past its stock phrases. |
-| **Top-k** | 0 is off. |
+| **Thinking length** | The most it may think before the answer starts, 4,096 to 262,144 tokens (262,144 by default). The answer has its own Reply length. |
+| **Keep earlier thinking** | On by default. Earlier replies are sent back with their thinking, so the next prompt is the one the server's cache already holds. |
 
 | Repetition | |
 | --- | --- |
+| **Presence penalty** · **Frequency penalty** | 0 is off. |
 | **Repeat penalty** | 1 is off. |
 | **Penalty range** | How many tokens back the repeat, presence and frequency penalties look; 0 turns them off. |
-| **Presence penalty** · **Frequency penalty** | 0 is off. |
-| **DRY** | 0 is off; 0.8 is a usual start. Penalises carrying on a run of words already written, more the longer the run. |
-| **DRY range** | How many tokens back DRY looks; 0 turns it off. |
-| **DRY base** · **DRY allowed length** | How fast DRY's penalty grows with the run, and how many tokens may repeat before it starts. |
+| **DRY** | A switch. While it is on: its **Strength** (0.8 is a usual start), **Allowed length** (how many tokens may repeat before it starts), **Base** (how fast its penalty grows with the run) and **Range** (how many tokens back it looks; 0 turns it off). It penalises carrying on a run of words already written, more the longer the run. |
 
-**Length and seed**: **Reply tokens**, and the **Seed** (−1 is a new seed for
-every reply; a seed of your own repeats a reply exactly).
+| Variety | |
+| --- | --- |
+| **Dynamic temperature** | 0 is off. The temperature moves this much either way, higher where the model is unsure of the next word. |
+| **XTC** · **XTC threshold** | 0 is off. How often the likeliest words are taken out of the running when others are likely too (above the threshold), so the model reaches past its stock phrases. The threshold shows while XTC is on. |
+
+| Seed | |
+| --- | --- |
+| **New each reply** · **Same every reply** | A new seed for every reply, or the seed in the box for every reply, which repeats a reply exactly. |
 
 For replies that repeat themselves from one to the next, the ranges matter as
-much as the strengths: llama-server reads the whole conversation into the
-penalties and DRY, but looks back only **64 tokens** unless told otherwise —
-less than one reply — so a phrase repeated from an earlier reply goes
-unpenalised until **DRY range** (or **Penalty range**) is raised, to 2048 say.
-**DRY** at 0.8 with a range like that is the usual cure; **XTC** at 0.5 with
-its threshold at 0.1, and **Min-p** at 0.05 to 0.1 with **Temperature** at 1.0
-to 1.2, give more varied wording.
+much as the strengths. llama-server reads the whole conversation into the
+penalties and DRY, but looks back only **64 tokens** unless told otherwise, which
+is less than one reply. So a phrase repeated from an earlier reply goes
+unpenalised until **Range** (or **Penalty range**) is raised, to 2048 say.
+**DRY** at 0.8 with a range like that is the usual cure. **XTC** at 0.5 with its
+threshold at 0.1, and **Min-p** at 0.05 to 0.1 with **Temperature** at 1.0 to
+1.2, give more varied wording.
 
-**Reset to defaults** forgets the thread's changes. A new thread — **+ New
-thread**, or the Forge Assistant's **New chat** — starts at the defaults,
-whichever thread you were in; a branch (Regenerate or Send again in the middle
-of a thread, **Branch from here**) keeps its thread's, being the same
-conversation carried on; deleting a thread forgets them.
-They are kept beside the threads (`generation.json` in the LLM data folder),
-not in the conversation's own file, so changing one never makes the other
-window's next message stale.
+**Defaults…** opens *Generation defaults*. Its **Model** list has the model
+running and every model with saved defaults; for the model chosen it shows its
+Thinking (Qwen4), the four, Reply length and **More settings ›**. A change there
+is that model's default at once. **Back to recommended** puts the recommended
+values back, and a line says how many of the model's defaults differ from them.
+
+A model's defaults start at its **recommended** values:
+
+- **Qwen4** (any file whose architecture is Qwen4's, your own included) gets its
+  model card's values. Without thinking: temperature 0.7, top-p 0.8, top-k 20,
+  min-p 0, presence penalty 1.5, repeat penalty 1.0. With thinking: temperature
+  1.0, top-p 0.95, top-k 20, min-p 0, presence penalty 0. Replies up to 131,072
+  tokens.
+- **Every other model** gets the values its file recommends (`general.sampling.*`),
+  else llama.cpp's own, and **512 reply tokens** where nothing names a length.
+
+A model's saved defaults are kept in `generation-defaults.json` in the LLM data
+folder, by what the model is: its architecture and name as its file states
+them, else the file's name without its quantisation and shard. So a model moved
+to another drive, or another size of it, keeps them.
+
+A thread's own values are kept beside the threads (`generation.json` in the LLM
+data folder), not in the conversation's own file, so changing one never makes the
+other window's next message stale. A new thread (**+ New thread**, or the Forge
+Assistant's **New thread**) starts with none of its own, whichever thread you
+were in. A branch (Regenerate or Send again in the middle of a thread, **Branch
+from here**) keeps its thread's, being the same conversation carried on.
+Deleting a thread forgets them.
+
+**A number typed into a setting's box is the number kept.** Gradio 4.40 sends a
+control's change "once": while one is on its way, every later one is dropped, so
+0.9 typed quickly could be kept as its first key, 0 (more often on a slow or
+remote connection). Every generation setting now sends the latest value once the
+last has been answered.
+
+#### Thinking, for Qwen4
+
+**Thinking** is Off, Low, High or Extra high, chosen per thread on the top
+screen's Generation card, and shown only for a model that thinks: Qwen4. It is
+**Off** for a new thread and in Qwen4's defaults (the model card's own default
+is High; the user: "keep off as default").
+
+A reply's thinking is shown **folded above its answer**, in LLM Studio and in
+the Forge Assistant's panel: *Thinking…* while it thinks, *Thinking* after. It is
+kept with the reply in the thread. It is never part of the answer: copying a
+reply, Send to Voice Box and Voice Chat's speech read only the answer.
+
+Qwen4 writes the thinking level into the first line of its prompt, so a change
+of a thread's Thinking (or of Keep earlier thinking) starts the conversation's
+prompt differently. The conversation is read again in the background, as a
+change of emotion does, and the status line says so quietly.
 
 ### Conversation, per message
 
@@ -4327,14 +4397,13 @@ way the line is never in a reply, never read aloud and never saved.
   not turn them on again. A line is one line of up to 200 characters, fifty at
   most; `{{char}}` and `{{user}}` in it are the character's name and yours.
   Kept in `emotions.json` under the LLM data root.
-- **Where:** in LLM Studio, the **Emotion** section of the Conversation pop-up
-  — folded, its label says the line that is on (*Emotion · Off* without one),
-  and the Conversation button carries a dot while one is on (until 2026-11-06
-  an Emotion chip of its own, with a picker under the bar, and the same list
-  again in the Character sheet). In the Forge
-  Assistant, the **⋯** menu's Chat group has **Emotion ›** with the line that is
-  on, and while one is on a pill in the composer's row says its word
-  (*● happy*) and opens it in one tap.
+- **Where:** in LLM Studio, **Emotion** under the Conversation pop-up's
+  **More** — its row says the line that is on (*Off* without one), and the
+  Conversation button carries a dot while one is on (until 2026-11-06 an Emotion
+  chip of its own, with a picker under the bar, and the same list again in the
+  Character sheet). In the Forge Assistant, the **⋯** menu's **More** has
+  **Emotion ›** with the line that is on, and while one is on a pill in the
+  composer's row says its word (*● happy*) and opens it in one tap.
 - **Replies saved while the line started them** (the first build, before it
   was taken off the stream) began with it. Once, the first time the extension
   started after that was fixed, every reply in a thread written since emotions
@@ -4423,9 +4492,9 @@ model wrote after them is kept exactly as it wrote it (a comma straight after
   both, and only your words are in the reply. Words on more than one line keep
   their line breaks. (Oobabooga drops the bias for such a reply; here
   the emotion keeps steering it.)
-- **Where:** in LLM Studio, the **Start the next reply with** section of the
-  Conversation pop-up — folded, its label says the words kept, and the
-  Conversation button carries a dot while they are — holds the words, **Clear**
+- **Where:** in LLM Studio, **Start reply with** under the Conversation
+  pop-up's **More** — its row says the words kept (*Not set* without them), and
+  the Conversation button carries a dot while they are — holds the words, **Clear**
   and **Set** (Enter sets, Shift+Enter is a new line); until 2026-11-06 a Start
   with chip of its own, with a box under the bar. In the Forge Assistant, the **T** button
   in the composer's row, beside the others, is lit while words are kept and
@@ -4933,7 +5002,7 @@ entries act on, and a **Cancel**:
 
 | Group | Entries |
 | --- | --- |
-| **Chat**, headed by the character's name | **New chat**, **Threads ›**, **Emotion ›** (the thread's emotion; *A thread's emotion*, above), **System prompt…** |
+| **Chat**, headed by the character's name | **New thread**, **Threads ›**, **System prompt…** and **More ›**, in the order of LLM Studio's Conversation pop-up (since 2026-12-05). More opens **Emotion ›**, **Context ›** and **Injection ›** (*A thread's emotion*, *The context window* and *Injection*, above). There are no generation settings here: the panel's replies use the thread's own and its model's defaults (*Generation settings*, above). |
 | **Composer** | **Auto Attach**, **Send to Generate** |
 | **Panel** | **Free Float Button**, **Free Float Panel**, **Tab Bar in Focus**, **Tap Outside to Close**, **Transpose View ›**, **Customize…** |
 | **Models** | **Unload All Models**, **Unload LLM** |
@@ -4960,14 +5029,14 @@ the twenty gigabytes back from llama-server — and what the status line says is
 what actually happened, not a tick. Neither is policy: the next request that
 needs a model loads it again exactly as it would have.
 
-**New chat** starts a fresh thread with the character the panel is talking
-to — made and greeted exactly as the tab's **New thread** makes one — and moves
+**New thread** starts a fresh thread with the character the panel is talking
+to — made and greeted exactly as the tab's **+ New thread** makes one — and moves
 the panel *and the tab* onto it, opening the conversation if it was collapsed:
 the two are one conversation, and both start from scratch.
 **System prompt…** opens the full-page system prompt editor on that character,
-the one LLM Studio's **⤢ System prompt** opens (see *The system prompt editor*);
-the panel is where you left it when you close it. All three Chat entries are
-greyed out until the panel is on a conversation.
+the one **Edit…** on LLM Studio's System prompt card opens (see *The system
+prompt editor*); the panel is where you left it when you close it. The Chat
+entries are greyed out until the panel is on a conversation.
 
 **Auto Attach** sends the picture you are looking at with your message, so you
 do not have to attach it yourself. While it is on — the paperclip is lit to say
@@ -6998,9 +7067,9 @@ is intent, and only a gesture is permission.
 
 ### Using it
 
-Conversation grows a **Voice** section in its pop-up (a chip of its own on
-the header until 2026-11-06, when the header's six chips became one
-**Conversation** button), and a microphone beside Send. The section has the
+Conversation grows a **Voice** screen under its pop-up's **More** (a chip of
+its own on the header until 2026-11-06, when the header's six chips became one
+**Conversation** button), and a microphone beside Send. The screen has the
 same two switches Settings has — they are the same stored values, written the
 moment you tap them, so there is no Apply to remember. While an engine is
 still finishing a reply that was stopped, the Conversation button says so.
@@ -8989,7 +9058,7 @@ mc_voice_segment.py   where a reply may safely be cut so a sentence can be spoke
 mc_voice_turn.py      one reply on its way to a speaker: identity, bounds, stopping
 mc_voice_engines.py   which engine is selected, and what a voice id means now
 mc_voice_api.py       the browser routes, their auth parity and the audio stream
-mc_voice_ui.py        the Voice section of the Conversation pop-up, and the microphone
+mc_voice_ui.py        the Voice screen of the Conversation pop-up, and the microphone
 
 mc_voice_kokoro.py    Kokoro behind the facade: qualified ids in, sherpa SIDs in
 mc_voice_runtime.py   the Kokoro worker process, its pipe, and its five exits

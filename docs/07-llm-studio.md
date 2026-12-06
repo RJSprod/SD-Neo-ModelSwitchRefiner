@@ -5976,6 +5976,89 @@ more -- the context sizing, the context size and the two cache types are the def
 `mc_llm_model_settings` reads for a file of the user's own (§54.3) -- and *LLM context /
 VRAM buffer* none at all, because nothing reads it.
 
+### 54.8 The Conversation pop-up as screens, defaults per model, and Thinking for Qwen4
+
+**Screens.** The user: "the views are hard to navigate ... top layer to nest: new
+thread, system prompt, character, generation settings that are simple not the
+complicated ones like repeat and penalty". The pop-up's folded sections (§46) are
+screens now: each a `gr.Column` (`mc-llm-chat-screen-<name>`, class `mc-llm-screen`),
+shown by the stylesheet from the pop-up's `data-mc-screen`, which
+`javascript/llm_studio.js` keeps as a stack of steps (`goTo`, `goBack`, `goHome`,
+`stepsTo`), so moving between screens asks nothing of the server. A step in starts at
+the screen's top and a step back puts back the scroll it left; ‹ is the old back
+button, a trusted press taken in the capture phase while there is a step to go back,
+and on the top screen it closes the pop-up as before -- a tap outside presses it
+untrusted, so it always closes. A handler that has to send the pop-up somewhere (a
+step back after a character is saved, the top after one is deleted) writes the place
+into a hidden HTML channel (`mc-llm-chat-conversation-nav`, `data-mc-go` with a stamp,
+because an equal string is no change to Gradio), and the page goes. Opening a thread
+from *All threads* goes home with the pop-up open, so the change shows on its card.
+§49's rule is narrower still: only a step moves the scroll.
+
+**One system prompt editor.** "there is already a full page system prompt editor, can
+you make sure we reuse that whenever we want to edit? i tried to make it a common
+component". The System prompt card's Edit… and the character editor's System prompt
+row open `forgeAssistant.systemEditor` -- the character's editor drawn on the shared
+pop-over (§52; `mcSheet.systemPrompt` is the writers' instructions, another thing) --
+and Save character no longer writes `system`: the override box and *Copy into
+override* are gone, so the prompt changes in one place. The editor dispatches
+`mc:system-prompt-saved` after a save or a restore (`syncStudio`), and the page
+presses a hidden button that draws the card and the row again. The other long texts
+-- a character's Greeting and Context, Injection's words, You's About you -- are
+hidden boxes with a row the page opens in `mcSheet.prompt` (name
+`conversation-text`, one text size for the four); without the sheet the boxes are
+shown and typed into.
+
+**Defaults per model.** The user's answers: "1. per model 2. 512". `mc_llm_generation`
+keeps each model's defaults in `generation-defaults.json`, keyed as
+`mc_llm_model_settings` keys a model (architecture and `general.name`, else the file's
+name without quantisation and shard), and a thread's own choices in `generation.json`
+as before (§48); a setting a thread has not chosen is its model's default, read where
+every request is built. The model is the one LLM Studio is set to run
+(`current()`, from `mc_llm_runtime.config().model`). A default starts at the model's
+recommended value: Qwen4's card (`qwen4exp`) for any Qwen4 file -- 0.7 / 0.8 / 20 / 0
+with a presence penalty of 1.5 without thinking, 1.0 / 0.95 / 20 / 0 with none with
+it, 131,072 reply tokens -- else the file's own `general.sampling.*`, else
+llama.cpp's, and **512** reply tokens where nothing names one. LLM Studio's own
+0.85 temperature is gone with that. A seed is *New each reply* or *Same every reply*;
+a stored −1 is forgotten.
+
+**Thinking, for Qwen4** (`mc_llm_thinking`). Off, Low, High, Extra high per thread,
+Off for a new thread and in Qwen4's defaults ("keep off as default"; the card's own is
+High), offered only for `qwen4exp`. The launcher keeps starting llama-server with
+`--reasoning off --reasoning-budget 0`, and a reply that thinks overrides both for
+itself, which b13007's `oaicompat_chat_params_parse` allows (read from its
+`server-common.cpp`): `chat_template_kwargs.enable_thinking` true sets the request's
+own `enable_thinking`, `reasoning_effort` "low" | "high" | "xhigh" goes into the
+template's kwargs, and `reasoning_budget_tokens` replaces the server's budget -- a
+request without it gets the server's 0, which ends the thinking at once. So a thinking
+request is `reasoning_effort`, `chat_template_kwargs: {"enable_thinking": true,
+"preserve_thinking": <Keep earlier thinking>}` and `reasoning_budget_tokens: <Thinking
+length>` (`architecture_fields`), laid over the client's off fields (§54.1), and its
+`max_tokens` is the reply length plus the thinking length, never more than the context
+(`_reply_budget`), since llama.cpp counts both against it. The reasoning streams as
+`delta.reasoning_content` (the server's `--reasoning-format` is its default, `auto`),
+read by the vendored client's `assistant_parts` into an `on_reasoning` callback, never
+into the answer; `mc_llm_sessions` sends it on as `THINKING` events. It is kept in the
+conversation file's extras under `thinking`, keyed by a digest of the answer it came
+before, written in the reply's own write, so it is no revision of its own (the
+emotion's trap), and pruned to the replies that still have it at the thread's next
+write. While Keep earlier thinking is on, a past reply goes back with its
+`reasoning_content` (`with_reasoning`), so the next prompt renders as the server's
+cache holds it. Qwen4's template writes the effort into the prompt's first line, so
+every rendering that stands for a reply -- the reply, the token counter's
+`/apply-template`, the cache update, the look-ahead, compaction -- carries the thread's
+own thinking fields, and a change of them reads the conversation again in the
+background, as a change of emotion does. Speech, Copy and Send to Voice Box read only
+the answer.
+
+**Typed values kept.** Gradio 4.40's default `trigger_mode="once"` drops a control's
+change while one is pending, and a 0.9 typed quickly into a slider's box was kept as
+its first key, 0. Every generation control says `trigger_mode="always_last"`
+(`CHOSEN_TRIGGER`). The live check (`tests/live/llm_studio_conversation_live.py`,
+rewritten for the screens, 43 checks) fails with the old mode, on stock Gradio 4.40
+and on Forge's patched bundle.
+
 ### 54.9 Not built: reading files into a conversation, for Qwen4 on the 5090
 
 Asked about with the rest and set aside at the user's word, as a note for later, and
