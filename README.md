@@ -5624,11 +5624,13 @@ they always were.
 
 **What a million tokens costs, priced as b13007 allocates it.** Qwen4's cache is
 its ten attention blocks and the sparse-attention indexer's keys beside each:
-13,600 bytes a token in q8_0, about 14.3 GB at 1,048,576. On top: the mask
-llama.cpp reserves for every cell a prompt is read against (2 bytes x 512 x
-cells), and with a quantized cache the f16 copy of one block's keys and values
-it stages through (about 2.15 GB at a million). The experts' share is read from
-the file's tensor table (88% of Qwen4, where the header's arithmetic said 98%).
+13,600 bytes a token in q8_0, 13.3 GB at 1,048,576 (a GB here, as on every line
+the extension writes, is 2^30 bytes). On top: the mask llama.cpp reserves for
+every cell a prompt is read against (2 bytes x 512 x cells, 1 GB at a million),
+and with a quantized cache the f16 copy of the widest block's keys and values it
+stages through when a long prompt is first read (2 GB at a million). The
+experts' share is read from the file's tensor table (88% of Qwen4, where the
+header's arithmetic said 98%).
 
 Three budgets, kept separate because they behave differently:
 
