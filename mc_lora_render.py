@@ -11,6 +11,7 @@ import html
 import re
 from urllib.parse import urlparse
 
+import mc_log_shown
 import mc_lora_layouts
 from mc_lora_common import truncate
 
@@ -66,7 +67,17 @@ def rich_text(value: str) -> str:
     return "".join(paragraphs)
 
 
-def notice(message: str, *, kind: str = "info") -> str:
+def notice(message: str, *, kind: str = "info", logged: str | None = None) -> str:
+    """One line of status, as HTML: ``message`` is markup the caller escaped.
+
+    A ``warn`` or ``error`` line is written to the log as well, once
+    (:func:`mc_log_shown.shown`), as its words without the markup. ``logged``
+    is what the log says in its place, for a line that names a file of the
+    user's -- a library CSV -- which the log never does.
+    """
+    if kind in ("warn", "error"):
+        mc_log_shown.shown(message if logged is None else logged, kind,
+                           where=mc_log_shown.surface_of(2, "LoRA Details"))
     return f'<div class="mc-lora-notice mc-lora-notice-{escape(kind)}">{message}</div>'
 
 
@@ -540,7 +551,8 @@ def library_summary_html(stats: dict) -> str:
     if not stats.get("files"):
         table += notice("The library is empty. Upload a CSV, or run a Civitai fetch on a folder.", kind="empty")
     for source in errors:
-        table += notice(f"<b>{escape(source.name)}</b>: {escape(source.error)}", kind="error")
+        table += notice(f"<b>{escape(source.name)}</b>: {escape(source.error)}", kind="error",
+                        logged=f"a library CSV could not be read: {source.error}")
     return table
 
 

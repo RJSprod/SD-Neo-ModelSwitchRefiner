@@ -56,6 +56,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Iterable, Mapping
 
+import mc_log_shown
+
 logger = logging.getLogger("model_chain")
 
 # FastAPI reads the route handler's annotations by name from the handler's
@@ -350,14 +352,23 @@ def save(payload: Mapping, *, opts, roots: Iterable[Path] | None = None,
     return {"ok": True, "path": str(written), "name": written.name, "folder": str(folder)}
 
 
+def _refused(reason: str) -> None:
+    """A refusal the page draws as a red tint on the zone, in the log as well,
+    once (:func:`mc_log_shown.shown`). Its sentence names no file and no
+    folder; nor does the line."""
+    mc_log_shown.shown(reason, "warn", where="the Gallery Quadrant")
+
+
 def handle(payload, headers: Mapping, *, opts, **kwargs) -> tuple:
     """``(status, body)`` for one request, with every refusal a sentence and
     nothing raised: what the route's handler answers with."""
     if not same_origin(headers or {}):
+        _refused("That request did not come from this WebUI.")
         return 403, {"ok": False, "error": "That request did not come from this WebUI."}
     try:
         return 200, save(payload, opts=opts, **kwargs)
     except SaveRefused as exc:
+        _refused(exc.reason)
         return exc.status, {"ok": False, "error": exc.reason}
     except Exception:
         logger.warning("Model Chain: a Gallery Quadrant save failed", exc_info=True)

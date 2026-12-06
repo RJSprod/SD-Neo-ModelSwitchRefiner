@@ -2327,6 +2327,14 @@
             run();
         } catch (error) {
             console.error("Model Chain: LLM Studio could not " + what, error);
+            // And the extension's log (mc_shown.js), once: a tab that did
+            // not wire is a tab that draws wrong with nothing said.
+            try {
+                const shown = window.mcShown;
+                if (shown && typeof shown.caught === "function") {
+                    shown.caught("LLM Studio could not " + what, error, "LLM Studio");
+                }
+            } catch (ignored) { /* the log is never a second failure */ }
         }
     }
 

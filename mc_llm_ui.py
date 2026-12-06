@@ -34,6 +34,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+import mc_log_shown
+
 logger = logging.getLogger("model_chain")
 """Handler is attached once, in mc_memory."""
 
@@ -208,7 +210,14 @@ def notice(text: str, kind: str = "info") -> str:
     ``kind`` is one of ``info``, ``warn`` or ``error`` and picks a class, never
     a colour: the colours live in ``style.css`` and are expressed against the
     host's own custom properties so a theme decides what "warn" looks like.
+
+    A ``warn`` or ``error`` line is written to the log as well, once
+    (:func:`mc_log_shown.shown`), named for the screen whose module asked for
+    it -- the user's word: "it flashes some red text but you don't see it in
+    logs?"
     """
+    if kind in ("warn", "error"):
+        mc_log_shown.shown(text, kind, where=mc_log_shown.surface_of(2, "LLM Studio"))
     return (f'<div class="{PREFIX}-notice {PREFIX}-notice-{kind}">'
             f'{escape(text)}</div>')
 
@@ -283,8 +292,12 @@ def failure(exc: BaseException) -> str:
     Deliberately not a traceback. The vendored layers raise sentences -- "this
     request carries an image and the model running has no vision projector",
     "configured model is missing: ..." -- and those sentences are the useful
-    output. The traceback still goes to the console, where it belongs.
+    output. The traceback goes to the log, at WARNING, once
+    (:func:`mc_log_shown.failed`): it used to be written at DEBUG, which the
+    logger drops, so the red line was on the screen and nowhere else. A
+    refusal or a lost connection is its sentence alone; the notice that then
+    shows the words adds no second line.
     """
-    logger.debug("Model Chain: LLM Studio operation failed", exc_info=True)
-    text = str(exc).strip()
-    return text or exc.__class__.__name__
+    text = str(exc).strip() or exc.__class__.__name__
+    mc_log_shown.failed(text, exc, where=mc_log_shown.surface_of(2, "LLM Studio"))
+    return text

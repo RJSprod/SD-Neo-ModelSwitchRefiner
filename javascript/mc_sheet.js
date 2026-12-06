@@ -136,6 +136,18 @@ window.mcSheet = window.mcSheet || (function () {
     /* Small helpers                                                       */
     /* ------------------------------------------------------------------ */
 
+    /** A red or amber line of a sheet's, to the extension's log as well
+     *  (`mc_shown.js`: once, its words only). Named for the sheet, whose name
+     *  is its opener's word for it, never anything typed in it. */
+    function logShown(text, kind, name) {
+        try {
+            const shown = window.mcShown;
+            if (shown && typeof shown.say === "function") {
+                shown.say(text, kind, "the pop-over (" + String(name || "sheet") + ")");
+            }
+        } catch (error) { /* the log is never why the sheet did not draw */ }
+    }
+
     function el(tag, className, text) {
         const node = document.createElement(tag);
         if (className) { node.className = className; }
@@ -501,11 +513,14 @@ window.mcSheet = window.mcSheet || (function () {
             asking: null
         };
         sheet.isTop = function () { return topSheet() === sheet; };
+        // ``failure`` true (or "error") draws the line red; "warn" does too,
+        // and is written to the log as a warning rather than an error.
         sheet.say = function (text, failure) {
             if (!text) { message.hidden = true; message.textContent = ""; return; }
             message.textContent = String(text);
             message.classList.toggle(CLASS + "-message-failure", !!failure);
             message.hidden = false;
+            if (failure) { logShown(text, failure === "warn" ? "warn" : "error", sheet.name); }
         };
         sheet.setTitle = function (text, sub) {
             title.textContent = String(text || "");
@@ -815,9 +830,11 @@ window.mcSheet = window.mcSheet || (function () {
             if (answer.ok === false) {
                 info.textContent = String(answer.message || "Enhance is not available for this picture now.");
                 info.dataset.state = "blocked";
+                logShown(info.textContent, "warn", sheet.name);
             } else if (answer.available === false) {
                 info.textContent = String((answer.availability && answer.availability.text) || "The enhancer is not available now.");
                 info.dataset.state = "blocked";
+                logShown(info.textContent, "warn", sheet.name);
             } else {
                 info.textContent = "Enhance writes for " + factsLine(answer) + "."
                     + (answer.left_out && answer.left_out.length ? " " + answer.left_out.join(" and ") + " left out of it." : "");
@@ -850,6 +867,7 @@ window.mcSheet = window.mcSheet || (function () {
                             E.state = "lost";
                             E.meta = "";
                             setResultText(String(answer.message || "Forge stopped answering about this enhancement."));
+                            logFailure();
                             render();
                             return;
                         }
@@ -873,6 +891,7 @@ window.mcSheet = window.mcSheet || (function () {
                         E.running = false;
                         E.state = state;
                         setResultText(String(answer.message || (state === "cancelled" ? "The enhancement was stopped." : "The enhancement failed.")));
+                        logFailure();
                         render();
                         return;
                     }
@@ -881,6 +900,14 @@ window.mcSheet = window.mcSheet || (function () {
                     poll(ticket);
                 });
             }, POLL_MS);
+        }
+
+        // A result that failed or was lost is drawn with a red edge, so it is
+        // the log's as well: its words, never what was typed.
+        function logFailure() {
+            if (E.state === "failed" || E.state === "lost") {
+                logShown("Not enhanced: " + resultText.textContent, "error", sheet.name);
+            }
         }
 
         function enhance(source) {
@@ -916,6 +943,7 @@ window.mcSheet = window.mcSheet || (function () {
                     E.state = "failed";
                     E.meta = "";
                     setResultText(String(answer.message || "The prompt could not be enhanced."));
+                    logFailure();
                     render();
                     return answer;
                 }
@@ -1186,6 +1214,9 @@ window.mcSheet = window.mcSheet || (function () {
                 const available = answer.availability || {};
                 line.textContent = String(available.text || "");
                 line.dataset.state = String(available.state || "unknown");
+                if (line.dataset.state === "blocked" || line.dataset.state === "model") {
+                    logShown(line.textContent, "warn", sheet.name);
+                }
                 showView(answer.view);
                 sheet.say("");
                 return answer;

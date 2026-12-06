@@ -40,6 +40,7 @@ import mc_llm_state
 import mc_llm_template
 import mc_llm_studio
 import mc_llm_vision
+import mc_log_uncaught
 import mc_logfile
 import mc_lora
 import mc_lora_details
@@ -4451,6 +4452,14 @@ def _on_script_unloaded():
     except Exception:
         errors.report("Model Chain: failed to put back Forge's readers of saved text",
                       exc_info=True)
+    # Gradio's own call_process_api and the thread hook that was there before,
+    # for the same reason (mc_log_uncaught).
+    try:
+        mc_log_uncaught.uninstall()
+        mc_log_uncaught.uninstall_thread_hook()
+    except Exception:
+        errors.report("Model Chain: failed to put back Gradio's event call and the thread hook",
+                      exc_info=True)
     # The LLM lives in another process, so releasing our own references would
     # leave it running and holding VRAM after the extension has gone. It is
     # stopped first, and the residency register cleared after, so a reload
@@ -4521,6 +4530,10 @@ try:
     # the report lands in it.
     script_callbacks.on_app_started(mc_arm.on_app_started)
     script_callbacks.on_app_started(mc_logfile.attach)
+    # A page event of this extension's that raises, and a thread of its that
+    # dies, were Gradio's and Python's to print -- the console and never the
+    # file. One line each in the log now (mc_log_uncaught), after the file.
+    script_callbacks.on_app_started(mc_log_uncaught.on_app_started)
     # The batch-count override: pinned to the Forge build on the first start
     # with the setting on, stood down after a Forge update, re-pinned by the
     # switch (mc_batch_once).

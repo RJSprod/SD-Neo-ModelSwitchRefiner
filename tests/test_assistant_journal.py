@@ -22,6 +22,7 @@ import pytest
 import mc_assistant_journal as journal
 import mc_llm_conversation_api as api
 import mc_llm_paths
+import mc_log_shown
 import mc_logfile
 
 @pytest.fixture
@@ -88,13 +89,15 @@ class TestTheLine:
         assert json.loads(tail)["runs"] == 24
         assert journal.summary({"kind": "churn"}) == "? after-update runs"
 
-    def test_the_journal_keeps_churn_entries_and_no_others(self):
-        """An entry says what it is, and churn is all the journal keeps: no
-        kind assumed for an entry without one (it was a drag once), and none
-        it does not know -- a drag's line is never made, not even here."""
+    def test_the_journal_keeps_churn_and_shown_entries_and_no_others(self):
+        """An entry says what it is, and churn and shown are all the journal
+        keeps: no kind assumed for an entry without one (it was a drag once),
+        and none it does not know -- a drag's line is never made, not even
+        here."""
         for bad in ({}, {"pointer": "pen"}, {"kind": "drag"}, {"kind": "no spaces"},
-                    {"kind": "Churn"}, {"kind": 7}, {"kind": None}, {"kind": ["churn"]}):
-            with pytest.raises(ValueError, match="one kind of entry: churn"):
+                    {"kind": "Churn"}, {"kind": "Shown"}, {"kind": 7}, {"kind": None},
+                    {"kind": ["churn"]}):
+            with pytest.raises(ValueError, match="two kinds of entry: churn and shown"):
                 journal.line(bad)
 
     def test_what_is_not_an_entry_is_refused(self):
@@ -149,6 +152,93 @@ class TestTheLog:
         assert "Forge Assistant drag" not in text, "the drag went nowhere"
 
 
+SHOWN = {"kind": "shown", "where": "the Forge Assistant", "level": "error",
+         "text": "Could not reach the server: the request timed out."}
+
+
+@pytest.fixture
+def forget_shown():
+    mc_log_shown.forget()
+    yield
+    mc_log_shown.forget()
+
+
+@pytest.mark.usefixtures("forget_shown")
+class TestAShownLine:
+    """A red or amber line a page script drew, in the log: the user's word,
+    "i need all errors in logs. it flashes some red text but you don't see it
+    in logs?" (``javascript/mc_shown.js`` sends them)."""
+
+    def test_a_red_line_is_an_error_and_an_amber_one_a_warning(self, lines):
+        assert journal.record(dict(SHOWN)) == "model_chain.log"
+        assert journal.record(dict(SHOWN, level="warn", where="Voice Chat",
+                                   text="No microphone is allowed for this page.")) == "model_chain.log"
+
+        assert [(record.levelname, unstamped(record.getMessage())) for record in lines] == [
+            ("ERROR", "Model Chain: the Forge Assistant showed: Could not reach the server: the "
+                      "request timed out."),
+            ("WARNING", "Model Chain: Voice Chat showed: No microphone is allowed for this page."),
+        ]
+        assert unstamped(lines[0].getMessage()) == journal.line(dict(SHOWN))
+
+    def test_a_line_drawn_again_is_one_line_and_still_answered(self, lines):
+        """A status line is drawn again by every tab that shows it; each is
+        answered with the file, and the log has it once."""
+        assert [journal.record(dict(SHOWN)) for _ in range(3)] == ["model_chain.log"] * 3
+        assert len(lines) == 1
+
+    def test_an_uncaught_errors_stack_goes_under_its_line(self, lines):
+        journal.record({"kind": "shown", "where": "a page script", "level": "error",
+                        "text": "TypeError: node is null (forge_assistant.js:812)",
+                        "detail": "TypeError: node is null\nShell.say@forge_assistant.js:812:9"})
+
+        [record] = lines
+        assert unstamped(record.getMessage()).split("\n") == [
+            "Model Chain: a page script showed: TypeError: node is null (forge_assistant.js:812)",
+            "    TypeError: node is null",
+            "    Shell.say@forge_assistant.js:812:9",
+        ]
+
+    def test_what_a_line_quotes_is_left_out(self, lines):
+        journal.record(dict(SHOWN, text='Speaker 1\'s sample "My Voice 3" is no longer in the '
+                                        'library.'))
+
+        assert unstamped(lines[0].getMessage()) == (
+            'Model Chain: the Forge Assistant showed: Speaker 1\'s sample "…" is no longer '
+            'in the library.')
+
+    @pytest.mark.parametrize("change", [
+        {"secret": "x"},
+        {"level": "info"},
+        {"level": None},
+        {"where": ""},
+        {"where": "w" * (journal.MAX_WHERE + 1)},
+        {"text": "   "},
+        {"text": 7},
+        {"text": "t" * (journal.MAX_TEXT + 1)},
+        {"detail": "d" * (journal.MAX_DETAIL + 1)},
+        {"detail": ["a stack"]},
+    ], ids=["a key more", "info", "no level", "nowhere", "a long place", "no words",
+            "not words", "a page of words", "a page of stack", "a stack not a text"])
+    def test_what_is_not_a_shown_line_is_refused_and_not_written(self, lines, change):
+        with pytest.raises(ValueError):
+            journal.record(dict(SHOWN, **change))
+        assert lines == []
+
+    def test_the_route_writes_it_and_answers_with_the_files_name(self, lines):
+        payload, status = api.journal(dict(SHOWN))
+
+        assert (payload, status) == ({"ok": True, "file": "model_chain.log"}, 200)
+        assert [record.levelname for record in lines] == ["ERROR"]
+
+    def test_the_route_refuses_what_is_not_one_with_its_reason(self, lines):
+        payload, status = api.journal(dict(SHOWN, level="info"))
+
+        assert status == 400 and payload["ok"] is False
+        assert payload["error"]["message"] == "A shown entry's level is warn or error."
+        assert lines == []
+
+
 class TestTheRoute:
     def test_the_route_is_registered_with_the_others(self):
         class App:
@@ -187,5 +277,5 @@ class TestTheRoute:
 
         assert status == 400 and payload["ok"] is False
         assert payload["error"]["code"] == "INVALID_INPUT"
-        assert payload["error"]["message"] == "The journal keeps one kind of entry: churn."
+        assert payload["error"]["message"] == "The journal keeps two kinds of entry: churn and shown."
         assert not any("Forge Assistant" in record.getMessage() for record in lines)

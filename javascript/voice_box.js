@@ -323,6 +323,14 @@
 
     // -- the status line ------------------------------------------------------- //
 
+    /** A red or amber line, to the extension's log as well (`mc_shown.js`). */
+    function logShown(text, kind) {
+        try {
+            const shown = window.mcShown;
+            if (shown && typeof shown.say === "function") shown.say(text, kind, "the Voice Box");
+        } catch (error) { /* the log is never why the line was not drawn */ }
+    }
+
     // A message is what a press just did, or why it could not: it holds the
     // Configuration header's one status line for a few seconds (MESSAGE_MS), and the
     // line then goes back to what the page is doing (renderStatus).
@@ -6118,6 +6126,12 @@
         const hasClock = line.clock !== undefined;
         const shape = [line.state, line.kind, line.before, hasClock ? "clock" : "", line.after || ""].join("\u0001");
         if (nodes.statusShape !== shape) {
+            // A red or amber line -- a press refused, a render that failed --
+            // is the extension's log's as well (mc_shown.js: once, its words
+            // only, what it quotes left out: a sample's name is the user's).
+            if (line.kind === "warn" || line.kind === "error") {
+                logShown(line.before + (line.after || ""), line.kind);
+            }
             clear(nodes.status);
             nodes.status.appendChild(document.createTextNode(line.before));
             nodes.statusClock = null;

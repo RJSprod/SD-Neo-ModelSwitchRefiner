@@ -356,9 +356,21 @@
 
     let statusTimer = 0;
 
-    function say(text, kind) {
+    /** A red or amber line, to the extension's log as well (`mc_shown.js`:
+     *  once, and only its words). */
+    function logShown(text, kind) {
+        try {
+            const shown = window.mcShown;
+            if (shown && typeof shown.say === "function") shown.say(text, kind, "Voice Chat");
+        } catch (error) { /* the log is never why the line was not drawn */ }
+    }
+
+    // ``logged`` is what the log says in the line's place, for one that names
+    // something of the user's -- a microphone's name can be a person's.
+    function say(text, kind, logged) {
         const holder = byId(IDS.status);
         if (!holder) return;
+        if (kind === "warn" || kind === "error") logShown(logged === undefined ? text : logged, kind);
         const target = holder.querySelector(".mc-llm-notice") || holder;
         if (!holder.dataset.mcVoiceKept) {
             holder.dataset.mcVoiceKept = target.innerHTML || "";
@@ -2614,8 +2626,10 @@
         }).then(function (payload) {
             markMic("");
             if (!payload || !payload.ok) {
-                say(((payload && payload.error) || MESSAGES.failed) + microphoneNote(true),
-                    "warn");
+                const refused = (payload && payload.error) || MESSAGES.failed;
+                const note = microphoneNote(true);
+                say(refused + note, "warn",
+                    refused + (note ? " (recorded from a Bluetooth microphone)" : ""));
                 return;
             }
             if (!insert(payload.text, settings)) {
