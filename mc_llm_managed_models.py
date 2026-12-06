@@ -46,6 +46,8 @@ puts the old state back if the new one will not answer.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import hashlib
 import json
 import logging
 import os
@@ -170,7 +172,30 @@ whole of the traversal defence: no separators, no dots on their own, no spaces,
 nothing that means anything to a path parser."""
 
 _REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
-_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.gguf$", re.IGNORECASE)
+_FILENAME = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9][A-Za-z0-9._-]*\.gguf$",
+                       re.IGNORECASE)
+"""A publisher's file name, which may sit in a folder of the repository.
+
+Qwen4's tiers each live in a folder of their own (``UD-Q5_K_XL/...``). Every
+segment starts with a letter or a digit, so ``..``, ``.``, an empty segment, a
+leading slash and a backslash are all refused: the name only ever becomes the
+end of a URL, and this keeps it from meaning anything but a file in that
+repository."""
+
+_SPLIT_PART = re.compile(r"^(?P<stem>.+)-(?P<part>\d{5})-of-(?P<total>\d{5})\.gguf$",
+                         re.IGNORECASE)
+"""llama.cpp's split naming, ``<prefix>-00001-of-00002.gguf``, as gguf-split writes it."""
+
+MAX_SHARDS = 15
+"""How many parts after the first an entry may name. A ceiling, not a design."""
+
+_SPLIT_LOCAL = re.compile(r"^model-(?P<part>\d{5})-of-(?P<total>\d{5})\.gguf$")
+"""What a split bundle calls its parts on disk: ``model-00001-of-00002.gguf``.
+
+Fixed for the reason :data:`MODEL_FILENAME` is, and shaped the way llama.cpp's
+own split naming is, because llama.cpp is handed the first part and finds the
+others beside it by that name alone."""
+
 _SHA256 = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
 _COMMIT = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
 _REVISION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$")
@@ -193,6 +218,14 @@ class Artifact:
     local_name: str
     size: int | None = None
     display_size: str = ""
+    shared: bool = False
+    """The same bytes in other entries of the catalogue, kept once per folder.
+
+    True for Qwen4's n-gram table, which six of its eight tiers carry byte for
+    byte. A shared file is stored as ``.shared/<sha256>.gguf`` in a folder and
+    hard-linked into each bundle that needs it (see :mod:`mc_llm_library`)."""
+    label: str = ""
+    """What the file is, in a few words, for a step's label ("n-gram table")."""
 
     @property
     def approximate_bytes(self) -> int:
@@ -273,16 +306,59 @@ class ManagedModel:
     accelerators: Accelerators = field(default_factory=Accelerators)
     """Optional, and optional in the strong sense: an entry without it is an
     entry this module treats exactly as it did before accelerators existed."""
+    shards: tuple[Artifact, ...] = ()
+    """The parts of a split model after the first, in order. Empty for every
+    single-file entry, which is every entry from before Qwen4."""
+    model_group: str = ""
+    """Which model this entry is a tier of. Absent, an entry is a model of its own."""
+    model_label: str = ""
+    """What that model is called, once for all of its tiers."""
+    tier: str = ""
+    """This entry's quantisation within its model, e.g. ``UD-Q5_K_XL``."""
 
     @property
     def artifacts(self) -> tuple[Artifact, ...]:
         """What an ordinary install downloads: the weights and the projector.
 
-        The weights and the projector, which is the whole of what a managed
-        bundle holds. Accelerator metadata describes the file that is already
-        being downloaded rather than naming another one.
+        The weights -- one file, or every part of a split model in order --
+        and the projector, which is the whole of what a managed bundle holds.
+        Accelerator metadata describes the file that is already being
+        downloaded rather than naming another one.
         """
-        return (self.model,) if self.projector is None else (self.model, self.projector)
+        files = (self.model, *self.shards)
+        return files if self.projector is None else (*files, self.projector)
+
+    @property
+    def group_id(self) -> str:
+        """The model this entry is a tier of: its ``model_group``, else itself."""
+        return self.model_group or self.identifier
+
+    @property
+    def group_label(self) -> str:
+        return self.model_label or self.label
+
+    @property
+    def tier_name(self) -> str:
+        """The tier, as the catalogue names it or as the file's name does."""
+        if self.tier:
+            return self.tier
+        from prompt_master.inference import model_choice
+
+        return model_choice.describe(Path(self.model.filename.rsplit("/", 1)[-1]))
+
+    @property
+    def device_bytes(self) -> int:
+        """What goes on a device: the first part and the projector.
+
+        The parts after the first of a Qwen4 tier are its n-gram table, which
+        llama.cpp maps from the disk as it reads it rather than placing it.
+        """
+        projector = self.projector.approximate_bytes if self.projector is not None else 0
+        return self.model.approximate_bytes + projector
+
+    @property
+    def shared_bytes(self) -> int:
+        return sum(part.approximate_bytes for part in self.shards if part.shared)
 
     @property
     def pinned(self) -> bool:
@@ -356,13 +432,31 @@ class ManagedModel:
 
     def _sizes(self) -> str:
         main = self.model.display_size or _bytes_label(self.model.approximate_bytes)
+        for part in self.shards:
+            size = part.display_size or _bytes_label(part.approximate_bytes)
+            main = f"{main} + {size} {part.label}" if part.label else f"{main} + {size}"
         if self.projector is None:
             return f"{main} · text only"
         vision = self.projector.display_size or _bytes_label(self.projector.approximate_bytes)
         return f"{main} + {vision} vision"
 
 
-_registry_cache: tuple[float, dict[str, ManagedModel]] | None = None
+@dataclass(frozen=True)
+class Recommendation:
+    """Which tier of a model to offer first, for one kind of device.
+
+    Read from the catalogue's ``groups`` table: a card with at least
+    ``min_vram_gb`` of memory, or -- with ``system`` -- the Intel GPU and the
+    processor, which share the machine's own memory rather than having a card's.
+    """
+
+    tier: str
+    min_vram_gb: float = 0.0
+    system: bool = False
+
+
+_registry_cache: tuple | None = None
+"""``(stamp, models, recommendations)``, or ``None`` before the first read."""
 _registry_lock = threading.RLock()
 
 
@@ -386,9 +480,27 @@ def registry(refresh: bool = False) -> dict[str, ManagedModel]:
             ) from exc
         if not refresh and _registry_cache is not None and _registry_cache[0] == stamp:
             return dict(_registry_cache[1])
-        loaded = _load_registry(REGISTRY_PATH)
-        _registry_cache = (stamp, loaded)
+        loaded, advice = _load_catalogue(REGISTRY_PATH)
+        _registry_cache = (stamp, loaded, advice)
         return dict(loaded)
+
+
+def recommendations(group: str) -> tuple[Recommendation, ...]:
+    """What the catalogue recommends among ``group``'s tiers, best device first.
+
+    Empty for a group the catalogue says nothing about, which is every model
+    with one tier. Never raises: a registry that cannot be read recommends
+    nothing, and the caller falls back to the first entry.
+    """
+    try:
+        registry()
+    except ManagedError:
+        return ()
+    with _registry_lock:
+        cached = _registry_cache
+    if cached is None:
+        return ()
+    return tuple(cached[2].get(str(group or ""), ()))
 
 
 def catalogue() -> list[ManagedModel]:
@@ -420,6 +532,10 @@ def entry(identifier: str) -> ManagedModel:
 
 
 def _load_registry(path: Path) -> dict[str, ManagedModel]:
+    return _load_catalogue(path)[0]
+
+
+def _load_catalogue(path: Path) -> tuple[dict[str, ManagedModel], dict]:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -436,6 +552,60 @@ def _load_registry(path: Path) -> dict[str, ManagedModel]:
         found[model.identifier] = model
     if not found:
         raise ManagedError("The managed model registry lists no models.")
+    return found, _read_groups(document.get("groups"), found)
+
+
+def _read_groups(raw, models: dict[str, ManagedModel]) -> dict:
+    """The ``groups`` table: which tier of each model to offer on which device.
+
+    Optional, like everything added to an entry after the first catalogue: a
+    registry without it recommends nothing and offers each model's first
+    entry, which is what the catalogue did before groups existed. Present, it
+    is held to the rule the rest of the registry is -- every group it names
+    has entries, every tier it names is one of them -- because a
+    recommendation of a tier that does not exist is a Download button that
+    fails.
+    """
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, dict):
+        raise ManagedError("The managed model registry's groups table is not a JSON object.")
+    tiers: dict[str, set[str]] = {}
+    for model in models.values():
+        tiers.setdefault(model.group_id, set()).add(model.tier_name)
+    found: dict[str, tuple[Recommendation, ...]] = {}
+    for group, entry_raw in raw.items():
+        if group not in tiers:
+            raise ManagedError(f"The groups table names {group!r}, which no entry belongs to.")
+        if not isinstance(entry_raw, dict):
+            raise ManagedError(f"{group}: its groups entry is not a JSON object.")
+        listed = entry_raw.get("recommendations") or []
+        if not isinstance(listed, list):
+            raise ManagedError(f"{group}: recommendations is not a list.")
+        advice = []
+        for item in listed:
+            if not isinstance(item, dict):
+                raise ManagedError(f"{group}: a recommendation is not a JSON object.")
+            tier = str(item.get("tier") or "").strip()
+            if tier not in tiers[group]:
+                raise ManagedError(f"{group}: recommends {tier!r}, which is not one of its "
+                                   f"tiers.")
+            system = bool(item.get("system", False))
+            vram = item.get("min_vram_gb")
+            if system:
+                if vram is not None:
+                    raise ManagedError(f"{group}: a recommendation is for a card or for the "
+                                       f"system, not both.")
+                advice.append(Recommendation(tier=tier, system=True))
+                continue
+            try:
+                vram = float(vram)
+            except (TypeError, ValueError):
+                raise ManagedError(f"{group}: a recommendation names no card size.") from None
+            if not vram > 0:
+                raise ManagedError(f"{group}: a recommendation's card size is not positive.")
+            advice.append(Recommendation(tier=tier, min_vram_gb=vram))
+        found[group] = tuple(advice)
     return found
 
 
@@ -469,10 +639,15 @@ def _read_entry(raw, registry_version: str) -> ManagedModel:
             raise ManagedError(f"{identifier}: {key} must be an HTTPS URL.")
 
     model = _read_artifact(identifier, raw.get("model"), MODEL_FILENAME, required=True)
+    model, shards = _read_shards(identifier, model, raw.get("shards"))
     projector = _read_artifact(identifier, raw.get("projector"), MMPROJ_FILENAME,
                                required=False)
     if bool(raw.get("multimodal", True)) and projector is None:
         raise ManagedError(f"{identifier}: is marked multimodal but names no projector.")
+
+    model_group = str(raw.get("model_group") or "").strip()
+    if model_group and not _ID.match(model_group):
+        raise ManagedError(f"{identifier}: {model_group!r} is not a usable model group id.")
 
     return ManagedModel(
         identifier=identifier,
@@ -490,7 +665,60 @@ def _read_entry(raw, registry_version: str) -> ManagedModel:
         multimodal=bool(raw.get("multimodal", True)),
         registry_version=registry_version,
         accelerators=_read_accelerators(identifier, raw.get("accelerators")),
+        shards=shards,
+        model_group=model_group,
+        model_label=str(raw.get("model_label") or "").strip(),
+        tier=str(raw.get("tier") or "").strip(),
     )
+
+
+def split_name(part: int, total: int) -> str:
+    """What part ``part`` of ``total`` is called in a split bundle."""
+    return f"model-{part:05d}-of-{total:05d}.gguf"
+
+
+def _read_shards(identifier: str, model: Artifact, raw) -> tuple[Artifact, tuple[Artifact, ...]]:
+    """The parts of a split model after the first, and the first renamed to match.
+
+    A split model is downloaded as the publisher's parts and stored under
+    llama.cpp's own split names (:func:`split_name`), because llama.cpp is
+    handed part one and finds the rest beside it by name. The publisher's names
+    are checked to be the parts they claim to be, in order -- a catalogue that
+    listed part two as the model would otherwise install a bundle whose first
+    file is a table and whose second is the weights, and every byte of both
+    would verify.
+    """
+    if raw in (None, []):
+        return model, ()
+    if not isinstance(raw, list):
+        raise ManagedError(f"{identifier}: shards is not a list.")
+    if len(raw) > MAX_SHARDS:
+        raise ManagedError(f"{identifier}: names more parts than this extension will install.")
+    total = len(raw) + 1
+    model = Artifact(filename=model.filename, sha256=model.sha256,
+                     local_name=split_name(1, total), size=model.size,
+                     display_size=model.display_size, label=model.label)
+    parts = [model]
+    for number, item in enumerate(raw, start=2):
+        part = _read_artifact(identifier, item, split_name(number, total), required=True)
+        # Only a part after the first can be shared: the first is what makes a
+        # tier the tier it is.
+        parts.append(Artifact(filename=part.filename, sha256=part.sha256,
+                              local_name=part.local_name, size=part.size,
+                              display_size=part.display_size, label=part.label,
+                              shared=bool(item.get("shared", False))))
+    stems = set()
+    for number, part in enumerate(parts, start=1):
+        folder, _, name = part.filename.rpartition("/")
+        found = _SPLIT_PART.match(name)
+        if (found is None or int(found.group("part")) != number
+                or int(found.group("total")) != total):
+            raise ManagedError(f"{identifier}: {part.filename} is not part {number} of "
+                               f"{total} of a split model.")
+        stems.add((folder, found.group("stem")))
+    if len(stems) != 1:
+        raise ManagedError(f"{identifier}: its parts are not the parts of one model.")
+    return model, tuple(parts[1:])
 
 
 def _read_accelerators(identifier: str, raw) -> Accelerators:
@@ -591,7 +819,8 @@ def _read_artifact(identifier: str, raw, local_name: str, required: bool) -> Art
             raise ManagedError(f"{identifier}: {filename} has an impossible byte count.")
 
     return Artifact(filename=filename, sha256=sha256.casefold(), local_name=local_name,
-                    size=size, display_size=str(raw.get("display_size") or ""))
+                    size=size, display_size=str(raw.get("display_size") or ""),
+                    label=str(raw.get("label") or "").strip())
 
 
 # --------------------------------------------------------------------------- #
@@ -613,10 +842,35 @@ class Installed:
     profile_version: str = ""
     hashes: dict = field(default_factory=dict)
     installed_at: float = 0.0
+    shards: tuple[Path, ...] = ()
+    """The parts of a split model after the first, in order, as the manifest
+    names them -- on disk or not, which is what :attr:`complete` asks."""
+    tier: str = ""
+    label: str = ""
+    group: str = ""
+    sizes: dict = field(default_factory=dict)
+    """What the manifest recorded each stored file's size as, by stored name."""
+    shared: tuple[str, ...] = ()
+    """The stored names that are a table several bundles share."""
 
     @property
     def sees(self) -> bool:
         return self.mmproj is not None
+
+    @property
+    def weights(self) -> tuple[Path, ...]:
+        """Every file llama.cpp loads as the model: the first part and the rest."""
+        return (self.model, *self.shards)
+
+    @property
+    def files(self) -> tuple[Path, ...]:
+        """Every file of the bundle that is a model's, the projector when present."""
+        return self.weights if self.mmproj is None else (*self.weights, self.mmproj)
+
+    @property
+    def complete(self) -> bool:
+        """Whether every part of the model is on disk: what a server needs to start."""
+        return all(part.is_file() for part in self.weights)
 
     def matches(self, model: ManagedModel) -> bool:
         """Whether what is on disk is what the registry now describes.
@@ -632,96 +886,372 @@ class Installed:
                    for name, sha in wanted.items())
 
 
-def bundle_root(identifier: str) -> Path:
-    """Where ``identifier``'s bundle lives, checked to be under the managed root.
+_NOT_BUNDLE_PARENTS = (*mc_llm_paths.PRIVATE_DIRNAMES, REPAIR_DIRNAME)
+"""Directories whose contents are never a bundle, however complete they look:
+a download before its promotion, a move before its rename, a repair."""
 
-    The check is not theatre even though the id has already been matched
-    against :data:`_ID`: this is the function every path in the module is built
-    from, and a containment rule enforced at the one place paths are made is a
-    rule that cannot be forgotten at the twenty places they are used.
+
+def _stored_name(value) -> str:
+    """A stored file name from a manifest, or ``""`` when it is not one of ours.
+
+    A manifest is a file on somebody's disk, so what it calls its files is held
+    to the rule a registry row is: only the fixed names a bundle may contain
+    are ever joined onto its directory.
     """
-    if not _ID.match(str(identifier or "").strip()):
-        raise ManagedError(f"{identifier!r} is not a usable managed model id.")
-    root = mc_llm_paths.managed_models_root()
-    candidate = (root / identifier).resolve()
-    if candidate.parent != root.resolve():
-        raise ManagedError(f"{identifier!r} does not resolve inside the managed models folder.")
-    return candidate
+    name = str(value or "")
+    if name in (MODEL_FILENAME, MMPROJ_FILENAME) or _SPLIT_LOCAL.match(name):
+        return name
+    return ""
 
 
-def staging_root(identifier: str) -> Path:
-    """Where ``identifier`` is downloaded to before it is promoted."""
-    bundle_root(identifier)  # the same containment check, for the same reason
-    return mc_llm_paths.managed_staging_root() / identifier
+def _manifest_files(document: dict) -> list[dict]:
+    """Every file a manifest lists, as ``{stored_as, sha256, bytes, role, shared}``.
+
+    From the ``files`` list a manifest has had since split models, and from the
+    two ``artifacts`` every older one has otherwise. Both describe the same
+    files; the second cannot describe more than two.
+    """
+    listed = document.get("files")
+    found: list[dict] = []
+    if isinstance(listed, list) and listed:
+        for item in listed:
+            if not isinstance(item, dict):
+                continue
+            name = _stored_name(item.get("stored_as"))
+            role = str(item.get("role") or "")
+            if not name or role not in ("model", "shard", "projector"):
+                continue
+            found.append({"stored_as": name, "sha256": str(item.get("sha256") or "").casefold(),
+                          "bytes": item.get("bytes"), "role": role,
+                          "shared": bool(item.get("shared", False))})
+        return found
+    artifacts = document.get("artifacts") or {}
+    if not isinstance(artifacts, dict):
+        return found
+    for key, fixed in (("model", MODEL_FILENAME), ("projector", MMPROJ_FILENAME)):
+        item = artifacts.get(key)
+        if not isinstance(item, dict):
+            continue
+        name = _stored_name(item.get("stored_as") or fixed)
+        if name:
+            found.append({"stored_as": name, "sha256": str(item.get("sha256") or "").casefold(),
+                          "bytes": item.get("bytes"), "role": key, "shared": False})
+    return found
 
 
-def installed(identifier: str) -> Installed | None:
-    """The bundle on disk for ``identifier``, or ``None`` when there is not one.
+def _read_bundle(folder) -> Installed | None:
+    """The bundle in ``folder`` as its own manifest describes it, or ``None``.
 
-    Cheap on purpose: it reads a small JSON file and stats two large ones. It
-    does *not* re-hash them, because this is called every time the Setup panel
-    is drawn and a panel that hashed twenty gigabytes to render itself would
-    never finish. The hashes were checked when the bundle was promoted, and
-    nothing but the user can have changed the files since.
+    Identity by content: what the folder is called and where it sits decide
+    nothing, its ``installed.json`` does -- so a bundle moved to another drive
+    is the bundle it was. A directory that is a download before its promotion,
+    a move before its rename or a bundle waiting to be replaced is never one,
+    whatever its manifest says: those are exactly the directories that hold a
+    manifest *before* they are anything.
     """
     try:
-        root = bundle_root(identifier)
-    except ManagedError:
+        folder = Path(folder)
+    except TypeError:
+        return None
+    if (folder.name.endswith(BUNDLE_SUFFIX) or folder.name in _NOT_BUNDLE_PARENTS
+            or folder.parent.name in _NOT_BUNDLE_PARENTS
+            or folder.parent.parent.name in _NOT_BUNDLE_PARENTS):
         return None
     try:
-        document = json.loads((root / INSTALLED_FILENAME).read_text(encoding="utf-8"))
+        document = json.loads((folder / INSTALLED_FILENAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(document, dict):
         return None
+    identifier = str(document.get("model_id") or folder.name).strip()
+    if not _ID.match(identifier):
+        return None
 
-    model = root / MODEL_FILENAME
+    files = _manifest_files(document)
+    models = [item for item in files if item["role"] == "model"]
+    if len(models) != 1:
+        return None
+    model = folder / models[0]["stored_as"]
     if not model.is_file():
         return None
-    mmproj = root / MMPROJ_FILENAME
-    artifacts = document.get("artifacts") or {}
-    hashes = {name: str((artifacts.get(key) or {}).get("sha256") or "").casefold()
-              for key, name in (("model", MODEL_FILENAME), ("projector", MMPROJ_FILENAME))}
+    shards = tuple(folder / item["stored_as"] for item in files if item["role"] == "shard")
+    projectors = [item for item in files if item["role"] == "projector"]
+    mmproj = folder / (projectors[0]["stored_as"] if projectors else MMPROJ_FILENAME)
 
+    sizes = {}
+    for item in files:
+        try:
+            sizes[item["stored_as"]] = int(item["bytes"])
+        except (TypeError, ValueError):
+            continue
     return Installed(
-        identifier=str(document.get("model_id") or identifier),
-        root=root,
+        identifier=identifier,
+        root=folder,
         model=model,
         mmproj=mmproj if mmproj.is_file() else None,
         registry_version=str(document.get("registry_version") or ""),
         revision=str(document.get("revision") or ""),
         profile_id=str(document.get("profile") or ""),
         profile_version=str(document.get("profile_version") or ""),
-        hashes={name: value for name, value in hashes.items() if value},
+        hashes={item["stored_as"]: item["sha256"] for item in files if item["sha256"]},
         installed_at=float(document.get("installed_at") or 0.0),
+        shards=shards,
+        tier=str(document.get("tier") or ""),
+        label=str(document.get("label") or ""),
+        group=str(document.get("model_group") or ""),
+        sizes=sizes,
+        shared=tuple(item["stored_as"] for item in files if item["shared"]),
     )
 
 
-def identify_path(path) -> str | None:
-    """The managed model a path belongs to, if it is inside a managed bundle.
+_seen_lock = threading.Lock()
+_seen: dict[str, list[Path]] = {}
+"""Bundles found somewhere other than ``<folder>/<id>``, by id.
 
-    What makes the catalogue survive contact with the manual chooser. A managed
-    bundle lives under the LLM data root, which is also where the model chooser
-    scans by default, so a downloaded backbone appears in that list like any
-    other GGUF -- and picking it there used to be indistinguishable from
-    picking a stranger's file, which would have silently dropped the hidden
-    profile that is the whole point of having downloaded it. Recognising the
-    path puts it back.
+A bundle somebody moved one level down by hand is still that bundle -- its
+manifest says so -- and once a path has shown where it is, asking for it by id
+finds it there too."""
+
+_SEEN_LIMIT = 16
+
+
+def _remember(bundle: Installed) -> None:
+    with _seen_lock:
+        known = _seen.setdefault(bundle.identifier, [])
+        if any(_same_path(path, bundle.root) for path in known):
+            return
+        known.append(bundle.root)
+        del known[:-_SEEN_LIMIT]
+
+
+def _same_path(first, second) -> bool:
+    """Whether two paths name one place, as the platform compares them."""
+    return _path_key(first) == _path_key(second)
+
+
+def _path_key(path) -> str:
+    try:
+        return os.path.normcase(str(Path(path).expanduser().resolve()))
+    except (OSError, ValueError, RuntimeError):
+        return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _homes() -> list[Path]:
+    """Where bundles live: every model folder's, then today's managed folder.
+
+    Asked of :mod:`mc_llm_library`, which knows the folders, and never allowed
+    to fail: a folder list that cannot be read is the list this extension had
+    before there was one, which is today's managed folder alone.
     """
+    found: list[Path] = []
+    try:
+        import mc_llm_library
+
+        found = list(mc_llm_library.homes())
+    except Exception:
+        logger.debug("Model Chain: could not read the model folders", exc_info=True)
+    legacy = mc_llm_paths.managed_models_root()
+    if not any(_same_path(home, legacy) for home in found):
+        found.append(legacy)
+    return found
+
+
+def _default_home() -> Path:
+    """Where a download nobody chose a folder for goes.
+
+    The folder chosen as the default for downloads, and today's managed folder
+    until one has been -- which is where every download went before there were
+    folders to choose from.
+    """
+    try:
+        import mc_llm_library
+
+        return Path(mc_llm_library.default_home())
+    except Exception:
+        logger.debug("Model Chain: could not read the default model folder", exc_info=True)
+        return mc_llm_paths.managed_models_root()
+
+
+def _bundle_dirs(identifier: str) -> list[Path]:
+    places = [home / identifier for home in _homes()]
+    with _seen_lock:
+        seen = list(_seen.get(identifier, ()))
+    for path in seen:
+        if not any(_same_path(path, place) for place in places):
+            places.append(path)
+    return places
+
+
+def bundles(identifier: str) -> list[Installed]:
+    """Every copy of ``identifier`` on disk, complete or not, best first.
+
+    Best is a complete copy, then one of what the catalogue describes now, then
+    the copy LLM Studio is set to run, then folder order. Nearly always one copy
+    or none: a second exists while a move is between its rename and its delete,
+    or when somebody copied a bundle by hand.
+    """
+    identifier = str(identifier or "").strip()
+    if not _ID.match(identifier):
+        return []
+    found: list[Installed] = []
+    for folder in _bundle_dirs(identifier):
+        bundle = _read_bundle(folder)
+        if bundle is None or bundle.identifier != identifier:
+            continue
+        if any(_same_path(bundle.root, other.root) for other in found):
+            continue
+        found.append(bundle)
+    if len(found) < 2:
+        return found
+    try:
+        model = entry(identifier)
+    except ManagedError:
+        model = None
+    recorded = {_path_key(path) for path in _recorded_models()}
+
+    def rank(bundle: Installed) -> tuple:
+        current = model is not None and bundle.matches(model)
+        return (not bundle.complete, not current, _path_key(bundle.model) not in recorded)
+
+    return sorted(found, key=rank)
+
+
+def _recorded_models() -> list[Path]:
+    """Every model path the setup state records: the installation's and each role's."""
+    state = _read_state()
+    roles = state.get("roles")
+    sections = [state, *(roles.values() if isinstance(roles, dict) else ())]
+    paths = mc_llm_paths.app_paths()
+    found = []
+    for section in sections:
+        if not isinstance(section, dict) or not section.get("model"):
+            continue
+        try:
+            found.append(paths.locate(str(section["model"])))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def installed(identifier: str, home=None) -> Installed | None:
+    """The bundle on disk for ``identifier``, or ``None`` when there is not one.
+
+    Searched for in every model folder, so a bundle moved to another drive is
+    still installed; ``home`` asks about one folder only. A bundle missing a
+    part of its model is not installed: a server could not start from it.
+
+    Cheap on purpose: it reads small JSON files and stats large ones. It does
+    *not* re-hash them, because this is called every time the Setup panel is
+    drawn and a panel that hashed twenty gigabytes to render itself would never
+    finish. The hashes were checked when the bundle was promoted, and nothing
+    but the user can have changed the files since.
+    """
+    identifier = str(identifier or "").strip()
+    if not _ID.match(identifier):
+        return None
+    if home is not None:
+        bundle = _read_bundle(Path(home) / identifier)
+        if bundle is None or bundle.identifier != identifier or not bundle.complete:
+            return None
+        return bundle
+    for bundle in bundles(identifier):
+        if bundle.complete:
+            return bundle
+    return None
+
+
+def bundle_root(identifier: str, home=None) -> Path:
+    """Where ``identifier``'s bundle is, or where a new one would go.
+
+    The bundle on disk when there is one, wherever it is; otherwise its place in
+    ``home``, or -- with no home named -- in the folder downloads go to: the one
+    chosen as the default, or today's managed folder before one has been.
+
+    Checked to be directly inside that folder: this is the function every path
+    in the module is built from, and a containment rule enforced at the one
+    place paths are made is a rule that cannot be forgotten at the twenty places
+    they are used.
+    """
+    identifier = str(identifier or "").strip()
+    if not _ID.match(identifier):
+        raise ManagedError(f"{identifier!r} is not a usable managed model id.")
+    if home is None:
+        found = installed(identifier)
+        if found is not None:
+            return found.root
+        home = _default_home()
+    return _contained(Path(home), identifier)
+
+
+def _contained(home: Path, identifier: str) -> Path:
+    if not _ID.match(str(identifier or "")):
+        raise ManagedError(f"{identifier!r} is not a usable managed model id.")
+    base = Path(home).resolve()
+    candidate = (base / identifier).resolve()
+    if candidate.parent != base:
+        raise ManagedError(f"{identifier!r} does not resolve inside the models folder.")
+    return candidate
+
+
+def _download_home(identifier: str) -> Path:
+    """Where a download of ``identifier`` with no folder named goes.
+
+    Beside the copy already on disk -- a newer revision replaces an older one
+    where it is, as it always has -- or beside a download already under way,
+    which carries on from where it stopped; otherwise the default folder.
+    """
+    for bundle in bundles(identifier):
+        if bundle.root.name == identifier:
+            return bundle.root.parent
+    for home in _homes():
+        if (home / mc_llm_paths.STAGING_DIRNAME / identifier / SIDECAR_FILENAME).is_file():
+            return home
+    return _default_home()
+
+
+def staging_root(identifier: str, home=None) -> Path:
+    """Where ``identifier`` is downloaded to before it is promoted.
+
+    In the folder the bundle will be promoted into, so the promotion is a
+    rename within one drive.
+    """
+    identifier = str(identifier or "").strip()
+    base = Path(home) if home is not None else _download_home(identifier)
+    _contained(base, identifier)  # the same check, for the same reason
+    return base / mc_llm_paths.STAGING_DIRNAME / identifier
+
+
+def _bundle_of(path) -> Installed | None:
+    """The bundle ``path`` is a file of (or is), wherever it is on disk."""
     if not path:
         return None
     try:
         resolved = Path(path).expanduser().resolve()
-        root = mc_llm_paths.managed_models_root().resolve()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError, TypeError):
         return None
-    if root not in resolved.parents:
+    bundle = _read_bundle(resolved if resolved.is_dir() else resolved.parent)
+    if bundle is None:
         return None
-    try:
-        identifier = resolved.relative_to(root).parts[0]
-    except (ValueError, IndexError):
-        return None
-    return identifier if installed(identifier) is not None else None
+    if not any(_same_path(bundle.root, home / bundle.identifier) for home in _homes()):
+        _remember(bundle)
+    return bundle
+
+
+def identify_path(path) -> str | None:
+    """The managed model a path belongs to, if it is a file of a managed bundle.
+
+    What makes the catalogue survive contact with the manual chooser. A managed
+    bundle sits in a folder the model chooser scans, so a downloaded backbone
+    appears in that list like any other GGUF -- and picking it there used to be
+    indistinguishable from picking a stranger's file, which would have silently
+    dropped the hidden profile that is the whole point of having downloaded it.
+    Recognising the path puts it back.
+
+    By content: the bundle's own ``installed.json`` says what it is, in any
+    model folder and after any move.
+    """
+    bundle = _bundle_of(path)
+    return bundle.identifier if bundle is not None else None
 
 
 # --------------------------------------------------------------------------- #
@@ -822,7 +1352,8 @@ def follow_path(model_path) -> Selection:
     a question for the running process. Dropping the association because the
     file is missing is what turns a repairable bundle into a text-only one.
     """
-    identifier = identify_path(model_path)
+    bundle = _bundle_of(model_path)
+    identifier = bundle.identifier if bundle is not None else None
     state = _read_state()
     current = selection(state)
 
@@ -832,7 +1363,7 @@ def follow_path(model_path) -> Selection:
         except ManagedError:
             model = None
         if model is not None:
-            projector = _recorded_projector(model)
+            projector = _recorded_projector(model, bundle.root)
             settled = (current.managed and current.identifier == identifier
                        and (projector is None or str(state.get("mmproj") or "") == projector))
             if settled:
@@ -853,7 +1384,7 @@ def follow_path(model_path) -> Selection:
     return selection()
 
 
-def _recorded_projector(model: ManagedModel) -> str | None:
+def _recorded_projector(model: ManagedModel, root=None) -> str | None:
     """How the state file should name ``model``'s projector, or ``None``.
 
     ``None`` for a text-only entry, which must not have an ``mmproj`` written
@@ -861,11 +1392,15 @@ def _recorded_projector(model: ManagedModel) -> str | None:
     associate, and inventing a path to a file that will never exist would make
     every later vision request fail on a missing artifact instead of saying
     plainly that this backbone does not see.
+
+    ``root`` is the copy of the bundle being chosen, when the caller knows it;
+    otherwise the one :func:`bundle_root` finds.
     """
     if model.projector is None:
         return None
     try:
-        return mc_llm_paths.app_paths().record(bundle_root(model.identifier) / MMPROJ_FILENAME)
+        where = Path(root) if root is not None else bundle_root(model.identifier)
+        return mc_llm_paths.app_paths().record(where / model.projector.local_name)
     except (ManagedError, OSError, ValueError):
         logger.debug("Model Chain: could not name the projector for %s", model.identifier,
                      exc_info=True)
@@ -977,18 +1512,19 @@ def _pin_note(model: ManagedModel) -> str:
 
 
 def _staged_bytes(model: ManagedModel) -> int:
-    """How much of ``model`` is already sitting in the staging directory."""
-    try:
-        staging = staging_root(model.identifier)
-    except ManagedError:
-        return 0
+    """How much of ``model`` is already sitting in a staging directory, in any folder."""
     total = 0
-    for artifact in model.artifacts:
-        for name in (artifact.local_name, artifact.local_name + ".part"):
-            try:
-                total += (staging / name).stat().st_size
-            except OSError:
-                continue
+    for home in _homes():
+        try:
+            staging = staging_root(model.identifier, home)
+        except ManagedError:
+            return 0
+        for artifact in model.artifacts:
+            for name in (artifact.local_name, artifact.local_name + ".part"):
+                try:
+                    total += (staging / name).stat().st_size
+                except OSError:
+                    continue
     return total
 
 
@@ -997,8 +1533,142 @@ def _staged_bytes(model: ManagedModel) -> int:
 # --------------------------------------------------------------------------- #
 
 
+WAITING = "Waiting"
+RUNNING = "Running"
+DONE = "Done"
+FAILED = "Failed"
+CANCELLED = "Cancelled"
+LINKED = "Linked, no download"
+COPIED = "Copied, no download"
+LEFT = "Left in place"
+"""What a step can be in. :data:`LINKED` and :data:`COPIED` are a file taken from
+somewhere on this machine instead of being downloaded again; :data:`LEFT` is a
+move's original that could not be deleted yet."""
+
+CANNOT_LINK = "This drive cannot hard-link files, so it was copied."
+
+COPY_BLOCK_BYTES = 8 * _MB
+
+
+@dataclass(frozen=True)
+class Step:
+    """One line of what a download or a move is doing, as the panel draws it.
+
+    ``fraction`` is ``None`` while there is nothing to measure; ``note`` says
+    what the label cannot, such as why a file was copied rather than linked.
+    """
+
+    label: str
+    state: str = WAITING
+    fraction: float | None = None
+    note: str = ""
+
+
+class _Steps:
+    """The whole list of steps, handed to a listener each time it changes.
+
+    A change of fraction alone is said at most every :data:`QUIET_SECONDS`: a
+    download reports every chunk, and a listener redrawing a panel for each one
+    would spend more time drawing than the download spends downloading.
+    """
+
+    QUIET_SECONDS = 0.2
+
+    def __init__(self, sink=None):
+        self._sink = sink
+        self.rows: list[Step] = []
+        self._said = 0.0
+
+    def add(self, label: str, state: str = WAITING) -> int:
+        self.rows.append(Step(label, state))
+        return len(self.rows) - 1
+
+    def update(self, index: int, *, quiet: bool = False, **changes) -> None:
+        old = self.rows[index]
+        new = dataclasses.replace(old, **changes)
+        if new == old:
+            return
+        self.rows[index] = new
+        if quiet and (new.label, new.state, new.note) == (old.label, old.state, old.note):
+            if (time.monotonic() - self._said < self.QUIET_SECONDS
+                    and new.fraction not in (None, 1.0)):
+                return
+        self.emit()
+
+    def emit(self) -> None:
+        if self._sink is None:
+            return
+        self._said = time.monotonic()
+        try:
+            self._sink(list(self.rows))
+        except Exception:
+            # A panel that failed to draw a line is not a reason to throw away
+            # twenty gigabytes of somebody's download.
+            logger.debug("Model Chain: a step listener failed", exc_info=True)
+
+    def stop(self, state: str) -> None:
+        """Mark whatever was under way as :data:`FAILED` or :data:`CANCELLED`."""
+        changed = False
+        for index, row in enumerate(self.rows):
+            if row.state == RUNNING:
+                self.rows[index] = dataclasses.replace(row, state=state)
+                changed = True
+        if changed:
+            self.emit()
+
+
+_operations_lock = threading.Lock()
+_operations: dict[str, str] = {}
+
+
+@contextlib.contextmanager
+def _operation(key: str, doing: str):
+    """One download or move of a model at a time, process-wide.
+
+    Two downloads of one model would write into one staging directory, and a
+    move of a model being downloaded would copy half a bundle. The key is the
+    model's library identity, ``managed:<id>`` for a catalogue model.
+    """
+    with _operations_lock:
+        if key in _operations:
+            raise ManagedError(f"That model is already being {_operations[key]}. Wait for it "
+                               f"to finish.")
+        _operations[key] = doing
+    try:
+        yield
+    finally:
+        with _operations_lock:
+            _operations.pop(key, None)
+
+
+def busy(key: str) -> str:
+    """What is being done to the model ``key`` names right now, or ``""``."""
+    with _operations_lock:
+        return _operations.get(key, "")
+
+
+@dataclass(frozen=True)
+class _Reuse:
+    """A file already on this machine that a download can take instead of fetching it."""
+
+    source: Path
+    linkable: bool
+    """On the same drive as the folder it is wanted in, so a hard link costs nothing."""
+    place: str
+    """The model folder it is in, for the step's label."""
+
+
+@dataclass(frozen=True)
+class _Planned:
+    artifact: Artifact
+    reuse: _Reuse | None = None
+    staged: bool = False
+    """Already complete in the staging directory, from an earlier attempt."""
+
+
 def download(identifier: str, on_status=None, on_progress=None,
-             cancel: threading.Event | None = None) -> Installed:
+             cancel: threading.Event | None = None, *, home=None,
+             on_step=None) -> Installed:
     """Fetch, verify and install one managed bundle. Changes no selection.
 
     Seven steps, and the order is the whole design: resolve the entry from the
@@ -1009,66 +1679,525 @@ def download(identifier: str, on_status=None, on_progress=None,
     a download that succeeds while a model is loaded must not disturb the model
     that is loaded.
 
+    ``home`` is the folder the bundle goes into (see :mod:`mc_llm_library`,
+    which turns a model folder into one). Without it a download goes where it
+    always has: beside a copy already on disk, or the default folder for
+    downloads, or today's managed folder until a default has been chosen. The
+    staging directory is in that same folder, so the promotion is a rename on
+    one drive.
+
     A bundle already installed and still matching the catalogue is returned
-    without a single HTTP request. That check is here rather than only in the
-    panel because it is a property of the operation and not of the button:
-    nothing should be able to spend eight gigabytes of somebody's connection
-    re-fetching a file that is already on their disk, whichever route asked
-    for it.
+    without a single HTTP request, wherever it is. That check is here rather
+    than only in the panel because it is a property of the operation and not of
+    the button: nothing should be able to spend eight gigabytes of somebody's
+    connection re-fetching a file that is already on their disk, whichever
+    route asked for it. A file another bundle already holds -- the projector
+    four Gemma tiers share, the n-gram table six Qwen4 tiers share -- is linked
+    rather than fetched, and copied where a link cannot be made.
+
+    ``on_step`` is handed the whole list of :class:`Step` each time it changes.
     """
     say = on_status or (lambda _text: None)
     tick = on_progress or (lambda _fraction: None)
 
     model = entry(identifier)                                          # STEP 1
-    already = installed(model.identifier)
-    if already is not None and already.matches(model):
-        say(f"{model.label} is already downloaded.")
-        tick(1.0)
-        return already
+    for already in bundles(model.identifier):
+        if already.complete and already.matches(model):
+            say(f"{model.label} is already downloaded.")
+            tick(1.0)
+            steps = _Steps(on_step)
+            steps.add("Already downloaded", DONE)
+            steps.emit()
+            return already
 
-    staging = staging_root(model.identifier)
-    target = bundle_root(model.identifier)
+    home = Path(home) if home is not None else _download_home(model.identifier)
+    staging = staging_root(model.identifier, home)
+    target = _contained(home, model.identifier)
+    with _operation(f"managed:{model.identifier}", "downloaded"):
+        return _download(model, home, staging, target, say, tick, cancel, on_step)
 
-    _preflight(model, staging)                                         # STEP 2
+
+def _download(model: ManagedModel, home: Path, staging: Path, target: Path, say, tick,
+              cancel, on_step) -> Installed:
+    planned = _plan(model, home, staging)
+    _preflight(model, staging, home=home, planned=planned)            # STEP 2
     _prepare_staging(model, staging)                                   # STEPS 3, 4
 
-    total = max(model.total_bytes, 1)
-    done_before = 0
-    for artifact in model.artifacts:                                   # STEP 3
+    steps = _Steps(on_step)
+    rows = [steps.add(_step_label(model, item)) for item in planned]
+    check = steps.add("Check SHA-256")
+    place = steps.add("Move into place")
+    steps.emit()
+
+    def stop_if_cancelled() -> None:
         _check_cancelled(cancel)
-        if _adopt_local_copy(model, artifact, staging / artifact.local_name, say):
-            done_before += artifact.approximate_bytes or 0
-            tick(min(done_before / total, 1.0))
-            continue
-        say(f"Downloading {artifact.filename}…")
-        share = artifact.approximate_bytes or total
-        base = done_before
 
-        def report(done, _expected, base=base, share=share):
+    total = max(sum(item.artifact.approximate_bytes for item in planned), 1)
+    taken: list[tuple[_Planned, int]] = []
+    try:
+        done_before = 0
+        for item, row in zip(planned, rows):                           # STEP 3
             _check_cancelled(cancel)
-            tick(min((base + min(done, share)) / total, 1.0))
+            artifact = item.artifact
+            destination = staging / artifact.local_name
+            if item.reuse is not None and _take(item, destination, home, steps, row,
+                                                stop_if_cancelled):
+                say(f"{artifact.filename}: reused the copy already on this machine.")
+                taken.append((item, row))
+            else:
+                if item.reuse is not None:
+                    steps.update(row, label=_fetch_label(model, artifact), state=WAITING,
+                                 fraction=None, note="")
+                _download_one(model, artifact, destination, steps, row, check, say, tick,
+                              cancel, done_before, total)
+            done_before += artifact.approximate_bytes
+            tick(min(done_before / total, 1.0))
 
-        _fetch(model, artifact, staging / artifact.local_name, report, say)
-        done_before += share
-        tick(min(done_before / total, 1.0))
+        # STEP 5. The downloader checked every file it fetched before giving it a
+        # name; a file taken from elsewhere on this machine is checked here, and
+        # a header is read for all of them -- the part a hash cannot tell.
+        steps.update(check, state=RUNNING)
+        hashing = max(sum(item.artifact.approximate_bytes for item, _row in taken), 1)
+        hashed = 0
+        for item, row in taken:
+            artifact = item.artifact
+            destination = staging / artifact.local_name
+            say(f"Verifying {artifact.filename}…")
 
-    for artifact in model.artifacts:                                   # STEP 5
-        say(f"Verifying {artifact.filename}…")
-        _check_gguf(staging / artifact.local_name, artifact)
+            def progress(done, _total, base=hashed):
+                _check_cancelled(cancel)
+                steps.update(check, fraction=min((base + done) / hashing, 1.0), quiet=True)
 
-    say("Installing…")
-    _write_manifest(model, staging)                                    # STEP 6
-    _promote(staging, target)
+            if not _verified(destination, artifact, progress):
+                logger.info("Model Chain: a file reused from this machine for %s no longer "
+                            "matches its hash, so it is downloaded instead", model.identifier)
+                destination.unlink(missing_ok=True)
+                _forget_shared(item)
+                steps.update(row, label=_fetch_label(model, artifact), state=WAITING,
+                             fraction=None, note="")
+                _download_one(model, artifact, destination, steps, row, check, say, tick,
+                              cancel, 0, total)
+            hashed += artifact.approximate_bytes
+        for artifact in model.artifacts:
+            say(f"Verifying {artifact.filename}…")
+            _check_gguf(staging / artifact.local_name, artifact)
+        steps.update(check, state=DONE, fraction=1.0)
 
-    bundle = installed(model.identifier)
-    if bundle is None:
+        say("Installing…")
+        steps.update(place, state=RUNNING)
+        _write_manifest(model, staging)                                # STEP 6
+        _promote(staging, target)
+    except Cancelled:
+        steps.stop(CANCELLED)
+        raise
+    except BaseException:
+        steps.stop(FAILED)
+        raise
+
+    _share_tables(target, home)
+    _tidy_shared(home)
+    bundle = _read_bundle(target)
+    if bundle is None or bundle.identifier != model.identifier:
+        steps.stop(FAILED)
         raise ManagedError(
             f"{model.label} was downloaded and verified, but the installed bundle cannot be "
             f"read back from {target}. Nothing else was changed."
         )
+    steps.update(place, state=DONE, fraction=1.0)
     tick(1.0)
-    logger.info("Model Chain: managed backbone %s installed at %s", model.identifier, target)
+    logger.info("Model Chain: managed backbone %s downloaded, verified and installed",
+                model.identifier)
     return bundle
+
+
+def _download_one(model: ManagedModel, artifact: Artifact, destination: Path, steps: _Steps,
+                  row: int, check: int, say, tick, cancel, base: int, total: int) -> None:
+    """One file fetched by the vendored downloader, its step kept up to date."""
+    share = artifact.approximate_bytes
+    steps.update(row, state=RUNNING, fraction=0.0)
+    say(f"Downloading {artifact.filename}…")
+
+    def report(done, _expected):
+        _check_cancelled(cancel)
+        tick(min((base + min(done, share or done)) / total, 1.0))
+        if not share:
+            return
+        steps.update(row, fraction=min(done / share, 1.0), quiet=True)
+        if done >= share and not steps.rows[row].note:
+            # The bytes are all here; the downloader is hashing them before it
+            # gives the file its name.
+            steps.update(row, note="Checking SHA-256…")
+            if steps.rows[check].state == WAITING:
+                steps.update(check, state=RUNNING)
+
+    _fetch(model, artifact, destination, report, say)
+    steps.update(row, state=DONE, fraction=1.0, note="")
+
+
+def _plan(model: ManagedModel, home: Path, staging: Path) -> list[_Planned]:
+    """What each file of ``model`` will take: what is staged, what is reused, the rest fetched."""
+    planned = []
+    for artifact in model.artifacts:
+        if (staging / artifact.local_name).is_file():
+            planned.append(_Planned(artifact, staged=True))
+            continue
+        planned.append(_Planned(artifact, _reusable(model, artifact, home)))
+    return planned
+
+
+def _remaining(planned, staging: Path) -> tuple[int, int]:
+    """``(bytes still to write, the part of them that is a shared table)``.
+
+    A file linked from the same drive costs nothing; one copied from another
+    costs its size; one to fetch costs what has not arrived yet.
+    """
+    total = table = 0
+    for item in planned:
+        artifact = item.artifact
+        if item.staged or (item.reuse is not None and item.reuse.linkable):
+            continue
+        if item.reuse is not None:
+            need = artifact.approximate_bytes
+        else:
+            have = 0
+            for name in (artifact.local_name, artifact.local_name + ".part"):
+                try:
+                    have = max(have, (staging / name).stat().st_size)
+                except OSError:
+                    continue
+            need = max(artifact.approximate_bytes - have, 0)
+        total += need
+        if artifact.shared:
+            table += need
+    return total, table
+
+
+def download_cost(identifier: str, home) -> tuple[int, bool, int]:
+    """What downloading ``identifier`` into ``home`` would add to that drive.
+
+    ``(bytes, reuses_shared, table_bytes)``: the bytes to write, whether a
+    shared table already on that drive is reused rather than written again, and
+    how much of the bytes is a table it has to keep a copy of. Nothing at all
+    for a bundle already there and current. Asked by the folder chooser, before
+    anything is downloaded.
+    """
+    model = entry(identifier)
+    home = Path(home)
+    existing = installed(model.identifier, home)
+    if existing is not None and existing.matches(model):
+        return 0, False, 0
+    staging = staging_root(model.identifier, home)
+    planned = _plan(model, home, staging)
+    total, table = _remaining(planned, staging)
+    reuses = any(item.artifact.shared and item.reuse is not None and item.reuse.linkable
+                 for item in planned)
+    return total, reuses, table
+
+
+def margin_for(remaining: int) -> int:
+    """The free space a download insists on beyond the bytes it writes."""
+    return max(SAFETY_MARGIN_BYTES, int(remaining * SAFETY_MARGIN_FRACTION))
+
+
+def free_bytes(path) -> int | None:
+    """Free space on the drive ``path`` is on (or would be), ``None`` when it will not say."""
+    probe = _existing_ancestor(path)
+    try:
+        return shutil.disk_usage(probe).free
+    except OSError:
+        return None
+
+
+def _existing_ancestor(path) -> Path:
+    probe = Path(path)
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    return probe
+
+
+def _device_of(path) -> int | None:
+    try:
+        return _existing_ancestor(path).stat().st_dev
+    except OSError:
+        return None
+
+
+def _reusable(model: ManagedModel, artifact: Artifact, home: Path) -> _Reuse | None:
+    """The best copy of ``artifact`` already on this machine, or ``None``.
+
+    A copy on the drive ``home`` is on wins, because a hard link there costs no
+    space at all; any other copy is still better than the network.
+    """
+    found = None
+    drive = _device_of(home)
+    for candidate in _reuse_candidates(model, artifact, home):
+        linkable = drive is not None and _device_of(candidate) == drive
+        if linkable:
+            return _Reuse(candidate, True, _place_of(candidate))
+        if found is None:
+            found = _Reuse(candidate, False, _place_of(candidate))
+    return found
+
+
+def _reuse_candidates(model: ManagedModel, artifact: Artifact, home):
+    """Every file on this machine recorded as exactly ``artifact``'s bytes, nearest first.
+
+    Matched on the SHA-256 alone. The filename and the revision are how the
+    catalogue talks about a file; the hash is what the file *is*, and two
+    entries whose hashes agree cannot disagree about a byte. Nearest is the
+    folder's own shared table, then a bundle in that folder, then the same
+    everywhere else. This entry's own bundles come before any other entry's:
+    re-running a download to repair a bundle that is already on disk is exactly
+    the shape of "these bytes are already here".
+    """
+    homes = [Path(home), *(other for other in _homes() if not _same_path(other, home))]
+    try:
+        entries = list(registry().values())
+    except ManagedError:
+        entries = [model]
+    ordered = [model, *(other for other in entries if other.identifier != model.identifier)]
+    seen: set[str] = set()
+    for where in homes:
+        candidates = [where / mc_llm_paths.SHARED_DIRNAME / f"{artifact.sha256}.gguf"]
+        for other in ordered:
+            bundle = _read_bundle(where / other.identifier)
+            if bundle is None or bundle.identifier != other.identifier:
+                continue
+            candidates.extend(bundle.root / name for name, sha in bundle.hashes.items()
+                              if sha == artifact.sha256)
+        for candidate in candidates:
+            key = _path_key(candidate)
+            if key in seen or not candidate.is_file():
+                continue
+            seen.add(key)
+            yield candidate
+
+
+def _place_of(path) -> str:
+    """The model folder ``path`` is in, as a step names it."""
+    try:
+        import mc_llm_library
+
+        return str(mc_llm_library.folder_of(path))
+    except Exception:
+        logger.debug("Model Chain: could not tell which model folder a file is in",
+                     exc_info=True)
+        return str(Path(path).parent)
+
+
+def _what(model: ManagedModel, artifact: Artifact) -> str:
+    """What a file is, in a step's words: "19.4 GB file", "vision projector"."""
+    if model.projector is not None and artifact.local_name == model.projector.local_name:
+        return "vision projector"
+    size = _decimal_label(artifact.approximate_bytes)
+    if artifact.local_name == model.model.local_name:
+        return f"{size} file"
+    if artifact.label:
+        return f"{size} {artifact.label}"
+    names = [part.local_name for part in model.shards]
+    number = names.index(artifact.local_name) + 2 if artifact.local_name in names else 0
+    return f"{size} part {number}" if number else f"{size} file"
+
+
+def _fetch_label(model: ManagedModel, artifact: Artifact) -> str:
+    return f"Download the {_what(model, artifact)}"
+
+
+def _step_label(model: ManagedModel, item: _Planned) -> str:
+    if item.reuse is None:
+        return _fetch_label(model, item.artifact)
+    if item.reuse.linkable:
+        return f"Reuse the {_what(model, item.artifact)} already in {item.reuse.place}"
+    return f"Copy the {_what(model, item.artifact)} from {item.reuse.place}"
+
+
+def _take(item: _Planned, destination: Path, home: Path, steps: _Steps, row: int,
+          check) -> bool:
+    """Put a file already on this machine at ``destination``. ``False``: download it.
+
+    A hard link where the drive allows one -- the same bytes under a second
+    name, costing nothing -- and a copy where it does not, which still saves
+    the download. Its hash is checked with the rest, before anything is
+    promoted.
+    """
+    reuse = item.reuse
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    note = ""
+    if reuse.linkable:
+        try:
+            with _shared_lock:
+                os.link(reuse.source, destination)
+            steps.update(row, state=LINKED, fraction=1.0)
+            return True
+        except (OSError, AttributeError, NotImplementedError):
+            logger.info("Model Chain: a drive could not hard-link a file a download reuses, "
+                        "so it is copied instead")
+            note = CANNOT_LINK
+            _room_for_copy(item.artifact, home)
+    size = max(item.artifact.approximate_bytes, 1)
+    copied = 0
+    steps.update(row, state=RUNNING, fraction=0.0, note=note)
+
+    def moved(count: int) -> None:
+        nonlocal copied
+        copied += count
+        steps.update(row, fraction=min(copied / size, 1.0), quiet=True)
+
+    try:
+        _copy_file(reuse.source, destination, moved, check)
+    except Cancelled:
+        with contextlib.suppress(OSError):
+            destination.unlink()
+        raise
+    except OSError:
+        logger.info("Model Chain: a file a download reuses could not be copied, so it is "
+                    "downloaded instead")
+        with contextlib.suppress(OSError):
+            destination.unlink()
+        return False
+    steps.update(row, state=COPIED, fraction=1.0, note=note)
+    return True
+
+
+def _room_for_copy(artifact: Artifact, home: Path) -> None:
+    """Refuse, with the preflight's sentence, a copy the drive has no room for.
+
+    The preflight counted a link as free; a drive that turned out not to take
+    links is asked again for the copy, rather than failing at 94% with an
+    OSError.
+    """
+    need = artifact.approximate_bytes
+    margin = margin_for(need)
+    free = free_bytes(home)
+    if free is None or free >= need + margin:
+        return
+    raise ManagedError(
+        f"{artifact.filename} needs about {_bytes_label(need)} plus {_bytes_label(margin)} of "
+        f"headroom to be copied, and {_existing_ancestor(home)} has {_bytes_label(free)} free. "
+        f"Nothing was installed and the model you are using is unchanged."
+    )
+
+
+def _verified(path: Path, artifact: Artifact, progress=None) -> bool:
+    """Whether ``path`` is byte for byte what ``artifact`` declares."""
+    try:
+        if artifact.size is not None and path.stat().st_size != artifact.size:
+            return False
+        from prompt_master.provisioning.verifier import digest_of
+
+        return digest_of(path, progress).casefold() == artifact.sha256
+    except Cancelled:
+        raise
+    except Exception:
+        logger.debug("Model Chain: could not check %s against the catalogue", artifact.filename,
+                     exc_info=True)
+        return False
+
+
+def _forget_shared(item: _Planned) -> None:
+    """A folder's shared table that no longer hashes is no longer offered to anyone.
+
+    Only its name in ``.shared`` goes: every bundle holding the same bytes holds
+    a name of its own, and the next download keeps a verified copy there again.
+    """
+    reuse = item.reuse
+    if reuse is None or reuse.source.parent.name != mc_llm_paths.SHARED_DIRNAME:
+        return
+    with _shared_lock, contextlib.suppress(OSError):
+        reuse.source.unlink()
+        logger.info("Model Chain: a shared table that no longer matched its hash was forgotten")
+
+
+_shared_lock = threading.Lock()
+"""Held while a name is added to or taken from a folder's ``.shared`` directory,
+so a table is never removed between being found and being linked."""
+
+
+def _share_tables(root: Path, home) -> None:
+    """Keep each shared table of the bundle at ``root`` once in its folder.
+
+    As ``<folder>/.shared/<sha256>.gguf``, a hard link to the bundle's own part:
+    no copy, and the next tier that needs the same table links to it. A drive
+    that cannot link keeps no such name, and the next tier copies the table
+    from this bundle instead.
+    """
+    bundle = _read_bundle(root)
+    if bundle is None:
+        return
+    for name in bundle.shared:
+        sha = str(bundle.hashes.get(name) or "")
+        source = bundle.root / name
+        if not _SHA256.match(sha) or not source.is_file():
+            continue
+        kept = Path(home) / mc_llm_paths.SHARED_DIRNAME / f"{sha}.gguf"
+        with _shared_lock:
+            if kept.exists():
+                continue
+            try:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                os.link(source, kept)
+            except (OSError, AttributeError, NotImplementedError):
+                logger.debug("Model Chain: a shared table could not be kept once in its folder",
+                             exc_info=True)
+
+
+def _tidy_shared(home) -> int:
+    """Remove each of a folder's shared tables no bundle holds any more.
+
+    A table whose only name is its own in ``.shared`` (a link count of one) is
+    a table nothing uses. Removing it never takes anything from a bundle: every
+    bundle holds a name of its own for the same bytes. Returns how many went.
+    """
+    folder = Path(home) / mc_llm_paths.SHARED_DIRNAME
+    removed = 0
+    with _shared_lock:
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            return 0
+        for path in entries:
+            if path.suffix != ".gguf":
+                continue
+            try:
+                if path.is_file() and path.stat().st_nlink <= 1:
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                continue
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+    if removed:
+        logger.info("Model Chain: removed %d shared table(s) no model uses any more", removed)
+    return removed
+
+
+def _copy_file(source, destination, on_bytes=None, check=None) -> str:
+    """Copy ``source`` to ``destination``, hashing what is read. Returns the SHA-256.
+
+    The hash is of the bytes as they were read from the original, which is what
+    a copy of a file of the user's own -- one no catalogue has a hash for -- is
+    checked against afterwards. ``check`` is called between blocks and may
+    raise to stop the copy.
+    """
+    digest = hashlib.sha256()
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with open(source, "rb") as reader, open(destination, "wb") as writer:
+        while True:
+            if check is not None:
+                check()
+            block = reader.read(COPY_BLOCK_BYTES)
+            if not block:
+                break
+            writer.write(block)
+            digest.update(block)
+            if on_bytes is not None:
+                on_bytes(len(block))
+        writer.flush()
+        os.fsync(writer.fileno())
+    with contextlib.suppress(OSError):
+        shutil.copystat(source, destination)
+    return digest.hexdigest()
 
 
 def repair_projector(identifier: str, on_status=None, on_progress=None,
@@ -1107,7 +2236,7 @@ def repair_projector(identifier: str, on_status=None, on_progress=None,
         raise ManagedError(f"{model.label} is not installed, so its vision projector cannot be "
                            f"repaired on its own. Download the backbone first.")
 
-    target = bundle.root / MMPROJ_FILENAME
+    target = bundle.root / model.projector.local_name
     if _is_the_declared_artifact(target, model.projector):
         # Present and correct, and the manifest simply did not say so -- which
         # is what an interrupted repair or a hand-copied file looks like.
@@ -1115,14 +2244,15 @@ def repair_projector(identifier: str, on_status=None, on_progress=None,
         tick(1.0)
         return target
 
-    staging = _repair_staging(model.identifier)
-    _preflight(model, staging, artifacts=(model.projector,))
+    home = bundle.root.parent
+    staging = _repair_staging(model.identifier, home)
+    _preflight(model, staging, artifacts=(model.projector,), home=home)
     _prepare_staging(model, staging, artifacts=(model.projector,))
 
     destination = staging / model.projector.local_name
     total = max(model.projector.approximate_bytes, 1)
     _check_cancelled(cancel)
-    if not _adopt_local_copy(model, model.projector, destination, say):
+    if not _adopt_local_copy(model, model.projector, destination, say, home=home):
         say(f"Downloading {model.projector.filename}…")
 
         def report(done, _expected):
@@ -1138,15 +2268,16 @@ def repair_projector(identifier: str, on_status=None, on_progress=None,
     _record_projector(bundle.root, model)
     shutil.rmtree(staging, ignore_errors=True)
     tick(1.0)
-    logger.info("Model Chain: repaired the vision projector for managed backbone %s — %s",
-                model.identifier, target)
+    logger.info("Model Chain: repaired the vision projector for managed backbone %s",
+                model.identifier)
     return target
 
 
-def _repair_staging(identifier: str) -> Path:
+def _repair_staging(identifier: str, home=None) -> Path:
     """Where a single-artifact repair for ``identifier`` is staged."""
-    bundle_root(identifier)  # the same containment check every path here gets
-    return mc_llm_paths.managed_staging_root() / REPAIR_DIRNAME / identifier
+    base = Path(home) if home is not None else _download_home(identifier)
+    _contained(base, identifier)  # the same containment check every path here gets
+    return base / mc_llm_paths.STAGING_DIRNAME / REPAIR_DIRNAME / identifier
 
 
 def _is_the_declared_artifact(path: Path, artifact: Artifact) -> bool:
@@ -1160,16 +2291,7 @@ def _is_the_declared_artifact(path: Path, artifact: Artifact) -> bool:
     """
     if not path.is_file():
         return False
-    try:
-        if artifact.size is not None and path.stat().st_size != artifact.size:
-            return False
-        from prompt_master.provisioning.verifier import digest_of
-
-        return digest_of(path).casefold() == artifact.sha256
-    except Exception:
-        logger.debug("Model Chain: could not check %s against the catalogue", path,
-                     exc_info=True)
-        return False
+    return _verified(path, artifact)
 
 
 def _install_beside(source: Path, target: Path) -> None:
@@ -1186,8 +2308,8 @@ def _install_beside(source: Path, target: Path) -> None:
         os.replace(source, target)
         return
     except OSError:
-        logger.debug("Model Chain: %s could not be renamed into place; copying instead",
-                     source, exc_info=True)
+        logger.debug("Model Chain: a repaired projector could not be renamed into place; "
+                     "copying it instead", exc_info=True)
     incoming = target.with_name(target.name + ".incoming")
     try:
         shutil.copy2(source, incoming)
@@ -1216,53 +2338,54 @@ def _record_projector(root: Path, model: ManagedModel) -> None:
         document = json.loads((root / INSTALLED_FILENAME).read_text(encoding="utf-8"))
         if not isinstance(document, dict):
             return
-        artifacts = document.get("artifacts")
-        document["artifacts"] = artifacts = dict(artifacts) if isinstance(artifacts, dict) else {}
-        artifacts["projector"] = {
+        described = {
             "filename": model.projector.filename,
             "stored_as": model.projector.local_name,
             "sha256": model.projector.sha256,
             "bytes": _size_of(root / model.projector.local_name),
         }
+        artifacts = document.get("artifacts")
+        document["artifacts"] = artifacts = dict(artifacts) if isinstance(artifacts, dict) else {}
+        artifacts["projector"] = described
+        files = document.get("files")
+        if isinstance(files, list) and files:
+            kept = [item for item in files
+                    if not (isinstance(item, dict) and item.get("role") == "projector")]
+            kept.append({**described, "role": "projector", "shared": False})
+            document["files"] = kept
         _write_json(root / INSTALLED_FILENAME, document)
     except (OSError, ValueError, ManagedError):
-        logger.debug("Model Chain: could not record the repaired projector in %s", root,
+        logger.debug("Model Chain: could not record a repaired projector in its bundle",
                      exc_info=True)
 
 
-def _preflight(model: ManagedModel, staging: Path, artifacts=None) -> None:
+def _preflight(model: ManagedModel, staging: Path, artifacts=None, *, home=None,
+               planned=None) -> None:
     """STEP 2 — is there room? Asked before anything is created or stopped.
 
     Against the *remaining* bytes rather than the whole bundle, so resuming a
     download that is nine tenths done is not refused by a disk that has room
-    for the last tenth. The margin is deliberately generous: llama.cpp mmaps
-    these files and a filesystem with nothing left is a machine with bigger
-    problems than a failed download.
+    for the last tenth -- and a file linked from elsewhere on the same drive
+    costs nothing. Measured on the drive the download goes to. The margin is
+    deliberately generous: llama.cpp mmaps these files and a filesystem with
+    nothing left is a machine with bigger problems than a failed download.
     """
-    root = mc_llm_paths.managed_models_root()
-    remaining = 0
-    for artifact in (model.artifacts if artifacts is None else artifacts):
-        have = 0
-        for name in (artifact.local_name, artifact.local_name + ".part"):
-            try:
-                have = max(have, (staging / name).stat().st_size)
-            except OSError:
-                continue
-        remaining += max(artifact.approximate_bytes - have, 0)
+    root = Path(home) if home is not None else mc_llm_paths.managed_models_root()
+    if planned is None:
+        planned = [_Planned(artifact)
+                   for artifact in (model.artifacts if artifacts is None else artifacts)]
+    remaining, _table = _remaining(planned, staging)
     if remaining <= 0:
         return
 
-    margin = max(SAFETY_MARGIN_BYTES, int(remaining * SAFETY_MARGIN_FRACTION))
-    probe = root
-    while not probe.exists() and probe.parent != probe:
-        probe = probe.parent
-    try:
-        free = shutil.disk_usage(probe).free
-    except OSError:
+    margin = margin_for(remaining)
+    probe = _existing_ancestor(root)
+    free = free_bytes(root)
+    if free is None:
         # A drive that will not answer is not a reason to refuse: the download
         # itself will fail with a real error if there is genuinely no room, and
         # refusing on a failed stat would break the feature on network shares.
-        logger.debug("Model Chain: could not measure free space on %s", probe, exc_info=True)
+        logger.debug("Model Chain: could not measure the free space for a download")
         return
     if free >= remaining + margin:
         return
@@ -1283,9 +2406,12 @@ def _prepare_staging(model: ManagedModel, staging: Path, artifacts=None) -> None
     and is not any model at all. So the expectations are written down first,
     and a staging directory whose sidecar does not match the entry being
     downloaded now is discarded rather than continued.
+
+    The catalogue's own version is not one of them: a new catalogue that adds a
+    model has not changed the bytes of this one, and a paused download of it
+    should carry on rather than start again.
     """
     wanted = {
-        "registry_version": model.registry_version,
         "revision": model.revision,
         "repo_id": model.repo_id,
         "artifacts": {artifact.local_name: {"filename": artifact.filename,
@@ -1299,34 +2425,32 @@ def _prepare_staging(model: ManagedModel, staging: Path, artifacts=None) -> None
         current = json.loads(sidecar.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         current = None
-    if current is not None and current.get("expected") != wanted:
-        logger.info("Model Chain: discarding a staged download of %s — the catalogue entry "
-                    "has changed since it was started", model.identifier)
-        shutil.rmtree(staging, ignore_errors=True)
+    if current is not None:
+        expected = current.get("expected") if isinstance(current, dict) else None
+        if isinstance(expected, dict):
+            expected = {key: value for key, value in expected.items()
+                        if key != "registry_version"}
+        if expected != wanted:
+            logger.info("Model Chain: discarding a staged download of %s — the catalogue "
+                        "entry has changed since it was started", model.identifier)
+            shutil.rmtree(staging, ignore_errors=True)
 
     try:
         staging.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise ManagedError(f"The managed models folder cannot be created ({exc}).") from exc
+        raise ManagedError(f"The models folder cannot be created ({exc}).") from exc
     _write_json(sidecar, {"expected": wanted, "started_at": time.time()})
 
 
 def _adopt_local_copy(model: ManagedModel, artifact: Artifact, destination: Path,
-                      say) -> bool:
+                      say, home=None) -> bool:
     """Take an identical, already-installed file instead of downloading it again.
 
-    Every Gemma 4 26B-A4B tier in the catalogue names the same vision projector:
-    the same publisher, the same filename, the same 1.19 GB and the same
-    SHA-256. Installing all four downloads it four times and keeps four copies,
-    which is nearly five gigabytes of somebody's connection and disk spent on
-    one file.
-
-    So a bundle that already holds a file with exactly the hash this one wants
-    is linked into staging. A hard link is the same inode: no copy, no second
-    allocation, and the two names are as interchangeable as the bytes are, which
-    is what an identical hash means. Where a link cannot be made -- a different
-    filesystem, a Windows volume without the privilege -- the file is copied,
-    which still saves the download.
+    What a repair uses; a download plans the same reuse for every file (see
+    :func:`_reusable`). A bundle that already holds a file with exactly the
+    hash this one wants is linked into staging -- the same inode, no copy, no
+    second allocation -- or copied where a link cannot be made, which still
+    saves the download.
 
     Optional, and written so that it is: every failure here returns ``False``
     and the caller downloads the file exactly as it always did. The hash is
@@ -1335,21 +2459,14 @@ def _adopt_local_copy(model: ManagedModel, artifact: Artifact, destination: Path
     """
     if destination.exists():
         return False
-    source = _identical_installed_file(model, artifact)
+    source = _identical_installed_file(model, artifact, home)
     if source is None:
         return False
 
     say(f"{artifact.filename}: already on disk from another backbone; verifying…")
-    try:
-        from prompt_master.provisioning.verifier import digest_of
-
-        if digest_of(source).casefold() != artifact.sha256:
-            logger.info("Model Chain: the copy of %s on disk no longer matches its recorded "
-                        "hash, so it is being downloaded rather than reused", artifact.filename)
-            return False
-    except Exception:
-        logger.debug("Model Chain: could not verify a reusable copy of %s",
-                     artifact.filename, exc_info=True)
+    if not _verified(source, artifact):
+        logger.info("Model Chain: the copy of %s on disk no longer matches its recorded "
+                    "hash, so it is being downloaded rather than reused", artifact.filename)
         return False
 
     try:
@@ -1373,35 +2490,12 @@ def _adopt_local_copy(model: ManagedModel, artifact: Artifact, destination: Path
     return True
 
 
-def _identical_installed_file(model: ManagedModel, artifact: Artifact) -> Path | None:
-    """An installed bundle's file with exactly ``artifact``'s hash, or ``None``.
-
-    Matched on the SHA-256 alone. The filename and the revision are how the
-    catalogue talks about a file; the hash is what the file *is*, and two
-    entries whose hashes agree cannot disagree about a byte.
-    """
-    try:
-        entries = registry().values()
-    except ManagedError:
-        return None
-    # This entry's own installed bundle first, and it is not a special case of
-    # the loop below -- it is the *likeliest* match, because re-running a
-    # download to add a sidecar to a bundle that is already on disk is exactly
-    # the shape of "these bytes are already here". Every other entry is then
-    # tried for the projector two backbones share.
-    ordered = [model, *(other for other in entries if other.identifier != model.identifier)]
-    for other in ordered:
-        try:
-            bundle = installed(other.identifier)
-        except Exception:
-            continue
-        if bundle is None:
-            continue
-        if str(bundle.hashes.get(artifact.local_name, "")).casefold() != artifact.sha256:
-            continue
-        candidate = bundle.root / artifact.local_name
-        if candidate.is_file():
-            return candidate
+def _identical_installed_file(model: ManagedModel, artifact: Artifact,
+                              home=None) -> Path | None:
+    """The nearest file on this machine recorded with exactly ``artifact``'s hash."""
+    where = Path(home) if home is not None else _download_home(model.identifier)
+    for candidate in _reuse_candidates(model, artifact, where):
+        return candidate
     return None
 
 
@@ -1485,11 +2579,29 @@ def _write_manifest(model: ManagedModel, staging: Path) -> None:
     is one operation with nothing to finish afterwards: a bundle that exists is
     a bundle that can describe itself, always, including after a power cut
     between the two.
+
+    Schema 2 lists every file under ``files`` -- each part of a split model,
+    which a table of two ``artifacts`` cannot describe -- and keeps that table
+    as it was, the model's first part in it, for anything that reads it.
     """
+    def described(artifact: Artifact) -> dict:
+        return {"filename": artifact.filename, "stored_as": artifact.local_name,
+                "sha256": artifact.sha256,
+                "bytes": _size_of(staging / artifact.local_name)}
+
+    def role(artifact: Artifact) -> str:
+        if artifact.local_name == model.model.local_name:
+            return "model"
+        if model.projector is not None and artifact.local_name == model.projector.local_name:
+            return "projector"
+        return "shard"
+
     document = {
-        "schema": 1,
+        "schema": 2,
         "model_id": model.identifier,
         "label": model.label,
+        "tier": model.tier_name,
+        "model_group": model.model_group,
         "registry_version": model.registry_version,
         "source_url": model.source_url,
         "repo_id": model.repo_id,
@@ -1497,12 +2609,12 @@ def _write_manifest(model: ManagedModel, staging: Path) -> None:
         "profile": model.profile_id,
         "profile_version": _profile_version(),
         "artifacts": {
-            key: {"filename": artifact.filename, "stored_as": artifact.local_name,
-                  "sha256": artifact.sha256,
-                  "bytes": _size_of(staging / artifact.local_name)}
+            key: described(artifact)
             for key, artifact in (("model", model.model), ("projector", model.projector))
             if artifact is not None
         },
+        "files": [{**described(artifact), "role": role(artifact), "shared": artifact.shared}
+                  for artifact in model.artifacts],
         "installed_at": time.time(),
     }
     _write_json(staging / INSTALLED_FILENAME, document)
@@ -1515,14 +2627,13 @@ def _write_manifest(model: ManagedModel, staging: Path) -> None:
 def _promote(staging: Path, target: Path) -> None:
     """STEP 6b — the verified staging directory becomes the installed one.
 
-    One rename, so there is no moment at which ``models/managed/<id>`` holds
-    half a bundle. A previous bundle is moved aside rather than deleted and put
-    back if the rename fails, which is the pattern ``mc_llm_setup`` established
-    for replacing the runtime and for the same reason: ``rmtree`` walks a
-    directory file by file, so a bundle whose weights are held open by a server
-    is not left alone by a failed delete, it is left in pieces -- and an
-    installation that had a working model before the attempt would have none
-    after it.
+    One rename, so there is no moment at which ``<folder>/<id>`` holds half a
+    bundle. A previous bundle is moved aside rather than deleted and put back if
+    the rename fails, which is the pattern ``mc_llm_setup`` established for
+    replacing the runtime and for the same reason: ``rmtree`` walks a directory
+    file by file, so a bundle whose weights are held open by a server is not
+    left alone by a failed delete, it is left in pieces -- and an installation
+    that had a working model before the attempt would have none after it.
     """
     target.parent.mkdir(parents=True, exist_ok=True)
     previous = target.with_name(target.name + BUNDLE_SUFFIX)
@@ -1538,8 +2649,9 @@ def _promote(staging: Path, target: Path) -> None:
             try:
                 previous.rename(target)
             except OSError:
-                logger.error("Model Chain: could not put %s back after a failed promotion; "
-                             "it is at %s", target, previous, exc_info=True)
+                logger.error("Model Chain: a managed bundle could not be put back after a "
+                             "failed promotion; it is beside its own folder, its name ending "
+                             "in %s", BUNDLE_SUFFIX, exc_info=True)
         raise ManagedError(
             f"The verified download could not be moved into {target} ({exc}). It is still at "
             f"{staging} and nothing about the model you are using has changed."
@@ -1551,6 +2663,18 @@ def _check_cancelled(cancel: threading.Event | None) -> None:
     if cancel is not None and cancel.is_set():
         raise Cancelled("Download cancelled. What has arrived is kept, so starting it again "
                         "carries on from there.")
+
+
+def _decimal_label(value: int) -> str:
+    """A size as a drive's label says it: decimal gigabytes, ``19.4 GB``."""
+    value = int(value or 0)
+    if value >= 10**9:
+        return f"{value / 10**9:.1f} GB"
+    if value >= 10**6:
+        return f"{value / 10**6:.0f} MB"
+    if value >= 10**3:
+        return f"{value / 10**3:.0f} KB"
+    return f"{value} B"
 
 
 # --------------------------------------------------------------------------- #
@@ -1715,7 +2839,7 @@ def _record(model: ManagedModel, bundle: Installed, previous: dict) -> None:
     _write_state({
         **previous,
         "model": paths.record(bundle.model),
-        "mmproj": _recorded_projector(model) or "",
+        "mmproj": _recorded_projector(model, bundle.root) or "",
         "quantization": model_choice.describe(Path(model.model.filename)),
         STATE_KEY_SOURCE: SOURCE_MANAGED,
         STATE_KEY_ID: model.identifier,
@@ -1831,7 +2955,7 @@ def _bytes_label(value: int) -> str:
 
 
 def cleanup(identifier: str) -> None:
-    """Throw away a staged, unfinished download for ``identifier``.
+    """Throw away a staged, unfinished download for ``identifier``, in every folder.
 
     Offered because a resumable download is only a kindness while the user
     still wants the model. Installed bundles are never touched here: deleting
@@ -1843,6 +2967,15 @@ def cleanup(identifier: str) -> None:
     has -- and an installation upgraded from a build that did may still be
     holding a part-finished one.
     """
-    shutil.rmtree(staging_root(identifier), ignore_errors=True)
-    shutil.rmtree(mc_llm_paths.managed_staging_root() / f"{identifier}~draft",
-                  ignore_errors=True)
+    if busy(f"managed:{identifier}"):
+        raise ManagedError("That model is being downloaded or moved; it cannot be tidied up "
+                           "until that has finished.")
+    for home in _homes():
+        try:
+            staging = staging_root(identifier, home)
+        except ManagedError:
+            return
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(staging.with_name(f"{identifier}~draft"), ignore_errors=True)
+        with contextlib.suppress(OSError):
+            staging.parent.rmdir()

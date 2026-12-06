@@ -35,9 +35,14 @@ refuses the start). A vector llama-server will not start with all the same is
 set aside after the failed start and the server started without it
 (:func:`set_aside_after_failure`); the menu says so until another is chosen.
 
-Kept per model (``control_vector.json``), by the model file's name, so a model
-chosen again has its vector again. Never logged: a vector's file name is the
-user's.
+Kept per model (``control_vector.json``), by the model's identity in the model
+library (:func:`mc_llm_library.key_of`): a catalogue model by its catalogue id,
+wherever its folder is, and a file of somebody's own by where it is, carried
+along when it is moved (:func:`rekey`). So a model chosen again has its vector
+again. Until 2026-12-06 the key was the file's name, and every catalogue model's
+file is called ``model.gguf``: all of them shared one choice. A file kept the old
+way is carried over once when it is first read (:func:`_carried_over`). Never
+logged: a vector's file name is the user's.
 """
 
 from __future__ import annotations
@@ -60,7 +65,9 @@ logger = logging.getLogger("model_chain")
 DIRNAME = "control_vectors"
 APPLIED_DIRNAME = "applied"
 FILE_NAME = "control_vector.json"
-VERSION = 1
+VERSION = 2
+"""2 since 2026-12-06: choices are kept by the model's library identity. A file
+of version 1 kept them by the model file's name, and is carried over once."""
 FLAG = "--control-vector"
 SUFFIX = ".gguf"
 
@@ -313,7 +320,21 @@ def _model(configuration=None) -> Path | None:
 
 
 def _model_key(model) -> str:
-    return Path(model).name.casefold() if model else ""
+    """What ``model``'s choice is kept under: its identity in the model library.
+
+    ``managed:<id>`` for a file of a catalogue bundle, wherever the bundle is,
+    and ``file:<its place>`` for a file of somebody's own.
+    """
+    if not model:
+        return ""
+    try:
+        import mc_llm_library
+
+        return mc_llm_library.key_of(model)
+    except Exception:
+        logger.debug("Model Chain: could not tell which model a control vector is for",
+                     exc_info=True)
+        return "file:" + os.path.normcase(os.path.abspath(str(model)))
 
 
 def _shape(model) -> tuple[int, int]:
@@ -384,6 +405,22 @@ def _read_choices() -> dict:
     models = data.get("models") if isinstance(data, dict) else None
     if not isinstance(models, dict):
         return {}
+    found = _parsed_choices(models)
+    version = data.get("version")
+    if isinstance(version, int) and not isinstance(version, bool) and version >= VERSION:
+        return found
+    carried = _carried_over(found)
+    if carried is None:
+        return {}
+    try:
+        _write_choices(carried)
+    except OSError:
+        logger.debug("Model Chain: the carried-over control vector choices could not be "
+                     "saved; they are carried over again at the next read", exc_info=True)
+    return carried
+
+
+def _parsed_choices(models: dict) -> dict:
     found = {}
     for key, raw in models.items():
         if not isinstance(key, str) or not isinstance(raw, dict):
@@ -400,6 +437,87 @@ def _read_choices() -> dict:
             last_layer=last if isinstance(last, int) and not isinstance(last, bool)
             and last > 0 else 0)
     return found
+
+
+def _carried_over(old: dict) -> dict | None:
+    """Choices kept by a model file's name, kept by the models they were made for.
+
+    A name matches every model in the model library and every model LLM Studio
+    is set to use whose file has it. A choice naming a vector goes to each of
+    those the vector fits -- which is exactly where it was applied before, since
+    a start was given the vector only where it fitted -- so a choice made under
+    ``model.gguf`` stays on every catalogue model of that shape, and one that
+    has to be on one of them only is turned off on the others by hand. A choice
+    naming a vector that is no longer there or cannot be read, or none, goes to
+    every match. A name that matches nothing on this machine, or a vector that
+    fits none of the models of that name, is dropped. ``None`` when the models
+    cannot be listed now: nothing is written, and it is tried again at the next
+    read.
+    """
+    carried = {key: choice for key, choice in old.items()
+               if key.startswith(("managed:", "file:"))}
+    named = {key: choice for key, choice in old.items() if key not in carried}
+    if not named:
+        return carried
+    try:
+        import mc_llm_library
+        import mc_llm_managed_models
+
+        known = [model.path for model in mc_llm_library.models(refresh=True)]
+        known.extend(mc_llm_managed_models._recorded_models())
+        configured = _model()
+        if configured is not None:
+            known.append(configured)
+    except Exception:
+        logger.debug("Model Chain: could not list the models to carry the control vector "
+                     "choices over to", exc_info=True)
+        return None
+    dropped = 0
+    for name, choice in named.items():
+        matching = [path for path in known if Path(path).name.casefold() == name]
+        if choice.vector:
+            found = _by_name(choice.vector)
+            if found is not None and found.valid:
+                matching = [path for path in matching if not fits(found, path)]
+        keys = list(dict.fromkeys(key for key in map(_model_key, matching) if key))
+        if not keys:
+            dropped += 1
+            continue
+        for key in keys:
+            carried.setdefault(key, choice)
+    logger.info("Model Chain: the chosen control vectors are kept per model now; %d "
+                "choice(s) carried over, %d matching no model here dropped",
+                len(carried), dropped)
+    return carried
+
+
+def rekey(mapping: dict) -> int:
+    """Carry each choice kept under one of ``mapping``'s old files to its new one.
+
+    Called when a model is moved (:func:`mc_llm_library.repoint`). A catalogue
+    model's identity does not change with its folder, so only a file of
+    somebody's own -- kept by where it is -- has anything to carry. Returns how
+    many choices moved.
+    """
+    pairs = []
+    for old, new in dict(mapping).items():
+        before, after = _model_key(old), _model_key(new)
+        if before and after and before != after:
+            pairs.append((before, after))
+    if not pairs:
+        return 0
+    moved = 0
+    with _lock:
+        choices = _read_choices()
+        for before, after in pairs:
+            if before in choices and after not in choices:
+                choices[after] = choices.pop(before)
+                moved += 1
+            if before in _given:
+                _given[after] = _given.pop(before)
+        if moved:
+            _write_choices(choices)
+    return moved
 
 
 def _write_choices(choices: dict) -> None:
@@ -742,5 +860,5 @@ def view() -> dict:
 
 __all__ = ["APPLIED_DIRNAME", "Choice", "DEFAULT_STRENGTH", "DIRNAME", "FILE_NAME", "FLAG",
            "Refused", "STRENGTH_LIMIT", "Vector", "add", "applied", "choose", "chosen",
-           "default_layers", "fits", "folder", "launch_flags", "read", "resolved",
+           "default_layers", "fits", "folder", "launch_flags", "read", "rekey", "resolved",
            "set_aside_after_failure", "vectors", "view", "write"]

@@ -178,6 +178,25 @@ PROFILES: dict[str, ManagedProfile] = {
                   "presence_penalty": 0.00, "frequency_penalty": 0.00},
     ),
 
+    # -- Qwen4 -------------------------------------------------------------- #
+    #
+    # One profile for all eight weights of the 35B-A3B, for the reason the 27B
+    # has one: what changes between the tiers is how many bits a weight has.
+    # The sampler fields are the Qwen 3.8 profile's, decision for decision --
+    # top-k 20 as the file itself says, no min-p floor, neutral repetition, and
+    # presence and frequency written out at zero for the same image-prompt
+    # reason. The one difference is the context: the model's own 1,048,576
+    # tokens, recorded as what it can do rather than as an allocation. Its
+    # cache is a small fraction of a full-attention model's at any length
+    # (linear attention for most of its layers), and how much of that window a
+    # start actually asks for is decided where the server is started.
+    "qwen4-35b-a3b": ManagedProfile(
+        profile_id="qwen4-35b-a3b",
+        context=1048576,
+        sampling={"top_k": 20, "min_p": 0.00, "repeat_penalty": 1.00,
+                  "presence_penalty": 0.00, "frequency_penalty": 0.00},
+    ),
+
     # -- The baseline ------------------------------------------------------- #
     #
     # f16 cache and no extra samplers: this entry exists so there is an

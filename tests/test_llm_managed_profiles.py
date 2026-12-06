@@ -240,8 +240,14 @@ class TestTheProfilesThemselves:
     def test_every_backbone_gets_the_same_short_context(self):
         """8192 is a decision about this application's workload -- a system
         instruction, four reference captions and a brief -- not about what each
-        model advertises."""
+        model advertises. Qwen4 35B A3B is the one exception, by the catalogue's
+        own word: its profile asks for the million-token window it was built for
+        (2026-12-06), and the window a start really gets is still decided where
+        every start's is, against the card."""
         for profile in managed_profiles.PROFILES.values():
+            if profile.profile_id == "qwen4-35b-a3b":
+                assert profile.context == 1048576
+                continue
             assert profile.context == managed_profiles.CONTEXT_SIZE == 8192
 
     def test_thinking_is_off_everywhere(self):
