@@ -5520,6 +5520,22 @@ weights under a data directory, in this order:
 The first two exist so an existing Prompt Master install is reused as-is —
 runtime, weights, characters and chats — rather than downloaded again.
 
+**Which llama.cpp.** Every family -- CUDA 12.4, CUDA 13.5, the processor build
+and SYCL -- is pinned to llama.cpp b13007 (Qwen4 needs b12971 or later), with
+each archive's size and SHA-256 in `mc_llm_runtime_components.py`, whose pins
+win over the vendored manifest's. A runtime folder this extension downloaded
+before carries no release marker and is b10621: at its first start, with no
+other server of ours running from it, the pinned build is fetched and swapped
+into that very folder, and LLM Studio says *Updating llama.cpp from b10621 to
+b13007* meanwhile. A failed update leaves the start on the older build with a
+line in the log; a model the older build cannot read is refused in a sentence
+naming the update. A build you gave it yourself (Use this runtime) is marked
+adopted and never replaced. What b13007 reads differently is handled:
+`--load-mode none` in place of `--no-mmap`, version-4 saved caches,
+`"echo": true` on every chat request so a continued reply's opening comes back
+to be taken off, and thinking turned off in the model's own words (Qwen4's
+"off", the rest "none").
+
 ### First-time setup
 
 Everything is in **Setup**, and it is two steps in order: a runtime, then a
@@ -5533,11 +5549,11 @@ panel does that one first.
 - **Use this runtime** — give it the path to a `llama-server` binary (or the
   folder holding it) from any llama.cpp release you already have, and it is
   copied into the data directory. This route works on every platform.
-- **Download the pinned build** — fetches and SHA-256-verifies the build from
-  `release-manifest.json`. Those are **Windows x64 archives only**, so this
-  button is disabled elsewhere and the panel says why. With an Intel device
-  selected it fetches the SYCL build pinned in `mc_llm_runtime_components.py`
-  instead, into a runtime directory of its own — see
+- **Download the pinned build** — fetches and SHA-256-verifies llama.cpp b13007
+  as pinned in `mc_llm_runtime_components.py` (see [What runs it](#what-runs-it)).
+  Those are **Windows x64 archives only**, so this button is disabled elsewhere
+  and the panel says why. With an Intel device selected it fetches the SYCL
+  build instead, into a runtime directory of its own — see
   [Intel Arc through SYCL](#intel-arc-through-sycl).
 
 The runtime is copied in rather than referenced where it lies, because it is a
@@ -5567,11 +5583,52 @@ written back into the box, so what was recorded is always visible.
 
 ### Context, and what it costs
 
-Context sizing, the buffer, the context size and the two key/value cache types
-are on the WebUI's **Settings** page under **Model Chain**, with the residency
-settings below. They describe the installation rather than any one generation,
-so the host stores them with the rest of its configuration and they survive a
-restart. **Setup** shows what they add up to.
+**Each model keeps its own context and cache type**, in Setup's **Context**
+section, where they used to be two settings every model shared -- and a
+catalogue model's profile overrode them where nobody could see. They are kept by
+what the model is -- the architecture and the name its header gives -- so a model
+moved to another drive keeps them, and every size of one model shares one set.
+Until you set them a model runs with what it ran with before: a catalogue model
+its profile's context and cache types, a file of your own the old Settings
+page's context in f16, and Qwen4 its native 1,048,576 tokens in q8_0. The cache
+types are passed to every start now, so what is priced is what llama.cpp is
+told (the old cache-type settings were priced and never passed).
+
+**A context you set is required: a start never runs with less.** *Automatic*
+sizes the context to the free memory and gives ground first when a card is
+short, as every context did before. A number is never shrunk:
+
+- A long one -- 131,072 tokens or more -- gets room from the experts alone,
+  moved to system RAM; then gives up the writers' room beside it; then the start
+  is refused.
+- A short one moves experts, then whole blocks, then runs in system RAM, as
+  before; only the context no longer gives ground.
+- A refusal is a sentence, raised before anything running is stopped: the
+  context, what it needs and what is free -- *1,048,576 tokens need at least N GB
+  on the NVIDIA GeForce RTX 5090 even with every expert in system RAM, and M GB
+  is free there* -- and the longest context that would fit, which Setup offers as
+  **Start once at N tokens**: the next start runs at that length once, and the
+  one after asks for the required context again. Never done for you.
+- System RAM is checked too: a long required context on a card puts experts in
+  system RAM, and when they would not fit there above the floor kept free the
+  start is refused the same way. On the Intel GPU the shared memory that is safe
+  to use is the measure, and a shortfall is refused in a sentence.
+
+**The writers' room.** A long conversation is one cache, and a prompt writer --
+Prompt Studio, the Krea writer, Mini Paint's Enhance -- sent to the same server
+would push it out. So a long required context runs one pool of its context plus
+32,768 cells shared by two slots (`--kv-unified`, `--no-cache-idle-slots`,
+`--parallel 2`): the conversation keeps its million tokens and a writer's prompt
+is read in the room beside it. Below 131,072 tokens the warm caches are what
+they always were.
+
+**What a million tokens costs, priced as b13007 allocates it.** Qwen4's cache is
+its ten attention blocks and the sparse-attention indexer's keys beside each:
+13,600 bytes a token in q8_0, about 14.3 GB at 1,048,576. On top: the mask
+llama.cpp reserves for every cell a prompt is read against (2 bytes x 512 x
+cells), and with a quantized cache the f16 copy of one block's keys and values
+it stages through (about 2.15 GB at a million). The experts' share is read from
+the file's tensor table (88% of Qwen4, where the header's arithmetic said 98%).
 
 Three budgets, kept separate because they behave differently:
 
@@ -5619,12 +5676,12 @@ not enough it makes itself smaller rather than asking:
 | Rung | What gives ground |
 | --- | --- |
 | 1 | It fits in what is free. Nothing moves. |
-| 2 | The context is lowered. A cache nobody has filled yet is the cheapest thing on the card to give up. |
+| 2 | An *Automatic* context is lowered. A cache nobody has filled yet is the cheapest thing on the card to give up. A context you set is never lowered: see [Context, and what it costs](#context-and-what-it-costs). |
 | 3 | For a mixture-of-experts model, the experts move to system RAM. They are most of the weights and two are consulted per token, so this buys back the most VRAM for the least speed. |
 | 4 | Blocks move to system RAM, four at a time. |
 | 5 | The whole model runs from system RAM. Slow, and still an answer. |
 
-Whatever gets reduced is reported. If your 128k context became 24k to fit
+Whatever gets reduced is reported. If an *Automatic* context became 24k to fit
 alongside a checkpoint, the status line says so.
 
 The other direction is not symmetrical: **an image generation always outranks an
