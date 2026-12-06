@@ -118,6 +118,7 @@ import mc_llm_paths
 import mc_llm_runtime
 import mc_llm_sessions as sessions  # noqa: F401  -- see below
 import mc_llm_state
+import mc_llm_thinking
 import mc_llm_ui as ui
 import mc_voice_ui
 
@@ -533,131 +534,288 @@ def build() -> dict:
 
         # -- CONVERSATION_SHEET --------------------------------------------- #
         #
-        # Everything about the conversation, in one pop-up (2026-11-06): "make
-        # these all just one "Conversation" button ... The most important top
-        # level menu should still be there, but everything else can be nested
-        # ... top level is just select from existing or +new ... make it easy
-        # to favorite an existing thread i have with one of my characters, so
-        # i can quickly load and continue". On top: Favourites, the starred
-        # threads of every character; who you are talking to, with + New; and
-        # that character's threads, each with its star. Under them, folded:
-        # what shapes this thread's replies (Emotion, Start the next reply
-        # with, Generation, Voice), then the character, this thread and you.
-
+        # The pop-up as screens, one step at a time (2026-12-05: "the views are
+        # hard to navigate ... top layer to nest: new thread, system prompt,
+        # character, generation settings that are simple not the complicated
+        # ones like repeat and penalty"). On top: this thread, the system
+        # prompt, who you are talking to, the simple generation settings, and
+        # More. Each of the rest is a screen of its own one step down -- every
+        # thread, every character, a character's editor, More settings, the
+        # model's defaults, and More's six sections, unchanged inside. Which
+        # screen shows is the page's (javascript/llm_studio.js keeps the steps
+        # and puts ``data-mc-screen`` on the pop-up; the stylesheet shows that
+        # screen): a step in or out asks nothing of the server, and every
+        # screen is drawn already, by the handlers that keep it current.
         with gr.Column(visible=False, elem_id=ui.ident("chat", "conversation"),
                        elem_classes=ui.classes("sheet", "sheet-screen",
                                                "conversation-sheet")) as conversation_screen:
             with gr.Row(elem_classes=ui.classes("sheet-head", "conversation-head")):
-                conversation_back = gr.Button("‹ Back", size="sm", scale=0, min_width=76,
+                # Back a step, or -- from the top -- out of the pop-up. The page
+                # takes a person's press on a screen below the top for the step
+                # back; the press that closes is this button's own handler.
+                conversation_back = gr.Button("‹ Chat", size="sm", scale=0, min_width=76,
+                                              elem_id=ui.ident("chat", "conversation-back"),
                                               elem_classes=ui.classes("sheet-back"))
-                gr.Markdown("#### Conversation")
-                # On top, unfolded: starting a thread is the one thing about
-                # threads that needs no list (2026-11-06: "top level is just
-                # select from existing or +new").
-                new_thread = gr.Button("+ New thread", variant="primary", size="sm", scale=0,
-                                       min_width=0, elem_id=ui.ident("chat", "new-thread"))
-            # Every starred thread, whoever it is with, most recently used
-            # first. Folded, and folded again whenever the pop-up opens
-            # (2026-11-09: "the favorite threads needs to be collapsed on open
-            # ... i should have to open up a menu to see those thread"); its
-            # label counts them. Rows the browser presses (thread_at above) and
-            # Python draws (_favourite_rows).
-            starred = len(_favourites_of_everyone())
-            with gr.Accordion(_favourites_label(starred), open=False, visible=bool(starred),
-                              elem_id=ui.ident("chat", "favourites-section"),
-                              elem_classes=ui.classes("section",
-                                                      "threads-section")) as favourites_section:
-                favourites = gr.HTML(_favourite_rows(who, initial_thread),
-                                     elem_id=ui.ident("chat", "favourites"),
-                                     elem_classes=ui.classes("favourites-block"))
-            with gr.Row(elem_classes=ui.classes("talking-to")):
-                character = gr.Dropdown(
-                    label="Talking to", choices=_character_choices(),
-                    value=who or None, interactive=True, scale=1, min_width=0,
-                    elem_id=ui.ident("chat", "who"))
-                new_character = gr.Button("+ New", size="sm", scale=0, min_width=72,
-                                          elem_id=ui.ident("chat", "new-character"))
-            # Choosing, editing and creating a character are three things done
-            # to the same object, so they are in one place: the drop-down is
-            # who you are talking to, and the editor under it is that same
-            # character, opened only when it is being changed -- by + New
-            # beside the drop-down, or by Edit in the Character section below
-            # (javascript/llm_studio.js scrolls it into view either way).
-            #
-            # Which character the editor is *bound to* is this State and never
-            # the drop-down above. They are the same name while an existing
-            # character is being edited and deliberately different while a new
-            # one is being written, and reading the drop-down for it is what
-            # made New behave as Rename. See the note above ``_open_character``.
-            editing = gr.State(NOT_EDITING)
-            # The editor, in the order somebody writes a character: who they
-            # are, what they say first, what they are told, how they sound.
-            # Labels and no prose: the people on this screen know what a
-            # system prompt is, and a paragraph under every box was what made
-            # it a page to scroll rather than a form to fill.
-            with gr.Group(visible=False,
-                          elem_id=ui.ident("chat", "character-editor")) as character_editor:
-                with gr.Row(elem_classes=ui.classes("identity")):
-                    # Beside the character file as ``<name>.png``, which is
-                    # where oobabooga keeps one and where importing a card
-                    # already writes it -- so a character imported with a face
-                    # already has one and this box is only for the ones that
-                    # did not.
-                    character_face = gr.Image(label="Picture", type="pil", sources=["upload"],
-                                              height=96, width=96, show_download_button=False,
-                                              scale=0, min_width=112,
-                                              elem_id=ui.ident("chat", "character-face"),
-                                              elem_classes=ui.classes("face"))
-                    with gr.Column(scale=1, min_width=160):
-                        name = gr.Textbox(label="Name", elem_id=ui.ident("chat", "name"))
-                        greeting = gr.Textbox(label="Greeting", lines=2)
-                context = gr.Textbox(label="Context", lines=6,
-                                     placeholder="Who the character is.")
-                gr.Markdown("##### System prompt", elem_classes=ui.classes("sheet-label"))
-                # What the model is actually told, built from the boxes above
-                # and from the persona, and updated as they are typed into.
-                system_preview = gr.Textbox(
-                    label="In force", lines=4, interactive=False,
-                    elem_id=ui.ident("chat", "system-preview"))
-                edit_system = gr.Button("Copy into override", size="sm")
-                # Named, because the full-page editor writes this box when it
-                # saves the character this editor is open on -- otherwise the
-                # next Save here would put the old prompt back.
-                system = gr.Textbox(label="System prompt override", lines=4,
-                                    elem_id=ui.ident("chat", "system"),
-                                    placeholder="Empty: built from the Context and your persona.")
-                # Which voice reads this character aloud, and how. Built by the
-                # voice module so the compact list here and the full one in
-                # Settings cannot drift apart -- see mc_voice_ui.character_panel.
-                character_voice = mc_voice_ui.character_panel()
-                with gr.Row():
-                    save_character = gr.Button("Save character", variant="primary", size="sm")
-                    close_editor = gr.Button("Cancel", size="sm")
-            # The character's threads, folded as Favourites are and for the same
-            # word, folded again whenever the pop-up opens.
-            with gr.Accordion("Threads", open=False,
-                              elem_id=ui.ident("chat", "threads-section"),
-                              elem_classes=ui.classes("section",
-                                                      "threads-section")) as threads_section:
+                conversation_title = gr.HTML(_screen_title(),
+                                             elem_id=ui.ident("chat", "conversation-title"),
+                                             elem_classes=ui.classes("conversation-title"))
+            # Where a handler sends the pop-up when it is done: a step back
+            # after a character is saved, the top after one is deleted. Read by
+            # the page, never shown.
+            conversation_nav = gr.HTML("", elem_id=ui.ident("chat", "conversation-nav"),
+                                       elem_classes=ui.classes("quiet"))
+            screen_now = gr.Button("Draw the screen", visible=False,
+                                   elem_id=ui.ident("chat", "screen-now"))
+            system_now = gr.Button("The system prompt changed", visible=False,
+                                   elem_id=ui.ident("chat", "system-now"))
+            character_at = gr.Textbox(value="", visible=False, container=False,
+                                      elem_id=ui.ident("chat", "character-at"))
+            character_now = gr.Button("Talk to a character", visible=False,
+                                      elem_id=ui.ident("chat", "character-now"))
+
+            # -- the top ---------------------------------------------------- #
+            with gr.Column(elem_id=ui.ident("chat", "screen-top"),
+                           elem_classes=ui.classes("screen")):
+                # This thread: its title, how long it is, its star and a pencil
+                # to rename it; a new thread, and every thread a step in.
+                with gr.Column(elem_classes=ui.classes("card", "thread-card")):
+                    thread_card = gr.HTML(_thread_card(who, initial_thread),
+                                          elem_id=ui.ident("chat", "thread-card"))
+                    rename_box = gr.Textbox(label="Title", visible=False, lines=1, max_lines=1,
+                                            elem_id=ui.ident("chat", "rename"))
+                    with gr.Row(visible=False,
+                                elem_classes=ui.classes("card-actions")) as rename_row:
+                        cancel_rename = gr.Button("Cancel", size="sm",
+                                                  elem_id=ui.ident("chat", "rename-cancel"))
+                        save_rename = gr.Button("Save", variant="primary", size="sm",
+                                                elem_id=ui.ident("chat", "rename-save"))
+                    # The pencil in the card is the page's; it presses this.
+                    rename = gr.Button("Rename this thread", visible=False,
+                                       elem_id=ui.ident("chat", "rename-start"))
+                    with gr.Row(elem_classes=ui.classes("card-actions")):
+                        new_thread = gr.Button("+ New thread", size="sm", min_width=0,
+                                               elem_id=ui.ident("chat", "new-thread"))
+                        gr.Button("All threads ›", size="sm", min_width=0,
+                                  elem_id=ui.ident("chat", "go-threads"))
+                # The system prompt in force, and the full-window editor --
+                # the one place a system prompt changes (2026-12-05: "there is
+                # already a full page system prompt editor ... make sure we
+                # reuse that whenever we want to edit").
+                with gr.Column(elem_classes=ui.classes("card", "system-card")):
+                    with gr.Row(elem_classes=ui.classes("card-head")):
+                        gr.HTML(_card_title("System prompt"))
+                        # The browser's alone: the editor reads and writes
+                        # through the assistant's routes itself.
+                        system_open = gr.Button("Edit…", size="sm", scale=0, min_width=0,
+                                                elem_id=ui.ident("chat", "system-open"),
+                                                elem_classes=ui.classes("card-link"))
+                    system_card = gr.HTML(_system_card(who, initial_thread),
+                                          elem_id=ui.ident("chat", "system-card"))
+                # Who you are talking to, every character a step in.
+                with gr.Column(elem_classes=ui.classes("card", "character-card")):
+                    character_card = gr.HTML(_character_card(who),
+                                             elem_id=ui.ident("chat", "character-card"))
+                    with gr.Row(elem_classes=ui.classes("card-actions")):
+                        edit_character = gr.Button(_edit_label(who), size="sm", min_width=0,
+                                                   elem_id=ui.ident("chat", "edit-character"))
+                        new_character = gr.Button("+ New character", size="sm", min_width=0,
+                                                  elem_id=ui.ident("chat", "new-character"))
+                # How this thread's replies are made: its thinking (a model
+                # that thinks), the four that change a reply most and its
+                # length; the rest a step in, and the model's defaults another.
+                generation = {}
+                with gr.Column(elem_classes=ui.classes("card", "generation-card")):
+                    generation_head = gr.HTML(_generation_head(None),
+                                              elem_id=ui.ident("chat", "generation-head"))
+                    generation["thinking"] = _thinking_control("thread")
+                    for pair in (("temperature", "top_p"), ("top_k", "min_p")):
+                        with gr.Row(elem_classes=ui.classes("generation-row")):
+                            for key in pair:
+                                generation[key] = _generation_control(
+                                    mc_llm_generation.BY_KEY[key], "thread")
+                    generation["reply_tokens"] = _reply_control("thread")
+                    generation_more = gr.HTML(_more_settings_row("thread", None),
+                                              elem_id=ui.ident("chat", "generation-more"))
+                    with gr.Row(visible=False, elem_classes=ui.classes("generation-bar")) \
+                            as generation_bar:
+                        generation_bar_line = gr.HTML("", elem_classes=ui.classes("bar-line"))
+                        generation_reset = gr.Button("Back to defaults", size="sm", min_width=0,
+                                                     elem_id=ui.ident("chat", "generation-reset"))
+                        generation_save = gr.Button("Save as defaults", size="sm", min_width=0,
+                                                    variant="primary",
+                                                    elem_id=ui.ident("chat", "generation-save"))
+                more_row = gr.HTML(_more_row(who, initial_thread),
+                                   elem_id=ui.ident("chat", "more-row"))
+
+            # -- every thread ------------------------------------------------- #
+            with gr.Column(elem_id=ui.ident("chat", "screen-threads"),
+                           elem_classes=ui.classes("screen")):
                 # One line: Gradio draws a box of one line at most as an <input>,
                 # with no resize grip in its corner.
                 search = gr.Textbox(label="Find a thread", placeholder="Find a thread…",
                                     show_label=False, container=False, lines=1, max_lines=1,
                                     elem_id=ui.ident("chat", "search"))
-                # A thread is opened by a tap on it and kept at the top by its
-                # star -- "I need a star or a pin or something to keep it at top"
-                # -- which is the 2026-11-06 morning's pin (ChatStore.PINS), a tap
-                # away on every row rather than a button for the open thread.
+                # Every starred thread, whoever it is with, there once one is
+                # starred; then this character's threads, each with its star.
+                # Rows the browser presses (thread_at above) and Python draws.
+                with gr.Column(visible=bool(_favourites_of_everyone()),
+                               elem_id=ui.ident("chat", "favourites-section"),
+                               elem_classes=ui.classes("list-section")) as favourites_section:
+                    favourites = gr.HTML(_favourite_rows(who, initial_thread),
+                                         elem_id=ui.ident("chat", "favourites"),
+                                         elem_classes=ui.classes("favourites-block"))
                 threads = gr.HTML(_thread_rows(who, "", initial_thread),
                                   elem_id=ui.ident("chat", "threads"),
                                   elem_classes=ui.classes("threads"))
+                # Asks before it deletes: the first press says what goes, Keep
+                # or Delete answer it (the page's, ``data-mc-ask``).
+                thread_danger = gr.HTML(_thread_danger(who, initial_thread),
+                                        elem_id=ui.ident("chat", "thread-danger"))
+                with gr.Row(elem_id=ui.ident("chat", "thread-confirm"),
+                            elem_classes=ui.classes("danger-confirm")):
+                    gr.Button("Keep", size="sm", min_width=0,
+                              elem_id=ui.ident("chat", "thread-keep"))
+                    delete = gr.Button("Delete", size="sm", variant="stop", min_width=0,
+                                       elem_id=ui.ident("chat", "delete-thread"))
 
-            # What shapes this thread's replies. Each section's label says what
-            # is in force (_emotion_label, _start_label), drawn again as the
-            # pop-up opens and as the thread changes.
-            with gr.Accordion(_emotion_label(who, initial_thread), open=False,
-                              elem_id=ui.ident("chat", "emotion"),
-                              elem_classes=ui.classes("section")) as emotion_section:
+            # -- every character ------------------------------------------- #
+            with gr.Column(elem_id=ui.ident("chat", "screen-characters"),
+                           elem_classes=ui.classes("screen")):
+                character_rows = gr.HTML(_character_rows(who),
+                                         elem_id=ui.ident("chat", "characters"))
+                # Who you are talking to, as Gradio keeps it: the list above
+                # chooses through it, and every handler reads it.
+                character = gr.Dropdown(
+                    label="Talking to", choices=_character_choices(),
+                    value=who or None, interactive=True, min_width=0,
+                    elem_id=ui.ident("chat", "who"), elem_classes=ui.classes("quiet"))
+                with gr.Column(elem_classes=ui.classes("list-actions")):
+                    new_character_too = gr.Button(
+                        "+ New character", size="sm", min_width=0,
+                        elem_id=ui.ident("chat", "new-character-list"))
+                    import_card = gr.UploadButton(
+                        "Import a character card…", size="sm", min_width=0,
+                        file_types=[".json", ".yaml", ".yml", ".png"], file_count="single",
+                        elem_id=ui.ident("chat", "import"))
+                    refresh_characters = gr.Button(
+                        "Reload character files", size="sm", min_width=0,
+                        elem_id=ui.ident("chat", "refresh-characters"))
+
+            # -- a character's editor ----------------------------------------- #
+            #
+            # Which character the editor is *bound to* is this State and never
+            # the drop-down. They are the same name while an existing character
+            # is being edited and deliberately different while a new one is
+            # being written, and reading the drop-down for it is what made New
+            # behave as Rename. See the note above ``_open_character``.
+            editing = gr.State(NOT_EDITING)
+            with gr.Column(elem_id=ui.ident("chat", "screen-character"),
+                           elem_classes=ui.classes("screen")):
+                with gr.Row(elem_classes=ui.classes("identity")):
+                    # Beside the character file as ``<name>.png``, which is
+                    # where oobabooga keeps one and where importing a card
+                    # already writes it.
+                    character_face = gr.Image(label="Picture", type="pil", sources=["upload"],
+                                              height=96, width=96, show_download_button=False,
+                                              scale=0, min_width=112,
+                                              elem_id=ui.ident("chat", "character-face"),
+                                              elem_classes=ui.classes("face"))
+                    name = gr.Textbox(label="Name", scale=1, min_width=160,
+                                      elem_id=ui.ident("chat", "name"))
+                # Greeting and Context a tap away in the shared sheet's large
+                # box, the system prompt in its own editor: rows the page
+                # presses, over boxes it writes (never shown).
+                character_texts = gr.HTML(_character_texts(NOT_EDITING, "", "", ""),
+                                          elem_id=ui.ident("chat", "character-texts"))
+                greeting = gr.Textbox(label="Greeting", lines=4,
+                                      elem_id=GREETING_BOX,
+                                      elem_classes=ui.classes("long-box"))
+                context = gr.Textbox(label="Context", lines=8,
+                                     placeholder="Who the character is.",
+                                     elem_id=CONTEXT_BOX,
+                                     elem_classes=ui.classes("long-box"))
+                # Which voice reads this character aloud, and how. Built by the
+                # voice module so the compact list here and the full one in
+                # Settings cannot drift apart -- see mc_voice_ui.character_panel.
+                character_voice = mc_voice_ui.character_panel()
+                with gr.Row(elem_classes=ui.classes("editor-actions")):
+                    close_editor = gr.Button("Cancel", size="sm", min_width=0,
+                                             elem_id=ui.ident("chat", "editor-cancel"))
+                    save_character = gr.Button("Save character", variant="primary", size="sm",
+                                               min_width=0,
+                                               elem_id=ui.ident("chat", "save-character"))
+                with gr.Column(visible=False, elem_id=ui.ident("chat", "character-danger"),
+                               elem_classes=ui.classes("danger-block")) as character_danger:
+                    character_danger_text = gr.HTML(_character_danger(NOT_EDITING),
+                                                    elem_id=ui.ident("chat",
+                                                                     "character-danger-text"))
+                    with gr.Row(elem_id=ui.ident("chat", "character-confirm"),
+                                elem_classes=ui.classes("danger-confirm")):
+                        gr.Button("Keep", size="sm", min_width=0,
+                                  elem_id=ui.ident("chat", "character-keep"))
+                        delete_character = gr.Button("Delete", size="sm", variant="stop",
+                                                     min_width=0,
+                                                     elem_id=ui.ident("chat", "delete-character"))
+
+            # -- More settings, for the thread and for the defaults -------------- #
+            with gr.Column(elem_id=ui.ident("chat", "screen-generation-more"),
+                           elem_classes=ui.classes("screen")):
+                more = _more_settings("thread")
+                with gr.Row(visible=False, elem_classes=ui.classes("generation-bar")) \
+                        as more_bar:
+                    more_bar_line = gr.HTML("", elem_classes=ui.classes("bar-line"))
+                    more_reset = gr.Button("Back to defaults", size="sm", min_width=0,
+                                           elem_id=ui.ident("chat", "more-reset"))
+                    more_save = gr.Button("Save as defaults", size="sm", min_width=0,
+                                          variant="primary",
+                                          elem_id=ui.ident("chat", "more-save"))
+            # The model's defaults (2026-12-05: "1. per model 2. 512"): what a
+            # new thread starts from, and a thread uses for every setting it
+            # has not changed; its recommended values until changed here.
+            with gr.Column(elem_id=ui.ident("chat", "screen-defaults"),
+                           elem_classes=ui.classes("screen")):
+                defaults = {}
+                defaults_model = gr.Dropdown(label="Model", choices=[], value=None,
+                                             interactive=True, min_width=0,
+                                             elem_id=ui.ident("chat", "defaults-model"))
+                defaults_model.do_not_save_to_config = True
+                defaults["thinking"] = _thinking_control("defaults")
+                defaults_line = gr.HTML("", elem_id=ui.ident("chat", "defaults-line"))
+                for pair in (("temperature", "top_p"), ("top_k", "min_p")):
+                    with gr.Row(elem_classes=ui.classes("generation-row")):
+                        for key in pair:
+                            defaults[key] = _generation_control(
+                                mc_llm_generation.BY_KEY[key], "defaults")
+                defaults["reply_tokens"] = _reply_control("defaults")
+                defaults_more_row = gr.HTML(_more_settings_row("defaults", None),
+                                            elem_id=ui.ident("chat", "defaults-more"))
+                with gr.Row(visible=False, elem_classes=ui.classes("generation-bar")) \
+                        as defaults_bar:
+                    defaults_bar_line = gr.HTML("", elem_classes=ui.classes("bar-line"))
+                    defaults_reset = gr.Button("Back to recommended", size="sm", min_width=0,
+                                               elem_id=ui.ident("chat", "defaults-reset"))
+                defaults_foot = gr.HTML("", elem_id=ui.ident("chat", "defaults-foot"))
+            with gr.Column(elem_id=ui.ident("chat", "screen-defaults-more"),
+                           elem_classes=ui.classes("screen")):
+                defaults_more = _more_settings("defaults")
+                with gr.Row(visible=False, elem_classes=ui.classes("generation-bar")) \
+                        as defaults_more_bar:
+                    defaults_more_line = gr.HTML("", elem_classes=ui.classes("bar-line"))
+                    defaults_more_reset = gr.Button("Back to recommended", size="sm",
+                                                    min_width=0,
+                                                    elem_id=ui.ident("chat",
+                                                                     "defaults-more-reset"))
+
+            # -- More, and its six sections ------------------------------------ #
+            with gr.Column(elem_id=ui.ident("chat", "screen-more"),
+                           elem_classes=ui.classes("screen")):
+                more_rows = gr.HTML(_more_rows(who, initial_thread),
+                                    elem_id=ui.ident("chat", "more-rows"))
+            # The thread's emotion, from a shared list.
+            with gr.Column(elem_id=ui.ident("chat", "screen-emotion"),
+                           elem_classes=ui.classes("screen")):
+                emotion_section = gr.HTML(_section_status(_emotion_label(who, initial_thread)),
+                                          elem_id=ui.ident("chat", "emotion"))
                 emotion_list = gr.HTML(_emotion_rows(who, getattr(opened, "identifier", "")))
                 with gr.Row(elem_classes=ui.classes("emotion-add")):
                     emotion_new = gr.Textbox(label=None, show_label=False, container=False,
@@ -667,9 +825,11 @@ def build() -> dict:
                     emotion_add = gr.Button("Add", size="sm", scale=0, min_width=64)
             # The words the next reply starts with (mc_llm_start_with), for one
             # reply: Set keeps them, the reply that starts from them spends them.
-            with gr.Accordion(_start_label(who, initial_thread), open=False,
-                              elem_id=ui.ident("chat", "start"),
-                              elem_classes=ui.classes("section")) as start_section:
+            with gr.Column(elem_id=ui.ident("chat", "screen-start"),
+                           elem_classes=ui.classes("screen")):
+                start_section = gr.HTML(
+                    _section_status(_start_label(who, initial_thread), "Not set"),
+                    elem_id=ui.ident("chat", "start"))
                 start_text = gr.Textbox(value=_start_of(who, getattr(opened, "identifier", "")),
                                         label=None, show_label=False, container=False,
                                         lines=1, max_lines=4, placeholder="The color is blue",
@@ -680,18 +840,17 @@ def build() -> dict:
                     start_set = gr.Button("Set", size="sm", scale=0, min_width=72,
                                           variant="primary",
                                           elem_id=ui.ident("chat", "start-set"))
-            # The thread's context window (mc_llm_window, mc_llm_compact,
-            # 2026-11-09: "the ability to see how full my context window is ...
-            # adjust the context window before my next reply ... keep the 5,000
-            # latest ... a compacting option as an alternative"). Its label says
-            # how full it is; Trim keeps the latest messages and leaves the older
+            # The thread's context window (mc_llm_window, mc_llm_compact): how
+            # full it is; Trim keeps the latest messages and leaves the older
             # ones out, Compact has the model summarize them into a hidden
             # summary sent in their place, Clear puts it back. Between whole
             # messages, never into the last exchange.
             initial_reading = _context_reading(who, initial_thread)
-            with gr.Accordion(_context_label(initial_reading), open=False,
-                              elem_id=ui.ident("chat", "context-section"),
-                              elem_classes=ui.classes("section")) as context_section:
+            with gr.Column(elem_id=ui.ident("chat", "screen-context"),
+                           elem_classes=ui.classes("screen")):
+                context_section = gr.HTML(_section_status(_context_label(initial_reading), "",
+                                                          on=False),
+                                          elem_id=ui.ident("chat", "context-section"))
                 context_info = gr.HTML(_context_info(initial_reading),
                                        elem_id=ui.ident("chat", "context-info"))
                 context_keep = gr.Slider(**_keep_slider(initial_reading),
@@ -718,47 +877,25 @@ def build() -> dict:
                                                    "messages", interactive=False, lines=4,
                                              max_lines=12,
                                              elem_id=ui.ident("chat", "context-summary"))
-            # How this thread's replies are sampled, kept with the thread
-            # (mc_llm_generation, 2026-11-09: "These should be kept per
-            # conversation ... It should be default until I override for a
-            # thread"). Drawn from what the thread chose -- and, for what it did
-            # not, from the default -- as the pop-up opens and as the thread
-            # changes under it, and written the moment a control moves. Its
-            # label says what the thread chose.
-            initial_generation = _generation_values(who, initial_thread)
-            with gr.Accordion(_generation_label(who, initial_thread), open=False,
-                              elem_id=ui.ident("chat", "generation"),
-                              elem_classes=ui.classes("section")) as generation_section:
-                generation = {}
-                for group, heading in mc_llm_generation.GROUPS:
-                    gr.Markdown(f"##### {heading}", elem_classes=ui.classes("sheet-label"))
-                    members = [setting for setting in mc_llm_generation.SETTINGS
-                               if setting.group == group]
-                    for start in range(0, len(members), 2):
-                        with gr.Row(elem_classes=ui.classes("generation-row")):
-                            for setting in members[start:start + 2]:
-                                generation[setting.key] = _generation_control(
-                                    setting, initial_generation[setting.key])
-                generation_reset = gr.Button("Reset to defaults", size="sm",
-                                             elem_id=ui.ident("chat", "generation-reset"))
-            # Words this thread's replies lean towards, two ways, and the model's
-            # control vector (mc_llm_injection, mc_llm_control_vector; 2026-11-09:
-            # "a word injection into the mind of the LLM ... I like all three
-            # options, give it a menu for 'Injection'"). The words are the
-            # thread's and kept when saved or when a switch is pressed; the
-            # vector is the model's, kept on Apply, and the model starts again
-            # with it. Its label says what is in force.
+            # Words this thread's replies lean towards, two ways, and the
+            # model's control vector (mc_llm_injection, mc_llm_control_vector).
+            # The words are a tap away in the shared sheet's large box.
             initial_injection = _injection_record(who, initial_thread)
             initial_vector = _vector_view()
-            with gr.Accordion(_injection_label(who, initial_thread), open=False,
-                              elem_id=ui.ident("chat", "injection"),
-                              elem_classes=ui.classes("section")) as injection_section:
+            with gr.Column(elem_id=ui.ident("chat", "screen-injection"),
+                           elem_classes=ui.classes("screen")):
+                injection_section = gr.HTML(
+                    _section_status(_injection_label(who, initial_thread)),
+                    elem_id=ui.ident("chat", "injection"))
+                injection_words_row = gr.HTML(_words_row(initial_injection.words),
+                                              elem_id=ui.ident("chat", "injection-words-row"))
                 injection_words = gr.Textbox(
                     value=initial_injection.words, label="Words", lines=4, max_lines=12,
                     placeholder="rain +2\nlantern\ntapestry -4\ndelve ban",
                     info="One a line. A strength after a word: +2 if none, -4 to make it "
                          "rarer, ban to never use it.",
-                    elem_id=ui.ident("chat", "injection-words"))
+                    elem_id=ui.ident("chat", "injection-words"),
+                    elem_classes=ui.classes("long-box"))
                 with gr.Row(elem_classes=ui.classes("injection-switches")):
                     injection_odds = gr.Checkbox(
                         value=initial_injection.odds, label="Weigh the odds",
@@ -791,7 +928,7 @@ def build() -> dict:
                                             label="To layer",
                                             elem_id=ui.ident("chat", "vector-last"))
                 with gr.Row(elem_classes=ui.classes("vector-actions")):
-                    vector_add = gr.UploadButton("Add a vector file\u2026", size="sm", scale=0,
+                    vector_add = gr.UploadButton("Add a vector file…", size="sm", scale=0,
                                                  min_width=150, file_types=[".gguf"],
                                                  file_count="single",
                                                  elem_id=ui.ident("chat", "vector-add"))
@@ -804,57 +941,28 @@ def build() -> dict:
                                 vector_strength, vector_first, vector_last):
                     control.do_not_save_to_config = True
             # Voice: what is ready, and its two switches (mc_voice_ui.section).
-            voice = mc_voice_ui.section()
-
-            # Then what is changed less often: the character, this thread, you.
-            with gr.Accordion("Character", open=False, elem_id=ui.ident("chat", "character"),
-                              elem_classes=ui.classes("section")):
-                with gr.Row():
-                    edit_character = gr.Button("Edit", size="sm",
-                                               elem_id=ui.ident("chat", "edit-character"))
-                    refresh_characters = gr.Button("↻ Refresh", size="sm")
-                    # The character's system prompt on a page of its own: the
-                    # editor the Forge Assistant's ⋯ menu opens, over the whole
-                    # window. Browser-only -- it reads and writes through the
-                    # assistant's routes -- so the press never reaches the queue.
-                    system_open = gr.Button("⤢ System prompt", size="sm",
-                                            elem_id=ui.ident("chat", "system-open"))
-                with gr.Accordion("Import a character card", open=False,
-                                  elem_classes=ui.classes("advanced")):
-                    import_card = gr.File(label="Card: .yaml, .json or a .png with its JSON inside",
-                                          file_types=[".json", ".yaml", ".yml", ".png"],
-                                          elem_id=ui.ident("chat", "import"))
-                with gr.Group(elem_classes=ui.classes("destructive")):
-                    gr.Markdown("##### Danger zone", elem_classes=ui.classes("sheet-label"))
-                    delete_character = gr.Button("Delete this character", size="sm",
-                                                 variant="stop")
-            with gr.Accordion("This thread", open=False, elem_id=ui.ident("chat", "thread"),
-                              elem_classes=ui.classes("section")):
-                rename = gr.Button("Rename this thread", size="sm")
-                rename_box = gr.Textbox(label="New title", visible=False, container=False,
-                                        placeholder="New title…",
-                                        elem_id=ui.ident("chat", "rename"))
-                with gr.Row(visible=False) as rename_row:
-                    save_rename = gr.Button("Save", variant="primary", size="sm")
-                    cancel_rename = gr.Button("Cancel", size="sm")
-                # Away from the primary controls and behind its own heading,
-                # which is the only confirmation Gradio can honestly offer:
-                # there is no dialog to put in front of it, so the distance is
-                # the deliberation.
-                with gr.Group(elem_classes=ui.classes("destructive")):
-                    gr.Markdown("##### Danger zone", elem_classes=ui.classes("sheet-label"))
-                    delete = gr.Button("Delete this thread", size="sm", variant="stop")
-            with gr.Accordion("You", open=False, elem_id=ui.ident("chat", "persona"),
-                              elem_classes=ui.classes("section")):
-                persona_name = gr.Textbox(label="Your name", value=initial_persona.name)
+            with gr.Column(elem_id=ui.ident("chat", "screen-voice"),
+                           elem_classes=ui.classes("screen")):
+                voice = mc_voice_ui.section()
+            # You: your name, your picture, and about you a tap away in the
+            # shared sheet's large box.
+            with gr.Column(elem_id=ui.ident("chat", "screen-you"),
+                           elem_classes=ui.classes("screen")):
+                persona_name = gr.Textbox(label="Your name", value=initial_persona.name,
+                                          elem_id=ui.ident("chat", "persona-name"))
                 persona_face = gr.Image(label="Your picture", type="pil", sources=["upload"],
                                         height=96, width=96, show_download_button=False,
                                         value=_face_value(_persona_face()),
                                         elem_id=ui.ident("chat", "persona-face"),
                                         elem_classes=ui.classes("face"))
+                persona_row = gr.HTML(_about_row(initial_persona.description),
+                                      elem_id=ui.ident("chat", "persona-about-row"))
                 persona_description = gr.Textbox(label="About you", lines=4,
-                                                 value=initial_persona.description)
-                save_persona = gr.Button("Save", variant="primary", size="sm")
+                                                 value=initial_persona.description,
+                                                 elem_id=ui.ident("chat", "persona-about"),
+                                                 elem_classes=ui.classes("long-box"))
+                save_persona = gr.Button("Save", variant="primary", size="sm",
+                                         elem_id=ui.ident("chat", "persona-save"))
 
         # Two hidden boxes rather than a component with a value anybody can
         # read: one carries this process's page token into the page, and the
@@ -881,17 +989,30 @@ def build() -> dict:
                 "send": send, "stop": stop, "speech_turn": voice_plumbing["turn"],
                 "run_state": voice_plumbing["run_state"], "revision": revision_state}
     stream = [streamed[name] for name in STREAM_ORDER]
-    # The Generation section's label and controls, in mc_llm_generation.KEYS
-    # order: what ``_generation_view`` answers.
-    generation_drawn = ([generation_section]
-                        + [generation[key] for key in mc_llm_generation.KEYS])
+    # The thread's Generation card and its More settings, in THREAD_DRAWN
+    # order: what ``_generation_view`` answers. The model's defaults and their
+    # More settings, in DEFAULTS_DRAWN order: what ``_defaults_view`` answers.
+    thread_parts = dict(generation, head=generation_head, more_row=generation_more,
+                        bar=generation_bar, bar_line=generation_bar_line, more_bar=more_bar,
+                        more_bar_line=more_bar_line, **more)
+    generation_drawn = [thread_parts[key] for key in THREAD_DRAWN]
+    defaults_parts = dict(defaults, model=defaults_model, line=defaults_line,
+                          more_row=defaults_more_row, bar=defaults_bar,
+                          bar_line=defaults_bar_line, foot=defaults_foot,
+                          more_bar=defaults_more_bar, more_bar_line=defaults_more_line,
+                          **defaults_more)
+    defaults_drawn = [defaults_parts[key] for key in DEFAULTS_DRAWN]
+    # The cards on top and the lists a step in: what ``_conversation_cards``
+    # answers, as the pop-up opens and whenever the page steps back to them.
+    cards = [thread_card, system_card, character_card, edit_character, more_row, more_rows,
+             character_rows, thread_danger, favourites_section]
     # The Context section and the meter: what ``_context_view`` answers.
     context_drawn = [context_section, context_info, context_keep, context_summary,
                      context_cancel, context_meter]
     # The Injection section: what ``_injection_view`` answers.
     injection_drawn = [injection_section, injection_words, injection_odds, injection_prompt,
                        injection_read, vector_choice, vector_strength, vector_first,
-                       vector_last, vector_state]
+                       vector_last, vector_state, injection_words_row]
     # The State first, then one visibility per surface: the order
     # :func:`_screens` answers in. The tail is the surfaces this panel does not
     # own and closes anyway -- see :mod:`mc_llm_overlays`. It is built from the
@@ -912,21 +1033,20 @@ def build() -> dict:
 
     # The one button opens the one pop-up, and each part of it is drawn again
     # from what is stored by a handler of its own on the same press -- the
-    # lists and who you are talking to, the sections' labels, Voice's switches,
-    # you -- so what it shows is what is in force, whatever the other window or
-    # Settings changed meanwhile.
+    # cards and lists, the generation settings and the model's defaults, More's
+    # sections, Voice's switches, you -- so what it shows is what is in force,
+    # whatever the other window, Setup or Settings changed meanwhile.
     emotions_drawn = [emotion_list, emotion_section, header]
     starts_drawn = [start_section, start_text, header]
     voice_drawn = [voice[name] for name in mc_voice_ui.SECTION_VALUES]
-    persona_drawn = [persona_name, persona_description, persona_face]
+    persona_drawn = [persona_name, persona_description, persona_face, persona_row]
     to_conversation.click(fn=_open_conversation, inputs=[character, thread_state, search],
                           outputs=screens + [threads, favourites, character], queue=False)
-    # Favourites and Threads folded again on every open: their lists are opened
-    # to be chosen from (2026-11-09).
-    to_conversation.click(fn=_thread_lists_folded,
-                          outputs=[favourites_section, threads_section], queue=False)
+    to_conversation.click(fn=_conversation_cards, inputs=[character, thread_state],
+                          outputs=cards, queue=False)
     to_conversation.click(fn=_generation_view, inputs=[character, thread_state],
                           outputs=generation_drawn, queue=False)
+    to_conversation.click(fn=_defaults_view, outputs=defaults_drawn, queue=False)
     to_conversation.click(fn=_context_view, inputs=[character, thread_state],
                           outputs=context_drawn, queue=False)
     to_conversation.click(fn=_injection_view, inputs=[character, thread_state],
@@ -936,11 +1056,25 @@ def build() -> dict:
     to_conversation.click(fn=_start_view, inputs=[character, thread_state],
                           outputs=starts_drawn, queue=False)
     to_conversation.click(fn=mc_voice_ui.section_values, outputs=voice_drawn, queue=False)
+    # Voice is a screen of its own now: its section open on it.
+    to_conversation.click(fn=lambda: gr.update(open=True), outputs=[voice["section"]],
+                          queue=False)
     to_conversation.click(fn=_persona_view, outputs=persona_drawn, queue=False)
+    # A step back to the top or to More draws them again: what a screen below
+    # changed -- a star, a rename, an emotion, a character saved -- shows there.
+    screen_now.click(fn=_conversation_cards, inputs=[character, thread_state],
+                     outputs=cards, queue=False, show_progress="hidden")
+    # The full-window editor saved or restored a system prompt (the page hears
+    # it: javascript/forge_assistant_system.js).
+    system_now.click(fn=_system_views,
+                     inputs=[character, thread_state, editing, name, greeting, context],
+                     outputs=[system_card, character_texts], queue=False,
+                     show_progress="hidden")
+    system_open.click(fn=None, inputs=[character], js=OPEN_SYSTEM_EDITOR)
 
     # -- the thread's emotion ---------------------------------------------- #
     #
-    # The rows, the section's label and the bar's heading (whose mark fills
+    # The rows, the section's status and the bar's heading (whose mark fills
     # the Conversation chip's dot) are drawn again together, so they never
     # disagree about which line is on.
     #
@@ -958,11 +1092,6 @@ def build() -> dict:
         added.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
                    show_progress="hidden")
     # -- the start of the next reply --------------------------------------- #
-    #
-    # The box, the section's label and the bar's heading together; the reply
-    # that starts from it is drawn with the heading again by every run's
-    # settle, which empties the dot, and the section is drawn again from what
-    # is kept as the pop-up next opens.
     for event in (start_set.click, start_text.submit):
         event(fn=_start_written, inputs=[character, thread_state, start_text],
               outputs=starts_drawn + [status], queue=False)
@@ -975,17 +1104,55 @@ def build() -> dict:
     # Each control keeps what it says for the open thread the moment it moves
     # (``input``: a person moving it, never the server drawing it) and again as
     # it is let go (``release``, a slider's), so the value kept is the last one
-    # whichever request lands last. Reset forgets them all.
-    for key in mc_llm_generation.KEYS:
-        control = generation[key]
+    # whichever request lands last. A value put back to what the thread would
+    # have anyway is the thread's own no longer. A change of thinking, or of
+    # keeping earlier thinking, changes the front of every later prompt, and
+    # the conversation is read again in the background, as for an emotion.
+    for key in GENERATION_CHOSEN:
+        control = thread_parts[key]
         keep = _generation_chosen(key)
-        control.input(fn=keep, inputs=[character, thread_state, control],
-                      outputs=[generation_section, status], queue=False)
-        if hasattr(control, "release"):
-            control.release(fn=keep, inputs=[character, thread_state, control],
-                            outputs=[generation_section, status], queue=False)
-    generation_reset.click(fn=_generation_reset, inputs=[character, thread_state],
-                           outputs=generation_drawn + [status], queue=False)
+        for event in _chosen_events(control):
+            done = event(fn=keep, inputs=[character, thread_state, control],
+                         outputs=generation_drawn + [status], queue=False,
+                         show_progress="hidden", trigger_mode=CHOSEN_TRIGGER)
+            if key in REREAD_KEYS:
+                done.then(fn=_cache_status, inputs=[character, thread_state],
+                          outputs=[status], show_progress="hidden")
+    for button in (generation_reset, more_reset):
+        reset = button.click(fn=_generation_reset, inputs=[character, thread_state],
+                             outputs=generation_drawn + [status], queue=False)
+        reset.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
+                   show_progress="hidden")
+    for button in (generation_save, more_save):
+        made_defaults = button.click(fn=_generation_saved, inputs=[character, thread_state],
+                                     outputs=generation_drawn + [status], queue=False)
+        made_defaults.then(fn=_defaults_view, outputs=defaults_drawn, queue=False)
+
+    # -- the model's defaults ------------------------------------------------ #
+    defaults_model.input(fn=_defaults_view, inputs=[defaults_model], outputs=defaults_drawn,
+                         queue=False)
+    for key in GENERATION_CHOSEN:
+        control = defaults_parts[key]
+        keep = _defaults_chosen(key)
+        for event in _chosen_events(control):
+            kept = event(fn=keep, inputs=[character, thread_state, defaults_model, control],
+                         outputs=defaults_drawn + [status], queue=False,
+                         show_progress="hidden", trigger_mode=CHOSEN_TRIGGER)
+            # The thread follows its defaults for every setting it has not
+            # changed, and is read again when its prompt's front moved.
+            kept.then(fn=_generation_view, inputs=[character, thread_state],
+                      outputs=generation_drawn, queue=False, show_progress="hidden")
+            if key in REREAD_KEYS:
+                kept.then(fn=_cache_status, inputs=[character, thread_state],
+                          outputs=[status], show_progress="hidden")
+    for button in (defaults_reset, defaults_more_reset):
+        back = button.click(fn=_defaults_reset,
+                            inputs=[character, thread_state, defaults_model],
+                            outputs=defaults_drawn + [status], queue=False)
+        back.then(fn=_generation_view, inputs=[character, thread_state],
+                  outputs=generation_drawn, queue=False)
+        back.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
+                  show_progress="hidden")
 
     # -- the thread's injected words, and the model's control vector ---------- #
     #
@@ -1005,6 +1172,8 @@ def build() -> dict:
                                      outputs=injection_drawn + [status], queue=False)
         switched_way.then(fn=_cache_status, inputs=[character, thread_state],
                           outputs=[status], show_progress="hidden")
+    injection_words.change(fn=_words_row, inputs=[injection_words],
+                           outputs=[injection_words_row], queue=False, show_progress="hidden")
     vector_apply.click(fn=_vector_applied,
                        inputs=[character, thread_state, vector_choice, vector_strength,
                                vector_first, vector_last],
@@ -1049,19 +1218,21 @@ def build() -> dict:
 
     # -- threads ---------------------------------------------------------- #
     #
-    # Favourites and Threads are rows Python draws and the browser presses: a
-    # row opens its thread, its star keeps it at the top (javascript/
-    # llm_studio.js nominates into ``thread_at`` and presses ``thread_now``).
-    # A favourite with another character is opened by remembering it and
-    # choosing that character, whose own change handler below opens the
-    # thread remembered for it (:func:`_select_character`).
+    # Favourites and the character's threads are rows Python draws and the
+    # browser presses: a row opens its thread, its star keeps it at the top
+    # (javascript/llm_studio.js nominates into ``thread_at`` and presses
+    # ``thread_now``). The Thread card's star is one of them. A favourite with
+    # another character is opened by remembering it and choosing that
+    # character, whose own change handler below opens the thread remembered
+    # for it (:func:`_select_character`).
     pressed = thread_now.click(fn=_thread_pressed,
                                inputs=[character, thread_at, search, message, thread_state],
                                outputs=([threads, favourites, character, thread_state, message]
                                         + view + screens), queue=False)
-    # A star changes how many favourites there are, and the first makes the
-    # section appear.
-    pressed.then(fn=_favourites_section, outputs=[favourites_section], queue=False)
+    pressed.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+                 queue=False)
+    pressed.then(fn=_generation_view, inputs=[character, thread_state],
+                 outputs=generation_drawn, queue=False)
     pressed.then(fn=_context_view, inputs=[character, thread_state], outputs=context_drawn,
                  queue=False)
     pressed.then(fn=_injection_view, inputs=[character, thread_state],
@@ -1070,6 +1241,10 @@ def build() -> dict:
                   outputs=[threads], queue=False)
     made = new_thread.click(fn=_new_thread, inputs=[character, search],
                             outputs=[threads, thread_state] + view + screens, queue=False)
+    made.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+              queue=False)
+    made.then(fn=_generation_view, inputs=[character, thread_state], outputs=generation_drawn,
+              queue=False)
     made.then(fn=_context_view, inputs=[character, thread_state], outputs=context_drawn,
               queue=False)
     made.then(fn=_injection_view, inputs=[character, thread_state], outputs=injection_drawn,
@@ -1078,10 +1253,11 @@ def build() -> dict:
                            inputs=[character, thread_state, search, revision_state],
                            outputs=[threads, thread_state] + view, queue=False)
     # The pop-up stays open over a delete: what it shows of the thread that is
-    # open now -- a star, its emotion, its start -- is drawn again.
+    # open now -- its card, a star, its emotion, its start -- is drawn again.
     removed.then(fn=_favourite_rows, inputs=[character, thread_state], outputs=[favourites],
                  queue=False)
-    removed.then(fn=_favourites_section, outputs=[favourites_section], queue=False)
+    removed.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+                 queue=False)
     removed.then(fn=_generation_view, inputs=[character, thread_state],
                  outputs=generation_drawn, queue=False)
     removed.then(fn=_context_view, inputs=[character, thread_state], outputs=context_drawn,
@@ -1093,7 +1269,7 @@ def build() -> dict:
     removed.then(fn=_start_view, inputs=[character, thread_state], outputs=starts_drawn,
                  queue=False)
 
-    rename.click(fn=lambda: (gr.update(visible=True), gr.update(visible=True)),
+    rename.click(fn=_start_rename, inputs=[character, thread_state],
                  outputs=[rename_box, rename_row], queue=False)
     cancel_rename.click(fn=lambda: (gr.update(value="", visible=False), gr.update(visible=False)),
                         outputs=[rename_box, rename_row], queue=False)
@@ -1103,30 +1279,37 @@ def build() -> dict:
                           outputs=[threads, rename_box, rename_row, status, header], queue=False)
         renamed.then(fn=_favourite_rows, inputs=[character, thread_state],
                      outputs=[favourites], queue=False)
+        renamed.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+                     queue=False)
 
     # -- the character and the persona ------------------------------------ #
 
-    # One output list for every handler that touches the editor, in the order
-    # ``_editor_fields`` answers in, so none of them can leave the boxes and
-    # the character being written to describing different characters.
     # The voice controls, in the order ``_editor_fields`` answers in. Held as a
     # list of its own so the two places that build an editor state -- the fields
     # and the closed-editor no-op -- agree about how many there are.
     voice_fields = ([character_voice["chosen"], character_voice["custom"],
                      character_voice["delivery"]] + character_voice["sliders"])
 
-    editor = ([character_editor, editing, name, context, greeting, system]
-              + [system_preview, status, character_face] + voice_fields)
+    # One output list for every handler that touches the editor, in the order
+    # ``_editor_fields`` answers in, so none of them can leave the boxes and
+    # the character being written to describing different characters.
+    editor_core = ([character_texts, editing, name, context, greeting, save_character,
+                    character_danger, character_danger_text, character_face] + voice_fields)
+    editor = editor_core + [status]
 
+    # A row of the character list, pressed: who you are talking to becomes
+    # that character, whose change handler below opens its thread.
+    character_now.click(fn=_character_pressed, inputs=[character, character_at],
+                        outputs=[character], queue=False)
     switched = character.change(fn=_select_character, inputs=[character, search, message],
-                                outputs=[threads, thread_state, message] + view
-                                + [name, context, greeting, system]
-                                + [editing, system_preview, character_face]
-                                + voice_fields, queue=False)
+                                outputs=[threads, thread_state, message] + view + editor_core,
+                                queue=False)
     switched.then(fn=_faces_update, inputs=[character], outputs=[transcript], queue=False)
-    # Chosen in the pop-up, which stays open: its lists, and the sections of
-    # the thread the change opened, are drawn again.
+    # Chosen in the pop-up, which stays open: its lists, its cards, and the
+    # sections of the thread the change opened are drawn again.
     switched.then(fn=_favourite_rows, inputs=[character, thread_state], outputs=[favourites],
+                  queue=False)
+    switched.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
                   queue=False)
     switched.then(fn=_emotion_view, inputs=[character, thread_state], outputs=emotions_drawn,
                   queue=False)
@@ -1139,26 +1322,27 @@ def build() -> dict:
     switched.then(fn=_injection_view, inputs=[character, thread_state],
                   outputs=injection_drawn, queue=False)
     edit_character.click(fn=_open_character, inputs=[character], outputs=editor, queue=False)
-    new_character.click(fn=_new_character, outputs=editor, queue=False)
-    refresh_characters.click(fn=_refresh_characters, inputs=[character],
-                             outputs=[character, status], queue=False)
-    system_open.click(fn=None, inputs=[character], outputs=None, js=OPEN_SYSTEM_EDITOR,
-                      queue=False)
+    for button in (new_character, new_character_too):
+        button.click(fn=_new_character, outputs=editor, queue=False)
+    refreshed = refresh_characters.click(fn=_refresh_characters, inputs=[character],
+                                         outputs=[character, status], queue=False)
+    refreshed.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+                   queue=False)
     close_editor.click(fn=_cancel_character, inputs=[character], outputs=editor, queue=False)
-    # The preview follows what is being typed rather than what is on disk, so
-    # the three boxes it is built from all refresh it.
-    for box in (name, context, system):
-        box.change(fn=_system_preview, inputs=[name, context, system],
-                   outputs=[system_preview], queue=False)
-    edit_system.click(fn=_adopt_system_prompt, inputs=[name, context, system],
-                      outputs=[system, status], queue=False)
+    # The rows over the editor's Greeting and Context follow what the sheet
+    # wrote into their boxes, and the system prompt's row the name.
+    for box in (name, greeting, context):
+        box.change(fn=_character_texts, inputs=[editing, name, greeting, context],
+                   outputs=[character_texts], queue=False, show_progress="hidden")
     saving = save_character.click(
         fn=_save_character,
-        inputs=([editing, name, context, greeting, system] + [character_face]
+        inputs=([editing, name, context, greeting] + [character_face]
                 + [character_voice["chosen"], character_voice["custom"]]
                 + character_voice["sliders"]),
-        outputs=[character, editing, status], queue=False)
+        outputs=[character, editing, status, conversation_nav], queue=False)
     saving.then(fn=_faces_update, inputs=[character], outputs=[transcript], queue=False)
+    saving.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+                queue=False)
     # Shown and hidden by the checkbox above it, on ``change`` rather than
     # ``input`` so that loading a character which has its own delivery reveals
     # the sliders holding it -- a group left shut over four values that are in
@@ -1167,21 +1351,30 @@ def build() -> dict:
         fn=lambda wanted: gr.update(visible=bool(wanted)),
         inputs=[character_voice["custom"]], outputs=[character_voice["delivery"]],
         queue=False)
-    delete_character.click(fn=_delete_character, inputs=[character],
-                           outputs=[character, character_editor, editing, status], queue=False)
+    deleted = delete_character.click(fn=_delete_character, inputs=[editing],
+                                     outputs=[character, editing, status, conversation_nav],
+                                     queue=False)
+    deleted.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+                 queue=False)
     imported = import_card.upload(
         fn=_import_character, inputs=[import_card],
-        outputs=[character, character_editor, editing, status], queue=False)
+        outputs=[character, editing, status], queue=False)
     # A ``.png`` card carries its own picture, and importing one writes it
     # beside the character. The transcript is told, because the character it
     # has just landed on is the one being talked to.
     imported.then(fn=_faces_update, inputs=[character], outputs=[transcript], queue=False)
+    imported.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+                  queue=False)
 
     persona_saved = save_persona.click(
         fn=_save_persona, inputs=[persona_name, persona_description, persona_face],
         outputs=[status], queue=False)
     persona_saved.then(fn=_faces_update, inputs=[character], outputs=[transcript],
                        queue=False)
+    persona_saved.then(fn=_conversation_cards, inputs=[character, thread_state], outputs=cards,
+                       queue=False)
+    persona_description.change(fn=_about_row, inputs=[persona_description],
+                               outputs=[persona_row], queue=False, show_progress="hidden")
 
     # -- the per-message actions ------------------------------------------ #
     #
@@ -1550,12 +1743,28 @@ def _threads(who: str, filter_text: str = "") -> list:
     return [info for info in listing if not needle or needle in info.title.casefold()]
 
 
+def _thread_meta(who: str, info, current: bool, with_who: bool) -> str:
+    """Under a thread's title: whether it is the one open, whose it is (a
+    favourite) and when it was last written to."""
+    prefix = ui.PREFIX
+    when = _when(getattr(info, "updated", 0))
+    parts = ["Open"] if current else []
+    if with_who:
+        parts.append(f'with <span class="{prefix}-thread-who">{ui.escape(who)}</span>')
+    if when:
+        parts.append(ui.escape(when))
+    if not parts:
+        return ""
+    return f'<span class="{prefix}-thread-meta">{" &middot; ".join(parts)}</span>'
+
+
 def _thread_row(who: str, info, current: bool, with_who: bool = False) -> str:
     """One thread: a tap on it opens it, its star keeps it at the top.
 
     Two buttons the browser reads (``data-character``, ``data-thread``) and
-    Python decides about: see :func:`_thread_pressed`. Favourites say whose
-    thread it is as well (``with_who``).
+    Python decides about: see :func:`_thread_pressed`. Under the title, whether
+    it is open and when it was written to; favourites say whose thread it is
+    as well (``with_who``).
     """
     prefix = ui.PREFIX
     whose, identifier = ui.escape(who), ui.escape(info.identifier)
@@ -1563,7 +1772,7 @@ def _thread_row(who: str, info, current: bool, with_who: bool = False) -> str:
     pinned = bool(getattr(info, "pinned", False))
     flags = (f'data-current="{"true" if current else "false"}" '
              f'data-pinned="{"true" if pinned else "false"}"')
-    named = (f'<span class="{prefix}-thread-who">{whose}</span>' if with_who else "")
+    named = _thread_meta(who, info, current, with_who)
     marked = ' aria-current="true"' if current else ""
     star_says = (f"Unstar {title}: off the top of the list" if pinned
                  else f"Star {title}: keep it at the top")
@@ -1589,7 +1798,8 @@ def _thread_rows(who: str, filter_text: str = "", current: str = "") -> str:
                 else "No threads yet: + New thread starts one.")
         return f'<div class="{prefix}-thread-empty">{note}</div>'
     rows = "".join(_thread_row(who, info, info.identifier == (current or "")) for info in found)
-    return f'<div class="{prefix}-thread-list" role="list" aria-label="Threads">{rows}</div>'
+    return (_card_title(f"{who}\u2019s threads")
+            + f'<div class="{prefix}-thread-list" role="list" aria-label="Threads">{rows}</div>')
 
 
 def _favourites_of_everyone() -> list:
@@ -1606,15 +1816,13 @@ def _favourites_of_everyone() -> list:
 
 
 def _favourite_rows(who: str = "", current: str = "") -> str:
-    """Favourites, on top of the pop-up: the starred threads of every character.
+    """Favourites, first on the Threads screen: the starred threads of every character.
 
     "make it easy to favorite an existing thread i have with one of my
     characters, so i can quickly load and continue" (2026-11-06): one tap from
-    the pop-up to any of them, whoever it is with, once the section is opened
-    -- it is folded, and its label says how many (:func:`_favourites_label`).
-    Nothing at all while none is starred, and no section either
-    (:func:`_favourites_section`): the stars on the Threads rows say how one
-    gets here.
+    the Threads screen to any of them, whoever it is with. Nothing at all while
+    none is starred, and no section either (:func:`_favourites_section`): the
+    stars on the rows say how one gets here.
     """
     found = _favourites_of_everyone()
     if not found:
@@ -1623,9 +1831,9 @@ def _favourite_rows(who: str = "", current: str = "") -> str:
     rows = "".join(_thread_row(name, info, name == who and info.identifier == (current or ""),
                                with_who=True)
                    for name, info in found)
-    return (f'<div class="{prefix}-favourites">'
-            f'<div class="{prefix}-thread-list" role="list" aria-label="Favourite threads">'
-            f'{rows}</div></div>')
+    return (f'<div class="{prefix}-favourites">' + _card_title("Favourites")
+            + f'<div class="{prefix}-thread-list" role="list" aria-label="Favourite threads">'
+              f'{rows}</div></div>')
 
 
 THREAD_ACTIONS = ("open", "star")
@@ -1650,11 +1858,13 @@ def _thread_pressed(who, nomination, filter_text="", typed="", current=""):
     is, read against what is on disk now: a thread deleted in the other window
     meanwhile is said, never opened or starred into a pin to nothing.
 
-    A star keeps the pop-up open and changes nothing else. A thread of the
-    character you are talking to opens as Threads always opened one, and the
-    pop-up goes. A favourite with another character is remembered and that
-    character chosen: its change handler (:func:`_select_character`) opens the
-    thread remembered for it, as it opens everything else about a character.
+    A star changes nothing else. A thread of the character you are talking to
+    opens as Threads always opened one. A favourite with another character is
+    remembered and that character chosen: its change handler
+    (:func:`_select_character`) opens the thread remembered for it, as it opens
+    everything else about a character. The pop-up stays open over either, and
+    the page takes it back to the top, where the thread opened is the card
+    (2026-12-05: one step at a time).
     """
     import json
 
@@ -1694,9 +1904,9 @@ def _thread_pressed(who, nomination, filter_text="", typed="", current=""):
     if whose != (who or ""):
         _selected(whose, wanted)
         return ([gr.update(), gr.update(), gr.update(value=whose), gr.update(), gr.update()]
-                + [gr.update()] * len(_refresh(None, "")) + _close_screens())
+                + [gr.update()] * len(_refresh(None, "")) + [gr.update()] * surfaces)
     return ([_thread_rows(who, filter_text, wanted), _favourite_rows(who, wanted), gr.update()]
-            + _open_thread(who, wanted, typed) + _close_screens())
+            + _open_thread(who, wanted, typed) + [gr.update()] * surfaces)
 
 
 def _load(who: str, identifier: str):
@@ -1755,7 +1965,7 @@ def _needs_adoption(conversation) -> bool:
 # --------------------------------------------------------------------------- #
 
 
-def _view(conversation) -> tuple[list[list[str | None]], list[list[int]]]:
+def _view(conversation, live: dict | None = None) -> tuple[list[list[str | None]], list[list[int]]]:
     """The Chatbot value, and where each message ended up in it.
 
     Gradio 4.40 predates the message-shaped Chatbot value, and section 5 says
@@ -1775,8 +1985,10 @@ def _view(conversation) -> tuple[list[list[str | None]], list[list[int]]]:
     positions: list[list[int]] = []
     if conversation is None:
         return rows, positions
+    kept = _kept_thinking(conversation)
     for index, message in enumerate(conversation.messages):
-        body = _body(message, _meta(conversation, message))
+        thinking, live_now = _thinking_of(message, index, kept, live)
+        body = _body(message, _meta(conversation, message), thinking, live_now)
         if message.role == USER:
             rows.append([body, None])
             positions.append([len(rows) - 1, 0, index])
@@ -1828,7 +2040,7 @@ def _meta(conversation, message) -> str:
             f'data-mc-key="{ui.escape(thread)}:{digest}" hidden></span>')
 
 
-def _body(message, meta: str = "") -> str:
+def _body(message, meta: str = "", thinking: str = "", live: bool = False) -> str:
     """One message as the transcript draws it: the marker, the picture, then the words.
 
     The picture itself rather than its name. A conversation about a photograph
@@ -1854,7 +2066,69 @@ def _body(message, meta: str = "") -> str:
                  else f'<img src="{message.image}" alt="{ui.escape(message.image_name or "attached image")}"'
                       f' class="mc-llm-attached">')
         body = f"{shown}\n\n{body}" if body else shown
+    folded = _folded_thinking(thinking, live)
+    if folded:
+        body = f"{folded}\n\n{body}" if body else folded
     return f"{meta}\n\n{body}" if meta and body else (meta or body)
+
+
+THINKING_SUMMARY, THINKING_LIVE = "Thinking", "Thinking\u2026"
+"""The fold's own words: what a reply thought, and a reply still thinking."""
+
+
+def _folded_thinking(thinking: str, live: bool = False) -> str:
+    """A reply's thinking, folded above its answer (mc_llm_thinking).
+
+    One line of HTML -- every line break a ``<br>`` -- because marked ends an
+    HTML block at the first blank line, and a thinking with an empty line in it
+    would leave the rest of it to be read as Markdown and the fold unclosed.
+    Escaped, never Markdown: it is the model's working, shown as written. The
+    Chatbot's own math delimiters (mc_llm_format) cannot be in it either, or
+    Gradio would lift a formula out of the middle of the fold.
+    """
+    text = str(thinking or "").strip()
+    if not text and not live:
+        return ""
+    for mark in set("".join(mc_llm_format.INLINE_MATH + mc_llm_format.DISPLAY_MATH)):
+        text = text.replace(mark, "")
+    shown = ui.escape(text).replace("\r\n", "\n").replace("\n", "<br>")
+    summary = THINKING_LIVE if live else THINKING_SUMMARY
+    return (f'<details class="{_thinking_class()}"><summary>{summary}</summary>'
+            f'<div class="{_thinking_class()}-text">{shown}</div></details>')
+
+
+def _thinking_class() -> str:
+    import mc_llm_thinking
+
+    return mc_llm_thinking.THINKING_CLASS
+
+
+def _kept_thinking(conversation) -> dict:
+    """Every reasoning the thread keeps, by its answer's digest; ``{}`` when none
+    or when it cannot be read -- the transcript is drawn either way."""
+    try:
+        import mc_llm_thinking
+
+        return mc_llm_thinking.kept(conversation)
+    except Exception:
+        logger.debug("Model Chain: could not read the replies' thinking", exc_info=True)
+        return {}
+
+
+def _thinking_of(message, index: int, kept: dict, live: dict | None) -> tuple:
+    """``(thinking, live)`` for one message: a reply still being written shows
+    what it has thought so far, a saved one what was kept with it."""
+    from prompt_master.chat.history import ASSISTANT
+
+    if message.role != ASSISTANT:
+        return "", False
+    if live and index in live:
+        return str(live[index] or ""), True
+    if not kept or not str(message.text or "").strip():
+        return "", False
+    import mc_llm_thinking
+
+    return kept.get(mc_llm_thinking.digest(message.text), ""), False
 
 
 def _transcript(conversation) -> list[list[str | None]]:
@@ -1988,9 +2262,9 @@ def _emotion_row(line: str, label: str, on: bool, usable: bool) -> str:
 
 
 def _emotion_view(who, identifier) -> tuple:
-    """The rows, the section's label and the bar's heading: everything that shows it."""
+    """The rows, the screen's status and the bar's heading: everything that shows it."""
     conversation = _load(who, identifier) if who and identifier else None
-    return (_emotion_rows(who, identifier), gr.update(label=_emotion_label(who, identifier)),
+    return (_emotion_rows(who, identifier), _section_status(_emotion_label(who, identifier)),
             _heading(who, conversation))
 
 
@@ -2092,10 +2366,10 @@ def _start_label(who, identifier) -> str:
 
 
 def _start_view(who, identifier) -> tuple:
-    """The section's label, the box with what is kept, and the bar's heading."""
+    """The screen's status, the box with what is kept, and the bar's heading."""
     conversation = _load(who, identifier) if who and identifier else None
-    return (gr.update(label=_start_label(who, identifier)), _start_of(who, identifier),
-            _heading(who, conversation))
+    return (_section_status(_start_label(who, identifier), "Not set"),
+            _start_of(who, identifier), _heading(who, conversation))
 
 
 def _start_written(who, identifier, text) -> tuple:
@@ -2116,109 +2390,1200 @@ def _start_written(who, identifier, text) -> tuple:
     return _start_view(who, identifier) + (ui.notice(note),)
 
 
-# -- the thread's generation settings ----------------------------------------- #
+# --------------------------------------------------------------------------- #
+# The Conversation pop-up, screen by screen
+# --------------------------------------------------------------------------- #
 #
-# Kept with the thread (mc_llm_generation) and read where every request in it
-# is built, so these controls only have to show what is kept and keep what is
-# moved: nothing a reply is sent with comes from them.
+# The pop-up is screens, one step at a time (2026-12-05: "the views are hard to
+# navigate ... top layer to nest"). Which screen shows is the page's
+# (javascript/llm_studio.js keeps the steps); what each screen shows is drawn
+# here. The cards on top are HTML with presses the page reads: ``data-mc-go``
+# steps into a screen, ``data-mc-long`` opens the shared sheet's large box over
+# the hidden text box it names (``window.mcSheet.prompt``), ``data-mc-system``
+# opens the full-window system prompt editor, ``data-mc-ask`` asks before a
+# delete and ``data-mc-press`` presses the hidden button it names. Every
+# change still goes through a Gradio component or a nomination, as before.
+
+CHEVRON = ('<svg class="mc-llm-chevron" viewBox="0 0 24 24" width="18" height="18" '
+           'aria-hidden="true" focusable="false" fill="none" stroke="currentColor" '
+           'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+           '<path d="M9 6l6 6-6 6"/></svg>')
+"""The mark at the end of a row that steps in. Drawn, never typed (the Lobe trap)."""
+
+PENCIL = ('<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" '
+          'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+          'stroke-linejoin="round"><path d="M12 20h9"/>'
+          '<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>')
+
+GREETING_BOX = ui.ident("chat", "greeting")
+CONTEXT_BOX = ui.ident("chat", "character-context")
+WORDS_BOX = ui.ident("chat", "injection-words")
+ABOUT_BOX = ui.ident("chat", "persona-about")
+"""The hidden boxes a row opens in the shared sheet's large box, by element id.
+The boxes stay in the page (``mc-llm-long-box`` hides them by the stylesheet,
+never by Gradio's ``visible``, which takes a component out of the page): the
+sheet's Done writes the box as typing would, and Gradio hears it."""
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+           "Dec")
 
 
-def _generation_control(setting, value):
-    """One control of the Generation section, opened on ``value``.
+def _screen_title(text: str = "Conversation") -> str:
+    """The pop-up's heading. The page writes each screen's title into it."""
+    return f'<h2 class="{ui.PREFIX}-screen-title">{ui.escape(text)}</h2>'
 
-    Out of Forge's ``ui-config.json``, as the seed box is (:func:`ui.seed_box`):
-    the host writes a labelled control's stored value -- and a slider's range --
-    back over what is built, and these share their labels with other controls
-    in LLM Studio's tab. Their values are the thread's and nothing else's.
+
+def _card_title(text: str) -> str:
+    return f'<h3 class="{ui.PREFIX}-card-title">{ui.escape(text)}</h3>'
+
+
+def _nav(where: str) -> str:
+    """Where the pop-up goes once a handler is done: ``top`` or ``back`` a step.
+
+    Stamped, because Gradio applies a string equal to the one a component holds
+    as no change at all, and two saves in a row must both move the pop-up.
     """
-    ident = ui.ident("chat", "generation-" + setting.key.replace("_", "-"))
-    if setting.key == "seed":
-        return ui.seed_box(info=setting.info, value=value, elem_id=ident)
-    control = gr.Slider(label=setting.label, minimum=setting.minimum,
-                        maximum=setting.maximum, step=setting.step, value=value,
-                        info=setting.info or None, elem_id=ident)
+    import time
+
+    return (f'<span class="{ui.PREFIX}-nav" data-mc-nav="{ui.escape(where)}" '
+            f'data-mc-stamp="{time.monotonic_ns()}" hidden></span>')
+
+
+def _when(updated) -> str:
+    """When a thread was last written to, as a person says it."""
+    import datetime
+
+    try:
+        stamp = float(updated or 0)
+        if stamp <= 0:
+            return ""
+        moment = datetime.datetime.fromtimestamp(stamp)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+    today = datetime.date.today()
+    day = moment.date()
+    if day == today:
+        return f"today {moment:%H:%M}"
+    if day == today - datetime.timedelta(days=1):
+        return "yesterday"
+    month = _MONTHS[day.month - 1]
+    return f"{day.day} {month}" if day.year == today.year else f"{day.day} {month} {day.year}"
+
+
+def _go_row(where: str, label: str, status: str = "", on: bool = False, also: str = "") -> str:
+    """A row that steps into the screen ``where``: its name, what is in it, a chevron."""
+    prefix = ui.PREFIX
+    said = (f'<span class="{prefix}-go-status" data-on="{"true" if on else "false"}">'
+            f'{ui.escape(status)}</span>' if status else "")
+    lit = f'<span class="{prefix}-go-on">{ui.escape(also)}</span>' if also else ""
+    return (f'<button type="button" class="{prefix}-go-row" data-mc-go="{ui.escape(where)}">'
+            f'<span class="{prefix}-go-text"><span class="{prefix}-go-label">{ui.escape(label)}</span>'
+            f'{said}{lit}</span>{CHEVRON}</button>')
+
+
+def _long_row(box: str, label: str, text, empty: str, *, title: str = "", subtitle: str = "",
+              placeholder: str = "") -> str:
+    """A long text as one row: its name and its beginning. A tap opens the
+    shared sheet's large box on the hidden box ``box`` (the page's)."""
+    prefix = ui.PREFIX
+    words = " ".join(str(text or "").split())
+    attributes = (f'data-mc-long="{ui.escape(box)}" '
+                  f'data-mc-long-title="{ui.escape(title or label)}"')
+    if subtitle:
+        attributes += f' data-mc-long-subtitle="{ui.escape(subtitle)}"'
+    if placeholder:
+        attributes += f' data-mc-long-placeholder="{ui.escape(placeholder)}"'
+    return (f'<button type="button" class="{prefix}-go-row {prefix}-long-row" '
+            f'aria-haspopup="dialog" {attributes}>'
+            f'<span class="{prefix}-go-text"><span class="{prefix}-go-label">{ui.escape(label)}</span>'
+            f'<span class="{prefix}-go-status" data-empty="{"false" if words else "true"}">'
+            f'{ui.escape(_short(words, 90) if words else empty)}</span></span>{CHEVRON}</button>')
+
+
+def _section_status(label, bare: str = "Off", on=None) -> str:
+    """What a section of More has in force, under its title: the part of its
+    label after the name (``Emotion · happy`` is ``happy``), else ``bare``.
+
+    Drawn in the accent while something is in force -- not when it says Off
+    (``Emotion · Off``, ``Injection · 3 words, off``) -- unless ``on`` says
+    otherwise: a reading such as the context window's is never "on"."""
+    prefix = ui.PREFIX
+    text = str(label or "")
+    _, cut, value = text.partition(" · ")
+    said = value if cut else bare
+    if not said:
+        return f'<div class="{prefix}-section-status"></div>'
+    if on is None:
+        on = bool(cut) and value != "Off" and not value.endswith(", off")
+    return (f'<div class="{prefix}-section-status">'
+            f'<span class="{prefix}-section-value" data-on="{"true" if on else "false"}">'
+            f'{ui.escape(said)}</span></div>')
+
+
+# -- on top: this thread --------------------------------------------------------- #
+
+
+def _starred(who, identifier) -> bool:
+    try:
+        return bool(who and identifier) and str(identifier) in _chats().pinned(who)
+    except Exception:
+        logger.debug("Model Chain: could not read the starred threads", exc_info=True)
+        return False
+
+
+def _thread_card(who, identifier, conversation=None) -> str:
+    """The thread open: its title, how long it is and when, its star and a pencil."""
+    prefix = ui.PREFIX
+    if conversation is None and who and identifier:
+        conversation = _load(who, identifier)
+    if conversation is None:
+        hint = "+ New thread starts one." if who else "Choose who you are talking to first."
+        return (_card_title("Thread")
+                + f'<div class="{prefix}-thread-now"><span class="{prefix}-go-text">'
+                  f'<span class="{prefix}-go-label">No thread open</span>'
+                  f'<span class="{prefix}-go-status">{hint}</span></span></div>')
+    count = len(conversation.messages)
+    when = _when(getattr(conversation, "updated", 0))
+    meta = (f"{count} message{'' if count == 1 else 's'}" + (f" · {when}" if when else "")
+            if count else "No messages yet")
+    pinned = _starred(who, conversation.identifier)
+    star_says = "Remove from favourites" if pinned else "Add to favourites"
+    whose, thread = ui.escape(who), ui.escape(conversation.identifier)
+    return (_card_title("Thread")
+            + f'<div class="{prefix}-thread-now">'
+              f'<span class="{prefix}-go-text"><span class="{prefix}-go-label">'
+              f'{ui.escape(conversation.title)}</span>'
+              f'<span class="{prefix}-go-status">{ui.escape(meta)}</span></span>'
+              f'<button type="button" class="{prefix}-thread-star" data-character="{whose}" '
+              f'data-thread="{thread}" aria-pressed="{"true" if pinned else "false"}" '
+              f'aria-label="{star_says}" title="{star_says}">'
+              f'{STAR.format(fill="currentColor" if pinned else "none")}</button>'
+              f'<button type="button" class="{prefix}-thread-rename" '
+              f'data-mc-press="{ui.ident("chat", "rename-start")}" '
+              f'aria-label="Rename this thread" title="Rename this thread">{PENCIL}</button></div>')
+
+
+def _thread_danger(who, identifier, conversation=None) -> str:
+    """The Threads screen's Danger zone: what a delete would take, asked first."""
+    prefix = ui.PREFIX
+    if conversation is None and who and identifier:
+        conversation = _load(who, identifier)
+    if conversation is None:
+        return ""
+    count = len(conversation.messages)
+    question = (f"Delete this thread and its {count} message{'' if count == 1 else 's'}?"
+                if count else "Delete this thread?")
+    return (_card_title("Danger zone")
+            + f'<div class="{prefix}-danger-question">{question}</div>'
+              f'<button type="button" class="{prefix}-danger-ask" data-mc-ask="thread">'
+              f'Delete “{ui.escape(conversation.title)}”…</button>')
+
+
+def _start_rename(who, identifier):
+    """The pencil: the title box, holding the title, and its Cancel and Save."""
+    conversation = _load(who, identifier) if who and identifier else None
+    if conversation is None:
+        return gr.update(visible=False), gr.update(visible=False)
+    return gr.update(value=conversation.title, visible=True), gr.update(visible=True)
+
+
+# -- on top: the system prompt --------------------------------------------------- #
+
+
+def _loaded_character(who):
+    try:
+        return _characters().load(who) if str(who or "").strip() else None
+    except Exception:
+        logger.debug("Model Chain: could not read a character", exc_info=True)
+        return None
+
+
+def _thread_adds(who, identifier) -> list:
+    """What the thread puts at the end of its system prompt, in a few words."""
+    adds = []
+    if not (who and identifier):
+        return adds
+    reading = _context_reading(who, identifier)
+    if reading and reading.get("summary"):
+        adds.append("a summary of earlier messages")
+    try:
+        import mc_llm_injection
+
+        record = _injection_record(who, identifier)
+        if record.prompt and mc_llm_injection.entries_of(record):
+            adds.append("word choice")
+    except Exception:
+        logger.debug("Model Chain: could not read this thread's injected words", exc_info=True)
+    emotion = _emotion_of(who, identifier)
+    try:
+        import mc_llm_emotions
+
+        steering = mc_llm_emotions.mode()
+    except Exception:
+        steering = "system"
+    if emotion and steering == "system":
+        adds.append(f"Emotion ({_short(emotion, 32)})")
+    state = _thread_state(who, identifier)
+    if state.thinks and state.model is not None and state.model.thinks:
+        adds.append(f"Thinking ({mc_llm_thinking.LEVEL_NAMES.get(state.level, state.level)})")
+    return adds
+
+
+def _system_card(who, identifier) -> str:
+    """The system prompt in force for the character, its beginning, and what the
+    thread adds to it. Edited in the full-window editor alone (2026-12-05)."""
+    import re
+
+    prefix = ui.PREFIX
+    loaded = _loaded_character(who)
+    if loaded is None:
+        return f'<div class="{prefix}-card-line">Choose who you are talking to first.</div>'
+    own = bool((loaded.system or "").strip())
+    source = (f"Override saved for {loaded.name}" if own
+              else f"Default, built from {loaded.name}’s Context and your persona")
+    preview = _short(re.sub(r"\n{2,}", "\n", _system_preview(loaded.name, loaded.context,
+                                                           loaded.system)), 150)
+    adds = _thread_adds(who, identifier)
+    return (f'<div class="{prefix}-card-line" data-own="{"true" if own else "false"}">'
+            f'{ui.escape(source)}</div>'
+            f'<p class="{prefix}-system-preview">{ui.escape(preview)}</p>'
+            + (f'<div class="{prefix}-card-line {prefix}-system-adds">This thread adds: '
+               f'{ui.escape(", ".join(adds))}</div>' if adds else ""))
+
+
+def _system_views(who, identifier, editing="", name="", greeting="", context="") -> list:
+    """The system card and the editor's rows, after the full-window editor saved
+    or restored a system prompt (the page presses for it)."""
+    return [_system_card(who, identifier), _character_texts(editing, name, greeting, context)]
+
+
+# -- on top: the character ------------------------------------------------------- #
+
+
+def _initial(name) -> str:
+    return (str(name or "").strip()[:1] or "?").upper()
+
+
+def _character_card(who) -> str:
+    """Who you are talking to; a tap steps into every character."""
+    prefix = ui.PREFIX
+    name = str(who or "").strip()
+    return (_card_title("Character")
+            + f'<button type="button" class="{prefix}-go-row {prefix}-who-row" '
+              f'data-mc-go="characters">'
+              f'<span class="{prefix}-initial" aria-hidden="true">{ui.escape(_initial(name))}</span>'
+              f'<span class="{prefix}-go-text"><span class="{prefix}-go-status">Talking to</span>'
+              f'<span class="{prefix}-go-label">{ui.escape(name or "No one yet")}</span></span>'
+              f'{CHEVRON}</button>')
+
+
+def _edit_label(who) -> str:
+    name = str(who or "").strip()
+    return f"Edit {name}" if name else "Edit"
+
+
+def _thread_count(name) -> int:
+    """How many threads a character has: its folder's chats, its records apart."""
+    try:
+        folder = _chats().folder(name)
+        if not folder.is_dir():
+            return 0
+        return sum(1 for path in folder.glob("*.json") if not path.name.startswith("."))
+    except Exception:
+        logger.debug("Model Chain: could not count a character's threads", exc_info=True)
+        return 0
+
+
+def _character_rows(who) -> str:
+    """Every character, its threads counted; a tap talks to it (the page
+    nominates the name into ``character_at``, :func:`_character_pressed`)."""
+    prefix = ui.PREFIX
+    names = _character_choices()
+    if not names:
+        return (f'<div class="{prefix}-thread-empty">No characters yet: + New character writes '
+                f'one.</div>')
+    rows = []
+    for name in names:
+        here = name == (who or "")
+        count = _thread_count(name)
+        meta = f"{count} thread{'' if count == 1 else 's'}" + (" · talking now" if here
+                                                              else "")
+        rows.append(f'<button type="button" class="{prefix}-character-row" '
+                    f'data-character="{ui.escape(name)}"'
+                    f'{" aria-current=" + chr(34) + "true" + chr(34) if here else ""}>'
+                    f'<span class="{prefix}-initial" aria-hidden="true">'
+                    f'{ui.escape(_initial(name))}</span>'
+                    f'<span class="{prefix}-go-text"><span class="{prefix}-go-label">'
+                    f'{ui.escape(name)}</span><span class="{prefix}-go-status">{meta}</span>'
+                    f'</span></button>')
+    return (f'<div class="{prefix}-character-list" role="list" aria-label="Characters">'
+            f'{"".join(rows)}</div>')
+
+
+def _character_pressed(who, nomination):
+    """A row of the character list, pressed: "Talking to" becomes that character,
+    and its change handler opens its thread (:func:`_select_character`)."""
+    import json
+
+    try:
+        asked = json.loads(nomination or "{}")
+    except ValueError:
+        return gr.update()
+    name = str(asked.get("character") or "").strip() if isinstance(asked, dict) else ""
+    if not name or name == (who or ""):
+        return gr.update()
+    found = _character_choices()
+    if name not in found:
+        return gr.update()
+    return gr.update(choices=found, value=name)
+
+
+def _character_texts(editing, name="", greeting="", context="") -> str:
+    """The editor's long texts as rows: Greeting and Context open the shared
+    sheet's large box, the system prompt the full-window editor -- only for a
+    character on disk, whose prompt the editor reads and writes."""
+    prefix = ui.PREFIX
+    existing = str(editing or "").strip()
+    whose = str(name or "").strip() or existing or "New character"
+    rows = [_long_row(GREETING_BOX, "Greeting", greeting, "Empty", subtitle=whose),
+            _long_row(CONTEXT_BOX, "Context", context, "Who the character is.",
+                      subtitle=whose, placeholder="Who the character is.")]
+    if existing:
+        loaded = _loaded_character(existing)
+        own = bool(loaded is not None and (loaded.system or "").strip())
+        said = "Override saved" if own else "Default, built from Context and your persona"
+        rows.append(f'<button type="button" class="{prefix}-go-row {prefix}-long-row" '
+                    f'aria-haspopup="dialog" data-mc-system="{ui.escape(existing)}">'
+                    f'<span class="{prefix}-go-text"><span class="{prefix}-go-label">'
+                    f'System prompt</span><span class="{prefix}-go-status">{said}</span></span>'
+                    f'{CHEVRON}</button>')
+    title = f"Edit {existing}" if existing else "New character"
+    return (f'<div class="{prefix}-character-texts" data-mc-title="{ui.escape(title)}">'
+            f'{"".join(rows)}</div>')
+
+
+def _character_danger(editing) -> str:
+    """The editor's Danger zone. A delete takes the character's file and
+    picture; its threads stay in their folder (``CharacterStore.delete``)."""
+    prefix = ui.PREFIX
+    existing = str(editing or "").strip()
+    if not existing:
+        return ""
+    return (_card_title("Danger zone")
+            + f'<div class="{prefix}-danger-question">Delete {ui.escape(existing)}? The character '
+              f'file and picture go; the threads stay on disk.</div>'
+              f'<button type="button" class="{prefix}-danger-ask" data-mc-ask="character">'
+              f'Delete {ui.escape(existing)}…</button>')
+
+
+# -- on top: More, and its six sections ------------------------------------------ #
+
+
+def _injection_status(who, identifier) -> tuple[str, bool]:
+    label = _injection_label(who, identifier)
+    _, cut, value = label.partition(" · ")
+    on = bool(cut) and not value.endswith(", off")
+    return (value if cut else "Off"), on
+
+
+def _more_row(who, identifier) -> str:
+    """The top's last row: More, what is in it, and what of it is on."""
+    on = []
+    emotion = _emotion_of(who, identifier)
+    if emotion:
+        on.append(f"Emotion ({_short(emotion, 32)})")
+    if _start_of(who, identifier):
+        on.append("Start reply with")
+    if _injection_status(who, identifier)[1]:
+        on.append("Injection")
+    return _go_row("more", "More",
+                   "Emotion, Start reply with, Context window, Injection, Voice, You",
+                   also=("On: " + ", ".join(on)) if on else "")
+
+
+def _more_rows(who, identifier) -> str:
+    """More's six sections, each a row saying what it has in force."""
+    emotion = _emotion_of(who, identifier)
+    start = _start_of(who, identifier)
+    reading = _context_reading(who, identifier)
+    if reading:
+        context = (f"{int(reading.get('used') or 0):,} of {int(reading.get('limit') or 0):,} "
+                   f"tokens" + (" · summary" if reading.get("summary") else ""))
+    else:
+        context = "No thread open"
+    injection, injected = _injection_status(who, identifier)
+    rows = [("emotion", "Emotion", _short(emotion, 40) if emotion else "Off", bool(emotion)),
+            ("start", "Start reply with", _short(start, 40) if start else "Not set", bool(start)),
+            ("context", "Context window", context, False),
+            ("injection", "Injection", injection, injected),
+            ("voice", "Voice", "Dictation and reading aloud", False),
+            ("you", "You", "Your name, picture and about you", False)]
+    return (f'<div class="{ui.PREFIX}-more-list">'
+            + "".join(_go_row(where, label, status, on) for where, label, status, on in rows)
+            + "</div>")
+
+
+def _words_row(words) -> str:
+    """Injection's Words as a row: a tap opens them in the shared sheet's large box."""
+    return _long_row(WORDS_BOX, "Words", words, "None yet", title="Injection words",
+                     subtitle="One a line. A strength after a word: +2 if none, -4 to make "
+                              "it rarer, ban to never use it.",
+                     placeholder="rain +2\nlantern\ntapestry -4\ndelve ban")
+
+
+def _about_row(description) -> str:
+    """You's About you as a row: a tap opens it in the shared sheet's large box."""
+    return _long_row(ABOUT_BOX, "About you", description, "Empty", subtitle="You")
+
+
+def _conversation_cards(who, identifier) -> list:
+    """The cards on top and the lists a step in, in ``cards``' order: the thread,
+    the system prompt, the character, Edit, More and its rows, the characters,
+    the thread's Danger zone, and whether there are favourites."""
+    conversation = _load(who, identifier) if who and identifier else None
+    return [_thread_card(who, identifier, conversation), _system_card(who, identifier),
+            _character_card(who), gr.update(value=_edit_label(who), interactive=bool(who)),
+            _more_row(who, identifier), _more_rows(who, identifier), _character_rows(who),
+            _thread_danger(who, identifier, conversation), _favourites_section()]
+
+
+# -- the thread's generation settings, and the model's defaults -------------------- #
+#
+# A thread keeps its own choices, a model its defaults (mc_llm_generation), and
+# both are read where every request is built: these controls show what is in
+# force and keep what is moved, nothing more. The same controls are built twice
+# -- the thread's, on top and in More settings, and the model's defaults -- and
+# each set is drawn whole by one function, in one order.
+
+MORE_DRAWN = ("more_context", "more_thinking", "thinking_state", "thinking_length",
+              "keep_thinking", "presence_penalty", "repeat_penalty", "frequency_penalty",
+              "repeat_last_n", "dry_on", "dry", "dry_multiplier", "dry_allowed_length",
+              "dry_base", "dry_penalty_last_n", "dynatemp_range", "xtc_probability",
+              "xtc_threshold", "seed_mode", "seed", "more_bar", "more_bar_line")
+"""More settings, in the order drawn (:func:`_more_settings` builds them)."""
+
+THREAD_DRAWN = (("head", "thinking") + mc_llm_generation.TOP_KEYS
+                + ("reply_tokens", "more_row", "bar", "bar_line") + MORE_DRAWN)
+"""What :func:`_generation_view` answers, in order: the Generation card and its
+More settings."""
+
+DEFAULTS_DRAWN = (("model", "thinking", "line") + mc_llm_generation.TOP_KEYS
+                  + ("reply_tokens", "more_row", "bar", "bar_line", "foot") + MORE_DRAWN)
+"""What :func:`_defaults_view` answers, in order: the model's defaults and theirs."""
+
+GENERATION_CHOSEN = (("thinking",) + mc_llm_generation.TOP_KEYS
+                     + ("reply_tokens", "thinking_length", "keep_thinking", "presence_penalty",
+                        "repeat_penalty", "frequency_penalty", "repeat_last_n", "dry_on",
+                        "dry_multiplier", "dry_allowed_length", "dry_base",
+                        "dry_penalty_last_n", "dynatemp_range", "xtc_probability",
+                        "xtc_threshold", "seed_mode", "seed"))
+"""The controls that keep something when a person moves them."""
+
+REREAD_KEYS = frozenset({"thinking", "keep_thinking"})
+"""Controls whose change can be a new front for every later prompt: the effort
+is written into the prompt's first line, and keeping earlier thinking sends the
+past replies' reasoning back. The status line follows the read that follows."""
+
+MORE_OWN = (mc_llm_generation.LENGTH_KEY, mc_llm_generation.KEEP_KEY) + mc_llm_generation.MORE_KEYS
+
+DRY_FLOOR = 0.05
+"""DRY's Strength slider starts here: its switch is what turns it off."""
+
+SEED_MODES = (("New each reply", "new"), ("Same every reply", "same"))
+
+LABELS = {
+    "temperature": ("Temperature", ""),
+    "top_p": ("Top-p", ""),
+    "top_k": ("Top-k", ""),
+    "min_p": ("Min-p", ""),
+    "presence_penalty": ("Presence penalty", "A word already used is less likely again. 0 = off"),
+    "repeat_penalty": ("Repeat penalty", "Lowers words seen within the range. 1 = off"),
+    "frequency_penalty": ("Frequency penalty",
+                          "The more a word is used, the less likely. 0 = off"),
+    "repeat_last_n": ("Penalty range", "How far back the penalties look. 0 = off"),
+    "dry_multiplier": ("Strength", "0.8 is a usual start"),
+    "dry_allowed_length": ("Allowed length", "Repeated before it starts"),
+    "dry_base": ("Base", "How fast it grows with the run"),
+    "dry_penalty_last_n": ("Range", "How far back DRY looks. 0 = off"),
+    "dynatemp_range": ("Dynamic temperature",
+                       "Up or down by this, higher where the model is unsure"),
+    "xtc_probability": ("XTC", "How often the likeliest words are dropped"),
+    "xtc_threshold": ("XTC threshold", "Words likelier than this can be dropped"),
+}
+"""Each slider's label and the line under it, as the pop-up shows them."""
+
+NAMES = {"thinking": "Thinking", "thinking_length": "Thinking length",
+         "keep_thinking": "Keep earlier thinking", "seed": "Seed"}
+"""What a setting is called where it is named alone (the bar's line)."""
+
+_CARD_LEVEL = {"qwen4exp": "high"}
+"""A card's own thinking default, which the notes name: Qwen4's is High. The
+default kept is Off, at the user's word ("keep off as default")."""
+
+
+def _setting_name(key: str) -> str:
+    setting = mc_llm_generation.BY_KEY.get(key)
+    return NAMES.get(key) or (setting.label if setting is not None else key)
+
+
+def _marked(label: str, own: bool, mode: str) -> str:
+    """A control's label, saying when its value is the thread's own (or, for
+    the defaults, yours) rather than what it would be anyway."""
+    if not own:
+        return label
+    return f"{label} · {'this thread’s own' if mode == 'thread' else 'yours'}"
+
+
+CHOSEN_TRIGGER = ui.CHOSEN_TRIGGER
+"""LLM Studio's one rule for a kept control's event (:data:`mc_llm_ui.CHOSEN_TRIGGER`)."""
+
+
+def _chosen_events(control) -> list:
+    """The events a control keeps its value on: a person moving it (``input``,
+    never the server drawing it), and a slider's release as well, so the value
+    kept is the last one whichever request lands last."""
+    events = [control.input]
+    if isinstance(control, gr.Slider):
+        events.append(control.release)
+    return events
+
+
+def _which(mode: str) -> str:
+    return "generation" if mode == "thread" else "defaults"
+
+
+def _thinking_control(mode: str):
+    """Thinking: Off, Low, High, Extra high -- shown for a model that thinks."""
+    control = gr.Radio(
+        choices=[(mc_llm_thinking.LEVEL_NAMES[level], level)
+                 for level in mc_llm_thinking.LEVELS],
+        value=mc_llm_thinking.DEFAULT_LEVEL, visible=False, interactive=True,
+        label="Thinking" if mode == "thread" else "Thinking for new threads",
+        elem_id=ui.ident("chat", _which(mode) + "-thinking"),
+        elem_classes=ui.classes("thinking-levels"))
     control.do_not_save_to_config = True
     return control
 
 
-def _generation_record(who, identifier) -> dict:
-    """What the thread chose; ``{}`` for none, or when it cannot be read."""
-    import mc_llm_generation
+def _generation_control(setting, mode: str):
+    """One slider of Generation or More settings, for the thread or the defaults.
 
-    if not who or not identifier:
-        return {}
+    Out of Forge's ``ui-config.json``, as the seed box is (:func:`ui.seed_box`):
+    the host writes a labelled control's stored value -- and a slider's range --
+    back over what is built, and these share their labels with other controls
+    in LLM Studio's tab. Their values are the thread's or the model's, and
+    nothing else's.
+    """
+    label, info = LABELS.get(setting.key, (setting.label, ""))
+    minimum = DRY_FLOOR if setting.key == "dry_multiplier" else setting.minimum
+    value = mc_llm_generation.value_of(setting, setting.default)
+    control = gr.Slider(label=label, minimum=minimum, maximum=setting.maximum,
+                        step=setting.step, value=max(value, minimum), info=info or None,
+                        elem_id=ui.ident("chat", _which(mode) + "-"
+                                         + setting.key.replace("_", "-")))
+    control.do_not_save_to_config = True
+    return control
+
+
+def _length_choices(lengths, value, recommended) -> list:
+    """``(label, value)`` for a length list: the lengths, and the value in force
+    when it is not one of them, the recommended one said."""
+    found = sorted(set(int(length) for length in lengths) | {int(value)})
+    return [(f"{length:,} tokens" + (" · recommended" if length == recommended else ""),
+             length) for length in found]
+
+
+def _reply_control(mode: str):
+    """Reply length: up to 131,072 tokens, never more than the context."""
+    lengths = mc_llm_generation.REPLY_LENGTHS
+    control = gr.Dropdown(label="Reply length", choices=_length_choices(lengths, 512, 512),
+                          value=512, interactive=True, min_width=0,
+                          elem_id=ui.ident("chat", _which(mode) + "-reply-tokens"))
+    control.do_not_save_to_config = True
+    return control
+
+
+def _more_settings(mode: str) -> dict:
+    """More settings: the thinking's length and its keeping (a model that thinks),
+    repetition, DRY, variety and the seed, by the keys :data:`MORE_DRAWN` names."""
+    built = {}
+    which = _which(mode)
+    built["more_context"] = gr.HTML("", elem_id=ui.ident("chat", which + "-more-context"))
+    with gr.Column(visible=False, elem_classes=ui.classes("more-group")) as thinking_group:
+        built["thinking_state"] = gr.HTML(_card_title("Thinking"))
+        built["thinking_length"] = gr.Dropdown(
+            label="Thinking length",
+            choices=_length_choices(mc_llm_thinking.LENGTHS, mc_llm_thinking.DEFAULT_LENGTH,
+                                    mc_llm_thinking.DEFAULT_LENGTH),
+            value=mc_llm_thinking.DEFAULT_LENGTH, interactive=True, min_width=0,
+            info="The most it may think before the answer starts. The answer then has its "
+                 "own Reply length.",
+            elem_id=ui.ident("chat", which + "-thinking-length"))
+        built["keep_thinking"] = gr.Checkbox(
+            label="Keep earlier thinking", value=True,
+            elem_id=ui.ident("chat", which + "-keep-thinking"))
+    built["more_thinking"] = thinking_group
+    with gr.Column(elem_classes=ui.classes("more-group")):
+        gr.HTML(_card_title("Repetition"))
+        for key in ("presence_penalty", "repeat_penalty", "frequency_penalty", "repeat_last_n"):
+            built[key] = _generation_control(mc_llm_generation.BY_KEY[key], mode)
+    with gr.Column(elem_classes=ui.classes("more-group")):
+        built["dry_on"] = gr.Checkbox(label="DRY", value=False,
+                                      info="Stops runs of words it has already written",
+                                      elem_id=ui.ident("chat", which + "-dry"))
+        with gr.Column(visible=False, elem_classes=ui.classes("more-dry")) as dry:
+            for key in ("dry_multiplier", "dry_allowed_length", "dry_base",
+                        "dry_penalty_last_n"):
+                built[key] = _generation_control(mc_llm_generation.BY_KEY[key], mode)
+        built["dry"] = dry
+    with gr.Column(elem_classes=ui.classes("more-group")):
+        gr.HTML(_card_title("Variety"))
+        for key in ("dynatemp_range", "xtc_probability", "xtc_threshold"):
+            built[key] = _generation_control(mc_llm_generation.BY_KEY[key], mode)
+    with gr.Column(elem_classes=ui.classes("more-group")):
+        built["seed_mode"] = gr.Radio(choices=list(SEED_MODES), value="new", label="Seed",
+                                      interactive=True,
+                                      elem_id=ui.ident("chat", which + "-seed-mode"),
+                                      elem_classes=ui.classes("seed-modes"))
+        built["seed"] = ui.seed_box(info="", label="Seed", value=mc_llm_generation.SAME_SEED,
+                                    minimum=0, visible=False,
+                                    elem_id=ui.ident("chat", which + "-seed"))
+    for control in built.values():
+        if isinstance(control, (gr.Dropdown, gr.Checkbox, gr.Radio)):
+            control.do_not_save_to_config = True
+    return built
+
+
+def _thread_state(who, identifier):
+    """The thread's settings in force (mc_llm_generation.thread_in_force), or the
+    package's own defaults when they cannot be read. Never raises."""
     try:
-        return mc_llm_generation.for_thread(who, identifier)
+        return mc_llm_generation.thread_in_force(who or "", identifier or "")
     except Exception:
         logger.debug("Model Chain: could not read this thread's generation settings",
                      exc_info=True)
-        return {}
+        return _fallback_state()
 
 
-def _generation_values(who, identifier) -> dict:
-    """Every setting's value for the thread, by key: its choice, else the default."""
-    import mc_llm_generation
+def _fallback_state():
+    values = {setting.key: mc_llm_generation.value_of(setting, setting.default)
+              for setting in mc_llm_generation.SETTINGS}
+    values.update({mc_llm_generation.THINKING_KEY: mc_llm_thinking.DEFAULT_LEVEL,
+                   mc_llm_generation.LENGTH_KEY: mc_llm_thinking.DEFAULT_LENGTH,
+                   mc_llm_generation.KEEP_KEY: True})
+    return mc_llm_generation.InForce(model=None, level=mc_llm_thinking.DEFAULT_LEVEL, own={},
+                                     base=dict(values), values=dict(values))
 
-    return mc_llm_generation.in_force(_generation_record(who, identifier),
-                                      mc_llm_generation.base())
+
+def _recommended_set(state) -> dict:
+    """The model's recommended values for the set the state uses, its thinking
+    keys among them."""
+    try:
+        found = mc_llm_generation.recommended(state.model)
+    except Exception:
+        logger.debug("Model Chain: could not read a model's recommended values", exc_info=True)
+        return dict(state.base)
+    values = dict(found["sets"].get(state.set) or found["sets"][mc_llm_generation.OFF_SET])
+    values.update(found["model"])
+    return values
 
 
-def _generation_label(who, identifier) -> str:
-    import mc_llm_generation
+def _context_tokens() -> int:
+    try:
+        return int(_context_size())
+    except Exception:
+        return 0
 
-    return mc_llm_generation.label(_generation_record(who, identifier))
+
+def _card_name(model) -> str:
+    """A thinking model's card's name (Qwen4), else the model's own."""
+    if model is None:
+        return ""
+    card = mc_llm_generation.RECOMMENDED.get(model.architecture, {})
+    return str(card.get("name") or model.name)
+
+
+def _think_note(model, level, mode: str) -> str:
+    """What a thinking level does, under the four choices."""
+    card = _card_name(model)
+    card_level = _CARD_LEVEL.get(getattr(model, "architecture", ""), "")
+    if level == "off":
+        note = ("No thinking: replies start at once." if mode == "defaults"
+                else "No thinking: the reply starts at once.")
+        if mode == "defaults" and card_level:
+            note += (f" {card}’s own default is "
+                     f"{mc_llm_thinking.LEVEL_NAMES[card_level]}.")
+    elif level == "low":
+        note = "A little thinking first, for quick answers."
+    elif level == "high":
+        note = "Thinks before it answers, for most things."
+        if card_level == "high":
+            note += f" {card}’s own default."
+    else:
+        note = "Thinks longest, where quality matters most."
+    if mode == "thread":
+        note += " Changing it reads the conversation again in the background."
+    return note
+
+
+def _keep_note(keep: bool, model) -> str:
+    if keep:
+        card = mc_llm_generation.RECOMMENDED.get(getattr(model, "architecture", ""), {})
+        return ("Earlier replies keep their thinking, so a new reply starts sooner."
+                + (f" {_card_name(model)}’s default."
+                   if card.get(mc_llm_generation.KEEP_KEY) else ""))
+    return ("Only the latest reply keeps its thinking: the conversation lasts longer in its "
+            "window, and each message reads the last reply again.")
+
+
+def _reply_note(state) -> str:
+    if state.thinks:
+        return ("The longest the answer may be. The thinking before it has a length of its "
+                "own, in More settings.")
+    tokens = _context_tokens()
+    return ("The longest one reply may be."
+            + (f" The conversation itself holds {tokens:,} tokens, set in Setup."
+               if tokens else ""))
+
+
+def _following(state) -> str:
+    """Where the thread's settings come from, under Generation's heading."""
+    model = state.model
+    if model is None:
+        return "This thread, from llama.cpp’s defaults: no model is chosen in Setup."
+    try:
+        source = ("your defaults" if mc_llm_generation.differing(model)
+                  else "the recommended values")
+    except Exception:
+        source = "the recommended values"
+    tail = (" with thinking" if state.thinks else " without thinking") if model.thinks else ""
+    return f"This thread, from {source} for {model.name}{tail}"
+
+
+def _generation_head(state) -> str:
+    """Generation's heading, its Defaults… and where the values come from."""
+    prefix = ui.PREFIX
+    head = (f'<div class="{prefix}-card-head">{_card_title("Generation")}'
+            f'<button type="button" class="{prefix}-card-link" data-mc-go="defaults">'
+            f'Defaults…</button></div>')
+    if state is None:
+        return head
+    return head + f'<div class="{prefix}-card-line">{ui.escape(_following(state))}</div>'
+
+
+def _more_settings_row(mode: str, state) -> str:
+    """The row into More settings: what is there, and how much of it is the
+    thread's own (or yours)."""
+    thinks = state is not None and state.model is not None and state.model.thinks
+    listed = ("Thinking, repetition, DRY, variety, seed" if thinks
+              else "Repetition, DRY, variety, seed")
+    count = sum(1 for key in MORE_OWN if state is not None and key in state.own)
+    if count:
+        listed += (f" · {count} this thread’s own" if mode == "thread"
+                   else f" · {count} yours")
+    return _go_row("generation-more" if mode == "thread" else "defaults-more", "More settings",
+                   listed)
+
+
+def _bar_line(state) -> str:
+    keys = state.own_keys()
+    names = [_setting_name(key) for key in keys]
+    if not keys:
+        return ""
+    if len(keys) == 1:
+        line = f"{names[0]} is this thread’s own."
+    elif len(keys) == 2:
+        line = f"{names[0]} and {names[1]} are this thread’s own."
+    else:
+        line = f"{len(keys)} settings are this thread’s own."
+    return f'<span class="{ui.PREFIX}-bar-text">{ui.escape(line)}</span>'
+
+
+def _defaults_bar_line(count: int) -> str:
+    if count <= 0:
+        return ""
+    line = ("1 setting differs from the recommended values." if count == 1
+            else f"{count} settings differ from the recommended values.")
+    return f'<span class="{ui.PREFIX}-bar-text">{line}</span>'
+
+
+def _differing(model) -> int:
+    try:
+        return mc_llm_generation.differing(model)
+    except Exception:
+        return 0
+
+
+def _top_values(state, mode: str, recommended: dict) -> dict:
+    """Thinking, the four, Reply length, the row into More settings and the bar."""
+    values, own, model = state.values, set(state.own), state.model
+    found = {"thinking": gr.update(
+        value=state.level, visible=bool(model is not None and model.thinks),
+        label=_marked("Thinking" if mode == "thread" else "Thinking for new threads",
+                      mc_llm_generation.THINKING_KEY in own, mode),
+        info=_think_note(model, state.level, mode))}
+    for key in mc_llm_generation.TOP_KEYS:
+        found[key] = gr.update(value=values.get(key),
+                               label=_marked(LABELS[key][0], key in own, mode))
+    reply = int(values.get("reply_tokens") or 512)
+    lengths = mc_llm_generation.choices_below(mc_llm_generation.REPLY_LENGTHS,
+                                              _context_tokens())
+    found["reply_tokens"] = gr.update(
+        value=reply, choices=_length_choices(lengths, reply, recommended.get("reply_tokens")),
+        label=_marked("Reply length", "reply_tokens" in own, mode),
+        **({"info": _reply_note(state)} if mode == "thread" else {}))
+    found["more_row"] = _more_settings_row(mode, state)
+    if mode == "thread":
+        found["bar"] = gr.update(visible=bool(state.own))
+        found["bar_line"] = _bar_line(state)
+    else:
+        count = _differing(model)
+        found["bar"] = gr.update(visible=count > 0)
+        found["bar_line"] = _defaults_bar_line(count)
+    return found
+
+
+def _more_values(state, mode: str, recommended: dict) -> dict:
+    """More settings, by the keys of :data:`MORE_DRAWN`."""
+    values, own, model = state.values, set(state.own), state.model
+    name = model.name if model is not None else ""
+    found = {}
+    if mode == "thread":
+        found["more_context"] = (f'<div class="{ui.PREFIX}-card-line">This thread'
+                                 + (f" · {ui.escape(name)}" if name else "") + "</div>")
+        thinking = (f"This thread thinks: {mc_llm_thinking.LEVEL_NAMES[state.level]}."
+                    if state.thinks
+                    else "This thread doesn’t think now. These apply when it does.")
+    else:
+        found["more_context"] = (f'<div class="{ui.PREFIX}-card-line">Defaults for '
+                                 f'{ui.escape(name or "llama.cpp")}</div>')
+        thinking = f"Used whenever a thread on {name} thinks."
+    found["more_thinking"] = gr.update(visible=bool(model is not None and model.thinks))
+    found["thinking_state"] = (_card_title("Thinking")
+                               + f'<div class="{ui.PREFIX}-card-line">{ui.escape(thinking)}</div>')
+    length = int(values.get(mc_llm_generation.LENGTH_KEY) or mc_llm_thinking.DEFAULT_LENGTH)
+    found["thinking_length"] = gr.update(
+        value=length,
+        choices=_length_choices(mc_llm_thinking.LENGTHS, length,
+                                recommended.get(mc_llm_generation.LENGTH_KEY)),
+        label=_marked("Thinking length", mc_llm_generation.LENGTH_KEY in own, mode))
+    keep = bool(values.get(mc_llm_generation.KEEP_KEY, True))
+    found["keep_thinking"] = gr.update(
+        value=keep, info=_keep_note(keep, model),
+        label=_marked("Keep earlier thinking", mc_llm_generation.KEEP_KEY in own, mode))
+    for key in ("presence_penalty", "repeat_penalty", "frequency_penalty", "repeat_last_n",
+                "dry_allowed_length", "dry_base", "dry_penalty_last_n", "dynatemp_range",
+                "xtc_probability"):
+        found[key] = gr.update(value=values.get(key),
+                               label=_marked(LABELS[key][0], key in own, mode))
+    dry = float(values.get("dry_multiplier") or 0)
+    found["dry_on"] = gr.update(value=dry > 0, label=_marked("DRY", "dry_multiplier" in own, mode))
+    found["dry"] = gr.update(visible=dry > 0)
+    found["dry_multiplier"] = gr.update(
+        value=max(dry, DRY_FLOOR) if dry > 0 else mc_llm_generation.DRY_ON,
+        label=_marked(LABELS["dry_multiplier"][0], "dry_multiplier" in own, mode))
+    xtc = float(values.get("xtc_probability") or 0)
+    found["xtc_threshold"] = gr.update(
+        value=values.get("xtc_threshold"), visible=xtc > 0,
+        label=_marked(LABELS["xtc_threshold"][0], "xtc_threshold" in own, mode))
+    seed = int(values.get("seed", -1) if values.get("seed") is not None else -1)
+    found["seed_mode"] = gr.update(value="new" if seed == -1 else "same",
+                                   label=_marked("Seed", "seed" in own, mode))
+    found["seed"] = gr.update(value=seed if seed != -1 else mc_llm_generation.SAME_SEED,
+                              visible=seed != -1)
+    if mode == "thread":
+        found["more_bar"] = gr.update(visible=bool(state.own))
+        found["more_bar_line"] = _bar_line(state)
+    else:
+        count = _differing(model)
+        found["more_bar"] = gr.update(visible=count > 0)
+        found["more_bar_line"] = _defaults_bar_line(count)
+    return found
+
+
+def _settled(found: dict, order, moved: str = "") -> list:
+    """``found`` in ``order``, with no value for the control a person is moving:
+    a slider still under a finger, or a box still being typed in, must not be
+    put back to the value of a request that left a moment ago."""
+    drawn = [found[key] for key in order]
+    if moved and moved in order:
+        place = order.index(moved)
+        update = drawn[place]
+        if isinstance(update, dict):
+            update = dict(update)
+            update.pop("value", None)
+            drawn[place] = update
+    return drawn
+
+
+def _thread_drawn(state, moved: str = "") -> list:
+    recommended = _recommended_set(state)
+    found = {"head": _generation_head(state)}
+    found.update(_top_values(state, "thread", recommended))
+    found.update(_more_values(state, "thread", recommended))
+    return _settled(found, THREAD_DRAWN, moved)
 
 
 def _generation_view(who, identifier) -> list:
-    """The section's label and every control, in ``mc_llm_generation.KEYS`` order."""
-    import mc_llm_generation
+    """Generation and its More settings for the thread, in :data:`THREAD_DRAWN` order."""
+    return _thread_drawn(_thread_state(who, identifier))
 
-    values = _generation_values(who, identifier)
-    return ([gr.update(label=_generation_label(who, identifier))]
-            + [values[key] for key in mc_llm_generation.KEYS])
+
+def _kept_as(state, key: str, value):
+    """``(setting, value)``: what a control's value is kept as. DRY's switch is
+    its strength (0 for off, the usual start for on); the seed's two choices are
+    -1 and a seed of the thread's own."""
+    if key == "dry_on":
+        return "dry_multiplier", (mc_llm_generation.DRY_ON if value else 0.0)
+    if key == "seed_mode":
+        if value == "same":
+            seed = state.values.get("seed")
+            seed = -1 if seed is None else int(seed)
+            return "seed", (seed if seed != -1 else mc_llm_generation.SAME_SEED)
+        return "seed", -1
+    return key, value
+
+
+def _front(state) -> dict:
+    """What of a thread's thinking is written into its prompt: the effort and
+    the keeping, never the length, which is the request's own."""
+    try:
+        fields = dict(mc_llm_generation.thinking_fields(state))
+    except Exception:
+        return {}
+    fields.pop("reasoning_budget_tokens", None)
+    return fields
+
+
+def _reread(who, identifier, before, after) -> None:
+    """Read the conversation again in the background when its prompt's front
+    changed (mc_llm_cache_update), as a change of emotion does. Never raises."""
+    if not (who and identifier) or _front(before) == _front(after):
+        return
+    try:
+        import mc_llm_conversation_ops as ops
+        from mc_llm_conversation_store import Key
+
+        ops.rewarm(Key(character=who, thread_id=identifier))
+    except Exception:
+        logger.debug("Model Chain: could not read the conversation again under its thinking",
+                     exc_info=True)
 
 
 def _generation_chosen(key: str):
-    """The handler for one control: keep what it says for the open thread.
+    """The handler for one control of the thread's: keep what it says.
 
-    Answers the section's label and the status line, which stays as it is
-    unless the choice could not be kept. Fired as the control moves and again
-    as it is let go (a slider's ``release``), so the last value is the one kept
-    whichever request arrives last.
+    Answers Generation and More settings whole and the status line, which stays
+    as it is unless the choice could not be kept. A value put back to what the
+    thread would have anyway is the thread's own no longer, and a box emptied
+    forgets the thread's choice.
     """
-    import mc_llm_generation
 
     def chosen(who, identifier, value):
+        before = _thread_state(who, identifier)
+        setting, kept = _kept_as(before, key, value)
         try:
-            record = mc_llm_generation.choose(who, identifier, key, value)
+            if kept is None:
+                mc_llm_generation.choose(who, identifier, setting, None)
+                after = _thread_state(who, identifier)
+            else:
+                after = mc_llm_generation.choose_value(who, identifier, setting, kept)
         except mc_llm_generation.Refused as refusal:
-            return gr.update(), ui.notice(str(refusal), "warn")
+            return _thread_drawn(before, key) + [ui.notice(str(refusal), "warn")]
         except Exception:
             logger.warning("Model Chain: a thread's generation setting could not be kept",
                            exc_info=True)
-            return gr.update(), ui.notice("That setting could not be kept.", "error")
-        return gr.update(label=mc_llm_generation.label(record)), gr.update()
+            return _thread_drawn(before, key) + [
+                ui.notice("That setting could not be kept.", "error")]
+        _reread(who, identifier, before, after)
+        return _thread_drawn(after, key) + [gr.update()]
 
     chosen.__name__ = f"_generation_chosen_{key}"
     return chosen
 
 
 def _generation_reset(who, identifier) -> list:
-    """Forget the thread's choices: every control back to its default."""
-    import mc_llm_generation
-
+    """Back to defaults: forget every choice of the thread's own."""
+    before = _thread_state(who, identifier)
     if not who or not identifier:
-        return _generation_view(who, identifier) + [
+        return _thread_drawn(before) + [
             ui.notice("Choose a character and a thread first.", "warn")]
     try:
         mc_llm_generation.reset(who, identifier)
     except Exception:
         logger.warning("Model Chain: a thread's generation settings could not be reset",
                        exc_info=True)
-        return _generation_view(who, identifier) + [
-            ui.notice("The settings could not be reset.", "error")]
-    return _generation_view(who, identifier) + [
-        ui.notice("This thread is back to its defaults.")]
+        return _thread_drawn(before) + [ui.notice("The settings could not be reset.", "error")]
+    after = _thread_state(who, identifier)
+    _reread(who, identifier, before, after)
+    return _thread_drawn(after) + [ui.notice("This thread is back to its defaults.")]
+
+
+def _generation_saved(who, identifier) -> list:
+    """Save as defaults: the thread's own values become its model's defaults --
+    its thinking the thinking new threads start with, the rest into the set for
+    the thinking it uses -- and are its own no longer."""
+    before = _thread_state(who, identifier)
+    if not who or not identifier:
+        return _thread_drawn(before) + [
+            ui.notice("Choose a character and a thread first.", "warn")]
+    try:
+        after = mc_llm_generation.save_as_defaults(who, identifier)
+    except mc_llm_generation.Refused as refusal:
+        return _thread_drawn(before) + [ui.notice(str(refusal), "warn")]
+    except Exception:
+        logger.warning("Model Chain: a thread's generation settings could not be saved as "
+                       "defaults", exc_info=True)
+        return _thread_drawn(before) + [
+            ui.notice("The settings could not be saved as defaults.", "error")]
+    name = after.model.name if after.model is not None else "this model"
+    return _thread_drawn(after) + [ui.notice(f"Saved as the defaults for {name}.")]
+
+
+def _defaults_model(model_key=None):
+    """The model whose defaults are shown: ``model_key``'s, else the one Setup runs."""
+    try:
+        current = mc_llm_generation.current()
+        if not model_key or (current is not None and current.key == model_key):
+            return current
+        for model in mc_llm_generation.known_models():
+            if model.key == model_key:
+                return model
+        return current
+    except Exception:
+        logger.debug("Model Chain: could not work out a model's defaults", exc_info=True)
+        return None
+
+
+def _defaults_choices(chosen) -> list:
+    """``(name, key)`` of the model Setup runs, then every model with defaults kept."""
+    models = []
+    try:
+        current = mc_llm_generation.current()
+        if current is not None:
+            models.append(current)
+        models.extend(mc_llm_generation.known_models())
+    except Exception:
+        logger.debug("Model Chain: could not list the models with defaults", exc_info=True)
+    if chosen is not None:
+        models.append(chosen)
+    seen, found = set(), []
+    for model in models:
+        if model.key not in seen:
+            seen.add(model.key)
+            found.append((model.name, model.key))
+    return found
+
+
+def _defaults_state(model):
+    """``model``'s defaults as the screen draws them: at the thinking new threads
+    start with, the user's values over its recommended ones -- and which differ."""
+    try:
+        defaults = mc_llm_generation.defaults_for(model)
+        recommended = mc_llm_generation.recommended(model)
+    except Exception:
+        logger.debug("Model Chain: could not read a model's defaults", exc_info=True)
+        return _fallback_state()
+    thinks = model is not None and model.thinks
+    level = (mc_llm_thinking.level_of(defaults["model"][mc_llm_generation.THINKING_KEY])
+             if thinks else mc_llm_thinking.DEFAULT_LEVEL)
+    name = mc_llm_generation.set_of(level) if thinks else mc_llm_generation.OFF_SET
+    values = dict(defaults["sets"].get(name) or defaults["sets"][mc_llm_generation.OFF_SET])
+    values.update(defaults["model"])
+    values[mc_llm_generation.THINKING_KEY] = level
+    base = dict(recommended["sets"].get(name)
+                or recommended["sets"][mc_llm_generation.OFF_SET])
+    base.update(recommended["model"])
+    own = {key: value for key, value in values.items() if key in base and base[key] != value}
+    return mc_llm_generation.InForce(model=model, level=level, own=own, base=base,
+                                     values=values)
+
+
+def _recommended_line(state) -> str:
+    model = state.model
+    if model is None:
+        line = "No model is chosen in Setup: llama.cpp’s defaults, 512 reply tokens."
+    elif model.thinks:
+        line = (f"Recommended: {_card_name(model)}’s card, its values "
+                f"{'with' if state.thinks else 'without'} thinking")
+    else:
+        line = "Recommended: what the model file names, else llama.cpp’s"
+    return f'<div class="{ui.PREFIX}-card-line">{ui.escape(line)}</div>'
+
+
+def _defaults_foot(state) -> str:
+    foot = ("New threads start from these, and a thread uses them for every setting it "
+            "hasn’t changed.")
+    if state.model is not None and state.model.thinks:
+        foot += " With thinking and without, each keeps its own values."
+    return f'<p class="{ui.PREFIX}-card-foot">{foot}</p>'
+
+
+def _defaults_drawn(state, moved: str = "") -> list:
+    recommended = _recommended_set(state)
+    model = state.model
+    found = {"model": gr.update(choices=_defaults_choices(model),
+                                value=model.key if model is not None else None),
+             "line": _recommended_line(state), "foot": _defaults_foot(state)}
+    found.update(_top_values(state, "defaults", recommended))
+    found.update(_more_values(state, "defaults", recommended))
+    return _settled(found, DEFAULTS_DRAWN, moved)
+
+
+def _defaults_view(model_key=None) -> list:
+    """The model's defaults, in :data:`DEFAULTS_DRAWN` order: the model Setup runs
+    unless another one with defaults kept is chosen."""
+    return _defaults_drawn(_defaults_state(_defaults_model(model_key)))
+
+
+def _defaults_chosen(key: str):
+    """The handler for one control of the defaults: keep it as the model's default
+    (in the set for the defaults' own thinking), or forget it when it is the
+    recommended value. A thread that follows the defaults follows the change,
+    and is read again when its prompt's front changed."""
+
+    def chosen(who, identifier, model_key, value):
+        model = _defaults_model(model_key)
+        state = _defaults_state(model)
+        before = _thread_state(who, identifier)
+        setting, kept = _kept_as(state, key, value)
+        try:
+            if setting in mc_llm_generation.MODEL_KEYS:
+                mc_llm_generation.set_default(model, setting, kept)
+            else:
+                mc_llm_generation.set_default(model, setting, kept, level=state.level)
+        except mc_llm_generation.Refused as refusal:
+            return _defaults_drawn(state, key) + [ui.notice(str(refusal), "warn")]
+        except Exception:
+            logger.warning("Model Chain: a model's generation default could not be kept",
+                           exc_info=True)
+            return _defaults_drawn(state, key) + [
+                ui.notice("That default could not be kept.", "error")]
+        _reread(who, identifier, before, _thread_state(who, identifier))
+        return _defaults_drawn(_defaults_state(model), key) + [gr.update()]
+
+    chosen.__name__ = f"_defaults_chosen_{key}"
+    return chosen
+
+
+def _defaults_reset(who, identifier, model_key=None) -> list:
+    """Back to recommended: forget every default of the model's that was changed."""
+    model = _defaults_model(model_key)
+    before = _thread_state(who, identifier)
+    if model is None:
+        return _defaults_drawn(_defaults_state(None)) + [
+            ui.notice("No model is chosen in Setup, so there are no defaults to reset.",
+                      "warn")]
+    try:
+        mc_llm_generation.reset_defaults(model)
+    except Exception:
+        logger.warning("Model Chain: a model's generation defaults could not be reset",
+                       exc_info=True)
+        return _defaults_drawn(_defaults_state(model)) + [
+            ui.notice("The defaults could not be reset.", "error")]
+    _reread(who, identifier, before, _thread_state(who, identifier))
+    return _defaults_drawn(_defaults_state(model)) + [
+        ui.notice(f"{model.name} is back to its recommended values.")]
 
 
 # -- injected words, and the control vector ---------------------------------------- #
@@ -2330,15 +3695,17 @@ def _vector_said(view) -> str:
 
 
 def _injection_view(who, identifier) -> list:
-    """The section's label and every control, in ``injection_drawn``'s order."""
+    """The screen's status and every control, in ``injection_drawn``'s order:
+    the words' row last, which opens them in the shared sheet's large box."""
     record = _injection_record(who, identifier)
     vector = _vector_view()
-    return [gr.update(label=_injection_label(who, identifier)), record.words, record.odds,
+    return [_section_status(_injection_label(who, identifier)), record.words, record.odds,
             record.prompt, _injection_read(who, identifier),
             gr.update(**_vector_choices(vector)),
             vector.get("strength", mc_llm_control_vector.DEFAULT_STRENGTH),
             gr.update(**_layer_slider(vector, "first_layer")),
-            gr.update(**_layer_slider(vector, "last_layer")), _vector_said(vector)]
+            gr.update(**_layer_slider(vector, "last_layer")), _vector_said(vector),
+            _words_row(record.words)]
 
 
 def _injection_saved(who, identifier, words, odds, prompt) -> list:
@@ -2516,7 +3883,7 @@ def _context_view(who, identifier, keep=None) -> list:
     slider = _keep_slider(reading)
     if keep is not None:
         slider["value"] = min(max(int(keep), 0), slider["maximum"])
-    return [gr.update(label=_context_label(reading)), _context_info(reading),
+    return [_section_status(_context_label(reading), "", on=False), _context_info(reading),
             gr.update(**slider), gr.update(**_summary_box(reading)),
             gr.update(visible=_compacting(reading)),
             _context_meter(who, identifier, reading)]
@@ -2605,28 +3972,12 @@ def _context_compact(who, identifier, keep, length):
         ui.notice(ended.get("status") or "Compacting ended.", kind)]
 
 
-# -- the thread lists, folded -------------------------------------------------- #
-
-
-def _favourites_label(count: int | None = None) -> str:
-    """``Favourites · N``: how many are starred, whoever they are with."""
-    if count is None:
-        count = len(_favourites_of_everyone())
-    return f"Favourites · {count}" if count else "Favourites"
+# -- Favourites ------------------------------------------------------------------ #
 
 
 def _favourites_section() -> dict:
-    """The Favourites section's label and whether it is there: not until one is starred."""
-    count = len(_favourites_of_everyone())
-    return gr.update(label=_favourites_label(count), visible=bool(count))
-
-
-def _thread_lists_folded() -> tuple:
-    """Favourites and Threads folded, as the pop-up opens: a list is opened to be
-    chosen from, never shown at the top level (2026-11-09)."""
-    count = len(_favourites_of_everyone())
-    return (gr.update(open=False, label=_favourites_label(count), visible=bool(count)),
-            gr.update(open=False))
+    """Whether the Favourites section is there: not until one is starred."""
+    return gr.update(visible=bool(_favourites_of_everyone()))
 
 
 def _cache_status(who, identifier):
@@ -2957,9 +4308,11 @@ def _open_conversation(who, identifier, filter_text="") -> list:
 
 def _persona_view() -> list:
     """You, as saved, as the pop-up opens: Settings or the other window may have
-    changed it, and a box showing a stale name is a Save that puts it back."""
+    changed it, and a box showing a stale name is a Save that puts it back.
+    About you's row last, which opens it in the shared sheet's large box."""
     person = _persona()
-    return [person.name, person.description, _face_value(_persona_face())]
+    return [person.name, person.description, _face_value(_persona_face()),
+            _about_row(person.description)]
 
 
 def _offer_attachment():
@@ -3150,16 +4503,12 @@ def _select_character(who, filter_text, typed=""):
         loaded = Character(name=who or "")
     _selected(who, identifier)
     note = f"{len(choices)} thread{'s' if len(choices) != 1 else ''}."
-    # The editor follows the selection. It is usually shut, and when it is not,
-    # leaving it bound to the character that *was* selected would have the next
-    # Save write this character's boxes over that character's file.
+    # The editor follows the selection. It is usually a screen away, and when
+    # it is not, leaving it bound to the character that *was* selected would
+    # have the next Save write this character's boxes over that one's file.
     return ([_thread_rows(who, filter_text, identifier), identifier, lifted]
             + _refresh(conversation, note)
-            + [loaded.name, loaded.context, loaded.greeting, loaded.system,
-               loaded.name or NOT_EDITING,
-               _system_preview(loaded.name, loaded.context, loaded.system),
-               _face_value(_character_face(loaded.name))]
-            + _voice_fields(loaded))
+            + _editor_core(loaded, loaded.name or NOT_EDITING))
 
 
 def _open_thread(who, identifier, typed=""):
@@ -3225,27 +4574,27 @@ def _lift(who, identifier, conversation, typed):
 
 
 def _new_thread(who, filter_text):
-    """Start a thread with ``who``: greeted, opened, the pop-up put away.
+    """Start a thread with ``who``: greeted and opened, the pop-up left open on
+    its card (the thread card on top is drawn again after this).
 
-    At the default generation settings, whichever thread was open (2026-11-09:
-    "It should be default until I override for a thread").
+    At the model's defaults, whichever thread was open (2026-11-09: "It should
+    be default until I override for a thread").
     """
+    stay = [gr.update()] * len(_close_screens())
     if not who:
         return ([gr.update(), ""]
-                + _refresh(None, "Choose a character first.", "warn")
-                + _screens("threads"))  # stay where the message can be read
+                + _refresh(None, "Choose a character first.", "warn") + stay)
     import mc_llm_conversation_service as service
 
     outcome = _command(service.CREATE_THREAD, who, "")
     if not outcome.get("ok"):
         note, kind = _refused(outcome)
-        return ([gr.update(), ""] + _refresh(None, note, kind) + _screens("threads"))
+        return ([gr.update(), ""] + _refresh(None, note, kind) + stay)
     identifier = (outcome.get("resulting_conversation") or {}).get("thread_id", "")
     conversation = _load(who, identifier)
     _selected(who, identifier)
     return ([_thread_rows(who, filter_text, identifier), identifier]
-            + _refresh(conversation, "New thread.")
-            + _close_screens())
+            + _refresh(conversation, "New thread.") + stay)
 
 
 def _greet(conversation, who: str) -> None:
@@ -3801,7 +5150,8 @@ def _follow(outcome, who, identifier, typed="", clearing: bool = False):
                    LLM_IDLE, _token(settled))
             return
         _provisional(working, target, text)
-        rows, positions = _view(working)
+        thinking = state.get("generated_thinking") or ""
+        rows, positions = _view(working, {target: thinking} if thinking else None)
         yield (operation_id, rows, positions,
                "" if first and clearing else gr.update(),
                SENT if first and clearing else gr.update(),
@@ -4151,22 +5501,33 @@ def _blank_character():
     return Character(name="")
 
 
-def _editor_fields(character, editing: str, note: str, kind: str = "info") -> list:
-    """One state of the editor, in the order the outputs are wired.
+def _editor_core(character, editing: str) -> list:
+    """The editor drawn for ``character``, bound to ``editing``, in the order the
+    outputs are wired (``editor_core``): the rows over its long texts, what it
+    is bound to, its boxes, Save's words, its Danger zone, its picture and its
+    voice.
 
-    Every handler that touches the editor returns this, so none of them can
+    Every handler that touches the editor answers this, so none of them can
     leave the name box and the character being written to describing two
-    different characters. The generation settings are not in it: they are the
-    thread's (:mod:`mc_llm_generation`), drawn by the Generation section.
+    different characters. The system prompt is not among the boxes: it is
+    edited in the full-window editor alone (2026-12-05), and Save leaves the
+    one on disk as it is. The generation settings are the thread's
+    (:mod:`mc_llm_generation`).
     """
-    return [gr.update(visible=True), editing,
-            character.name, character.context, character.greeting, character.system or "",
-            _system_preview(character.name, character.context, character.system),
-            ui.notice(note, kind),
-            # The picture this character has, if it has one. Read off disk with
-            # everything else so the box cannot end up showing the face of the
-            # character that *was* open in the editor.
-            _face_value(_character_face(character.name))] + _voice_fields(character)
+    existing = bool(str(editing or "").strip())
+    return ([_character_texts(editing, character.name, character.greeting, character.context),
+             editing, character.name, character.context, character.greeting,
+             gr.update(value="Save character" if existing else "Create character"),
+             gr.update(visible=existing), _character_danger(editing),
+             # The picture this character has, if it has one. Read off disk
+             # with everything else so the box cannot end up showing the face
+             # of the character that *was* open in the editor.
+             _face_value(_character_face(character.name))] + _voice_fields(character))
+
+
+def _editor_fields(character, editing: str, note: str, kind: str = "info") -> list:
+    """:func:`_editor_core` and the status line: the order ``editor`` is wired in."""
+    return _editor_core(character, editing) + [ui.notice(note, kind)]
 
 
 def _voice_engine_fields(existing_name: str, voice, delivery: dict) -> dict:
@@ -4233,9 +5594,8 @@ def _blank_voice_fields() -> list:
 
 
 def _closed_editor(note: str, kind: str = "info") -> list:
-    """The editor shut, with everything in it left exactly as it was."""
-    return ([gr.update(visible=False), gr.update()] + [gr.update()] * 5
-            + [ui.notice(note, kind), gr.update()] + _blank_voice_fields())
+    """The editor left exactly as it was, and a word on the status line."""
+    return [gr.update()] * 9 + _blank_voice_fields() + [ui.notice(note, kind)]
 
 
 def _system_preview(name, context, system) -> str:
@@ -4266,25 +5626,6 @@ def _system_preview(name, context, system) -> str:
         return ""
 
 
-def _adopt_system_prompt(name, context, system):
-    """Put the prompt in force into the override box, to be edited from there.
-
-    The route from "let me see it" to "let me change it", and one press because
-    the alternative is selecting eight lines of read-only text and pasting them
-    into the box underneath. What lands there is exactly what was running a
-    moment ago, so saving without touching it changes nothing about how the
-    character behaves -- it only stops the wrapper following the persona.
-    """
-    if (system or "").strip():
-        return gr.update(), ui.notice(
-            "This character already has a system prompt of its own: the override box.", "warn")
-    composed = _system_preview(name, context, system)
-    if not composed:
-        return gr.update(), ui.notice("Nothing to copy yet.", "warn")
-    return composed, ui.notice(
-        "Copied. The Context and your persona no longer change it; empty the box to go back.")
-
-
 def _open_character(who):
     """Open the editor on the character being talked to."""
     if not who:
@@ -4301,11 +5642,12 @@ def _open_character(who):
 def _new_character():
     """Clear the editor for a character that does not exist yet."""
     return _editor_fields(_blank_character(), NOT_EDITING,
-                          "New character: a name and Save character create it.")
+                          "New character: a name and Create character make it.")
 
 
 def _cancel_character(who):
-    """Shut the editor and put its boxes back to the selected character's.
+    """Cancel: put the editor's boxes back to the selected character's (the
+    page steps back out of it).
 
     Cancel has to undo what New did to them, or the next Edit opens on a
     character nobody created.
@@ -4315,13 +5657,11 @@ def _cancel_character(who):
     except Exception:
         loaded = None
     if loaded is None:
-        return _closed_editor("Ready.")
-    fields = _editor_fields(loaded, NOT_EDITING, "Ready.")
-    fields[0] = gr.update(visible=False)
-    return fields
+        return _editor_fields(_blank_character(), NOT_EDITING, "Ready.")
+    return _editor_fields(loaded, NOT_EDITING, "Ready.")
 
 
-def _save_character(editing, name, context, greeting, system, face=None, voice="",
+def _save_character(editing, name, context, greeting, face=None, voice="",
                     voice_custom=False, *voice_values):
     """Write the editor to disk, creating or renaming as ``editing`` says.
 
@@ -4332,20 +5672,28 @@ def _save_character(editing, name, context, greeting, system, face=None, voice="
     The sampling in the character's file is left as the file has it (a new one
     gets the package's): the Generation controls are each thread's now, over
     the defaults (:mod:`mc_llm_generation`), and Save is about the boxes the
-    editor shows -- it does not drop what it does not show.
+    editor shows -- it does not drop what it does not show. Nor does it write
+    the system prompt: that is the full-window editor's alone (2026-12-05), and
+    the one on disk is kept as it is, a new character starting with none.
+
+    Answers the drop-down, what the editor is bound to, the status line and
+    where the pop-up goes: the top once a character is made (it is the one
+    talked to now), a step back once one is saved.
     """
     from prompt_master.chat.characters import Character
 
     wanted = (name or "").strip()
     if not wanted:
-        return [gr.update(), gr.update(), ui.notice("A character needs a name.", "warn")]
+        return [gr.update(), gr.update(), ui.notice("A character needs a name.", "warn"),
+                gr.update()]
 
     store = _characters()
     creating = not (editing or "").strip()
     if creating and store.exists(wanted):
         return [gr.update(), gr.update(),
                 ui.notice(f"There is already a character called {wanted}. Give this one "
-                          f"another name, or press Edit to change that one.", "warn")]
+                          f"another name, or press Edit to change that one.", "warn"),
+                gr.update()]
 
     kept = _blank_character()
     if not creating:
@@ -4367,12 +5715,12 @@ def _save_character(editing, name, context, greeting, system, face=None, voice="
     character = Character(
         name=wanted, context=context or "", greeting=greeting or "",
         temperature=kept.temperature, top_p=kept.top_p,
-        max_reply_tokens=kept.max_reply_tokens, seed=kept.seed, system=system or "",
-        **engine_fields)
+        max_reply_tokens=kept.max_reply_tokens, seed=kept.seed,
+        system="" if creating else (kept.system or ""), **engine_fields)
     try:
         store.save(character, previous_name=None if creating else editing)
     except Exception as exc:
-        return [gr.update(), gr.update(), ui.notice(ui.failure(exc), "error")]
+        return [gr.update(), gr.update(), ui.notice(ui.failure(exc), "error"), gr.update()]
 
     # After the save, so a rename has already moved the old picture onto the new
     # stem and this writes over the right file. ``face`` is None when the box
@@ -4386,23 +5734,26 @@ def _save_character(editing, name, context, greeting, system, face=None, voice="
     # ``editing`` becomes the saved name, so pressing Save a second time edits
     # what was just created rather than trying to create it again.
     return [gr.update(choices=_character_choices(), value=character.name), character.name,
-            ui.notice(f"{'Created' if creating else 'Saved'} {character.name}.")]
+            ui.notice(f"{'Created' if creating else 'Saved'} {character.name}."),
+            _nav("top" if creating else "back")]
 
 
 def _delete_character(who):
-    """Remove a character, and land on whichever one is left."""
+    """Remove the character the editor is bound to, land on whichever one is
+    left, and send the pop-up to the top. Its threads stay in their folder
+    (``CharacterStore.delete`` takes the file and the picture)."""
     if not who:
-        return [gr.update(), gr.update(visible=False), NOT_EDITING,
-                ui.notice("Choose a character first.", "warn")]
+        return [gr.update(), NOT_EDITING, ui.notice("Choose a character first.", "warn"),
+                gr.update()]
     try:
         _characters().delete(who)
     except Exception as exc:
-        return [gr.update(), gr.update(), gr.update(), ui.notice(ui.failure(exc), "error")]
+        return [gr.update(), gr.update(), ui.notice(ui.failure(exc), "error"), gr.update()]
     left = _character_choices()
-    return [gr.update(choices=left, value=left[0] if left else None),
-            gr.update(visible=False), NOT_EDITING,
+    return [gr.update(choices=left, value=left[0] if left else None), NOT_EDITING,
             ui.notice(f"Deleted {who}." if left else
-                      f"Deleted {who}. There are no characters left — press New to write one.")]
+                      f"Deleted {who}. There are no characters left — press New to write one."),
+            _nav("top")]
 
 
 def _refresh_characters(who):
@@ -4419,15 +5770,14 @@ def _refresh_characters(who):
 
 
 def _import_character(upload):
+    """A character card, imported: talked to at once, the editor unbound."""
     if not upload:
-        return [gr.update(), gr.update(visible=False), NOT_EDITING,
-                ui.notice("Choose a card to import.", "warn")]
+        return [gr.update(), NOT_EDITING, ui.notice("Choose a card to import.", "warn")]
     try:
         imported = _characters().import_file(Path(getattr(upload, "name", upload)))
     except Exception as exc:
-        return [gr.update(), gr.update(), gr.update(), ui.notice(ui.failure(exc), "error")]
-    return [gr.update(choices=_character_choices(), value=imported.name),
-            gr.update(visible=False), NOT_EDITING,
+        return [gr.update(), gr.update(), ui.notice(ui.failure(exc), "error")]
+    return [gr.update(choices=_character_choices(), value=imported.name), NOT_EDITING,
             ui.notice(f"Imported {imported.name}.")]
 
 

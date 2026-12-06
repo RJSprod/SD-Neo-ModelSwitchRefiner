@@ -241,6 +241,11 @@ def start(key, keep_tokens: int, summary_tokens: int) -> dict:
     words = max(int(target * WORDS_PER_TOKEN), 40)
     asked = instruction(character, persona, words, bool(window.summary))
     wire = _wire(character, persona, extra, span, asked)
+    # Written under the thread's own front: its thinking's line, and its earlier
+    # thinking while it keeps it (mc_llm_thinking).
+    thinking, reasoning = ops._thinking_for(ops._thread_state(key), key)
+    wire = ops._with_thinking(wire, reasoning)
+    counter.thinking = thinking
     name = _name(key)
     job = Job(name=name, cancel=sessions.Cancellation(), target=target, messages=len(span),
               tokens=tokens, cut=cut, digest=_digest(history, cut))
@@ -250,7 +255,8 @@ def start(key, keep_tokens: int, summary_tokens: int) -> dict:
         _jobs[name] = job
         _outcomes.pop(name, None)
     _publish(key, job)
-    worker = threading.Thread(target=_run, args=(key, job, wire, counter.prompt(wire)[0]),
+    worker = threading.Thread(target=_run, args=(key, job, wire, counter.prompt(wire)[0],
+                                                 thinking),
                               name="model-chain-compact", daemon=True)
     worker.start()
     return {"messages": len(span), "tokens": tokens, "target": target, "cut": cut}
@@ -284,7 +290,7 @@ def _acquire(gpu, job: Job) -> bool:
             job.status = event.text
 
 
-def _run(key, job: Job, wire: list, prompt_tokens: int) -> None:
+def _run(key, job: Job, wire: list, prompt_tokens: int, thinking: dict | None = None) -> None:
     from prompt_master.core.models import draw_seed
 
     import mc_llm_conversation_ops as ops
@@ -314,8 +320,13 @@ def _run(key, job: Job, wire: list, prompt_tokens: int) -> None:
         # Never past the context the server was placed at: the summary is written
         # after the prompt in the same slot.
         room = max(ops._context_size() - prompt_tokens - 16, 64)
-        text = client.stream_chat(wire, min(int(job.target * SLACK), room), draw_seed(), heard,
-                                  job.cancel.event, temperature=TEMPERATURE, top_p=TOP_P)
+        # A thread that thinks thinks first, in the same budget; its reasoning
+        # is no part of the summary.
+        asked = int(job.target * SLACK) + int((thinking or {}).get("reasoning_budget_tokens") or 0)
+        own = {"fields": dict(thinking), "on_reasoning": lambda _piece: None} if thinking else {}
+        text = client.stream_chat(wire, min(asked, room), draw_seed(), heard,
+                                  job.cancel.event, temperature=TEMPERATURE, top_p=TOP_P,
+                                  **own)
         gpu.release()
         if job.cancel.is_set():
             ended = ("cancelled", "Compacting was cancelled. Nothing was changed.")

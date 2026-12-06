@@ -1,6 +1,48 @@
 {
   "version": 1,
-  "registry_version": "2026.08.27-2",
+  "registry_version": "2026.12.06-1",
+  "groups": {
+    "gemma4-26b-a4b": {
+      "recommendations": [
+        {
+          "min_vram_gb": 17,
+          "tier": "Q3_K_P"
+        },
+        {
+          "system": true,
+          "tier": "Q3_K_P"
+        }
+      ]
+    },
+    "qwen38-27b-abliterated": {
+      "recommendations": [
+        {
+          "min_vram_gb": 23,
+          "tier": "Q5_K_M"
+        },
+        {
+          "system": true,
+          "tier": "Q5_K_M"
+        }
+      ]
+    },
+    "qwen4-35b-a3b-abliterated": {
+      "recommendations": [
+        {
+          "min_vram_gb": 30,
+          "tier": "UD-Q5_K_XL"
+        },
+        {
+          "min_vram_gb": 22,
+          "tier": "UD-IQ4_XS"
+        },
+        {
+          "system": true,
+          "tier": "UD-Q3_K_XL"
+        }
+      ]
+    }
+  },
   "models": [
     {
       "id": "gemma4-12b-qat-balanced",
@@ -8,6 +50,9 @@
       "role": "Recommended",
       "group": "Recommended",
       "family": "Gemma 4",
+      "model_group": "gemma4-12b-qat-balanced",
+      "model_label": "Gemma 4 12B QAT Balanced",
+      "tier": "Q4_K_M",
       "profile": "gemma4-12b-qat-balanced",
       "multimodal": true,
       "source_url": "https://huggingface.co/HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced",
@@ -33,6 +78,9 @@
       "role": "Small Gemma",
       "group": "Small",
       "family": "Gemma 4",
+      "model_group": "gemma4-e4b-aggressive",
+      "model_label": "Gemma 4 E4B Aggressive",
+      "tier": "Q6_K_P",
       "profile": "gemma4-e4b-aggressive",
       "multimodal": true,
       "source_url": "https://huggingface.co/HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive",
@@ -58,6 +106,9 @@
       "role": "Modern alternative",
       "group": "Alternatives",
       "family": "Qwen 3.5",
+      "model_group": "qwen35-9b-aggressive",
+      "model_label": "Qwen 3.5 9B Aggressive",
+      "tier": "Q6_K",
       "profile": "qwen35-9b-aggressive",
       "multimodal": true,
       "source_url": "https://huggingface.co/HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive",
@@ -83,6 +134,9 @@
       "role": "Creative alternative",
       "group": "Alternatives",
       "family": "Qwen 3.5",
+      "model_group": "qwen35-9b-defiant-fable",
+      "model_label": "Qwen 3.5 9B Defiant Fable",
+      "tier": "Q5_K_M",
       "profile": "qwen35-9b-defiant-fable",
       "multimodal": true,
       "source_url": "https://huggingface.co/DavidAU/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP-GGUF",
@@ -108,6 +162,9 @@
       "role": "Smallest",
       "group": "Small",
       "family": "Qwen 3.5",
+      "model_group": "qwen35-4b-aggressive",
+      "model_label": "Qwen 3.5 4B Aggressive",
+      "tier": "Q8_0",
       "profile": "qwen35-4b-aggressive",
       "multimodal": true,
       "source_url": "https://huggingface.co/HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive",
@@ -133,6 +190,9 @@
       "role": "Quality",
       "group": "Gemma 4 26B",
       "family": "Gemma 4",
+      "model_group": "gemma4-26b-a4b",
+      "model_label": "Gemma 4 26B-A4B Balanced (HauhauCS)",
+      "tier": "Q4_K_P",
       "profile": "gemma4-26b-a4b-q4kp",
       "multimodal": true,
       "source_url": "https://huggingface.co/HauhauCS/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced",
@@ -158,6 +218,9 @@
       "role": "Recommended 26B",
       "group": "Gemma 4 26B",
       "family": "Gemma 4",
+      "model_group": "gemma4-26b-a4b",
+      "model_label": "Gemma 4 26B-A4B Balanced (HauhauCS)",
+      "tier": "Q3_K_P",
       "profile": "gemma4-26b-a4b-q3kp",
       "multimodal": true,
       "source_url": "https://huggingface.co/HauhauCS/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced",
@@ -183,6 +246,9 @@
       "role": "Low memory",
       "group": "Gemma 4 26B",
       "family": "Gemma 4",
+      "model_group": "gemma4-26b-a4b",
+      "model_label": "Gemma 4 26B-A4B Balanced (HauhauCS)",
+      "tier": "Q2_K_P",
       "profile": "gemma4-26b-a4b-q2kp",
       "multimodal": true,
       "source_url": "https://huggingface.co/HauhauCS/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced",
@@ -208,6 +274,9 @@
       "role": "High quality",
       "group": "Qwen 3.8 27B",
       "family": "Qwen 3.8",
+      "model_group": "qwen38-27b-abliterated",
+      "model_label": "Qwen 3.8 27B Abliterated (Blackfrost-AI)",
+      "tier": "Q6_K",
       "profile": "qwen38-27b-prompt-author",
       "multimodal": true,
       "source_url": "https://huggingface.co/Blackfrost-AI/Qwen3.8-27B-ABLITERATED-GGUF",
@@ -239,6 +308,9 @@
       "role": "Recommended 27B",
       "group": "Qwen 3.8 27B",
       "family": "Qwen 3.8",
+      "model_group": "qwen38-27b-abliterated",
+      "model_label": "Qwen 3.8 27B Abliterated (Blackfrost-AI)",
+      "tier": "Q5_K_M",
       "profile": "qwen38-27b-prompt-author",
       "multimodal": true,
       "source_url": "https://huggingface.co/Blackfrost-AI/Qwen3.8-27B-ABLITERATED-GGUF",
@@ -270,6 +342,9 @@
       "role": "Smallest 27B",
       "group": "Qwen 3.8 27B",
       "family": "Qwen 3.8",
+      "model_group": "qwen38-27b-abliterated",
+      "model_label": "Qwen 3.8 27B Abliterated (Blackfrost-AI)",
+      "tier": "Q4_K_M",
       "profile": "qwen38-27b-prompt-author",
       "multimodal": true,
       "source_url": "https://huggingface.co/Blackfrost-AI/Qwen3.8-27B-ABLITERATED-GGUF",
@@ -296,11 +371,364 @@
       }
     },
     {
+      "id": "qwen4-35b-a3b-ud-iq2-xs",
+      "label": "Qwen4 35B-A3B Abliterated — UD-IQ2_XS",
+      "role": "Smallest",
+      "group": "Qwen4 35B-A3B",
+      "family": "Qwen4",
+      "model_group": "qwen4-35b-a3b-abliterated",
+      "model_label": "Qwen4 35B-A3B Abliterated (SC117, Unsloth Dynamic)",
+      "tier": "UD-IQ2_XS",
+      "profile": "qwen4-35b-a3b",
+      "multimodal": true,
+      "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "repo_id": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "e37cb4dda0a125f1c3e62d882235c7513ee670f6",
+      "model": {
+        "filename": "UD-IQ2_XS/Qwen4-35B-A3B-abliterated-UD-IQ2_XS-00001-of-00002.gguf",
+        "sha256": "6a87c51d3d7480882821c2afeceff9df9791484526e0caacbc729d20dc4087bb",
+        "bytes": 12954108000,
+        "display_size": "13.0 GB"
+      },
+      "shards": [
+        {
+          "filename": "UD-IQ2_XS/Qwen4-35B-A3B-abliterated-UD-IQ2_XS-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "bytes": 11520258240,
+          "display_size": "11.5 GB",
+          "label": "n-gram table",
+          "shared": true
+        }
+      ],
+      "projector": {
+        "filename": "mmproj-BF16.gguf",
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        "bytes": 902822144,
+        "display_size": "903 MB"
+      },
+      "accelerators": {
+        "mtp": {
+          "embedded": true,
+          "draft_tokens": 0
+        }
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-q2-k-xl",
+      "label": "Qwen4 35B-A3B Abliterated — UD-Q2_K_XL",
+      "role": "Low memory",
+      "group": "Qwen4 35B-A3B",
+      "family": "Qwen4",
+      "model_group": "qwen4-35b-a3b-abliterated",
+      "model_label": "Qwen4 35B-A3B Abliterated (SC117, Unsloth Dynamic)",
+      "tier": "UD-Q2_K_XL",
+      "profile": "qwen4-35b-a3b",
+      "multimodal": true,
+      "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "repo_id": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "e37cb4dda0a125f1c3e62d882235c7513ee670f6",
+      "model": {
+        "filename": "UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00001-of-00002.gguf",
+        "sha256": "3ab905d27f14f94ec895c537f969e1989ec7c5901967f9047c24c5a74399ad13",
+        "bytes": 16161538144,
+        "display_size": "16.2 GB"
+      },
+      "shards": [
+        {
+          "filename": "UD-Q2_K_XL/Qwen4-35B-A3B-abliterated-UD-Q2_K_XL-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "bytes": 11520258240,
+          "display_size": "11.5 GB",
+          "label": "n-gram table",
+          "shared": true
+        }
+      ],
+      "projector": {
+        "filename": "mmproj-BF16.gguf",
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        "bytes": 902822144,
+        "display_size": "903 MB"
+      },
+      "accelerators": {
+        "mtp": {
+          "embedded": true,
+          "draft_tokens": 0
+        }
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-q3-k-xl",
+      "label": "Qwen4 35B-A3B Abliterated — UD-Q3_K_XL",
+      "role": "Recommended for the Intel GPU and the processor",
+      "group": "Qwen4 35B-A3B",
+      "family": "Qwen4",
+      "model_group": "qwen4-35b-a3b-abliterated",
+      "model_label": "Qwen4 35B-A3B Abliterated (SC117, Unsloth Dynamic)",
+      "tier": "UD-Q3_K_XL",
+      "profile": "qwen4-35b-a3b",
+      "multimodal": true,
+      "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "repo_id": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "e37cb4dda0a125f1c3e62d882235c7513ee670f6",
+      "model": {
+        "filename": "UD-Q3_K_XL/Qwen4-35B-A3B-abliterated-UD-Q3_K_XL-00001-of-00002.gguf",
+        "sha256": "bf31f8e2b48fc6776471413c2d23ce49f23de60d65439616440051ebdafd6d4e",
+        "bytes": 19360743520,
+        "display_size": "19.4 GB"
+      },
+      "shards": [
+        {
+          "filename": "UD-Q3_K_XL/Qwen4-35B-A3B-abliterated-UD-Q3_K_XL-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "bytes": 11520258240,
+          "display_size": "11.5 GB",
+          "label": "n-gram table",
+          "shared": true
+        }
+      ],
+      "projector": {
+        "filename": "mmproj-BF16.gguf",
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        "bytes": 902822144,
+        "display_size": "903 MB"
+      },
+      "accelerators": {
+        "mtp": {
+          "embedded": true,
+          "draft_tokens": 0
+        }
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-iq4-xs",
+      "label": "Qwen4 35B-A3B Abliterated — UD-IQ4_XS",
+      "role": "Recommended for a 24 GB card",
+      "group": "Qwen4 35B-A3B",
+      "family": "Qwen4",
+      "model_group": "qwen4-35b-a3b-abliterated",
+      "model_label": "Qwen4 35B-A3B Abliterated (SC117, Unsloth Dynamic)",
+      "tier": "UD-IQ4_XS",
+      "profile": "qwen4-35b-a3b",
+      "multimodal": true,
+      "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "repo_id": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "e37cb4dda0a125f1c3e62d882235c7513ee670f6",
+      "model": {
+        "filename": "UD-IQ4_XS/Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00001-of-00002.gguf",
+        "sha256": "ba74a00bd2cecd3c64af682668fc7d28175765f769c020b8026a37d998c0b50e",
+        "bytes": 20516282464,
+        "display_size": "20.5 GB"
+      },
+      "shards": [
+        {
+          "filename": "UD-IQ4_XS/Qwen4-35B-A3B-abliterated-UD-IQ4_XS-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "bytes": 11520258240,
+          "display_size": "11.5 GB",
+          "label": "n-gram table",
+          "shared": true
+        }
+      ],
+      "projector": {
+        "filename": "mmproj-BF16.gguf",
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        "bytes": 902822144,
+        "display_size": "903 MB"
+      },
+      "accelerators": {
+        "mtp": {
+          "embedded": true,
+          "draft_tokens": 0
+        }
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-q4-k-m",
+      "label": "Qwen4 35B-A3B Abliterated — UD-Q4_K_M",
+      "role": "Balanced",
+      "group": "Qwen4 35B-A3B",
+      "family": "Qwen4",
+      "model_group": "qwen4-35b-a3b-abliterated",
+      "model_label": "Qwen4 35B-A3B Abliterated (SC117, Unsloth Dynamic)",
+      "tier": "UD-Q4_K_M",
+      "profile": "qwen4-35b-a3b",
+      "multimodal": true,
+      "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "repo_id": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "e37cb4dda0a125f1c3e62d882235c7513ee670f6",
+      "model": {
+        "filename": "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+        "sha256": "2289d497f1037acc3880248f80f426b38cbde6ffaac2a7ca833c2c031b4c053b",
+        "bytes": 23664328800,
+        "display_size": "23.7 GB"
+      },
+      "shards": [
+        {
+          "filename": "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "bytes": 11520258240,
+          "display_size": "11.5 GB",
+          "label": "n-gram table",
+          "shared": true
+        }
+      ],
+      "projector": {
+        "filename": "mmproj-BF16.gguf",
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        "bytes": 902822144,
+        "display_size": "903 MB"
+      },
+      "accelerators": {
+        "mtp": {
+          "embedded": true,
+          "draft_tokens": 0
+        }
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-q4-k-xl",
+      "label": "Qwen4 35B-A3B Abliterated — UD-Q4_K_XL",
+      "role": "Quality",
+      "group": "Qwen4 35B-A3B",
+      "family": "Qwen4",
+      "model_group": "qwen4-35b-a3b-abliterated",
+      "model_label": "Qwen4 35B-A3B Abliterated (SC117, Unsloth Dynamic)",
+      "tier": "UD-Q4_K_XL",
+      "profile": "qwen4-35b-a3b",
+      "multimodal": true,
+      "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "repo_id": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "e37cb4dda0a125f1c3e62d882235c7513ee670f6",
+      "model": {
+        "filename": "UD-Q4_K_XL/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00001-of-00002.gguf",
+        "sha256": "aeb7f031efa5863aca942640c14a20c7d4f3402970ab72c33ddb4b94426cf511",
+        "bytes": 24719106144,
+        "display_size": "24.7 GB"
+      },
+      "shards": [
+        {
+          "filename": "UD-Q4_K_XL/Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "bytes": 11520258240,
+          "display_size": "11.5 GB",
+          "label": "n-gram table",
+          "shared": true
+        }
+      ],
+      "projector": {
+        "filename": "mmproj-BF16.gguf",
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        "bytes": 902822144,
+        "display_size": "903 MB"
+      },
+      "accelerators": {
+        "mtp": {
+          "embedded": true,
+          "draft_tokens": 0
+        }
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-q5-k-xl",
+      "label": "Qwen4 35B-A3B Abliterated — UD-Q5_K_XL",
+      "role": "Recommended for a 32 GB card",
+      "group": "Qwen4 35B-A3B",
+      "family": "Qwen4",
+      "model_group": "qwen4-35b-a3b-abliterated",
+      "model_label": "Qwen4 35B-A3B Abliterated (SC117, Unsloth Dynamic)",
+      "tier": "UD-Q5_K_XL",
+      "profile": "qwen4-35b-a3b",
+      "multimodal": true,
+      "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "repo_id": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "e37cb4dda0a125f1c3e62d882235c7513ee670f6",
+      "model": {
+        "filename": "UD-Q5_K_XL/Qwen4-35B-A3B-abliterated-UD-Q5_K_XL-00001-of-00002.gguf",
+        "sha256": "fac4ee28a6f6e2a77a35c79c4107bf461a9132e5a6ae102bef54bd784f6ddb69",
+        "bytes": 27838636640,
+        "display_size": "27.8 GB"
+      },
+      "shards": [
+        {
+          "filename": "UD-Q5_K_XL/Qwen4-35B-A3B-abliterated-UD-Q5_K_XL-00002-of-00002.gguf",
+          "sha256": "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e",
+          "bytes": 15360344256,
+          "display_size": "15.4 GB",
+          "label": "n-gram table"
+        }
+      ],
+      "projector": {
+        "filename": "mmproj-BF16.gguf",
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        "bytes": 902822144,
+        "display_size": "903 MB"
+      },
+      "accelerators": {
+        "mtp": {
+          "embedded": true,
+          "draft_tokens": 0
+        }
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-q8-k-xl",
+      "label": "Qwen4 35B-A3B Abliterated — UD-Q8_K_XL",
+      "role": "Highest quality",
+      "group": "Qwen4 35B-A3B",
+      "family": "Qwen4",
+      "model_group": "qwen4-35b-a3b-abliterated",
+      "model_label": "Qwen4 35B-A3B Abliterated (SC117, Unsloth Dynamic)",
+      "tier": "UD-Q8_K_XL",
+      "profile": "qwen4-35b-a3b",
+      "multimodal": true,
+      "source_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "license_url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "repo_id": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "revision": "e37cb4dda0a125f1c3e62d882235c7513ee670f6",
+      "model": {
+        "filename": "UD-Q8_K_XL/Qwen4-35B-A3B-abliterated-UD-Q8_K_XL-00001-of-00002.gguf",
+        "sha256": "c4ad2fd95951cf43f2e4fcddb65160b3fa7a1217caf0619fe8fe3affdcf47b0b",
+        "bytes": 40530169952,
+        "display_size": "40.5 GB"
+      },
+      "shards": [
+        {
+          "filename": "UD-Q8_K_XL/Qwen4-35B-A3B-abliterated-UD-Q8_K_XL-00002-of-00002.gguf",
+          "sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+          "bytes": 21760487616,
+          "display_size": "21.8 GB",
+          "label": "n-gram table"
+        }
+      ],
+      "projector": {
+        "filename": "mmproj-BF16.gguf",
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+        "bytes": 902822144,
+        "display_size": "903 MB"
+      },
+      "accelerators": {
+        "mtp": {
+          "embedded": true,
+          "draft_tokens": 0
+        }
+      }
+    },
+    {
       "id": "gemma4-26b-a4b-balanced",
       "label": "Gemma 4 26B-A4B Balanced",
       "role": "Current large baseline",
       "group": "Current large baseline",
       "family": "Gemma 4",
+      "model_group": "gemma4-26b-a4b",
+      "model_label": "Gemma 4 26B-A4B Balanced (HauhauCS)",
+      "tier": "Q4_K_M",
       "profile": "gemma4-26b-a4b-balanced",
       "multimodal": true,
       "source_url": "https://huggingface.co/HauhauCS/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced",

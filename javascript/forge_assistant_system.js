@@ -43,11 +43,14 @@
 
     const NS = (window.forgeAssistant = window.forgeAssistant || {});
 
-    // LLM Studio's character editor: its Name box, and its override box, which
-    // holds this same field. Told about a save when it is open on the same
-    // character, or its next Save would write the old prompt back.
-    const STUDIO_NAME = "mc-llm-chat-name";
-    const STUDIO_SYSTEM = "mc-llm-chat-system";
+    // LLM Studio's Conversation pop-up shows the system prompt in force on its
+    // top and in a character's editor, and edits it here alone (2026-12-05:
+    // "there is already a full page system prompt editor, can you make sure we
+    // reuse that whenever we want to edit?"). Its Save character writes no
+    // system prompt, so nothing it holds can write an old one back; it is
+    // told that one was saved or restored -- an event on the document, which
+    // javascript/llm_studio.js hears and draws what it shows again from.
+    const STUDIO_SAVED = "mc:system-prompt-saved";
 
     const SHEET_NAME = "character-prompt";
 
@@ -69,34 +72,23 @@
         return (error && error.message) || fallback;
     }
 
-    function field(id) {
-        const holder = document.getElementById(id);
-        if (!holder) return null;
-        if (holder.tagName === "TEXTAREA" || holder.tagName === "INPUT") return holder;
-        return typeof holder.querySelector === "function"
-            ? holder.querySelector("textarea, input") : null;
-    }
-
     function same(first, second) {
         return String(first || "").trim().toLowerCase()
             === String(second || "").trim().toLowerCase();
     }
 
-    /** Tell LLM Studio's override box what was just saved, when its editor is
-     *  on this character. An input event, the way Forge's `updateInput` does
-     *  it, because Gradio reads the box from that and not from `value`. */
+    /** Tell LLM Studio a character's system prompt was saved or restored:
+     *  whose, and whether it is an override now or the default. Neither the
+     *  prompt nor anything typed rides the event. */
     function syncStudio(character, view) {
-        const name = field(STUDIO_NAME);
-        const box = field(STUDIO_SYSTEM);
-        if (!name || !box || !same(name.value, character)) return false;
-        const wanted = view.source === "override" ? view.text : "";
-        if (box.value === wanted) return false;
-        box.value = wanted;
-        if (typeof updateInput === "function") {
-            updateInput(box);
-        } else if (typeof Event === "function") {
-            box.dispatchEvent(new Event("input", {bubbles: true}));
+        if (typeof document === "undefined" || typeof document.dispatchEvent !== "function"
+                || typeof CustomEvent !== "function") {
+            return false;
         }
+        document.dispatchEvent(new CustomEvent(STUDIO_SAVED, {detail: {
+            character: String(character || ""),
+            source: String((view && view.source) || ""),
+        }}));
         return true;
     }
 

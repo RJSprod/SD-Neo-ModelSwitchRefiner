@@ -321,7 +321,10 @@ class TestLLMStudioOpensIt:
         mc_llm_chat_panel.build()
         return seen
 
-    def test_the_character_screen_has_the_button(self, monkeypatch):
+    def test_the_system_prompt_card_has_the_button(self, monkeypatch):
+        """On top of the pop-up since it became screens (2026-12-05): the
+        System prompt card's Edit…, which opens the full-window editor on who
+        you are talking to."""
         import mc_llm_chat_panel
         import mc_llm_ui as ui
 
@@ -329,7 +332,7 @@ class TestLLMStudioOpensIt:
         button = seen[ui.ident("chat", "system-open")]
         clicks = [kwargs for kind, kwargs in button._callbacks if kind == "click"]
 
-        assert button.value == "⤢ System prompt"
+        assert button.value == "Edit…"
         assert len(clicks) == 1
         assert clicks[0]["fn"] is None, "the browser's alone: no round trip through the queue"
         assert clicks[0]["js"] == mc_llm_chat_panel.OPEN_SYSTEM_EDITOR
@@ -338,8 +341,10 @@ class TestLLMStudioOpensIt:
     def test_the_character_screen_is_terse_and_grouped(self, monkeypatch):
         """Asked for by the user: every function kept, grouped, and no prose.
         The screen is read by people who know what a system prompt is, so a
-        box has a label and nothing under it; the sampling is one accordion
-        called Generation, the card import another, and the voice a third."""
+        box has a label and nothing under it. Since the pop-up became screens
+        (2026-12-05) the long texts are rows that open a large box, the
+        system prompt is edited in the full-window editor alone -- there is
+        no override box -- and the voice is still a group of its own."""
         import gradio as gr
 
         import mc_llm_chat_panel
@@ -362,27 +367,34 @@ class TestLLMStudioOpensIt:
             gr.Accordion, lambda node, args, kwargs: accordions.append(args[0] if args else kwargs.get("label"))))
         monkeypatch.setattr(gr, "Markdown", recording(
             gr.Markdown, lambda node, args, kwargs: prose.append(str(args[0] if args else kwargs.get("value") or ""))))
+        monkeypatch.setattr(gr, "HTML", recording(
+            gr.HTML, lambda node, args, kwargs: prose.append(str(args[0] if args else kwargs.get("value") or ""))))
         monkeypatch.setattr(gr, "Checkbox", recording(
             gr.Checkbox, lambda box, args, kwargs: boxes.__setitem__(kwargs.get("elem_id") or id(box), kwargs)))
         mc_llm_chat_panel.build()
 
-        preview = boxes[ui.ident("chat", "system-preview")]
-        override = boxes[ui.ident("chat", "system")]
-        assert preview.get("label") == "In force" and preview.get("lines") == 4
-        assert override.get("lines") == 4
-        assert not preview.get("info") and not override.get("info"), "a label, and nothing under it"
+        assert ui.ident("chat", "system-preview") not in boxes
+        assert ui.ident("chat", "system") not in boxes, "edited in the full-window editor alone"
+        for name in ("greeting", "character-context"):
+            box = boxes[ui.ident("chat", name)]
+            assert not box.get("info"), "a label, and nothing under it"
+            assert ui.classes("long-box") == box.get("elem_classes"), name
         assert not boxes[ui.ident("chat", "character-voice-custom")].get("info")
-        assert "Generation" in accordions and "Import a character card" in accordions and "Voice" in accordions
+        assert "Voice" in accordions
         assert not any("Save writes" in text or "Which voice reads" in text for text in prose), prose
-        assert "##### System prompt" in prose, "the prompt's two boxes are one group"
+        assert any(">System prompt</h3>" in text for text in prose), "the prompt's card"
 
-    def test_the_override_box_is_named_for_the_editor_to_find(self, monkeypatch):
+    def test_the_editor_names_no_override_box(self, monkeypatch):
+        """The full-window editor finds nothing of LLM Studio's to write: it
+        says what it saved (``mc:system-prompt-saved``) and the page draws the
+        card again. The name box is still the character's name."""
         import mc_llm_ui as ui
 
         seen = self._built(monkeypatch)
 
-        assert seen[ui.ident("chat", "system")].label == "System prompt override"
+        assert ui.ident("chat", "system") not in seen
         assert seen[ui.ident("chat", "name")].label == "Name"
+        assert seen[ui.ident("chat", "system-now")].visible is False
 
     def test_the_press_names_what_the_editor_script_defines(self):
         """Two halves in two languages with nothing between them but these

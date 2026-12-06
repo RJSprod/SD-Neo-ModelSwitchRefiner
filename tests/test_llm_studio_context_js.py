@@ -5,8 +5,9 @@ Python draws the meter into a hidden box (``mc-llm-chat-context``);
 asks for it again, through a hidden button, whenever that line changes -- one
 request a change, never a poll, and never for the script's own writes to the
 line (the meter itself, the seconds a busy line counts). A press on it opens
-the Conversation pop-up at its Context section (2026-11-09: "make it something
-subtle, like where the status message is").
+the Conversation pop-up at its Context screen (2026-11-09: "make it something
+subtle, like where the status message is"), stepped to through More since the
+pop-up became screens (2026-12-05).
 """
 
 from __future__ import annotations
@@ -41,6 +42,8 @@ function make(tag, id) {
         textContent: "", title: "", type: "",
         setAttribute(name, value) { this.attrs[name] = String(value); },
         getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
+        hasAttribute(name) { return name in this.attrs; },
+        removeAttribute(name) { delete this.attrs[name]; },
         appendChild(child) { child.parentElement = this; this.children.push(child); return child; },
         remove() { if (this.parentElement) { const p = this.parentElement;
             p.children = p.children.filter((c) => c !== this); this.parentElement = null; } },
@@ -101,7 +104,7 @@ globalThis.onUiLoaded = (fn) => loaded.push(fn);
 globalThis.onAfterUiUpdate = () => {};
 
 // The tab: the status line, the meter's hidden box and its button, the chip,
-// the pop-up and its Context section.
+// the pop-up with its ‹ and its title, and its Context screen.
 const status = page.appendChild(make("div", "mc-llm-chat-status"));
 const notice = status.appendChild(make("div"));
 notice.className = "mc-llm-notice";
@@ -122,12 +125,13 @@ const chipHolder = page.appendChild(make("div", "mc-llm-chat-to-conversation"));
 const chip = chipHolder.appendChild(make("button"));
 const sheet = page.appendChild(make("div", "mc-llm-chat-conversation"));
 sheet.shown = false;
-const section = sheet.appendChild(make("div", "mc-llm-chat-context-section"));
-const heading = section.appendChild(make("button"));
-heading.classList.add("label-wrap");
-let headingOpened = 0;
-heading.addEventListener("click", () => { headingOpened += 1; heading.classList.add("open"); });
+const back = sheet.appendChild(make("button", "mc-llm-chat-conversation-back"));
+const title = sheet.appendChild(make("div", "mc-llm-chat-conversation-title"));
+const screen = sheet.appendChild(make("div", "mc-llm-chat-screen-context"));
+screen.appendChild(make("div", "mc-llm-chat-context-section"));
 chip.addEventListener("click", () => { sheet.shown = true; });
+const where = () => ({screen: sheet.getAttribute("data-mc-screen"), title: title.textContent,
+                      back: back.textContent});
 
 reading(READING_TEXT, READING_STATE, "4,401 of 8,192 tokens in context");
 SOURCE
@@ -229,24 +233,27 @@ class TestWhenItIsAskedForAgain:
 
 
 class TestAPressOnIt:
-    def test_opens_the_pop_up_at_its_context_section(self):
+    def test_opens_the_pop_up_at_its_context_screen(self):
+        """Stepped to through More, so ‹ goes back the way a person would
+        have come."""
         found = page("""
             flush();
             shown().click();
             for (let round = 0; round < 5; round += 1) flush();
-            console.log(JSON.stringify({chip: chip.clicks, opened: headingOpened,
-                                        open: heading.classList.contains("open")}));
+            console.log(JSON.stringify(Object.assign({chip: chip.clicks}, where())));
         """)
 
-        assert found == {"chip": 1, "opened": 1, "open": True}
+        assert found == {"chip": 1, "screen": "context", "title": "Context window",
+                         "back": "‹ More"}
 
-    def test_with_the_pop_up_open_it_only_opens_the_section(self):
+    def test_with_the_pop_up_open_it_only_steps_to_the_screen(self):
         found = page("""
             flush();
             sheet.shown = true;
             shown().click();
             for (let round = 0; round < 5; round += 1) flush();
-            console.log(JSON.stringify({chip: chip.clicks, opened: headingOpened}));
+            console.log(JSON.stringify(Object.assign({chip: chip.clicks}, where())));
         """)
 
-        assert found == {"chip": 0, "opened": 1}
+        assert found == {"chip": 0, "screen": "context", "title": "Context window",
+                         "back": "‹ More"}

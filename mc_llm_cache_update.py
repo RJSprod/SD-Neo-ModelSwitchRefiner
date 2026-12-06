@@ -64,6 +64,8 @@ import logging
 import threading
 import time
 
+import mc_llm_thinking
+
 logger = logging.getLogger("model_chain")
 
 LABEL = "the cache update"
@@ -259,20 +261,31 @@ def _update(build, update: _Update) -> str:
             update.reading = True
         began = time.monotonic()
         on_reply = bool(request.messages) and request.messages[-1].get("role") == "assistant"
-        continued = on_reply and continues(client, request.messages)
+        # The thread's thinking, asked about only for a thread that thinks, so
+        # every other render is asked as it always was.
+        thought = dict(getattr(request, "thinking", None) or {})
+        continued = on_reply and (continues(client, request.messages, thought) if thought
+                                  else continues(client, request.messages))
         messages = list(request.messages)
         kept = {}
         if not continued:
             if on_reply:
                 messages.append({"role": "user", "content": PROBE})
             kept = {"save": False}
+        # The thread's thinking fields, asked only of a thread that thinks: its
+        # effort is on the prompt's first line, so the conversation is read
+        # under the front its next reply has (mc_llm_thinking).
+        thinking = dict(getattr(request, "thinking", None) or {})
+        if thinking:
+            kept["fields"] = thinking
         saving = getattr(client, "stream_conversation", None)
         if request.conversation and callable(saving):
             saving(request.conversation, messages, 1, request.seed, _discard, None,
                    temperature=request.temperature, top_p=request.top_p, **kept)
         else:
+            sent = {"fields": thinking} if thinking else {}
             client.stream_chat(messages, 1, request.seed, _discard,
-                               temperature=request.temperature, top_p=request.top_p)
+                               temperature=request.temperature, top_p=request.top_p, **sent)
         return (f"the cache update read the conversation again in "
                 f"{time.monotonic() - began:.1f}s"
                 + ("" if continued or not on_reply else ", the last reply as a past one")
@@ -285,7 +298,7 @@ def _discard(_text) -> None:
     pass
 
 
-def continues(client, messages) -> bool:
+def continues(client, messages, thinking: dict | None = None) -> bool:
     """Whether the request ending on a reply renders as the start of the request
     that follows it -- the reply as a past turn, then a message of yours.
 
@@ -295,17 +308,17 @@ def continues(client, messages) -> bool:
     """
     if not messages or messages[-1].get("role") != "assistant":
         return False
-    continued = _render(client, messages)
-    followed = _render(client, list(messages) + [{"role": "user", "content": PROBE}])
+    own = (thinking,) if thinking else ()
+    continued = _render(client, messages, *own)
+    followed = _render(client, list(messages) + [{"role": "user", "content": PROBE}], *own)
     return bool(continued) and bool(followed) and followed.startswith(continued) \
         and len(followed) > len(continued)
 
 
-def _render(client, messages) -> str:
+def _render(client, messages, thinking: dict | None = None) -> str:
     import httpx
 
-    body = {"messages": messages, "reasoning_effort": "none",
-            "chat_template_kwargs": {"enable_thinking": False, "thinking": False}}
+    body = {"messages": messages, **mc_llm_thinking.fields_of(client, thinking)}
     try:
         with httpx.Client(timeout=httpx.Timeout(RENDER_TIMEOUT, connect=5),
                           headers={"Authorization": f"Bearer {client.api_key}"}) as http:

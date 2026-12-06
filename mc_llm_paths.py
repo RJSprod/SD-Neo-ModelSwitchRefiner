@@ -76,6 +76,39 @@ decoration either: it keeps a half-downloaded model out of the folder listings
 a user browses, and out of the scan that fills the model chooser.
 """
 
+SHARED_DIRNAME = ".shared"
+"""Where a model folder keeps one copy of a file several bundles share.
+
+Qwen4's tiers all carry the same n-gram table as their second shard -- eleven
+and a half gigabytes, byte for byte the same in six of them -- so a folder
+keeps it once, as ``.shared/<sha256>.gguf``, and every bundle that needs it
+holds a hard link to that file under the name llama.cpp looks for. Dotted for
+the reason :data:`STAGING_DIRNAME` is: nothing in it is a model to choose.
+"""
+
+MOVING_DIRNAME = ".moving"
+"""Where a model being moved into a folder is copied before it is anything.
+
+The move's own staging directory, on the drive it is moving to, so the copy is
+renamed into place rather than copied twice. Anything still in it after a
+restart is half a copy, and :func:`mc_llm_library.recover` removes it.
+"""
+
+PROMPT_CACHES_DIRNAME = ".prompt-caches"
+"""Where saved prompt caches are kept in the default model folder.
+
+``mc_llm_slot_cache`` writes them there -- files of up to fifteen gigabytes,
+each a snapshot of a conversation llama-server read -- and nothing in it is a
+model: no scan lists it, no size counts it and no move carries or deletes it.
+Spelled here rather than imported, so this module never imports the cache's.
+"""
+
+PRIVATE_DIRNAMES = (STAGING_DIRNAME, SHARED_DIRNAME, MOVING_DIRNAME, PROMPT_CACHES_DIRNAME)
+"""Directories of ours inside a model folder that hold no model to choose."""
+
+LIBRARY_FILENAME = "library.json"
+"""The user's model folders and which of them downloads go to, under ``data``."""
+
 ROOT_ENV = "PROMPT_MASTER_ROOT"
 """Upstream's own name for this, from ``prompt_master.core.paths``.
 
@@ -128,6 +161,11 @@ def managed_models_root() -> Path:
 def managed_staging_root() -> Path:
     """Where a managed bundle is downloaded to before it is promoted."""
     return managed_models_root() / STAGING_DIRNAME
+
+
+def library_file() -> Path:
+    """Where the model folders are recorded: ``<LLM data root>/data/library.json``."""
+    return data_root() / "data" / LIBRARY_FILENAME
 
 
 def app_paths():

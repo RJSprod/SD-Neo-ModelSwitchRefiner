@@ -208,10 +208,47 @@ class Placement:
     one measured on a CUDA card.
     """
 
+    unified_extra: int = 0
+    """Cells beyond ``context`` in one cache every slot draws from.
+
+    Zero, the ordinary case: each slot keeps a cache of its own of ``context``
+    cells, as llama.cpp does by default. Above zero: one pool of ``context +
+    unified_extra`` cells that every slot shares (llama.cpp's ``--kv-unified``),
+    each slot free to grow into the whole of it. It is how a model whose
+    context must stay whole -- Qwen4's million tokens -- keeps a short cache
+    for the writers (Prompt Studio, the Krea writer, Mini Paint's enhancer)
+    beside its conversation without a second copy of the long one: a writer's
+    prompt then never evicts the conversation's, and a million tokens are never
+    read again because a caption was written. ``slots`` is two then, and
+    :attr:`total_context` is the pool.
+    """
+
     def with_slots(self, slots: int) -> "Placement":
         from dataclasses import replace
 
         return replace(self, slots=max(int(slots), 1))
+
+    def with_unified_extra(self, extra: int) -> "Placement":
+        """This placement with a pool of ``context + extra`` cells for two slots,
+        or with a cache of its own per slot again for ``extra`` of zero."""
+        from dataclasses import replace
+
+        extra = max(int(extra), 0)
+        if extra <= 0:
+            return replace(self, unified_extra=0)
+        return replace(self, unified_extra=extra, slots=max(int(self.slots), 2))
+
+    @property
+    def stream_cells(self) -> int:
+        """The cells one prompt can be read against: llama.cpp's ``n_kv`` at most.
+
+        A slot's own cache when each slot has one; the whole pool when they share.
+        What the attention mask and the f16 staging are sized by
+        (:func:`mask_bytes`, :func:`staging_bytes`).
+        """
+        if self.unified_extra > 0:
+            return self.total_context
+        return max(int(self.context), 0)
 
     def with_uma(self, uma: bool = True) -> "Placement":
         """The same placement, in unified memory rather than dedicated VRAM."""
@@ -223,8 +260,12 @@ class Placement:
     def total_context(self) -> int:
         """What llama.cpp is asked for on ``--ctx-size``: every slot's share.
 
-        The one place the multiplication is allowed to happen.
+        The one place the multiplication is allowed to happen. A shared pool
+        (:attr:`unified_extra`) is not multiplied: it is the conversation's
+        context and the writers' room, once.
         """
+        if self.unified_extra > 0:
+            return max(int(self.context), 0) + int(self.unified_extra)
         return max(int(self.context), 0) * max(int(self.slots), 1)
 
     def with_context(self, context: int) -> "Placement":
@@ -286,7 +327,8 @@ class Placement:
         the other is worse than no measurement at all.
         """
         return (f"{self.gpu_layers}/{self.kv_type_k}/{self.kv_type_v}/"
-                f"{int(self.on_gpu)}/{self.experts_key}{'/uma' if self.uma else ''}")
+                f"{int(self.on_gpu)}/{self.experts_key}{'/uma' if self.uma else ''}"
+                f"{'/shared' if self.unified_extra > 0 else ''}")
 
     @property
     def speed_token(self) -> str:
@@ -339,6 +381,8 @@ class Placement:
         cache is the opposite of that. Silent at one, so every installation
         that has not asked for more reads exactly the line it always read.
         """
+        if self.unified_extra > 0:
+            return f", {self.unified_extra:,} tokens beside it for the writers"
         return "" if self.slots <= 1 else f", {self.slots} warm prompt caches"
 
     def _describe_experts(self, total_layers: int = 0) -> str:
@@ -437,7 +481,12 @@ def kv_bytes_per_token(gguf: mc_gguf.Gguf, placement: Placement) -> float:
 
     k_size = KV_TYPE_BYTES.get(placement.kv_type_k, 2.0)
     v_size = KV_TYPE_BYTES.get(placement.kv_type_v, 2.0)
-    per_block = [heads * (key * k_size + value * v_size)
+    # A sparse-attention indexer (Qwen4's) caches its own keys beside every
+    # attention block's: one head of ``indexer_key_length`` per row, in the
+    # key cache's type, and no values. See ``mc_gguf.Gguf.indexer_rows``.
+    indexer = (int(getattr(gguf, "indexer_key_length", 0) or 0)
+               * int(getattr(gguf, "indexer_rows", 0) or 0) * k_size)
+    per_block = [heads * (key * k_size + value * v_size) + (indexer if heads > 0 else 0)
                  for heads, key, value
                  in zip(gguf.head_counts_kv, gguf.key_lengths, gguf.value_lengths)]
 
@@ -578,6 +627,67 @@ def compute_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
     return int(COMPUTE_BASE_BYTES + COMPUTE_PER_EMBD_BYTES * max(gguf.embedding_length, 0))
 
 
+UBATCH = 512
+"""llama.cpp's default micro-batch (``-ub``): the rows of every mask it reserves."""
+
+FULL_PRECISION_CACHE = frozenset({"f32", "f16", "bf16"})
+
+
+def _working(gguf, placement: Placement) -> bool:
+    return (gguf is not None and placement.on_gpu and placement.gpu_layers != NO_LAYERS
+            and bool(getattr(gguf, "usable", False)))
+
+
+def mask_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
+    """The attention mask llama.cpp reserves with its compute buffer.
+
+    f16 under flash attention, one entry for every cell a prompt is read
+    against (:attr:`Placement.stream_cells`: a slot's own cache, or the shared
+    pool) for every token of a micro-batch: ``[cells, ubatch]``, a few megabytes at the 8K contexts
+    this extension ran until Qwen4 and about a gigabyte at a million cells.
+    For Qwen4 it is the sparse attention's selection (``indexer_sel``, llama.cpp
+    b13007's ``build_qsa_sel``), which has the same shape and stands in for the
+    ordinary mask. Reserved when the server starts, so a measurement of the
+    start holds it: :func:`record_observation` takes it out at the measured
+    context and :func:`estimate` puts it back at the asked one.
+    """
+    if not _working(gguf, placement):
+        return 0
+    return int(2 * UBATCH * placement.stream_cells)
+
+
+def staging_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
+    """With a quantized cache, the f16 copy of one block's keys and values.
+
+    The flash-attention kernels that read a prompt take f16 keys and values,
+    so ggml-cuda converts a quantized cache into its memory pool first -- the
+    widest attending block's, at every cell -- and gives the pool the memory
+    back after each block, to take it again for the next (``launch_fattn``).
+    About 2 GB for Qwen4 at a million cells in q8_0. Taken when a long prompt
+    is first read, never at the start, so no measurement of a start holds it:
+    :func:`estimate` adds it, :func:`record_observation` takes none of it out.
+    """
+    if not _working(gguf, placement):
+        return 0
+    if (placement.kv_type_k in FULL_PRECISION_CACHE
+            and placement.kv_type_v in FULL_PRECISION_CACHE):
+        return 0
+    widest = max((heads * (key + value) for heads, key, value
+                  in zip(gguf.head_counts_kv, gguf.key_lengths, gguf.value_lengths)
+                  if heads > 0), default=0)
+    return int(2 * widest * placement.stream_cells)
+
+
+def working_bytes(gguf: mc_gguf.Gguf, placement: Placement) -> int:
+    """The scratch that grows with the context: :func:`mask_bytes` and :func:`staging_bytes`.
+
+    Neither is in the flat allowance of :func:`compute_bytes`, which was sized
+    for short contexts; both are counted in :func:`estimate`'s compute figure,
+    on top of the overhead whether that is guessed or measured.
+    """
+    return mask_bytes(gguf, placement) + staging_bytes(gguf, placement)
+
+
 def estimate(model: str | Path, placement: Placement,
              gguf: mc_gguf.Gguf | None = None) -> Estimate:
     """Everything section 12 asks the UI to be able to show, for one placement."""
@@ -605,6 +715,10 @@ def estimate(model: str | Path, placement: Placement,
     per_token = kv_bytes_per_token(described, placement)
     weights = weights_bytes(described, placement)
     overhead, calibrated = _overhead(described, placement)
+    # The scratch that grows with the context, on top of the overhead either
+    # way: a calibration is stored with the mask taken out, and never held the
+    # staging. See :func:`working_bytes`.
+    overhead += working_bytes(described, placement)
     # Every slot gets its own cache, so the context cost is the per-slot
     # context multiplied by how many of them there are. ``total_context`` is
     # that multiplication, kept in one place so this and the command line
@@ -749,8 +863,10 @@ def record_observation(model: str | Path, placement: Placement, observed_bytes: 
     ``observed_bytes`` is what the load really took: the VRAM the card lost
     across it, or for an Intel GPU, the buffers llama.cpp itself reported
     allocating (see ``mc_llm_runtime.Offload.footprint_bytes``). The weights,
-    cache and recurrent state the arithmetic already predicts are subtracted,
-    and what is left is the overhead worth remembering.
+    cache, recurrent state and attention mask the arithmetic already predicts
+    are subtracted, and what is left is the overhead worth remembering. The
+    mask is subtracted because a start reserves it at its context; the f16
+    staging of :func:`staging_bytes` is not, because no start has taken it.
 
     The cache subtracted is **every slot's**, which is what :func:`estimate`
     adds back. Subtracting one slot's, as this first did, filed the other
@@ -772,7 +888,8 @@ def record_observation(model: str | Path, placement: Placement, observed_bytes: 
     predicted = (weights_bytes(described, placement)
                  + int(kv_bytes_per_token(described, placement)
                        * max(placement.total_context, 0))
-                 + recurrent_bytes(described, placement) * slots)
+                 + recurrent_bytes(described, placement) * slots
+                 + mask_bytes(described, placement))
     overhead = int(observed_bytes) - predicted
     if overhead <= 0 or overhead > 8 * _GB:
         logger.debug("Model Chain: discarding implausible LLM calibration (%s bytes overhead)",

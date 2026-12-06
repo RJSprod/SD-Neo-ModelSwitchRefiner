@@ -63,6 +63,17 @@ def configure(monkeypatch, tmp_path, *, context=8192, mode="fixed", blocks=32,
     return configuration
 
 
+def automatic_asking(monkeypatch, tokens):
+    """An Automatic context that asks for ``tokens`` before the ladder runs.
+
+    Since the Setup keeps a required context per model, a fixed context is
+    never shrunk (see ``TestARequiredContextIsKept``); giving ground is what an
+    Automatic context does. Its sizing is pinned here to the request these
+    tests have always made, so the ladder still has that much to give back.
+    """
+    monkeypatch.setattr(ctx, "context_for_budget", lambda *_a, **_k: int(tokens))
+
+
 def set_free(monkeypatch, gigabytes):
     """A card with this much free, to both of the questions that asks.
 
@@ -134,7 +145,8 @@ class TestDegradation:
         """Section 13's "least disruption": a context nobody is using is
         cheaper to give up than a model somebody is about to use -- and the
         checkpoint is not on the table at all."""
-        configuration = configure(monkeypatch, tmp_path, context=131072)
+        automatic_asking(monkeypatch, 131072)
+        configuration = configure(monkeypatch, tmp_path, context=131072, mode="auto")
         set_free(monkeypatch, 3)
         image = Recorder(holds=8 * _GB)
         mc_broker.register_reclaimer(mc_broker.FAMILY_IMAGE, image)
@@ -157,7 +169,8 @@ class TestDegradation:
 
     def test_it_shrinks_the_llm_instead_of_the_checkpoint(self, placed, tmp_path,
                                                           host, monkeypatch):
-        configuration = configure(monkeypatch, tmp_path, context=131072)
+        automatic_asking(monkeypatch, 131072)
+        configuration = configure(monkeypatch, tmp_path, context=131072, mode="auto")
         set_free(monkeypatch, 3)
         image = Recorder(holds=10 * _GB)
         mc_broker.register_reclaimer(mc_broker.FAMILY_IMAGE, image)
@@ -171,7 +184,8 @@ class TestDegradation:
                                                                  host, monkeypatch):
         """The floor of the ladder, and the last thing the user asked for: when
         nothing is spare, the answer is system RAM, never the checkpoint."""
-        configuration = configure(monkeypatch, tmp_path, context=131072, size_mb=64)
+        automatic_asking(monkeypatch, 131072)
+        configuration = configure(monkeypatch, tmp_path, context=131072, mode="auto", size_mb=64)
         set_free(monkeypatch, 0.03)
         image = Recorder(holds=20 * _GB)
         mc_broker.register_reclaimer(mc_broker.FAMILY_IMAGE, image)
@@ -326,7 +340,8 @@ class TestPreview:
 
     def test_a_preview_still_reports_the_placement_it_would_use(self, placed, tmp_path,
                                                                 monkeypatch):
-        configuration = configure(monkeypatch, tmp_path, context=131072)
+        automatic_asking(monkeypatch, 131072)
+        configuration = configure(monkeypatch, tmp_path, context=131072, mode="auto")
         set_free(monkeypatch, 3)
 
         negotiated = runtime.negotiate(configuration, reclaim=False)
@@ -2010,6 +2025,67 @@ class TestMappingIsTurnedOffForATensorOverride:
 
         assert runtime.NO_MMAP_FLAG not in runtime.accelerator_flags(
             configuration, ctx.Placement(uma=True))
+
+
+class TestTheLoadModeReplacesNoMmap:
+    """b12971 removed ``--no-mmap``; ``--load-mode none`` is the same setting.
+
+    A b13007 build's help names only the new flag, so a start that looked for
+    the old one alone would map the file again without a word -- the Intel
+    GPU's model in RAM twice. The new spelling is asked for first, the old one
+    only from a build without it, and never both.
+    """
+
+    @pytest.fixture
+    def build(self, monkeypatch, tmp_path):
+        def announce(*flags):
+            configuration = runtime.Config(
+                runtime=tmp_path / "llama-server", model=tmp_path / "m.gguf", mmproj=None,
+                gpu_index=0, device="CUDA0", gpu_layers="all", context_size=8192,
+                context_mode="fixed", context_buffer_gb=4.0, kv_type_k="f16",
+                kv_type_v="f16")
+            monkeypatch.setattr(runtime, "runtime_supports",
+                                lambda flag, config=None, offered=flags: flag in offered)
+            return configuration
+
+        return announce
+
+    def test_a_new_build_reads_the_file_with_the_load_mode(self, build):
+        configuration = build(runtime.CPU_MOE_FLAG, runtime.LOAD_MODE_FLAG)
+        placement = ctx.Placement(gpu_layers=20, cpu_expert_layers=ctx.ALL_EXPERTS)
+
+        flags = runtime.accelerator_flags(configuration, placement)
+
+        assert flags[flags.index(runtime.LOAD_MODE_FLAG) + 1] == "none"
+        assert runtime.NO_MMAP_FLAG not in flags
+
+    def test_the_intel_gpu_on_a_new_build_reads_the_file_too(self, build):
+        configuration = build(runtime.LOAD_MODE_FLAG)
+
+        flags = runtime.accelerator_flags(configuration, ctx.Placement(uma=True))
+
+        assert flags[flags.index(runtime.LOAD_MODE_FLAG) + 1] == "none"
+
+    def test_a_build_with_both_is_given_only_the_new_one(self, build):
+        """b10621 has both; passed together it warns and the last one wins."""
+        configuration = build(runtime.CPU_MOE_FLAG, runtime.NO_MMAP_FLAG,
+                              runtime.LOAD_MODE_FLAG)
+        placement = ctx.Placement(gpu_layers=20, cpu_expert_layers=ctx.ALL_EXPERTS)
+
+        flags = runtime.accelerator_flags(configuration, placement)
+
+        assert runtime.LOAD_MODE_FLAG in flags
+        assert runtime.NO_MMAP_FLAG not in flags
+
+    def test_mapping_stays_where_nothing_is_overridden(self, build):
+        configuration = build(runtime.CPU_MOE_FLAG, runtime.LOAD_MODE_FLAG)
+
+        assert runtime.LOAD_MODE_FLAG not in runtime.accelerator_flags(
+            configuration, ctx.Placement(gpu_layers=20))
+
+    def test_the_load_mode_is_an_optional_flag(self):
+        """A build that refuses it blames the flag, not the model."""
+        assert runtime.LOAD_MODE_FLAG in runtime.OPTIONAL_FLAGS
 
 
 class TestNothingOutlivesTheWebUI:

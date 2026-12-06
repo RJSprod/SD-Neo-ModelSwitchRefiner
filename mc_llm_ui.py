@@ -39,6 +39,17 @@ logger = logging.getLogger("model_chain")
 
 PREFIX = "mc-llm"
 
+CHOSEN_TRIGGER = "always_last"
+"""How a control's keeping event is sent while the last one is still on its
+way, in every LLM Studio panel. Gradio 4.40's own default for ``input``,
+``submit`` and ``release`` is ``once``: every event fired while one is pending
+is dropped, so a number typed into a slider's box -- one ``input`` a key --
+kept its first digit ("0" of "0.9"), and a second choice made on a slow
+connection never reached the server while the screen showed it.
+``always_last`` sends the latest once the pending one answers, one at a time,
+so the value kept is the last one the person left. An action that must not
+run twice (a switch, a download, a move) keeps ``once``."""
+
 _GB = 1024**3
 _MB = 1024**2
 

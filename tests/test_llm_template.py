@@ -243,7 +243,9 @@ class TestTheStartIsGivenTheCopy:
         root = pathlib.Path(__file__).resolve().parent.parent
         source = (root / "scripts" / "model_chain.py").read_text(encoding="utf-8")
 
-        assert "mc_llm_template.OPT_KEEP_MARKER: shared.OptionInfo(\n                True," in source
+        # Stored for LLM Studio's Setup, which draws it (scripts/model_chain.py's
+        # _LLM_STORED), with the default it always had.
+        assert "mc_llm_template.OPT_KEEP_MARKER: shared.OptionInfo(\n        True," in source
         assert template.enabled() is True
 
 

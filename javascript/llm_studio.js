@@ -421,6 +421,11 @@
     // from which list it was found in.
     const META_CLASS = "mc-llm-meta";
 
+    // A reply's thinking, folded above its answer (mc_llm_chat_panel's
+    // `_folded_thinking`): the model's working, never part of what Copy and
+    // Send to Voice Box take from the message.
+    const THINKING_CLASS = "mc-llm-thinking";
+
     const ROW_CLASS = "mc-llm-message-actions";
     const BUTTON_CLASS = "mc-llm-message-action";
     const REVEALED_CLASS = "mc-llm-revealed";
@@ -593,7 +598,8 @@
     function messageText(bubble) {
         const copy = typeof bubble.cloneNode === "function" ? bubble.cloneNode(true) : null;
         if (copy && copy.querySelectorAll) {
-            const strays = copy.querySelectorAll("." + ROW_CLASS + ", ." + META_CLASS);
+            const strays = copy.querySelectorAll("." + ROW_CLASS + ", ." + META_CLASS
+                                                  + ", ." + THINKING_CLASS);
             for (let index = 0; index < strays.length; index += 1) {
                 const stray = strays[index];
                 if (stray.parentNode && stray.parentNode.removeChild) {
@@ -1235,9 +1241,20 @@
         return top;
     }
 
+    // The section a heading opened: the block it heads in the sheet -- or, on
+    // the Conversation pop-up, whose children are screens since 2026-12-05
+    // (below), in the screen it is on. The screen itself, brought into view,
+    // would take the reader to its top.
+    function onAScreen(node) {
+        const parent = node.parentElement;
+        return !!(parent && parent.classList && parent.classList.contains("mc-llm-screen"));
+    }
+
     function keepInView(sheet, target) {
         let section = target;
-        while (section && section.parentElement !== sheet) section = section.parentElement;
+        while (section && section.parentElement !== sheet && !onAScreen(section)) {
+            section = section.parentElement;
+        }
         if (!section) return;
         const wanted = sectionScroll(
             {top: section.offsetTop - sheet.offsetTop, height: section.offsetHeight},
@@ -1252,23 +1269,6 @@
         "mc-llm-mode-sheet",
     ];
 
-    // Presses that open something elsewhere in the sheet, and what they open:
-    // the character editor sits under "Talking to", and Edit is in the
-    // Character section further down -- so after either it is the editor that
-    // is brought into view, not the button.
-    const REVEALS = {
-        "mc-llm-chat-new-character": "mc-llm-chat-character-editor",
-        "mc-llm-chat-edit-character": "mc-llm-chat-character-editor",
-    };
-
-    function revealOf(target) {
-        for (const id of Object.keys(REVEALS)) {
-            const button = byId(id);
-            if (button && button.contains(target)) return byId(REVEALS[id]);
-        }
-        return null;
-    }
-
     // A section's own toggle: Gradio 4.40 draws an Accordion's heading as
     // `button.label-wrap`, with the class `open` while it is open.
     function toggleOf(target, sheet) {
@@ -1281,28 +1281,27 @@
     }
 
     // Only a press that opens something moves the sheet: a section's heading,
-    // once the section has opened, and + New and Edit, which open the
-    // character editor. A press on anything in a section -- a slider, a box, a
-    // switch, a row of a list, a button -- leaves the sheet where the reader
-    // put it, and so does a heading that closed its section (2026-11-09:
-    // "interacting with the options in the conversation menu often makes the
-    // menu scroll without me taking action"). The first build moved the sheet
-    // after every press in it, and with Generation open -- taller than the
-    // sheet -- every slider and box in it sent the sheet back to Generation's
-    // heading.
+    // once the section has opened. A press on anything in a section -- a
+    // slider, a box, a switch, a row of a list, a button -- leaves the sheet
+    // where the reader put it, and so does a heading that closed its section
+    // (2026-11-09: "interacting with the options in the conversation menu
+    // often makes the menu scroll without me taking action"). The first build
+    // moved the sheet after every press in it, and with Generation open --
+    // taller than the sheet -- every slider and box in it sent the sheet back
+    // to Generation's heading. + New and Edit, which brought the character
+    // editor into view, step into a screen of their own since 2026-12-05 (the
+    // pop-up's screens, below): a screen starts at its top.
     function wireSheet(id) {
         const sheet = byId(id);
         if (!sheet || sheet.dataset.mcLlmInView === "1") return;
         sheet.dataset.mcLlmInView = "1";
         sheet.addEventListener("click", function (event) {
-            const target = event.target;
-            const reveal = revealOf(target);
-            const toggle = reveal ? null : toggleOf(target, sheet);
-            if (!reveal && !toggle) return;
+            const toggle = toggleOf(event.target, sheet);
+            if (!toggle) return;
             window.setTimeout(function () {
                 try {
-                    if (toggle && !(toggle.classList && toggle.classList.contains("open"))) return;
-                    keepInView(sheet, reveal || toggle);
+                    if (!(toggle.classList && toggle.classList.contains("open"))) return;
+                    keepInView(sheet, toggle);
                 } catch (error) {
                     console.error("Model Chain: could not keep the sheet in view", error);
                 }
@@ -1312,6 +1311,364 @@
 
     function wireSheets() {
         SHEETS.forEach(wireSheet);
+    }
+
+    // -- the Conversation pop-up, a screen at a time ------------------------ //
+
+    // The pop-up is screens, one step at a time (2026-12-05: "the views are
+    // hard to navigate ... top layer to nest: new thread, system prompt,
+    // character, generation settings that are simple not the complicated
+    // ones like repeat and penalty"). Python draws every screen
+    // (mc_llm_chat_panel); which one shows is this page's: the steps taken are
+    // kept here, the last of them is written on the pop-up as
+    // `data-mc-screen`, and the stylesheet shows that screen alone. A step in
+    // or out asks nothing of the server, and a step back to the top or to
+    // More has them drawn again (`screen-now`), so what a screen below changed
+    // -- a star, a rename, an emotion -- shows there.
+    //
+    // What a row asks for is written on it: `data-mc-go` steps into a screen,
+    // `data-mc-long` opens the shared sheet's large box (window.mcSheet, this
+    // extension's own) over the hidden text box it names, `data-mc-system`
+    // the full-window system prompt editor, `data-mc-ask` asks before a
+    // delete, and `data-mc-press` presses the hidden button it names. The
+    // head's ‹ goes back a step -- a person's press; from the top it closes
+    // the pop-up, which is its own Gradio handler's to do, and a tap outside
+    // (a script's press of it) always closes. A handler that moves the pop-up
+    // when it is done -- a character saved goes back a step, one deleted to
+    // the top -- says so in a hidden channel, stamped because Gradio applies a
+    // string equal to the last as no change.
+    const CONV_SHEET = "mc-llm-chat-conversation";
+    const CONV_CHIP = "mc-llm-chat-to-conversation";
+    const CONV_BACK = "mc-llm-chat-conversation-back";
+    const CONV_TITLE = "mc-llm-chat-conversation-title";
+    const CONV_NAV = "mc-llm-chat-conversation-nav";
+    const SCREEN_NOW = "mc-llm-chat-screen-now";
+    const SYSTEM_NOW = "mc-llm-chat-system-now";
+    const CHARACTER_AT = "mc-llm-chat-character-at";
+    const CHARACTER_NOW = "mc-llm-chat-character-now";
+    const CHARACTER_TEXTS = "mc-llm-chat-character-texts";
+    const CHARACTER_ROW = ".mc-llm-character-row";
+    // Dispatched on the document by the full-window editor after it saved or
+    // restored a character's system prompt (forge_assistant_system.js).
+    const SYSTEM_SAVED = "mc:system-prompt-saved";
+    // The shared sheet's view for the pop-up's long texts: one text size for
+    // all four (mc_sheet.js keeps a size per view).
+    const TEXT_SHEET = "conversation-text";
+    const SCREEN_TITLES = {
+        top: "Conversation", threads: "Threads", characters: "Talking to",
+        "generation-more": "More generation settings", defaults: "Generation defaults",
+        "defaults-more": "More generation settings", more: "More", emotion: "Emotion",
+        start: "Start reply with", context: "Context window", injection: "Injection",
+        voice: "Voice", you: "You",
+    };
+    // What ‹ says on the screen after these: where it goes back to.
+    const SCREEN_SHORTS = {
+        top: "Conversation", threads: "Threads", characters: "Talking to",
+        defaults: "Defaults", more: "More",
+    };
+    // Gradio's own buttons that step somewhere as well as doing what they do.
+    const STEP_BUTTONS = {
+        "mc-llm-chat-go-threads": "threads",
+        "mc-llm-chat-edit-character": "character",
+        "mc-llm-chat-new-character": "character",
+        "mc-llm-chat-new-character-list": "character",
+    };
+    const BACK_BUTTONS = ["mc-llm-chat-editor-cancel"];
+    // Presses that answer a delete's question, either way.
+    const ANSWERS = ["mc-llm-chat-thread-keep", "mc-llm-chat-character-keep",
+                     "mc-llm-chat-delete-thread", "mc-llm-chat-delete-character"];
+    const REDRAWN = ["top", "more"];
+    let steps = [{screen: "top", scroll: 0}];
+    let characterTitle = "";
+    let lastNav = "";
+    let screensWired = false;
+
+    function screenNow() {
+        return steps[steps.length - 1].screen;
+    }
+
+    function screenTitle(screen) {
+        if (screen === "character") return characterTitle || "Character";
+        return SCREEN_TITLES[screen] || "Conversation";
+    }
+
+    // ‹ and what it says: the screen a step back, or "Chat" from the top,
+    // where it closes the pop-up.
+    function backLabel() {
+        if (steps.length < 2) return "Chat";
+        return SCREEN_SHORTS[steps[steps.length - 2].screen] || "Back";
+    }
+
+    // The text of an element, changed in its own text node: a Gradio button's
+    // label is the text node Svelte holds, and replacing it would leave Svelte
+    // holding a node no longer on the page. Written only when it differs.
+    function writeText(node, text) {
+        if (!node) return;
+        for (let child = node.firstChild; child; child = child.nextSibling) {
+            if (child.nodeType === 3 && String(child.nodeValue || "").trim()) {
+                if (child.nodeValue !== text) child.nodeValue = text;
+                return;
+            }
+        }
+        if (node.textContent !== text) node.textContent = text;
+    }
+
+    function drawScreen() {
+        const sheet = byId(CONV_SHEET);
+        if (!sheet) return null;
+        const screen = screenNow();
+        if (sheet.getAttribute("data-mc-screen") !== screen) sheet.setAttribute("data-mc-screen", screen);
+        const holder = byId(CONV_TITLE);
+        const heading = holder && (holder.querySelector(".mc-llm-screen-title") || holder);
+        writeText(heading, screenTitle(screen));
+        const back = clickable(CONV_BACK);
+        if (back) {
+            const label = backLabel();
+            writeText(back, "‹ " + label);
+            const says = steps.length > 1 ? "Back to " + label : "Close Conversation";
+            if (back.getAttribute("aria-label") !== says) back.setAttribute("aria-label", says);
+        }
+        return screen;
+    }
+
+    // A step taken: the question a delete asked is put away, the screen and
+    // its words drawn, and the pop-up scrolled where the reader left it (the
+    // top of a screen stepped into).
+    function settle(scroll) {
+        const sheet = byId(CONV_SHEET);
+        if (sheet && sheet.hasAttribute("data-mc-asking")) sheet.removeAttribute("data-mc-asking");
+        drawScreen();
+        if (sheet) sheet.scrollTop = scroll || 0;
+    }
+
+    function keepScroll() {
+        const sheet = byId(CONV_SHEET);
+        if (sheet) steps[steps.length - 1].scroll = sheet.scrollTop || 0;
+    }
+
+    function goTo(screen) {
+        if (!screen || screen === screenNow()) return false;
+        keepScroll();
+        steps.push({screen: screen, scroll: 0});
+        settle(0);
+        return true;
+    }
+
+    function goBack() {
+        if (steps.length < 2) return false;
+        steps.pop();
+        const entry = steps[steps.length - 1];
+        settle(entry.scroll);
+        if (REDRAWN.indexOf(entry.screen) >= 0) press(SCREEN_NOW);
+        return true;
+    }
+
+    function goHome() {
+        steps = [{screen: "top", scroll: 0}];
+        settle(0);
+        return true;
+    }
+
+    function stepsTo(path) {
+        steps = path.map(function (screen) { return {screen: screen, scroll: 0}; });
+        settle(0);
+        return screenNow();
+    }
+
+    // -- what the rows ask for -- //
+
+    function fieldOf(id) {
+        const holder = byId(id);
+        if (!holder) return null;
+        if (holder.tagName === "TEXTAREA" || holder.tagName === "INPUT") return holder;
+        return holder.querySelector("textarea, input");
+    }
+
+    // Written as typing would write it, so Gradio hears it (Forge's own
+    // `updateInput` where it is on the page).
+    function writeField(field, text) {
+        field.value = text;
+        if (typeof updateInput === "function") {
+            updateInput(field);
+        } else {
+            field.dispatchEvent(new Event("input", {bubbles: true}));
+        }
+    }
+
+    // A long text -- a character's Greeting and Context, Injection's words,
+    // About you -- in the shared sheet's large box (2026-12-05: "i tried to make
+    // it a common component"). Done writes the hidden box under the row; Cancel
+    // leaves it. Without the sheet the box is shown where it is.
+    function openLong(row) {
+        const id = row.getAttribute("data-mc-long") || "";
+        const field = fieldOf(id);
+        if (!field) return false;
+        const shared = window.mcSheet;
+        if (!shared || typeof shared.prompt !== "function") {
+            const holder = byId(id);
+            if (holder && holder.classList) holder.classList.add("mc-llm-long-shown");
+            if (typeof field.focus === "function") field.focus();
+            return true;
+        }
+        shared.prompt({
+            name: TEXT_SHEET,
+            title: row.getAttribute("data-mc-long-title") || "Text",
+            subtitle: row.getAttribute("data-mc-long-subtitle") || "",
+            placeholder: row.getAttribute("data-mc-long-placeholder") || "",
+            text: field.value,
+            done: function (text, info) {
+                if (info && info.changed === false) return;
+                // Gradio may have drawn the box again while the sheet was open.
+                const now = fieldOf(id);
+                if (now) writeField(now, text);
+            },
+        });
+        return true;
+    }
+
+    // A character's system prompt: the full-window editor, the one place a
+    // system prompt is edited (forge_assistant_system.js, shared with the
+    // Forge Assistant's ⋯ menu). It reads and writes through the assistant's
+    // routes itself, and says when it has saved (SYSTEM_SAVED).
+    function openSystem(who) {
+        const editor = window.forgeAssistant && window.forgeAssistant.systemEditor;
+        if (editor && typeof editor.open === "function") {
+            editor.open(who || "");
+            return true;
+        }
+        console.warn("Model Chain: the system prompt editor is not on this page");
+        return false;
+    }
+
+    function chooseCharacter(row) {
+        nominateTo(CHARACTER_AT, CHARACTER_NOW, {character: row.getAttribute("data-character") || ""});
+        goHome();
+    }
+
+    function holds(id, target) {
+        const node = byId(id);
+        return !!(node && node.contains(target));
+    }
+
+    function onScreenClick(event) {
+        const target = event.target;
+        if (!target || typeof target.closest !== "function") return;
+        if (holds(CONV_CHIP, target)) {
+            // The chip opens the pop-up at its top, whatever it showed last.
+            goHome();
+            return;
+        }
+        const sheet = byId(CONV_SHEET);
+        if (!sheet || !sheet.contains(target)) return;
+        const go = target.closest("[data-mc-go]");
+        if (go) {
+            goTo(go.getAttribute("data-mc-go"));
+            return;
+        }
+        const long = target.closest("[data-mc-long]");
+        if (long) {
+            openLong(long);
+            return;
+        }
+        const system = target.closest("[data-mc-system]");
+        if (system) {
+            openSystem(system.getAttribute("data-mc-system"));
+            return;
+        }
+        const ask = target.closest("[data-mc-ask]");
+        if (ask) {
+            sheet.setAttribute("data-mc-asking", ask.getAttribute("data-mc-ask") || "");
+            return;
+        }
+        const pressing = target.closest("[data-mc-press]");
+        if (pressing) {
+            press(pressing.getAttribute("data-mc-press"));
+            return;
+        }
+        const character = target.closest(CHARACTER_ROW);
+        if (character) {
+            chooseCharacter(character);
+            return;
+        }
+        for (const id of Object.keys(STEP_BUTTONS)) {
+            const button = clickable(id);
+            if (button && button.contains(target)) {
+                if (STEP_BUTTONS[id] === "character") {
+                    characterTitle = id === "mc-llm-chat-edit-character"
+                        ? String(button.textContent || "").trim() || "Character" : "New character";
+                }
+                goTo(STEP_BUTTONS[id]);
+                return;
+            }
+        }
+        if (BACK_BUTTONS.some(function (id) { return holds(id, target); })) {
+            goBack();
+            return;
+        }
+        if (ANSWERS.some(function (id) { return holds(id, target); })) {
+            sheet.removeAttribute("data-mc-asking");
+        }
+    }
+
+    // ‹, pressed by a person on a screen below the top: a step back, and
+    // nothing for Gradio's handler, which would close the pop-up. Heard on the
+    // window's capture phase, before the button's own. A script's press -- the
+    // tap outside's -- and a press at the top are left to close it.
+    function onBackPress(event) {
+        if (!event.isTrusted || steps.length < 2) return;
+        const back = clickable(CONV_BACK);
+        if (!back || !event.target || !back.contains(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+        goBack();
+    }
+
+    function readNav(acting) {
+        const holder = byId(CONV_NAV);
+        const mark = holder && holder.querySelector("[data-mc-nav]");
+        if (!mark) return "";
+        const stamp = mark.getAttribute("data-mc-stamp") || "";
+        if (!stamp || stamp === lastNav) return "";
+        lastNav = stamp;
+        if (!acting) return "";
+        const where = mark.getAttribute("data-mc-nav") || "";
+        if (where === "top") goHome();
+        else if (where === "back") goBack();
+        return where;
+    }
+
+    function readCharacterTitle() {
+        const texts = byId(CHARACTER_TEXTS);
+        const marked = texts && texts.querySelector("[data-mc-title]");
+        const title = marked ? marked.getAttribute("data-mc-title") || "" : "";
+        if (!title || title === characterTitle) return;
+        characterTitle = title;
+        if (screenNow() === "character") drawScreen();
+    }
+
+    function watchOnce(id, flag, options, heard) {
+        const node = byId(id);
+        if (!node || !node.dataset || node.dataset[flag] === "1") return;
+        node.dataset[flag] = "1";
+        new MutationObserver(heard).observe(node, options);
+    }
+
+    function wireScreens() {
+        if (!screensWired) {
+            screensWired = true;
+            document.addEventListener("click", onScreenClick);
+            window.addEventListener("click", onBackPress, true);
+            document.addEventListener(SYSTEM_SAVED, function () { press(SYSTEM_NOW); });
+        }
+        // Whatever the channel holds as it is first found is an old answer.
+        if (!lastNav) readNav(false);
+        watchOnce(CONV_NAV, "mcLlmNav", {childList: true, subtree: true, attributes: true},
+                  function () { readNav(true); });
+        watchOnce(CHARACTER_TEXTS, "mcLlmTitle", {childList: true, subtree: true, attributes: true,
+                                                  attributeFilter: ["data-mc-title"]},
+                  readCharacterTitle);
+        drawScreen();
     }
 
     // -- how long the request in flight has been in flight ------------------ //
@@ -1692,9 +2049,12 @@
         const thread = target.closest(THREAD_ROWS);
         if (thread) {
             if (thread.disabled) return;
-            nominateThread(thread.classList.contains("mc-llm-thread-star") ? "star" : "open",
+            const opens = !thread.classList.contains("mc-llm-thread-star");
+            nominateThread(opens ? "open" : "star",
                            thread.getAttribute("data-character") || "",
                            thread.getAttribute("data-thread") || "");
+            // The thread opened is what the top of the pop-up shows: back there.
+            if (opens) goHome();
             return;
         }
         const row = target.closest(EMOTION_ROWS);
@@ -1872,13 +2232,11 @@
     const CONTEXT_SOURCE = "mc-llm-chat-context";
     const CONTEXT_NOW = "mc-llm-chat-context-now";
     const CONTEXT_STATUS = "mc-llm-chat-status";
-    const CONTEXT_SECTION = "mc-llm-chat-context-section";
     const CONTEXT_CHIP = "mc-llm-chat-to-conversation";
     const CONTEXT_SHEET = "mc-llm-chat-conversation";
     const CONTEXT_SHOWN = "mc-llm-context-shown";
     const CONTEXT_ASK_MS = 400;
-    const CONTEXT_OPEN_TRIES = 20;
-    const CONTEXT_OPEN_EVERY_MS = 100;
+    const CONTEXT_WAY = ["top", "more", "context"];
     let contextAsk = 0;
 
     function showContext() {
@@ -1939,25 +2297,13 @@
         });
     }
 
+    // The pop-up opened -- or, open, taken -- to More, then Context: a press
+    // on the chip comes back to the top of the pop-up, and the steps are then
+    // put there at once, so ‹ More and ‹ Conversation lead back the way a
+    // person would have come.
     function openContext() {
-        const sheet = byId(CONTEXT_SHEET);
-        if (!drawn(sheet)) press(CONTEXT_CHIP);
-        let tries = 0;
-        const look = function () {
-            tries += 1;
-            const section = byId(CONTEXT_SECTION);
-            const heading = section && section.querySelector("button.label-wrap");
-            if (!heading || !drawn(heading)) {
-                if (tries < CONTEXT_OPEN_TRIES) window.setTimeout(look, CONTEXT_OPEN_EVERY_MS);
-                return;
-            }
-            if (!heading.classList.contains("open")) {
-                heading.click();   // the sheet's own rule brings an opened section into view
-            } else if (sheet) {
-                keepInView(sheet, heading);
-            }
-        };
-        window.setTimeout(look, CONTEXT_OPEN_EVERY_MS);
+        if (!drawn(byId(CONTEXT_SHEET))) press(CONTEXT_CHIP);
+        stepsTo(CONTEXT_WAY);
     }
 
     function wireContext() {
@@ -1991,6 +2337,7 @@
         attempt("follow the transcript", wireTranscript);
         attempt("draw the action rows", wireBubbles);
         attempt("keep the sheets in view", wireSheets);
+        attempt("step through the Conversation pop-up", wireScreens);
         attempt("close a sheet on a tap outside it", wireSheetTaps);
         attempt("edit in a dialog", wireEditor);
         attempt("wire the pop-up's rows", wireRows);

@@ -176,7 +176,10 @@ def tokenized(text: str, add_special: bool) -> list[int]:
 
 def slot_file(path: Path, tokens, pictures: int = 0, magic=None, version=None,
               packed_version=None, plain=False) -> Path:
-    """A slot file in llama.cpp b10621's layout: header, packed tokens, state."""
+    """A slot file in llama.cpp's layout: header, packed tokens, state.
+
+    Version 4 unless asked (b13007's); the header and the packed tokens are
+    the same at version 2, b10621's."""
     if plain:
         body = list(tokens)
     else:
@@ -219,6 +222,9 @@ def server(monkeypatch):
 @pytest.fixture
 def folder(tmp_path, monkeypatch, host):
     monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path)
+    # A drive with room, whatever the machine running the tests has: a save
+    # that would not fit is ``tests/test_llm_saved_cache_drive.py``'s.
+    monkeypatch.setattr(cache, "free_bytes", lambda where: 1024 * GB)
     made = tmp_path / cache.DIRNAME
     made.mkdir()
     return made
@@ -461,8 +467,10 @@ class TestWhatAFileIsValidFor:
 
         assert window is not None and full is not None
         assert window.identity != full.identity
+        # The cache types the start was given are part of it: every start is
+        # given them now (the Setup keeps one per model).
         assert window.identity == cache.identity(files["llama-server"], files["model.gguf"],
-                                                 None, False, "")
+                                                 None, False, "f16/f16")
 
     def test_a_start_without_the_folder_cannot_save(self, files):
         process = types.SimpleNamespace(port=58915, api_key="k")
@@ -608,6 +616,18 @@ class TestTheSavedTokens:
         path = slot_file(tmp_path / "a.slot", [2, 72, 105], plain=True)
 
         assert cache.saved_tokens(path) == [2, 72, 105]
+
+    def test_both_releases_files_are_read(self, tmp_path):
+        """b13007 writes version 4, b10621 version 2, with the same header.
+
+        Refusing 4 failed closed: every windowed model's saved cache was
+        skipped and its conversation read again in full."""
+        for version in (2, 4):
+            path = slot_file(tmp_path / f"v{version}.slot", [2, 72, 105], version=version)
+            assert cache.saved_tokens(path) == [2, 72, 105], version
+
+    def test_the_pinned_release_writes_version_four(self):
+        assert cache.SEQUENCE_VERSION == 4
 
     def test_a_file_with_a_picture_cannot_be_checked(self, tmp_path):
         path = slot_file(tmp_path / "a.slot", [2, 72, 105], pictures=1)
@@ -1041,7 +1061,7 @@ class TestTheRuntimeHandsItOut:
     def test_a_server_started_able_to_save_hands_out_the_saving_client(self, folder):
         running = a_server(folder)
         found = self.runtime_with(running)
-        configuration = types.SimpleNamespace(profile=None)
+        configuration = types.SimpleNamespace(profile=None, model=None)
 
         made = found._client(configuration)
 
@@ -1053,7 +1073,7 @@ class TestTheRuntimeHandsItOut:
 
         found = self.runtime_with(None)
 
-        made = found._client(types.SimpleNamespace(profile=None))
+        made = found._client(types.SimpleNamespace(profile=None, model=None))
 
         assert type(made) is LlamaClient
 
@@ -1161,9 +1181,11 @@ class TestTheSettingsPageOffersIt:
         root = pathlib.Path(__file__).resolve().parent.parent
         source = (root / "scripts" / "model_chain.py").read_text(encoding="utf-8")
 
-        assert "mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(\n                True," in source
+        # Stored for LLM Studio's Setup, which draws them (scripts/model_chain.py's
+        # _LLM_STORED), with the defaults they always had.
+        assert "mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(\n        True," in source
         assert ("mc_llm_slot_cache.OPT_BUDGET_GB: shared.OptionInfo(\n"
-                "                mc_llm_slot_cache.DEFAULT_BUDGET_GB,") in source
+                "        mc_llm_slot_cache.DEFAULT_BUDGET_GB,") in source
 
     def test_saving_is_on_and_the_budget_is_a_working_set_by_default(self, host):
         assert cache.enabled() is True

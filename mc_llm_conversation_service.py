@@ -1341,6 +1341,7 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
     found["control_vector"] = _control_vector_view()
     found["messages"] = [_message_view(index, message)
                          for index, message in enumerate(conversation.messages)]
+    _with_thinking(found["messages"], conversation)
 
     found["threads"] = threads(character)
     found["characters"] = character_names()
@@ -1468,6 +1469,22 @@ def _message_view(index: int, message) -> dict:
             attachment["url"] = mc_llm_attachments.serving_url(message.image_path)
     return {"index": index, "role": message.role, "versions": list(message.versions),
             "active": message.active, "text": message.text, "attachment": attachment}
+
+
+def _with_thinking(views: list, conversation) -> None:
+    """Each reply's reasoning beside it (``thinking``, its showing version's),
+    for the panel to draw folded above the answer (mc_llm_thinking). Never
+    fails a snapshot."""
+    try:
+        import mc_llm_thinking
+
+        kept = mc_llm_thinking.kept(conversation)
+        for view in views:
+            if view.get("role") == "assistant":
+                view["thinking"] = kept.get(mc_llm_thinking.digest(view.get("text")), "") \
+                    if kept else ""
+    except Exception:
+        logger.debug("Model Chain: could not read the replies' thinking", exc_info=True)
 
 
 def capabilities() -> dict:

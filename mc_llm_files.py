@@ -494,6 +494,13 @@ def places() -> list[Path]:
         add(root)
     except Exception:
         logger.debug("Model Chain: could not read the LLM data directory", exc_info=True)
+    try:
+        import mc_llm_library
+
+        for chosen in mc_llm_library.folders():
+            add(chosen.path)
+    except Exception:
+        logger.debug("Model Chain: could not read the model folders", exc_info=True)
 
     add(os.environ.get(mc_llm_paths.ROOT_ENV))
     for name in ("models_path", "data_path", "script_path"):
@@ -577,30 +584,88 @@ def library(folder) -> Library:
     * anything below :data:`MAX_LIBRARY_DEPTH`, so a folder pointed at a whole
       drive costs a bounded walk.
 
+    And the directories this extension keeps inside a model folder for itself
+    -- a download before it is anything, a move before its rename, the one copy
+    of a table several models share -- are never walked: nothing in them is a
+    model to choose.
+
+    Asked for one of the model folders -- the models folder LLM Studio has
+    always scanned is one -- it lists every model folder, in the library's
+    order (see :mod:`mc_llm_library`), as one list: LLM Studio looks in every
+    folder. Any other folder is listed alone, as before.
+
     Never raises. An unreadable folder is a library with nothing in it, which is
     what the panel draws as "nothing found here" -- a scan is not a reason to
     take a click down with it.
     """
     root = to_path(folder) if not isinstance(folder, Path) else folder
-    if root is None or not root.is_dir():
-        return Library(Path(str(folder or "")), (), False)
+    roots = _library_roots(root) if root is not None else None
+    if roots is None:
+        if root is None or not root.is_dir():
+            return Library(Path(str(folder or "")), (), False)
+        roots = [root]
+    models, truncated = walk(roots)
+    return Library(root, models, truncated)
 
-    found: list[Path] = []
+
+def walk(roots) -> tuple[tuple[Path, ...], bool]:
+    """``(models, truncated)`` under every one of ``roots``, by :func:`library`'s rules.
+
+    One budget of :data:`MAX_LIBRARY_ENTRIES` for all of them, so a second
+    folder makes the list no longer than one could; each folder's models in
+    the order a person reads them, the folders in the order given.
+    """
+    limit = MAX_LIBRARY_ENTRIES
+    kept: list[Path] = []
+    seen: set[str] = set()
     truncated = False
-    queue: list[tuple[Path, int]] = [(root, 0)]
-    while queue and not truncated:
-        current, depth = queue.pop(0)
-        for entry in _entries(current):
-            if entry.is_dir():
-                if depth < MAX_LIBRARY_DEPTH:
-                    queue.append((entry, depth + 1))
-                continue
-            if entry.suffix.casefold() != MODEL_SUFFIX or looks_like_projector(entry):
-                continue
-            found.append(entry)
-            if len(found) >= MAX_LIBRARY_ENTRIES:
-                truncated = True
-                break
+    for root in roots:
+        root = Path(root)
+        if not root.is_dir():
+            continue
+        found: list[Path] = []
+        queue: list[tuple[Path, int]] = [(root, 0)]
+        while queue and not truncated:
+            current, depth = queue.pop(0)
+            for entry in _entries(current):
+                if entry.is_dir():
+                    if depth < MAX_LIBRARY_DEPTH and not _kept_for_ourselves(entry):
+                        queue.append((entry, depth + 1))
+                    continue
+                if entry.suffix.casefold() != MODEL_SUFFIX or looks_like_projector(entry):
+                    continue
+                key = os.path.normcase(str(entry))
+                if key in seen:
+                    continue
+                seen.add(key)
+                found.append(entry)
+                if len(kept) + len(found) >= limit:
+                    truncated = True
+                    break
+        kept.extend(_leading_shards(sorted(found, key=lambda path: str(path).casefold())))
+        if truncated:
+            break
+    return tuple(kept), truncated
 
-    kept = _leading_shards(sorted(found, key=lambda path: str(path).casefold()))
-    return Library(root, tuple(kept), truncated)
+
+def _kept_for_ourselves(directory: Path) -> bool:
+    """Whether ``directory`` is one this extension keeps inside a model folder."""
+    import mc_llm_paths
+
+    name = directory.name
+    if name in mc_llm_paths.PRIVATE_DIRNAMES:
+        return True
+    # A bundle set aside while a newer one replaced it, for as long as that takes.
+    return name.endswith(".previous") and (directory / "installed.json").is_file()
+
+
+def _library_roots(root: Path):
+    """Every model folder to walk when ``root`` is one of them, else ``None``."""
+    try:
+        import mc_llm_library
+
+        if mc_llm_library.is_library_folder(root):
+            return mc_llm_library.walk_roots()
+    except Exception:
+        logger.debug("Model Chain: could not read the model folders", exc_info=True)
+    return None

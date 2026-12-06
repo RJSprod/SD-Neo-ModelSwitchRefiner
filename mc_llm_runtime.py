@@ -53,10 +53,12 @@ import mc_gguf
 import mc_llm_accel
 import mc_llm_control_vector
 import mc_llm_context
+import mc_llm_model_settings
 import mc_llm_paths
 import mc_llm_slot_cache
 import mc_llm_state
 import mc_llm_template
+import mc_llm_thinking
 import mc_llm_vision
 
 if TYPE_CHECKING:
@@ -357,7 +359,19 @@ def config(role: str = "") -> Config:
     context_mode = str(prefs.get("context_mode", "auto"))
     kv_type_k = str(prefs.get("kv_type_k", "f16"))
     kv_type_v = str(prefs.get("kv_type_v", "f16"))
-    if profile is not None:
+    kept = _model_settings(located("model"), profile, prefs)
+    if kept is not None:
+        # The model's own settings (Setup → Context, kept per model): its
+        # required context or Automatic, and its cache type. They start as
+        # what the installation ran the model with -- a catalogue profile's
+        # context and cache types, the old Settings page's for a file of the
+        # user's own -- so nothing changes until somebody sets them. See
+        # :mod:`mc_llm_model_settings`.
+        context_mode = kept.context_mode
+        if kept.context is not None:
+            context_size = int(kept.context)
+        kv_type_k, kv_type_v = kept.cache_type_k, kept.cache_type_v
+    elif profile is not None:
         # "fixed" and not "auto": automatic sizing spends whatever VRAM is free
         # on context, and a managed profile's context size is a decision about
         # the workload rather than a number to grow into. Negotiation can still
@@ -392,6 +406,23 @@ def config(role: str = "") -> Config:
         memory_priority=performance.memory_priority,
         profile=profile,
     )
+
+
+def _model_settings(model, profile, prefs):
+    """:func:`mc_llm_model_settings.settings_for`, or None when it cannot answer."""
+    if model is None:
+        return None
+    try:
+        return mc_llm_model_settings.settings_for(model, profile=profile, prefs=prefs)
+    except Exception:
+        logger.debug("Model Chain: could not read this model's own settings", exc_info=True)
+        return None
+
+
+def required(configuration: "Config | None") -> bool:
+    """Whether ``configuration``'s context is required: never shrunk to fit.
+    See :func:`mc_llm_model_settings.required`."""
+    return mc_llm_model_settings.required(configuration)
 
 
 def _managed(state: dict) -> tuple:
@@ -438,10 +469,35 @@ class Negotiation:
     estimate: mc_llm_context.Estimate
     notes: tuple[str, ...] = ()
     fits: bool = True
+    refusal: "ContextRefused | None" = None
+    """Why a required context cannot start here, in the words the Setup shows.
+
+    Set only by a negotiation that kept a required context and still found no
+    room for it; the start raises it before the running server is stopped."""
 
     @property
     def degraded(self) -> bool:
         return bool(self.notes)
+
+
+class ContextRefused(RuntimeError):
+    """A required context did not fit, and the start was not made.
+
+    The message is the sentence the Setup, the Quick switch and a conversation's
+    status line show. ``fits_at`` is the longest context that would fit right
+    now, rounded down to 256 tokens, which the Setup offers as a one-time start
+    (:func:`mc_llm_model_settings.start_once`); 0 when nothing would.
+    """
+
+    def __init__(self, message: str, *, kind: str, required: int, fits_at: int = 0,
+                 where: str = "", needed_bytes: int = 0, free_bytes: int = 0):
+        super().__init__(message)
+        self.kind = kind
+        self.required = int(required)
+        self.fits_at = int(fits_at)
+        self.where = where
+        self.needed_bytes = int(needed_bytes)
+        self.free_bytes = int(free_bytes)
 
 
 def projector_bytes(configuration: Config, vision: bool) -> int:
@@ -468,7 +524,8 @@ def negotiate(configuration: Config | None = None,
               gguf: mc_gguf.Gguf | None = None, *, reclaim: bool = True,
               already_ours: int = 0, extra_reserve: int = 0,
               vision: bool = False,
-              expert_floor: int = mc_llm_context.NO_EXPERTS) -> Negotiation:
+              expert_floor: int = mc_llm_context.NO_EXPERTS,
+              context: int | None = None) -> Negotiation:
     """Decide where the LLM goes, given what is on the card right now.
 
     ``reclaim=False`` is what the estimator panel passes, and it now makes no
@@ -519,6 +576,12 @@ def negotiate(configuration: Config | None = None,
     ``expert_floor`` is a lower bound on rung 3, carried in by a caller whose
     last real start ran out of memory at a smaller one. See
     :data:`EXPERT_RETRY_STEP`.
+
+    ``context`` asks for that many tokens instead of the configured context,
+    for a question about another length (the longest that would fit, which a
+    refusal offers). A *required* context changes the ladder: it is never
+    shrunk, and a placement that still does not fit carries
+    :attr:`Negotiation.refusal` -- see :func:`_keep_the_context`.
     """
     configuration = configuration or config()
     if not configuration.configured:
@@ -527,7 +590,7 @@ def negotiate(configuration: Config | None = None,
         )
 
     described = gguf if gguf is not None else mc_gguf.describe(configuration.model)
-    wanted = _requested_placement(configuration, described, already_ours)
+    wanted = _requested_placement(configuration, described, already_ours, context=context)
     notes: list[str] = []
 
     if wanted.uma:
@@ -551,25 +614,32 @@ def negotiate(configuration: Config | None = None,
     # Automatic waits until after the fit, because Automatic is defined as
     # spending the leftovers and there are no leftovers until something fits.
     explicit = _wanted_slots()
-    if explicit > 1:
+    if explicit > 1 and not wanted.unified_extra:
         wanted = wanted.with_slots(_slots_for(configuration, wanted.with_slots(explicit)))
     estimate = mc_llm_context.estimate(configuration.model, wanted, described)
 
     if _fits(estimate, reserve, already_ours, card_of(configuration), configuration):
         # It fits as asked. Only now are extra caches considered, and only out
         # of what is left over -- so the answer to "how many caches" can never
-        # be the reason the answer to "does it fit" changed.
-        wanted, estimate = _add_slots(configuration, wanted, described, reserve,
-                                      already_ours)
+        # be the reason the answer to "does it fit" changed. A shared pool is
+        # its own answer to that question.
+        if not wanted.unified_extra:
+            wanted, estimate = _add_slots(configuration, wanted, described, reserve,
+                                          already_ours)
         return Negotiation(wanted, estimate, (), True)
 
     placement = wanted
-    placement, estimate, given = _drop_slots(configuration, placement, described, reserve,
-                                             already_ours)
-    if given:
-        notes.append(given)
-    if _fits(estimate, reserve, already_ours, card_of(configuration), configuration):
-        return Negotiation(placement, estimate, tuple(notes), True)
+    if not placement.unified_extra:
+        placement, estimate, given = _drop_slots(configuration, placement, described, reserve,
+                                                 already_ours)
+        if given:
+            notes.append(given)
+        if _fits(estimate, reserve, already_ours, card_of(configuration), configuration):
+            return Negotiation(placement, estimate, tuple(notes), True)
+
+    if required(configuration):
+        return _keep_the_context(configuration, placement, described, reserve, already_ours,
+                                 expert_floor, notes)
 
     placement, estimate, shrunk = _shrink_context(configuration, placement, described, reserve,
                                                   already_ours)
@@ -586,6 +656,238 @@ def negotiate(configuration: Config | None = None,
     fits = _fits(estimate, reserve, already_ours, card_of(configuration), configuration)
     notes.extend(_unsatisfied(configuration, placement, described))
     return Negotiation(placement, estimate, tuple(notes), fits)
+
+
+def _keep_the_context(configuration: Config, placement, gguf, reserve: int,
+                      already_ours: int, expert_floor: int, notes: list) -> Negotiation:
+    """The ladder for a required context, which never touches the context.
+
+    Room comes from the weights instead. A long context (the writers' room is
+    kept from :data:`SIDE_CACHE_FROM <mc_llm_model_settings.SIDE_CACHE_FROM>`
+    tokens) moves experts and nothing else: whole blocks in system RAM would put
+    their part of a cache that size there too, and a million tokens read by the
+    processor is hours, not a slower reply -- so it stops at every expert in
+    system RAM, then gives up the writers' room, then refuses. A short one keeps
+    today's order without its first rung: experts, then blocks, then system
+    RAM, which always finds room on the card.
+    """
+    card = card_of(configuration)
+    long = _long_ladder(configuration, placement)
+    tries = [placement]
+    if placement.unified_extra:
+        tries.append(placement.with_unified_extra(0).with_slots(1))
+    moved, estimate = placement, mc_llm_context.estimate(configuration.model, placement, gguf)
+    for attempt, candidate in enumerate(tries):
+        if long:
+            free = _spendable(already_ours, card, configuration=configuration)
+            moved, estimate, said = _spill_experts(configuration, candidate, gguf, reserve,
+                                                   free, expert_floor)
+        else:
+            moved, estimate, said = _shrink_offload(configuration, candidate, gguf, reserve,
+                                                    already_ours, expert_floor)
+        if _fits(estimate, reserve, already_ours, card, configuration):
+            found = list(notes)
+            if attempt:
+                found.append("the writers' room beside the conversation was given up to "
+                             "fit; their prompts now share its cache")
+            if said:
+                found.append(said)
+            found.extend(_unsatisfied(configuration, moved, gguf))
+            return Negotiation(moved, estimate, tuple(found), True)
+    refusal = _card_refusal(configuration, moved, estimate, gguf, reserve, already_ours,
+                            expert_floor)
+    return Negotiation(moved, estimate, (*notes, str(refusal)), False, refusal=refusal)
+
+
+def _long_ladder(configuration: Config, placement) -> bool:
+    """Whether a required context takes the long ladder (experts only).
+
+    Decided by the context the model requires, not by the one this start asks
+    for: a start once at a shorter length, and every trial length the refusal
+    searches for the longest that fits, keep the placement the required context
+    would have -- or "the longest that fits" would always be the length just
+    under the threshold, with every block in system RAM.
+    """
+    wanted = max(int(getattr(configuration, "context_size", 0) or 0), int(placement.context))
+    return wanted >= mc_llm_model_settings.SIDE_CACHE_FROM
+
+
+def _where(configuration: Config) -> str:
+    """The device, as a sentence names it: "the NVIDIA GeForce RTX 5090",
+    "GPU 1", or "this device"."""
+    name = str(getattr(configuration, "device_name", "") or "").strip()
+    if name:
+        return f"the {name}"
+    card = card_of(configuration)
+    return f"GPU {card}" if card is not None else "this device"
+
+
+def _largest_context(fits, required_tokens: int) -> int:
+    """The longest context below ``required_tokens`` that ``fits(context)`` accepts,
+    in whole steps of 256 tokens; 0 when not even the smallest does."""
+    step = mc_llm_context.CONTEXT_GRANULARITY
+    low, high = MINIMUM_CONTEXT // step, (int(required_tokens) - 1) // step
+    if high < low or not fits(low * step):
+        return 0
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(middle * step):
+            low = middle
+        else:
+            high = middle - 1
+    return low * step
+
+
+def _card_refusal(configuration: Config, placement, estimate, gguf, reserve: int,
+                  already_ours: int, expert_floor: int) -> "ContextRefused":
+    """The sentence for a required context the card has no room for."""
+    card = card_of(configuration)
+    free = max(_spendable(already_ours, card, configuration=configuration), 0)
+    needed = int(estimate.total_bytes + reserve)
+    tokens = int(placement.context)
+    where = _where(configuration)
+
+    long = _long_ladder(configuration, placement)
+
+    def fits(context: int) -> bool:
+        trial = placement.with_unified_extra(0).with_slots(1).with_context(context)
+        if long:
+            _moved, found, _said = _spill_experts(configuration, trial, gguf, reserve, free,
+                                                  expert_floor)
+        else:
+            _moved, found, _said = _shrink_offload(configuration, trial, gguf, reserve,
+                                                   already_ours, expert_floor)
+        return _fits(found, reserve, already_ours, card, configuration)
+
+    fits_at = _largest_context(fits, tokens)
+    experts = (" even with every expert in system RAM"
+               if getattr(gguf, "mixture_of_experts", False) else "")
+    if not _wangp_gives_it_back(configuration, needed):
+        # Nothing to wait for: the card would not hold it even with WanGP at
+        # the least it has been seen holding (or WanGP is not on this card).
+        text = (f"{tokens:,} tokens need at least {needed / _GB:.1f} GB on {where}"
+                f"{experts}, and {free / _GB:.1f} GB is free there.")
+        kind = "card"
+    elif _wangp_generating_here(configuration):
+        kept = _wangp_reserve_bytes()
+        text = (f"WanGP is generating on {where}: {tokens:,} tokens need at least "
+                f"{needed / _GB:.1f} GB there{experts}, and {free / _GB:.1f} GB is free while "
+                f"it generates" + (f", {kept / _GB:.0f} GB of the card staying WanGP's"
+                                    if kept > 0 else "") + ".")
+        kind = "wangp"
+    else:
+        text = (f"WanGP is using {where}: {tokens:,} tokens need at least "
+                f"{needed / _GB:.1f} GB there{experts}, and {free / _GB:.1f} GB is free until "
+                f"WanGP gives back what it holds.")
+        kind = "wangp"
+    return ContextRefused(text, kind=kind, required=tokens, fits_at=fits_at, where=where,
+                          needed_bytes=needed, free_bytes=free)
+
+
+def _wangp_generating_here(configuration: Config) -> bool:
+    try:
+        import mc_wangp
+
+        if not mc_wangp.enabled():
+            return False
+        found = mc_wangp.presence()
+        card = card_of(configuration)
+        return (bool(found.generating) and card is not None
+                and mc_wangp.is_wangps_card(card, configuration, found))
+    except Exception:
+        return False
+
+
+def _wangp_gives_it_back(configuration: Config, needed: int) -> bool:
+    """Whether WanGP holds the room ``needed`` now and would leave it at rest.
+
+    Only for a server that steps aside (:func:`mc_wangp.steps_aside`): WanGP
+    runs on this card and the card at WanGP's smallest footprint this session
+    has ``needed`` bytes to spare. A start refused for that waits for WanGP
+    (:meth:`Runtime._wait_out_wangp`) rather than being refused outright; one
+    that would not fit even then is refused at once, because no amount of
+    waiting gives it a card WanGP never leaves.
+    """
+    try:
+        import mc_wangp
+
+        if not mc_wangp.steps_aside(configuration):
+            return False
+        card = card_of(configuration)
+        room = mc_wangp.room_at_rest(card, configuration)
+        return room >= 0 and int(needed) <= room
+    except Exception:
+        return False
+
+
+def _wangp_reserve_bytes() -> int:
+    try:
+        import mc_wangp
+
+        return int(mc_wangp.reserve_bytes())
+    except Exception:
+        return 0
+
+
+def experts_in_ram_bytes(configuration: Config, placement, gguf=None) -> int:
+    """The bytes of routed experts ``placement`` leaves in system RAM."""
+    if configuration is None or configuration.model is None:
+        return 0
+    described = gguf if gguf is not None else mc_gguf.describe(configuration.model)
+    if described is None or not getattr(described, "mixture_of_experts", False):
+        return 0
+    try:
+        # The fraction of the whole file the split moves -- the experts' share
+        # of it, prorated by the blocks whose experts went.
+        moved = mc_llm_context.expert_fraction_moved(described, placement)
+        return int(int(described.file_bytes) * moved)
+    except Exception:
+        return 0
+
+
+def ram_refusal(configuration: Config, negotiated: Negotiation, *, held: int = 0,
+                already_ours: int = 0, gguf=None) -> "ContextRefused | None":
+    """A long required context whose experts in system RAM do not fit there.
+
+    The card has room only because experts moved, and system RAM is where they
+    went: a start that puts more there than is free above the reserve pages
+    them from the disk on every token, and on the user's machine runs the whole
+    WebUI out of memory. ``held`` is host RAM a running server of ours gives
+    back before this one starts. None when it fits, or when this is not a long
+    required context on a card.
+    """
+    placement = negotiated.placement
+    if (not required(configuration) or getattr(placement, "uma", False)
+            or not placement.on_gpu
+            or placement.context < mc_llm_model_settings.SIDE_CACHE_FROM):
+        return None
+    described = gguf if gguf is not None else mc_gguf.describe(configuration.model)
+    needed = experts_in_ram_bytes(configuration, placement, described)
+    if needed <= 0:
+        return None
+    floor = mc_broker.ram_reserve_bytes()
+    available = mc_broker.free_ram_bytes()
+    if available <= 0:
+        return None
+    available += max(int(held), 0)
+    if available >= needed + floor:
+        return None
+    where = _where(configuration)
+    tokens = int(placement.context)
+
+    def fits(context: int) -> bool:
+        trial = negotiate(configuration, gguf=described, already_ours=already_ours,
+                          context=context)
+        return (trial.fits and experts_in_ram_bytes(configuration, trial.placement, described)
+                + floor <= available)
+
+    fits_at = _largest_context(fits, tokens)
+    room = max(available - floor, 0)
+    text = (f"{tokens:,} tokens on {where} put {needed / _GB:.1f} GB of experts in "
+            f"system RAM, and {room / _GB:.1f} GB is free there above the "
+            f"{floor / _GB:.1f} GB always kept free.")
+    return ContextRefused(text, kind="ram", required=tokens, fits_at=fits_at, where=where,
+                          needed_bytes=needed, free_bytes=room)
 
 
 def _negotiate_uma(configuration: Config, gguf, wanted: mc_llm_context.Placement, *,
@@ -624,7 +926,7 @@ def _negotiate_uma(configuration: Config, gguf, wanted: mc_llm_context.Placement
     safe = found.safe + max(int(already_ours), 0)
     reserve = projector_bytes(configuration, vision) + max(int(extra_reserve), 0)
     explicit = _wanted_slots()
-    if explicit > 1:
+    if explicit > 1 and not wanted.unified_extra:
         wanted = wanted.with_slots(_slots_for(configuration, wanted.with_slots(explicit)))
     placement = wanted
     estimate = mc_llm_context.estimate(configuration.model, placement, gguf)
@@ -640,6 +942,13 @@ def _negotiate_uma(configuration: Config, gguf, wanted: mc_llm_context.Placement
         return Negotiation(placement, estimate, (), True)
 
     notes: list[str] = []
+    if placement.unified_extra:
+        placement = placement.with_unified_extra(0).with_slots(1)
+        estimate = mc_llm_context.estimate(configuration.model, placement, gguf)
+        notes.append("the writers' room beside the conversation was given up to fit the "
+                     "shared system memory that is safe to use")
+        if fits(estimate):
+            return Negotiation(placement, estimate, tuple(notes), True)
     if placement.slots > 1:
         was = placement.slots
         placement = placement.with_slots(1)
@@ -648,6 +957,25 @@ def _negotiate_uma(configuration: Config, gguf, wanted: mc_llm_context.Placement
                      f"memory that is safe to use")
         if fits(estimate):
             return Negotiation(placement, estimate, tuple(notes), True)
+
+    if required(configuration):
+        # Never the context: a required one is refused in a sentence with the
+        # longest context that would fit, which the Setup offers once.
+        tokens = int(placement.context)
+        need = int(estimate.total_bytes + reserve)
+
+        def fits_at_context(context: int) -> bool:
+            trial = mc_llm_context.estimate(configuration.model,
+                                            placement.with_context(context), gguf)
+            return fits(trial)
+
+        where = _where(configuration)
+        text = (f"{tokens:,} tokens are required on {where}. "
+                + mc_llm_sycl.shortfall_sentence(need, found))
+        refusal = ContextRefused(text, kind="ram", required=tokens,
+                                 fits_at=_largest_context(fits_at_context, tokens),
+                                 where=where, needed_bytes=need, free_bytes=max(safe, 0))
+        return Negotiation(placement, estimate, (*notes, text), False, refusal=refusal)
 
     per_token = estimate.kv_bytes_per_token
     if per_token > 0:
@@ -679,6 +1007,8 @@ def _refuse_uma_shortfall(configuration: Config, negotiated: Negotiation) -> Non
     """
     if not getattr(negotiated.placement, "uma", False) or negotiated.fits:
         return
+    if negotiated.refusal is not None:
+        raise negotiated.refusal
     said = next((note for note in reversed(negotiated.notes)
                  if note.startswith("The requested model")), "")
     raise RuntimeError(said or "The requested model and context do not fit the shared "
@@ -866,7 +1196,8 @@ def _who_filled_the_card(configuration: Config) -> str:
 
 
 def _requested_placement(configuration: Config, gguf: mc_gguf.Gguf | None,
-                         already_ours: int = 0) -> mc_llm_context.Placement:
+                         already_ours: int = 0, *,
+                         context: int | None = None) -> mc_llm_context.Placement:
     """The placement the user's settings ask for, before any negotiation.
 
     Mixed asks for the whole model on the card and lets the ladder below take
@@ -902,16 +1233,20 @@ def _requested_placement(configuration: Config, gguf: mc_gguf.Gguf | None,
     if uma:
         layers, on_gpu = mc_llm_context.ALL_LAYERS, True
 
+    # A one-time smaller start, when somebody pressed "Start once at N tokens"
+    # after a required context would not fit: this start only. See
+    # :func:`mc_llm_model_settings.start_once`.
+    once = int(context) if context else _once(configuration)
     placement = mc_llm_context.Placement(
         gpu_layers=layers,
-        context=max(int(configuration.context_size), MINIMUM_CONTEXT),
+        context=max(int(once or configuration.context_size), MINIMUM_CONTEXT),
         kv_type_k=configuration.kv_type_k,
         kv_type_v=configuration.kv_type_v,
         on_gpu=on_gpu,
         uma=uma,
     )
 
-    if configuration.context_mode == "auto" and placement.on_gpu:
+    if configuration.context_mode == "auto" and placement.on_gpu and not once:
         # Automatic sizing: spend what is free after weights and reserves on
         # context, rather than whatever number the state file happens to hold.
         weights = mc_llm_context.weights_bytes(gguf, placement) if gguf is not None else 0
@@ -930,7 +1265,56 @@ def _requested_placement(configuration: Config, gguf: mc_gguf.Gguf | None,
         if sized >= MINIMUM_CONTEXT:
             placement = placement.with_context(sized)
 
-    return _capped(placement, gguf)
+    placement = _capped(placement, gguf)
+    if _wants_writers_room(configuration, placement):
+        placement = placement.with_unified_extra(mc_llm_model_settings.SIDE_CACHE_TOKENS)
+    return placement
+
+
+UNIFIED_FLAG = "--kv-unified"
+IDLE_SLOTS_FLAG = "--no-cache-idle-slots"
+
+
+def _once(configuration: Config) -> int:
+    try:
+        return mc_llm_model_settings.once(configuration.model) if configuration.model else 0
+    except Exception:
+        return 0
+
+
+def _wants_writers_room(configuration: Config, placement: mc_llm_context.Placement) -> bool:
+    """Whether this start keeps the writers' room beside a long required context.
+
+    One pool of the conversation's context and :data:`SIDE_CACHE_TOKENS
+    <mc_llm_model_settings.SIDE_CACHE_TOKENS>` more, shared by two slots, so a
+    writer's prompt never evicts a long conversation's. Only for a required
+    context of :data:`SIDE_CACHE_FROM <mc_llm_model_settings.SIDE_CACHE_FROM>`
+    tokens or more, and only on a build that takes ``--kv-unified`` *and*
+    ``--no-cache-idle-slots``: llama.cpp b13007 otherwise clears every idle
+    slot of a shared pool when a new request starts (``cache_idle_slots``,
+    on by default), which would throw the conversation out each time a writer
+    wrote -- the opposite of what the pool is for.
+    """
+    if not required(configuration):
+        return False
+    if placement.context < mc_llm_model_settings.SIDE_CACHE_FROM:
+        return False
+    try:
+        return (runtime_supports(UNIFIED_FLAG, configuration)
+                and runtime_supports(IDLE_SLOTS_FLAG, configuration)
+                and runtime_supports(PARALLEL_FLAG, configuration))
+    except Exception:
+        return False
+
+
+def _context_argument(placement: mc_llm_context.Placement) -> int:
+    """The per-slot context handed to the launcher, which multiplies it by the
+    slot count for ``--ctx-size``: for a shared pool, half the pool, rounded up,
+    so the product is the pool."""
+    if placement.unified_extra > 0:
+        slots = max(int(placement.slots), 1)
+        return -(-int(placement.total_context) // slots)
+    return int(placement.context)
 
 
 def _mode_is(configuration: Config | None, wanted: str) -> bool:
@@ -1144,7 +1528,7 @@ def host_ram_demand(configuration: Config | None,
       pool, and counting it anywhere else would be the double count design
       intent section 4.4 forbids. It is the estimate the placement was admitted
       against, not the file size: the file is read into those buffers once
-      (:data:`NO_MMAP_FLAG`) and not kept, so the buffers are what the server
+      (:func:`no_mapping_flags`) and not kept, so the buffers are what the server
       holds and what stopping it gives back. Before a placement is decided the
       file size stands in, as it always did;
     * a partial offload needs the share that is not on the card. Counted in
@@ -1707,6 +2091,8 @@ extension cannot take for itself.
 _ALLOC_FAILED = re.compile(
     r"allocating\s+([0-9.]+)\s*MiB on device\s*(\d+):\s*(?:cudaMalloc|.*?)\s*failed:?\s*(.*)")
 _LOAD_FAILED = re.compile(r"(?:error loading model|failed to load model|exiting due to)[^\n]*")
+_UNKNOWN_ARCHITECTURE = re.compile(r"unknown model architecture:\s*'([^']+)'")
+"""llama.cpp's line for a model newer than the build: Qwen4 (``qwen4exp``) on b10621."""
 _NO_DEVICE = re.compile(
     r"invalid value for main_gpu:\s*(-?\d+)\s*\(available devices:\s*0\s*\)")
 """A start told to use a GPU by a process that can see none. See :func:`without_gpu_selection`."""
@@ -2056,6 +2442,39 @@ reasons -- the mapping *is* the weights there, shared by every server that
 names the file -- and the flag would trade a slower start for nothing.
 """
 
+LOAD_MODE_FLAG = "--load-mode"
+"""How llama.cpp reads the weights, and ``--no-mmap``'s replacement.
+
+``--load-mode none`` is exactly what ``--no-mmap`` was: b10621's handler for
+the old flag sets ``load_mode = LLAMA_LOAD_MODE_NONE``, and ``--load-mode`` has
+existed beside it since before that release. b12971 removed ``--no-mmap``
+outright, and because a flag is only ever passed when the build's help names
+it, a b13007 start would have dropped it without a word and mapped the file
+again -- the Intel GPU's model in RAM twice, as before :data:`NO_MMAP_FLAG` was
+added. So the new spelling is asked for first and the old one only from a build
+that has no other (:func:`no_mapping_flags`), and the two are never passed
+together: b10621 warns about that and takes the last.
+
+One thing it does not stop, and is not meant to: a tensor over 4 GiB that
+llama.cpp reads lazily (``--lazy-mode auto``, the default) is mapped whatever
+the load mode says. Qwen4's n-gram table is such a tensor -- read from disk as
+it is used, which is the whole point of keeping it in a file of its own.
+"""
+
+
+def no_mapping_flags(configuration) -> list[str]:
+    """The flags that read the weights into buffers instead of mapping the file.
+
+    ``--load-mode none`` from a build that has it, ``--no-mmap`` from an older
+    one that does not, and nothing from a build that has neither.
+    """
+    if runtime_supports(LOAD_MODE_FLAG, configuration):
+        return [LOAD_MODE_FLAG, "none"]
+    if runtime_supports(NO_MMAP_FLAG, configuration):
+        return [NO_MMAP_FLAG]
+    return []
+
+
 NO_KV_OFFLOAD_FLAG = "--no-kv-offload"
 """Keep the key/value cache in system RAM rather than on the card.
 
@@ -2207,7 +2626,7 @@ _TRACE_SCALE = re.compile(r"--log-verbosity[\s\S]{0,900}?\b4\s*:\s*trace", re.IG
 """The help text of a build whose load report sits at verbosity four."""
 
 OPTIONAL_FLAGS = frozenset({
-    CPU_MOE_FLAG, N_CPU_MOE_FLAG, FLASH_ATTENTION_FLAG, NO_MMAP_FLAG,
+    CPU_MOE_FLAG, N_CPU_MOE_FLAG, FLASH_ATTENTION_FLAG, NO_MMAP_FLAG, LOAD_MODE_FLAG,
     NO_KV_OFFLOAD_FLAG, OP_OFFLOAD_FLAG, FULL_ATTENTION_WINDOW_FLAG,
     CHECKPOINT_SPACING_FLAG, LOG_VERBOSITY_FLAG, mc_llm_slot_cache.SLOT_SAVE_FLAG,
     mc_llm_template.TEMPLATE_FILE_FLAG, mc_llm_control_vector.FLAG,
@@ -2446,8 +2865,8 @@ def accelerator_flags(configuration: Config, placement) -> list[str]:
     experts = expert_flags(configuration, placement)
     flags.extend(experts)
     uma = bool(getattr(placement, "uma", False))
-    if (experts or uma) and runtime_supports(NO_MMAP_FLAG, configuration):
-        flags.append(NO_MMAP_FLAG)
+    if experts or uma:
+        flags.extend(no_mapping_flags(configuration))
     if placement.gpu_layers == mc_llm_context.NO_LAYERS:
         return flags
     if runtime_supports(FLASH_ATTENTION_FLAG, configuration):
@@ -2758,7 +3177,8 @@ def _launch_flags(configuration: Config, placement: mc_llm_context.Placement,
     """
     special = _with_runtime(configuration, plan.runtime if plan is not None else None)
     flags = (accelerator_flags(special, placement) + _wangp_thread_flags(special, placement)
-             + _template_flags(special) + _control_vector_flags(special))
+             + _template_flags(special) + _control_vector_flags(special)
+             + _pool_flags(placement))
     flags += _saved_cache_flags(special, flags)
     if plan is None or not plan.flags:
         return flags
@@ -2766,6 +3186,20 @@ def _launch_flags(configuration: Config, placement: mc_llm_context.Placement,
     if FLASH_ATTENTION_FLAG in flags:
         extra = _without_flash_attention(extra)
     return flags + extra
+
+
+def _pool_flags(placement: mc_llm_context.Placement) -> list[str]:
+    """``--kv-unified --no-cache-idle-slots`` for a shared pool, else nothing.
+
+    The second is not optional: llama.cpp b13007 clears every idle slot of a
+    unified cache whenever a new request starts, saving it to the RAM prompt
+    cache first (``cache_idle_slots``, on by default), which would throw a long
+    conversation out each time a writer wrote. :func:`_wants_writers_room`
+    offers the pool only to a build that takes both.
+    """
+    if getattr(placement, "unified_extra", 0) > 0:
+        return [UNIFIED_FLAG, IDLE_SLOTS_FLAG]
+    return []
 
 
 def _wangp_thread_flags(configuration: Config, placement: mc_llm_context.Placement) -> list[str]:
@@ -3731,6 +4165,15 @@ def read_failure(text: str) -> Failure:
             "the extension: the flag pair is removed there now. Otherwise the card is "
             "not reaching llama.cpp — CUDA_VISIBLE_DEVICES set in the environment, or a "
             "runtime build without the CUDA backend beside it.")
+    unknown = _UNKNOWN_ARCHITECTURE.search(text)
+    if unknown:
+        import mc_llm_runtime_components
+
+        return Failure(
+            f"This llama.cpp build cannot load {unknown.group(1)} models — the model is newer "
+            f"than the build. The extension's pinned build, "
+            f"{mc_llm_runtime_components.LLAMA_RELEASE}, can: update it under LLM Studio → "
+            f"Setup → Advanced → Files, or point that at a newer build of your own.")
     failure = _LOAD_FAILED.search(text)
     if failure:
         return Failure(failure.group(0).strip())
@@ -4072,6 +4515,76 @@ def _warn_about_an_idle_card(configuration: Config, layers: str) -> None:
                 configuration.device_name or configuration.device)
 
 
+def _bring_up_to_date(configuration: Config, said_for: str = "") -> None:
+    """Replace an older llama.cpp build of ours before a server starts from it.
+
+    The user's choice when b13007 was pinned (2026-12-06): every family moves
+    to the new release together, and each device gets its build the first time
+    it needs it. A directory this extension downloaded that still holds an
+    older release is therefore updated here, at the first start from it, in
+    place -- the path every state file records does not change.
+
+    Never while another server of ours is running from that directory: the
+    swap would fail on Windows with the files held open, and stopping a server
+    somebody else is waiting on to save a minute is not this start's call. That
+    server's build is updated at the next start nobody else is holding. A
+    failed update -- no network, a full disk -- leaves the older build in
+    place and this start goes ahead on it, said in the log; a model only the
+    new build can load is then refused by llama.cpp's own sentence, which
+    :func:`read_failure` turns into one that names the fix.
+    """
+    import mc_llm_runtime_components
+    import mc_llm_setup
+
+    executable = configuration.runtime
+    if executable is None:
+        return
+    try:
+        held = mc_llm_setup.outdated(executable)
+    except Exception:
+        logger.debug("Model Chain: could not ask which llama.cpp release is installed",
+                     exc_info=True)
+        return
+    if not held:
+        return
+    directory = Path(executable).parent
+    if _directory_running(directory):
+        logger.info("Model Chain: %sllama.cpp %s stays for this start — another server of "
+                    "this extension is running from it, and it is updated to %s at the next "
+                    "start nobody else is holding", said_for, held,
+                    mc_llm_runtime_components.LLAMA_RELEASE)
+        return
+    try:
+        mc_llm_setup.update(executable, None)
+    except Exception as exc:
+        logger.warning("Model Chain: %sllama.cpp could not be updated from %s to %s, so this "
+                       "start uses the build already installed: %s", said_for, held,
+                       mc_llm_runtime_components.LLAMA_RELEASE, exc)
+
+
+def _directory_running(directory: Path) -> bool:
+    """Whether a server of ours is running from the build in ``directory``."""
+    try:
+        wanted = Path(directory).resolve()
+    except OSError:
+        return True
+    for found in registry.all():
+        if not _is_running(found):
+            continue
+        try:
+            runtime = found.configuration().runtime
+        except Exception:
+            return True
+        if runtime is None:
+            continue
+        try:
+            if Path(runtime).resolve().parent == wanted:
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def _layers_argument(placement: mc_llm_context.Placement,
                      gguf: mc_gguf.Gguf | None) -> str:
     """``--n-gpu-layers``, as a number whenever one can be worked out.
@@ -4187,18 +4700,17 @@ def _profile_arguments(configuration: Config,
     actually told -- the estimate and the command line cannot then describe two
     different caches.
 
-    A manual install returns ``{}`` and its command line is byte-for-byte the
-    one it has always had. That is deliberate rather than tidy: the Settings
-    page's cache types have never been passed to llama-server, they feed the
-    VRAM estimate alone, and quietly starting to honour them here would change
-    both the quality and the footprint of every existing install as a side
-    effect of adding a catalogue. It is worth fixing; it is not worth fixing
-    without the user asking.
+    The cache types go to every start since the Setup keeps one per model
+    (Advanced → Cache type): what the estimate priced is what llama.cpp is
+    told. A file of the user's own defaults to f16, which is what llama.cpp
+    ran it with when nothing was passed -- the old Settings page's cache types
+    only ever fed the estimate -- so its server is the one it always was
+    until somebody chooses otherwise. ``jinja`` is a profile's alone.
     """
-    if configuration.profile is None:
-        return {}
-    return {"cache_type_k": placement.kv_type_k, "cache_type_v": placement.kv_type_v,
-            "jinja": bool(configuration.profile.jinja)}
+    found = {"cache_type_k": placement.kv_type_k, "cache_type_v": placement.kv_type_v}
+    if configuration.profile is not None:
+        found["jinja"] = bool(configuration.profile.jinja)
+    return found
 
 
 def _saved_caches_for(process, flags, executable, configuration: Config,
@@ -4208,14 +4720,14 @@ def _saved_caches_for(process, flags, executable, configuration: Config,
     None when the start did not carry ``--slot-save-path``. The identity is
     taken from what this process was actually given -- the executable, the
     model, the projector, whether ``--swa-full`` was on the line and the cache
-    types a managed profile passed -- because those decide whether a file
+    types it was given -- because those decide whether a file
     another process wrote can be read back into this one.
     """
     try:
         given = [str(flag) for flag in flags or ()]
         profile = _profile_arguments(configuration, placement)
         cache_types = (f"{profile.get('cache_type_k', '')}/{profile.get('cache_type_v', '')}"
-                       if profile else "")
+                       if profile.get("cache_type_k") else "")
         template = (given[given.index(mc_llm_template.TEMPLATE_FILE_FLAG) + 1]
                     if mc_llm_template.TEMPLATE_FILE_FLAG in given[:-1] else "")
         steering = (given[given.index(mc_llm_control_vector.FLAG) + 1]
@@ -4224,11 +4736,39 @@ def _saved_caches_for(process, flags, executable, configuration: Config,
             executable, configuration.model, projector,
             full_cache=FULL_ATTENTION_WINDOW_FLAG in given, cache_types=cache_types,
             template=template, steering=steering)
-        return mc_llm_slot_cache.started(process, flags, made, model=configuration.model)
+        per_token, fixed = _saved_cache_weights(configuration, placement)
+        return mc_llm_slot_cache.started(process, flags, made, model=configuration.model,
+                                         per_token=per_token, fixed=fixed)
     except Exception:
         logger.debug("Model Chain: could not set up saved prompt caches for this start",
                      exc_info=True)
         return None
+
+
+def _saved_cache_weights(configuration: Config,
+                         placement: mc_llm_context.Placement) -> tuple[float, int]:
+    """What one token of this start's cache, and its recurrent state, weigh in a slot file.
+
+    The whole model's, wherever its blocks run: a slot file holds every block's
+    cache, the ones in system RAM as much as the ones on the card, so the
+    placement is read as if every block were offloaded. ``(0.0, 0)`` when the
+    header cannot be read, and a save is then checked against the drive's
+    reserve alone (:meth:`mc_llm_slot_cache.Server.save`).
+    """
+    try:
+        import dataclasses
+
+        described = mc_gguf.describe(Path(configuration.model))
+        if described is None:
+            return 0.0, 0
+        whole = dataclasses.replace(placement, on_gpu=True,
+                                    gpu_layers=mc_llm_context.ALL_LAYERS)
+        return (float(mc_llm_context.kv_bytes_per_token(described, whole)),
+                int(mc_llm_context.recurrent_bytes(described, whole)))
+    except Exception:
+        logger.debug("Model Chain: could not weigh this start's saved prompt cache",
+                     exc_info=True)
+        return 0.0, 0
 
 
 def _room_clause(configuration: Config, before: int) -> str:
@@ -4458,6 +4998,33 @@ meaningfully less than the last, so three is enough to walk a large model down
 onto a card that will not take it whole -- and small enough that a start which
 is failing for some other reason still fails quickly.
 """
+
+WANGP_POLL_SECONDS = 2.0
+"""How often a start waiting for WanGP looks again."""
+
+WANGP_WAIT_SECONDS = 45 * 60.0
+"""The longest a start waits for WanGP before it is refused instead."""
+
+WANGP_SETTLE_SECONDS = 10.0
+"""How long the room must stay once WanGP has given it back, before a start that
+waited for it goes on. WanGP loads and unloads its model around every
+generation, so the card can look free for a moment between two tasks of its
+queue -- and a million-token start that began in that moment would meet the
+next task loading on top of it."""
+
+
+def _cancelled(cancel) -> bool:
+    """Whether ``cancel`` -- an Event, a callable, or None -- says stop."""
+    if cancel is None:
+        return False
+    try:
+        if hasattr(cancel, "is_set"):
+            return bool(cancel.is_set())
+        if callable(cancel):
+            return bool(cancel())
+    except Exception:
+        return False
+    return False
 
 RESIDENCY_SETTLE_ATTEMPTS = 4
 RESIDENCY_SETTLE_SECONDS = 0.25
@@ -4767,6 +5334,93 @@ class Runtime:
 
     # -- lifecycle -------------------------------------------------------- #
 
+    waiting: str = ""
+    """What a start is waiting for right now, in a sentence; "" when nothing.
+    Read by the status lines while :meth:`_wait_out_wangp` waits."""
+
+    def _wait_out_wangp(self, cancel=None) -> None:
+        """Wait while WanGP holds the room a long required context needs.
+
+        :meth:`wangp_waits`, run to its end: what :meth:`client` does for a
+        caller that has nobody to tell. Every request of :mod:`mc_llm_sessions`
+        has waited already, before it took the card (``_Gpu.acquire``), with
+        the sentence on its status line, so this finds the room there unless
+        WanGP took it back in the moment between.
+        """
+        for _sentence in self.wangp_waits(cancel):
+            pass
+
+    def wangp_waits(self, cancel=None):
+        """Generator: the sentence to show, once a poll, while WanGP holds the room.
+
+        Yields nothing at all when no wait is needed, so a caller can run it
+        before every start at no cost.
+
+        The Setup's promise for Qwen4 on WanGP's card: it steps off the card
+        while WanGP generates (the WanGP watch stops it, :mod:`mc_wangp`), a
+        message sent meanwhile waits, and the model comes back -- from its saved
+        prompt cache -- once WanGP is idle. This is the waiting half. Only for a
+        start that is needed, only for a context that steps aside
+        (:func:`mc_wangp.steps_aside`) on the card WanGP runs on, and only while
+        the start is refused for WanGP (a refusal of kind ``"wangp"``: WanGP
+        generating, or holding room it gives back at rest); anything else goes
+        on to the start, and its refusal if it has one. Once the room is back it
+        has to stay for :data:`WANGP_SETTLE_SECONDS`, so a start does not land
+        between two tasks of WanGP's queue. Polled every
+        :data:`WANGP_POLL_SECONDS`, given up after :data:`WANGP_WAIT_SECONDS`
+        (the start then says why), ended at once by ``cancel``.
+        """
+        try:
+            configuration = self.configuration()
+        except Exception:
+            return
+        if (not configuration.configured or not required(configuration)
+                or not configuration.uses_cuda_compute):
+            return
+        try:
+            import mc_wangp
+
+            if not mc_wangp.steps_aside(configuration) or mc_wangp.room_at_rest(
+                    card_of(configuration), configuration) < 0:
+                return
+        except Exception:
+            return
+        with self._lock:
+            # A server already running from these settings needs no start, and
+            # the watch is what moves it off the card.
+            if self._running and self._identity == _identity(configuration, self._projector):
+                return
+        began = time.monotonic()
+        waited = False
+        settled_since = 0.0
+        try:
+            while time.monotonic() - began < WANGP_WAIT_SECONDS:
+                if _cancelled(cancel):
+                    return
+                negotiated = negotiate(configuration, already_ours=self.resident_bytes())
+                refusal = negotiated.refusal
+                if negotiated.fits or refusal is None or refusal.kind != "wangp":
+                    if not waited or not negotiated.fits:
+                        return
+                    # The room came back. It has to stay a moment, because
+                    # WanGP's next queued task may be about to load.
+                    now = time.monotonic()
+                    settled_since = settled_since or now
+                    if now - settled_since >= WANGP_SETTLE_SECONDS:
+                        return
+                else:
+                    settled_since = 0.0
+                    if not waited:
+                        waited = True
+                        where = _where(configuration)
+                        self.waiting = f"Waiting for WanGP to give back {where}"
+                        logger.info("Model Chain: %swaiting for WanGP before starting on "
+                                    "%s — %s", self._said_for(), where, refusal)
+                yield self.waiting
+                time.sleep(WANGP_POLL_SECONDS)
+        finally:
+            self.waiting = ""
+
     def client(self, needs_vision: bool = False, reserve: int = 0, cancel=None,
                image_reclaim: bool = True):
         """A client for a ready server, started or restarted as placement requires.
@@ -4844,6 +5498,11 @@ class Runtime:
         # cannot be completed leaves a running text server running (24.1).
         if needs_vision:
             self._prepare_vision(cancel)
+        # Before the lock as well: a required context that WanGP's generation
+        # leaves no room for waits here for WanGP to finish, and a wait of
+        # minutes must not hold the lock every other question about this server
+        # takes. See :meth:`_wait_out_wangp`.
+        self._wait_out_wangp(cancel)
 
         with self._lock:
             configuration = self.configuration()
@@ -4957,7 +5616,22 @@ class Runtime:
                 self._touch(configuration, ours)
                 return self._client(configuration)
 
+            # A required context that will not fit is refused here, with the
+            # running server still running: the sentence says why and offers
+            # the longest context that would fit, once. Nothing is stopped for
+            # a start that is not going to be made.
+            refusal = negotiated.refusal or ram_refusal(
+                configuration, negotiated, held=self._held_host_ram(), already_ours=ours)
+            if refusal is not None:
+                logger.info("Model Chain: %snot started — %s", self._said_for(), refusal)
+                raise refusal
+
             self._stop_locked("making way for a new placement")
+            # Only now, with this server stopped and a new one about to start:
+            # a build of ours from an older release is replaced by the pinned
+            # one first, in its own directory, so every role recording that
+            # path starts the new build. See :func:`_bring_up_to_date`.
+            _bring_up_to_date(configuration, self._said_for())
 
             # The card said it had room and the driver disagreed. That is not a
             # hypothetical: a 24 GB card with 22.8 GB free refuses a single
@@ -4978,6 +5652,8 @@ class Runtime:
                     placement = negotiated.placement
                     signature = _signature_of(configuration, projector, placement, plan)
                 _refuse_uma_shortfall(configuration, negotiated)
+                if negotiated.refusal is not None:
+                    raise negotiated.refusal
                 try:
                     process, observed, offload = self._launch(configuration, placement,
                                                               projector, plan)
@@ -5044,6 +5720,9 @@ class Runtime:
                                    "to the driver" if reclaimed else "")
 
             self._process, self._signature, self._placement = process, signature, placement
+            if _once(configuration):
+                # Spent: the next start asks for the required context again.
+                mc_llm_model_settings.clear_once(configuration.model)
             self._identity = _identity(configuration, projector)
             # The card this process is actually on, fixed at launch. Read later
             # from the configuration it would move with a setting change, and a
@@ -5137,7 +5816,7 @@ class Runtime:
         # words (see mc_memory.make_host_ram_room): "the weights that are in
         # system RAM are a stake, not a demand". Same rule, other family.
         # Not for an Intel placement, which reads the file into buffers of its
-        # own (NO_MMAP_FLAG): another server's mapping of it saves that start
+        # own (no_mapping_flags): another server's mapping of it saves that start
         # nothing.
         shared = 0 if getattr(placement, "uma", False) else registry.mapped_host_ram_bytes(
             getattr(configuration, "model", None), excluding=self)
@@ -5349,7 +6028,9 @@ class Runtime:
         # to fail a start on an argument it will not parse.
         asked = _slots_for(configuration, placement)
         if asked != placement.slots:
-            placement = placement.with_slots(asked)
+            # A pool needs its two slots; a build that will not give them runs
+            # one cache of the conversation's context, as before the pool.
+            placement = placement.with_unified_extra(0).with_slots(asked)
         _warn_about_an_idle_card(configuration, layers)
         # Ahead of the warning, and it is the same subject seen from a step
         # earlier: the warning says the machine is short of RAM for this model,
@@ -5380,7 +6061,8 @@ class Runtime:
         began = time.monotonic()
         try:
             process.start(executable, configuration.model, projector,
-                          configuration.gpu_index, configuration.device, placement.context,
+                          configuration.gpu_index, configuration.device,
+                          _context_argument(placement),
                           log_path, gpu_layers=layers, slots=asked,
                           **_profile_arguments(configuration, placement))
             process.wait_ready(CPU_READY_TIMEOUT if from_system_ram else GPU_READY_TIMEOUT)
@@ -5488,12 +6170,16 @@ class Runtime:
 
         address = f"http://127.0.0.1:{self._process.port}"
         sampling = managed_profiles.sampler_arguments(configuration.profile)
+        # Thinking off in this model's own words, and the echo a continued
+        # reply needs from a llama.cpp of b12971 on. See mc_llm_thinking.
+        fields = mc_llm_thinking.request_fields(configuration.model)
         saving = getattr(self, "_saved_caches", None)
         if saving is not None:
             # The same client with one method more, which only a conversation
             # reply calls. See :mod:`mc_llm_slot_cache`.
-            return mc_llm_slot_cache.client(address, self._process.api_key, sampling, saving)
-        return LlamaClient(address, self._process.api_key, sampling)
+            return mc_llm_slot_cache.client(address, self._process.api_key, sampling, saving,
+                                            fields)
+        return LlamaClient(address, self._process.api_key, sampling, fields)
 
     def _outgrown(self, configuration: Config, ours: int, vision: bool = False) -> bool:
         """Whether the card could now hold more of the model than this server does.
@@ -6120,7 +6806,7 @@ class Runtime:
                 return "", 0
             if getattr(self._placement, "uma", False):
                 # Its own buffers, read out of the file rather than mapped from
-                # it (NO_MMAP_FLAG): nothing another server holds is shared, so
+                # it (no_mapping_flags): nothing another server holds is shared, so
                 # the claim is keyed on nothing and counted on its own.
                 return "", held
             return mapped_key(getattr(configuration, "model", None)), held
@@ -7228,7 +7914,7 @@ class RuntimeRegistry:
 
         Counted per *GGUF* and not per server, which is the whole of the
         correction. llama.cpp reads a model through ``mmap`` -- deliberately, on
-        every placement that is entirely in system RAM, and :data:`NO_MMAP_FLAG`
+        every placement that is entirely in system RAM, and :func:`no_mapping_flags`
         exists to say which single placement is the exception -- so two servers
         that name one file are two mappings of one set of physical pages. The
         weights are in memory once however many roles are answering from them.

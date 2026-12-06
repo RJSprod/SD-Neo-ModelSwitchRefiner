@@ -321,7 +321,10 @@ class Unechoed:
     the generation prompt it parses with ends on the line -- and leaves the
     line out of the first piece it streams only for a request marked as a
     continuation, which nothing in its chat endpoint marks. So the reply comes
-    back as the line, then what the model wrote after it. The pieces are held
+    back as the line, then what the model wrote after it. From b12971 on the
+    server leaves the line out unless the request says ``"echo": true``, and
+    every chat request this extension sends says it (:mod:`mc_llm_thinking`),
+    so the stream is the same on both. The pieces are held
     while they could still be the line; the line and the spaces and line breaks
     after it are dropped when they are there, and anything else passes as it
     came: a reply that opens with an action of its own in asterisks, the line

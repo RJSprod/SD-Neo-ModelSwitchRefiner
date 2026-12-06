@@ -157,18 +157,24 @@ class TestTheMeter:
 
 
 class TestTheSubmenu:
-    def test_its_entry_follows_emotion_in_the_chat_group_with_the_numbers(self):
+    def test_its_entry_follows_emotion_in_more_with_the_numbers(self):
+        """A level down in More since 2026-12-05 -- Emotion, Context and
+        Injection, as in LLM Studio's pop-up -- and its Back goes to More."""
         found = shell("""
-            const items = shell.utilityItems();
-            const entry = items[4];
-            console.log(JSON.stringify({labels: items.slice(0, 5).map((i) => i.textContent),
+            const items = shell.moreItems();
+            const entry = items[2];
+            shell.showMenu("context");
+            const back = menu.children[0];
+            press(back);
+            console.log(JSON.stringify({labels: items.map((i) => i.textContent),
                 value: entry.children[0].textContent, popup: entry.getAttribute("aria-haspopup"),
-                disabled: entry.disabled}));
+                disabled: entry.disabled, back: back.textContent, after: menu.dataset.which}));
         """)
 
-        assert found["labels"] == ["Chat · Ada", "New chat", "Threads", "Emotion", "Context"]
+        assert found["labels"] == ["\u2039 Back", "Emotion", "Context", "Injection"]
         assert found["value"] == "4,401 / 8,192"
         assert found["popup"] == "menu" and found["disabled"] is False
+        assert (found["back"], found["after"]) == ("\u2039 Back", "more")
 
     def test_it_reads_how_full_it_is_and_offers_the_three_actions(self):
         found = shell("""

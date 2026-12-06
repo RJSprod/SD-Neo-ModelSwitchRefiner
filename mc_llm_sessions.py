@@ -56,6 +56,9 @@ logger = logging.getLogger("model_chain")
 # Event kinds.
 STATUS = "status"
 CHUNK = "chunk"
+THINKING = "thinking"
+"""A piece of a thinking reply's reasoning (mc_llm_thinking): never part of its
+answer, its speech or its text."""
 POSITIVE = "positive"
 NEGATIVE = "negative"
 CAPTION = "caption"
@@ -262,6 +265,24 @@ class _Gpu:
             logger.debug("Model Chain: could not ask whose turn the card is", exc_info=True)
             return ""
 
+    def _wangp_waits(self):
+        """Generator: the wait for WanGP before this request's start, a sentence a poll.
+
+        :meth:`mc_llm_runtime.Runtime.wangp_waits` of the server this request's
+        role resolves to: nothing at all unless a long required context is
+        waiting for WanGP to give its card back -- the Setup's promise for
+        Qwen4 on the 5090, "any message you send waits" -- and then the
+        runtime's sentence each poll until the room is back, ended by this
+        request's Stop. A server that cannot be asked yields nothing: its start
+        is what says what is wrong.
+        """
+        try:
+            waits = _runtime_for(self.role).runtime.wangp_waits(self.cancel.event)
+            yield from waits
+        except Exception:
+            logger.debug("Model Chain: could not ask whether this start waits for WanGP",
+                         exc_info=True)
+
     def acquire(self):
         """Generator: yields status events until this request may begin.
 
@@ -282,7 +303,19 @@ class _Gpu:
         for this. The lock is still taken -- two LLM turns still serialise --
         and that wait terminates, because the turn ahead is running rather than
         waiting on anything the image job holds.
+
+        Before either, the wait for WanGP (:meth:`_wangp_waits`): a long required
+        context on the card WanGP generates on waits for WanGP to give the card
+        back, and says so once, in the runtime's words, so the status line reads
+        what the message is waiting for and not "Starting llama-server…". It
+        holds nothing meanwhile: the lock is every other request's too, and the
+        wait can be the whole of WanGP's generation.
         """
+        said = ""
+        for sentence in self._wangp_waits():
+            if sentence and sentence != said:
+                said = sentence
+                yield Event(STATUS, f"{sentence}…")
         started = time.monotonic()
         announced = False
         while True:
@@ -469,8 +502,17 @@ def _preparing(role: str = "") -> str:
     for.
     """
     try:
-        if _runtime_for(role).runtime.running():
+        resolved = _runtime_for(role)
+        if resolved.runtime.running():
             return "Preparing…"
+        # A build of ours from an older llama.cpp release is replaced before
+        # this start (mc_llm_runtime._bring_up_to_date): minutes of download
+        # under "Starting llama-server…" would read as a hang.
+        import mc_llm_setup
+
+        updating = mc_llm_setup.update_caption(resolved.configuration.runtime)
+        if updating:
+            return updating
     except Exception:  # a runtime that cannot say is a runtime about to start
         logger.debug("Model Chain: could not ask the LLM runtime whether it is up",
                      exc_info=True)
@@ -690,6 +732,21 @@ class ChatRequest:
     (:mod:`mc_llm_injection`): its entries, read into tokens by the server the
     reply goes to and sent as ``logit_bias``. Empty is the request as it always
     was."""
+    thinking: dict = field(default_factory=dict)
+    """The thread's thinking fields (:func:`mc_llm_thinking.thread_fields`),
+    laid over the client's own off fields for this request alone. Empty is a
+    reply without thinking, and a client is then called exactly as it always
+    was; a reply that thinks streams its reasoning as :data:`THINKING` events."""
+
+
+class _Thought:
+    """A piece of reasoning on its way through :func:`_streamed`'s queue,
+    beside the answer's pieces and never mistaken for one."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text: str):
+        self.text = text
 
 
 def _prefill(request: ChatRequest) -> str:
@@ -723,6 +780,22 @@ def _injected(request: ChatRequest, client) -> dict:
                        "tokens; it is written without them", exc_info=True)
         return {}
     return {"logit_bias": bias} if bias else {}
+
+
+def _thinks(fields: dict) -> bool:
+    """Whether a request's thinking fields ask it to think."""
+    import mc_llm_thinking
+
+    return bool(fields) and mc_llm_thinking.thinks(fields.get("reasoning_effort"))
+
+
+def _reasoning_to(heard: dict, on_text) -> dict:
+    """``{"on_reasoning": ...}`` putting each piece of reasoning on the reply's
+    own queue, marked (:class:`_Thought`), for a reply that thinks; ``{}``
+    otherwise, so the client is called as it always was."""
+    if "on_reasoning" not in heard:
+        return {}
+    return {"on_reasoning": lambda piece: on_text(_Thought(piece))}
 
 
 def _conversation(request: ChatRequest, cancel: Cancellation):
@@ -759,6 +832,14 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         # The thread's injected words, read into this server's tokens now --
         # the model that answers is the one whose tokens they have to be.
         own_sampling.update(_injected(request, client))
+        # The thread's thinking, asked only of a reply that has some, as the
+        # rest: a reply without thinking calls the client as it always did.
+        thinking = dict(request.thinking or {})
+        if thinking:
+            own_sampling["fields"] = thinking
+        heard = {}
+        if _thinks(thinking):
+            heard["on_reasoning"] = None
         # A client that can save a conversation's cache is asked to, for a
         # request that says which conversation it is. Everything else -- a test
         # double, a server started without the folder, a reply with no
@@ -773,13 +854,14 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                 return saving(request.conversation, request.messages, request.max_tokens,
                               request.seed, on_text, cancel.event,
                               temperature=request.temperature, top_p=request.top_p,
-                              **unsaved, **own_sampling)
+                              **unsaved, **own_sampling, **_reasoning_to(heard, on_text))
         else:
             def work(on_text):
                 return client.stream_chat(request.messages, request.max_tokens,
                                           request.seed, on_text, cancel.event,
                                           temperature=request.temperature,
-                                          top_p=request.top_p, **own_sampling)
+                                          top_p=request.top_p, **own_sampling,
+                                          **_reasoning_to(heard, on_text))
         # llama-server sends a prefilled reply back with its line at the front;
         # the line is taken off here, before anything shows, speaks or saves it.
         line = _prefill(request)
@@ -792,6 +874,8 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         for chunk, result in _streamed(work, when_done=gpu.release):
             if chunk is None:
                 text = result or ""
+            elif isinstance(chunk, _Thought):
+                yield Event(THINKING, chunk.text)
             elif unechoed is None:
                 yield Event(CHUNK, chunk)
             else:

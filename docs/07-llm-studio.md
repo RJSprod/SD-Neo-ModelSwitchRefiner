@@ -5702,3 +5702,429 @@ with a llama.cpp report in b10621's own lines; `tests/test_llm_context.py` and
 `tests/test_llm_accel.py` hold the arithmetic at six caches and for a hybrid's state.
 Eleven mutations each fail a test, and the replay alone fails each of the four that
 decide the outcome.
+
+
+## 54. Qwen4 35B-A3B, a million tokens it is never given less of, and llama.cpp b13007 (6 December 2026)
+
+Asked: Qwen4-35B-A3B from `SC117/Qwen4-35B-A3B-abliterated-UD-GGUF` in LLM Studio,
+with vision, on whichever device is chosen at the moment -- the RTX 5090, the RTX 3090,
+the Intel Arc or the processor -- at the tiers recommended for each (UD-Q5_K_XL on the
+5090, UD-IQ4_XS on the 3090, UD-Q3_K_XL or UD-IQ2_XS on the Arc or the processor); every
+llama.cpp family moved to one release together, with every model already in use still
+working; models kept in folders on any drive, with every download asking where and a move
+that copies, checks the copy and only then deletes; the LLM settings out of Forge's
+Settings page into a Setup of LLM Studio's own; and of Qwen4's context: "this model is
+supposed to have a 1m token context. I really need that ... please protect for it." Then a
+redesign of the conversation's settings, per model, with a Thinking mode for Qwen4 that
+starts Off. Reading files into a conversation was asked about and left for later (§54.9).
+
+### 54.1 llama.cpp b13007 for every family
+
+Qwen4 (`qwen4exp`) needs llama.cpp b12971 or later, and the user chose to move every
+family together rather than run two releases. `mc_llm_runtime_components.py` pins b13007
+for all of them, each archive's size and SHA-256 streamed from the release on the day:
+CUDA 12.4 with its cudart (the same cudart archive as b10621's), CUDA 13.5 with its own
+(13.3 is gone from the release), the processor build -- flat, `llama-server.exe` and its
+`-impl` library at the root -- and SYCL. The extension's pins win over the vendored
+`release-manifest.json`, which is left byte for byte as vendored.
+
+**An older build of ours is replaced where it stands.** A runtime folder this extension
+downloads carries a release marker now (`.llama-release`); one without it, and without
+the mark of a build the user gave it (`.adopted`), is b10621. At its first start with no
+other server of ours running from that folder, the pinned build is fetched and swapped
+into that very folder, so every path a state file records starts the new build; LLM
+Studio says *Updating llama.cpp from b10621 to b13007* while it happens. A failed update
+leaves the start on the older build with a line in the log, and a model the older build
+cannot read -- Qwen4 -- is refused with a sentence naming the update rather than with
+llama.cpp's *unknown model architecture*. An adopted build is never replaced.
+
+**What b13007 reads differently**, each found by reading its source against what this
+extension sends, and each handled:
+
+- `--no-mmap` is gone. `--load-mode none` takes its place where the build's help lists
+  it; `--no-mmap` only for a build without it; never both.
+- Saved prompt caches are version-4 files, with the server's context checkpoints and its
+  draft state after the tokens. Only the header is read here, and it is the same at
+  version 2, so both are read (`SEQUENCE_VERSIONS`).
+- A continued reply's opening is sent back only when asked: every chat request says
+  `"echo": true`, so *Start reply with* and the emotion's line are taken off exactly as
+  §40.6 does.
+- Thinking is turned off in the model's own words. Qwen4's template lists `off` among its
+  levels and writes the effort into the prompt, where every other template here reads
+  `none`, so `mc_llm_thinking` asks each model in its own word, and the token counter and
+  the cache update render with the same words as the reply they stand for. The vendored
+  client takes them as `request_fields`, laid over its fixed body (`VENDORED_FROM.txt`).
+
+### 54.2 A million tokens, priced as b13007 allocates it
+
+The estimate (§12, §37, §53) priced a context as its key/value cache plus a flat
+allowance sized for 8K contexts. At a million tokens three things that allowance never
+had to hold are larger than some whole models, so each is its own term now, read from
+b13007's source:
+
+- **The cache** is Qwen4's ten attention blocks alone: its other blocks keep a recurrent
+  state, and its draft block is cached only by a draft context this extension never
+  opens. Beside each attention block the sparse-attention indexer keeps its own keys, raw
+  and pooled (`indexer_rows`), in the key cache's type. 13,600 bytes a token in q8_0:
+  13.3 GB at 1,048,576 tokens (this extension's lines count a GB as 2^30 bytes).
+- **The mask** llama.cpp reserves with its compute buffer, f16, one entry for every cell
+  a prompt is read against for every token of a micro-batch -- for Qwen4 the sparse
+  attention's selection, the same shape (`mask_bytes`): 1 GB at a million cells. It is in
+  every measured start, so `record_observation` takes it out at the measured context and
+  `estimate` puts it back at the asked one.
+- **The staging.** With a quantized cache, the flash-attention kernels convert the
+  widest attending block's keys and values to f16 in the CUDA pool before reading a
+  prompt (`staging_bytes`): 2 GB at a million cells in q8_0. Taken when a long prompt is
+  first read, never at the start, so no measurement holds it and none is taken out.
+
+**The experts' share** decides how much moving them to system RAM frees. It is read from
+the file's tensor table when that adds up to the file: 88% of Qwen4, where the header's
+arithmetic said 98% and would have promised room that was not there.
+
+### 54.3 A required context per model, never shrunk
+
+Every context here could shrink on the way to a start: the catalogue's fixed 8,192, the
+automatic sizing to free memory, the cap at the header's own length, and above all the
+placement ladder, whose first rung on a short card was the context. The user's
+"please protect for it" is a context that is *required*:
+
+**Kept per model** (`mc_llm_model_settings`), where there had been two installation-wide
+settings that a catalogue profile silently overrode. The key is what the model is -- the
+architecture and the header's `general.name`, else the file's name without its
+quantisation and shard -- so a moved file keeps its settings and every size of a model
+shares one set. Until somebody sets them a model runs with what it ran with before: a
+catalogue model its profile's context and cache types, a file of the user's own the old
+Settings page's context in f16, and a model whose native length is the point of it --
+Qwen4 (`NATIVE_CONTEXT_ARCHITECTURES`) -- that length, 1,048,576, in q8_0. The cache
+types are passed to every start now; the old cache-type settings had been priced by the
+estimate and never passed to llama-server.
+
+**Never shrunk.** `required()` is every fixed context; *Automatic* is the one that grows
+into the free memory and gives ground first, as every context did before. A long
+required context (131,072 tokens or more, `_long_ladder`) gets room from the experts
+alone, then gives up the writers' room (below), then is refused; a short one moves
+experts, then whole blocks, then goes to system RAM.
+
+**Refused in a sentence, before anything stops.** `ContextRefused` (kind `card`,
+`wangp` or `ram`) is raised before the running server is stopped, so a refused switch
+leaves the conversation where it was. It carries the longest context that would fit
+(`fits_at`), searched on the same ladder the start would use -- a short trial found on
+the short ladder would have offered a context the long one could not place -- and the
+Setup offers it as **Start once at N tokens**: `start_once` keeps it in memory for the
+model's next start alone, which clears it. Never done for the user. A long required
+context on a card is also refused when the experts it would move do not fit in system
+RAM above the floor kept free; on the Intel GPU the shortfall of the shared memory that
+is safe to use is the refusal (`shortfall_sentence`).
+
+**The writers' room.** A million-token conversation is one cache, and a prompt writer
+sent to the same server would push it out. A long required context on a build that
+takes `--kv-unified`, `--no-cache-idle-slots` and `--parallel` runs one pool of its
+context plus 32,768 cells (`SIDE_CACHE_TOKENS`) shared by two slots; the launcher is
+given half the pool a slot, rounded up, which is how llama.cpp divides it.
+
+### 54.4 Qwen4 and WanGP on the 5090
+
+WanGP's rule (§28) sized the language model on WanGP's card against the most WanGP had
+held this session, because a video model loads and unloads around every task. For a
+million-token Qwen4 on the 5090 that bars the card for the rest of the session the
+moment WanGP has generated once. The user chose between two answers: "Qwen4 stops, and
+any message you send waits. When WanGP is idle, Qwen4 starts again on the 5090 and picks
+the conversation up from its saved cache." So a long required context *steps aside*
+(`mc_wangp.steps_aside`):
+
+- its ceiling on WanGP's card is the card less what WanGP holds now less the reserve --
+  WanGP's peak again only while WanGP is known to be generating (`cap_now`);
+- the watch stops it when free memory falls into the reserve, or when WanGP is
+  generating and it holds more than the peak leaves (`_squeeze(..., aside=True)`);
+- a start refused because WanGP holds room it gives back at rest -- the least WanGP has
+  held this session (`Observation.floor`, `room_at_rest`) -- waits, before the request
+  takes the card (`_Gpu.acquire` in `mc_llm_sessions`, through `Runtime.wangp_waits`;
+  `Runtime._wait_out_wangp` for a caller with nobody to tell): polled every 2 s, started
+  once the room has stayed for 10 s (`WANGP_SETTLE_SECONDS`, because WanGP's next queued
+  task may be about to load), ended by a cancel, refused after 45 minutes; the status
+  line says *Waiting for WanGP to give back ...* once meanwhile (`Runtime.waiting`), and
+  the request holds no lock while it waits, because the card's lock is every other
+  request's too;
+- a card too small even with WanGP at rest is refused at once.
+
+Mini Paint's `generating` is three-valued and comes from the bridge's last hello within
+fifteen seconds, so it is often unknown while WanGP is idle; unknown is treated as not
+generating, and the watch's reading of free memory is what moves the model.
+
+### 54.5 Saved caches on the models drive
+
+A saved cache (§30) is the conversation's whole key/value cache, written after every
+reply: about 15 GB for Qwen4 at a million tokens, into the LLM data folder, on the drive
+the user had said was nearly full, with the newest kept whatever it weighed. Once a
+default models folder has been chosen they are kept in a folder of their own inside it
+(`.prompt-caches`, `directory()`), and a start that saves sweeps the caches kept in any
+other of this extension's cache folders (`sweep`), since a server reads only from the
+folder it was started with. A save is weighed before it is made -- `n_prompt_tokens`
+from `/slots` (b13007's, else the slot's whole context) times the model's cache per
+token at the start's types, wherever its blocks run, with each token's own sixteen bytes
+and a hybrid model's recurrent state once and again for each checkpoint llama.cpp may
+append (`expected_bytes`) -- and made only when it leaves 2 GB free on its drive
+(`FREE_LEFT_BYTES`), counting the conversation's previous file and the caches the budget
+would remove anyway, which go before the write now rather than after. A save that does
+not fit removes nothing and says so in a line naming no folder.
+
+### 54.6 Model folders, a download that asks where, and a move that copies first
+
+**Qwen4 in the catalogue.** *Qwen4 35B-A3B Abliterated* (SC117's Unsloth Dynamic
+quantisations, pinned by commit) is eight catalogue tiers, `qwen4-35b-a3b-ud-<tier>`, from
+UD-IQ2_XS to UD-Q8_K_XL, each with the same BF16 vision projector (903 MB). Each tier is
+two files -- the model and an **n-gram table** llama.cpp maps from the disk as it reads and
+never puts on the card -- stored as `model-00001-of-00002.gguf` and
+`model-00002-of-00002.gguf`, because llama.cpp finds the second beside the first by that
+name. Six of the tiers carry the same 11.5 GB table byte for byte: a model folder keeps it
+once (`.shared/<sha256>.gguf`) and every bundle in it holds a hard link, so a second tier
+downloaded there costs its own weights only; a drive that cannot hard-link gets a copy and
+the step says so, and the table goes once no bundle uses it. The profile is Qwen 3.8 27B's
+sampler choices with the model's own 1,048,576 tokens recorded; how much of it a start asks
+for is §54.3's.
+
+**A model with tiers.** The catalogue is read as models, each with its tiers smallest
+first (`mc_llm_library.groups()`), every id anyone's setup records still valid. Which tier
+a device is offered first is the catalogue's `groups` table (`recommended_tier`): a card at
+least as large as a size it names gets that tier, a smaller one the largest tier that fits
+in nine tenths of it (else the smallest), and the Intel GPU and the processor, which use
+the machine's own memory, the tier named for the system. Qwen4: UD-Q5_K_XL from 30 GiB (the
+RTX 5090), UD-IQ4_XS from 22 GiB (the RTX 3090), UD-Q3_K_XL for the system. Gemma 4 26B and
+Qwen 3.8 27B get the row each calls Recommended -- Q3_K_P from 17 GiB, Q5_K_M from 23 GiB,
+and those on the system -- where the library's first build offered each one's first row,
+its Quality tier. A model the table says nothing about answers its first row.
+
+**The folders.** LLM Studio keeps a list of model folders in `<LLM data>/data/library.json`.
+*Today's folder* -- the models folder it has always scanned -- is on it while it exists
+and cannot be taken off. One folder is the default for downloads; until one is chosen,
+downloads go where they always went (`models/managed/<id>`), and the Setup asks before the
+first (`designated()`). A folder is added only once a small file has been written there and
+removed (a permission bit does not say what a network share or a virus scanner allows), and
+refused, in a sentence, when it is a file, relative, inside another model folder or holding
+one (its models would be listed twice), one of the extension's own, or not writable. Taking
+one off deletes nothing, and is refused for today's folder and for the folder of the model
+LLM Studio is set to use. Today's folder keeps its catalogue models in `managed/<id>/` as
+before; any other holds them directly, `D:\Models\<id>\`; a bundle is recognised by its
+`installed.json` wherever it is. Every list of models reads every folder, the default's
+first; a split file of one's own is one entry and a projector never one. The extension's
+own folders inside a model folder -- `.downloads`, `.moving`, `.shared`, `.prompt-caches`
+(§54.5) -- and a bundle set aside while a newer copy replaces it (`<id>.previous`) are never
+listed, counted or moved.
+
+**A download asks where.** Every download names a folder (`download(managed_id, folder)`).
+For each folder the Setup is told what the download would add to that drive -- a shared
+table already there costs nothing -- and whether it fits with 5% (at least 512 MB) to spare
+(`targets(managed_id)`); one that does not says how much it needs and has. The download is
+staged in `<folder>/.downloads/<id>/` on that same drive, every file checked against its
+SHA-256 and renamed into place, so a full drive or a failure never leaves half a model in
+the folder; Stop keeps what has arrived. A file the machine already has with the same bytes
+(the shared table, the projector Gemma 26B's tiers share) is linked or copied rather than
+downloaded, and checked like the rest. A model already on disk anywhere is not downloaded
+again. A download never selects a model or starts anything.
+
+**A move copies, checks, then deletes.** `move(model, folder)`: a catalogue model's whole
+bundle, or a file of one's own with its other part and its projector, keeping its place
+relative to its folder. *Copy* into `<folder>/.moving/` on the drive moved to, *Check
+SHA-256* (a catalogue file against the hash it was downloaded with, a file of one's own
+against the original's, read while copying), *Point LLM Studio at the copy* -- or *Restart
+from the copy* when the model is running -- and only then *Delete the original*. Everything
+LLM Studio records about the model moves with it (`repoint`): the installation's and every
+role's model and projector, the control vector chosen for it, and the file a device runs
+(§54.7). A file a program still holds is tried for a few seconds and then left, said in the
+step, and deleted at the next start. Stop, a copy that does not check, or a restart from the
+copy that fails leaves the original where it was, LLM Studio naming it, and takes the copy
+away. Refused in a sentence: a folder not on the list or not writable, a name already taken
+there, not enough room, a model not whole on disk or being downloaded, a second move, and a
+running model the caller gives no way to restart.
+
+**After a restart of the computer.** Before the page is built, what an interrupted download
+or move left is put right (`recover()`, from `model_chain._recover_llm_models` at
+`on_before_ui`; it asks only which files are there): a half-made copy is taken away and the
+original kept; a copy LLM Studio already names is kept and the original deleted; a finished
+download's leftovers go, a paused one stays to carry on; a bundle set aside is put back or
+removed. Saved prompt caches are never touched.
+
+**The control vector, kept per model.** A choice (§51) was kept under the model file's
+name, and every catalogue model's file is `model.gguf`, so all of them shared one choice: a
+vector chosen for one was handed to whichever started next. It is kept by the model's
+identity now (`key_of`): a catalogue model by its id wherever its folder is, a file of one's
+own by where it is, carried by a move. A choice kept the old way is carried over once, to
+every model of that file name here that the vector fits; a name no model here has is dropped
+(the log gives the count, never a name).
+
+### 54.7 LLM Studio's Setup, the Quick switch and the Settings page
+
+**The Setup** (`mc_llm_setup_panel`, the Setup tab `mc_llm_studio` builds; the mockup the user
+approved on 2026-12-06: "setup mockup approved, build it"). One page, in the screen's order:
+the running line; **Run on**, a tile per device -- each card once, the Intel GPU, the
+processor -- with its memory and the file it runs; **Model** (the chooser by group, the file
+each device runs with Change…, and *A file of your own…*, which keeps today's paths);
+**Context**; **Prompt writers**; **Sharing the cards** and **Advanced**, folded; and beside
+them **Model folders** and **Loaded now**. A card's four entries in the old device list are
+one tile: how much of the model goes on the card is Advanced -> *Weights on the card*
+(`PREF_WEIGHTS` in the preferences file; Automatic, All or do not start, Every expert in RAM,
+None, compute only -- the old Mixed Aggressive, GPU / VRAM Only, Mixed Minimum and Mixed
+Conservative, `_PREFIX_OF`), kept and recorded on the card in use.
+
+**A press prices; a switch records and starts.** Pressing a tile prices that device and
+stops nothing (`price`, `plan`): what goes on the card, in system RAM and read from disk as
+it is used (the shared n-gram table), from the runtime's own estimate on a card and from
+`_host_estimate` on the Intel GPU and the processor, where the runtime's estimate is zero;
+the whole blocks a partial offload leaves in RAM are counted with the experts
+(`_blocks_in_ram`). **Switch** (`switch`) prices again, records the device, its llama.cpp
+build and the file, and starts the model the way Load does; a start refused or failed puts
+every record back and takes a *Start once* length back, and the device's file is remembered
+only once a start has run (`_remember_file`). A refusal records nothing and stops nothing,
+and offers only what its reason allows: *Switch when WanGP is idle* (recorded without a
+start, the next message waiting for WanGP, §54.4), *Start once at N tokens* (§54.3), *Try
+again*. **A reply being written refuses a switch** (`busy`: `mc_broker.active()` holding an
+LLM workload), as the managed switch's `Busy` always did, so the weights are never taken out
+from under a request; an image on the card is no reason to refuse. The **Quick switch**
+(`build_quick_switch`, the model sheet that was, behind LLM Studio's Model button) is the
+same plan in a line or two with the same buttons, drawn again each time it opens; its
+*Download …* opens the Setup at the download row for the same device and model.
+
+**Download and Move.** A device whose file is not on disk shows the download row. The first
+time no models folder has been chosen it asks for one -- a drive, the roomiest preselected, a
+folder on it with Browse, *Use this folder* -- which becomes the default for downloads;
+after that it is *Download to* (every folder with its free space, the default preselected
+where the file fits, a folder that cannot hold it saying why), *Make this the default for
+downloads* and one *Download and use* with Gradio's progress and Cancel, the library doing
+the work (§54.6) and the status line showing its steps. A cancelled download keeps what
+arrived -- `mc_llm_managed_models` keeps a cancelled download's part files -- and the next
+press carries on from it (the page's first draft said the half-downloaded file was gone,
+which it never was). A finished download keeps the file for the device and switches, priced
+and refusable like any switch. Model folders' *Move…* copies, checks, restarts only the
+servers that ran from the original and deletes it; a restart that fails leaves no server on
+the copy and puts everything back. There is no button to take a folder off the list.
+
+**Every choice is saved as it is made.** Each control writes the option it wrote on the
+Settings page, key and value -- never its label (`write_option`; a stored label is still read
+as its value, `chosen`) -- and a number as it is typed. Every pick, every number and the
+hidden nomination are bound with `trigger_mode="always_last"` (`mc_llm_ui.CHOSEN_TRIGGER`,
+the Conversation panel's too; the trap in CLAUDE.md), because Gradio 4.40 drops a change
+made while another is pending; the actions keep `"once"`, so a second press of Switch, Start
+once, Download and use or Move while the first runs is ignored. Gradio 4.40's `Number` has no
+blur event (change, input, submit, focus), so the first build's numbers, saved on blur, were
+saved on Enter alone on a real page; they are saved through `input` now. `build()` returns
+every control it draws, and `tests/test_llm_setup_panel.py` holds that every setting the
+Settings page gave up is written by one of them and that every option the Setup writes is
+one the host registered, since Forge's `Options.set` refuses any other.
+
+**The file each device runs** (`mc_llm_device_files`). One model, and the file each device
+runs: per model group and per device, a catalogue id or the path of a file of the user's
+own, kept in `<LLM data>/data/device-files.json`. It is kept by the device's *place* -- a
+card by its index, the Intel GPU by its SYCL ordinal, the processor -- and not by the whole
+device token, which also says how a card holds its weights (`gpu:0`, `mixed_aggressive:0`,
+`minimum:0`): that is Advanced -> Weights on the card, and a change of it is no change of
+file (`place_of`). Unset, a device runs what the library recommends for its memory: a card
+is asked by its own total VRAM, the Intel GPU and the processor as the machine's memory
+(`mc_llm_library.recommended_tier`), and a card that is not there gets nothing. A move's
+`repoint` follows into it; catalogue ids are left alone, being the same wherever their
+folder is.
+
+**The Settings page.** Settings -> Model Chain: LLM Studio keeps only *Show the LLM Studio
+tab*, whose line says the rest is in LLM Studio -> Setup. Every other LLM Studio setting is
+registered as it was, key and default, in a section the host stores and never draws
+(`LLM_HIDDEN_SECTION`, id None -- the host's way for a setting it keeps and does not show,
+as the theme's records are), so a saved value is read as before and every reader of the
+option keeps working; `model_chain.LLM_STORED` lists them. Four of them have no control any
+more -- the context sizing, the context size and the two cache types are the defaults
+`mc_llm_model_settings` reads for a file of the user's own (§54.3) -- and *LLM context /
+VRAM buffer* none at all, because nothing reads it. The old *LLM models folder*
+(`mc_llm_paths.OPT_MODELS`) has none either: it still says which folder is *today's
+folder*, and another is added to the library's list of folders (§54.6) rather than put in
+its place.
+
+### 54.8 The Conversation pop-up as screens, defaults per model, and Thinking for Qwen4
+
+**Screens.** The user: "the views are hard to navigate ... top layer to nest: new
+thread, system prompt, character, generation settings that are simple not the
+complicated ones like repeat and penalty". The pop-up's folded sections (§46) are
+screens now: each a `gr.Column` (`mc-llm-chat-screen-<name>`, class `mc-llm-screen`),
+shown by the stylesheet from the pop-up's `data-mc-screen`, which
+`javascript/llm_studio.js` keeps as a stack of steps (`goTo`, `goBack`, `goHome`,
+`stepsTo`), so moving between screens asks nothing of the server. A step in starts at
+the screen's top and a step back puts back the scroll it left; ‹ is the old back
+button, a trusted press taken in the capture phase while there is a step to go back,
+and on the top screen it closes the pop-up as before -- a tap outside presses it
+untrusted, so it always closes. A handler that has to send the pop-up somewhere (a
+step back after a character is saved, the top after one is deleted) writes the place
+into a hidden HTML channel (`mc-llm-chat-conversation-nav`, `data-mc-go` with a stamp,
+because an equal string is no change to Gradio), and the page goes. Opening a thread
+from *All threads* goes home with the pop-up open, so the change shows on its card.
+§49's rule is narrower still: only a step moves the scroll.
+
+**One system prompt editor.** "there is already a full page system prompt editor, can
+you make sure we reuse that whenever we want to edit? i tried to make it a common
+component". The System prompt card's Edit… and the character editor's System prompt
+row open `forgeAssistant.systemEditor` -- the character's editor drawn on the shared
+pop-over (§52; `mcSheet.systemPrompt` is the writers' instructions, another thing) --
+and Save character no longer writes `system`: the override box and *Copy into
+override* are gone, so the prompt changes in one place. The editor dispatches
+`mc:system-prompt-saved` after a save or a restore (`syncStudio`), and the page
+presses a hidden button that draws the card and the row again. The other long texts
+-- a character's Greeting and Context, Injection's words, You's About you -- are
+hidden boxes with a row the page opens in `mcSheet.prompt` (name
+`conversation-text`, one text size for the four); without the sheet the boxes are
+shown and typed into.
+
+**Defaults per model.** The user's answers: "1. per model 2. 512". `mc_llm_generation`
+keeps each model's defaults in `generation-defaults.json`, keyed as
+`mc_llm_model_settings` keys a model (architecture and `general.name`, else the file's
+name without quantisation and shard), and a thread's own choices in `generation.json`
+as before (§48); a setting a thread has not chosen is its model's default, read where
+every request is built. The model is the one LLM Studio is set to run
+(`current()`, from `mc_llm_runtime.config().model`). A default starts at the model's
+recommended value: Qwen4's card (`qwen4exp`) for any Qwen4 file -- 0.7 / 0.8 / 20 / 0
+with a presence penalty of 1.5 without thinking, 1.0 / 0.95 / 20 / 0 with none with
+it, 131,072 reply tokens -- else the file's own `general.sampling.*`, else
+llama.cpp's, and **512** reply tokens where nothing names one. LLM Studio's own
+0.85 temperature is gone with that. A seed is *New each reply* or *Same every reply*;
+a stored −1 is forgotten.
+
+**Thinking, for Qwen4** (`mc_llm_thinking`). Off, Low, High, Extra high per thread,
+Off for a new thread and in Qwen4's defaults ("keep off as default"; the card's own is
+High), offered only for `qwen4exp`. The launcher keeps starting llama-server with
+`--reasoning off --reasoning-budget 0`, and a reply that thinks overrides both for
+itself, which b13007's `oaicompat_chat_params_parse` allows (read from its
+`server-common.cpp`): `chat_template_kwargs.enable_thinking` true sets the request's
+own `enable_thinking`, `reasoning_effort` "low" | "high" | "xhigh" goes into the
+template's kwargs, and `reasoning_budget_tokens` replaces the server's budget -- a
+request without it gets the server's 0, which ends the thinking at once. So a thinking
+request is `reasoning_effort`, `chat_template_kwargs: {"enable_thinking": true,
+"preserve_thinking": <Keep earlier thinking>}` and `reasoning_budget_tokens: <Thinking
+length>` (`architecture_fields`), laid over the client's off fields (§54.1), and its
+`max_tokens` is the reply length plus the thinking length, never more than the context
+(`_reply_budget`), since llama.cpp counts both against it. The reasoning streams as
+`delta.reasoning_content` (the server's `--reasoning-format` is its default, `auto`),
+read by the vendored client's `assistant_parts` into an `on_reasoning` callback, never
+into the answer; `mc_llm_sessions` sends it on as `THINKING` events. It is kept in the
+conversation file's extras under `thinking`, keyed by a digest of the answer it came
+before, written in the reply's own write, so it is no revision of its own (the
+emotion's trap), and pruned to the replies that still have it at the thread's next
+write. While Keep earlier thinking is on, a past reply goes back with its
+`reasoning_content` (`with_reasoning`), so the next prompt renders as the server's
+cache holds it. Qwen4's template writes the effort into the prompt's first line, so
+every rendering that stands for a reply -- the reply, the token counter's
+`/apply-template`, the cache update, the look-ahead, compaction -- carries the thread's
+own thinking fields, and a change of them reads the conversation again in the
+background, as a change of emotion does. Speech, Copy and Send to Voice Box read only
+the answer.
+
+**Typed values kept.** Gradio 4.40's default `trigger_mode="once"` drops a control's
+change while one is pending, and a 0.9 typed quickly into a slider's box was kept as
+its first key, 0. Every generation control says `trigger_mode="always_last"`
+(`CHOSEN_TRIGGER`). The live check (`tests/live/llm_studio_conversation_live.py`,
+rewritten for the screens, 43 checks) fails with the old mode, on stock Gradio 4.40
+and on Forge's patched bundle.
+
+### 54.9 Not built: reading files into a conversation, for Qwen4 on the 5090
+
+Asked about with the rest and set aside at the user's word, as a note for later, and
+specifically for Qwen4 on the 5090. What limits it is reading speed, not context: a
+ten-page PDF is about 5,000 tokens, a minute and a half to two before the first word on
+the Arc and a second or two on the 5090, and with saved caches that is paid once per
+thread. What it would take: the text drawn out of the file in Forge's process (no model
+needed), sent as a part of the message, with the thread's window (§50) and compaction
+already handling the length.

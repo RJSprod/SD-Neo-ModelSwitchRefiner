@@ -90,6 +90,13 @@ class Gguf:
     metadata: dict
     file_bytes: int
     tensor_count: int
+    expert_bytes: int = 0
+    """The routed experts' tensors (``*_exps``), in bytes, read from the file's
+    tensor table. Zero when the table could not be read or did not add up to
+    the file -- see :func:`_tensor_sizes` -- and then :attr:`expert_share`
+    falls back to its arithmetic from the header."""
+    tensor_bytes: int = 0
+    """Every tensor in this file, in bytes. Zero when not measured."""
 
     # -- the numbers the estimator actually needs ------------------------- #
 
@@ -158,6 +165,14 @@ class Gguf:
         """
         if not self.mixture_of_experts:
             return 0.0
+        if self.expert_bytes > 0 and self.file_bytes > 0:
+            # Measured, which beats the arithmetic below whenever there is a
+            # measurement: Qwen4's blocks carry linear-attention projections,
+            # hyper-connections and a draft block the formula has no term for,
+            # and it put 98% of the file in the experts where the tensors say
+            # 85% -- leaving a card three gigabytes short of what it was told
+            # the rest of the model needs.
+            return min(max(self.expert_bytes / self.file_bytes, 0.0), 1.0)
         width = self.embedding_length
         expert_ff = self.expert_feed_forward_length or self.feed_forward_length
         if width <= 0 or expert_ff <= 0:
@@ -203,7 +218,71 @@ class Gguf:
         a block that keeps no cache at all, which is what makes a hybrid
         model's cache a fraction of what its block count suggests."""
         found = self._numbers("attention.head_count_kv")
-        return self._spread(found) if found else self.head_counts
+        spread = self._spread(found) if found else self.head_counts
+        # A hybrid that names its recurrent blocks outright (Qwen4 writes
+        # ``attention.recurrent_layers``, true for every linear-attention block)
+        # keeps no key/value cache in them, whatever the scalar head count says:
+        # the scalar is the attention blocks' shape, spread over every block.
+        recurrent = self.recurrent_layers
+        if recurrent and len(recurrent) == len(spread):
+            spread = tuple(0 if state else heads for heads, state in zip(spread, recurrent))
+        # Nor in its built-in draft block, for Qwen4: llama.cpp b13007 builds the
+        # conversation's memory for the blocks below ``n_layer()`` alone
+        # (``il < hparams.n_layer()`` in ``llama_model::create_memory``) and gives
+        # the draft block a cache only in a draft context of its own, which
+        # exists only while speculative decoding with it is on -- never here.
+        drafts = self.nextn_blocks
+        if self.architecture == "qwen4exp" and 0 < drafts < len(spread):
+            spread = (*spread[:-drafts], *(0 for _ in range(drafts)))
+        return spread
+
+    @property
+    def recurrent_layers(self) -> tuple[bool, ...]:
+        """Which blocks keep a recurrent state, from ``attention.recurrent_layers``.
+
+        One bool per block, as llama.cpp reads it for Qwen4 (``qwen4exp``):
+        true for a Gated DeltaNet block, false for an attention block. Empty
+        when the file does not write the key, or writes it at another length --
+        an array that does not cover every block places nothing.
+        """
+        raw = self._arch("attention.recurrent_layers", None)
+        if not isinstance(raw, (list, tuple)) or len(raw) != self.block_count:
+            return ()
+        return tuple(bool(entry) for entry in raw)
+
+    @property
+    def indexer_key_length(self) -> int:
+        """``attention.indexer.key_length``: the sparse-attention indexer's key width.
+
+        Qwen4 (and DeepSeek's sparse attention) score every cached token with a
+        small indexer before attending to the best of them, and the indexer
+        keeps a cache of its own beside each attention block's: one key head of
+        this width per token. Zero for every model without one.
+        """
+        return _whole(self._arch("attention.indexer.key_length", 0))
+
+    @property
+    def indexer_rows(self) -> int:
+        """How many key rows of :attr:`indexer_key_length` the indexer caches a token.
+
+        Qwen4's indexer keeps each token's raw key and its pooled key side by
+        side (llama.cpp's ``llama_memory_hybrid_idx``: "qwen4exp: key | pooled"),
+        so two. One for an indexer that keeps only the key, which is every other
+        architecture llama.cpp gives one to today.
+        """
+        if not self.indexer_key_length:
+            return 0
+        return 2 if self.architecture == "qwen4exp" else 1
+
+    @property
+    def nextn_blocks(self) -> int:
+        """``nextn_predict_layers``: the built-in draft (MTP) blocks at the end of the file.
+
+        llama.cpp runs them only in a draft context of its own, for speculative
+        decoding, which this extension does not turn on: the conversation's
+        cache has no rows for them (see :attr:`head_counts_kv`).
+        """
+        return _whole(self._arch("nextn_predict_layers", 0))
 
     @property
     def swa_blocks(self) -> tuple[bool, ...]:
@@ -470,9 +549,79 @@ def read(path: str | Path) -> Gguf:
             value_type, = struct.unpack("<I", reader.take(4))
             metadata[key] = reader.value(value_type)
 
+        experts, tensors = _tensor_sizes(handle, int(tensor_count), size)
+
     architecture = str(metadata.get("general.architecture") or "")
     return Gguf(path=file_path, architecture=architecture, metadata=metadata,
-                file_bytes=size, tensor_count=int(tensor_count))
+                file_bytes=size, tensor_count=int(tensor_count),
+                expert_bytes=experts, tensor_bytes=tensors)
+
+
+GGML_TYPE_SIZES = {
+    0: (4, 1), 1: (2, 1), 2: (18, 32), 3: (20, 32), 6: (22, 32), 7: (24, 32), 8: (34, 32),
+    9: (36, 32), 10: (84, 256), 11: (110, 256), 12: (144, 256), 13: (176, 256),
+    14: (210, 256), 15: (292, 256), 16: (66, 256), 17: (74, 256), 18: (98, 256),
+    19: (50, 256), 20: (18, 32), 21: (110, 256), 22: (82, 256), 23: (136, 256), 24: (1, 1),
+    25: (2, 1), 26: (4, 1), 27: (8, 1), 28: (8, 1), 29: (56, 256), 30: (2, 1),
+    34: (54, 256), 35: (66, 256), 39: (17, 32),
+}
+"""Bytes per block and elements per block of every ggml tensor type a GGUF holds.
+
+ggml's own table (``ggml.c``'s ``type_traits``), for the types a published
+model is written in. A tensor of a type not listed here makes the whole
+measurement unknown rather than partly right."""
+
+MAX_TENSOR_TABLE_BYTES = 64 * 1024 * 1024
+"""The most this reads of a file's tensor table: names, shapes and types only."""
+
+TENSOR_TABLE_SLACK = 0.05
+"""How far the tensors may fall short of the file and still be believed.
+
+The rest of a GGUF is its header and the alignment padding between tensors,
+a few megabytes. A table that adds up to much less than the file is a file
+written with zeros where its tensors should be -- every fake model in the
+tests -- or a reading gone wrong, and either way not a measurement."""
+
+
+def _tensor_sizes(handle, count: int, file_bytes: int) -> tuple[int, int]:
+    """``(expert bytes, all tensor bytes)`` from the table after the metadata.
+
+    Read only far enough to know each tensor's name, shape and type -- never
+    the weights -- and only to answer how much of the file the routed experts
+    are. ``(0, 0)`` whenever the answer is anything short of certain: a type
+    this does not know, a table that runs past its budget or the file, or
+    tensors that do not add up to the file they are in.
+    """
+    try:
+        budget = MAX_TENSOR_TABLE_BYTES
+        experts = total = 0
+        for _ in range(min(int(count), 1_000_000)):
+            length, = struct.unpack("<Q", _exactly(handle, 8))
+            if length > 4096:
+                return 0, 0
+            name = _exactly(handle, int(length)).decode("utf-8", "replace")
+            dimensions, = struct.unpack("<I", _exactly(handle, 4))
+            if dimensions > 8:
+                return 0, 0
+            elements = 1
+            for _ in range(dimensions):
+                extent, = struct.unpack("<Q", _exactly(handle, 8))
+                elements *= int(extent)
+            kind, = struct.unpack("<I", _exactly(handle, 4))
+            _exactly(handle, 8)  # the tensor's offset in the data section
+            budget -= 24 + int(length) + 8 * dimensions
+            if budget < 0 or kind not in GGML_TYPE_SIZES:
+                return 0, 0
+            block_bytes, block_elements = GGML_TYPE_SIZES[kind]
+            size = elements // block_elements * block_bytes
+            total += size
+            if "_exps" in name:
+                experts += size
+    except (GgufError, OSError, struct.error, ValueError):
+        return 0, 0
+    if total <= 0 or total > file_bytes or total < file_bytes * (1 - TENSOR_TABLE_SLACK):
+        return 0, 0
+    return experts, total
 
 
 _described: dict[Path, tuple[tuple, "Gguf"]] = {}

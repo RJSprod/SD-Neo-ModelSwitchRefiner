@@ -222,12 +222,10 @@ class TestTheMenuIsGrouped:
 
         assert found == [
             ["DIV", "presentation", "Chat · Ada"],
-            ["BUTTON", "menuitem", "New chat"],
+            ["BUTTON", "menuitem", "New thread"],
             ["BUTTON", "menuitem", "Threads"],
-            ["BUTTON", "menuitem", "Emotion"],
-            ["BUTTON", "menuitem", "Context"],
-            ["BUTTON", "menuitem", "Injection"],
             ["BUTTON", "menuitem", "System prompt…"],
+            ["BUTTON", "menuitem", "More"],
             ["DIV", "presentation", "Composer"],
             ["BUTTON", "menuitemcheckbox", "Auto Attach"],
             ["BUTTON", "menuitemcheckbox", "Send to Generate"],
@@ -290,7 +288,7 @@ class TestTheMenuIsGrouped:
                                         disabled: item.disabled}));
         """)
 
-        assert found == {"label": "New chat", "title": "Start a new chat with Ada",
+        assert found == {"label": "New thread", "title": "Start a new thread with Ada",
                          "disabled": False}
 
 
@@ -363,7 +361,7 @@ class TestTheThreadsSubmenu:
 
         assert found["title"] == "No threads yet"
         assert found["labels"] == ["‹ Back", "Threads · Ada",
-                                   "No threads yet. Start one with New chat.", "Cancel"]
+                                   "No threads yet. Start one with New thread.", "Cancel"]
 
     def test_the_chevron_is_the_stylesheet_s_so_the_word_stays_the_word(self):
         assert 'content: "\\203A"' in rule(".forge-assistant-submenu::after")
@@ -424,7 +422,7 @@ class TestNewChatMovesTheTabToo:
                 {pressed, said: shell.nodes.status.textContent})));
         """)
 
-        assert found == {"pressed": ["t9"], "said": "New chat with Ada."}
+        assert found == {"pressed": ["t9"], "said": "New thread with Ada."}
 
     def test_a_refused_new_chat_moves_the_tab_nowhere(self):
         found = run(STUDIO + """

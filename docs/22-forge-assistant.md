@@ -5014,3 +5014,25 @@ gear's four boxes open one view (`forge-prompt`), Mini Paint's another
 keeps nothing still sizes the editor that is open. The system prompt editors have
 no slider: the user asked for the gear's view. `TestTheTextSize` in
 `tests/test_sheet_layout.py` holds it, in Chromium.
+
+## 3.60 The Chat group in LLM Studio's order, and a reply's thinking folded (2026-12-06)
+
+With LLM Studio's Conversation pop-up laid out again as screens (docs/07 §54.8), the
+panel's ⋯ → Chat follows its order: **New thread**, **Threads ›**, **System prompt…**
+(its second line *Opens the full-window editor*) and **More ›** (*Emotion, Context,
+Injection*), which opens a submenu of those three, each with a back row to More.
+There is no Generation menu, at the user's word ("3. no"): the panel's replies use the
+thread's own settings and its model's defaults, thinking included, as every reply
+from LLM Studio does. `menuSubtitle()` draws the second lines
+(`.forge-assistant-menu-sub`).
+
+A reply on a thread that thinks (Qwen4, docs/07 §54.8) shows its thinking folded
+above its answer (`thinkingFold`: a `<details class="forge-assistant-thinking">`),
+summarised *Thinking…* while the answer has not begun and *Thinking* after. The
+provisional row is drawn as soon as there is either text or thinking, and its
+fingerprint counts the thinking, so the fold follows it as it streams; the store
+keeps the reasoning the progress feed sends (`generated_thinking`), and a snapshot's
+messages carry each reply's (`thinking`, from `mc_llm_conversation_service`'s
+`_with_thinking`). Copy, Read aloud and Voice Chat's speech read only the answer.
+`tests/test_assistant_thinking_js.py` holds the fold and `TestMore` in
+`tests/test_assistant_emotion_js.py` the menu.

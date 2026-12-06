@@ -85,6 +85,14 @@ class TestTheShippedCatalogue:
             "qwen38-27b-abliterated-q6k",
             "qwen38-27b-abliterated-q5km",
             "qwen38-27b-abliterated-q4km",
+            "qwen4-35b-a3b-ud-iq2-xs",
+            "qwen4-35b-a3b-ud-q2-k-xl",
+            "qwen4-35b-a3b-ud-q3-k-xl",
+            "qwen4-35b-a3b-ud-iq4-xs",
+            "qwen4-35b-a3b-ud-q4-k-m",
+            "qwen4-35b-a3b-ud-q4-k-xl",
+            "qwen4-35b-a3b-ud-q5-k-xl",
+            "qwen4-35b-a3b-ud-q8-k-xl",
             "gemma4-26b-a4b-balanced",
         ]
 
@@ -251,8 +259,10 @@ class TestRefusals:
         with pytest.raises(managed.ManagedError):
             managed.registry()
 
-    @pytest.mark.parametrize("filename", ["../model.gguf", "sub/model.gguf", "model.bin",
-                                          "", "model.gguf.exe"])
+    @pytest.mark.parametrize("filename", ["../model.gguf", "model.bin", "", "model.gguf.exe",
+                                          "sub/../model.gguf", "/abs/model.gguf",
+                                          "sub//model.gguf", "sub\\model.gguf",
+                                          "./model.gguf", "sub/.hidden.gguf"])
     def test_a_filename_that_is_not_a_plain_gguf_is_refused(self, tmp_path, monkeypatch,
                                                             filename):
         write_registry(tmp_path, monkeypatch,
@@ -260,6 +270,18 @@ class TestRefusals:
 
         with pytest.raises(managed.ManagedError):
             managed.registry()
+
+    def test_a_filename_in_a_folder_of_the_repository_is_taken(self, tmp_path, monkeypatch):
+        """Qwen4's tiers each sit in a folder of their own in the repository.
+        The name only builds the URL; on disk the file is still ``model.gguf``."""
+        write_registry(tmp_path, monkeypatch,
+                       entry_document(model={"filename": "UD-Q5_K_XL/sub.model.gguf",
+                                             "sha256": "a" * 64}))
+
+        found = managed.registry()["test-model"].model
+
+        assert found.filename == "UD-Q5_K_XL/sub.model.gguf"
+        assert found.local_name == managed.MODEL_FILENAME
 
     def test_an_incomplete_hash_is_refused(self, tmp_path, monkeypatch):
         write_registry(tmp_path, monkeypatch,
@@ -309,6 +331,122 @@ class TestRefusals:
         assert "reinstall" in str(raised.value)
         # And the panel's own route never raises at all.
         assert managed.catalogue() == []
+
+
+def split_row(**overrides) -> dict:
+    """A split model's row: part one as the model, then two more parts, the
+    first of them a table shared with other entries."""
+    row = {
+        "model_group": "test",
+        "tier": "Q4",
+        "model": {"filename": "T/test-00001-of-00003.gguf", "sha256": "a" * 64},
+        "shards": [
+            {"filename": "T/test-00002-of-00003.gguf", "sha256": "c" * 64, "shared": True,
+             "label": "n-gram table"},
+            {"filename": "T/test-00003-of-00003.gguf", "sha256": "d" * 64},
+        ],
+    }
+    row.update(overrides)
+    return row
+
+
+class TestASplitModelAndItsTiers:
+    def test_its_parts_are_stored_under_llama_cpps_own_names_in_order(self, tmp_path,
+                                                                     monkeypatch):
+        """llama.cpp is handed part one and finds the rest beside it by name."""
+        write_registry(tmp_path, monkeypatch, entry_document(**split_row()))
+
+        model = managed.registry()["test-model"]
+
+        assert [artifact.local_name for artifact in model.artifacts] == [
+            "model-00001-of-00003.gguf", "model-00002-of-00003.gguf",
+            "model-00003-of-00003.gguf", managed.MMPROJ_FILENAME]
+        assert [part.filename for part in model.shards] == ["T/test-00002-of-00003.gguf",
+                                                            "T/test-00003-of-00003.gguf"]
+        assert [part.shared for part in model.shards] == [True, False]
+        assert model.shards[0].label == "n-gram table"
+        assert model.group_id == "test" and model.tier_name == "Q4"
+
+    @pytest.mark.parametrize("model, shards", [
+        ("T/test-00001-of-00003.gguf", ["T/test-00003-of-00003.gguf",
+                                         "T/test-00002-of-00003.gguf"]),
+        ("T/test-00002-of-00003.gguf", ["T/test-00001-of-00003.gguf",
+                                         "T/test-00003-of-00003.gguf"]),
+        ("T/test-00001-of-00003.gguf", ["T/test-00002-of-00004.gguf",
+                                         "T/test-00003-of-00003.gguf"]),
+        ("T/test-00001-of-00003.gguf", ["T/test-00002-of-00003.gguf"]),
+        ("T/test.gguf", ["T/test-00002-of-00002.gguf"]),
+    ])
+    def test_parts_out_of_order_or_short_of_their_count_are_refused(self, tmp_path,
+                                                                    monkeypatch, model,
+                                                                    shards):
+        """Every byte of a table listed as the model would verify, so the order
+        itself is checked."""
+        row = split_row(model={"filename": model, "sha256": "a" * 64},
+                        shards=[{"filename": name, "sha256": "c" * 64} for name in shards])
+        write_registry(tmp_path, monkeypatch, entry_document(**row))
+
+        with pytest.raises(managed.ManagedError, match="is not part"):
+            managed.registry()
+
+    @pytest.mark.parametrize("second", ["T/other-00002-of-00002.gguf",
+                                        "U/test-00002-of-00002.gguf"])
+    def test_parts_of_two_models_are_refused(self, tmp_path, monkeypatch, second):
+        row = split_row(model={"filename": "T/test-00001-of-00002.gguf", "sha256": "a" * 64},
+                        shards=[{"filename": second, "sha256": "c" * 64}])
+        write_registry(tmp_path, monkeypatch, entry_document(**row))
+
+        with pytest.raises(managed.ManagedError, match="not the parts of one model"):
+            managed.registry()
+
+    def test_more_parts_than_it_will_install_are_refused(self, tmp_path, monkeypatch):
+        total = managed.MAX_SHARDS + 2
+        row = split_row(
+            model={"filename": f"T/test-00001-of-{total:05d}.gguf", "sha256": "a" * 64},
+            shards=[{"filename": f"T/test-{number:05d}-of-{total:05d}.gguf",
+                     "sha256": "c" * 64} for number in range(2, total + 1)])
+        write_registry(tmp_path, monkeypatch, entry_document(**row))
+
+        with pytest.raises(managed.ManagedError, match="more parts"):
+            managed.registry()
+
+    def test_the_groups_table_says_which_tier_to_offer_on_which_device(self, tmp_path,
+                                                                       monkeypatch):
+        document = entry_document(**split_row())
+        document["groups"] = {"test": {"recommendations": [
+            {"tier": "Q4", "min_vram_gb": 24}, {"tier": "Q4", "system": True}]}}
+        write_registry(tmp_path, monkeypatch, document)
+
+        assert managed.recommendations("test") == (
+            managed.Recommendation(tier="Q4", min_vram_gb=24.0),
+            managed.Recommendation(tier="Q4", system=True))
+        assert managed.recommendations("test-model") == ()
+
+    def test_a_registry_without_a_groups_table_recommends_nothing(self, tmp_path,
+                                                                 monkeypatch):
+        write_registry(tmp_path, monkeypatch, entry_document(**split_row()))
+
+        assert managed.recommendations("test") == ()
+
+    @pytest.mark.parametrize("groups, words", [
+        ({"nobody": {"recommendations": []}}, "no entry belongs to"),
+        ({"test": {"recommendations": [{"tier": "Q8", "min_vram_gb": 24}]}},
+         "not one of its tiers"),
+        ({"test": {"recommendations": [{"tier": "Q4", "min_vram_gb": 24, "system": True}]}},
+         "not both"),
+        ({"test": {"recommendations": [{"tier": "Q4"}]}}, "names no card size"),
+        ({"test": {"recommendations": [{"tier": "Q4", "min_vram_gb": 0}]}}, "not positive"),
+        ({"test": {"recommendations": {"tier": "Q4"}}}, "not a list"),
+    ])
+    def test_a_recommendation_that_could_not_be_downloaded_is_refused(
+            self, tmp_path, monkeypatch, groups, words):
+        """A recommended tier that does not exist is a Download button that fails."""
+        document = entry_document(**split_row())
+        document["groups"] = groups
+        write_registry(tmp_path, monkeypatch, document)
+
+        with pytest.raises(managed.ManagedError, match=words):
+            managed.registry()
 
 
 class TestSizes:

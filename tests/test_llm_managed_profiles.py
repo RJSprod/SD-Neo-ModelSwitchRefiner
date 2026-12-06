@@ -166,16 +166,21 @@ class TestAManualInstallIsUntouched:
 
         assert configuration.profile is None
         assert configuration.context_size == 16384
-        assert configuration.kv_type_k == "q8_0"
+        # The Settings page's cache type was never passed to llama-server, so
+        # a file of the user's own keeps f16 -- what it really ran with --
+        # until its own cache type is set in the Setup (mc_llm_model_settings).
+        assert configuration.kv_type_k == "f16"
 
     def test_its_command_line_gains_nothing(self, root, tmp_path):
-        """No ``--jinja``, no cache-type flags: byte for byte the command this
-        extension has always started."""
+        """No ``--jinja``, and the cache types llama.cpp used anyway: f16 for
+        both, now said on the line because the Setup keeps a cache type per
+        model and the estimate must price what the server is told."""
         mine = tmp_path / "mine.gguf"
         mine.write_bytes(b"my own weights")
         write_state(root, runtime="runtime/llama-server", model=str(mine))
 
-        assert runtime._profile_arguments(runtime.config(), ctx.Placement()) == {}
+        assert runtime._profile_arguments(runtime.config(), ctx.Placement()) == {
+            "cache_type_k": "f16", "cache_type_v": "f16"}
 
     def test_its_requests_gain_no_sampler_fields(self):
         from prompt_master.inference.llama_client import LlamaClient
@@ -207,7 +212,17 @@ class TestNothingLeaksIntoTheUI:
         assert "temperature" not in labels
         assert "top" not in labels
         assert "penalty" not in labels
-        assert "cache" not in labels
+        # The cache type has a control since the 2026-12-06 Setup, and it is
+        # not a profile value: it is the model's own choice (mc_llm_model_
+        # settings), which a profile only gives the default for. So the one
+        # control whose label names a cache type offers the model settings'
+        # types and nothing a profile could carry besides.
+        import mc_llm_model_settings
+
+        typed = [component for component in built.values()
+                 if "cache type" in str(getattr(component, "label", "") or "").casefold()]
+        assert len(typed) == 1
+        assert set(typed[0].choices) == set(mc_llm_model_settings.CACHE_TYPES)
 
     def test_the_only_sampler_fields_a_profile_can_set_are_whitelisted(self):
         """A profile is checked-in data that ends up in a JSON request body.
@@ -235,8 +250,14 @@ class TestTheProfilesThemselves:
     def test_every_backbone_gets_the_same_short_context(self):
         """8192 is a decision about this application's workload -- a system
         instruction, four reference captions and a brief -- not about what each
-        model advertises."""
+        model advertises. Qwen4 35B A3B is the one exception, by the catalogue's
+        own word: its profile asks for the million-token window it was built for
+        (2026-12-06), and the window a start really gets is still decided where
+        every start's is, against the card."""
         for profile in managed_profiles.PROFILES.values():
+            if profile.profile_id == "qwen4-35b-a3b":
+                assert profile.context == 1048576
+                continue
             assert profile.context == managed_profiles.CONTEXT_SIZE == 8192
 
     def test_thinking_is_off_everywhere(self):

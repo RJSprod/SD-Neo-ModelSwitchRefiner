@@ -52,5 +52,10 @@ arguments and helpers the extension needs from the chat builder and the client,
 each additive and defaulting to upstream's behaviour -- chat/prompt.py's
 system_extra, trim and system_message, its stills_carried, and
 inference/llama_client.py's REQUEST_SAMPLER_FIELDS and request_bias
-(stream_chat's logit_bias). `git log` on those two files
+(stream_chat's logit_bias) and LlamaClient's request_fields (laid over the
+fixed body: thinking off in the model's own words and the echo a llama.cpp
+from b12971 on needs; see mc_llm_thinking), and stream_chat's fields (one
+request's own thinking fields, laid last) and on_reasoning (a thinking
+request's reasoning, read by assistant_parts beside the answer; without it the
+stream is read by assistant_chunks exactly as upstream reads it). `git log` on those two files
 names each change and why; a re-copy has to carry them forward.

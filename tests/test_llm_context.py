@@ -208,9 +208,15 @@ class TestCalibration:
                                ctx.estimate(model, placement).resident_bytes + 500 * _MB)
 
         wider = ctx.estimate(model, placement.with_context(16384))
+        described = mc_gguf.describe(model)
+        # The overhead carries over; the scratch that grows with the context
+        # (the mask a start reserves) is priced again at the wider one.
+        grown = (ctx.working_bytes(described, placement.with_context(16384))
+                 - ctx.working_bytes(described, placement))
 
+        assert grown > 0
         assert wider.calibrated
-        assert wider.compute_bytes == pytest.approx(500 * _MB, rel=0.01)
+        assert wider.compute_bytes == pytest.approx(500 * _MB + grown, rel=0.001)
         assert wider.kv_bytes == 2 * ctx.estimate(model, placement).kv_bytes
 
     def test_a_different_placement_is_calibrated_separately(self, tmp_path):

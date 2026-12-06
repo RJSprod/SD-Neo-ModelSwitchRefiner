@@ -174,7 +174,10 @@ class TestItFitsTheModel:
 
 
 class TestTheChoice:
-    def test_it_is_kept_for_the_model_by_its_file_name(self, model, data):
+    def test_it_is_kept_for_the_model_it_was_chosen_for(self, model, data, tmp_path):
+        """By the model's identity in the model library: a file of one's own by
+        where it is, so another file of the same name elsewhere has its own
+        (``test_llm_control_vector_key`` holds a catalogue model's)."""
         vector()
 
         cv.choose("happy.gguf", strength=0.5)
@@ -182,6 +185,9 @@ class TestTheChoice:
         assert cv.chosen(model) == cv.Choice(vector="happy.gguf", strength=0.5)
         assert (data / cv.FILE_NAME).is_file()
         assert cv.chosen(model.with_name("other-model.gguf")) == cv.Choice()
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        assert cv.chosen(model_file(elsewhere, name=model.name)) == cv.Choice()
 
     def test_what_is_not_given_stays_and_none_clears_the_vector(self, model):
         vector()

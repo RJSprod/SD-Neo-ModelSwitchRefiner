@@ -17,23 +17,18 @@ screen, which is the difference between chrome and content.
 
 Where setup went, and why
 -------------------------
-The model, the placement and the context budget used to be a "Models, hardware
-and memory" accordion sitting under whichever workspace was open. Two things
-were wrong with that. Everything in it that is a plain value -- the context
-sizing, the cache types, the residency mode, the folders -- describes the
-installation rather than anything a mode is doing, which is precisely the test
-this extension already applies to decide that a control belongs on the WebUI's
-Settings page; and everything in it that is *not* a plain value -- the file
-dialogs, the runtime download, the estimator, the residency table -- is a panel
-in its own right and had no business being a footnote to a chat window.
+Setup is a mode of its own, reached from the same selector as the other
+workspaces, and since the redesign the user approved on 2026-12-06 it holds
+every LLM setting there is: the device it runs on (priced before anything
+running is stopped), the model and the file each device runs, the required
+context and the caches, the prompt writers, sharing the cards with image
+generation and WanGP, the model folders, downloads and moves. The WebUI's
+Settings page keeps only whether this tab is shown. It is built by
+:mod:`mc_llm_setup_panel`.
 
-So the plain values are registered as Forge settings (see
-``scripts/model_chain.py``, ``mc_llm_state.HOSTED`` and
-``mc_llm_paths.OPT_MODELS``) and the panel is a mode of its own, **Setup**,
-reached from the same selector as the other workspaces. What is left in the model
-sheet is a chooser filled from the models folder, and Load and Unload -- start
-the thing with what was chosen last, or give the VRAM back -- because that is
-the whole of what switching models day to day actually needs.
+The model sheet is the **Quick switch**: the Setup's devices and model in a
+small sheet, the plan in a line, Switch, Download…, Unload and Setup… -- the
+whole of what switching models day to day needs.
 
 What this module deliberately does not do is host the modes' logic. Prompt
 Studio, Conversation, MiniMax and Krea 2 are built by four separate modules and
@@ -131,6 +126,7 @@ def _build():
     import mc_llm_krea_panel
     import mc_llm_minimax_panel
     import mc_llm_prompt_panel
+    import mc_llm_setup_panel
 
     initial = _initial_mode()
 
@@ -193,35 +189,21 @@ def _build():
                     label=None, show_label=False, choices=list(MODES), value=initial,
                     container=False,
                     elem_id=ui.ident("mode"), elem_classes=ui.classes("modes"))
-                model_from_modes = gr.Button("Model / Runtime", size="sm",
+                model_from_modes = gr.Button("Model", size="sm",
                                              elem_classes=ui.classes("nav-entry"))
 
+            # The Quick switch: the Setup's Run on and Model in a small sheet,
+            # with the plan in a line, Switch, Download…, Unload and Setup….
+            # Built by mc_llm_setup_panel, which also builds the Setup, so the
+            # two price a device the same way.
             with gr.Column(visible=False, elem_id=ui.ident("model", "sheet"),
-                           elem_classes=ui.classes("sheet", "sheet-shell")) as model_sheet:
+                           elem_classes=ui.classes("sheet", "sheet-shell",
+                                                   "quick-sheet")) as model_sheet:
                 with gr.Row(elem_classes=ui.classes("sheet-head")):
-                    gr.Markdown("#### Model and runtime")
+                    gr.Markdown("#### Model")
                     close_model = gr.Button("\u2715", size="sm", scale=0, min_width=44,
                                             elem_classes=ui.classes("icon-button"))
-                runtime_status = gr.HTML(_runtime_line(), elem_id=ui.ident("runtime", "status"),
-                                         elem_classes=ui.classes("runtime-state"))
-                chooser = gr.Dropdown(
-                    label="Model", choices=_model_choices(),
-                    value=_current_model(),
-                    elem_id=ui.ident("model"),
-                    elem_classes=ui.classes("model-choice"))
-                with gr.Row():
-                    rescan = gr.Button("\u21bb Rescan", size="sm",
-                                       elem_id=ui.ident("model", "rescan"))
-                    load = gr.Button("Load", variant="primary", size="sm",
-                                     elem_id=ui.ident("load"))
-                    unload = gr.Button("Unload", variant="stop", size="sm",
-                                       elem_id=ui.ident("unload"))
-                # The route out of the sheet and into the panel that has the
-                # runtime, the residency and the estimator in full. A model
-                # chooser can say which model; only Setup can say why it did
-                # not fit.
-                to_setup = gr.Button("Open Setup", size="sm",
-                                     elem_classes=ui.classes("nav-entry"))
+                quick = mc_llm_setup_panel.build_quick_switch()
 
             # Registered before the panels are built, because Conversation's
             # own handlers have to be able to close these and are wired inside
@@ -270,8 +252,12 @@ def _build():
         chips = [chip, conversation["chip"]]
 
         mode.change(fn=_switch, inputs=[mode],
-                    outputs=views + [runtime_status, shellbar, title] + sheets + chips,
+                    outputs=views + [quick["quick_loaded"], shellbar, title] + sheets + chips,
                     queue=False)
+        # The Setup is drawn again whenever it is shown: what runs, what fits
+        # and what is downloaded all change while another workspace is open.
+        mode.change(fn=mc_llm_setup_panel.on_refresh, inputs=[mode] + settings["where"],
+                    outputs=settings["full"], queue=False)
         # A second handler on the same event rather than three more values out
         # of _switch. MiniMax's gate has a component count that depends on
         # whether the host's Gradio has a Timer, and threading a variable-length
@@ -299,9 +285,13 @@ def _build():
         # Conversation's own way in to the same two sheets. The panel has
         # already closed its own surfaces by the time this runs; all that is
         # left is to open the shell's.
+        # The Quick switch is drawn again each time it opens (and left alone
+        # when the same press closes it).
         for control in conversation["model"] + [chip, model_from_modes]:
             control.click(fn=_toggle_sheet("model"), inputs=[sheet_state], outputs=sheets,
-                          queue=False)
+                          queue=False).then(
+                fn=mc_llm_setup_panel.on_quick_open, inputs=[sheet_state] + quick["where"],
+                outputs=quick["quick"], queue=False)
         # Conversation's own menu button, doing what this bar's does. One
         # control in the top-left corner of every workspace, opening the same
         # chooser -- it used to open a menu of Conversation's own, which is how
@@ -310,55 +300,34 @@ def _build():
                                     outputs=sheets, queue=False)
         # Setup is a workspace, so getting to it is a mode switch: the radio is
         # moved, which is what redraws the views and the bar through _switch.
-        to_setup.click(fn=lambda: (gr.update(value="setup"),) + tuple(_sheet("")),
-                       outputs=[mode] + sheets, queue=False)
-
-        rescanning = rescan.click(fn=_rescan_models, outputs=[chooser, runtime_status],
-                                  queue=False)
-        # ``input`` and not ``change``: this code refills the chooser on load
-        # and on every rescan, and ``change`` fires on the refill -- which
-        # would re-record the model, and stop the running server, every time
-        # the tab was opened.
-        chosen = _picked(chooser)(fn=_choose_model, inputs=[chooser],
-                                  outputs=[runtime_status, settings["model"],
-                                           settings["estimator"], settings["notice"]],
-                                  queue=False)
-        loading = load.click(
-            fn=_load_model,
-            outputs=[runtime_status, settings["residency"], settings["estimator"]])
-        # Said before the load rather than after it: reading twenty gigabytes
-        # off a disk is long enough that a control which looks inert gets
-        # pressed twice, and the chip is the only thing on screen that can say
-        # the press landed.
-        load.click(fn=lambda: _chips(LOADING), outputs=chips, queue=False)
-        unloading = unload.click(fn=_unload_model,
-                                 outputs=[runtime_status, settings["residency"]], queue=False)
+        quick["setup"].click(fn=lambda: (gr.update(value="setup"),) + tuple(_sheet("")),
+                             outputs=[mode] + sheets, queue=False)
+        # Download… in the Quick switch is the Setup's download: the same
+        # device and model pressed there, where the folder is asked for.
+        quick["download"].click(
+            fn=_to_setup_download, inputs=quick["where"],
+            outputs=[mode] + settings["where"] + sheets, queue=False).then(
+            fn=mc_llm_setup_panel.on_press, inputs=settings["where"],
+            outputs=settings["full"], queue=False)
 
         # The state chips are refreshed after anything that can have changed
         # the runtime's state, rather than by every one of those handlers
         # returning two more values: what they each return is the *detail*,
         # and the chip is one word read back off the runtime itself.
-        opened = block.load(fn=_on_load,
-                            outputs=[runtime_status, settings["residency"], chooser],
-                            queue=False)
+        opened = block.load(fn=_loaded_line, outputs=[quick["quick_loaded"]], queue=False)
+        block.load(fn=mc_llm_setup_panel.on_refresh, inputs=[mode] + settings["where"],
+                   outputs=settings["full"], queue=False)
         # The tab reopens on whichever workspace it was left on, so MiniMax's
         # gate has to be read on load and not only on a switch: a page refreshed
         # while an external request is running would otherwise come back with an
         # enabled Enhance over a queue that is busy.
         block.load(fn=minimax["on_mode"], inputs=[mode], outputs=minimax["gate"],
                    queue=False)
-        # Applying a managed backbone is in this list for the same reason Load
-        # is: it starts a server, so the state chip in the bar and the one in
+        # Everything in the Setup and the Quick switch that can start or stop a
+        # server is in this list: the chip in the bar and the one in
         # Conversation's header are both stale until they are told.
-        for dependency in (chosen, loading, unloading, opened, rescanning,
-                           settings["managed_applied"]):
+        for dependency in [opened] + settings["changed"] + quick["changed"]:
             dependency.then(fn=_chips, outputs=chips, queue=False)
-        # The model sheet's chooser is refilled too: a managed backbone that has
-        # just been downloaded is a new .gguf under the models folder, and a
-        # chooser still listing what was there before would not have it.
-        settings["managed_applied"].then(
-            fn=lambda: gr.update(choices=_model_choices(), value=_current_model()),
-            outputs=[chooser], queue=False)
 
     return block
 
@@ -461,20 +430,21 @@ def _chips(label: str | None = None) -> tuple:
     return tuple(gr.update(value=_chip_label(label)) for _ in range(2))
 
 
-def _picked(component):
-    """The event that fires when a *user* picks, not when this code refills.
+def _loaded_line() -> str:
+    """The Quick switch's first line: *Loaded: model · file on device · tokens*."""
+    try:
+        import mc_llm_setup_panel
 
-    The same helper ``mc_llm_browse`` needs and for the same reason, restated
-    rather than imported: this module builds the tab and must not import the
-    picker to do it.
-    """
-    return getattr(component, "input", None) or component.change
+        return mc_llm_setup_panel.running_line("Loaded")
+    except Exception:
+        logger.warning("Model Chain: the LLM status line could not be drawn", exc_info=True)
+        return ui.notice("The LLM's state is unavailable. The console says why.", "error")
 
 
-def _on_load():
-    """What the tab shows the moment it is opened, rather than at build time."""
-    return (_runtime_line(), _residency_html(),
-            gr.update(choices=_model_choices(), value=_current_model()))
+def _to_setup_download(token, group_name):
+    """Download… in the Quick switch: the Setup, on the same device and model."""
+    return ((gr.update(value="setup"), gr.update(value=token), gr.update(value=group_name))
+            + tuple(_sheet("")))
 
 
 def _initial_mode() -> str:
@@ -501,7 +471,7 @@ def _switch(chosen):
 
     mc_llm_state.remember(mode=chosen)
     return ([gr.update(visible=(chosen == value)) for _, value in MODES]
-            + [_runtime_line(), gr.update(visible=(chosen != "chat")), _mode_title(chosen)]
+            + [_loaded_line(), gr.update(visible=(chosen != "chat")), _mode_title(chosen)]
             + _sheet("") + list(_chips()))
 
 
@@ -666,7 +636,8 @@ def _load_model(progress=gr.Progress()):
         # The same caption the backbone switch uses, for the same reason: an
         # Intel GPU start compiles llama.cpp's kernels first, and minutes of
         # "Starting llama-server…" at nothing reads as a hang.
-        progress(0, desc=f"Starting llama-server…{_compiling_suffix()}")
+        progress(0, desc=(_update_caption()
+                          or f"Starting llama-server…{_compiling_suffix()}"))
         mc_llm_runtime.runtime.client()
     except Exception as exc:
         logger.warning("Model Chain: llama-server could not be started: %s", ui.failure(exc))
@@ -675,6 +646,18 @@ def _load_model(progress=gr.Progress()):
                _residency_html(), _estimator_html())
         return
     yield _runtime_line(), _residency_html(), _estimator_html()
+
+
+def _update_caption() -> str:
+    """The one-time llama.cpp update's caption, when Load will make it first."""
+    try:
+        import mc_llm_runtime
+        import mc_llm_setup
+
+        return mc_llm_setup.update_caption(mc_llm_runtime.runtime.configuration().runtime)
+    except Exception:
+        logger.debug("Model Chain: could not read the update caption", exc_info=True)
+        return ""
 
 
 def _compiling_suffix() -> str:
@@ -1079,206 +1062,16 @@ def _residency_table() -> str:
 
 
 def _setup_panel() -> dict:
-    """Setup mode: the runtime, the model, what fits, and what is resident.
+    """Setup mode: Run on, Model, Context, Prompt writers, Sharing the cards,
+    Advanced, and beside them Model folders and Loaded now.
 
-    Only the things that are not plain values. Context sizing, the cache types,
-    the residency mode and the release behaviour were all controls
-    here once and are now Forge settings, because every one of them describes
-    the installation rather than the click being made -- the same test that put
-    the VRAM reserve and the progress theme on the Settings page. What is left
-    is the four things a Settings page cannot draw: a file dialog, a download,
-    an estimate and a table.
+    Built by :mod:`mc_llm_setup_panel`, which holds the design the user
+    approved on 2026-12-06. Every LLM setting that was on the WebUI's Settings
+    page is a control there now, writing the same option with the same value.
     """
-    import mc_llm_browse
-    import mc_llm_runtime
-    import mc_llm_setup
+    import mc_llm_setup_panel
 
-    configuration = mc_llm_runtime.config()
-
-    with gr.Row(elem_classes=ui.classes("workspace")):
-        with gr.Column(scale=2, min_width=320):
-            # The runtime comes first because it is first: a model cannot be
-            # chosen until there is something to run it with, and the panel
-            # used to offer the second step without the first.
-            gr.Markdown("#### llama.cpp runtime")
-            # Asked once and reused: each call stats the state file and walks
-            # the runtime directory, and the panel wants three answers from it.
-            found = _runtime_status()
-            choices = _device_choices()
-            # Which configuration the controls below are editing. First rather
-            # than last because everything under it means something different
-            # depending on the answer, and a control that changes what the
-            # controls beneath it are about belongs above them.
-            role = gr.Radio(
-                label="Configure for", choices=_role_choices(), value=mc_llm_roles.SHARED,
-                elem_id=ui.ident("settings", "role"))
-            role_notice = gr.HTML(_role_line(mc_llm_roles.SHARED),
-                                  elem_id=ui.ident("settings", "role-line"))
-            runtime_notice = gr.HTML(_runtime_setup_line(found))
-            runtime_path = gr.Textbox(
-                label="llama-server", value=str(found.recorded or found.found or ""),
-                placeholder="Path to llama-server, or to the folder holding it",
-                elem_id=ui.ident("settings", "runtime"))
-            mc_llm_browse.attach(runtime_path, suffixes=(), key="runtime",
-                                 allow_folders=True, title="Choose llama-server",
-                                 folder_title="Choose an unpacked llama.cpp release",
-                                 fallback=_folder(mc_llm_setup.RUNTIME_DIRNAME))
-            device = gr.Dropdown(
-                label="Device", choices=choices, value=_current_device(choices),
-                elem_id=ui.ident("settings", "device"))
-            with gr.Row():
-                use_runtime = gr.Button("Use this runtime", variant="primary", size="sm")
-                detect_runtime = gr.Button("Detect", size="sm")
-                fetch_runtime = gr.Button("Download the pinned build", size="sm",
-                                          interactive=found.downloadable)
-                follow_shared = gr.Button("Follow the installation", size="sm")
-
-            # The catalogue sits between the runtime and the path boxes because
-            # that is the order somebody new goes through them in: get a
-            # llama.cpp, get a model, and only then -- if ever -- go looking for
-            # one of their own. Putting it after the boxes would have made the
-            # curated route the fallback for people who had already read the
-            # harder one.
-            gr.Markdown("#### Managed backbones")
-            gr.Markdown(
-                "A short list of models this extension was tested against. Each one downloads "
-                "its exact weights and its matching vision projector into "
-                f"{_managed_folder()}, verifies every byte against a checksum stored in the "
-                "extension, and runs at settings chosen for it — so choosing one is the whole "
-                "of the decision. Anything already downloaded is used from disk rather than "
-                "fetched again. Your own GGUFs are never moved or deleted, and the boxes "
-                "below still take one.",
-                elem_classes=ui.classes("hint"))
-            catalogue = gr.Dropdown(
-                label="Backbone", choices=_managed_choices(), value=_managed_current(),
-                elem_id=ui.ident("settings", "managed"))
-            managed_notice = gr.HTML(_managed_line(_managed_current()),
-                                     elem_id=ui.ident("settings", "managed", "state"))
-            with gr.Row():
-                managed_use = gr.Button(_managed_action(_managed_current()), variant="primary",
-                                        size="sm", elem_id=ui.ident("settings", "managed", "use"))
-                managed_refresh = gr.Button("↻ Refresh", size="sm")
-
-            gr.Markdown("#### Which model runs")
-            gr.Markdown(
-                "A model can live anywhere on the machine — it is read, not started, so it "
-                "does not have to be copied in. Press Browse for a file dialog, or paste a "
-                "path; a folder is as good as a file when it holds one model. Anything under "
-                f"the models folder ({_models_folder()}) is also offered in the chooser in the "
-                "model sheet, so it can be switched to without coming back here.",
-                elem_classes=ui.classes("hint"))
-            model_path = gr.Textbox(
-                label="GGUF model", value=str(configuration.model or ""),
-                placeholder="Path to a .gguf file, or to the folder holding it",
-                elem_id=ui.ident("settings", "model"))
-            mc_llm_browse.attach(model_path, key="model", title="Choose a GGUF model",
-                                 fallback=_folder("models"))
-            mmproj_path = gr.Textbox(
-                label="Vision projector (optional)", value=str(configuration.mmproj or ""),
-                placeholder="Path to an mmproj .gguf, or empty for a text-only model",
-                elem_id=ui.ident("settings", "mmproj"))
-            mc_llm_browse.attach(mmproj_path, key="mmproj", fallback=_folder("models"),
-                                 title="Choose a vision projector")
-            with gr.Row():
-                apply_model = gr.Button("Use this model", variant="primary", size="sm")
-                suggest = gr.Button("Find the projector beside it", size="sm")
-            model_notice = gr.HTML(_model_line(configuration))
-
-            # Performance sits under the model rather than beside the runtime,
-            # because it is a question about *this backbone*: which
-            # accelerators exist at all is a property of the catalogue entry.
-            gr.Markdown("#### Performance")
-            gr.Markdown(
-                "How the language model decodes, and who owns the card while it does — two "
-                "settings rather than one. A preset writes both; the controls under "
-                "**Advanced** are what actually runs, so MTP with cooperative memory is "
-                "reachable there, and it is the combination that gets the faster decoder "
-                "without giving the language model priority over the image side.",
-                elem_classes=ui.classes("hint"))
-            preset = gr.Radio(
-                label="Performance", choices=_preset_choices(),
-                value=_performance_preset(), elem_id=ui.ident("settings", "preset"))
-            performance_notice = gr.HTML(
-                _performance_line(), elem_id=ui.ident("settings", "performance"))
-            with gr.Accordion("Advanced", open=False,
-                              elem_id=ui.ident("settings", "performance", "advanced")):
-                accelerator = gr.Dropdown(
-                    label="Acceleration", choices=_accelerator_choices(),
-                    value=_performance_axes()[0],
-                    elem_id=ui.ident("settings", "accelerator"))
-                memory_priority = gr.Dropdown(
-                    label="Memory priority", choices=_priority_choices(),
-                    value=_performance_axes()[1],
-                    elem_id=ui.ident("settings", "priority"))
-        with gr.Column(scale=3, min_width=360):
-            gr.Markdown("#### What fits")
-            estimator = gr.HTML(_estimator_html(), elem_id=ui.ident("settings", "estimator"))
-            estimate_now = gr.Button("Re-estimate", size="sm")
-
-            gr.Markdown("#### Residency")
-            residency = gr.HTML(_residency_html(), elem_id=ui.ident("settings", "residency"))
-            refresh_residency = gr.Button("Refresh", size="sm")
-
-            gr.Markdown("#### Everything else")
-            gr.Markdown(_settings_pointer(), elem_classes=ui.classes("hint"))
-
-    # -- wiring ----------------------------------------------------------- #
-
-    use_runtime.click(fn=_apply_runtime, inputs=[runtime_path, device, role],
-                      outputs=[runtime_notice, runtime_path, model_notice, role_notice],
-                      queue=False)
-    detect_runtime.click(fn=_detect_runtime, inputs=[role],
-                         outputs=[runtime_notice, runtime_path], queue=False)
-    fetch_runtime.click(fn=_download_runtime, inputs=[device, role],
-                        outputs=[runtime_notice, runtime_path])
-    role.change(fn=_switch_role, inputs=[role],
-                outputs=[role_notice, runtime_path, device, model_path, mmproj_path],
-                queue=False)
-    follow_shared.click(fn=_follow_shared, inputs=[role],
-                        outputs=[role_notice, runtime_path, device, model_path,
-                                 mmproj_path], queue=False)
-
-    apply_model.click(fn=_apply_model, inputs=[model_path, mmproj_path, role],
-                      outputs=[model_notice, estimator, model_path, mmproj_path],
-                      queue=False)
-    suggest.click(fn=_suggest_projector, inputs=[model_path],
-                  outputs=[mmproj_path, model_notice], queue=False)
-
-    # ``input`` rather than ``change``, for the reason the model chooser uses
-    # it: this code refills the dropdown after a download, and ``change`` fires
-    # on the refill -- which would redraw the state line for whatever the
-    # refill happened to select.
-    _picked(catalogue)(fn=_managed_line_and_action, inputs=[catalogue],
-                       outputs=[managed_notice, managed_use], queue=False)
-    managed_refresh.click(fn=_refresh_managed, inputs=[catalogue],
-                          outputs=[catalogue, managed_notice, managed_use], queue=False)
-    # Queued, and the only handler here that is: this one downloads eight
-    # gigabytes and then restarts llama-server, and it yields as it goes.
-    applied = managed_use.click(
-        fn=_use_managed, inputs=[catalogue],
-        outputs=[managed_notice, managed_use, model_path, mmproj_path, model_notice,
-                 estimator, residency])
-
-    preset.change(fn=_apply_preset, inputs=[preset, role],
-                  outputs=[performance_notice, accelerator, memory_priority], queue=False)
-    for control in (accelerator, memory_priority):
-        _picked(control)(fn=_apply_axes, inputs=[accelerator, memory_priority, role],
-                         outputs=[performance_notice, preset], queue=False)
-    # Changing which configuration is being edited moves the performance
-    # controls with everything else: a Creative Writer on a 3090 and a Spatial
-    # Composer on a 5090 can hold different answers here, and a panel that kept
-    # showing the installation's would be editing one and displaying the other.
-    role.change(fn=_switch_performance, inputs=[role],
-                outputs=[preset, accelerator, memory_priority, performance_notice],
-                queue=False)
-
-    estimate_now.click(fn=lambda: _estimator_html(), outputs=[estimator], queue=False)
-    refresh_residency.click(fn=_residency_html, outputs=[residency], queue=False)
-
-    return {"residency": residency, "estimator": estimator, "model": model_path,
-            "mmproj": mmproj_path, "notice": model_notice, "runtime": runtime_path,
-            "managed": catalogue, "managed_applied": applied,
-            "preset": preset, "accelerator": accelerator, "priority": memory_priority}
+    return mc_llm_setup_panel.build()
 
 
 # --------------------------------------------------------------------------- #
@@ -1701,12 +1494,11 @@ def _settings_pointer() -> str:
     from a control that was removed.
     """
     return (
-        "Context sizing and buffer, the key/value cache types, the VRAM residency mode, what "
-        "happens when the LLM and an image model do not both fit, what the image side gets "
-        "back, the LLM data directory and the models folder are all on the WebUI's "
-        "**Settings** page, under **Model Chain**. They describe this installation rather "
-        "than this click, so the host stores them with the rest of its configuration and "
-        "they survive a restart."
+        "Everything else about the LLM is in **LLM Studio \u2192 Setup**: the device it runs "
+        "on, the model and the file each device runs, the required context, the caches and "
+        "saved prompt caches, sharing the cards with image generation and WanGP, the model "
+        "folders and the LLM data folder. The WebUI's **Settings** page keeps only *Show the "
+        "LLM Studio tab*, under **Model Chain: LLM Studio**."
     )
 
 

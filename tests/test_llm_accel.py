@@ -349,11 +349,14 @@ class TestTheShippedQwen:
 
     def test_the_registry_never_names_a_local_path_of_its_own(self):
         """The publisher's filename builds the URL and is recorded; the file on
-        disk is always one of the five names this module fixed."""
+        disk is always one of the names this module fixed -- a split model's
+        parts by llama.cpp's own split naming, ``model-0000N-of-0000M.gguf``."""
         for model in managed.catalogue():
             for artifact in model.artifacts:
-                assert artifact.local_name in (managed.MODEL_FILENAME,
-                                               managed.MMPROJ_FILENAME)
+                assert (artifact.local_name in (managed.MODEL_FILENAME,
+                                                managed.MMPROJ_FILENAME)
+                        or managed._SPLIT_LOCAL.match(artifact.local_name))
+                assert "/" not in artifact.local_name and "\\" not in artifact.local_name
 
     def test_no_entry_carries_an_executable_command_string(self):
         """Section 15: declarative metadata, never free-form command lines."""

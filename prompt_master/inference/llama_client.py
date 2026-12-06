@@ -58,6 +58,40 @@ def request_bias(logit_bias) -> dict:
     return {"logit_bias": found} if found else {}
 
 
+def assistant_parts(lines):
+    """``("content" | "reasoning", text)`` for every piece of a streamed reply.
+
+    :func:`assistant_chunks` (sse.py) yields the answer's pieces alone; a
+    request that thinks streams its thinking beside them as
+    ``delta.reasoning_content`` (llama-server's own field). Only for a caller
+    that asks for the thinking (``stream_chat``'s ``on_reasoning``): every
+    other request reads the stream exactly as upstream does.
+    """
+    import json
+
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return
+        try:
+            payload = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        choices = payload.get("choices") if isinstance(payload, dict) else None
+        if not choices:
+            continue
+        delta = choices[0].get("delta") or {}
+        reasoning = delta.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning:
+            yield "reasoning", reasoning
+        content = delta.get("content")
+        if isinstance(content, str):
+            yield "content", content
+
+
 class LlamaClient:
     """A client for the local llama-server, and for nothing else.
 
@@ -71,7 +105,7 @@ class LlamaClient:
     failure is raised locally.
     """
 
-    def __init__(self, base_url: str, api_key: str, sampling: dict | None = None):
+    def __init__(self, base_url: str, api_key: str, sampling: dict | None = None, request_fields: dict | None = None):
         # sampling is the managed backbone profile's fixed sampler fields, or
         # nothing at all on a manual install. It is filtered here rather than
         # trusted, and filtered against the same whitelist the profiles are
@@ -83,24 +117,45 @@ class LlamaClient:
         self.base_url, self.api_key = check_base_url(base_url), api_key
         self.sampling = {key: sampling[key] for key in SAMPLER_FIELDS
                          if sampling and key in sampling and sampling[key] is not None}
+        # request_fields is the extension's, and empty unless it passes some:
+        # what this model's requests say about thinking, in its own template's
+        # words, and the "echo" a llama.cpp from b12971 on needs to send a
+        # continued reply's opening back (mc_llm_thinking). Laid over the fixed
+        # fields below, so an empty one is exactly upstream's body.
+        self.request_fields = dict(request_fields or {})
 
-    def stream_chat(self, messages: list[dict], max_tokens: int, seed: int, on_text: Callable[[str], None], cancel: threading.Event | None = None, temperature: float = 0.85, top_p: float = 0.95, sampling: dict | None = None, logit_bias: list | None = None) -> str:
+    def stream_chat(self, messages: list[dict], max_tokens: int, seed: int, on_text: Callable[[str], None], cancel: threading.Event | None = None, temperature: float = 0.85, top_p: float = 0.95, sampling: dict | None = None, logit_bias: list | None = None, fields: dict | None = None, on_reasoning: Callable[[str], None] | None = None) -> str:
         # Before the body is built, so an image llama-server would have had to
         # fetch never reaches a request at all. See local_only.check_messages.
         check_messages(messages)
         # Writer defaults match upstream backend.chat_stream (0.85 / 0.95); the
         # smart-negative pass overrides them with upstream's cooler 0.3 / 0.9.
         payload = {"model":"prompt-master","messages":messages,"temperature":temperature,"top_p":top_p,"max_tokens":max_tokens,"seed":seed,"stream":True,"reasoning_effort":"none","chat_template_kwargs":{"enable_thinking":False,"thinking":False}}
+        payload.update(self.request_fields)
         payload.update(self.sampling)
         # A request's own sampler fields after the profile's: a conversation
         # thread's choice of top-k beats the catalogue's (REQUEST_SAMPLER_FIELDS).
         payload.update(request_sampling(sampling))
         payload.update(request_bias(logit_bias))
+        # This request's own thinking fields (a conversation thread's, from the
+        # extension's mc_llm_thinking), laid over the client's: empty is the
+        # body above exactly.
+        payload.update(fields or {})
         pieces = []
         with httpx.Client(timeout=httpx.Timeout(600, connect=10), headers={"Authorization":f"Bearer {self.api_key}"}) as client:
             with client.stream("POST", f"{self.base_url}/v1/chat/completions", json=payload) as response:
                 response.raise_for_status()
-                for chunk in assistant_chunks(response.iter_lines()):
+                if on_reasoning is None:
+                    for chunk in assistant_chunks(response.iter_lines()):
+                        if cancel and cancel.is_set(): return "".join(pieces)
+                        pieces.append(chunk); on_text(chunk)
+                    return "".join(pieces)
+                # Asked for the thinking: it goes to on_reasoning, never into
+                # the answer's text or on_text.
+                for part, chunk in assistant_parts(response.iter_lines()):
                     if cancel and cancel.is_set(): return "".join(pieces)
-                    pieces.append(chunk); on_text(chunk)
+                    if part == "reasoning":
+                        on_reasoning(chunk)
+                    else:
+                        pieces.append(chunk); on_text(chunk)
         return "".join(pieces)

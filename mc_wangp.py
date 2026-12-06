@@ -49,6 +49,20 @@ starves it whichever card either is on. So a start that leaves anything on the
 processor is capped at half the physical cores while WanGP is running, and says
 so.
 
+**A long required context steps aside instead.** A context set in LLM
+Studio's Setup as required and at least 131,072 tokens long -- Qwen4's million
+-- can neither shrink nor go to system RAM block by block (a million tokens
+read by the processor is hours), so beside the most WanGP has ever held it
+would never fit at all. The user's rule for it (2026-12-06): it steps off the
+card while WanGP generates, a message sent meanwhile waits, and it comes back
+-- from its saved prompt cache -- when WanGP is idle. So its ceiling is the card
+less what WanGP holds *now* less the reserve, except while WanGP is known to be
+generating, when it is the ordinary one; the watch stops it as soon as WanGP
+grows into the reserve or starts generating with more than that ceiling taken;
+and a start that does not fit while WanGP holds more than it does at rest
+waits for WanGP rather than being refused (:func:`steps_aside`,
+:func:`room_at_rest`, and ``Runtime._wait_out_wangp``).
+
 How it knows
 ------------
 Mini Paint NEO owns the WanGP child and answers for it in-process:
@@ -504,10 +518,25 @@ class Observation:
     """The most ``others`` has been this session while WanGP was running."""
     cap: int
     """What ours may hold in total: the card, less the peak, less the reserve."""
+    floor: int = 0
+    """The least ``others`` has been this session: WanGP at rest, as far as seen."""
+
+    @property
+    def cap_now(self) -> int:
+        """What ours may hold against WanGP as it is now: the card, less what it
+        holds, less the reserve. A server that steps aside is sized to this."""
+        return max(self.total - self.others - reserve_bytes(), 0)
 
 
 _peaks: dict = {}
 """Per WanGP card (by UUID key), the most it has been seen holding."""
+
+_floors: dict = {}
+"""Per WanGP card (by UUID key), the least it has been seen holding.
+
+What WanGP is likely to give back once it is idle: a start that steps aside
+(:func:`steps_aside`) waits for WanGP only when the card at this floor would
+hold it, and is refused at once when not even that would."""
 
 _learned: set = set()
 """Cards whose WanGP has been watched through a generation, or has squeezed us.
@@ -527,6 +556,7 @@ def forget() -> None:
     """Drop the learned peaks and the cached presence. For tests and a settings reset."""
     with _state_lock:
         _peaks.clear()
+        _floors.clear()
         _learned.clear()
         _said.clear()
     forget_presence()
@@ -547,6 +577,15 @@ def _note_peak(uuid: str, others: int) -> int:
         peak = max(int(_peaks.get(key, 0)), int(others))
         _peaks[key] = peak
         return peak
+
+
+def _note_floor(uuid: str, others: int) -> int:
+    key = _key(uuid)
+    with _state_lock:
+        known = _floors.get(key)
+        floor = int(others) if known is None else min(int(known), int(others))
+        _floors[key] = floor
+        return floor
 
 
 def _learn(uuid: str) -> None:
@@ -601,8 +640,42 @@ def observe(card, found: Presence | None = None) -> Observation | None:
     guests = max(int(mc_broker.held_bytes(mc_broker.FAMILY_VOICE, card=index)), 0)
     others = max(total - free - ours - guests, 0)
     peak = _note_peak(found.uuid, others)
+    floor = _note_floor(found.uuid, others)
     cap = max(total - max(peak, others) - reserve_bytes(), 0)
-    return Observation(index, free, total, ours, others, peak, cap)
+    return Observation(index, free, total, ours, others, peak, cap, floor)
+
+
+def steps_aside(configuration) -> bool:
+    """Whether a server of ``configuration`` steps off WanGP's card when WanGP
+    needs it, rather than keeping to what WanGP has never needed.
+
+    A long required context (:mod:`mc_llm_model_settings`): one that may not
+    shrink and is long enough that it never goes to system RAM block by block.
+    See the module docstring's last mechanism.
+    """
+    try:
+        import mc_llm_model_settings as settings
+
+        return (settings.required(configuration)
+                and int(getattr(configuration, "context_size", 0) or 0)
+                >= settings.SIDE_CACHE_FROM)
+    except Exception:
+        return False
+
+
+def room_at_rest(card, configuration=None) -> int:
+    """What ours could hold on ``card`` with WanGP at rest -- the card, less the
+    least WanGP has been seen holding, less the reserve -- or -1 when WanGP is not
+    running there (the setting off, no Mini Paint, another card)."""
+    if card is None or not enabled():
+        return -1
+    found = presence()
+    if not found.running or not is_wangps_card(card, configuration, found):
+        return -1
+    seen = observe(card, found)
+    if seen is None:
+        return -1
+    return max(seen.total - seen.floor - reserve_bytes(), 0)
 
 
 def cap_bytes(card, configuration=None) -> int:
@@ -620,6 +693,13 @@ def cap_bytes(card, configuration=None) -> int:
     seen = observe(card, found)
     if seen is None:
         return -1
+    if steps_aside(configuration) and found.generating is not True:
+        # Sized to WanGP as it is now, and stopped by the watch the moment
+        # WanGP grows into the reserve or starts generating: the long required
+        # context's side of the bargain. While WanGP is known to generate, the
+        # ordinary ceiling, which a million tokens does not fit under, is what
+        # makes a start wait for WanGP instead.
+        return seen.cap_now
     _say_ceiling(seen, found)
     return seen.cap
 
@@ -645,7 +725,7 @@ def _say_ceiling(seen: Observation, found: Presence) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _squeeze(seen: Observation, found: Presence, began: bool) -> str:
+def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = False) -> str:
     """Why the server on this card has to go now, or "" when it may stay.
 
     Two reasons, checked in the order they are urgent:
@@ -667,10 +747,29 @@ def _squeeze(seen: Observation, found: Presence, began: bool) -> str:
        once, the peak is trusted and a server that fits under it stays. A
        server placed while a generation was already running was sized
        against that generation and is not sent away by this rule.
+
+    A server that steps aside (``aside``, :func:`steps_aside`) was sized to
+    WanGP as it was, not to its peak, so the first rule reads differently for
+    it: it goes when WanGP grows into the reserve now, or when WanGP is known
+    to be generating and the server holds more than the ordinary ceiling
+    leaves -- it steps off for the generation and comes back after.
     """
     if seen.ours <= 0:
         return ""
     reserve = reserve_bytes()
+    if aside:
+        if seen.free < reserve:
+            return (f"WanGP has grown into the {reserve / _GB:.1f} GB kept for it on GPU "
+                    f"{seen.card} ({seen.free / _GB:.1f} GB free), so the language model "
+                    f"steps off the card until WanGP is idle")
+        if found.generating is True and seen.ours > seen.cap:
+            return (f"WanGP is generating on GPU {seen.card}, and the language model's "
+                    f"required context needs more of the card than WanGP leaves while it "
+                    f"does, so it steps off the card until WanGP is idle")
+        if began and not learned(found.uuid):
+            return (f"WanGP has started generating on GPU {seen.card} and how much it needs "
+                    f"there has not been measured yet, so the LLM gives it the whole card")
+        return ""
     if seen.ours > seen.cap:
         if seen.free < reserve:
             return (f"WanGP has grown into the {reserve / _GB:.1f} GB kept for it on GPU "
@@ -814,7 +913,7 @@ class Watch:
             seen = observe(card, found)
             if seen is None:
                 continue
-            reason = _squeeze(seen, found, began)
+            reason = _squeeze(seen, found, began, aside=steps_aside(settings))
             if not reason:
                 continue
             if _release(seen, reason) > 0:

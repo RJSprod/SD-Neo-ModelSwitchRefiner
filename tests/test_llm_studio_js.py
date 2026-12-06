@@ -519,9 +519,12 @@ class TestTheElapsedReadout:
 # which is a thing browsers do not fix for you, because the click landed on the
 # heading and the heading was already visible. The rule is arithmetic, so it is
 # run rather than read: the smallest move that brings the opened section into
-# view, and no move at all when it is already there. + New and Edit open the
-# character editor elsewhere in the sheet, so after them it is the editor that
-# is brought into view.
+# view, and no move at all when it is already there. On the Conversation
+# pop-up, whose children are screens since 2026-12-05, the section is the block
+# in its screen -- the screen itself would be brought in at its top. + New and
+# Edit, which brought the character editor into view while it was part of the
+# one long sheet, step into a screen of their own now, which starts at its top
+# (``tests/test_llm_studio_screens_js.py``).
 #
 # And nothing else moves it (2026-11-09: "interacting with the options in the
 # conversation menu often makes the menu scroll without me taking action"):
@@ -532,9 +535,9 @@ class TestTheElapsedReadout:
 # `open` once it has opened) and + New and Edit move it now.
 
 SHEET = """
-function section(top, height) {
+function section(top, height, parent) {
     const node = {offsetTop: top, offsetHeight: height, parentElement: null};
-    node.parentElement = sheet;
+    node.parentElement = parent || sheet;
     return node;
 }
 
@@ -553,8 +556,7 @@ const sheet = {
 globalThis.document = {
     documentElement: {scrollTop: 0, getAttribute: () => null,
                       setAttribute() {}, removeAttribute() {}},
-    querySelector: (selector) => (selector === "#mc-llm-chat-conversation" ? sheet
-                                  : (REVEALS[selector] || null)),
+    querySelector: (selector) => (selector === "#mc-llm-chat-conversation" ? sheet : null),
     createElement: () => ({className: "", textContent: ""}),
     addEventListener() {},
     readyState: "complete",
@@ -579,8 +581,12 @@ loaded.forEach((fn) => fn());
 // What was pressed, inside a section of the sheet: the section's own heading
 // (Gradio 4.40's `button.label-wrap`, `open` once the section has opened, or
 // not when the press closed it), or a control in it -- a slider, a box, a
-// switch. NESTED puts the heading in a section inside the section.
-const opened = section(TOP, HEIGHT);
+// switch. NESTED puts the heading in a section inside the section, and
+// SCREENED puts the section on one of the Conversation pop-up's screens, a
+// screen as tall as three sheets.
+const screen = SCREENED ? {offsetTop: 0, offsetHeight: 3 * VIEW, parentElement: sheet,
+                           classList: {contains: (name) => name === "mc-llm-screen"}} : null;
+const opened = section(TOP, HEIGHT, screen);
 const holder = NESTED ? {parentElement: opened, classList: {contains: () => false}} : opened;
 const heading = {parentElement: holder,
                  classList: {contains: (name) => name === "label-wrap" || (name === "open" && OPENS)}};
@@ -589,32 +595,23 @@ const target = PRESSED_KIND === "heading" ? heading
     : (PRESSED_KIND === "heading-words"
         ? {parentElement: heading, classList: {contains: () => false}}
         : {parentElement: holder, classList: {contains: () => false}});
-const REVEALS = {};
-if (PRESSED) {
-    // The press was on + New or on Edit, and the editor is elsewhere.
-    const editor = section(EDITOR_TOP, EDITOR_HEIGHT);
-    REVEALS["#mc-llm-chat-character-editor"] = {parentElement: editor};
-    REVEALS["#" + PRESSED] = {contains: (node) => node === target};
-}
 sheet.handler({target});
 console.log(JSON.stringify({scrollTop: sheet.scrollTop, wired: sheet.dataset.mcLlmInView}));
 """
 
 
-def opened(top: int, height: int, view: int = 400, scrolled: int = 0, pressed: str = "",
-           editor: tuple = (0, 0), kind: str = "heading", opens: bool = True,
-           nested: bool = False) -> dict:
+def opened(top: int, height: int, view: int = 400, scrolled: int = 0,
+           kind: str = "heading", opens: bool = True, nested: bool = False,
+           screened: bool = False) -> dict:
     """Where the sheet ended up after a section at ``top`` was opened by its
-    heading -- or after a press on ``pressed`` (+ New, Edit) opened the editor
-    at ``editor``. ``kind="control"`` presses something inside the section
-    instead, and ``opens=False`` is a heading whose press closed it."""
+    heading. ``kind="control"`` presses something inside the section instead,
+    ``opens=False`` is a heading whose press closed it, and ``screened`` puts
+    the section on a screen of the Conversation pop-up."""
     harness = (SHEET.replace("SOURCE", SCRIPT.read_text())
                .replace("PRESSED_KIND", json.dumps(kind))
                .replace("OPENS", json.dumps(opens))
                .replace("NESTED", json.dumps(nested))
-               .replace("EDITOR_TOP", json.dumps(editor[0]))
-               .replace("EDITOR_HEIGHT", json.dumps(editor[1]))
-               .replace("PRESSED", json.dumps(pressed))
+               .replace("SCREENED", json.dumps(screened))
                .replace("TOP", json.dumps(top))
                .replace("HEIGHT", json.dumps(height))
                .replace("VIEW", json.dumps(view))
@@ -645,22 +642,22 @@ class TestKeepingAnOpenedSectionInView:
     def test_the_sheet_is_wired_once(self):
         assert opened(top=0, height=100)["wired"] == "1"
 
-    def test_new_and_edit_bring_the_editor_into_view_not_the_button(self):
-        """+ New is at the top and Edit far down, in the Character section; the
-        editor is under "Talking to", so it is what has to be shown."""
-        # Edit pressed with the sheet scrolled to the bottom: back up to the editor.
-        assert opened(top=900, height=40, view=400, scrolled=800,
-                      pressed="mc-llm-chat-edit-character", editor=(120, 300))["scrollTop"] == 120
-        # + New pressed at the top: down far enough to show the editor's end.
-        assert opened(top=60, height=40, view=400, scrolled=0,
-                      pressed="mc-llm-chat-new-character", editor=(120, 340))["scrollTop"] == 60
-        # Any other press is still its own section's.
-        assert opened(top=900, height=40, view=400, scrolled=800,
-                      pressed="", editor=(120, 300))["scrollTop"] == 800
+    def test_a_section_on_a_screen_is_brought_up_not_the_screen(self):
+        """The Conversation pop-up's children are screens since 2026-12-05:
+        the character's Voice opened at the foot of its screen is what has to
+        be shown, where the screen -- three sheets tall -- would be brought in
+        at its top. (+ New and Edit step into the editor's screen at its top:
+        ``tests/test_llm_studio_screens_js.py``.)"""
+        assert opened(top=300, height=320, view=400, scrolled=0, screened=True)["scrollTop"] == 220
+        assert opened(top=900, height=200, view=400, scrolled=850,
+                      screened=True)["scrollTop"] == 850
 
     def test_a_heading_in_a_section_inside_a_section_brings_the_outer_one(self):
-        """Import a character card is a section inside Character."""
+        """What opened is the whole of the outer section, so that is what is
+        shown, on the sheet or on a screen."""
         assert opened(top=300, height=320, view=400, scrolled=0, nested=True)["scrollTop"] == 220
+        assert opened(top=300, height=320, view=400, scrolled=0, nested=True,
+                      screened=True)["scrollTop"] == 220
 
     def test_a_press_on_the_heading_s_words_is_the_heading_s(self):
         """Gradio 4.40 draws the label as a <span> in the button, which is
@@ -1392,6 +1389,32 @@ class TestCopyAndTheVoiceBox:
 
         assert found["clipboard"] == ["Then $\\rightarrow$ and $$E=mc^2$$ go"]
         assert found["onScreen"] == 2
+
+    def test_copy_leaves_a_replys_thinking_out(self):
+        """Qwen4's Thinking mode (mc_llm_thinking): a reply's thinking is folded
+        above its answer in the bubble (mc_llm_chat_panel's `_folded_thinking`);
+        what is copied -- and sent to the Voice Box, through the same words --
+        is the answer, and the fold on screen is untouched."""
+        found = row([("assistant", "placeholder")], setup=r"""
+            const words = bubbles[0].querySelector("p");
+            const around = words.parentNode;
+            around.removeChild(words);
+            const fold = new El("details"); fold.className = "mc-llm-thinking";
+            const head = new El("summary"); head.textContent = "Thinking";
+            const said = new El("div"); said.className = "mc-llm-thinking-text";
+            said.textContent = "I should greet them.";
+            fold.appendChild(head); fold.appendChild(said);
+            around.appendChild(fold);
+            around.appendChild(words);
+            words.textContent = "Hello there.";
+        """, rehearsal="""
+            pressAction(bubbles[0], "copy");
+            await settle();
+            out.onScreen = bubbles[0].querySelectorAll(".mc-llm-thinking").length;
+        """)
+
+        assert found["clipboard"] == ["Hello there."]
+        assert found["onScreen"] == 1
 
     def test_send_renders_the_words_with_the_pages_voice_box_under_the_messages_key(self):
         found = row([("assistant", "Hello there.", {"key": "thread-1:abc123"})], """
@@ -2161,9 +2184,14 @@ class TestThePickersAreGone:
 
         script = SCRIPT.read_text(encoding="utf-8")
         for name in ("emotion-at", "emotion-now", "thread-at", "thread-now",
-                     "new-character", "edit-character", "character-editor", "conversation"):
+                     "new-character", "edit-character", "conversation", "conversation-back",
+                     "conversation-title", "conversation-nav", "screen-now", "system-now",
+                     "character-at", "character-now", "character-texts"):
             assert f'"{ui.ident("chat", name)}"' in script, name
-        for gone in ("to-emotion", "to-start", "to-threads", "to-character", "to-persona"):
+        # The editor is a screen since 2026-12-05, which a step shows; nothing
+        # brings the old block into view.
+        for gone in ("to-emotion", "to-start", "to-threads", "to-character", "to-persona",
+                     "character-editor"):
             assert ui.ident("chat", gone) not in script, gone
         assert "mc-llm-emotion-open" not in script and "mc-llm-start-open" not in script
 

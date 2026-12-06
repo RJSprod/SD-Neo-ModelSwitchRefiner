@@ -207,6 +207,11 @@ DEFAULTS: dict = {
     "llm_performance_preset": "normal",
     "llm_accelerator": "auto",
     "llm_memory_priority": "cooperative",
+    # Setup -> Advanced -> Weights on the card: which of a card's four entries
+    # a switch records (auto, all, experts, none). Empty until somebody chooses,
+    # which reads the recorded device's own mode instead, so an installation
+    # set up before the Setup had this choice keeps the placement it had.
+    "llm_weights_on_card": "",
 }
 
 

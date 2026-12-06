@@ -1094,12 +1094,17 @@ class TestTheHeaderCarriesTheDestinations:
         monkeypatch.setattr(gr.components.Component, "__init__", record)
         mc_llm_chat_panel.build()
         ids = [getattr(component, "elem_id", None) for component in built]
-        for name in ("conversation", "favourites", "who", "new-character", "character-editor",
+        for name in ("conversation", "favourites", "who", "new-character", "screen-character",
                      "new-thread", "search", "threads", "emotion", "start", "start-text",
-                     "generation", "voice", "voice-auto-send", "voice-auto-speak", "character",
-                     "edit-character", "system-open", "import", "thread", "rename", "persona",
-                     "persona-face"):
+                     "generation-head", "voice", "voice-auto-send", "voice-auto-speak",
+                     "character-card", "edit-character", "system-open", "import", "thread-card",
+                     "rename", "persona-name", "persona-face"):
             assert ids.count(f"mc-llm-chat-{name}") == 1, name
+        # Every screen the page steps to is drawn once, in the one pop-up.
+        for screen in ("top", "threads", "characters", "character", "generation-more",
+                       "defaults", "defaults-more", "more", "emotion", "start", "context",
+                       "injection", "voice", "you"):
+            assert ids.count(f"mc-llm-chat-screen-{screen}") == 1, screen
         assert sum(1 for component in built
                    if getattr(component, "placeholder", None) == "*I am so nervous*") == 1
         search = next(component for component in built
@@ -1243,7 +1248,7 @@ class TestWhoSaidWhat:
     def test_saving_a_character_writes_its_picture_with_it(self, store, characters):
         from PIL import Image
 
-        mc_llm_chat_panel._save_character("Ada", "Ada", "a reader of maps", "hello", "",
+        mc_llm_chat_panel._save_character("Ada", "Ada", "a reader of maps", "hello",
                                           Image.new("RGB", (20, 20), (10, 90, 200)))
 
         assert mc_llm_chat_panel._character_face("Ada") is not None
@@ -1267,28 +1272,36 @@ class TestWhoSaidWhat:
         """
         import mc_llm_generation
 
-        mc_llm_chat_panel._save_character("Ada", "Ada", "", "", "", None)
+        mc_llm_chat_panel._save_character("Ada", "Ada", "", "", None)
         first, second = self._thread(), self._thread()
 
         for key, value in (("seed", 4242), ("temperature", 0.7), ("reply_tokens", 256),
                            ("dry_multiplier", 0.8)):
             mc_llm_chat_panel._generation_chosen(key)("Ada", first, value)
 
-        drawn = mc_llm_chat_panel._generation_view("Ada", first)
-        values = dict(zip(mc_llm_generation.KEYS, drawn[1:]))
-        assert values["seed"] == 4242 and values["reply_tokens"] == 256
-        assert abs(values["temperature"] - 0.7) < 1e-6 and values["dry_multiplier"] == 0.8
-        assert "Temperature 0.7" in drawn[0]["label"]
-        untouched = dict(zip(mc_llm_generation.KEYS,
-                             mc_llm_chat_panel._generation_view("Ada", second)[1:]))
-        assert untouched["seed"] == -1 and untouched["dry_multiplier"] == 0.0
+        drawn = dict(zip(mc_llm_chat_panel.THREAD_DRAWN,
+                         mc_llm_chat_panel._generation_view("Ada", first)))
+        assert drawn["seed"]["value"] == 4242 and drawn["seed"]["visible"] is True
+        assert drawn["seed_mode"]["value"] == "same"
+        assert drawn["reply_tokens"]["value"] == 256
+        assert abs(drawn["temperature"]["value"] - 0.7) < 1e-6
+        assert drawn["dry_on"]["value"] is True and drawn["dry_multiplier"]["value"] == 0.8
+        assert "this thread’s own" in drawn["temperature"]["label"]
+        assert "4 settings are this thread’s own." in drawn["bar_line"]
+        untouched = dict(zip(mc_llm_chat_panel.THREAD_DRAWN,
+                             mc_llm_chat_panel._generation_view("Ada", second)))
+        assert untouched["seed_mode"]["value"] == "new"
+        assert untouched["seed"]["visible"] is False
+        assert untouched["dry_on"]["value"] is False
+        assert untouched["bar_line"] == ""
+        assert untouched["temperature"]["label"] == "Temperature"
 
     def test_it_leaves_the_character_alone(self, store, characters):
         """A slider is not an edit of the character: not of its name, its
         context or its voice, and not of its own sampling either, which is what
         a thread of it that chose none is sampled at."""
         mc_llm_chat_panel._save_character("Ada", "Ada", "a reader of maps", "hello there",
-                                          "", None)
+                                          None)
         before = mc_llm_chat_panel._characters().load("Ada")
         identifier = self._thread()
 
@@ -1309,7 +1322,7 @@ class TestWhoSaidWhat:
         held = mc_llm_chat_panel._characters()
         held.save(replace(held.load("Ada"), seed=7, temperature=0.4, max_reply_tokens=900))
 
-        mc_llm_chat_panel._save_character("Ada", "Ada", "renamed context", "", "", None)
+        mc_llm_chat_panel._save_character("Ada", "Ada", "renamed context", "", None)
 
         found = held.load("Ada")
         assert (found.seed, found.temperature, found.max_reply_tokens) == (7, 0.4, 900)
@@ -1320,17 +1333,19 @@ class TestWhoSaidWhat:
         somebody: the setting is refused with a sentence, and nothing is kept."""
         import mc_llm_generation
 
-        label, note = mc_llm_chat_panel._generation_chosen("temperature")("", "", 0.8)
-        assert label == {} and "Open a thread first" in note
-        label, note = mc_llm_chat_panel._generation_chosen("temperature")("Ada", "", 0.8)
-        assert label == {} and "Open a thread first" in note
+        for who in ("", "Ada"):
+            answered = mc_llm_chat_panel._generation_chosen("temperature")(who, "", 0.8)
+            assert "Open a thread first" in answered[-1]
+            drawn = dict(zip(mc_llm_chat_panel.THREAD_DRAWN, answered[:-1]))
+            # The slider under the finger is left where it is, not drawn back.
+            assert "value" not in drawn["temperature"]
         assert not mc_llm_generation.path().exists()
 
     def test_and_emptying_the_box_takes_it_away(self, store, characters):
         from PIL import Image
 
-        mc_llm_chat_panel._save_character("Ada", "Ada", "", "", "", Image.new("RGB", (20, 20)))
-        mc_llm_chat_panel._save_character("Ada", "Ada", "", "", "", None)
+        mc_llm_chat_panel._save_character("Ada", "Ada", "", "", Image.new("RGB", (20, 20)))
+        mc_llm_chat_panel._save_character("Ada", "Ada", "", "", None)
 
         assert mc_llm_chat_panel._character_face("Ada") is None
 
@@ -1724,26 +1739,45 @@ class TestTheGenerationSection:
 
         built = _built(monkeypatch)
 
-        for setting in mc_llm_generation.SETTINGS:
-            control = _by_id(built, "generation-" + setting.key.replace("_", "-"))
-            assert control.do_not_save_to_config is True, setting.key
-            if setting.key != "seed":
+        # The thread's, and the model's defaults: two controls a setting.
+        for which in ("generation", "defaults"):
+            for setting in mc_llm_generation.SETTINGS:
+                control = _by_id(built, which + "-" + setting.key.replace("_", "-"))
+                assert control.do_not_save_to_config is True, (which, setting.key)
+                if setting.key in ("seed", "reply_tokens"):
+                    continue
+                # DRY's switch is what turns it off, so its Strength starts above 0.
+                floor = (mc_llm_chat_panel.DRY_FLOOR if setting.key == "dry_multiplier"
+                         else setting.minimum)
                 assert (control.minimum, control.maximum, control.step) == (
-                    setting.minimum, setting.maximum, setting.step), setting.key
-                assert control.label == setting.label
+                    floor, setting.maximum, setting.step), setting.key
+                assert control.label == mc_llm_chat_panel.LABELS[setting.key][0]
+            for key in ("thinking", "thinking-length", "keep-thinking", "seed-mode", "dry"):
+                assert _by_id(built, f"{which}-{key}").do_not_save_to_config is True, key
 
     def test_each_control_keeps_what_it_says_as_it_moves_and_as_it_is_let_go(
             self, store, monkeypatch):
+        """Every control of the thread's and of the defaults keeps its value
+        the moment it moves, and a slider again as it is let go. DRY's switch
+        and the seed's two ways are kept as their settings."""
+        import gradio as gr
         import mc_llm_generation
 
         built = _built(monkeypatch)
-        for setting in mc_llm_generation.SETTINGS:
-            control = _by_id(built, "generation-" + setting.key.replace("_", "-"))
-            kinds = {kind: kwargs for kind, kwargs in control._callbacks}
-            assert kinds["input"]["fn"].__name__ == f"_generation_chosen_{setting.key}"
-            assert kinds["input"]["inputs"][-1] is control
-            assert kinds["release"]["fn"].__name__ == f"_generation_chosen_{setting.key}"
-            assert kinds["input"]["queue"] is False
+        assert set(mc_llm_generation.KEYS) <= set(mc_llm_chat_panel.GENERATION_CHOSEN)
+        for which, name in (("generation", "_generation_chosen_"),
+                            ("defaults", "_defaults_chosen_")):
+            for key in mc_llm_chat_panel.GENERATION_CHOSEN:
+                ident = "dry" if key == "dry_on" else key.replace("_", "-")
+                control = _by_id(built, f"{which}-{ident}")
+                kinds = {kind: kwargs for kind, kwargs in control._callbacks}
+                assert kinds["input"]["fn"].__name__ == name + key, (which, key)
+                assert kinds["input"]["inputs"][-1] is control
+                assert kinds["input"]["queue"] is False
+                if isinstance(control, gr.Slider):
+                    assert kinds["release"]["fn"].__name__ == name + key, (which, key)
+                else:
+                    assert "release" not in kinds, (which, key)
 
     def test_the_pop_up_draws_it_again_as_it_opens(self, store, monkeypatch):
         built = _built(monkeypatch)
@@ -1751,19 +1785,19 @@ class TestTheGenerationSection:
         opened = [kwargs["fn"].__name__ for kind, kwargs
                   in _by_id(built, "to-conversation")._callbacks if kind == "click"]
 
-        assert "_generation_view" in opened and "_thread_lists_folded" in opened
+        # The thread's settings, the model's defaults, and the cards on top.
+        assert {"_generation_view", "_defaults_view", "_conversation_cards"} <= set(opened)
 
     def test_it_is_drawn_again_when_the_thread_changes_under_the_open_pop_up(
             self, store, monkeypatch):
         """The pop-up stays open over another character chosen and over a delete,
         and the thread open after either has settings of its own."""
         built = _built(monkeypatch)
-        section = _by_id(built, "generation")
-        delete = next(one for one in built if getattr(one, "value", None)
-                      == "Delete this thread")
+        section = _by_id(built, "generation-temperature")
 
-        for changed in (_by_id(built, "who"), delete):
-            redrawn = [chained.kwargs["fn"] for dependency in changed._dependencies
+        for changed in ("who", "delete-thread", "thread-now", "new-thread"):
+            pressed = _by_id(built, changed)
+            redrawn = [chained.kwargs["fn"] for dependency in pressed._dependencies
                        for chained in dependency.chained
                        if section in (chained.kwargs.get("outputs") or [])]
             assert redrawn == [mc_llm_chat_panel._generation_view], changed
@@ -1772,24 +1806,32 @@ class TestTheGenerationSection:
         import mc_llm_generation
 
         identifier = self._thread()
+        order = mc_llm_chat_panel.THREAD_DRAWN
 
-        label, note = mc_llm_chat_panel._generation_chosen("dry_multiplier")(
+        answered = mc_llm_chat_panel._generation_chosen("dry_multiplier")(
             "Ada", identifier, 0.8)
-        drawn = mc_llm_chat_panel._generation_view("Ada", identifier)
+        drawn = dict(zip(order, mc_llm_chat_panel._generation_view("Ada", identifier)))
 
-        assert label == {"label": "Generation · DRY 0.8"} and note == {}
-        assert drawn[0] == {"label": "Generation · DRY 0.8"}
-        assert dict(zip(mc_llm_generation.KEYS, drawn[1:]))["dry_multiplier"] == 0.8
-        assert len(drawn) == 1 + len(mc_llm_generation.KEYS)
+        assert len(answered) == len(order) + 1 and answered[-1] == {}
+        # The slider under the finger is not drawn back; everything else is.
+        moved = dict(zip(order, answered))
+        assert "value" not in moved["dry_multiplier"] and moved["dry"] == {"visible": True}
+        assert mc_llm_generation.for_thread("Ada", identifier) == {"dry_multiplier": 0.8}
+        assert drawn["dry_multiplier"]["value"] == 0.8 and drawn["dry_on"]["value"] is True
+        assert drawn["dry_multiplier"]["label"] == "Strength · this thread’s own"
+        assert drawn["bar"] == {"visible": True}
+        assert "DRY is this thread’s own." in drawn["bar_line"]
+        assert len(mc_llm_chat_panel._generation_view("Ada", identifier)) == len(order)
 
     def test_a_value_that_is_no_number_is_said_and_not_kept(self, store, characters):
         import mc_llm_generation
 
         identifier = self._thread()
 
-        label, note = mc_llm_chat_panel._generation_chosen("top_k")("Ada", identifier, "x")
+        answered = mc_llm_chat_panel._generation_chosen("top_k")("Ada", identifier, "x")
 
-        assert label == {} and "takes a number" in note
+        assert "takes a number" in answered[-1]
+        assert "value" not in dict(zip(mc_llm_chat_panel.THREAD_DRAWN, answered))["top_k"]
         assert mc_llm_generation.for_thread("Ada", identifier) == {}
 
     def test_reset_puts_the_thread_back_to_its_defaults(self, store, characters):
@@ -1801,8 +1843,9 @@ class TestTheGenerationSection:
         answered = mc_llm_chat_panel._generation_reset("Ada", identifier)
 
         assert mc_llm_generation.for_thread("Ada", identifier) == {}
-        assert answered[0] == {"label": "Generation"}
-        assert dict(zip(mc_llm_generation.KEYS, answered[1:-1]))["top_k"] == 40
+        drawn = dict(zip(mc_llm_chat_panel.THREAD_DRAWN, answered))
+        assert drawn["bar"] == {"visible": False} and drawn["bar_line"] == ""
+        assert drawn["top_k"] == {"value": 40, "label": "Top-k"}
         assert "back to its defaults" in answered[-1]
 
     def test_a_new_thread_starts_at_its_defaults(self, store, characters):
@@ -1819,7 +1862,10 @@ class TestTheGenerationSection:
         made = answered[1]
         assert made and made != identifier
         assert mc_llm_generation.for_thread("Ada", made) == {}
-        assert mc_llm_chat_panel._generation_view("Ada", made)[0] == {"label": "Generation"}
+        drawn = dict(zip(mc_llm_chat_panel.THREAD_DRAWN,
+                         mc_llm_chat_panel._generation_view("Ada", made)))
+        assert drawn["bar"] == {"visible": False}
+        assert drawn["xtc_probability"]["value"] == 0.0
         assert mc_llm_generation.for_thread("Ada", identifier) == {"xtc_probability": 0.5}
 
     def test_new_thread_names_no_thread_to_start_from(self, store, monkeypatch):
@@ -1836,7 +1882,9 @@ class TestTheGenerationSection:
 class TestTheThreadListsAreFolded:
     """"the favroite threads needs to be collapsed on open ... i dont want that
     at the top level, i should have to open up a menu to see those thread and
-    choose what to apply" (2026-11-09)."""
+    choose what to apply" (2026-11-09). Since the pop-up became screens
+    (2026-12-05) both lists are a step in, on the Threads screen: the top
+    shows the thread open, + New thread and All threads ›."""
 
     def _stars(self, store, count):
         from prompt_master.chat.characters import Character
@@ -1852,61 +1900,54 @@ class TestTheThreadListsAreFolded:
             made.append(conversation.identifier)
         return made
 
-    def test_both_lists_are_built_folded_inside_sections(self, store, monkeypatch):
+    def test_both_lists_are_a_step_in_on_the_threads_screen(self, store, monkeypatch):
         import mc_llm_ui as ui
 
         self._stars(store, 2)
         built = _built(monkeypatch)
-        favourites = _by_id(built, "favourites-section")
-        threads = _by_id(built, "threads-section")
 
-        assert favourites.open is False and threads.open is False
-        # The label is the first argument, which the stand-in keeps as the value.
-        assert (favourites.label or favourites.value) == "Favourites · 2"
-        assert favourites.visible is True
+        assert _by_id(built, "favourites-section").visible is True
         order = [getattr(one, "elem_id", None) for one in built]
         at = {name: order.index(ui.ident("chat", name))
-              for name in ("favourites-section", "favourites", "threads-section", "search",
-                           "threads", "new-thread")}
-        assert at["favourites-section"] < at["favourites"] < at["threads-section"]
-        assert at["threads-section"] < at["search"] < at["threads"]
-        assert at["new-thread"] < at["favourites-section"], "+ New thread is on top"
+              for name in ("screen-top", "new-thread", "go-threads", "screen-threads",
+                           "search", "favourites-section", "favourites", "threads",
+                           "screen-characters")}
+        assert at["screen-top"] < at["new-thread"] < at["go-threads"] < at["screen-threads"], \
+            "+ New thread and All threads are on top"
+        assert at["screen-threads"] < at["search"] < at["favourites-section"]
+        assert at["favourites-section"] < at["favourites"] < at["threads"]
+        assert at["threads"] < at["screen-characters"], "both lists on the Threads screen"
 
     def test_no_favourites_no_section(self, store, monkeypatch):
         built = _built(monkeypatch)
 
         assert _by_id(built, "favourites-section").visible is False
 
-    def test_opening_the_pop_up_folds_them_again(self, store):
+    def test_opening_the_pop_up_says_whether_there_are_any(self, store):
+        assert mc_llm_chat_panel._conversation_cards("Ada", "")[-1] == {"visible": False}
         self._stars(store, 1)
 
-        favourites, threads = mc_llm_chat_panel._thread_lists_folded()
+        assert mc_llm_chat_panel._conversation_cards("Ada", "")[-1] == {"visible": True}
 
-        assert favourites == {"open": False, "label": "Favourites · 1", "visible": True}
-        assert threads == {"open": False}
+    def test_a_star_shows_the_section_and_lists_it(self, store):
+        assert mc_llm_chat_panel._favourites_section() == {"visible": False}
+        made = self._stars(store, 3)
 
-    def test_a_star_shows_the_section_and_counts_it(self, store):
-        assert mc_llm_chat_panel._favourites_section() == {"label": "Favourites",
-                                                           "visible": False}
-        self._stars(store, 3)
-
-        assert mc_llm_chat_panel._favourites_section() == {"label": "Favourites · 3",
-                                                           "visible": True}
+        assert mc_llm_chat_panel._favourites_section() == {"visible": True}
+        assert sorted(listed(mc_llm_chat_panel._favourite_rows())) == sorted(
+            ("Ada", identifier) for identifier in made)
 
     def test_a_star_and_a_delete_redraw_the_section(self, store, monkeypatch):
-        """The first star makes it appear and every star recounts it; a thread
-        deleted may have been a favourite."""
+        """The first star makes it appear; a thread deleted may have been the
+        last favourite."""
         built = _built(monkeypatch)
         section = _by_id(built, "favourites-section")
-        delete = next(one for one in built if getattr(one, "value", None)
-                      == "Delete this thread")
 
-        for pressed in (_by_id(built, "thread-now"), delete):
-            redrawn = [chained for dependency in pressed._dependencies
+        for pressed in (_by_id(built, "thread-now"), _by_id(built, "delete-thread")):
+            redrawn = [chained.kwargs["fn"] for dependency in pressed._dependencies
                        for chained in dependency.chained
                        if section in (chained.kwargs.get("outputs") or [])]
-            assert [chained.kwargs["fn"] for chained in redrawn] == [
-                mc_llm_chat_panel._favourites_section], pressed
+            assert redrawn == [mc_llm_chat_panel._conversation_cards], pressed
 
 
 class TestTheSurfaces:
@@ -2003,7 +2044,9 @@ class TestTheSurfaces:
         nothing, so there is nothing of the view for this press to write."""
         assert len(mc_llm_chat_panel._close_screens()) == self._screens_width()
 
-    def test_tapping_a_thread_opens_it_and_comes_home(self, store):
+    def test_tapping_a_thread_opens_it_and_the_pop_up_stays(self, store):
+        """2026-12-05, one step at a time: the thread opened is the card on top,
+        where the page takes the pop-up back to; nothing closes it."""
         import json
 
         conversation = self._thread(store)
@@ -2014,17 +2057,15 @@ class TestTheSurfaces:
 
         assert answered[3] == conversation.identifier
         assert current_in(answered[0]) == conversation.identifier
-        assert answered[-screens] == ""
-        assert self._all_closed(answered[-screens + 1:])
+        assert all(update == {} for update in answered[-screens:])
 
-    def test_a_new_thread_comes_home_too(self, store):
+    def test_a_new_thread_leaves_the_pop_up_open_too(self, store):
         self._thread(store)
         screens = self._screens_width()
 
         answered = mc_llm_chat_panel._new_thread("Ada", "")
 
-        assert answered[-screens] == ""
-        assert self._all_closed(answered[-screens + 1:])
+        assert answered[1] and all(update == {} for update in answered[-screens:])
 
     def test_the_pop_up_opens_on_the_current_lists(self, store):
         conversation = self._thread(store)
@@ -2048,8 +2089,10 @@ class TestTheSurfaces:
 
         answered = mc_llm_chat_panel._persona_view()
 
-        # The picture is last, and is None until one has been chosen.
-        assert answered == ["Rin", "a reader", None]
+        # The picture is None until one has been chosen; About you's row last,
+        # saying what it holds.
+        assert answered[:3] == ["Rin", "a reader", None]
+        assert "a reader" in answered[3] and 'data-mc-long=' in answered[3]
 
 
 class TestTheComposer:
@@ -2793,7 +2836,7 @@ class TestThemeContract:
         hidden = set()
         for name in ("mc_llm_chat_panel.py", "mc_llm_studio.py", "mc_llm_prompt_panel.py",
                      "mc_llm_minimax_panel.py", "mc_llm_krea_panel.py",
-                     "mc_llm_browse.py"):
+                     "mc_llm_browse.py", "mc_llm_setup_panel.py"):
             tree = ast.parse((root / name).read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -3196,12 +3239,20 @@ class TestRuntimeSetup:
 
     def test_the_setup_panel_says_where_the_plain_values_went(self, store):
         """A control that used to be here and is not any more is, from the
-        reader\u2019s side, indistinguishable from one that was removed."""
+        reader\u2019s side, indistinguishable from one that was removed.
+
+        Since the 2026-12-06 Setup it says the opposite way round: everything
+        is in LLM Studio's Setup, and the Settings page keeps only the tab's
+        switch -- the line the Settings page shows."""
         pointer = mc_llm_studio._settings_pointer()
 
         assert "Settings" in pointer and "Model Chain" in pointer
-        for missing in ("Context sizing", "cache types", "residency mode"):
-            assert missing in pointer
+        assert "LLM Studio \u2192 Setup" in pointer
+        assert "Show the LLM Studio tab" in pointer
+        # The section by the name the Settings page lists it under.
+        assert "**Model Chain: LLM Studio**" in pointer
+        for moved in ("required context", "caches", "model folders", "WanGP"):
+            assert moved in pointer
 
 
 class TestChoosingAModelByPath:
@@ -3489,7 +3540,12 @@ class TestTheFilePicker:
         assert [kind for kind, _kwargs in built["folders"]._callbacks] == ["input"]
 
     def test_the_panel_carries_a_picker_for_each_path_box(self, store):
-        """Three boxes, three pickers, and ids that are this extension's."""
+        """A picker for every path box, and ids that are this extension's.
+
+        Since the 2026-12-06 Setup there are seven boxes: a models folder the
+        first time a download asks, the file of one's own and its projector,
+        a prompt writer's own model, the llama.cpp build, the LLM data folder,
+        and a folder to add."""
         import mc_llm_browse
         import mc_llm_ui as ui
 
@@ -3506,7 +3562,9 @@ class TestTheFilePicker:
         finally:
             mc_llm_browse.attach = original
 
-        assert built == ["runtime", "model", "mmproj"]
+        assert built == ["first-folder", "model", "mmproj", "writer-model", "runtime", "data",
+                         "add-folder"]
+        assert len(set(built)) == len(built)
         assert ui.ident("browse", "model") == "mc-llm-browse-model"
 
 
@@ -3693,15 +3751,16 @@ class TestConversationDefaults:
         return conversation.identifier
 
     def _drawn(self, identifier):
-        import mc_llm_generation
-
-        return dict(zip(mc_llm_generation.KEYS,
-                        mc_llm_chat_panel._generation_view("Ada", identifier)[1:]))
+        return {key: update.get("value") for key, update
+                in zip(mc_llm_chat_panel.THREAD_DRAWN,
+                       mc_llm_chat_panel._generation_view("Ada", identifier))
+                if isinstance(update, dict)}
 
     def test_a_cleared_box_falls_back_to_the_default(self, store):
         """A box emptied forgets the thread's choice: the setting is drawn -- and
-        a reply sampled -- at the default (the package's for the four, never the
-        character file's; llama-server's for the rest)."""
+        a reply sampled -- at the default, never the character file's. With no
+        model chosen in Setup the defaults are llama.cpp's own (2026-12-05:
+        defaults per model), whose temperature is 0.8."""
         identifier = self._ada_and_a_thread(store)
         for key, value in (("temperature", 1.2), ("reply_tokens", 256), ("top_k", 7)):
             mc_llm_chat_panel._generation_chosen(key)("Ada", identifier, value)
@@ -3710,7 +3769,7 @@ class TestConversationDefaults:
             mc_llm_chat_panel._generation_chosen(key)("Ada", identifier, None)
 
         drawn = self._drawn(identifier)
-        assert (drawn["temperature"], drawn["reply_tokens"], drawn["top_k"]) == (0.85, 512, 40)
+        assert (drawn["temperature"], drawn["reply_tokens"], drawn["top_k"]) == (0.8, 512, 40)
 
     def test_a_slider_value_still_wins_over_the_saved_one(self, store):
         identifier = self._ada_and_a_thread(store)
@@ -3745,7 +3804,7 @@ class TestTheCharacterMenu:
     def test_creating_one_keeps_the_one_that_was_selected(self, characters):
         editor = mc_llm_chat_panel._new_character()
 
-        mc_llm_chat_panel._save_character(editor[1], "Grace", "someone else", "", "")
+        mc_llm_chat_panel._save_character(editor[1], "Grace", "someone else", "")
 
         assert sorted(mc_llm_chat_panel._character_choices()) == ["Ada", "Grace"]
         assert characters.load("Ada").context == "an existing character"
@@ -3758,10 +3817,13 @@ class TestTheCharacterMenu:
 
     def test_a_second_save_edits_rather_than_creating_again(self, characters):
         editor = mc_llm_chat_panel._new_character()
-        _dropdown, editing, _note = mc_llm_chat_panel._save_character(
-            editor[1], "Grace", "first", "", "")
+        _dropdown, editing, _note, nav = mc_llm_chat_panel._save_character(
+            editor[1], "Grace", "first", "")
 
-        mc_llm_chat_panel._save_character(editing, "Grace", "second", "", "")
+        assert 'data-mc-nav="top"' in nav, "a character made is talked to, on top"
+        nav = mc_llm_chat_panel._save_character(editing, "Grace", "second", "")[3]
+
+        assert 'data-mc-nav="back"' in nav, "a character saved steps back"
 
         assert sorted(mc_llm_chat_panel._character_choices()) == ["Ada", "Grace"]
         assert characters.load("Grace").context == "second"
@@ -3769,10 +3831,11 @@ class TestTheCharacterMenu:
     def test_creating_over_an_existing_name_is_refused(self, characters):
         """Overwriting somebody's character silently is the same loss by a
         shorter road."""
-        _dropdown, _editing, note = mc_llm_chat_panel._save_character(
-            "", "Ada", "hijack", "", "")
+        _dropdown, _editing, note, nav = mc_llm_chat_panel._save_character(
+            "", "Ada", "hijack", "")
 
         assert "already a character" in note
+        assert nav == {}, "the editor stays, to give it another name"
         assert characters.load("Ada").context == "an existing character"
 
     def test_editing_binds_to_the_character_opened(self, characters):
@@ -3784,7 +3847,7 @@ class TestTheCharacterMenu:
     def test_renaming_moves_the_character_rather_than_copying_it(self, characters):
         editor = mc_llm_chat_panel._open_character("Ada")
 
-        mc_llm_chat_panel._save_character(editor[1], "Ada Lovelace", "renamed", "", "")
+        mc_llm_chat_panel._save_character(editor[1], "Ada Lovelace", "renamed", "")
 
         assert mc_llm_chat_panel._character_choices() == ["Ada Lovelace"]
 
@@ -3793,14 +3856,15 @@ class TestTheCharacterMenu:
 
         characters.save(Character(name="Grace"))
 
-        dropdown, _editor, editing, _note = mc_llm_chat_panel._delete_character("Ada")
+        dropdown, editing, _note, nav = mc_llm_chat_panel._delete_character("Ada")
 
         assert dropdown["choices"] == ["Grace"]
         assert dropdown["value"] == "Grace"
         assert editing == mc_llm_chat_panel.NOT_EDITING
+        assert 'data-mc-nav="top"' in nav
 
     def test_deleting_the_last_one_says_what_to_do_next(self, characters):
-        dropdown, _editor, _editing, note = mc_llm_chat_panel._delete_character("Ada")
+        dropdown, _editing, note, _nav = mc_llm_chat_panel._delete_character("Ada")
 
         assert dropdown["choices"] == []
         assert "press New" in note
@@ -3835,7 +3899,8 @@ class TestTheCharacterMenu:
 
         restored = mc_llm_chat_panel._cancel_character("Ada")
 
-        assert restored[0] == {"visible": False}
+        # Unbound (the page steps back out of the editor), the boxes Ada's.
+        assert restored[1] == mc_llm_chat_panel.NOT_EDITING
         assert restored[2] == "Ada"
         assert restored[3] == "a reader of maps"
 
@@ -3869,7 +3934,7 @@ class TestACharacterHasItsOwnVoice:
         character saved by this build resolves on a build that predates it.
         """
         mc_llm_chat_panel._save_character(
-            "Ada", "Ada", "a mathematician", "", "", None,
+            "Ada", "Ada", "a mathematician", "", None,
             "official:af_nicole", False)
         loaded = characters.load("Ada")
         assert loaded.voice == "kokoro:official:af_nicole"
@@ -3884,7 +3949,7 @@ class TestACharacterHasItsOwnVoice:
         characters.save(Character(name="Ada", sopro_voice="sopro:clone:abc",
                                   sopro_speed=0.9))
         mc_llm_chat_panel._save_character(
-            "Ada", "Ada", "", "", "", None, "official:af_nicole", False)
+            "Ada", "Ada", "", "", None, "official:af_nicole", False)
         loaded = characters.load("Ada")
         assert loaded.sopro_voice == "sopro:clone:abc"
         assert loaded.voices["sopro"] == "sopro:clone:abc"
@@ -3902,7 +3967,7 @@ class TestACharacterHasItsOwnVoice:
                                   pocket_voice="pocket:official:alba", pocket_temperature=0.6,
                                   pocket_speed=1.1))
         mc_llm_chat_panel._save_character(
-            "Ada", "Ada", "", "", "", None, "official:af_nicole", False)
+            "Ada", "Ada", "", "", None, "official:af_nicole", False)
         loaded = characters.load("Ada")
         assert loaded.voices == {"kokoro": "kokoro:official:af_nicole",
                                  "sopro": "sopro:clone:abc",
@@ -3915,9 +3980,9 @@ class TestACharacterHasItsOwnVoice:
 
         characters.save(Character(name="Grace"))
         mc_llm_chat_panel._save_character(
-            "Ada", "Ada", "", "", "", None, "official:af_nicole", False)
+            "Ada", "Ada", "", "", None, "official:af_nicole", False)
         mc_llm_chat_panel._save_character(
-            "Grace", "Grace", "", "", "", None, "official:af_heart",
+            "Grace", "Grace", "", "", None, "official:af_heart",
             False)
         assert characters.load("Ada").voice == "kokoro:official:af_nicole"
         assert characters.load("Grace").voice == "kokoro:official:af_heart"
@@ -3926,7 +3991,7 @@ class TestACharacterHasItsOwnVoice:
         """Unset rather than defaulted, which is the whole of how a character
         keeps following Settings when Settings changes."""
         mc_llm_chat_panel._save_character(
-            "Ada", "Ada", "", "", "", None, "", False, 1.5, 3.0, 2.0,
+            "Ada", "Ada", "", "", None, "", False, 1.5, 3.0, 2.0,
             400.0)
         loaded = characters.load("Ada")
         assert loaded.voice_profile == {"speed": None, "pitch": None, "gain": None,
@@ -3934,7 +3999,7 @@ class TestACharacterHasItsOwnVoice:
 
     def test_its_own_delivery_is_saved_and_read_back(self, characters):
         mc_llm_chat_panel._save_character(
-            "Ada", "Ada", "", "", "", None, "", True, 1.15, -2.5, 1.0,
+            "Ada", "Ada", "", "", None, "", True, 1.15, -2.5, 1.0,
             250.0)
         loaded = characters.load("Ada")
         assert loaded.voice_profile == {"speed": 1.15, "pitch": -2.5, "gain": 1.0,
@@ -3942,10 +4007,11 @@ class TestACharacterHasItsOwnVoice:
 
     def test_the_editor_opens_on_what_the_character_holds(self, characters):
         mc_llm_chat_panel._save_character(
-            "Ada", "Ada", "", "", "", None, "official:af_nicole", True,
+            "Ada", "Ada", "", "", None, "official:af_nicole", True,
             1.15, -2.5, 0.0, 0.0)
         fields = mc_llm_chat_panel._open_character("Ada")
-        voice = fields[-(3 + len(mc_voice_ui.delivery_controls())):]
+        # The voice is the editor's last, before the status line.
+        voice = fields[-(1 + 3 + len(mc_voice_ui.delivery_controls())):-1]
         assert voice[0] == "kokoro:official:af_nicole"
         assert voice[1] is True
         assert voice[3] == 1.15 and voice[4] == -2.5
@@ -3958,7 +4024,8 @@ class TestACharacterHasItsOwnVoice:
 
         mc_voice_profile.remember({"speed": 1.3})
         fields = mc_llm_chat_panel._open_character("Ada")
-        voice = fields[-(3 + len(mc_voice_ui.delivery_controls())):]
+        # The voice is the editor's last, before the status line.
+        voice = fields[-(1 + 3 + len(mc_voice_ui.delivery_controls())):-1]
         assert voice[0] == ""
         assert voice[1] is False
         assert voice[3] == 1.3
@@ -3987,7 +4054,7 @@ class TestACharacterHasItsOwnVoice:
         that a character with four nulls in it reads as configured, and the
         difference between unset and set-to-the-default is the inheritance."""
         mc_llm_chat_panel._save_character(
-            "Ada", "Ada", "", "", "", None, "", False)
+            "Ada", "Ada", "", "", None, "", False)
         text = characters.resolve("Ada").read_text(encoding="utf-8")
         assert "voice_speed" not in text
         assert "voice:" not in text
@@ -4035,39 +4102,56 @@ class TestTheSystemPromptIsVisible:
         assert shown == "You are Ada. Be brief."
         assert "a mathematician" not in shown
 
-    def test_opening_the_editor_fills_it_in(self, characters):
+    def test_the_top_shows_the_prompt_in_force(self, characters):
+        """On the System prompt card since the pop-up became screens
+        (2026-12-05): its beginning, and whether it is built or an override."""
+        card = mc_llm_chat_panel._system_card("Ada", "")
+
+        assert "You are Ada" in card
+        assert "Default, built from Ada’s Context and your persona" in card
+
+    def test_opening_the_editor_offers_the_full_window_editor(self, characters):
+        """The editor's row for the system prompt opens the full-window editor
+        on the character opened -- the one place a system prompt changes."""
         opened = mc_llm_chat_panel._open_character("Ada")
 
-        assert "You are Ada" in opened[6]
+        assert 'data-mc-system="Ada"' in opened[0]
+        assert "Default, built from Context and your persona" in opened[0]
 
-    def test_a_new_character_previews_the_bare_wrapper(self, characters):
+    def test_a_new_character_has_no_system_prompt_row_until_it_is_made(self, characters):
+        """The full-window editor reads and writes a character on disk."""
         created = mc_llm_chat_panel._new_character()
 
-        assert "the character" in created[6]
+        assert "data-mc-system" not in created[0]
+        assert created[5] == {"value": "Create character"}
 
-    def test_editing_it_copies_it_into_the_override_box(self, characters):
-        """One press, because the alternative is selecting eight lines of
-        read-only text and pasting them into the box underneath."""
-        copied, note = mc_llm_chat_panel._adopt_system_prompt("Ada", "a mathematician", "")
+    def test_save_leaves_the_system_prompt_as_it_is(self, characters):
+        """The override box is gone (2026-12-05): Save writes what the editor
+        shows and keeps the system prompt on disk, whatever it is."""
+        from dataclasses import replace
 
-        assert "You are Ada" in copied
-        assert "no longer change it" in note
+        characters.save(replace(characters.load("Ada"), system="You are {{char}}. Be brief."))
 
-    def test_it_will_not_overwrite_an_override_somebody_wrote(self, characters):
-        copied, note = mc_llm_chat_panel._adopt_system_prompt("Ada", "a mathematician",
-                                                              "mine")
+        mc_llm_chat_panel._save_character("Ada", "Ada", "a mathematician, still", "")
 
-        assert copied == {}
-        assert "already has a system prompt of its own" in note
+        assert characters.load("Ada").system == "You are {{char}}. Be brief."
+        assert characters.load("Ada").context == "a mathematician, still"
 
-    def test_what_is_copied_is_what_was_running(self, characters):
-        """So saving without touching it changes nothing about how the
-        character behaves -- it only stops the wrapper following the persona."""
-        before = mc_llm_chat_panel._system_preview("Ada", "a mathematician", "")
+    def test_a_new_character_starts_with_none(self, characters):
+        mc_llm_chat_panel._save_character("", "Grace", "a rear admiral", "")
 
-        copied, _note = mc_llm_chat_panel._adopt_system_prompt("Ada", "a mathematician", "")
+        assert mc_llm_chat_panel._characters().load("Grace").system == ""
 
-        assert mc_llm_chat_panel._system_preview("Ada", "a mathematician", copied) == before
+    def test_an_override_saved_is_what_the_card_shows(self, characters):
+        """So what the card says is what the model is told."""
+        from dataclasses import replace
+
+        characters.save(replace(characters.load("Ada"), system="You are {{char}}. Be brief."))
+
+        card = mc_llm_chat_panel._system_card("Ada", "")
+
+        assert "Override saved for Ada" in card
+        assert "You are Ada. Be brief." in card and "a mathematician" not in card
 
     def test_it_never_raises_into_the_panel(self, monkeypatch, characters):
         monkeypatch.setattr(mc_llm_chat_panel, "_persona",
@@ -4084,6 +4168,7 @@ class TestTheSystemPromptIsVisible:
             len(mc_llm_chat_panel._open_character("")),
             len(mc_llm_chat_panel._cancel_character("Ada")),
             len(mc_llm_chat_panel._cancel_character("")),
+            len(mc_llm_chat_panel._closed_editor("Ready.")),
         }
 
         # Derived rather than written down. The editor grew a voice section and
@@ -4092,7 +4177,8 @@ class TestTheSystemPromptIsVisible:
         # about: that every handler answers with the *same* shape.
         import mc_voice_ui
 
-        assert shapes == {9 + 3 + len(mc_voice_ui.delivery_controls())}
+        # The status line is the last of them.
+        assert shapes == {9 + 3 + len(mc_voice_ui.delivery_controls()) + 1}
 
 
 class TestSeedsAreRandomUntilSomebodyChoosesOne:
@@ -4178,17 +4264,29 @@ class TestSeedsAreRandomUntilSomebodyChoosesOne:
 
         assert written["prompt_defaults"] == {"style": "cinematic"}
 
-    @pytest.mark.parametrize("module", ["minimax", "krea", "chat"])
+    @pytest.mark.parametrize("module", ["minimax", "krea"])
     def test_every_other_mode_opens_on_one_too(self, store, monkeypatch, module):
         from prompt_master.core.models import RANDOM_SEED
 
-        panel = {"minimax": mc_llm_minimax_panel, "krea": mc_llm_krea_panel,
-                 "chat": mc_llm_chat_panel}[module]
+        panel = {"minimax": mc_llm_minimax_panel, "krea": mc_llm_krea_panel}[module]
 
         boxes = self._seed_boxes(panel, monkeypatch)
 
         assert boxes, "this panel offers no seed at all"
         assert all(box.value == RANDOM_SEED for box in boxes)
+
+    def test_a_conversation_opens_on_a_new_seed_each_reply(self, store, monkeypatch):
+        """Conversation's seed is chosen by its two ways (2026-12-05): New each
+        reply, which it opens on, and Same every reply, whose box shows only
+        then -- for the thread and for the model's defaults alike."""
+        built = _built(monkeypatch)
+        boxes = [box for box in built if str(getattr(box, "label", "")) == "Seed"
+                 and getattr(box, "elem_id", "").endswith("-seed")]
+
+        assert len(boxes) == 2, "the thread's, and the defaults'"
+        for which in ("generation", "defaults"):
+            assert _by_id(built, f"{which}-seed-mode").value == "new"
+            assert _by_id(built, f"{which}-seed").visible is False
 
     def test_a_character_with_no_seed_draws_a_fresh_one(self):
         from prompt_master.core.models import RANDOM_SEED
@@ -4212,21 +4310,23 @@ class TestSeedsAreRandomUntilSomebodyChoosesOne:
         chats = mc_llm_chat_panel._chats()
         conversation = chats.new("Ada")
         chats.save(conversation)
-        seed_at = 1 + mc_llm_generation.KEYS.index("seed")
 
-        assert mc_llm_chat_panel._generation_view("Ada", conversation.identifier)[
-            seed_at] == RANDOM_SEED
+        def seed():
+            drawn = dict(zip(mc_llm_chat_panel.THREAD_DRAWN,
+                             mc_llm_chat_panel._generation_view("Ada", conversation.identifier)))
+            return drawn["seed_mode"]["value"], drawn["seed"]
+
+        assert seed() == ("new", {"value": mc_llm_generation.SAME_SEED, "visible": False})
 
         mc_llm_chat_panel._generation_chosen("seed")("Ada", conversation.identifier, 99)
-        assert mc_llm_chat_panel._generation_view("Ada", conversation.identifier)[seed_at] == 99
+        assert seed() == ("same", {"value": 99, "visible": True})
 
         mc_llm_chat_panel._generation_chosen("seed")("Ada", conversation.identifier,
                                                      RANDOM_SEED)
 
-        assert mc_llm_chat_panel._generation_view("Ada", conversation.identifier)[
-            seed_at] == RANDOM_SEED
-        assert mc_llm_generation.for_thread("Ada", conversation.identifier) == {
-            "seed": RANDOM_SEED}
+        # Given back, -1 is what the thread would have anyway: its own no longer.
+        assert seed()[0] == "new"
+        assert mc_llm_generation.for_thread("Ada", conversation.identifier) == {}
 
 
 class TestNoSeedBoxIsRestoredByTheHost:
@@ -4624,7 +4724,9 @@ class TestAThreadStarredAsAFavourite:
 
         assert mc_llm_chat_panel._favourite_rows("Ada", "") == ""
 
-    def test_a_favourite_with_the_character_open_opens_it_and_comes_home(self, store):
+    def test_a_favourite_with_the_character_open_opens_it_and_the_pop_up_stays(self, store):
+        """2026-12-05: the page takes the pop-up back to the top, where the
+        thread opened is the card; nothing here closes it."""
         self._characters(store, "Ada")
         chats, made = self._three(store)
         chats.set_pinned("Ada", made[1].identifier, True)
@@ -4636,7 +4738,7 @@ class TestAThreadStarredAsAFavourite:
         assert answered[3] == made[1].identifier
         assert current_in(answered[0]) == made[1].identifier
         assert current_in(answered[1]) == made[1].identifier
-        assert answered[-screens] == ""
+        assert all(update == {} for update in answered[-screens:])
 
     def test_a_favourite_with_another_character_chooses_that_character_and_opens_it(
             self, store):
@@ -4654,7 +4756,7 @@ class TestAThreadStarredAsAFavourite:
             "Ada", pressed("open", "Bob", wanted), "", "", ada[0].identifier)
 
         assert answered[2]["value"] == "Bob"
-        assert answered[-screens] == "", "the pop-up goes"
+        assert all(update == {} for update in answered[-screens:]), "the pop-up stays"
         assert mc_llm_state.preferences().get("character") == "Bob"
         assert mc_llm_state.preferences().get("thread") == wanted
         switched = mc_llm_chat_panel._select_character("Bob", "")

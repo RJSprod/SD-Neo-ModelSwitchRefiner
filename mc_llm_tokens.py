@@ -28,6 +28,8 @@ import math
 import threading
 from collections import OrderedDict
 
+import mc_llm_thinking
+
 logger = logging.getLogger("model_chain")
 
 ESTIMATE_RATIO = 1 / 3.2
@@ -122,6 +124,9 @@ class Counter:
         self.ratio = ratio if ratio and ratio > 0 else 0.0
         self.exact = client is not None
         self.failed = False
+        self.thinking: dict = {}
+        """A thread's thinking fields (mc_llm_thinking), laid over the client's
+        when a prompt is rendered: the effort is on the prompt's first line."""
 
     # -- the server -------------------------------------------------------- #
 
@@ -257,13 +262,18 @@ class Counter:
                     elif part.get("type") == "text":
                         words.append(str(part.get("text") or ""))
                 content = "\n".join(words)
-            plain.append({"role": message.get("role"), "content": str(content or "")})
+            kept = {"role": message.get("role"), "content": str(content or "")}
+            # A past reply's reasoning, sent back while the thread keeps earlier
+            # thinking, is rendered with it (mc_llm_thinking).
+            if isinstance(message.get("reasoning_content"), str):
+                kept["reasoning_content"] = message["reasoning_content"]
+            plain.append(kept)
         extra = pictures * IMAGE_TOKENS
         if self.client is not None:
             try:
                 rendered = self._post("/apply-template", {
-                    "messages": plain, "reasoning_effort": "none",
-                    "chat_template_kwargs": {"enable_thinking": False, "thinking": False}})
+                    "messages": plain,
+                    **mc_llm_thinking.fields_of(self.client, self.thinking)})
                 prompt = rendered.get("prompt") if isinstance(rendered, dict) else None
             except Exception as exc:
                 self._lost(exc)
