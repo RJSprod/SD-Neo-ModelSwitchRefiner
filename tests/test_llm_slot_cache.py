@@ -1181,9 +1181,11 @@ class TestTheSettingsPageOffersIt:
         root = pathlib.Path(__file__).resolve().parent.parent
         source = (root / "scripts" / "model_chain.py").read_text(encoding="utf-8")
 
-        assert "mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(\n                True," in source
+        # Stored for LLM Studio's Setup, which draws them (scripts/model_chain.py's
+        # _LLM_STORED), with the defaults they always had.
+        assert "mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(\n        True," in source
         assert ("mc_llm_slot_cache.OPT_BUDGET_GB: shared.OptionInfo(\n"
-                "                mc_llm_slot_cache.DEFAULT_BUDGET_GB,") in source
+                "        mc_llm_slot_cache.DEFAULT_BUDGET_GB,") in source
 
     def test_saving_is_on_and_the_budget_is_a_working_set_by_default(self, host):
         assert cache.enabled() is True
