@@ -81,17 +81,21 @@ def shell(scenario: str, injection=INJECTION, vector=VECTOR) -> dict:
 
 
 class TestTheEntry:
-    def test_it_follows_context_in_the_chat_group_and_counts_the_words(self):
+    def test_it_follows_context_in_more_and_counts_the_words(self):
+        """In More since 2026-12-05, after Emotion and Context; nowhere in the
+        ⋯ menu's own list."""
         found = shell("""
-            const items = shell.utilityItems();
+            const items = shell.moreItems();
             const labels = items.map((item) => item.textContent);
             const entry = items.find((item) => has(item, "forge-assistant-injection-item"));
-            console.log(JSON.stringify({labels: labels.slice(0, 7),
+            const top = shell.utilityItems().filter(
+                (item) => has(item, "forge-assistant-injection-item")).length;
+            console.log(JSON.stringify({labels, top,
                 value: entry.children[0].textContent, popup: entry.getAttribute("aria-haspopup"),
                 disabled: entry.disabled}));
         """)
 
-        assert found["labels"][4:6] == ["Context", "Injection"]
+        assert found["labels"][2:] == ["Context", "Injection"] and found["top"] == 0
         assert found["value"] == "2 words"
         assert found["popup"] == "menu" and found["disabled"] is False
 

@@ -1488,14 +1488,16 @@ class TestTheTab:
         choose(thread, HAPPY)
         assert 'data-emotion="on"' in panel._heading("Ada", thread)
 
-    def test_the_section_says_what_is_on_while_it_is_folded(self, thread):
+    def test_the_screen_says_what_is_on_under_its_title(self, thread):
+        """The section's label until the pop-up became screens (2026-12-05); its
+        status line under the title since, in the accent while one is on."""
         panel = self.panel()
 
-        rows, section, heading = panel._emotion_view("Ada", thread.identifier)
-        assert section["label"] == "Emotion · Off"
+        rows, status, heading = panel._emotion_view("Ada", thread.identifier)
+        assert 'data-on="false">Off</span>' in status
         choose(thread, HAPPY)
-        rows, section, heading = panel._emotion_view("Ada", thread.identifier)
-        assert section["label"] == f"Emotion · {HAPPY}"
+        rows, status, heading = panel._emotion_view("Ada", thread.identifier)
+        assert f'data-on="true">{HAPPY}</span>' in status
         assert f'aria-checked="true" data-emotion="{HAPPY}"' in rows
         assert 'data-emotion="on"' in heading
 
@@ -1577,7 +1579,7 @@ class TestTheTab:
                                        '{"do": "choose", "line": "*I am so happy*"}')
 
         assert emotions.for_thread("Ada", thread.identifier) == HAPPY
-        assert drawn[1]["label"] == f"Emotion · {HAPPY}"
+        assert f'data-on="true">{HAPPY}</span>' in drawn[1]
         assert 'data-emotion="on"' in drawn[2]
 
     def test_a_press_deletes_the_line(self, thread):

@@ -4,10 +4,14 @@ Opt-in, like ``tests/test_llm_studio_live.py``, whose interpreter check it
 shares: the suite's own interpreter has a stand-in Gradio, so the live script
 runs in the interpreter ``MC_GRADIO_PYTHON`` names -- a venv with Gradio
 4.40.0, its pins, Playwright and pytest -- and this file skips without one. Run
-it whenever the pop-up's lists, its sections or what a press on a row opens
-change: that a favourite with another character lands on the thread starred
-rests on Gradio running the drop-down's own ``change`` after the press that set
-it, which no stand-in can say.
+it whenever the pop-up's screens, the steps between them, what a press on a row
+opens or how a setting is kept change: that a favourite with another character
+lands on the thread starred rests on Gradio running the drop-down's own
+``change`` after the press that set it, that a number typed into a slider's box
+is the number kept rests on how Gradio sends an event while the last one is on
+its way (``trigger_mode``), and that ‹ steps back rather than closing rests on
+the page's own button taking the press first -- none of which a stand-in can
+say.
 """
 import json
 import subprocess

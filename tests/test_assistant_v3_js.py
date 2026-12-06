@@ -469,13 +469,13 @@ class TestANewThreadFromTheMenu:
                 said: shell.nodes.status.textContent}))));
         """)
 
-        # "New chat" now: "start a new chat with the currently set up
-        # character". It is the tab's New thread under the menu's own word.
-        assert found["label"] == "New chat" and found["disabled"] is False
+        # "start a new chat with the currently set up character": the tab's
+        # New thread, and named so since 2026-12-05 (LLM Studio's pop-up).
+        assert found["label"] == "New thread" and found["disabled"] is False
         assert found["closed"] == 1
         assert found["selected"] == [["Ada", "t9"]]
         assert found["opened"] is True
-        assert found["said"] == "New chat with Ada."
+        assert found["said"] == "New thread with Ada."
 
     def test_with_no_conversation_the_item_is_there_and_not_pressable(self):
         found = run_both(THREADS + """
@@ -966,9 +966,12 @@ class TestTheSystemPromptEditor:
 
 
 class TestTheEditorAndLLMStudioAgree:
-    """LLM Studio's character editor holds the same field in its override
-    box. Open on the same character, it has to hear about a save, or its next
-    Save writes the old prompt back."""
+    """LLM Studio shows the system prompt in force -- its pop-up's System
+    prompt card, its character editor's row -- and edits it here alone
+    (2026-12-05). It holds no copy any more, so nothing of its can write an
+    old prompt back: it is told that one was saved or restored, and draws what
+    it shows again. Whose, and which it is now; never the prompt, never what
+    was typed."""
 
     STUDIO = """
     const name = document.createElement("textarea");
@@ -978,29 +981,40 @@ class TestTheEditorAndLLMStudioAgree:
                                         "mc-llm-chat-system": box})[id] || previousLookup(id);
     const told = [];
     globalThis.updateInput = (target) => told.push(target === box ? "system" : "other");
+    const heard = [];
+    globalThis.CustomEvent = function (type, init) {
+        this.type = type;
+        this.detail = init && init.detail;
+    };
+    document.dispatchEvent = (event) => { heard.push({type: event.type, detail: event.detail});
+                                          return true; };
     """
 
-    def test_an_override_saved_here_is_written_into_its_box(self):
+    def test_an_override_saved_here_is_announced_and_nothing_is_written(self):
         found = run_editor(self.STUDIO + """
             name.value = "Ada";
             editor.open("Ada");
             settle().then(() => { type("Be brief."); press("apply"); return settle(); })
-                .then(() => console.log(JSON.stringify({box: box.value, told})));
+                .then(() => console.log(JSON.stringify({box: box.value, told, heard})));
         """)
 
-        assert found == {"box": "Be brief.", "told": ["system"]}
+        assert found == {"box": "", "told": [], "heard": [
+            {"type": "mc:system-prompt-saved",
+             "detail": {"character": "Ada", "source": "override"}}]}
 
-    def test_restoring_the_default_empties_its_box(self):
+    def test_restoring_the_default_is_announced_too(self):
         found = run_editor(self.STUDIO + """
             name.value = "Ada";
             box.value = "Be brief.";
             stored = "Be brief.";
             editor.open("Ada");
             settle().then(() => { press("restore"); return settle(); })
-                .then(() => console.log(JSON.stringify({box: box.value, told})));
+                .then(() => console.log(JSON.stringify({box: box.value, told, heard})));
         """)
 
-        assert found == {"box": "", "told": ["system"]}
+        assert found == {"box": "Be brief.", "told": [], "heard": [
+            {"type": "mc:system-prompt-saved",
+             "detail": {"character": "Ada", "source": "default"}}]}
 
     def test_a_studio_editor_on_another_character_is_left_alone(self):
         found = run_editor(self.STUDIO + """
@@ -1008,18 +1022,32 @@ class TestTheEditorAndLLMStudioAgree:
             box.value = "Bob's own.";
             editor.open("Ada");
             settle().then(() => { type("Be brief."); press("apply"); return settle(); })
-                .then(() => console.log(JSON.stringify({box: box.value, told})));
+                .then(() => console.log(JSON.stringify({box: box.value, told,
+                    whose: heard.map((event) => event.detail.character)})));
         """)
 
-        assert found == {"box": "Bob's own.", "told": []}
+        assert found == {"box": "Bob's own.", "told": [], "whose": ["Ada"]}
 
-    def test_the_ids_are_the_ones_the_tab_gives_its_boxes(self):
+    def test_without_events_it_says_so_and_never_throws(self):
+        found = run_editor("""
+            delete globalThis.CustomEvent;
+            console.log(JSON.stringify(NS.systemEditor.syncStudio("Ada", {source: "override"})));
+        """)
+
+        assert found is False
+
+    def test_the_event_is_the_one_the_tab_listens_for(self):
+        """Two halves in two languages with nothing between them but the name."""
         import mc_llm_ui as ui
 
         source = SYSTEM_JS.read_text(encoding="utf-8")
+        studio = (SYSTEM_JS.parent / "llm_studio.js").read_text(encoding="utf-8")
 
-        assert f'const STUDIO_NAME = "{ui.ident("chat", "name")}";' in source
-        assert f'const STUDIO_SYSTEM = "{ui.ident("chat", "system")}";' in source
+        assert 'const STUDIO_SAVED = "mc:system-prompt-saved";' in source
+        assert 'const SYSTEM_SAVED = "mc:system-prompt-saved";' in studio
+        assert "document.addEventListener(SYSTEM_SAVED," in studio
+        assert ui.ident("chat", "system") not in source, "no box of LLM Studio's is written"
+        assert "updateInput" not in source
 
 
 class TestTheMenuOpensTheEditor:
@@ -1032,13 +1060,14 @@ class TestTheMenuOpensTheEditor:
     shell.store = {snapshot: () => ({selection: {character: "Ada", thread: "t1"}})};
     """
 
-    def test_it_is_in_the_chat_group_after_new_chat_threads_emotion_and_context(self):
+    def test_it_is_in_the_chat_group_after_new_thread_and_threads_before_more(self):
+        """The order of LLM Studio's pop-up (2026-12-05): a new thread, every
+        thread, the system prompt, and More."""
         found = run(self.MENU + """
             console.log(JSON.stringify(shell.utilityItems().map((item) => item.textContent)));
         """, sources=("shell", "system"))
 
-        assert found[:7] == ["Chat · Ada", "New chat", "Threads", "Emotion", "Context",
-                             "Injection", "System prompt…"]
+        assert found[:5] == ["Chat · Ada", "New thread", "Threads", "System prompt…", "More"]
 
     def test_pressing_it_puts_the_menu_away_and_opens_the_character(self):
         found = run(self.MENU + """

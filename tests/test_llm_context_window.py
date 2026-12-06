@@ -411,6 +411,8 @@ class TestCompact:
         assert "150 words" in messages[-1]["content"]
         assert kwargs["temperature"] == compact.TEMPERATURE
         assert "sampling" not in kwargs, "none of the thread's own sampling"
+        assert "fields" not in kwargs and "on_reasoning" not in kwargs, \
+            "a thread that does not think asks for no thinking"
         assert max_tokens <= 200 * compact.SLACK
 
     def test_the_summary_is_kept_without_its_heading_and_the_window_starts_after_it(
@@ -522,6 +524,93 @@ class TestCompact:
 
         assert outcome["ok"] is False
         assert "Nothing older" in outcome["error"]["message"]
+
+
+class ThinkingWriter(Writer):
+    """A writer that thinks before it writes the summary."""
+
+    THOUGHT = "I should say what happened at the mill."
+
+    def stream_chat(self, messages, max_tokens, seed, on_text, cancel=None, **kwargs):
+        heard = kwargs.get("on_reasoning")
+        if heard is not None:
+            heard(self.THOUGHT)
+        return super().stream_chat(messages, max_tokens, seed, on_text, cancel, **kwargs)
+
+
+class TestCompactingAThreadThatThinks:
+    """Qwen4's Thinking mode (mc_llm_thinking): a compaction is written in the
+    thread's own frame, and that frame includes the thread's thinking -- its
+    line at the prompt's start, and its earlier thinking while it keeps it."""
+
+    @pytest.fixture
+    def qwen(self, tmp_path, quick_turn):
+        import mc_gguf
+        import mc_llm_generation as generation
+        from test_llm_generation_defaults import Configuration, a_gguf
+
+        mc_gguf.forget()
+        model = a_gguf(tmp_path / "models" / "Qwen4-27B-Q4_K_M.gguf", "qwen4exp", "Qwen4 27B")
+        quick_turn.setattr(generation, "_configuration", lambda: Configuration(model=model))
+        yield model
+        mc_gguf.forget()
+
+    def thinking_thread(self, chats, level="high", length=None):
+        import mc_llm_generation as generation
+        import mc_llm_thinking as thinking
+
+        conversation = long_thread(chats, exchanges=5, reply=600)
+        thinking.keep(conversation, conversation.messages[1].text, "They began at the mill.")
+        chats.save(conversation)
+        generation.choose_value("Ada", conversation.identifier, "thinking", level)
+        if length is not None:
+            generation.choose_value("Ada", conversation.identifier, "thinking_length", length)
+        return conversation
+
+    def test_it_is_written_under_the_threads_thinking_and_keeps_none_of_it(
+            self, chats, quick_turn, qwen):
+        import mc_llm_thinking as thinking
+
+        quick_turn.setattr(ops, "_context_size", lambda: 100_000)
+        conversation = self.thinking_thread(chats, length=2048)
+        writer = ThinkingWriter()
+
+        outcome = compacted(conversation, quick_turn, writer)
+
+        assert outcome["ok"], outcome
+        messages, max_tokens, kwargs = writer.asked[0]
+        assert kwargs["fields"] == thinking.architecture_fields("qwen4exp", "high", 2048)
+        assert callable(kwargs["on_reasoning"])
+        assert max_tokens == int(200 * compact.SLACK) + 2048, \
+            "the summary's length and the thinking's, in one budget"
+        assert {"role": "assistant", "content": conversation.messages[1].text.strip(),
+                "reasoning_content": "They began at the mill."} in messages
+        kept = window_module.for_thread("Ada", conversation.identifier)
+        assert kept.summary == "They walked to the mill and talked."
+        assert ThinkingWriter.THOUGHT not in kept.summary
+
+    def test_its_budget_never_passes_the_context(self, chats, quick_turn, qwen):
+        conversation = self.thinking_thread(chats)
+        writer = ThinkingWriter()
+
+        outcome = compacted(conversation, quick_turn, writer)
+
+        assert outcome["ok"], outcome
+        assert writer.asked[0][1] < CONTEXT
+
+    def test_a_thread_that_does_not_keep_its_thinking_sends_none_of_it(
+            self, chats, quick_turn, qwen):
+        import mc_llm_generation as generation
+
+        conversation = self.thinking_thread(chats, length=2048)
+        generation.choose_value("Ada", conversation.identifier, "keep_thinking", False)
+        writer = ThinkingWriter()
+
+        compacted(conversation, quick_turn, writer)
+
+        messages, _, kwargs = writer.asked[0]
+        assert not [message for message in messages if "reasoning_content" in message]
+        assert kwargs["fields"]["chat_template_kwargs"]["preserve_thinking"] is False
 
 
 class TestTheReading:

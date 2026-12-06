@@ -76,6 +76,9 @@ INTERRUPTED = "interrupted"
 
 TERMINAL = (COMPLETED, STOPPED, FAILED, SAVE_FAILED, INTERRUPTED)
 
+THINKING_TEXT = "Thinking…"
+"""The status while a reply that thinks has not started its answer."""
+
 PHASE_TEXT = {
     ACCEPTED: "Starting…",
     WAITING: "Waiting for resources…",
@@ -224,6 +227,9 @@ class Operation:
     phase: str = ACCEPTED
     status_text: str = PHASE_TEXT[ACCEPTED]
     text: str = ""
+    reasoning: str = ""
+    """What a reply that thinks has thought so far (mc_llm_thinking): kept with
+    the reply when it is saved, never in its text or its speech."""
     error: str = ""
     seq: int = 0
     started: float = field(default_factory=time.time)
@@ -255,6 +261,7 @@ class Operation:
                 "target_index": self.target_index, "target_kind": self.target_kind,
                 "target_version": self.target_version,
                 "generated_text": self.text, "provisional": self.phase not in TERMINAL,
+                "generated_thinking": self.reasoning,
                 "operation_seq": self.seq, "accepted_revision": self.accepted_revision,
                 "speech_turn_id": self.speech_turn_id,
                 "recovery_status": self.recovery or None,
@@ -553,15 +560,17 @@ def context_reading(key: Key) -> dict | None:
     history = list(conversation.messages)
     window = mc_llm_window.for_thread(key.character, key.thread_id)
     emotion, steer = _emotion_of(key), _emotion_mode()
-    chosen = _generation_of(key)
-    tokens = _reply_tokens(chosen)
+    # The reply length the thread's next reply has: its own, else its model's
+    # defaults (mc_llm_generation.thread_in_force), as _capture reads it.
+    state = _thread_state(key)
+    tokens = _reply_tokens(state.values if state is not None else _generation_of(key))
     every = _every_picture()
     import mc_llm_tokens
 
     counter = mc_llm_tokens.for_server(window.ratio)
     memo = (key.character, key.thread_id, str(store_module.token_of(conversation, raw)),
             repr(window.to_dict()), emotion, steer, _injection_note(key), tokens, every,
-            _context_size(), counter.server, counter.exact)
+            _context_size(), counter.server, counter.exact, _thinking_memo(key))
     with _readings_lock:
         found = _readings.get(memo)
     if found is None:
@@ -576,6 +585,16 @@ def context_reading(key: Key) -> dict | None:
     return reading
 
 
+def _thinking_memo(key: Key) -> str:
+    """What of the thread's thinking a context reading depends on."""
+    try:
+        state = _thread_state(key)
+        fields, _ = _thinking_for(state)
+        return repr(sorted((name, repr(value)) for name, value in fields.items()))
+    except Exception:
+        return ""
+
+
 def _reading(key: Key, history, window, counter, tokens, every, emotion, steer) -> dict:
     from prompt_master.chat.prompt import IMAGE_TOKENS, build
 
@@ -583,13 +602,17 @@ def _reading(key: Key, history, window, counter, tokens, every, emotion, steer) 
 
     character = _character(key.character)
     persona = _persona()
+    # Counted as the thread's next reply would be sent: its thinking's line at
+    # the prompt's front, and its earlier thinking while it keeps it.
+    thinking, reasoning = _thinking_for(_thread_state(key), key)
     plan, extra, counter = _windowed(key, history, character, persona, reply_limit=tokens,
                                      every=every, emotion=emotion, steer=steer,
-                                     persist=False, counter=counter)
+                                     persist=False, counter=counter, reasoning=reasoning)
     sent = history[plan.front:]
     wire = build(character, persona, sent, context_size=plan.context, reply_tokens=tokens,
                  every_picture=every, system_extra=extra, trim=False)
-    used, exact = counter.prompt(wire)
+    counter.thinking = thinking
+    used, exact = counter.prompt(_with_thinking(wire, reasoning))
     # The builder sends a picture only once its bytes are read off disk, which
     # a reading never does: the stills the window carries are charged here.
     used += IMAGE_TOKENS * len([index for index in mc_llm_window.stills(history, every)
@@ -889,7 +912,13 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     # it -- the tab's, the panel's -- is made from them. What it did not choose
     # is the package's default, never the four in the character's file
     # (2026-11-09: "It should be default until I override for a thread").
-    chosen = _generation_of(key)
+    # In force since 2026-12-05: its own, else the user's defaults for the model
+    # it runs on, at its thinking, else the model's recommended values.
+    state = _thread_state(key)
+    chosen = state.values if state is not None else _generation_of(key)
+    # The thread's thinking (Qwen4 only), and the reasoning its past replies are
+    # sent back with while it keeps earlier thinking (mc_llm_thinking).
+    thinking, reasoning = _thinking_for(state, key, envelope.conversation)
 
     tokens = _reply_tokens(chosen, settings)
     # A new seed each reply unless the thread chose one. A request's -1 says
@@ -912,10 +941,11 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     # way the cached one did, and moves only when it no longer fits.
     window, extra, _ = _windowed(key, list(history), character, persona, reply_limit=tokens,
                                  every=every, emotion=emotion, steer=steer,
-                                 instruction=instruction)
+                                 instruction=instruction, reasoning=reasoning)
     wire = build(character, persona, _with_pictures(list(history)[window.front:], every),
                  context_size=context_size, reply_tokens=tokens, instruction=instruction,
                  every_picture=every, system_extra=extra, trim=False)
+    wire = _with_thinking(wire, reasoning)
     # Read from the thread the command names: a Regenerate that lands in a
     # branch spends the start written where it was pressed.
     start = _start_for(envelope.conversation, target_kind, wire)
@@ -938,9 +968,10 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
         temperature=_fraction(settings.get("temperature"), chosen.get("temperature"),
                               DEFAULT_TEMPERATURE),
         top_p=_fraction(settings.get("top_p"), chosen.get("top_p"), DEFAULT_TOP_P),
-        max_tokens=tokens,
+        max_tokens=_reply_budget(tokens, thinking, context_size),
         seed=asked if asked != RANDOM_SEED else resolved,
-        sampling=_sampling_of(chosen, settings),
+        sampling=_sampling_of(chosen, settings, state),
+        thinking=thinking,
         # The thread's injected words, as the odds of its tokens
         # (mc_llm_injection): never part of the prompt.
         injection=_injection_odds(key),
@@ -959,7 +990,8 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
             # rebuilds the conversation from: the same history, window,
             # pictures and system prompt.
             "emotion": emotion, "emotion_mode": steer, "history": list(history), "every_picture": every,
-            "context_size": context_size, "reply_tokens": tokens}
+            "context_size": context_size, "reply_tokens": tokens,
+            "thinking": thinking, "reasoning": reasoning}
 
 
 def _window_extra(window, emotion_note: str, injection_note: str = "") -> str:
@@ -998,7 +1030,7 @@ def _injection_odds(key: Key) -> tuple:
 
 def _windowed(key: Key, history, character, persona, *, reply_limit: int, every: bool,
               emotion: str, steer: str, instruction=None, persist: bool = True,
-              ahead: bool = False, counter=None):
+              ahead: bool = False, counter=None, reasoning: dict | None = None):
     """``(plan, system_extra, counter)``: where this thread's window starts for
     ``history``, and the summary and emotion its system prompt ends with.
 
@@ -1020,7 +1052,10 @@ def _windowed(key: Key, history, character, persona, *, reply_limit: int, every:
     if instruction:
         fixed += counter.message(instruction)
     planner = mc_llm_window.lookahead if ahead else mc_llm_window.plan
-    found = planner(history, kept, counter, fixed, _context_size(), reply_limit, every)
+    # A thread that keeps earlier thinking sends each reply's reasoning with it,
+    # so the window makes room for it (mc_llm_thinking).
+    found = planner(_counted(history, reasoning), kept, counter, fixed, _context_size(),
+                    reply_limit, every)
     if found.moved and persist:
         mc_llm_window.set_front(key.character, key.thread_id, found.front)
         logger.info("Model Chain: this conversation's window now starts at message %d of %d "
@@ -1094,6 +1129,100 @@ def _emotion_opening(emotion: str) -> str:
     return mc_llm_emotions.opening(emotion)
 
 
+def _thread_state(key: Key):
+    """The thread's generation settings in force (mc_llm_generation.InForce):
+    its own, else the user's defaults for the model, else the model's
+    recommended values. ``None`` when they cannot be read."""
+    try:
+        import mc_llm_generation
+
+        return mc_llm_generation.thread_in_force(key.character, key.thread_id)
+    except Exception:
+        logger.debug("Model Chain: could not read this thread's generation settings",
+                     exc_info=True)
+        return None
+
+
+def _thinking_for(state, *keys: Key) -> tuple[dict, dict]:
+    """``(fields, reasoning)``: the thread's thinking fields for every request
+    that stands for one of its replies (mc_llm_thinking) -- ``{}`` when it does
+    not think -- and, while it thinks and keeps earlier thinking, the reasoning
+    its past replies are sent back with, read from the conversations ``keys``
+    name (a branch's and the thread it came from). Never raises."""
+    try:
+        import mc_llm_conversation_service as service
+        import mc_llm_generation
+        import mc_llm_thinking
+
+        fields = mc_llm_generation.thinking_fields(state)
+        if not fields or not state.values.get(mc_llm_generation.KEEP_KEY, True):
+            return fields, {}
+        found: dict = {}
+        for key in keys:
+            if key is None:
+                continue
+            try:
+                conversation, _ = store_module.read(service.chats(), key)
+            except Exception:
+                continue
+            for digest, reasoning in mc_llm_thinking.kept(conversation).items():
+                found.setdefault(digest, reasoning)
+        return fields, found
+    except Exception:
+        logger.debug("Model Chain: could not read this thread's thinking", exc_info=True)
+        return {}, {}
+
+
+def _with_thinking(wire, reasoning: dict):
+    """``wire`` with its past replies' reasoning beside them, when there is any."""
+    if not reasoning:
+        return wire
+    import mc_llm_thinking
+
+    return mc_llm_thinking.with_reasoning(wire, reasoning)
+
+
+def _reply_budget(tokens: int, fields: dict, context_size: int) -> int:
+    """A request's ``max_tokens``: the reply's length, and for a reply that
+    thinks its thinking's length before it -- llama-server counts the thinking
+    in the same budget -- never more than the context."""
+    budget = int(tokens or 0)
+    if fields:
+        budget += int(fields.get("reasoning_budget_tokens") or 0)
+    if context_size and context_size > 0:
+        budget = min(budget, int(context_size))
+    return max(budget, 1)
+
+
+class _Counted:
+    """A past reply counted with the reasoning it is sent back with: what the
+    window has to make room for while the thread keeps earlier thinking."""
+
+    __slots__ = ("_message", "text")
+
+    def __init__(self, message, text: str):
+        self._message = message
+        self.text = text
+
+    def __getattr__(self, name):
+        return getattr(self._message, name)
+
+
+def _counted(history, reasoning: dict):
+    """``history`` as the window counts it: a reply with kept reasoning counts
+    its reasoning too."""
+    if not reasoning:
+        return history
+    import mc_llm_thinking
+
+    found = []
+    for message in history:
+        kept = reasoning.get(mc_llm_thinking.digest(message.text)) \
+            if getattr(message, "role", "") == "assistant" else ""
+        found.append(_Counted(message, f"{kept}\n{message.text}") if kept else message)
+    return found
+
+
 def _reply_tokens(chosen: dict, settings=None) -> int:
     """The reply's budget -- and so the prompt's window: what a request names,
     else what the thread chose, else the package's default. One answer for the
@@ -1117,15 +1246,20 @@ def _generation_of(key: Key) -> dict:
         return {}
 
 
-def _sampling_of(chosen: dict, settings: dict) -> dict:
+def _sampling_of(chosen: dict, settings: dict, state=None) -> dict:
     """The sampler fields beyond the four this request carries: what the thread
-    chose, under what the request names for itself. Only what was chosen or
-    named -- anything else is left to llama-server and the model's profile, as
-    it always was."""
+    chose, under what the request names for itself. With the thread's settings
+    in force (``state``), every value llama-server would not use by itself --
+    the thread's own, the user's defaults for the model, its card's
+    recommendation (mc_llm_generation.server_defaults); anything else is left
+    to llama-server and the model's profile, as it always was."""
     try:
         import mc_llm_generation
 
-        found = mc_llm_generation.request_fields(chosen)
+        against = None
+        if state is not None:
+            against = mc_llm_generation.server_defaults(model=state.model)
+        found = mc_llm_generation.request_fields(chosen, against)
         found.update(mc_llm_generation.request_fields(settings))
         return found
     except Exception:
@@ -1205,19 +1339,23 @@ def _thread_request(key: Key):
     persona = _persona()
     every = _every_picture()
     history = list(conversation.messages)
-    tokens = _reply_tokens(_generation_of(key))
+    state = _thread_state(key)
+    tokens = _reply_tokens(state.values if state is not None else _generation_of(key))
+    # Its thinking as its next reply will carry it: a change of it is a new
+    # front, as a change of emotion is (mc_llm_thinking).
+    thinking, reasoning = _thinking_for(state, key)
     # The thread's window as the next prompt will have it (mc_llm_window): after
     # a move made for your next message, a trim, a summary or a change of emotion.
     window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
                                  every=every, emotion=_emotion_of(key),
-                                 steer=_emotion_mode())
+                                 steer=_emotion_mode(), reasoning=reasoning)
     wire = build(character, persona, _with_pictures(history[window.front:], every),
                  context_size=_context_size(), reply_tokens=tokens, every_picture=every,
                  system_extra=extra, trim=False)
     return sessions.ChatRequest(
-        messages=wire, needs_vision=needs_vision(wire), max_tokens=1, seed=0,
-        temperature=DEFAULT_TEMPERATURE, top_p=DEFAULT_TOP_P,
-        conversation=service.conversation_name(key))
+        messages=_with_thinking(wire, reasoning), needs_vision=needs_vision(wire),
+        max_tokens=1, seed=0, temperature=DEFAULT_TEMPERATURE, top_p=DEFAULT_TOP_P,
+        conversation=service.conversation_name(key), thinking=thinking)
 
 
 def _execute(operation: Operation, plan: dict) -> None:
@@ -1273,6 +1411,17 @@ def _execute(operation: Operation, plan: dict) -> None:
                 if now - last_checkpoint >= CHECKPOINT_INTERVAL:
                     last_checkpoint = now
                     checkpoint(operation, streamed)
+            elif event.kind == sessions.THINKING:
+                # The reasoning before the answer: kept, shown folded, never
+                # spoken or part of the reply's text (mc_llm_thinking).
+                first_thought = not operation.reasoning
+                with _guard:
+                    operation.reasoning += event.text
+                    operation.seq += 1
+                    _guard.notify_all()
+                if first_thought and operation.phase != GENERATING:
+                    _advance(operation, PREPARING if operation.phase in (WAITING, ACCEPTED)
+                             else operation.phase, status=THINKING_TEXT)
             elif event.kind == sessions.STATUS:
                 _advance(operation, PREPARING if operation.phase in (WAITING, ACCEPTED)
                          else operation.phase, status=event.text)
@@ -1403,7 +1552,9 @@ def _update_cache_after(operation: Operation, plan: dict, whole: str) -> None:
     try:
         import mc_llm_cache_update
 
-        mc_llm_cache_update.schedule(operation.key, lambda: _cache_request(plan, whole))
+        reasoning = operation.reasoning
+        mc_llm_cache_update.schedule(operation.key,
+                                     lambda: _cache_request(plan, whole, reasoning))
     except Exception:
         logger.debug("Model Chain: could not start the cache update", exc_info=True)
 
@@ -1421,18 +1572,21 @@ def _look_ahead(key: Key, plan: dict) -> bool:
     history = list(conversation.messages)
     if not history:
         return False
+    state = _thread_state(key)
+    _, reasoning = _thinking_for(state, key)
     window, _, _ = _windowed(key, history, plan["character"], plan["persona"],
                              reply_limit=plan.get("reply_tokens") or _reply_tokens(
-                                 _generation_of(key)),
+                                 state.values if state is not None else _generation_of(key)),
                              every=bool(plan.get("every_picture")),
-                             emotion=_emotion_of(key), steer=_emotion_mode(), ahead=True)
+                             emotion=_emotion_of(key), steer=_emotion_mode(), ahead=True,
+                             reasoning=reasoning)
     if not window.moved:
         return False
     mc_llm_cache_update.schedule(key, lambda: _thread_request(key))
     return True
 
 
-def _cache_request(plan: dict, whole: str):
+def _cache_request(plan: dict, whole: str, thought: str = ""):
     """The conversation as it now stands, ending on the reply: the request the
     cache update makes. Built on its thread, because pictures are read off disk."""
     from prompt_master.chat.history import ASSISTANT, Message
@@ -1445,17 +1599,26 @@ def _cache_request(plan: dict, whole: str):
     history = list(plan.get("history") or []) + [Message(role=ASSISTANT, versions=[whole])]
     character, persona = plan["character"], plan["persona"]
     tokens = plan.get("reply_tokens") or 512
+    thinking = dict(plan.get("thinking") or {})
+    reasoning = dict(plan.get("reasoning") or {})
+    if thinking and reasoning is not None and thought:
+        import mc_llm_thinking
+
+        reasoning[mc_llm_thinking.digest(whole)] = thought
     window, extra, _ = _windowed(plan["key"], history, character, persona, reply_limit=tokens,
                                  every=every, emotion=plan.get("emotion") or "",
-                                 steer=plan.get("emotion_mode") or _SYSTEM, persist=False)
+                                 steer=plan.get("emotion_mode") or _SYSTEM, persist=False,
+                                 reasoning=reasoning if thinking else None)
     wire = build(character, persona, _with_pictures(history[window.front:], every),
                  context_size=plan.get("context_size") or _context_size(),
                  reply_tokens=tokens, every_picture=every, system_extra=extra, trim=False)
     asked = plan["request"]
-    return sessions.ChatRequest(messages=wire, needs_vision=needs_vision(wire),
+    return sessions.ChatRequest(messages=_with_thinking(wire, reasoning if thinking else {}),
+                                needs_vision=needs_vision(wire),
                                 temperature=asked.temperature, top_p=asked.top_p,
                                 max_tokens=1, seed=asked.seed,
-                                conversation=service.conversation_name(plan["key"]))
+                                conversation=service.conversation_name(plan["key"]),
+                                thinking=thinking)
 
 
 def reply_receipt(operation_id: str) -> str:
@@ -1467,6 +1630,17 @@ def reply_receipt(operation_id: str) -> str:
     retry of the first.
     """
     return f"{operation_id}#reply"
+
+
+def _keep_reasoning(conversation, whole: str, reasoning: str) -> None:
+    """Keep a reply's reasoning with it, in the write that saves it. Never
+    fails the write: a reply without its thinking is still the reply."""
+    try:
+        import mc_llm_thinking
+
+        mc_llm_thinking.keep(conversation, whole, reasoning)
+    except Exception:
+        logger.debug("Model Chain: could not keep a reply's thinking", exc_info=True)
 
 
 def _commit(operation: Operation, plan: dict, whole: str) -> int:
@@ -1512,6 +1686,7 @@ def _commit(operation: Operation, plan: dict, whole: str) -> int:
                 raise store_module.StaleRevision(int(conversation.revision or 0))
             message.active = operation.target_version
             message.text = whole
+        _keep_reasoning(conversation, whole, operation.reasoning)
         conversation.retitle()
         return True
 

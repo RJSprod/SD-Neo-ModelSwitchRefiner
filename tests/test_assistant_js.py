@@ -2837,9 +2837,8 @@ class TestFreeFloat:
             }));
         """, sources=("shell",))
 
-        assert found["labels"] == ["Chat · Ada", "New chat", "Threads", "Emotion",
-                                   "Context", "Injection", "Composer", "Auto Attach",
-                                   "Send to Generate",
+        assert found["labels"] == ["Chat · Ada", "New thread", "Threads", "More",
+                                   "Composer", "Auto Attach", "Send to Generate",
                                    "Panel", "Free Float Button", "Free Float Panel",
                                    "Tab Bar in Focus",
                                    "Tap Outside to Close", "Transpose View", "Models",

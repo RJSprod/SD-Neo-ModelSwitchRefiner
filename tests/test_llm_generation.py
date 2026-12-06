@@ -187,16 +187,15 @@ class Configuration:
 
 
 class TestWhatAppliesWithoutAChoice:
-    def test_the_packages_four_and_llama_servers_defaults(self):
-        """"It should be default until I override for a thread" (2026-11-09):
-        the package's own for the four, whatever a character's file holds."""
-        from prompt_master.chat import characters
-
+    def test_llama_servers_defaults_512_reply_tokens_and_a_new_seed(self):
+        """"It should be default until I override for a thread" (2026-11-09),
+        and since 2026-12-05 the defaults are the model's recommended values:
+        for a model that names none, llama.cpp's own, with 512 reply tokens and
+        a new seed each reply -- whatever a character's file holds."""
         found = generation.base(configuration=Configuration())
 
         assert (found["temperature"], found["top_p"], found["reply_tokens"],
-                found["seed"]) == (characters.DEFAULT_TEMPERATURE, characters.DEFAULT_TOP_P,
-                                   characters.DEFAULT_MAX_REPLY_TOKENS, -1)
+                found["seed"]) == (0.8, 0.95, 512, -1)
         assert found["top_k"] == 40 and found["min_p"] == 0.05
         assert found["dry_multiplier"] == 0.0 and found["repeat_last_n"] == 64
 
@@ -219,7 +218,7 @@ class TestWhatAppliesWithoutAChoice:
         assert (from_the_file["top_k"], from_the_file["min_p"],
                 from_the_file["repeat_penalty"], from_the_file["repeat_last_n"]) == (
                     64, 0.0, 1.05, 256)
-        assert from_the_file["temperature"] == 0.85, "the four are the package's"
+        assert from_the_file["temperature"] == 1.0, "the file's own temperature too"
 
         with_a_profile = generation.base(configuration=Configuration(
             model=model, profile=Profile({"top_k": 20, "repeat_penalty": 1.1})))
@@ -276,9 +275,10 @@ class TestEveryRequestInTheThread:
 
     def test_a_thread_that_chose_nothing_is_sampled_at_the_defaults(self, chats, thread,
                                                                     monkeypatch):
-        """The package's four -- never the four in the character's file, which
-        nothing shows any more -- and nothing beyond them for the profile and
-        llama-server to be overruled with."""
+        """The model's recommended values -- llama.cpp's own for a model that
+        names none, 512 reply tokens -- never the four in the character's file,
+        which nothing shows any more, and nothing beyond them for the profile
+        and llama-server to be overruled with."""
         from dataclasses import replace
 
         import mc_llm_conversation_service as svc
@@ -294,8 +294,7 @@ class TestEveryRequestInTheThread:
 
         request = asked[-1]
         assert (request.temperature, request.top_p, request.max_tokens, request.seed) == (
-            characters.DEFAULT_TEMPERATURE, characters.DEFAULT_TOP_P,
-            characters.DEFAULT_MAX_REPLY_TOKENS, 1111)
+            0.8, characters.DEFAULT_TOP_P, characters.DEFAULT_MAX_REPLY_TOKENS, 1111)
         assert request.sampling == {}
 
     def test_every_view_and_every_way_of_asking_uses_them(self, chats, thread, monkeypatch):

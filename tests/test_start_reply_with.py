@@ -402,16 +402,17 @@ class TestTheTab:
     def test_opening_the_box_shows_what_is_kept(self, thread):
         write(thread, BLUE)
 
-        section, text, heading = self.panel()._start_view("Ada", thread.identifier)
+        status, text, heading = self.panel()._start_view("Ada", thread.identifier)
 
         assert text == BLUE
-        assert section["label"] == f"Start the next reply with · {BLUE}"
+        # The screen's status line under its title (2026-12-05), in the accent.
+        assert f'data-on="true">{BLUE}</span>' in status
         assert 'data-start="on"' in heading
 
     def test_with_nothing_kept_the_section_says_so_plainly(self, thread):
-        section, text, heading = self.panel()._start_view("Ada", thread.identifier)
+        status, text, heading = self.panel()._start_view("Ada", thread.identifier)
 
-        assert (section["label"], text) == ("Start the next reply with", "")
+        assert 'data-on="false">Not set</span>' in status and text == ""
         assert 'data-start="off"' in heading
 
     def test_set_keeps_the_words_through_the_service_and_says_so(self, chats, thread):

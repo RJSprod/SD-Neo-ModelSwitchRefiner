@@ -1721,6 +1721,11 @@
         if (typeof found.generated_text === "string" && found.generated_text) {
             known.text = found.generated_text;
         }
+        // A thinking model's working, streamed apart from the answer
+        // (mc_llm_thinking): drawn folded above it, never read aloud.
+        if (typeof found.generated_thinking === "string" && found.generated_thinking) {
+            known.thinking = found.generated_thinking;
+        }
         known.error = found.error || "";
         if (found.target_index !== undefined) known.targetIndex = found.target_index;
         if (typeof found.elapsed === "number") {

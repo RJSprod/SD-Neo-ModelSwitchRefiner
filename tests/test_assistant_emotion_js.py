@@ -62,22 +62,26 @@ def menu(scenario: str, chosen: str = "") -> dict:
 
 
 class TestTheMenuEntry:
-    def test_it_is_in_the_chat_group_after_threads_and_says_off(self):
+    def test_it_heads_more_and_says_off(self):
+        """More's first entry since 2026-12-05, after its Back; More itself
+        follows Threads in the Chat group."""
         found = menu("""
-            const items = shell.utilityItems();
-            const entry = items[3];
-            console.log(JSON.stringify({labels: items.slice(0, 4).map((i) => i.textContent),
+            const items = shell.moreItems();
+            const entry = items[1];
+            console.log(JSON.stringify({labels: items.slice(0, 2).map((i) => i.textContent),
+                chat: shell.utilityItems().slice(0, 4).map((i) => i.textContent),
                 value: entry.children[1].textContent, dot: entry.children[0].dataset.on,
                 popup: entry.getAttribute("aria-haspopup"), disabled: entry.disabled}));
         """)
 
-        assert found["labels"] == ["Chat · Ada", "New chat", "Threads", "Emotion"]
+        assert found["labels"] == ["\u2039 Back", "Emotion"]
+        assert found["chat"] == ["Chat · Ada", "New thread", "Threads", "More"]
         assert found["value"] == "Off" and found["dot"] == "false"
         assert found["popup"] == "menu" and found["disabled"] is False
 
     def test_it_says_the_line_that_is_on(self):
         found = menu("""
-            const entry = shell.utilityItems()[3];
+            const entry = shell.moreItems()[1];
             console.log(JSON.stringify({value: entry.children[1].textContent,
                                         dot: entry.children[0].dataset.on}));
         """, chosen=HAPPY)
@@ -87,12 +91,59 @@ class TestTheMenuEntry:
     def test_without_a_thread_there_is_nothing_to_choose_for(self):
         found = menu("""
             view = {selection: {character: "Ada", thread: ""}, conversation: null};
-            const entry = shell.utilityItems()[3];
+            const entry = shell.moreItems()[1];
             console.log(JSON.stringify({disabled: entry.disabled, title: entry.title}));
         """)
 
         assert found["disabled"] is True
         assert found["title"] == "Choose a conversation first"
+
+
+class TestMore:
+    """The Chat group's More, a level down as in LLM Studio's Conversation
+    pop-up: its entry says what is in it and opens it, and Emotion, Context
+    and Injection each come back to it."""
+
+    PRESS = """
+        const press = (item) => (item.handlers.click || []).forEach((fn) => fn({}));
+        const said = () => menu.children.map((c) => c.textContent);
+    """
+
+    def test_its_entry_says_what_is_in_it_and_opens_it(self):
+        found = menu(self.PRESS + """
+            const entry = shell.utilityItems()
+                .find((i) => (i.className || "").indexOf("forge-assistant-more-item") >= 0);
+            const sub = entry.children
+                .find((c) => (c.className || "").indexOf("forge-assistant-menu-sub") >= 0);
+            const system = shell.systemPromptItem().children
+                .find((c) => (c.className || "").indexOf("forge-assistant-menu-sub") >= 0);
+            press(entry);
+            console.log(JSON.stringify({sub: sub && sub.textContent,
+                                        system: system && system.textContent,
+                                        which: menu.dataset.which, listed: said()}));
+        """)
+
+        assert found["sub"] == "Emotion, Context, Injection"
+        assert found["system"] == "Opens the full-window editor"
+        assert found["which"] == "more"
+        assert found["listed"][:4] == ["\u2039 Back", "Emotion", "Context", "Injection"]
+
+    def test_each_of_its_three_comes_back_to_it_and_it_back_to_the_menu(self):
+        found = menu(self.PRESS + """
+            const back = {};
+            for (const which of ["emotion", "context", "injection"]) {
+                shell.showMenu(which);
+                press(menu.children[0]);
+                back[which] = menu.dataset.which;
+            }
+            shell.showMenu("more");
+            press(menu.children[0]);
+            back.more = menu.dataset.which;
+            console.log(JSON.stringify(back));
+        """)
+
+        assert found == {"emotion": "more", "context": "more", "injection": "more",
+                         "more": "utilities"}
 
 
 class TestTheSubmenu:

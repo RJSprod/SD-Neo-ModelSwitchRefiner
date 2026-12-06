@@ -107,7 +107,8 @@ class TestTheSection:
 
         front = window_module.for_thread("Ada", identifier).front
         assert front > 0
-        assert drawn[0]["label"].startswith("Context · ")
+        # The screen's status under its title: a reading, never "on".
+        assert 'data-on="false">' in drawn[0] and "/ 3,000</span>" in drawn[0]
         note = drawn[-1]
         assert f"Sending the latest {12 - front} of 12 messages" in note
         assert drawn[2]["value"] == 600, "the slider keeps what was chosen"
@@ -154,7 +155,7 @@ class TestTheSection:
         assert len(steps) >= 3, "it followed the summary while it was written"
         assert "Compacted" in steps[-1][-1]
         assert window_module.for_thread("Ada", identifier).summary == "They walked."
-        assert steps[-1][0]["label"].endswith("· summary")
+        assert "· summary</span>" in steps[-1][0]
 
 
 class TestTheWiring:
@@ -183,11 +184,10 @@ class TestTheWiring:
     def test_and_when_the_thread_changes_under_the_open_pop_up(self, store, monkeypatch):
         built = _built(monkeypatch)
         section = _by_id(built, "context-section")
-        delete = next(one for one in built if getattr(one, "value", None)
-                      == "Delete this thread")
 
-        for changed in (_by_id(built, "who"), delete):
-            redrawn = [chained.kwargs["fn"] for dependency in changed._dependencies
+        for changed in ("who", "delete-thread", "thread-now", "new-thread"):
+            pressed = _by_id(built, changed)
+            redrawn = [chained.kwargs["fn"] for dependency in pressed._dependencies
                        for chained in dependency.chained
                        if section in (chained.kwargs.get("outputs") or [])]
             assert redrawn == [chat._context_view], changed

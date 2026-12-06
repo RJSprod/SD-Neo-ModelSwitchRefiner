@@ -74,8 +74,11 @@ class TestTheWords:
 
         assert injection.for_thread("Ada", identifier) == injection.Record(
             "rain +2\ndelve ban", True, False)
-        assert drawn[0]["label"] == "Injection · 2 words · odds"
+        # The screen's status under its title (2026-12-05), in the accent.
+        assert 'data-on="true">2 words · odds</span>' in drawn[0]
         assert drawn[1:4] == ["rain +2\ndelve ban", True, False]
+        # The words' row, which opens them in the shared sheet's large box.
+        assert 'data-mc-long="mc-llm-chat-injection-words"' in drawn[-2]
         assert "2 words kept, weighing the odds." in drawn[-1]
 
     def test_a_switch_pressed_keeps_what_was_typed_with_it(self, store):
@@ -206,10 +209,9 @@ class TestTheWiring:
                   in _by_id(built, "to-conversation")._callbacks if kind == "click"]
         assert "_injection_view" in opened
 
-        delete = next(one for one in built if getattr(one, "value", None)
-                      == "Delete this thread")
-        for changed in (_by_id(built, "who"), delete):
-            redrawn = [chained.kwargs["fn"] for dependency in changed._dependencies
+        for changed in ("who", "delete-thread", "thread-now", "new-thread"):
+            pressed = _by_id(built, changed)
+            redrawn = [chained.kwargs["fn"] for dependency in pressed._dependencies
                        for chained in dependency.chained
                        if section in (chained.kwargs.get("outputs") or [])]
             assert redrawn == [chat._injection_view], changed

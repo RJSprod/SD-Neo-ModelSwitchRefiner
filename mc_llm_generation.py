@@ -109,13 +109,13 @@ SETTINGS: tuple[Setting, ...] = (
     # Drawn two to a row, in this order: each pair is two halves of one idea.
     # -- variety ----------------------------------------------------------- #
     Setting("temperature", "Temperature", VARIETY, 0.0, 2.0, 0.05, 0.8,
-            info="Higher is more varied", vendored="temperature"),
+            info="Higher is more varied", model_key="temp", vendored="temperature"),
     Setting("dynatemp_range", "Dynamic temperature", VARIETY, 0.0, 1.5, 0.05, 0.0,
             info="0 = off; ± this, higher where the model is unsure"),
     Setting("min_p", "Min-p", VARIETY, 0.0, 1.0, 0.01, 0.05, info="0 = off",
             model_key="min_p"),
     Setting("top_p", "Top-p", VARIETY, 0.0, 1.0, 0.01, 0.95, info="1 = off",
-            vendored="top_p"),
+            model_key="top_p", vendored="top_p"),
     Setting("xtc_probability", "XTC", VARIETY, 0.0, 1.0, 0.05, 0.0,
             info="0 = off; how often the likeliest words are dropped",
             model_key="xtc_probability"),
@@ -142,7 +142,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("dry_allowed_length", "DRY allowed length", REPETITION, 0, 20, 1, 2, whole=True,
             info="Tokens repeated before it starts"),
     # -- length and seed --------------------------------------------------- #
-    Setting("reply_tokens", "Reply tokens", LENGTH, 64, 4096, 64, 512, whole=True,
+    Setting("reply_tokens", "Reply length", LENGTH, 64, 131072, 64, 512, whole=True,
             vendored="max_reply_tokens"),
     Setting("seed", "Seed", LENGTH, -1, 2 ** 31 - 2, 1, -1, whole=True,
             info="-1: a new seed each reply", vendored="seed"),
@@ -161,6 +161,59 @@ SENT_IF_CHOSEN = tuple(setting.key for setting in SETTINGS if not setting.vendor
 """The rest, sent only for a thread that chose them (:func:`request_fields`).
 Their names are llama-server's own; ``prompt_master.inference.llama_client``
 lets exactly these through (``REQUEST_SAMPLER_FIELDS``)."""
+
+THINKING_KEY, LENGTH_KEY, KEEP_KEY = "thinking", "thinking_length", "keep_thinking"
+MODEL_KEYS = (THINKING_KEY, LENGTH_KEY, KEEP_KEY)
+"""What is kept once per model rather than per thinking set: whether a thread
+thinks, how long it may, and whether earlier replies keep their thinking
+(mc_llm_thinking). A thread may choose each of its own as well."""
+
+THINKING_LENGTH_MIN, THINKING_LENGTH_MAX = 1024, 262144
+
+REPLY_LENGTHS = (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072)
+"""The reply lengths offered: up to Qwen4's card's 131,072, and never more than
+the context (``choices_below``)."""
+
+TOP_KEYS = ("temperature", "top_p", "top_k", "min_p")
+"""The four drawn on top, in Generation itself; the rest is More settings."""
+
+MORE_KEYS = ("presence_penalty", "repeat_penalty", "frequency_penalty", "repeat_last_n",
+             "dry_multiplier", "dry_allowed_length", "dry_base", "dry_penalty_last_n",
+             "dynatemp_range", "xtc_probability", "xtc_threshold", "seed")
+"""More settings, in the order drawn: repetition, DRY, variety, seed."""
+
+DRY_ON = 0.8
+"""DRY's strength when its switch is turned on: llama.cpp's usual start."""
+
+SAME_SEED = 1234
+"""The seed "Same every reply" starts from when the seed was a new one each reply."""
+
+OFF_SET, ON_SET = "off", "on"
+"""A model's two sets of values: without thinking, and with it."""
+
+RECOMMENDED = {
+    "qwen4exp": {
+        "name": "Qwen4",
+        THINKING_KEY: "off", LENGTH_KEY: 262144, KEEP_KEY: True,
+        OFF_SET: {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0,
+                  "presence_penalty": 1.5, "repeat_penalty": 1.0, "reply_tokens": 131072},
+        ON_SET: {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
+                 "presence_penalty": 0.0, "repeat_penalty": 1.0, "reply_tokens": 131072},
+    },
+}
+"""A model card's own recommendations, by GGUF ``general.architecture``, so a
+Qwen4 file of the user's own gets them too. Qwen4's card ("API Usage", "Best
+Practices"): thinking ``temperature=1.0, top_p=0.95, top_k=20, min_p=0.0,
+presence_penalty=0.0, repetition_penalty=1.0``; non-thinking ``temperature=0.7,
+top_p=0.80, top_k=20, min_p=0.0, presence_penalty=1.5,
+repetition_penalty=1.0``; 131,072 tokens for the answer and 262,144 for the
+reasoning. Its own default effort is High; the user chose Off ("keep off as
+default", 2026-12-05). Every other model: the file's ``general.sampling.*``,
+else llama.cpp's own, and 512 reply tokens where neither names a length."""
+
+DEFAULTS_FILE = "generation-defaults.json"
+"""The user's defaults, per model, under the LLM data root beside
+``generation.json``."""
 
 _lock = threading.Lock()
 
@@ -205,7 +258,32 @@ def _clean(record) -> dict:
             kept = value_of(BY_KEY[key], record[key])
             if kept is not None:
                 found[key] = kept
+    found.update(_clean_model(record))
     return found
+
+
+def _clean_model(record) -> dict:
+    """The thinking keys of ``record`` (:data:`MODEL_KEYS`), each as it is kept."""
+    found = {}
+    if not isinstance(record, dict):
+        return found
+    level = record.get(THINKING_KEY)
+    if isinstance(level, str) and level.strip().casefold() in _thinking().LEVELS:
+        found[THINKING_KEY] = level.strip().casefold()
+    length = record.get(LENGTH_KEY)
+    if isinstance(length, (int, float)) and not isinstance(length, bool) \
+            and math.isfinite(float(length)):
+        found[LENGTH_KEY] = int(min(max(int(length), THINKING_LENGTH_MIN), THINKING_LENGTH_MAX))
+    keep = record.get(KEEP_KEY)
+    if isinstance(keep, bool):
+        found[KEEP_KEY] = keep
+    return found
+
+
+def _thinking():
+    import mc_llm_thinking
+
+    return mc_llm_thinking
 
 
 def _read() -> dict:
@@ -254,11 +332,17 @@ def choose(character, thread_id, key, value) -> dict:
     a value that is no number, is refused.
     """
     setting = BY_KEY.get(str(key or ""))
-    if setting is None:
+    if setting is None and str(key or "") not in MODEL_KEYS:
         raise Refused("That is not a generation setting.")
     if not str(character or "").strip() or not str(thread_id or "").strip():
         raise Refused("Open a thread first: its settings are kept with it.")
-    kept = None if value is None else value_of(setting, value)
+    if setting is None:
+        kept = None if value is None else _clean_model({key: value}).get(key)
+        if value is not None and kept is None:
+            raise Refused("That is not a thinking setting this thread can keep.")
+        setting = Setting(key, key, LENGTH, 0, 0, 0)
+    else:
+        kept = None if value is None else value_of(setting, value)
     if value is not None and kept is None:
         raise Refused(f"{setting.label} takes a number.")
     name = _key(character, thread_id)
@@ -387,28 +471,11 @@ def profile_fields(configuration=None) -> dict:
 
 
 def base(configuration=None) -> dict:
-    """Every setting's default, by key: its value for a thread that chose none.
-
-    The four the package's own (a blank ``Character``'s, named rather than
-    copied). The rest in llama-server's own order of precedence: its built-in
-    default, then the model file's recommendation, then the managed profile's
-    field.
-    """
-    from prompt_master.chat.characters import Character
-
-    found = {setting.key: value_of(setting, setting.default) for setting in SETTINGS
-             if not setting.vendored}
-    if configuration is None:
-        configuration = _configuration()
-    found.update(model_recommendations(configuration))
-    found.update(profile_fields(configuration))
-    blank = Character(name="")
-    for setting in SETTINGS:
-        if setting.vendored:
-            kept = value_of(setting, getattr(blank, setting.vendored, None))
-            found[setting.key] = (kept if kept is not None
-                                  else value_of(setting, setting.default))
-    return found
+    """Every setting's default, by key: its value for a thread that chose none
+    -- the user's defaults for the model LLM Studio runs, at the thinking new
+    threads start with, else that model's recommended values (:func:`recommended`)."""
+    values = thread_in_force("", "", configuration).values
+    return {key: values[key] for key in KEYS if key in values}
 
 
 def in_force(record, defaults: dict) -> dict:
@@ -418,10 +485,19 @@ def in_force(record, defaults: dict) -> dict:
     return found
 
 
-def request_fields(record) -> dict:
-    """What a request carries beyond the four for this thread: what it chose."""
+def request_fields(record, against: dict | None = None) -> dict:
+    """What a request carries beyond the four for this thread.
+
+    With ``against`` (:func:`server_defaults`): every value of ``record`` that
+    llama-server would not use by itself -- a thread's own, the user's defaults
+    for the model, a card's recommendation. Without: what ``record`` holds, as
+    a thread's own choices were sent before there were defaults per model.
+    """
     chosen = _clean(record)
-    return {key: chosen[key] for key in SENT_IF_CHOSEN if key in chosen}
+    if against is None:
+        return {key: chosen[key] for key in SENT_IF_CHOSEN if key in chosen}
+    return {key: chosen[key] for key in SENT_IF_CHOSEN
+            if key in chosen and chosen[key] != against.get(key)}
 
 
 def shown(setting: Setting, value) -> str:
@@ -444,8 +520,419 @@ def label(record) -> str:
     return "Generation · " + " · ".join(parts[:2]) + (f" · +{more}" if more > 0 else "")
 
 
-__all__ = ["BY_KEY", "FILE_NAME", "GROUPS", "KEYS", "LENGTH", "REPETITION", "Refused",
-           "SENT_ALWAYS", "SENT_IF_CHOSEN", "SETTINGS", "Setting", "VARIETY", "base",
-           "carry", "choose", "for_thread", "forget", "in_force", "label",
-           "model_recommendations", "path", "profile_fields", "request_fields", "reset",
-           "shown", "value_of"]
+# --------------------------------------------------------------------------- #
+# Defaults per model, and a thread's settings in force
+# --------------------------------------------------------------------------- #
+#
+# "1. per model 2. 512" (2026-12-05): generation defaults are kept per model,
+# starting at that model's recommended values (:data:`RECOMMENDED`, else the
+# file's own, else llama.cpp's), with 512 reply tokens where nothing names a
+# length. A model is known by what it is, not where it is -- models move
+# between drives -- so its defaults are filed under its GGUF architecture and
+# ``general.name``, else its file name without its tier and shard suffix.
+
+
+@dataclass(frozen=True)
+class Model:
+    """A model as its defaults know it."""
+
+    key: str
+    name: str
+    architecture: str
+    sampling: tuple = ()
+    """The file's own ``general.sampling.*``, by setting key, as pairs."""
+
+    @property
+    def thinks(self) -> bool:
+        """Whether a thread on it may think (mc_llm_thinking)."""
+        return self.architecture in _thinking().THINKING_ARCHITECTURES \
+            and ON_SET in RECOMMENDED.get(self.architecture, {})
+
+
+_SHARD = r"-\d{5}-of-\d{5}$"
+_TIER = (r"[-._](?:i?q\d(?:_[a-z0-9]+)*|bf16|f16|f32|fp8|fp16|mxfp4(?:_[a-z0-9]+)*"
+         r"|nvfp4|ud(?:-[a-z0-9_]+)?)$")
+
+
+def plain_name(file_name: str) -> str:
+    """A model file's name without its extension, shard and tier suffixes."""
+    import re
+
+    stem = Path(str(file_name or "")).name
+    if stem.lower().endswith(".gguf"):
+        stem = stem[:-5]
+    stem = re.sub(_SHARD, "", stem, flags=re.IGNORECASE)
+    while True:
+        shorter = re.sub(_TIER, "", stem, flags=re.IGNORECASE)
+        if shorter == stem or not shorter:
+            break
+        stem = shorter
+    return stem
+
+
+def model_of(model) -> "Model | None":
+    """``model`` (a GGUF path) as its defaults know it, or ``None`` for none."""
+    if not model:
+        return None
+    architecture, name, metadata = "", "", {}
+    try:
+        import mc_gguf
+
+        described = mc_gguf.describe(model)
+        architecture = str(getattr(described, "architecture", "") or "").strip().casefold()
+        metadata = getattr(described, "metadata", None) or {}
+        name = str(metadata.get("general.name") or "").strip()
+    except Exception:
+        logger.debug("Model Chain: could not read the model's own name", exc_info=True)
+    if not name:
+        name = plain_name(Path(str(model)).name)
+    sampling = []
+    for setting in SETTINGS:
+        if setting.model_key:
+            kept = value_of(setting, metadata.get(f"general.sampling.{setting.model_key}"))
+            if kept is not None:
+                sampling.append((setting.key, kept))
+    key = f"{architecture or 'model'}/{name.casefold()}"
+    return Model(key=key, name=name, architecture=architecture, sampling=tuple(sampling))
+
+
+def current(configuration=None) -> "Model | None":
+    """The model LLM Studio runs, as its defaults know it."""
+    if configuration is None:
+        configuration = _configuration()
+    return model_of(getattr(configuration, "model", None))
+
+
+def server_defaults(configuration=None, model: "Model | None" = None) -> dict:
+    """What llama-server uses for a setting a request does not name: its own
+    default, the model file's recommendation, then the managed profile's field
+    (sent with every request). Only the settings sent if chosen."""
+    if configuration is None:
+        configuration = _configuration()
+    if model is None:
+        model = current(configuration)
+    found = {setting.key: value_of(setting, setting.default) for setting in SETTINGS
+             if not setting.vendored}
+    found.update({key: value for key, value in (model.sampling if model else ())
+                  if key in found})
+    found.update({key: value for key, value in profile_fields(configuration).items()
+                  if key in found})
+    return found
+
+
+def recommended(model: "Model | None", configuration=None) -> dict:
+    """``{"model": {...}, "sets": {"off": {...}[, "on": {...}]}}``: a model's
+    recommended values -- the card's (:data:`RECOMMENDED`), over the managed
+    profile's, the file's own and llama.cpp's -- with 512 reply tokens and a
+    new seed each reply where nothing names them."""
+    if configuration is None:
+        configuration = _configuration()
+    values = {setting.key: value_of(setting, setting.default) for setting in SETTINGS}
+    values.update(dict(model.sampling) if model else {})
+    values.update(profile_fields(configuration))
+    card = RECOMMENDED.get(model.architecture if model else "", {})
+    sets = {OFF_SET: {**values, **card.get(OFF_SET, {})}}
+    if model is not None and model.thinks:
+        sets[ON_SET] = {**values, **card.get(ON_SET, {})}
+    thinking = _thinking()
+    kept = {THINKING_KEY: card.get(THINKING_KEY, thinking.DEFAULT_LEVEL),
+            LENGTH_KEY: card.get(LENGTH_KEY, thinking.DEFAULT_LENGTH),
+            KEEP_KEY: card.get(KEEP_KEY, True)}
+    return {"model": kept, "sets": sets}
+
+
+def defaults_path() -> Path:
+    import mc_llm_paths
+
+    return mc_llm_paths.data_root() / DEFAULTS_FILE
+
+
+def _clean_set(record) -> dict:
+    if not isinstance(record, dict):
+        return {}
+    found = {}
+    for key in KEYS:
+        if key in record:
+            kept = value_of(BY_KEY[key], record[key])
+            if kept is not None:
+                found[key] = kept
+    return found
+
+
+def _read_defaults() -> dict:
+    where = defaults_path()
+    if not where.is_file():
+        return {}
+    try:
+        from prompt_master.core.config import read_json
+
+        data = read_json(where)
+    except Exception:
+        logger.warning("Model Chain: the models' generation defaults could not be read; "
+                       "each model starts at its recommended values until one is changed")
+        return {}
+    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(models, dict):
+        return {}
+    found = {}
+    for key, record in models.items():
+        if not isinstance(key, str) or not isinstance(record, dict):
+            continue
+        kept = {OFF_SET: _clean_set(record.get(OFF_SET)), ON_SET: _clean_set(record.get(ON_SET))}
+        kept.update(_clean_model(record))
+        kept["name"] = str(record.get("name") or "")
+        kept["architecture"] = str(record.get("architecture") or "")
+        sampling = record.get("sampling")
+        kept["sampling"] = _clean_set(sampling) if isinstance(sampling, dict) else {}
+        found[key] = kept
+    return found
+
+
+def _write_defaults(models: dict) -> None:
+    from prompt_master.core.config import atomic_write_json
+
+    atomic_write_json(defaults_path(), {"version": VERSION, "models": dict(models)})
+
+
+def saved(model: "Model | None") -> dict:
+    """What the user changed of ``model``'s defaults; ``{}`` for nothing."""
+    if model is None:
+        return {}
+    with _lock:
+        record = _read_defaults().get(model.key, {})
+    found = {key: record[key] for key in MODEL_KEYS if key in record}
+    for name in (OFF_SET, ON_SET):
+        if record.get(name):
+            found[name] = dict(record[name])
+    return found
+
+
+def defaults_for(model: "Model | None", configuration=None) -> dict:
+    """``model``'s defaults: its recommended values with the user's over them,
+    in :func:`recommended`'s shape."""
+    found = recommended(model, configuration)
+    mine = saved(model)
+    for key in MODEL_KEYS:
+        if key in mine:
+            found["model"][key] = mine[key]
+    for name in list(found["sets"]):
+        found["sets"][name].update(mine.get(name, {}))
+    return found
+
+
+def set_of(level) -> str:
+    """The set of values a thinking level uses."""
+    return ON_SET if _thinking().thinks(level) else OFF_SET
+
+
+def known_models() -> list:
+    """Every model the user has kept defaults for, as :class:`Model`, by name."""
+    with _lock:
+        models = _read_defaults()
+    found = []
+    for key, record in models.items():
+        name = record.get("name") or key.split("/", 1)[-1]
+        found.append(Model(key=key, name=name, architecture=record.get("architecture", ""),
+                           sampling=tuple(sorted(record.get("sampling", {}).items()))))
+    return sorted(found, key=lambda model: model.name.casefold())
+
+
+def set_default(model: "Model", key: str, value, level=None) -> dict:
+    """Keep ``value`` as ``model``'s default for ``key`` -- in the set of
+    ``level`` (the defaults' own thinking when none), or once for the model for
+    a thinking key -- and forget it when it is the recommended value. Returns
+    the model's defaults."""
+    if model is None:
+        raise Refused("No model is chosen in Setup, so there are no defaults to keep.")
+    key = str(key or "")
+    recommended_values = recommended(model)
+    with _lock:
+        models = _read_defaults()
+        record = dict(models.get(model.key, {}))
+        if key in MODEL_KEYS:
+            kept = None if value is None else _clean_model({key: value}).get(key)
+            if value is not None and kept is None:
+                raise Refused("That is not a thinking setting a model can keep.")
+            if key == THINKING_KEY and not model.thinks:
+                raise Refused(f"{model.name} does not think.")
+            if kept is None or kept == recommended_values["model"].get(key):
+                record.pop(key, None)
+            else:
+                record[key] = kept
+        else:
+            setting = BY_KEY.get(key)
+            if setting is None:
+                raise Refused("That is not a generation setting.")
+            kept = None if value is None else value_of(setting, value)
+            if value is not None and kept is None:
+                raise Refused(f"{setting.label} takes a number.")
+            if level is None:
+                level = record.get(THINKING_KEY, recommended_values["model"][THINKING_KEY])
+            name = set_of(level) if model.thinks else OFF_SET
+            values = dict(record.get(name) or {})
+            if kept is None or kept == recommended_values["sets"][name].get(key):
+                values.pop(key, None)
+            else:
+                values[key] = kept
+            record[name] = values
+        _store_model(models, model, record)
+    return defaults_for(model)
+
+
+def _store_model(models: dict, model: "Model", record: dict) -> None:
+    record = {key: value for key, value in record.items()
+              if key in MODEL_KEYS or (key in (OFF_SET, ON_SET) and value)}
+    if record:
+        record.update({"name": model.name, "architecture": model.architecture,
+                       "sampling": dict(model.sampling)})
+        models[model.key] = record
+    else:
+        models.pop(model.key, None)
+    _write_defaults(models)
+
+
+def reset_defaults(model: "Model") -> None:
+    """Back to recommended: forget everything the user changed of ``model``'s
+    defaults."""
+    if model is None:
+        return
+    with _lock:
+        models = _read_defaults()
+        if model.key in models:
+            del models[model.key]
+            _write_defaults(models)
+
+
+def differing(model: "Model", configuration=None) -> int:
+    """How many of ``model``'s defaults differ from its recommended values,
+    counting both sets."""
+    if model is None:
+        return 0
+    mine = saved(model)
+    return sum(1 for key in MODEL_KEYS if key in mine) + \
+        sum(len(mine.get(name, {})) for name in (OFF_SET, ON_SET))
+
+
+@dataclass
+class InForce:
+    """A thread's settings as its replies are made from them."""
+
+    model: "Model | None"
+    level: str
+    own: dict
+    base: dict
+    values: dict
+
+    @property
+    def thinks(self) -> bool:
+        return _thinking().thinks(self.level)
+
+    @property
+    def set(self) -> str:
+        return set_of(self.level)
+
+    def own_keys(self) -> list:
+        """The thread's own, in the order drawn: thinking, the four, reply
+        length, then More settings."""
+        order = [THINKING_KEY] + list(TOP_KEYS) + ["reply_tokens", LENGTH_KEY, KEEP_KEY] \
+            + list(MORE_KEYS)
+        return [key for key in order if key in self.own]
+
+
+def thread_in_force(character, thread_id, configuration=None,
+                    model: "Model | None" = None) -> InForce:
+    """A thread's settings in force: its own, else the user's defaults for the
+    model it runs on at its thinking level, else the model's recommended."""
+    if configuration is None:
+        configuration = _configuration()
+    if model is None:
+        model = current(configuration)
+    own = for_thread(character, thread_id) if str(thread_id or "").strip() else {}
+    defaults = defaults_for(model, configuration)
+    thinking = _thinking()
+    thinks = model is not None and model.thinks
+    default_level = (thinking.level_of(defaults["model"][THINKING_KEY]) if thinks
+                     else thinking.DEFAULT_LEVEL)
+    level = thinking.level_of(own.get(THINKING_KEY, default_level)) if thinks \
+        else thinking.DEFAULT_LEVEL
+    base = dict(defaults["sets"].get(set_of(level), defaults["sets"][OFF_SET]))
+    base.update(defaults["model"])
+    base[THINKING_KEY] = default_level
+    values = dict(base)
+    values.update(own)
+    values[THINKING_KEY] = level
+    return InForce(model=model, level=level, own=own, base=base, values=values)
+
+
+def choose_value(character, thread_id, key, value, configuration=None) -> InForce:
+    """Keep ``value`` as the thread's own -- or forget it when it is what the
+    thread would have anyway (its defaults at its level), so a value put back
+    is no longer its own."""
+    state = thread_in_force(character, thread_id, configuration)
+    if key == THINKING_KEY:
+        if state.model is None or not state.model.thinks:
+            raise Refused("This model does not think.")
+        level = _thinking().level_of(value)
+        same = level == state.base.get(THINKING_KEY)
+        choose(character, thread_id, key, None if same else level)
+        return thread_in_force(character, thread_id, configuration, state.model)
+    setting = BY_KEY.get(str(key or ""))
+    if setting is not None:
+        kept = value_of(setting, value)
+        if kept is None:
+            raise Refused(f"{setting.label} takes a number.")
+    else:
+        kept = _clean_model({key: value}).get(key)
+    same = kept is not None and kept == state.base.get(key)
+    choose(character, thread_id, key, None if same else value)
+    return thread_in_force(character, thread_id, configuration, state.model)
+
+
+def save_as_defaults(character, thread_id, configuration=None) -> InForce:
+    """The thread's own values become its model's defaults -- its thinking as
+    the thinking new threads start with, the rest into the set for the thinking
+    it uses -- and are its own no longer."""
+    state = thread_in_force(character, thread_id, configuration)
+    if state.model is None:
+        raise Refused("No model is chosen in Setup, so there are no defaults to keep.")
+    for key in state.own_keys():
+        if key == THINKING_KEY:
+            set_default(state.model, key, state.level)
+        elif key in MODEL_KEYS:
+            set_default(state.model, key, state.own[key])
+        else:
+            set_default(state.model, key, state.own[key], level=state.level)
+    reset(character, thread_id)
+    return thread_in_force(character, thread_id, configuration, state.model)
+
+
+def thinking_fields(state: InForce) -> dict:
+    """The thread's thinking fields for one request (mc_llm_thinking): ``{}``
+    for a thread that does not think, so a request is made as it always was."""
+    if state is None or state.model is None or not state.thinks:
+        return {}
+    return _thinking().architecture_fields(state.model.architecture, state.level,
+                                           state.values.get(LENGTH_KEY),
+                                           state.values.get(KEEP_KEY, True))
+
+
+def choices_below(lengths, limit: int) -> list:
+    """``lengths`` no longer than ``limit`` (the context); the shortest when none is."""
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 0
+    found = [length for length in lengths if limit <= 0 or length <= limit]
+    return found or [min(lengths)]
+
+
+__all__ = ["BY_KEY", "DEFAULTS_FILE", "DRY_ON", "FILE_NAME", "GROUPS", "InForce", "KEEP_KEY",
+           "KEYS", "LENGTH", "LENGTH_KEY", "MODEL_KEYS", "MORE_KEYS", "Model", "OFF_SET",
+           "ON_SET", "RECOMMENDED", "REPETITION", "REPLY_LENGTHS", "Refused", "SAME_SEED",
+           "SENT_ALWAYS", "SENT_IF_CHOSEN", "SETTINGS", "Setting", "THINKING_KEY", "TOP_KEYS",
+           "VARIETY", "base", "carry", "choices_below", "choose", "choose_value", "current",
+           "defaults_for", "defaults_path", "differing", "for_thread", "forget", "in_force",
+           "known_models", "label", "model_of", "model_recommendations", "path", "plain_name",
+           "profile_fields", "recommended", "request_fields", "reset", "reset_defaults",
+           "save_as_defaults", "saved", "server_defaults", "set_default", "set_of", "shown",
+           "thinking_fields", "thread_in_force", "value_of"]

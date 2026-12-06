@@ -93,19 +93,181 @@ def request_fields(model) -> dict:
     return fields
 
 
-def fields_of(client) -> dict:
+def fields_of(client, thread: dict | None = None) -> dict:
     """The thinking fields a client's requests carry, for a request built beside it.
 
     A client made by the runtime carries them (``request_fields``); anything
     else -- a test's stand-in, a client from before this existed -- answers the
     pair every request carried before Qwen4.
+
+    ``thread``: a thread's own thinking fields (:func:`thread_fields`), laid
+    over the client's, so a rendering that stands for one of its replies -- the
+    token counter's, the cache update's -- renders the prompt that reply sends.
+    Empty or ``None`` is the client's alone, as before.
     """
     found = getattr(client, "request_fields", None)
     if isinstance(found, dict) and found:
-        return {key: value for key, value in found.items() if key != "echo"}
-    return {"reasoning_effort": OFF,
-            "chat_template_kwargs": {"enable_thinking": False, "thinking": False}}
+        fields = {key: value for key, value in found.items() if key != "echo"}
+    else:
+        fields = {"reasoning_effort": OFF,
+                  "chat_template_kwargs": {"enable_thinking": False, "thinking": False}}
+    if thread:
+        fields.update({key: value for key, value in thread.items() if key != "echo"})
+    return fields
 
 
-__all__ = ["OFF", "TEMPLATE_OFF", "TEMPLATE_OFF_ARCHITECTURES", "architecture", "fields_of",
-           "off_effort", "request_fields", "template_fields"]
+# --------------------------------------------------------------------------- #
+# A thread's thinking (Qwen4 only)
+# --------------------------------------------------------------------------- #
+#
+# "add it specificcally for qwen 4. there should be a new 'thinking mode'" and
+# "keep off as default" (2026-12-05). Qwen4's own reasoning efforts, kept per
+# thread (mc_llm_generation): Off, Low, High, Extra high. Read against Qwen4's
+# chat template and llama.cpp b13007's tools/server/server-common.cpp: the
+# request's ``reasoning_effort`` reaches the template as its own kwarg (any
+# level but "none"/"off"), ``chat_template_kwargs.enable_thinking`` true
+# overrides the server's ``--reasoning off``, and ``reasoning_budget_tokens``
+# (-1 is the server's ``--reasoning-budget``, which the launcher sets to 0:
+# end the thinking at once) is what lets it think at all -- so a thinking
+# request always names its length. The template writes "Reasoning effort is
+# set to <effort>." on the prompt's first line, so a change of level is a new
+# front for every later prompt; and ``preserve_thinking`` false keeps a past
+# reply's reasoning only after the last message of yours.
+
+LEVELS = ("off", "low", "high", "xhigh")
+"""A thread's thinking, in Qwen4's own words: ``off`` is no thinking."""
+
+THINKING = ("low", "high", "xhigh")
+
+LEVEL_NAMES = {"off": "Off", "low": "Low", "high": "High", "xhigh": "Extra high"}
+
+DEFAULT_LEVEL = "off"
+"""New threads, and Qwen4's defaults, start Off at the user's word ("keep off
+as default"); Qwen4's own card defaults to High."""
+
+LENGTHS = (4096, 16384, 32768, 65536, 131072, 262144)
+"""The thinking lengths offered: the most it may think before the answer."""
+
+DEFAULT_LENGTH = 262144
+"""Qwen4's card: "Reasoning Content: Set the maximum output length to 262,144"."""
+
+THINKING_ARCHITECTURES = frozenset({"qwen4exp"})
+"""The models a thread may think on, by GGUF ``general.architecture``."""
+
+REASONING_KEY = "thinking"
+"""Where a conversation keeps its replies' reasoning: its ``v2`` namespace
+(``Conversation.extra``), by a digest of the answer it came before. Written in
+the same write as the reply, so it is no revision of its own."""
+
+THINKING_CLASS = "mc-llm-thinking"
+"""The folded thinking above an answer, in LLM Studio's transcript; every copy
+of a message's words (Copy, Send to Voice Box) leaves it out."""
+
+
+def level_of(value) -> str:
+    """``value`` as a level, Off for anything that is not one."""
+    found = str(value or "").strip().casefold()
+    return found if found in LEVELS else DEFAULT_LEVEL
+
+
+def thinks(level) -> bool:
+    return level_of(level) in THINKING
+
+
+def supports(model) -> bool:
+    """Whether a thread on ``model`` (a path) may think."""
+    return architecture(model) in THINKING_ARCHITECTURES
+
+
+def architecture_fields(arch: str, level, length=DEFAULT_LENGTH, keep: bool = True) -> dict:
+    """The thinking fields of one request on a model of architecture ``arch``:
+    the thread's level when it thinks there, else ``{}`` -- the client's own
+    off fields stand."""
+    if str(arch or "").strip().casefold() not in THINKING_ARCHITECTURES or not thinks(level):
+        return {}
+    try:
+        budget = int(length)
+    except (TypeError, ValueError):
+        budget = DEFAULT_LENGTH
+    return {"reasoning_effort": level_of(level),
+            "chat_template_kwargs": {"enable_thinking": True, "preserve_thinking": bool(keep)},
+            "reasoning_budget_tokens": max(1, budget)}
+
+
+def thread_fields(model, level, length=DEFAULT_LENGTH, keep: bool = True) -> dict:
+    """:func:`architecture_fields` for a model file."""
+    if not thinks(level):
+        return {}
+    return architecture_fields(architecture(model), level, length, keep)
+
+
+def digest(text) -> str:
+    """The key a reply's reasoning is kept under: its answer, as saved."""
+    import hashlib
+
+    return hashlib.sha1(str(text or "").strip().encode("utf-8")).hexdigest()[:16]
+
+
+def kept(conversation) -> dict:
+    """Every reasoning a conversation keeps, by :func:`digest` of its answer."""
+    extra = getattr(conversation, "extra", None)
+    found = extra.get(REASONING_KEY) if isinstance(extra, dict) else None
+    return {key: value for key, value in found.items()
+            if isinstance(key, str) and isinstance(value, str) and value.strip()} \
+        if isinstance(found, dict) else {}
+
+
+def reasoning_for(conversation, text) -> str:
+    """The reasoning kept with the reply ``text``, or ``""``."""
+    return kept(conversation).get(digest(text), "") if str(text or "").strip() else ""
+
+
+def keep(conversation, text, reasoning) -> None:
+    """Keep ``reasoning`` with the reply ``text``, in the write that saves it,
+    and drop what no reply of the conversation has any more (a deleted reply, a
+    version edited into other words)."""
+    extra = getattr(conversation, "extra", None)
+    if not isinstance(extra, dict):
+        return
+    found = kept(conversation)
+    if str(reasoning or "").strip() and str(text or "").strip():
+        found[digest(text)] = str(reasoning).strip()
+    live = set()
+    for message in getattr(conversation, "messages", None) or ():
+        if getattr(message, "role", "") != "assistant":
+            continue
+        for version in getattr(message, "versions", None) or ():
+            live.add(digest(version))
+    found = {key: value for key, value in found.items() if key in live}
+    if found:
+        extra[REASONING_KEY] = found
+    else:
+        extra.pop(REASONING_KEY, None)
+
+
+def with_reasoning(wire, conversation) -> list:
+    """``wire`` with every past reply's reasoning beside it, as
+    ``reasoning_content`` -- what a thread that thinks and keeps earlier
+    thinking sends, so the next prompt renders as llama-server's cache holds
+    it. A reply with none is sent as it was. ``conversation`` may be the
+    conversation or what it keeps (:func:`kept`)."""
+    found = conversation if isinstance(conversation, dict) else kept(conversation)
+    if not found:
+        return list(wire)
+    sent = []
+    for message in wire:
+        if isinstance(message, dict) and message.get("role") == "assistant" \
+                and isinstance(message.get("content"), str):
+            reasoning = found.get(digest(message["content"]))
+            if reasoning:
+                message = dict(message, reasoning_content=reasoning)
+        sent.append(message)
+    return sent
+
+
+__all__ = ["DEFAULT_LENGTH", "DEFAULT_LEVEL", "LENGTHS", "LEVELS", "LEVEL_NAMES", "OFF",
+           "REASONING_KEY", "TEMPLATE_OFF", "TEMPLATE_OFF_ARCHITECTURES", "THINKING",
+           "THINKING_ARCHITECTURES", "THINKING_CLASS", "architecture", "architecture_fields",
+           "digest", "fields_of", "keep", "kept", "level_of", "off_effort", "reasoning_for",
+           "request_fields", "supports", "template_fields", "thinks", "thread_fields",
+           "with_reasoning"]

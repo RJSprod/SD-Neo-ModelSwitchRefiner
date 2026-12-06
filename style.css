@@ -2854,6 +2854,388 @@
     width: 0.55em;
 }
 
+/* -- the Conversation pop-up, a screen at a time --------------------------
+   Every screen is drawn (mc_llm_chat_panel); the page writes the one on top of
+   the steps taken on the pop-up as `data-mc-screen` (javascript/llm_studio.js)
+   and these rules take every other screen out of the layout -- `display: none`
+   alone, never a display of their own, so a screen is still laid out as Gradio
+   lays a column out. Without the page's word, the top. */
+#mc-llm-studio .mc-llm-conversation-sheet:not([data-mc-screen]) .mc-llm-screen:not(#mc-llm-chat-screen-top),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="top"] .mc-llm-screen:not(#mc-llm-chat-screen-top),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="threads"] .mc-llm-screen:not(#mc-llm-chat-screen-threads),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="characters"] .mc-llm-screen:not(#mc-llm-chat-screen-characters),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="character"] .mc-llm-screen:not(#mc-llm-chat-screen-character),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="generation-more"] .mc-llm-screen:not(#mc-llm-chat-screen-generation-more),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="defaults"] .mc-llm-screen:not(#mc-llm-chat-screen-defaults),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="defaults-more"] .mc-llm-screen:not(#mc-llm-chat-screen-defaults-more),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="more"] .mc-llm-screen:not(#mc-llm-chat-screen-more),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="emotion"] .mc-llm-screen:not(#mc-llm-chat-screen-emotion),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="start"] .mc-llm-screen:not(#mc-llm-chat-screen-start),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="context"] .mc-llm-screen:not(#mc-llm-chat-screen-context),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="injection"] .mc-llm-screen:not(#mc-llm-chat-screen-injection),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="voice"] .mc-llm-screen:not(#mc-llm-chat-screen-voice),
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-screen="you"] .mc-llm-screen:not(#mc-llm-chat-screen-you) {
+    display: none;
+}
+
+/* What the page reads and presses, never shown: the channel a handler moves
+   the pop-up through, and who you are talking to as Gradio keeps it (the
+   Characters screen's rows choose through it). The long texts' boxes too:
+   kept in the page -- Gradio's `visible` would take them out of it -- for the
+   shared sheet's Done to write, as typing would. Without the sheet, a row
+   shows its box where it is (`mc-llm-long-shown`). */
+#mc-llm-studio .mc-llm-quiet,
+#mc-llm-studio .mc-llm-long-box:not(.mc-llm-long-shown) {
+    display: none;
+}
+
+#mc-llm-studio .mc-llm-screen {
+    gap: 0.6em;
+}
+
+/* The head: ‹ and where it goes, then the screen's title. */
+#mc-llm-studio .mc-llm-conversation-title {
+    min-width: 0;
+}
+
+#mc-llm-studio .mc-llm-screen-title {
+    font-size: 1.05em;
+    font-weight: 600;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The top's cards: this thread, the system prompt, the character, Generation. */
+#mc-llm-studio .mc-llm-card {
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: var(--radius-lg, 8px);
+    gap: 0.45em;
+    padding: 0.6em 0.7em;
+}
+
+#mc-llm-studio .mc-llm-card-title {
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.75em;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    margin: 0;
+    text-transform: uppercase;
+}
+
+#mc-llm-studio .mc-llm-card-head {
+    align-items: center;
+    display: flex;
+    flex-wrap: nowrap !important;
+    gap: 0.5em;
+    justify-content: space-between;
+}
+
+#mc-llm-studio .mc-llm-card-head > * {
+    flex: 0 1 auto !important;
+    min-width: 0;
+}
+
+#mc-llm-studio .mc-llm-card-link {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    color: var(--link-text-color, var(--color-accent, inherit));
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.9em;
+    min-width: 0;
+    padding: 0.25em 0.35em;
+    white-space: nowrap;
+}
+
+#mc-llm-studio .mc-llm-card-line {
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.85em;
+    line-height: 1.4;
+}
+
+#mc-llm-studio .mc-llm-card-line[data-own="true"] {
+    color: var(--color-accent, inherit);
+}
+
+#mc-llm-studio .mc-llm-card-actions {
+    flex-wrap: wrap;
+    gap: 0.4em;
+}
+
+#mc-llm-studio .mc-llm-card-actions > * {
+    flex: 1 1 auto !important;
+}
+
+/* The system prompt's beginning: four lines at most, as it is written. */
+#mc-llm-studio .mc-llm-system-preview {
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    display: -webkit-box;
+    font-size: 0.9em;
+    line-height: 1.4;
+    margin: 0.15em 0 0;
+    overflow: hidden;
+    white-space: pre-line;
+}
+
+/* The thread open: its title, how long and when, its star and its pencil. */
+#mc-llm-studio .mc-llm-thread-now {
+    align-items: center;
+    display: flex;
+    gap: 0.3em;
+}
+
+#mc-llm-studio .mc-llm-thread-now > .mc-llm-go-text {
+    flex: 1 1 auto;
+}
+
+#mc-llm-studio .mc-llm-thread-rename {
+    align-items: center;
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    color: var(--body-text-color-subdued, inherit);
+    cursor: pointer;
+    display: flex;
+    flex: 0 0 auto;
+    height: 2.75em;
+    justify-content: center;
+    min-width: 0;
+    width: 2.75em;
+}
+
+#mc-llm-studio .mc-llm-thread-now .mc-llm-thread-star[aria-pressed="true"] {
+    color: var(--color-accent, currentColor);
+}
+
+#mc-llm-studio .mc-llm-thread-rename:hover,
+#mc-llm-studio .mc-llm-thread-rename:focus-visible {
+    color: var(--body-text-color, currentColor);
+}
+
+/* A row that steps somewhere -- into a screen, or into a large box -- with
+   what is in it under its name and a chevron at its end. */
+#mc-llm-studio .mc-llm-go-row,
+#mc-llm-studio .mc-llm-character-row {
+    align-items: center;
+    background: transparent;
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: 8px;
+    color: inherit;
+    cursor: pointer;
+    display: flex;
+    font: inherit;
+    gap: 0.6em;
+    min-height: 2.75em;
+    min-width: 0;
+    padding: 0.45em 0.55em 0.45em 0.75em;
+    text-align: left;
+    width: 100%;
+}
+
+#mc-llm-studio .mc-llm-go-row:hover,
+#mc-llm-studio .mc-llm-character-row:hover,
+#mc-llm-studio .mc-llm-go-row:focus-visible,
+#mc-llm-studio .mc-llm-character-row:focus-visible {
+    border-color: var(--color-accent, currentColor);
+}
+
+#mc-llm-studio .mc-llm-character-row[aria-current="true"] {
+    background: transparent;
+    background: color-mix(in srgb, var(--color-accent, #3b82f6) 12%, transparent);
+    border-color: var(--color-accent, currentColor);
+}
+
+#mc-llm-studio .mc-llm-go-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 0.1em;
+    min-width: 0;
+}
+
+#mc-llm-studio .mc-llm-go-label {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#mc-llm-studio .mc-llm-go-status,
+#mc-llm-studio .mc-llm-go-on,
+#mc-llm-studio .mc-llm-thread-meta {
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.85em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#mc-llm-studio .mc-llm-go-status[data-on="true"],
+#mc-llm-studio .mc-llm-go-on {
+    color: var(--color-accent, inherit);
+}
+
+#mc-llm-studio .mc-llm-go-status[data-empty="true"] {
+    font-style: italic;
+}
+
+#mc-llm-studio .mc-llm-chevron {
+    color: var(--body-text-color-subdued, currentColor);
+    flex: 0 0 auto;
+}
+
+/* "Talking to", then the name, with its initial in a circle. */
+#mc-llm-studio .mc-llm-who-row .mc-llm-go-label {
+    font-size: 1.05em;
+}
+
+#mc-llm-studio .mc-llm-initial {
+    align-items: center;
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: 50%;
+    display: flex;
+    flex: 0 0 auto;
+    font-weight: 600;
+    height: 2.2em;
+    justify-content: center;
+    width: 2.2em;
+}
+
+#mc-llm-studio .mc-llm-more-list,
+#mc-llm-studio .mc-llm-character-list,
+#mc-llm-studio .mc-llm-character-texts {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35em;
+}
+
+/* A section of More, under its title: what it has in force. */
+#mc-llm-studio .mc-llm-section-status {
+    font-size: 0.9em;
+}
+
+#mc-llm-studio .mc-llm-section-value {
+    color: var(--body-text-color-subdued, inherit);
+}
+
+#mc-llm-studio .mc-llm-section-value[data-on="true"] {
+    color: var(--color-accent, inherit);
+    font-weight: 600;
+}
+
+/* Generation: two sliders a row, then its bar while the thread or the model
+   has values of its own -- what they are, Back to defaults, Save as defaults. */
+#mc-llm-studio .mc-llm-generation-row {
+    flex-wrap: wrap;
+    gap: 0.5em;
+}
+
+#mc-llm-studio .mc-llm-generation-row > * {
+    flex: 1 1 9em !important;
+    min-width: 0 !important;
+}
+
+#mc-llm-studio .mc-llm-generation-bar {
+    align-items: center;
+    border-top: 1px solid var(--border-color-primary, currentColor);
+    flex-wrap: wrap;
+    gap: 0.4em;
+    padding-top: 0.45em;
+}
+
+#mc-llm-studio .mc-llm-generation-bar > .mc-llm-bar-line {
+    flex: 1 1 100% !important;
+}
+
+#mc-llm-studio .mc-llm-generation-bar > button {
+    flex: 1 1 auto !important;
+}
+
+#mc-llm-studio .mc-llm-bar-text {
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.85em;
+}
+
+#mc-llm-studio .mc-llm-more-group {
+    border-top: 1px solid var(--border-color-primary, currentColor);
+    gap: 0.4em;
+    padding-top: 0.5em;
+}
+
+#mc-llm-studio .mc-llm-identity,
+#mc-llm-studio .mc-llm-editor-actions,
+#mc-llm-studio .mc-llm-list-actions {
+    gap: 0.5em;
+}
+
+/* Danger zones: what a delete would take, asked first. The question and its
+   Keep / Delete show while the pop-up says it is asking (`data-mc-asking`,
+   the page's); the button that asks, until then. */
+#mc-llm-studio .mc-llm-danger-block,
+#mc-llm-studio #mc-llm-chat-thread-danger .mc-llm-card-title {
+    border-top: 1px solid var(--border-color-primary, currentColor);
+    margin-top: 0.4em;
+    padding-top: 0.5em;
+}
+
+#mc-llm-studio .mc-llm-danger-ask {
+    background: transparent;
+    border: 1px solid var(--error-border-color, var(--border-color-primary, currentColor));
+    border-radius: 8px;
+    color: var(--error-text-color, inherit);
+    cursor: pointer;
+    font: inherit;
+    min-height: 2.75em;
+    min-width: 0;
+    padding: 0.4em 0.75em;
+    text-align: left;
+    width: 100%;
+}
+
+#mc-llm-studio .mc-llm-danger-question {
+    margin: 0.2em 0 0.4em;
+}
+
+#mc-llm-studio .mc-llm-conversation-sheet:not([data-mc-asking="thread"]) #mc-llm-chat-thread-confirm,
+#mc-llm-studio .mc-llm-conversation-sheet:not([data-mc-asking="thread"]) #mc-llm-chat-thread-danger .mc-llm-danger-question,
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-asking="thread"] #mc-llm-chat-thread-danger .mc-llm-danger-ask,
+#mc-llm-studio .mc-llm-conversation-sheet:not([data-mc-asking="character"]) #mc-llm-chat-character-confirm,
+#mc-llm-studio .mc-llm-conversation-sheet:not([data-mc-asking="character"]) #mc-llm-chat-character-danger .mc-llm-danger-question,
+#mc-llm-studio .mc-llm-conversation-sheet[data-mc-asking="character"] #mc-llm-chat-character-danger .mc-llm-danger-ask {
+    display: none;
+}
+
+#mc-llm-studio .mc-llm-danger-confirm {
+    gap: 0.5em;
+}
+
+/* A reply's thinking, folded above its answer (mc_llm_thinking): quieter than
+   the answer, shut until opened. */
+#mc-llm-studio .mc-llm-thinking {
+    border-left: 2px solid var(--border-color-primary, currentColor);
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.9em;
+    margin: 0 0 0.5em;
+    padding: 0.1em 0 0.1em 0.6em;
+}
+
+#mc-llm-studio .mc-llm-thinking > summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+#mc-llm-studio .mc-llm-thinking-text {
+    line-height: 1.45;
+    margin-top: 0.3em;
+    max-height: 18em;
+    overflow-y: auto;
+    white-space: normal;
+}
+
 /* -- the Conversation pop-up ----------------------------------------------
    + New thread on its head; Favourites, who you are talking to, that
    character's threads, then the sections -- every list folded until it is
@@ -3729,12 +4111,8 @@
     z-index: 25;
 }
 
-/* The thread list scrolls inside its section, so a long history opened leaves
-   the sections under it a short scroll away. */
-#mc-llm-studio .mc-llm-threads {
-    max-height: 45vh;
-    overflow-y: auto;
-}
+/* The thread list is a screen of its own since 2026-12-05 and scrolls with
+   the pop-up, as every screen does: nothing under it waits to be reached. */
 
 /* On a wide display the menu is a left sheet rather than a full-screen one:
    there is room beside it for the conversation it was opened from, and seeing
@@ -9267,6 +9645,29 @@
     align-self: flex-start;
 }
 
+/* A reply's thinking, folded above its answer: the model's working, quieter
+   than the answer and shut until opened (mc_llm_thinking). */
+.forge-assistant-thinking {
+    border-left: 2px solid var(--border-color-primary, currentColor);
+    font-size: 0.9em;
+    margin: 0 0 0.4em;
+    opacity: 0.8;
+    padding: 0.1em 0 0.1em 0.5em;
+}
+
+.forge-assistant-thinking > summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.forge-assistant-thinking-text {
+    line-height: 1.45;
+    margin-top: 0.25em;
+    max-height: 14em;
+    overflow-y: auto;
+    white-space: pre-wrap;
+}
+
 .forge-assistant-provisional {
     opacity: 0.85;
     border-style: dashed;
@@ -9912,6 +10313,16 @@
 
 .forge-assistant-menu-back {
     font-weight: 600;
+}
+
+/* What an entry holds or does, on a line of its own under its name:
+   System prompt… opens the full-window editor; More holds Emotion, Context
+   and Injection. */
+.forge-assistant-menu-sub {
+    display: block;
+    font-size: 0.8em;
+    font-weight: normal;
+    opacity: 0.7;
 }
 
 .forge-assistant-menu-item[aria-current="true"] {

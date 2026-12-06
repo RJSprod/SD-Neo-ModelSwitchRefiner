@@ -996,8 +996,8 @@ def client(base_url: str, api_key: str, sampling, server: Server, request_fields
 
 def _define_client():
     import httpx
-    from prompt_master.inference.llama_client import (LlamaClient, request_bias,
-                                                      request_sampling)
+    from prompt_master.inference.llama_client import (LlamaClient, assistant_parts,
+                                                      request_bias, request_sampling)
     from prompt_master.inference.local_only import check_messages
     from prompt_master.inference.sse import assistant_chunks
 
@@ -1015,7 +1015,7 @@ def _define_client():
             self.saved_caches = server
 
         def request_body(self, messages, max_tokens, seed, temperature, top_p,
-                         sampling=None, logit_bias=None) -> dict:
+                         sampling=None, logit_bias=None, fields=None) -> dict:
             payload = {"model": "prompt-master", "messages": messages,
                        "temperature": temperature, "top_p": top_p,
                        "max_tokens": max_tokens, "seed": seed, "stream": True,
@@ -1031,26 +1031,36 @@ def _define_client():
             # The thread's injected words (mc_llm_injection), as the vendored
             # client puts them.
             payload.update(request_bias(logit_bias))
+            # The thread's own thinking fields (mc_llm_thinking), last, as the
+            # vendored client lays them.
+            payload.update(fields or {})
             return payload
 
         def stream_conversation(self, conversation, messages, max_tokens, seed, on_text,
                                 cancel=None, temperature=0.85, top_p=0.95,
-                                save: bool = True, sampling=None, logit_bias=None) -> str:
+                                save: bool = True, sampling=None, logit_bias=None,
+                                fields=None, on_reasoning=None) -> str:
             """``save`` false: restore as usual, but keep no file of this reply's
             slot -- a reply started from the thread's emotion, whose cache holds a
             line no later prompt has (:mod:`mc_llm_cache_update` saves after it).
             ``sampling``: the thread's own sampler fields (:mod:`mc_llm_generation`);
-            ``logit_bias``: its injected words (:mod:`mc_llm_injection`)."""
+            ``logit_bias``: its injected words (:mod:`mc_llm_injection`);
+            ``fields``: its thinking (:mod:`mc_llm_thinking`), whose reasoning
+            goes to ``on_reasoning`` and never into the answer."""
             server = self.saved_caches
             if not conversation or server is None or not active():
                 extra = {"sampling": sampling} if sampling else {}
                 if logit_bias:
                     extra["logit_bias"] = logit_bias
+                if fields:
+                    extra["fields"] = fields
+                if on_reasoning is not None:
+                    extra["on_reasoning"] = on_reasoning
                 return self.stream_chat(messages, max_tokens, seed, on_text, cancel,
                                         temperature=temperature, top_p=top_p, **extra)
             check_messages(messages)
             payload = self.request_body(messages, max_tokens, seed, temperature, top_p,
-                                        sampling, logit_bias)
+                                        sampling, logit_bias, fields)
             pinned = server.restore(conversation, dict(payload))
             payload.update(slot_fields(pinned))
             found: dict = {}
@@ -1060,9 +1070,15 @@ def _define_client():
                 with http.stream("POST", f"{self.base_url}/v1/chat/completions",
                                  json=payload) as response:
                     response.raise_for_status()
-                    for chunk in assistant_chunks(watching(response.iter_lines(), found)):
+                    lines = watching(response.iter_lines(), found)
+                    parts = (assistant_parts(lines) if on_reasoning is not None
+                             else (("content", chunk) for chunk in assistant_chunks(lines)))
+                    for part, chunk in parts:
                         if cancel and cancel.is_set():
                             return "".join(pieces)
+                        if part == "reasoning":
+                            on_reasoning(chunk)
+                            continue
                         pieces.append(chunk)
                         on_text(chunk)
             if cancel is not None and cancel.is_set():

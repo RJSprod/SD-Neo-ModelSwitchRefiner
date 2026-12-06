@@ -56,6 +56,9 @@ logger = logging.getLogger("model_chain")
 # Event kinds.
 STATUS = "status"
 CHUNK = "chunk"
+THINKING = "thinking"
+"""A piece of a thinking reply's reasoning (mc_llm_thinking): never part of its
+answer, its speech or its text."""
 POSITIVE = "positive"
 NEGATIVE = "negative"
 CAPTION = "caption"
@@ -729,6 +732,21 @@ class ChatRequest:
     (:mod:`mc_llm_injection`): its entries, read into tokens by the server the
     reply goes to and sent as ``logit_bias``. Empty is the request as it always
     was."""
+    thinking: dict = field(default_factory=dict)
+    """The thread's thinking fields (:func:`mc_llm_thinking.thread_fields`),
+    laid over the client's own off fields for this request alone. Empty is a
+    reply without thinking, and a client is then called exactly as it always
+    was; a reply that thinks streams its reasoning as :data:`THINKING` events."""
+
+
+class _Thought:
+    """A piece of reasoning on its way through :func:`_streamed`'s queue,
+    beside the answer's pieces and never mistaken for one."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text: str):
+        self.text = text
 
 
 def _prefill(request: ChatRequest) -> str:
@@ -762,6 +780,22 @@ def _injected(request: ChatRequest, client) -> dict:
                        "tokens; it is written without them", exc_info=True)
         return {}
     return {"logit_bias": bias} if bias else {}
+
+
+def _thinks(fields: dict) -> bool:
+    """Whether a request's thinking fields ask it to think."""
+    import mc_llm_thinking
+
+    return bool(fields) and mc_llm_thinking.thinks(fields.get("reasoning_effort"))
+
+
+def _reasoning_to(heard: dict, on_text) -> dict:
+    """``{"on_reasoning": ...}`` putting each piece of reasoning on the reply's
+    own queue, marked (:class:`_Thought`), for a reply that thinks; ``{}``
+    otherwise, so the client is called as it always was."""
+    if "on_reasoning" not in heard:
+        return {}
+    return {"on_reasoning": lambda piece: on_text(_Thought(piece))}
 
 
 def _conversation(request: ChatRequest, cancel: Cancellation):
@@ -798,6 +832,14 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         # The thread's injected words, read into this server's tokens now --
         # the model that answers is the one whose tokens they have to be.
         own_sampling.update(_injected(request, client))
+        # The thread's thinking, asked only of a reply that has some, as the
+        # rest: a reply without thinking calls the client as it always did.
+        thinking = dict(request.thinking or {})
+        if thinking:
+            own_sampling["fields"] = thinking
+        heard = {}
+        if _thinks(thinking):
+            heard["on_reasoning"] = None
         # A client that can save a conversation's cache is asked to, for a
         # request that says which conversation it is. Everything else -- a test
         # double, a server started without the folder, a reply with no
@@ -812,13 +854,14 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                 return saving(request.conversation, request.messages, request.max_tokens,
                               request.seed, on_text, cancel.event,
                               temperature=request.temperature, top_p=request.top_p,
-                              **unsaved, **own_sampling)
+                              **unsaved, **own_sampling, **_reasoning_to(heard, on_text))
         else:
             def work(on_text):
                 return client.stream_chat(request.messages, request.max_tokens,
                                           request.seed, on_text, cancel.event,
                                           temperature=request.temperature,
-                                          top_p=request.top_p, **own_sampling)
+                                          top_p=request.top_p, **own_sampling,
+                                          **_reasoning_to(heard, on_text))
         # llama-server sends a prefilled reply back with its line at the front;
         # the line is taken off here, before anything shows, speaks or saves it.
         line = _prefill(request)
@@ -831,6 +874,8 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         for chunk, result in _streamed(work, when_done=gpu.release):
             if chunk is None:
                 text = result or ""
+            elif isinstance(chunk, _Thought):
+                yield Event(THINKING, chunk.text)
             elif unechoed is None:
                 yield Event(CHUNK, chunk)
             else:

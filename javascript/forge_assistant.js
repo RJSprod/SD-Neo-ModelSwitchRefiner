@@ -4657,7 +4657,8 @@
                         : (which === "context" ? this.contextItems()
                             : (which === "injection" ? this.injectionItems()
                                 : (which === "transpose" ? this.transposeItems()
-                                    : this.utilityItems()))))));
+                                    : (which === "more" ? this.moreItems()
+                                        : this.utilityItems())))))));
         items.forEach((item) => menu.appendChild(item));
         menu.appendChild(this.cancelItem());
         menu.hidden = false;
@@ -4836,7 +4837,7 @@
                        this.groupLabel(character ? "Threads \u00b7 " + character : "Threads")];
         if (!threads.length) {
             items.push(element("p", "forge-assistant-menu-empty",
-                               "No threads yet. Start one with New chat."));
+                               "No threads yet. Start one with New thread."));
             return items;
         }
         return items.concat(threads.map((thread) => {
@@ -4890,10 +4891,15 @@
      */
     Shell.prototype.utilityItems = function () {
         const character = this.store.snapshot().selection.character;
+        // The Chat group in the order of LLM Studio's Conversation pop-up
+        // (2026-12-05): a new thread, every thread, the system prompt, and
+        // More -- Emotion, Context and Injection a level down. Generation
+        // stays in LLM Studio: the panel's replies use the thread's settings,
+        // its thinking included ("no Generation submenu").
         const items = [this.groupLabel(character ? "Chat \u00b7 " + character : "Chat"),
-                       this.newChatItem(), this.threadsItem(), this.emotionItem(),
-                       this.contextItem(), this.injectionItem()];
+                       this.newChatItem(), this.threadsItem()];
         if (NS.systemEditor) items.push(this.systemPromptItem());
+        items.push(this.moreItem());
         items.push(this.groupLabel("Composer"), this.autoAttachItem(),
                    this.sendToGenerateItem());
         items.push(this.groupLabel("Panel"), this.floatItem("launcher"), this.floatItem("panel"),
@@ -4930,15 +4936,45 @@
         return label;
     };
 
-    /** The way up from a submenu: back to the ⋯ menu's own list. */
-    Shell.prototype.backItem = function () {
+    /** The way up from a submenu: back to the ⋯ menu's own list, or to the
+     *  list it was opened from (`to`: More's three go back to More). */
+    Shell.prototype.backItem = function (to) {
         const item = element("button",
                              "forge-assistant-menu-item forge-assistant-menu-back",
                              "\u2039 Back");
         item.type = "button";
         item.setAttribute("role", "menuitem");
-        item.addEventListener("click", () => this.showMenu("utilities"));
+        item.addEventListener("click", () => this.showMenu(to || "utilities"));
         return item;
+    };
+
+    /** A line under an entry's name saying what it holds or does: the
+     *  stylesheet sets it on a line of its own, quieter than the name. */
+    function menuSubtitle(item, text) {
+        item.appendChild(element("span", "forge-assistant-menu-sub", text));
+        return item;
+    }
+
+    /** Into More: Emotion, Context and Injection, a level down as in LLM
+     *  Studio's pop-up. */
+    Shell.prototype.moreItem = function () {
+        const item = element("button",
+                             "forge-assistant-menu-item forge-assistant-submenu "
+                             + "forge-assistant-more-item", "More");
+        item.type = "button";
+        item.setAttribute("role", "menuitem");
+        item.setAttribute("aria-haspopup", "menu");
+        item.title = "This thread's emotion, its context window and its injected words";
+        menuSubtitle(item, "Emotion, Context, Injection");
+        item.addEventListener("click", () => this.showMenu("more"));
+        return item;
+    };
+
+    /** The More submenu: Back, then Emotion, Context and Injection, each
+     *  saying what it has in force, each opening its own submenu, whose Back
+     *  comes here. */
+    Shell.prototype.moreItems = function () {
+        return [this.backItem(), this.emotionItem(), this.contextItem(), this.injectionItem()];
     };
 
     /** Into the Threads submenu. The chevron after the word is the
@@ -5018,7 +5054,7 @@
         const shown = snapshot.conversation || {};
         const chosen = shownEmotion(view);
         const lines = Array.isArray(snapshot.emotions) ? snapshot.emotions : [];
-        const items = [this.backItem(),
+        const items = [this.backItem("more"),
                        this.groupLabel(shown.title ? "Emotion · " + shown.title : "Emotion")];
         [""].concat(lines).forEach((line) => items.push(this.emotionRow(line, line === chosen)));
         items.push(this.emotionAdder());
@@ -5314,7 +5350,7 @@
         const snapshot = view.conversation || {};
         const shown = snapshot.conversation || {};
         const context = shownContext(view);
-        const items = [this.backItem(),
+        const items = [this.backItem("more"),
                        this.groupLabel(shown.title ? "Context · " + shown.title : "Context")];
         if (!context) {
             items.push(element("p", "forge-assistant-context-note",
@@ -5506,7 +5542,7 @@
         const view = this.store.snapshot();
         const shown = (view.conversation || {}).conversation || {};
         const injection = shownInjection(view);
-        const items = [this.backItem(),
+        const items = [this.backItem("more"),
                        this.groupLabel(shown.title ? "Injection · " + shown.title : "Injection")];
         if (!injection) {
             items.push(element("p", "forge-assistant-injection-note",
@@ -6081,18 +6117,19 @@
     };
 
     /** "Add the ability to start a new thread directly from the fly out menu.
-     *  It should start a fresh thread with the character." Called New chat
-     *  now, at the head of the menu's Chat group: "start a new chat with the
-     *  currently set up character". It is the tab's New thread. */
+     *  It should start a fresh thread with the character." At the head of the
+     *  menu's Chat group: "start a new chat with the currently set up
+     *  character". It is the tab's New thread, and says so since 2026-12-05,
+     *  in the order of LLM Studio's Conversation pop-up. */
     Shell.prototype.newChatItem = function () {
         const character = this.store.snapshot().selection.character;
         const item = element("button",
                              "forge-assistant-menu-item forge-assistant-new-thread",
-                             "New chat");
+                             "New thread");
         item.type = "button";
         item.setAttribute("role", "menuitem");
         item.disabled = !character;
-        item.title = character ? "Start a new chat with " + character
+        item.title = character ? "Start a new thread with " + character
             : "Choose a conversation first";
         item.addEventListener("click", () => {
             this.closeMenu();
@@ -6117,6 +6154,7 @@
         item.disabled = !character;
         item.title = character ? "Edit what " + character + " is told before every conversation"
             : "Choose a conversation first";
+        menuSubtitle(item, "Opens the full-window editor");
         item.addEventListener("click", () => {
             this.closeMenu();
             NS.systemEditor.open(character);
@@ -6125,23 +6163,23 @@
     };
 
     Shell.prototype.startThread = function (character) {
-        this.tell("Starting a new chat with " + character + "\u2026", "info");
+        this.tell("Starting a new thread with " + character + "\u2026", "info");
         return this.store.createThread(character).then((outcome) => {
             if (!outcome || !outcome.ok) {
                 this.tell((outcome && outcome.error && outcome.error.message)
-                    || "A new chat could not be started.", "warn");
+                    || "A new thread could not be started.", "warn");
                 return false;
             }
             // The tab starts from scratch with it: the two are one conversation.
             const made = outcome.resulting_conversation || {};
             this.openInStudio(made.thread_id || "");
-            // Somebody who asked for a new chat is about to write in it.
+            // Somebody who asked for a new thread is about to write in it.
             if (!this.state.conversationExpanded) {
                 this.state.conversationExpanded = true;
                 this.applyChat();
                 this._save();
             }
-            this.tell("New chat with " + character + ".", "info");
+            this.tell("New thread with " + character + ".", "info");
             return true;
         });
     };
@@ -7221,14 +7259,16 @@
 
         const rows = conversation.messages.slice();
         const operation = view.operation;
-        if (operation && !operation.terminal && operation.text) {
+        // A reply being written -- its thinking first, for a model that thinks.
+        if (operation && !operation.terminal && (operation.text || operation.thinking)) {
             const at = operation.targetIndex;
+            const text = operation.text || "";
+            const thinking = operation.thinking || "";
             if (at !== undefined && at !== null && at < rows.length) {
-                rows[at] = Object.assign({}, rows[at], {text: operation.text,
-                                                        provisional: true});
+                rows[at] = Object.assign({}, rows[at], {text, thinking, provisional: true});
             } else {
-                rows.push({index: rows.length, role: "assistant", text: operation.text,
-                           versions: [operation.text], active: 0, provisional: true});
+                rows.push({index: rows.length, role: "assistant", text, thinking,
+                           versions: [text], active: 0, provisional: true});
             }
         }
 
@@ -7243,7 +7283,8 @@
         const revision = conversation.conversation && conversation.conversation.revision;
         const fingerprint = JSON.stringify([revision,
             rows.map((row) => [row.index, row.role, row.text, row.active,
-                               (row.versions || []).length, !!row.provisional])]);
+                               (row.versions || []).length, !!row.provisional,
+                               row.thinking || ""])]);
         if (fingerprint === this.lastRendered) {
             this.pin(wasFollowing);
             return;
@@ -7460,6 +7501,8 @@
             + (row.role === "assistant" ? "reply" : "mine"));
         node.dataset.index = String(row.index);
         node.style.maxWidth = this.settings.bubbleWidth + "%";
+        const thinking = thinkingFold(row);
+        if (thinking) node.appendChild(thinking);
         const text = element("div", "forge-assistant-text");
         text.innerHTML = drawWords(row.text);
         node.appendChild(text);
@@ -7521,9 +7564,44 @@
 
     Shell.prototype.updateBubble = function (node, row) {
         const text = node.querySelector(".forge-assistant-text");
+        // The fold is kept, open or shut as the reader left it, and only its
+        // words and its heading follow the reply.
+        const fold = node.querySelector(".forge-assistant-thinking");
+        const thinking = row.role === "assistant" ? String(row.thinking || "") : "";
+        if (fold && !thinking && !row.provisional) {
+            fold.parentNode.removeChild(fold);
+        } else if (fold) {
+            const summary = fold.querySelector("summary");
+            const words = fold.querySelector(".forge-assistant-thinking-text");
+            const heading = thinkingHeading(row);
+            if (summary && summary.textContent !== heading) summary.textContent = heading;
+            if (words && words.textContent !== thinking) words.textContent = thinking;
+        } else {
+            const made = thinkingFold(row);
+            if (made) node.insertBefore(made, text || node.firstChild);
+        }
         if (text) text.innerHTML = drawWords(row.text);
         node.classList.toggle("forge-assistant-provisional", !!row.provisional);
     };
+
+    /** "Thinking…" while the answer has not begun, "Thinking" after. */
+    function thinkingHeading(row) {
+        return row.provisional && !String(row.text || "").trim() ? "Thinking\u2026" : "Thinking";
+    }
+
+    /** A reply's thinking, folded above its answer: the model's working,
+     *  shown as written (text, never Markdown or HTML), shut until opened, and
+     *  never part of what is copied, sent or read aloud -- those read the
+     *  answer. Nothing for a reply without it. */
+    function thinkingFold(row) {
+        const thinking = row && row.role === "assistant" ? String(row.thinking || "") : "";
+        if (!thinking.trim()) return null;
+        const fold = element("details", "forge-assistant-thinking");
+        fold.appendChild(element("summary", "forge-assistant-thinking-head", thinkingHeading(row)));
+        fold.appendChild(element("div", "forge-assistant-thinking-text", thinking));
+        return fold;
+    }
+    NS.thinkingFold = thinkingFold;
 
     // The actions the panel offers, and which message each belongs on.
     //
