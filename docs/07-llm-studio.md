@@ -6313,6 +6313,9 @@ WARNING for ERROR, no traceback -- each fail the live check.
 
 ## 56. Docked until the reader scrolls (6 December 2026)
 
+Amended by §57 the same day: a scroll that came with the box and its content as
+they were is no longer the reader's; only their hand makes a scroll theirs.
+
 > "the chat conversation view keep undocking from bottom, so i have to keep
 > tapping jump to last reply to see whats new. Please make it so it always shows
 > the last reply unless I explicitly scroll. It seems like a screen resize or
@@ -6374,3 +6377,259 @@ Jump to latest, and the next reply followed. On the previous script the
 transcript's own box was scrolled in 26 frames of the stream and the wheel that
 scrolled nothing undocked it, the next reply left unfollowed. Mutations of the
 rule each fail a node test. Not run in a Gecko build or on the user's machine.
+
+## 57. Only the reader's own hand undocks (6 December 2026)
+
+> "i updated and restarted, it didnt work. I noticed that simply entering the
+> input field of the send box, it causes the "jump to latest" button to show. I
+> think there is still shifting and scrolling or something happening. Again i
+> only want the docking to stop when i explicitly scroll away, it should not be
+> any other event but me touching the screen, dpad, or scroll wheel. No other
+> event should un dock it."
+>
+> "Its actually when i type the first character ... That's when the jump to
+> button shows up again, indicating that somehow, typing into the field caused
+> the undock"
+
+**What undocked it.** §56 counted two kinds of scroll as the reader's: one made
+while their hand was heard, and one that came with the box and its content as
+they were (`same`, for a scroll bar in a browser that tells the page nothing of
+the press). The composer made the second kind on every key. Gradio 4.40's
+Textbox fits itself to what is typed in its `resize`, run on every `input` and
+every change of value: it sets the text area's height to one pixel, reads its
+scroll height and sets the height back, all in one go. In between, the composer
+is shorter and the transcript -- which takes what the workspace has left --
+taller, and the forced layout pulls the transcript's scroll into the smaller
+range; when the composer is back the transcript is its own size again and the
+scroll stays where it was pulled. After a key, then, the transcript was the
+same size as before and a few pixels short of its end, and the rule read the
+scroll event as the reader leaving. Found on a real Gradio 4.40 page with the
+panel's own composer -- one line that grows to six, no container, beside Send
+-- in Chromium: on main's script the first character left it 8 px short and
+undocked with Jump to latest shown, exactly as reported; on the real panel
+built by `mc_llm_chat_panel.build()` the second character did it, 6 px, because
+the first had shrunk the box from the two lines its placeholder wrapped to.
+
+**The rule** (`scrolled`, `held`, `handDown`, `handUp`, `wireHands`): a scroll
+is the reader's only while their hand is on the transcript -- a wheel turned up
+over it, a finger on it, a mouse's or a pen's press on it (the scroll bar's
+thumb included), a key that reads back (↑, Page Up, Home, Shift+Space) pressed
+on it or with nothing focused, or a scroll the hand is making. Every other
+scroll is the layout's, whatever changed with it, and docked, the transcript
+goes back to its end. The hand is held for `HOLD_MS` (300 ms) after it was last
+heard, and a mouse's or a pen's press for as long as it is down -- a thumb can
+rest on the scroll bar longer than that before it drags -- then 300 ms more
+after it is let go, anywhere on the page (`pointerup`, `pointercancel`). A
+release the page was not told of is the next move with no button down, or the
+window losing focus; Jump to latest and another thread drop a press still down.
+A finger's press is not held past the finger: its scroll comes as a stream of
+moves and scrolls, each heard again, and a finger resting on the glass does not
+keep the latest reply off the screen. A key with nothing focused goes to the
+page rather than to the transcript, and the browser scrolls the box last
+pressed with it, so the page's own key listener holds the transcript for it; a
+key typed in a box never does. Coming down to the end docks whoever made the
+scroll: there is nothing to lose by following from the end.
+
+What this gives up: a browser that reports no press on its scroll bar (none
+known: Chromium sends `pointerdown` and `pointerup` to the scroller for a press
+on its scroll bar) would have its scroll bar dragged up put back at the end,
+and a find-in-page that scrolls up to a word does not undock either. The user
+named the hands that count, and those two are not among them.
+
+**Verified.** `tests/test_llm_studio_js.py`: the anchoring tests and
+`TestDockedUntilTheReaderScrolls` translated where a reader's scroll had come
+with no hand (each now turns the wheel first), the size-unchanged scroll
+translated to the layout's, and nine new tests -- the composer fitting itself,
+a scroll with no hand, a press held still and let go, a release the page was
+not told of (a move with no button, a pen's press and the window's blur, a
+cancelled pointer), a finger's press, a key with nothing focused and one typed
+in a box, Jump to latest and another thread dropping a press, and a scroll
+down to the end with no hand. On a real Gradio 4.40 page,
+`tests/live/llm_studio_dock_live.py` now builds the panel's own composer row
+and types a key, more keys, three lines with Shift+Enter and the box emptied,
+holds a press for 600 ms while a reply lands, and presses Page Up with nothing
+focused; on stock Gradio and Forge's patched bundle every check holds, and on
+main's script the first key undocked it and every later check failed. Sixteen
+mutations of the rule each fail a node test, and three the live check. Not run
+in a Gecko build or on the user's machine.
+
+## 58. The Conversation as a messaging app draws one (6 December 2026)
+
+> "for vision capable models, i need an option that lets the model see all
+> images in a thread, or just the last one ive shared. By default, it should be
+> just the last. I want this option in the conversations menu somewhere that
+> makes sense, as well in the flyout menu "..." somewhere near the auto attach
+> image option"
+>
+> "after i attach an image to a message, the next message has it already
+> attached, but its no visible in the UI that a image is attached ... Also need
+> to add the attached image to the edit pop up when i edit a message i
+> previously sent with an image ... I want the conversation view to have a
+> scroll bar just like that one we added to the gear icon ... this page needs to
+> work more like imessage / other mobile message apps. I shoudl be able to not
+> only resize the text in the conversation, but resize the text in the input
+> field i use to send. If i type something that is long the input field should
+> grow as it wraps text. I noticed the chat sender and replier profile image
+> bubble is often cut off the letter it inserts by default. Like the letters
+> "bc" are cut off ... Dont remove any features, i really like that i can tap
+> any message and get options, but my big problem right now is font size and
+> text editing, because its so small right now."
+>
+> "i want message input box in chat to be full width, make a row below contain
+> the buttons, send, microphone, attachment icon, and images that are attached
+> ... ofcourse order it so send is to the right, make a smart order, but the
+> message in out field should not share horizontal space"
+
+### 58.1 Which pictures the model sees, per thread
+
+The rule since handoff 30 -- the newest picture as a still, every older one as
+its text under a note -- was Setup's alone (*Show the model every picture*). It
+is each thread's now (`mc_llm_window`): `pictures` is `last` or `every`, kept in
+`window.json` beside the thread's front and summary, so a choice asks for no
+revision and changes none; a thread that has not chosen follows Setup, whose
+default is the last. A branch takes the choice with it. The command is
+`SET_PICTURES` (`pictures`, or `sight`: `now`, `all`), taken even while a reply
+is written -- that reply was built already -- and a change reads the
+conversation again in the background (`ops.rewarm`), because another set of
+stills is another front for every later prompt. The pop-up's first screen has
+**Pictures the model sees** (`_pictures_control`, out of Forge's
+`ui-config.json` as every per-thread control is) with a note under it; the
+panel has **⋯ → Pictures ›** beside Auto Attach (docs/22 §3.64).
+
+**Out of view** (`sight`). A picture the model is still shown goes with the
+next message whatever is attached, and nothing on screen said so -- the user's
+"already attached ... not visible". So whatever the next message carries is
+drawn over the composer (`_pictures_strip`: up to four thumbnails, the rest
+counted, *Goes with your next message too*), and its ✕ (`sight: now`) puts
+every picture sent so far out of view: `stills` and `in_view` count only the
+pictures on messages from `sight` on, so their messages go on the wire as text,
+the meter and compaction stop charging for them, and a picture sent afterwards
+is shown as usual. A delete or a branch moves `sight` with the messages. The
+note under the choice says how many earlier pictures are out of view, with
+**Show again** (`sight: all`). Under *The last one* a picture waiting in the
+composer is the newest and replaces the one in view, so a `:has()` rule takes
+the strip away while one waits; under *Every one* both go, and it stays.
+
+Found on the way: `stills` asked whether a message held a picture by its inline
+copy alone, which a message whose picture is on disk never holds until its
+request is built -- so a window counted every picture at nothing
+(`mc_llm_window.pictured`).
+
+### 58.2 The edit pop-up shows the message's picture
+
+The message editor (`javascript/mc_message_editor.js`) takes `picture` --
+`{src}`, `{load}` for one fetched first, or `{missing: true}` -- and draws it
+over the words, at most 30% of the room the glass gives the dialog (64 to 280
+pixels), never named when it cannot be shown. A second Edit replaces the
+dialog: the first message's picture, and its "unavailable", are taken off at
+once, and a late answer of the first fetch is dropped (`pictureTicket`). LLM
+Studio hands it the picture Gradio draws in the edit row's chip
+(`editPicture`, `pictureIn`): the row, its words and its picture arrive in one
+update and the picture's element can follow the row by a frame, so the dialog
+waits up to three seconds for it, then says it is unavailable. It also takes
+`textSize`, the conversation's typing size, never under 16 pixels.
+
+### 58.3 Text sizes, the box that grows, and the faces
+
+**Two sizes, this browser's** (`javascript/mc_text_size.js`, shared with the
+panel): Messages and Typing, 12 to 40 pixels, kept per view and kind in
+`localStorage` (and on the page when the browser keeps nothing). **Aa** on the
+header opens them under it (`openTextSizes`): a dialog over the transcript and
+under the sheets, the first slider focused, Escape or a press outside closing
+it. A size is a custom property on `#mc-llm-studio` with an attribute saying one
+is chosen (`data-mc-message-size`, `data-mc-typing-size`); the stylesheet reads
+the message size as Gradio's own `--chatbot-body-text-size` declared on the
+transcript -- nearer than the body, where Gradio's Chatbot writes it -- and the
+typing size on the send box and the edit row's box. Every write is only of what
+changed, because it runs on every update the host makes.
+
+**The Settings page's Conversation text size reaches this tab** at last
+(`mc_assistant_settings.style`), keyed `:not([data-mc-*-size])` so the two never
+apply at once. Its first version lost on a real page: Forge links `style.css`
+before `</body>` (`ui_gradio_extensions.reload_javascript`), after everything
+Gradio draws -- the Settings page's `<style>` among it -- so the box's 16-pixel
+floor, two ids and an element like the Settings rule, won the tie. The `:not`
+is an attribute's weight more.
+
+**The send box grows** a line at a time to 35% of the workspace's measured
+height (`--mc-llm-available`; never under 4.4 em), then scrolls inside itself.
+Gradio fits a box to `max_lines` lines of its own 21 pixels whatever the text
+size, so the old six held a bigger typing size to three or four lines:
+`COMPOSER_MAX_LINES` is 20, and the stylesheet's `max-height` -- which caps an
+inline height whatever its weight -- is the ceiling that holds. Gradio fits a
+box only on `input`, so a new typing size left a box it had sized at the old
+size's height until the next key; `refitTyping` asks Gradio's own listener with
+an `input` that does not bubble. The placeholder is one word, *Message…*: the
+old one said the two keys too and, at a larger size or on a phone, wrapped, so
+an empty box stood two to four lines tall (Chromium counts a wrapped
+placeholder in the text area's scroll height).
+
+**The faces.** `mc_llm_attachments.file_data` gave Gradio `file=...`, and Gradio
+puts the page's root -- which has no slash at its end -- in front of every file
+URL (`processing_utils.add_root_url`), so the address was
+`https://host:7860file=...`: no face ever loaded, and the browser drew the
+picture's alternative text, Gradio's "bot avatar", cut to the circle -- the
+user's "bc". The URL starts with `/file=` now. The letter is drawn at its size
+where Pillow can size its font (10.1 and later), cut to its own ink and centred
+on it; faces drawn by the earlier build are drawn again under a new name
+(`AVATAR_DRAWING`). Gradio pads an avatar's picture six pixels inside the ring it
+draws, which in a circle two letters wide left a twelve-pixel disc: `padding: 0`.
+
+**The bubbles**: rounded 1.15 em with the speaker's own bottom corner tucked in,
+yours a fill a step from the page towards its ink with an edge in the accent,
+the reply the neutral surface; the text box inside the bubble paints nothing.
+The 2 px accent stripe drawn on the text box -- a padding's width in from the
+bubble's edge -- is gone.
+
+### 58.4 The composer: the box on its own line
+
+At the user's word, the composer is a `gr.Column(scale=0)` with the box first,
+the whole width, and the tools in a row under it (`composer-tools`): the
+paperclip and the picture it picked, then the microphone's track and Send
+pushed to the right (`margin-left: auto` on the track), Stop in Send's place.
+`scale=0` because Gradio writes a column's share inline (`flex-grow`), and at 1
+the composer took the transcript's room. The edit row is laid out the same way
+(`gr.Column(scale=0)`, `composer-stack`): *✎ Editing* on a line over its box,
+then the paperclip and the message's picture, Cancel and Save -- Save at the
+right end, where Send is, in the dialog's order. The label was in the tools at
+first, and beside a picture, Cancel and Save the row was wider than a phone.
+Its words had been about nine pixels: Gradio puts an HTML block's classes on
+the block and again on the prose inside it, and the words were a third element
+with the class, so `0.85em` was taken three times; it is taken once now, at
+0.9 em. The edit box grows as the send box does.
+
+On a phone 360 pixels wide the paperclip, a picture, the microphone's track and
+Send came to ten pixels more than the row. The track is a gesture two handles
+across and Send must stay whole, so the picture's chip gives way (`flex: 0 1
+auto`; the picture is cropped to the chip anyway). And Aa on the header had left
+the character's name two letters and an ellipsis at that width: under 400 pixels
+the header's gap and its chips' side padding are smaller, and the name is whole.
+Prompt Studio's and MiniMax's composers are rows still, with the old cap of a
+third of the stage.
+
+**Verified.** `tests/test_llm_thread_pictures.py`,
+`tests/test_llm_studio_pictures_js.py` and `tests/test_assistant_pictures_js.py`
+hold 58.1 (eighty-two mutations each failing one);
+`tests/test_message_editor_js.py`, `tests/test_text_size_js.py`,
+`tests/test_assistant_text_size_js.py`, `tests/test_llm_studio_text_size.py` and
+`tests/test_llm_attachments.py` hold the rest, ninety mutations of 58.2 to 58.4
+each failing a test (four survived a first pass -- a second edit's frame shown
+with the first's picture or its "unavailable", Aa wired three times, which opens
+the panel on a press as once does, and the panel's sizes applied only when
+asked -- and their tests were tightened). On a real Gradio 4.40 page,
+`tests/live/llm_studio_text_size_live.py` (run by
+`tests/test_llm_studio_text_size_live.py` when `MC_GRADIO_PYTHON` is set) builds
+the panel itself with `style.css` linked as Forge links it -- Gradio's `css=`
+prefixes every rule with a heavier copy and drops every `@supports` block, so a
+check through it is not Forge's cascade -- and holds 25 checks on stock Gradio
+and the same 25 on Forge's patched bundle, with one more there that the bundle
+served is Forge's: the faces loaded and whole, the sizes and their
+order against the Settings page and the floor, the sliders, the box growing line
+by line to its share and refitting, the composer and the edit row laid out on a
+desktop and on phones of 412 and 360 pixels, a picture picked on both, the
+header's name, the bubbles light and dark, the strip, and the edit pop-up's
+picture. With the chip's and the header's narrow-phone rules undone, exactly
+their two checks fail. The dock check's composer is rebuilt in the new shape
+and holds on both bundles, and the Conversation check now draws the faces (it
+had stubbed them out, blaming the stand-in for the missing slash). Not run in a
+Gecko build or on the user's machine.

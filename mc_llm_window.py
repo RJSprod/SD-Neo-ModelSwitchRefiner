@@ -40,6 +40,17 @@ What changed, and where each part lives:
 When the start does have to move by itself, it moves far enough that the window
 is three quarters of the room (:data:`STEP`), so it does not move again for
 several messages.
+
+**Which pictures the model sees** is the thread's too (2026-12-06: "an option
+that lets the model see all images in a thread, or just the last one ive
+shared. By default, it should be just the last"): ``pictures`` is ``last`` -- the
+newest picture in the window, with every message until a newer one -- or
+``every`` one, and a thread that has not chosen follows Setup's *Show the model
+every picture* (off: the last). And a picture can be put **out of view**
+(``sight``): the pictures on messages before it are no longer shown to the
+model, which the composer's chip does ("the next message has it already
+attached, but its no visible in the UI ... so it does not get mistakenly
+attached").
 """
 
 from __future__ import annotations
@@ -78,6 +89,10 @@ ALLOWANCE_FLOOR = 192
 the window has to move before it -- at least this, or twice the longest of
 your last few messages."""
 
+LAST, EVERY = "last", "every"
+PICTURE_CHOICES = (LAST, EVERY)
+"""Which of a thread's pictures its requests carry: the newest, or every one."""
+
 SUMMARY_HEAD = "[What happened earlier in this conversation]"
 """The line a compacted thread's summary is sent under, at the end of the system
 prompt and before the thread's emotion."""
@@ -91,7 +106,9 @@ class Window:
 
     ``front`` is the first message sent. ``summary`` stands in for the messages
     before ``upto``. ``ratio`` is the thread's own tokens a character, from the
-    last exact count, for estimating while no server is running.
+    last exact count, for estimating while no server is running. ``pictures`` is
+    the thread's choice of :data:`PICTURE_CHOICES`, ``""`` while it has not
+    chosen; the pictures on messages before ``sight`` are out of view.
     """
 
     front: int = 0
@@ -99,6 +116,8 @@ class Window:
     upto: int = 0
     summary_tokens: int = 0
     ratio: float = 0.0
+    pictures: str = ""
+    sight: int = 0
 
     def to_dict(self) -> dict:
         found = {}
@@ -109,6 +128,10 @@ class Window:
                          summary_tokens=int(self.summary_tokens))
         if self.ratio:
             found["ratio"] = round(float(self.ratio), 5)
+        if self.pictures in PICTURE_CHOICES:
+            found["pictures"] = self.pictures
+        if self.sight:
+            found["sight"] = int(self.sight)
         return found
 
     @classmethod
@@ -125,10 +148,12 @@ class Window:
         ratio = data.get("ratio")
         ratio = float(ratio) if isinstance(ratio, (int, float)) \
             and not isinstance(ratio, bool) and 0 < ratio < 4 else 0.0
+        pictures = data.get("pictures")
         return cls(front=whole("front"), summary=summary.strip(),
                    upto=whole("upto") if summary.strip() else 0,
                    summary_tokens=whole("summary_tokens") if summary.strip() else 0,
-                   ratio=ratio)
+                   ratio=ratio, pictures=pictures if pictures in PICTURE_CHOICES else "",
+                   sight=whole("sight"))
 
 
 # -- the file ---------------------------------------------------------------- #
@@ -216,7 +241,8 @@ def set_summary(character, thread_id, summary: str, upto: int, tokens: int) -> W
 
 def clear(character, thread_id) -> Window:
     """No summary, and the window back to the newest messages that fit. The
-    measured ratio is kept: it is about the thread's words, not its window."""
+    measured ratio is kept: it is about the thread's words, not its window; and
+    so are the pictures it shows, which are the reader's choice."""
     def change(window):
         window.front, window.summary, window.upto, window.summary_tokens = 0, "", 0, 0
 
@@ -242,6 +268,36 @@ def remember_ratio(character, thread_id, ratio: float) -> None:
                      exc_info=True)
 
 
+def set_pictures(character, thread_id, choice: str) -> Window:
+    """The thread's requests carry its newest picture (``last``) or every one."""
+    if choice not in PICTURE_CHOICES:
+        raise ValueError(f"pictures must be one of {', '.join(PICTURE_CHOICES)}")
+
+    def change(window):
+        window.pictures = choice
+
+    return _update(character, thread_id, change)
+
+
+def set_sight(character, thread_id, sight: int) -> Window:
+    """The pictures on messages before ``sight`` are out of view from now on;
+    ``0`` brings every picture back."""
+    def change(window):
+        window.sight = max(int(sight), 0)
+
+    return _update(character, thread_id, change)
+
+
+def sees_every(window: Window) -> bool:
+    """Whether this thread's requests carry every picture in the window: its own
+    choice, else Setup's *Show the model every picture* (off: the newest)."""
+    if window.pictures in PICTURE_CHOICES:
+        return window.pictures == EVERY
+    import mc_llm_vision
+
+    return mc_llm_vision.every_picture()
+
+
 def carry(character, source_thread, made_thread, index) -> None:
     """Give a branch -- the source's messages through ``index`` -- what of the
     source's window still describes it. Never fails a caller."""
@@ -250,7 +306,10 @@ def carry(character, source_thread, made_thread, index) -> None:
         if source == Window():
             return
         last = int(index) if isinstance(index, int) else -1
-        made = Window(ratio=source.ratio)
+        # The thread's choice of pictures goes with it, and so does what was
+        # out of view -- of the messages the branch has.
+        made = Window(ratio=source.ratio, pictures=source.pictures,
+                      sight=min(source.sight, max(last + 1, 0)))
         if source.summary and source.upto <= last + 1:
             made.summary, made.upto = source.summary, source.upto
             made.summary_tokens = source.summary_tokens
@@ -263,6 +322,7 @@ def carry(character, source_thread, made_thread, index) -> None:
             window.front, window.summary = made.front, made.summary
             window.upto, window.summary_tokens = made.upto, made.summary_tokens
             window.ratio = made.ratio
+            window.pictures, window.sight = made.pictures, made.sight
 
         _update(character, made_thread, change)
     except Exception:
@@ -294,6 +354,8 @@ def removed(character, thread_id, index: int, count: int, remaining: int) -> Non
                 window.front -= min(count, window.front - index)
             if window.summary:
                 window.front = max(window.front, window.upto)
+            if index < window.sight:
+                window.sight -= min(count, window.sight - index)
 
         _update(character, thread_id, change)
     except Exception:
@@ -347,18 +409,39 @@ def start_of(window: Window, history) -> int:
     return min(max(window.front, floor(window)), last_kept(history))
 
 
-def stills(history, every_picture: bool = False) -> set:
+def pictured(message) -> bool:
+    """Whether a message has a picture: kept on disk, or inline in an old chat."""
+    return bool(getattr(message, "image_path", "") or getattr(message, "image", ""))
+
+
+def stills(history, every_picture: bool = False, sight: int = 0) -> set:
     """Which messages are sent with their picture: the newest picture, or every
-    one (``prompt_master.chat.prompt.stills_carried``)."""
+    one (``prompt_master.chat.prompt.stills_carried``) -- of those in view, from
+    ``sight`` on.
+
+    Asked of a message's picture whether it is on disk or inline. It asked of
+    the inline copy alone, which a message whose picture is on disk never holds
+    until its request is built, so a window counted every picture at nothing.
+    """
     from prompt_master.chat.prompt import stills_carried
 
-    pictured = [index for index, message in enumerate(history) if message.image]
-    return set(pictured[len(pictured) - stills_carried(len(pictured), every_picture):])
+    found = [index for index, message in enumerate(history)
+             if index >= max(int(sight), 0) and pictured(message)]
+    return set(found[len(found) - stills_carried(len(found), every_picture):])
 
 
-def costs(history, counter, every_picture: bool = False, start: int = 0) -> list:
+def in_view(history, window: Window, every_picture: bool | None = None) -> list:
+    """The messages whose pictures the next request carries, oldest first: the
+    stills in view that are in the window."""
+    every = sees_every(window) if every_picture is None else bool(every_picture)
+    first = start_of(window, history)
+    return sorted(index for index in stills(history, every, window.sight) if index >= first)
+
+
+def costs(history, counter, every_picture: bool = False, start: int = 0,
+          sight: int = 0) -> list:
     """Every message's tokens, from ``start``; 0 before it, where nothing is sent."""
-    carried = stills(history, every_picture)
+    carried = stills(history, every_picture, sight)
     found = [0] * len(history)
     for index in range(max(start, 0), len(history)):
         message = history[index]
@@ -401,6 +484,7 @@ class Plan:
     moved: bool = False
     exact: bool = False
     costs: list = field(default_factory=list)
+    sight: int = 0
 
 
 def _cut(spent: list, front: int, fixed: int, target: float, last: int) -> tuple[int, int]:
@@ -426,7 +510,7 @@ def plan(history, window: Window, counter, fixed: int, context_size: int,
     kept = reserve(history, reply_limit, counter)
     room = max(context - kept, 1)
     front = start_of(window, history)
-    spent = costs(history, counter, every_picture, start=front)
+    spent = costs(history, counter, every_picture, start=front, sight=window.sight)
     total = fixed + sum(spent[front:])
     moved = False
     if total + ahead > room:
@@ -435,7 +519,7 @@ def plan(history, window: Window, counter, fixed: int, context_size: int,
         total -= ahead
         moved = front != start_of(window, history)
     return Plan(front=front, total=total, room=room, reserve=kept, context=context,
-                moved=moved, exact=counter.exact, costs=spent)
+                moved=moved, exact=counter.exact, costs=spent, sight=window.sight)
 
 
 def lookahead(history, window: Window, counter, fixed: int, context_size: int,
@@ -454,7 +538,7 @@ def keep_latest(history, window: Window, counter, keep_tokens: int,
     if not history:
         return 0, 0
     first = floor(window)
-    spent = costs(history, counter, every_picture, start=first)
+    spent = costs(history, counter, every_picture, start=first, sight=window.sight)
     last = last_kept(history)
     front = len(history)
     kept = 0
@@ -466,7 +550,9 @@ def keep_latest(history, window: Window, counter, keep_tokens: int,
     return front, sum(spent[front:])
 
 
-__all__ = ["ALLOWANCE_FLOOR", "Plan", "RESERVE_FLOOR", "RESERVE_NEW", "STEP", "SUMMARY_HEAD",
-           "Window", "allowance", "carry", "clear", "costs", "floor", "for_thread", "forget",
-           "keep_latest", "last_kept", "lookahead", "plan", "remember_ratio", "removed",
-           "reserve", "set_front", "set_summary", "start_of", "summary_block"]
+__all__ = ["ALLOWANCE_FLOOR", "EVERY", "LAST", "PICTURE_CHOICES", "Plan", "RESERVE_FLOOR",
+           "RESERVE_NEW", "STEP", "SUMMARY_HEAD", "Window", "allowance", "carry", "clear",
+           "costs", "floor", "for_thread", "forget", "in_view", "keep_latest", "last_kept",
+           "lookahead", "pictured", "plan", "remember_ratio", "removed", "reserve",
+           "sees_every", "set_front", "set_pictures", "set_sight", "set_summary", "start_of",
+           "stills", "summary_block"]

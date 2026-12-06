@@ -18,6 +18,7 @@ reverting that change and watching the test fail.
 
 from __future__ import annotations
 
+import json
 import re
 
 from test_assistant_js import EDITOR, run
@@ -413,7 +414,208 @@ class TestTheLook:
         assert "--button-primary-background-fill" in rule(".mc-message-editor-done")
 
     def test_the_box_does_not_make_a_phone_zoom(self):
-        assert "font-size: max(16px, 1em)" in rule(".mc-message-editor-text")
+        """Never under 16 pixels, whatever typing size the opener hands it."""
+        assert "font-size: max(16px, var(--mc-message-editor-size, 1em))" \
+            in rule(".mc-message-editor-text")
 
     def test_the_browser_s_prompt_is_never_used(self):
         assert not re.search(r"window\.prompt\s*\(", EDITOR.read_text(encoding="utf-8"))
+
+
+class TestThePicture:
+    """2026-12-06: "add the attached image to the edit pop up when i edit a
+    message i previously sent with an image. I should see that message image in
+    the edit pop up." Shown above the words, never named, and only ever the
+    picture of the edit that is open."""
+
+    @staticmethod
+    def picture_state():
+        return """
+            const picture = () => ({
+                hidden: c().figure.hidden, src: c().picture.getAttribute("src"),
+                alt: c().picture.alt,
+                missing: c().figure.classList.contains("mc-message-editor-figure-missing")});
+        """
+
+    def test_a_message_without_one_shows_no_frame(self):
+        found = run_dialog(self.picture_state() + """
+            editor.open(request());
+            console.log(JSON.stringify(picture()));
+        """)
+
+        assert found["hidden"] is True
+        assert found["src"] is None
+
+    def test_an_address_is_shown_above_the_words(self):
+        found = run_dialog(self.picture_state() + """
+            editor.open(request({picture: {src: "/file=/pictures/a.png"}}));
+            settle().then(() => {
+                const sheet = it().dialog.children[0];
+                const order = sheet.children.map((n) => n.className);
+                console.log(JSON.stringify(Object.assign(picture(), {order})));
+            });
+        """)
+
+        assert found["hidden"] is False
+        assert found["src"] == "/file=/pictures/a.png"
+        assert found["alt"] == "This message’s picture"
+        assert found["missing"] is False
+        assert found["order"].index("mc-message-editor-figure") \
+            < found["order"].index("mc-message-editor-text"), "above the words"
+
+    def test_a_picture_fetched_first_is_shown_when_it_arrives(self):
+        found = run_dialog(self.picture_state() + """
+            let answer;
+            editor.open(request({picture: {load: () => new Promise((r) => { answer = r; }),
+                                           alt: "Ada’s picture"}}));
+            const before = picture();
+            answer("blob:the-picture");
+            settle().then(() => console.log(JSON.stringify({before, after: picture()})));
+        """)
+
+        assert found["before"]["hidden"] is False and found["before"]["src"] is None
+        assert found["after"]["src"] == "blob:the-picture"
+        assert found["after"]["alt"] == "Ada’s picture"
+
+    def test_a_picture_that_cannot_be_had_says_so_without_naming_anything(self):
+        found = run_dialog(self.picture_state() + """
+            const results = {};
+            editor.open(request({picture: {load: () => Promise.reject(new Error("403"))}}));
+            settle().then(() => {
+                results.refused = picture();
+                editor.open(request({picture: {missing: true}}));
+                results.gone = picture();
+                editor.open(request({picture: {load: () => ""}}));
+                return settle();
+            }).then(() => {
+                results.empty = picture();
+                editor.open(request({picture: {load: () => { throw new Error("no"); }}}));
+                results.threw = picture();
+                console.log(JSON.stringify(results));
+            });
+        """)
+
+        for case in ("refused", "gone", "empty", "threw"):
+            assert found[case]["missing"] is True, case
+            assert found[case]["hidden"] is False, case
+            assert found[case]["src"] is None, case
+
+    def test_a_picture_that_will_not_decode_says_so_too(self):
+        found = run_dialog(self.picture_state() + """
+            editor.open(request({picture: {src: "/file=/gone.png"}}));
+            settle().then(() => {
+                c().picture.handlers.error.forEach((fn) => fn({}));
+                console.log(JSON.stringify(picture()));
+            });
+        """)
+
+        assert found["missing"] is True and found["src"] is None
+
+    def test_a_late_picture_of_an_edit_given_up_is_not_shown_on_the_next(self):
+        """The first edit's fetch answers after a second edit opened on a
+        message without a picture: the second shows no frame, and nothing of
+        the first's."""
+        found = run_dialog(self.picture_state() + """
+            let late;
+            editor.open(request({picture: {load: () => new Promise((r) => { late = r; })}}));
+            editor.open(request({text: "another"}));
+            late("blob:first");
+            settle().then(() => console.log(JSON.stringify(picture())));
+        """)
+
+        assert found["hidden"] is True
+        assert found["src"] is None
+
+    def test_a_second_edit_shows_nothing_of_the_first_s_picture_while_its_own_comes(self):
+        """Edit on another message replaces the dialog: until the second
+        message's picture arrives, its frame is empty -- never the first
+        message's picture under the second message's words."""
+        found = run_dialog(self.picture_state() + """
+            editor.open(request({picture: {src: "/file=/first.png"}}));
+            settle().then(() => {
+                editor.open(request({text: "another",
+                                     picture: {load: () => new Promise(() => undefined)}}));
+                return settle();
+            }).then(() => console.log(JSON.stringify(picture())));
+        """)
+
+        assert found["hidden"] is False
+        assert found["src"] is None
+        assert found["missing"] is False
+
+    def test_a_picture_after_one_that_was_gone_is_not_said_to_be_gone(self):
+        found = run_dialog(self.picture_state() + """
+            editor.open(request({picture: {missing: true}}));
+            settle().then(() => {
+                editor.open(request({text: "another", picture: {src: "/file=/b.png"}}));
+                return settle();
+            }).then(() => console.log(JSON.stringify(picture())));
+        """)
+
+        assert found["missing"] is False
+        assert found["src"] == "/file=/b.png"
+
+    def test_a_picture_arriving_fits_the_dialog_again(self):
+        found = run_dialog("""
+            editor.open(request({picture: {src: "/file=/a.png"}}));
+            let fitted = 0;
+            it().fit = () => { fitted += 1; };
+            c().picture.handlers.load.forEach((fn) => fn({}));
+            it().cancel();
+            c().picture.handlers.load.forEach((fn) => fn({}));
+            console.log(JSON.stringify({fitted}));
+        """)
+
+        assert found == {"fitted": 1}, "once while open, never once closed"
+
+    def test_the_picture_takes_a_share_of_the_room_and_leaves_the_words_theirs(self):
+        def height(glass):
+            found = run_dialog("""
+                editor.open(request({picture: {src: "/file=/a.png"}}));
+                console.log(JSON.stringify({most: c().picture.style.maxHeight}));
+            """, viewport={"offsetLeft": 0, "offsetTop": 0, "width": 390, "height": glass})
+            return int(found["most"][:-2])
+
+        assert height(800) == round(min(280, (800 - 32) * 0.3))
+        assert height(2000) == 280, "never more than a fair look"
+        assert height(200) == 64, "never less than a thumbnail"
+
+    def test_it_is_drawn_whole_and_a_hidden_frame_stays_hidden(self):
+        assert "object-fit: contain" in rule(".mc-message-editor-picture")
+        assert "display: none !important" in rule(".mc-message-editor-figure[hidden]")
+        assert "display: block" in rule(
+            ".mc-message-editor-figure-missing .mc-message-editor-picture-note")
+
+
+class TestTheTypingSize:
+    """The words are typed at the conversation's typing size: the box an edit
+    is typed in is the box the message was typed in, and never under 16."""
+
+    def size(self, value):
+        found = run_dialog(f"""
+            editor.open(request({{textSize: {json.dumps(value)}}}));
+            console.log(JSON.stringify({{size: it().dialog.style.getPropertyValue(
+                "--mc-message-editor-size")}}));
+        """)
+        return found["size"]
+
+    def test_the_opener_s_size_is_the_box_s(self):
+        assert self.size(22) == "22px"
+
+    def test_never_under_the_floor_and_never_past_the_ceiling(self):
+        assert self.size(12) == "16px"
+        assert self.size(400) == "48px"
+
+    def test_none_given_is_the_page_s_own(self):
+        assert self.size(None) == ""
+        assert self.size(0) == ""
+
+    def test_a_second_open_without_one_lets_the_first_s_go(self):
+        found = run_dialog("""
+            editor.open(request({textSize: 24}));
+            editor.open(request());
+            console.log(JSON.stringify({size: it().dialog.style.getPropertyValue(
+                "--mc-message-editor-size")}));
+        """)
+
+        assert found == {"size": ""}

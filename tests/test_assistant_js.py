@@ -1330,18 +1330,22 @@ class TestLeavingTheEnd:
 
     def test_only_reaching_the_very_end_docks_again(self):
         """Coming most of the way down is still reading; the end is the end.
-        And from the end, any scroll up -- a scrollbar nudge -- leaves."""
+        And from the end, any scroll up the reader makes -- a scrollbar nudge
+        -- leaves."""
         found = run(TRANSCRIPT + """
             const transcript = fakeTranscript();
             const shell = shellWith(transcript);
             shell.renderTranscript(conversationOf(20));
+            shell.wheelTranscript({deltaY: -100, deltaMode: 0});
             transcript.scrollTop = 0; shell.scrolledTranscript();
             const far = shell.following;
             transcript.scrollTop = bottom(transcript) - 60; shell.scrolledTranscript();
             const near = shell.following;
             transcript.scrollTop = bottom(transcript); shell.scrolledTranscript();
             const end = shell.following;
+            shell.pressTranscript({pointerType: "mouse"});                // on the scroll bar
             transcript.scrollTop -= 30; shell.scrolledTranscript();   // a scrollbar nudge
+            shell.releaseTranscript();
             console.log(JSON.stringify({far, near, end, nudged: shell.following}));
         """)
 
@@ -1399,6 +1403,140 @@ class TestDockedUntilTheReaderScrolls:
         assert found["top"] == found["end"] == 520
         assert found["jump"] is True
 
+    def test_a_scroll_with_no_hand_heard_is_never_the_readers(self):
+        """The first build of this rule took a scroll that came with the box
+        and its content as they were for the reader's -- a scroll bar in a
+        browser that tells the page nothing of the press. The user, after it
+        undocked them as they typed: "it should not be any other event but me
+        touching the screen, dpad, or scroll wheel. No other event should un
+        dock it." """
+        found = run(TRANSCRIPT + HAND + """
+            const transcript = fakeTranscript();
+            const shell = shellWith(transcript);
+            shell.renderTranscript(conversationOf(20));
+            transcript.scrollTop -= 200;
+            shell.scrolledTranscript();
+            console.log(JSON.stringify({following: shell.following, top: transcript.scrollTop,
+                                        end: bottom(transcript), jump: shell.nodes.jump.hidden}));
+        """)
+
+        assert found == {"following": True, "top": 700, "end": 700, "jump": True}
+
+    def test_a_box_that_fits_itself_is_not_the_reader_leaving(self):
+        """A text box that fits itself to what is typed shrinks for an
+        instant and grows back in one go; in between the transcript is taller
+        and the browser pulls its scroll into range, and after it the
+        transcript is its own size again, a few pixels short of its end."""
+        found = run(TRANSCRIPT + HAND + """
+            const transcript = fakeTranscript();
+            const shell = shellWith(transcript);
+            shell.renderTranscript(conversationOf(20));
+            transcript.clientHeight = 140;                    // the box at one line
+            transcript.scrollTop = transcript.scrollTop;      // kept in range
+            transcript.clientHeight = 100;                    // and grown back
+            const fitted = {top: transcript.scrollTop, end: bottom(transcript)};
+            shell.scrolledTranscript();
+            console.log(JSON.stringify({fitted, following: shell.following,
+                                        top: transcript.scrollTop, jump: shell.nodes.jump.hidden}));
+        """)
+
+        assert found["fitted"] == {"top": 660, "end": 700}, "the scroll the old rule read"
+        assert found["following"] is True and found["top"] == 700 and found["jump"] is True
+
+    def test_a_press_holds_for_as_long_as_it_is_down_and_letting_go_follows(self):
+        """A press on the scroll bar's thumb can rest longer than a hold
+        before it drags; the drag is still the reader's. A reply that landed
+        under a press that was let go is followed a moment later; a finger's
+        press holds no longer than the finger is heard."""
+        found = run(TRANSCRIPT + HAND + """
+            const transcript = fakeTranscript();
+            const shell = shellWith(transcript);
+            shell.renderTranscript(conversationOf(20));
+            shell.pressTranscript({pointerType: "mouse"});
+            wait(1000);
+            shell.renderTranscript(conversationOf(21));
+            const resting = transcript.scrollTop < bottom(transcript);
+            shell.releaseTranscript();
+            const released = transcript.scrollTop < bottom(transcript);
+            wait(400);
+            const followed = transcript.scrollTop === bottom(transcript);
+            shell.pressTranscript({pointerType: "mouse"});
+            wait(1000);
+            transcript.scrollTop -= 100;                      // the drag, after the rest
+            shell.scrolledTranscript();
+            const dragged = shell.following;
+            shell.releaseTranscript();
+            wait(400);
+            shell.toLatest();
+            shell.pressTranscript({pointerType: "touch"});
+            wait(400);
+            shell.renderTranscript(conversationOf(23));
+            console.log(JSON.stringify({resting, released, followed, dragged,
+                                        finger: transcript.scrollTop === bottom(transcript)}));
+        """)
+
+        assert found == {"resting": True, "released": True, "followed": True,
+                         "dragged": False, "finger": True}
+
+    def test_a_press_held_still_sets_no_timer_going(self):
+        """Its release lets go of it: nothing waits on a clock meanwhile."""
+        found = run(TRANSCRIPT + HAND + """
+            const transcript = fakeTranscript();
+            const shell = shellWith(transcript);
+            shell.renderTranscript(conversationOf(20));
+            shell.pressTranscript({pointerType: "mouse"});
+            wait(1000);
+            shell.renderTranscript(conversationOf(21));
+            wait(1000);
+            const pending = timers.length;
+            shell.releaseTranscript();
+            console.log(JSON.stringify({pending, after: timers.length}));
+        """)
+
+        assert found == {"pending": 0, "after": 1}
+
+    def test_jump_to_latest_and_another_conversation_drop_a_press_still_down(self):
+        """A press the page never heard let go of must not hold the transcript
+        past the reader asking for the latest, or past another conversation."""
+        found = run(TRANSCRIPT + HAND + """
+            const transcript = fakeTranscript();
+            const shell = shellWith(transcript);
+            shell.renderTranscript(conversationOf(20, "e1"));
+            shell.pressTranscript({pointerType: "mouse"});
+            shell.toLatest();
+            shell.renderTranscript(conversationOf(22, "e1"));
+            const jumped = transcript.scrollTop === bottom(transcript);
+            shell.pressTranscript({pointerType: "mouse"});
+            shell.renderTranscript(conversationOf(30, "e2"));
+            console.log(JSON.stringify({jumped, opened: transcript.scrollTop === bottom(transcript)}));
+        """)
+
+        assert found == {"jumped": True, "opened": True}
+
+    def test_a_scroll_down_to_the_end_docks_whoever_made_it(self):
+        """A scroll bar in a browser that tells the page nothing of the press,
+        a search that went to the last word: there is nothing to lose by
+        following from the end."""
+        found = run(TRANSCRIPT + HAND + """
+            const transcript = fakeTranscript();
+            const shell = shellWith(transcript);
+            shell.renderTranscript(conversationOf(20));
+            shell.wheelTranscript({deltaY: -100, deltaMode: 0});
+            transcript.scrollTop -= 300;
+            shell.scrolledTranscript();
+            wait(400);
+            const reading = shell.following;
+            transcript.scrollTop += 100;
+            shell.scrolledTranscript();
+            const lower = shell.following;
+            transcript.scrollTop = bottom(transcript);
+            shell.scrolledTranscript();
+            console.log(JSON.stringify({reading, lower, there: shell.following,
+                                        jump: shell.nodes.jump.hidden}));
+        """)
+
+        assert found == {"reading": False, "lower": False, "there": True, "jump": True}
+
     def test_ctrl_and_the_wheel_zoom_and_hold_nothing(self):
         """A touchpad's pinch arrives as a wheel with Ctrl held."""
         found = run(TRANSCRIPT + HAND + """
@@ -1444,8 +1582,10 @@ class TestDockedUntilTheReaderScrolls:
             const transcript = fakeTranscript();
             const shell = shellWith(transcript);
             shell.renderTranscript(conversationOf(20));
+            shell.wheelTranscript({deltaY: -100, deltaMode: 0});
             transcript.scrollTop -= 30;
             shell.scrolledTranscript();
+            wait(400);
             transcript.clientHeight = 130;                    // the end comes to the reader
             const undocked = shell.following;
             shell.touchTranscript({touches: [{clientY: 300}, {clientY: 500}]}, true);
@@ -1599,8 +1739,10 @@ class TestDockedUntilTheReaderScrolls:
             const transcript = fakeTranscript();
             const shell = shellWith(transcript);
             shell.renderTranscript(conversationOf(20));
+            shell.wheelTranscript({deltaY: -100, deltaMode: 0});
             transcript.scrollTop -= 30;
             shell.scrolledTranscript();
+            wait(400);
             transcript.clientHeight = 130;
             shell.touchTranscript({touches: [{clientY: 300}]}, true);
             const two = shell.touchTranscript({touches: [{clientY: 280}, {clientY: 600}]}, false);
@@ -1618,6 +1760,7 @@ class TestDockedUntilTheReaderScrolls:
             const shell = shellWith(transcript);
             shell.renderTranscript(conversationOf(20));
             const docked = transcript.style.overflowAnchor;
+            shell.wheelTranscript({deltaY: -100, deltaMode: 0});
             transcript.scrollTop -= 200;
             shell.scrolledTranscript();
             const reading = transcript.style.overflowAnchor;
@@ -3168,9 +3311,9 @@ class TestFreeFloat:
         """, sources=("shell",))
 
         assert found["labels"] == ["Chat · Ada", "New thread", "Threads", "More",
-                                   "Composer", "Auto Attach", "Send to Generate",
-                                   "Panel", "Free Float Button", "Free Float Panel",
-                                   "Tab Bar in Focus",
+                                   "Composer", "Auto Attach", "Pictures", "Send to Generate",
+                                   "Panel", "Text size", "Free Float Button",
+                                   "Free Float Panel", "Tab Bar in Focus",
                                    "Tap Outside to Close", "Transpose View", "Models",
                                    "Warm LoRA", "Cold LoRA",
                                    "Unload All Models", "Unload LLM"]

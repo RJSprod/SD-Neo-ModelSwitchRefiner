@@ -142,6 +142,13 @@ SET_INJECTION = "set_injection"
 system prompt tells the model them -- each only when given. Kept beside the
 thread, so it asks for no revision and changes none; a change of what the
 system prompt says reads the conversation again under it in the background."""
+SET_PICTURES = "set_pictures"
+"""Which of this thread's pictures the model sees (:mod:`mc_llm_window`):
+``pictures``, ``last`` -- the newest picture in the window -- or ``every`` one;
+and ``sight``, ``now`` to put every picture in the thread so far out of view
+(the composer's ✕ on a picture still in view) or ``all`` to bring them back.
+Kept beside the thread, so it asks for no revision and changes none; a change
+reads the conversation again under it in the background."""
 SET_CONTROL_VECTOR = "set_control_vector"
 """The control vector the language model is started with (:mod:`mc_llm_control_vector`):
 ``vector``, a file's name or empty for none, its ``strength`` and its layers,
@@ -153,7 +160,7 @@ ACTIONS = (CREATE_THREAD, SEND, EDIT_MESSAGE, REGENERATE, CONTINUE, RESEND_FROM_
            BRANCH, SELECT_VERSION, DROP_VERSION, DELETE_MESSAGE, DELETE_FROM,
            RENAME_THREAD, SET_RESPONSE_PREFIX, DELETE_THREAD, RESTORE_TO_DRAFT, STOP,
            SET_EMOTION, SET_START_WITH, SET_EMOTION_MODE, SET_WINDOW, COMPACT, CLEAR_WINDOW,
-           CANCEL_COMPACT, SET_INJECTION, SET_CONTROL_VECTOR)
+           CANCEL_COMPACT, SET_INJECTION, SET_CONTROL_VECTOR, SET_PICTURES)
 """Every command, and nothing else is one.
 
 Adding to this tuple is a compatible change; renaming anything in it is not,
@@ -385,7 +392,7 @@ def _expected(raw, action: str):
     if raw is None:
         if action in (CREATE_THREAD, STOP, SET_EMOTION, SET_START_WITH, SET_EMOTION_MODE,
                       SET_WINDOW, COMPACT, CLEAR_WINDOW, CANCEL_COMPACT, SET_INJECTION,
-                      SET_CONTROL_VECTOR):
+                      SET_CONTROL_VECTOR, SET_PICTURES):
             return None
         raise Refused(INVALID_INPUT, "expected_revision is required.")
     if not isinstance(raw, dict):
@@ -454,6 +461,10 @@ def _payload(raw, action: str) -> dict:
             found[name] = raw.get(name)
     if "vector" in raw:
         found["vector"] = _text(raw.get("vector"), "vector", 512)
+    if "pictures" in raw:
+        found["pictures"] = _text(raw.get("pictures"), "pictures", 16)
+    if "sight" in raw:
+        found["sight"] = _text(raw.get("sight"), "sight", 16)
     if "strength" in raw:
         strength = raw.get("strength")
         if isinstance(strength, bool) or not isinstance(strength, (int, float)) \
@@ -757,6 +768,8 @@ def _dispatch(envelope: Envelope, scope: str) -> dict:
         return _set_injection(envelope)
     if envelope.action == SET_CONTROL_VECTOR:
         return _set_control_vector(envelope)
+    if envelope.action == SET_PICTURES:
+        return _set_pictures(envelope)
     if envelope.action in GENERATING:
         import mc_llm_conversation_ops as ops
 
@@ -1195,7 +1208,7 @@ def _window_command(envelope: Envelope) -> dict:
         history = list(conversation.messages)
         front, kept = mc_llm_window.keep_latest(
             history, before, mc_llm_tokens.for_server(before.ratio), keep,
-            ops._every_picture())
+            ops._every_picture(key))
         after = mc_llm_window.set_front(key.character, key.thread_id, front)
         extra["kept"] = {"messages": len(history) - front, "tokens": kept}
     if after.to_dict() != before.to_dict():
@@ -1205,6 +1218,49 @@ def _window_command(envelope: Envelope) -> dict:
     publish(CONVERSATION_CHANGED, key, revision=revision, kind_detail="window")
     extra["context"] = _context_of(key)
     return _accepted(envelope, key, revision, extra=extra)
+
+
+PICTURES_SIGHT = ("now", "all")
+"""``sight`` in :data:`SET_PICTURES`: every picture so far out of view, or all back."""
+
+
+def _set_pictures(envelope: Envelope) -> dict:
+    """Choose which of the thread's pictures the model sees, or put the ones in
+    the thread so far out of view. Writes nothing in the thread; its revision is
+    answered back unchanged, with the thread's reading as it is now.
+
+    Taken while a reply is being written: that reply was built already, and the
+    change is the next one's -- a picture put out of view as the next message
+    is typed should not have to wait for the reply above it.
+    """
+    import mc_llm_conversation_ops as ops
+    import mc_llm_window
+
+    store = chats()
+    key = envelope.conversation
+    conversation, raw = store_module.read(store, key)
+    revision = store_module.token_of(conversation, raw)
+    choice = envelope.payload.get("pictures")
+    sight = envelope.payload.get("sight")
+    if choice is None and sight is None:
+        raise Refused(INVALID_INPUT, "Say which pictures the model sees.")
+    if choice is not None and choice not in mc_llm_window.PICTURE_CHOICES:
+        raise Refused(INVALID_INPUT, "pictures must be last or every.")
+    if sight is not None and sight not in PICTURES_SIGHT:
+        raise Refused(INVALID_INPUT, "sight must be now or all.")
+    before = mc_llm_window.for_thread(key.character, key.thread_id)
+    after = before
+    if choice is not None:
+        after = mc_llm_window.set_pictures(key.character, key.thread_id, choice)
+    if sight is not None:
+        after = mc_llm_window.set_sight(key.character, key.thread_id,
+                                        len(conversation.messages) if sight == "now" else 0)
+    if after.to_dict() != before.to_dict():
+        # Another set of pictures is a new front for every later prompt: read
+        # the conversation again under it now, in the background.
+        ops.rewarm(key)
+    publish(CONVERSATION_CHANGED, key, revision=revision, kind_detail="pictures")
+    return _accepted(envelope, key, revision, extra={"context": _context_of(key)})
 
 
 def _branch(envelope: Envelope) -> dict:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 
 import pytest
 
@@ -489,9 +490,96 @@ class TestTheFacesBesideTheMessages:
         is copied out of the folder the user can edit."""
         found = attachments.file_data(attachments.default_avatar("Ada"))
 
-        assert found["url"].startswith("file=")
+        assert found["url"].startswith("/file=")
         assert found["path"].endswith(".png")
         assert found["meta"] == {"_type": "gradio.FileData"}
+
+    def test_the_face_still_names_the_file_once_gradio_puts_its_root_in_front(self, root):
+        """Gradio joins the page's root and a file URL with nothing between
+        (``processing_utils.add_root_url``), and the root has no slash at its
+        end. Without a slash of its own the face was ``http://host:7860file=...``,
+        a picture that never loaded, and the browser drew Gradio's alternative
+        text in its place -- "bot avatar", cut to the circle as "bc"."""
+        from urllib.parse import unquote, urlsplit
+
+        found = attachments.file_data(attachments.default_avatar("Ada"))
+        for page_root in ("http://127.0.0.1:7860", "https://forge.example:7861/sub"):
+            joined = urlsplit(page_root + found["url"])
+            assert joined.netloc == urlsplit(page_root).netloc
+            assert joined.path.startswith(urlsplit(page_root).path + "/file=")
+            assert unquote(joined.path).endswith(Path(found["path"]).as_posix())
+
+    def test_the_letter_is_whole_and_centred_inside_the_disc(self, root):
+        """The letter is cut to its own ink and centred, so none of it can fall
+        outside the circle the page clips the face to."""
+        from PIL import Image
+
+        for name in ("Ada", "Bob", "gwen", "Quill", "Wolf", "Mia"):
+            face = Image.open(attachments.default_avatar(name)).convert("RGBA")
+            size = face.width
+            ink = [(x, y) for y in range(size) for x in range(size)
+                   if min(face.getpixel((x, y))[:3]) > 200]
+            assert ink, name
+            left, right = min(x for x, _ in ink), max(x for x, _ in ink)
+            top, bottom = min(y for _, y in ink), max(y for _, y in ink)
+            middle = (size - 1) / 2
+            assert abs((left + right) / 2 - middle) <= 3, name
+            assert abs((top + bottom) / 2 - middle) <= 3, name
+            # Every corner of the letter's box is well inside the circle.
+            for x, y in ((left, top), (right, top), (left, bottom), (right, bottom)):
+                assert ((x - middle) ** 2 + (y - middle) ** 2) ** 0.5 < middle - 4, name
+            # And it is a letter's size, not a speck: about half the disc.
+            assert size * 0.3 <= max(right - left, bottom - top) <= size * 0.5, name
+
+    def test_a_face_drawn_by_an_earlier_build_is_drawn_again(self, root):
+        """A face is drawn once and kept, so the better drawing needs a name of
+        its own: the earlier build's small bitmap scaled up stays on disk, and
+        is not what the transcript shows."""
+        initial = attachments._initial("Ada")
+        earlier = (root / attachments.AVATARS_DIRNAME
+                   / f"{initial.lower()}-{attachments._tint('Ada'):06x}.png")
+        earlier.parent.mkdir(parents=True, exist_ok=True)
+        earlier.write_bytes(b"an earlier drawing")
+
+        found = attachments.default_avatar("Ada")
+
+        assert found != earlier and found.is_file()
+        assert found.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    def test_the_letter_is_drawn_at_its_size_where_pillow_can(self, root, monkeypatch):
+        """A small bitmap scaled up six times is a soft letter; Pillow 10.1 and
+        later size their own font, and the letter is drawn at its size."""
+        from PIL import ImageFont
+
+        asked = []
+        plain = ImageFont.load_default
+
+        def spy(*args, **kwargs):
+            asked.append(kwargs.get("size", args[0] if args else None))
+            return plain(*args, **kwargs)
+
+        monkeypatch.setattr(ImageFont, "load_default", spy)
+        attachments._glyph("B", 58)
+
+        assert asked and asked[0] is not None and asked[0] >= 58
+
+    def test_a_pillow_that_cannot_size_its_font_still_draws_the_letter(self, root, monkeypatch):
+        """Pillow before 10.1 has one bitmap font and no ``size``: the letter is
+        drawn small and scaled, softer but whole."""
+        from PIL import ImageFont
+
+        plain = ImageFont.load_default
+
+        def unsized(*args, **kwargs):
+            if args or kwargs:
+                raise TypeError("load_default() takes 0 positional arguments")
+            return plain()
+
+        monkeypatch.setattr(ImageFont, "load_default", unsized)
+        glyph = attachments._glyph("B", 58)
+
+        assert glyph is not None
+        assert max(glyph.size) == 58
 
     def test_nothing_is_handed_over_for_a_file_that_is_not_there(self, root):
         assert attachments.file_data(None) is None

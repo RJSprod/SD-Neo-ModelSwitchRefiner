@@ -289,7 +289,7 @@ _fitted: dict = {}
 _fitted_guard = threading.Lock()
 
 
-def markup(recorded: str, alt: str = "") -> str:
+def markup(recorded: str, alt: str = "", css_class: str = "mc-llm-attached") -> str:
     """One stored picture, as the transcript should show it.
 
     An ``<img>`` through the host's own ``file=`` route and never a ``data:``
@@ -307,7 +307,7 @@ def markup(recorded: str, alt: str = "") -> str:
     allow(found)
     source = quote(found.as_posix(), safe="/:")
     label = _escape(alt or "attached image")
-    return f'<img src="file={source}" alt="{label}" class="mc-llm-attached">'
+    return f'<img src="file={source}" alt="{label}" class="{_escape(css_class)}">'
 
 
 _allowed: set = set()
@@ -335,6 +335,12 @@ AVATAR_SIZE = 128
 """How large a drawn face is. Twice the size it is ever shown at, so it stays
 crisp on a display that doubles everything."""
 
+AVATAR_DRAWING = "v2"
+"""Which drawing a face's file holds, in its name. A face is drawn once and kept,
+so a better drawing needs a name of its own or the old files are shown for
+ever: ``v2`` is the letter drawn at its size rather than a small bitmap scaled
+up (2026-12-06)."""
+
 
 def avatar_root() -> Path:
     return mc_llm_paths.data_root() / AVATARS_DIRNAME
@@ -349,6 +355,14 @@ def file_data(path) -> dict | None:
     code path for the initial build and for a later change of face, and nothing
     is copied -- the file is served where it already is, which is the folder the
     user can go and edit.
+
+    The URL starts with a slash, as Gradio's own do. Gradio puts the page's root
+    in front of every file URL in what it sends the browser
+    (``processing_utils.add_root_url``: the root, then the URL, nothing between)
+    and the root has no slash at its end, so ``file=...`` became
+    ``https://host:7860file=...`` -- a picture that never loads, and in its place
+    the browser drew the image's alternative text, Gradio's "bot avatar", cut
+    to the circle: the "bc" the user saw beside every reply (2026-12-06).
     """
     if path is None:
         return None
@@ -356,7 +370,7 @@ def file_data(path) -> dict | None:
     if not found.is_file():
         return None
     allow(found)
-    return {"path": str(found), "url": f"file={quote(found.as_posix(), safe='/:')}",
+    return {"path": str(found), "url": f"/file={quote(found.as_posix(), safe='/:')}",
             "orig_name": found.name, "mime_type": None, "size": None,
             "is_stream": False, "meta": {"_type": "gradio.FileData"}}
 
@@ -391,7 +405,7 @@ def default_avatar(label: str, shift: int = 0) -> Path | None:
     """
     initial = _initial(label)
     tint = _tint(label, shift)
-    destination = avatar_root() / f"{initial.lower()}-{tint:06x}.png"
+    destination = avatar_root() / f"{initial.lower()}-{tint:06x}-{AVATAR_DRAWING}.png"
     if destination.is_file():
         return destination
     try:
@@ -445,26 +459,37 @@ def _draw(destination: Path, initial: str, tint: int) -> None:
 
 
 def _glyph(initial: str, wanted: int):
-    """One letter, at whatever size is asked for, from the font that is there.
+    """One letter, ``wanted`` pixels at its largest, cut to its own ink.
 
-    Pillow's built-in font is a bitmap of one size, and asking it for another
-    needs a Pillow new enough to have grown the argument. So the letter is drawn
-    at the size the font has and then scaled, which works on every Pillow and
-    costs a slightly soft edge on a disc nobody is reading closely.
+    Drawn at its size from Pillow's own font where Pillow can size it (10.1 and
+    later carry a scalable default), which is a letter as crisp as the disc;
+    else from the one-size bitmap Pillow always has, drawn small and scaled,
+    which works on every Pillow and costs a soft edge. Either way it is cut to
+    the box its ink fills and scaled to fit ``wanted``, so :func:`_draw` centres
+    the letter itself and not the font's line, and no part of it can fall
+    outside the disc.
     """
     from PIL import Image, ImageDraw, ImageFont
 
+    font, tile = None, 64
     try:
-        font = ImageFont.load_default()
+        font, tile = ImageFont.load_default(size=wanted * 2), wanted * 4
+    except TypeError:
+        pass
     except Exception:
-        return None
-    tile = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    ImageDraw.Draw(tile).text((32, 32), initial, font=font, anchor="mm",
-                              fill=(255, 255, 255, 235))
-    box = tile.getbbox()
+        logger.debug("Model Chain: the scalable font could not be read", exc_info=True)
+    if font is None:
+        try:
+            font = ImageFont.load_default()
+        except Exception:
+            return None
+    canvas = Image.new("RGBA", (tile, tile), (0, 0, 0, 0))
+    ImageDraw.Draw(canvas).text((tile // 2, tile // 2), initial, font=font, anchor="mm",
+                                fill=(255, 255, 255, 235))
+    box = canvas.getbbox()
     if box is None:
         return None
-    cropped = tile.crop(box)
+    cropped = canvas.crop(box)
     scale = wanted / max(cropped.width, cropped.height)
     return cropped.resize((max(1, int(cropped.width * scale)),
                            max(1, int(cropped.height * scale))),

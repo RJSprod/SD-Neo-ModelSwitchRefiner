@@ -102,16 +102,29 @@
     // a wheel turned up, a finger, a press, a key that reads back -- is not a
     // scroll: a tap trembles, a pinch and a Ctrl+wheel zoom the page, a key
     // can be a button's. It holds the transcript still for HOLD_MS after it
-    // was last heard (`hold`), so a reply arriving meanwhile is not followed
+    // was last heard (`hold`), and a mouse's or a pen's press for as long as
+    // it is down (`handDown`), so a reply arriving meanwhile is not followed
     // out from under a scroll that is starting, and the scroll it makes, if
-    // it makes one, is what undocks (`scrolled`). A scroll that came with the
-    // box or its content changed is the layout's, not the reader's -- a
-    // window resized or turned, the page zoomed, a picture or a formula that
-    // grew, the browser keeping the scroll in range -- and docked, the
-    // transcript goes back to its end for it, as it does for every change of
-    // size (`wireTranscript`'s observers). While docked the browser's scroll
-    // anchoring is off (`paintDock`): its whole work is moving the scroll
-    // when content above the fold changes, and that moved it upward.
+    // it makes one, is what undocks (`scrolled`).
+    //
+    // Every other scroll is the layout's, whatever it looks like, and docked,
+    // the transcript goes back to its end for it, as it does for every change
+    // of size (`wireTranscript`'s observers). That is the user's word, after
+    // the first build of this rule still lost the dock (2026-12-06): "i only
+    // want the docking to stop when i explicitly scroll away, it should not be
+    // any other event but me touching the screen, dpad, or scroll wheel. No
+    // other event should un dock it." The first build also took a scroll
+    // with the box and its content as they were for the reader's, and the
+    // composer made exactly that on every key: Gradio's Textbox fits itself
+    // by setting its height to one pixel, reading its scroll height and
+    // setting it back, all in one go (its `resize`), and in between the
+    // transcript is taller by the composer and the browser pulls its scroll
+    // into range -- so after a key the transcript was the same size as before
+    // and a few pixels short of its end, which read as the reader leaving
+    // (found on a real Gradio 4.40 page, tests/live/llm_studio_dock_live.py).
+    // While docked the browser's scroll anchoring is off (`paintDock`): its
+    // whole work is moving the scroll when content above the fold changes,
+    // and that moved it upward.
     //
     // There is no slack. This used to count the last 100 px as "the end", to
     // agree with Gradio's own Chatbot -- and both of them put a reader who had
@@ -237,8 +250,9 @@
         return timing && typeof timing.now === "function" ? timing.now() : Date.now();
     }
 
-    // A key whose own work is scrolling back, pressed on the transcript and
-    // not in a box being typed in.
+    // A key whose own work is scrolling back -- a keyboard's or a remote's
+    // d-pad -- pressed on the transcript or with nothing focused, and not in a
+    // box being typed in.
     function readsBack(event) {
         if (!event || event.ctrlKey || event.metaKey || event.altKey) return false;
         const field = event.target;
@@ -269,8 +283,9 @@
         // opened, and a thread opens at its newest message.
         const state = {pinned: true, offset: target.scrollTop, last: target.scrollTop,
                        height: target.scrollHeight, box: target.clientHeight,
-                       touchY: null, heldUntil: 0, timer: false};
+                       touchY: null, heldUntil: 0, pressing: false, timer: false, target};
         target.mcLlmAnchor = state;
+        wireHands();
         target.addEventListener("scroll", function () {
             scrolled(state, target);
         }, {passive: true});
@@ -300,8 +315,8 @@
         }, {passive: true});
         // A press: on a scroll bar, before it is dragged; on a message, before
         // its row opens.
-        target.addEventListener("pointerdown", function () {
-            hold(state, target);
+        target.addEventListener("pointerdown", function (event) {
+            handDown(state, target, event);
         }, {passive: true});
         target.addEventListener("keydown", function (event) {
             if (readsBack(event)) hold(state, target);
@@ -318,7 +333,60 @@
     }
 
     function held(state) {
-        return clock() < state.heldUntil;
+        return !!state.pressing || clock() < state.heldUntil;
+    }
+
+    // The transcript a mouse or a pen is pressed on, until it is let go
+    // anywhere on the page.
+    let pressedOn = null;
+
+    // A press on the transcript is the reader's hand for as long as it is
+    // down, not HOLD_MS: on a scroll bar's thumb it can rest a while before it
+    // drags, and the drag is the reader's. A finger is the touch listeners':
+    // its scroll comes as a stream of moves, each heard again.
+    function handDown(state, target, event) {
+        hold(state, target);
+        if (event && event.pointerType === "touch") return;
+        state.pressing = true;
+        pressedOn = state;
+    }
+
+    // Let go: what the press set going -- the scroll bar's last move, a smooth
+    // scroll -- is still the hand's for HOLD_MS, and then the transcript is
+    // put where it belongs.
+    function handUp() {
+        const state = pressedOn;
+        pressedOn = null;
+        if (!state || !state.pressing) return;
+        state.pressing = false;
+        hold(state, state.target);
+    }
+
+    // With nothing focused the browser scrolls the box last pressed, which can
+    // be the transcript, and the key goes to the page rather than to it.
+    function unfocused(node) {
+        return !node || node === document || node === document.body
+            || node === document.documentElement;
+    }
+
+    function wireHands() {
+        if (window.mcLlmHandsWired || typeof window.addEventListener !== "function") return;
+        window.mcLlmHandsWired = true;
+        window.addEventListener("pointerup", handUp, true);
+        window.addEventListener("pointercancel", handUp, true);
+        // A release the page was not told of -- a scroll bar that kept the
+        // mouse to itself, a button let go outside the window: the next move
+        // with no button down says so.
+        window.addEventListener("pointermove", function (event) {
+            if (pressedOn && event && event.pointerType !== "touch" && event.buttons === 0) handUp();
+        }, true);
+        window.addEventListener("blur", handUp);
+        window.addEventListener("keydown", function (event) {
+            if (!event || !unfocused(event.target) || !readsBack(event)) return;
+            const holder = byId("mc-llm-chat-transcript");
+            const target = holder && scroller(holder);
+            if (target && target.mcLlmAnchor) hold(target.mcLlmAnchor, target);
+        }, true);
     }
 
     // One timer at a time, never two. A stand-in clock that runs a timer the
@@ -336,8 +404,10 @@
     }
 
     // The hand let go: the transcript is put where it belongs -- at its end if
-    // the reader is docked, a reply having perhaps arrived meanwhile.
+    // the reader is docked, a reply having perhaps arrived meanwhile. A press
+    // still down is let go of by its release (`handUp`).
     function letGo(state, target) {
+        if (state.pressing) return;
         const left = state.heldUntil - clock();
         if (left > 0) {
             letGoLater(state, target, left);
@@ -370,28 +440,30 @@
     }
 
     // A scroll. The reader's is one made while their hand is on the
-    // transcript, or one that came with nothing else changed -- the box and
-    // its content as they were: a scroll bar dragged in a browser that tells
-    // the page nothing of the press, a search that went to a word. Upward and
-    // away from the end it undocks; downward and reaching the end it docks.
-    // Any other scroll is the layout's, and changes nothing about where the
-    // reader wants to be: docked, the transcript goes back to its end.
+    // transcript (`held`): upward and away from the end it undocks; downward
+    // and reaching the end it docks. Any other scroll is the layout's -- the
+    // composer fitting itself, a window resized or turned, the page zoomed, a
+    // picture that grew, the browser keeping the scroll in range -- however
+    // much or little else changed with it, and it undocks nothing: docked, the
+    // transcript goes back to its end. Coming down to the end docks whoever
+    // made it (a scroll bar in a browser that tells the page nothing of the
+    // press, a search that went to the last word): there is nothing to lose
+    // by following from the end.
     function scrolled(state, target) {
-        const holding = held(state);
-        const same = target.scrollHeight === state.height && target.clientHeight === state.box;
-        if (!holding && !same) {
+        const moved = target.scrollTop - state.last;
+        const gap = bottomGap(target);
+        if (!held(state)) {
+            if (moved > 0 && gap <= FOLLOW_END_PX) state.pinned = true;
             follow(state, target);
             if (target.scrollTop > 0) state.offset = target.scrollTop;
             return;
         }
-        const moved = target.scrollTop - state.last;
         note(state, target);
         state.offset = target.scrollTop;
-        const gap = bottomGap(target);
         if (moved < 0 && gap > FOLLOW_END_PX) state.pinned = false;
         else if (moved > 0 && gap <= FOLLOW_END_PX) state.pinned = true;
         // A scroll the hand is making keeps it on the transcript.
-        if (holding) hold(state, target);
+        hold(state, target);
         paintJump(state, target);
     }
 
@@ -449,6 +521,7 @@
     function toLatest(state, target) {
         state.pinned = true;
         state.heldUntil = 0;
+        state.pressing = false;
         target.scrollTop = target.scrollHeight;
         note(state, target);
         state.offset = target.scrollTop;
@@ -561,6 +634,7 @@
                 if (holder.mcLlmThread !== undefined) {
                     state.pinned = true;
                     state.heldUntil = 0;
+                    state.pressing = false;
                 }
                 holder.mcLlmThread = thread;
             }
@@ -2156,6 +2230,14 @@
     const EDIT_BOX = "mc-llm-chat-editor";
     const EDIT_SAVE = "mc-llm-chat-edit-save";
     const EDIT_CANCEL = "mc-llm-chat-edit-cancel";
+    // The message's picture, in the row's own image chip
+    // (mc_llm_chat_panel._editable_picture): shown in the dialog too, since
+    // 2026-12-06 -- "I should see that message image in the edit pop up".
+    const EDIT_IMAGE = "mc-llm-chat-edit-image";
+    // How long the dialog waits for the chip's picture to be drawn: the row,
+    // the words and the picture arrive in one update, and the picture's
+    // element can follow the row by a frame or two.
+    const EDIT_PICTURE_WAIT_MS = 3000;
 
     function editorLoaded() {
         return !!(window.mcMessageEditor && typeof window.mcMessageEditor.open === "function");
@@ -2188,6 +2270,8 @@
                 title: "Edit message",
                 text: field.value,
                 placeholder: "The message’s new words…",
+                picture: editPicture(),
+                textSize: typingSize(),
                 done: function (words) {
                     field.value = words;
                     // Gradio reads the box on `input`, not on assignment.
@@ -2207,6 +2291,205 @@
         } else {
             open();
         }
+    }
+
+    /** The edited message's picture for the dialog, or null for a message
+     *  without one: the row's chip is shown exactly when the message has a
+     *  picture to show. */
+    function editPicture() {
+        const holder = byId(EDIT_IMAGE);
+        if (!holder || !holder.offsetParent) return null;
+        return {alt: "This message’s picture", load: function () { return pictureIn(holder); }};
+    }
+
+    /** The address of the picture Gradio draws in ``holder``, now or once it
+     *  is drawn; refused when none comes. */
+    function pictureIn(holder) {
+        const found = function () {
+            const image = holder.querySelector("img");
+            return (image && (image.getAttribute("src") || image.src)) || "";
+        };
+        const now = found();
+        if (now) return Promise.resolve(now);
+        return new Promise(function (resolve, reject) {
+            let settled = false;
+            let timer = 0;
+            const observer = new MutationObserver(function () {
+                const address = found();
+                if (!address || settled) return;
+                settled = true;
+                observer.disconnect();
+                clearTimeout(timer);
+                resolve(address);
+            });
+            observer.observe(holder, {childList: true, subtree: true, attributes: true,
+                                      attributeFilter: ["src"]});
+            timer = setTimeout(function () {
+                if (settled) return;
+                settled = true;
+                observer.disconnect();
+                reject(new Error("The message's picture was not drawn."));
+            }, EDIT_PICTURE_WAIT_MS);
+        });
+    }
+
+    // -- the conversation's text sizes --------------------------------------- //
+    //
+    // "I want the conversation view to have a scroll bar just like that one we
+    // added to the gear icon in the text to image / image to image prompt input
+    // pop up ... I should be able to not only resize the text in the
+    // conversation, but resize the text in the input field i use to send"
+    // (2026-12-06). The Aa button in the header opens two sliders under it --
+    // Messages and Typing, drawn by javascript/mc_text_size.js and kept in this
+    // browser -- and each size is a custom property on the tab's root with an
+    // attribute saying one is chosen, which the stylesheet reads: the messages'
+    // as Gradio's own --chatbot-body-text-size on the transcript, the typing
+    // size on the send box (and handed to the message editor's box). A size not
+    // chosen is the page's own, and nothing is written for it.
+    const TEXT_SIZE_BUTTON = "mc-llm-chat-text-size";
+    // The sliders' box is the script's own, so its id is outside the
+    // mc-llm-chat- names, which are the components Python builds
+    // (tests/test_llm_conversation_screens.py holds every one of those).
+    const TEXT_SIZES_PANEL = "mc-llm-text-sizes";
+    const TEXT_SIZE_VIEW = "llm-studio";
+    const TEXT_SIZE_KINDS = ["messages", "typing"];
+    const TEXT_SIZE_VARIABLE = {messages: "--mc-llm-message-size",
+                                typing: "--mc-llm-typing-size"};
+    const TEXT_SIZE_MARK = {messages: "data-mc-message-size", typing: "data-mc-typing-size"};
+    let textSizes = null;
+
+    function textSizer() {
+        const sizes = window.mcTextSize;
+        return sizes && typeof sizes.kept === "function" && typeof sizes.rows === "function"
+            ? sizes : null;
+    }
+
+    /** The typing size this browser keeps for the tab, or 0 for the page's. */
+    function typingSize() {
+        const sizes = textSizer();
+        return sizes ? sizes.kept(TEXT_SIZE_VIEW, "typing") : 0;
+    }
+
+    /** One size onto the tab's root. Writes only what changed: this runs on
+     *  every update the host makes. */
+    function applyTextSize(kind, size) {
+        const studio = byId(STUDIO_ROOT);
+        if (!studio || !TEXT_SIZE_VARIABLE[kind]) return;
+        const name = TEXT_SIZE_VARIABLE[kind];
+        const mark = TEXT_SIZE_MARK[kind];
+        const was = studio.getAttribute(mark);
+        if (size) {
+            const value = size + "px";
+            if (studio.style.getPropertyValue(name) !== value) studio.style.setProperty(name, value);
+            if (was !== String(size)) studio.setAttribute(mark, String(size));
+        } else {
+            if (studio.style.getPropertyValue(name)) studio.style.removeProperty(name);
+            if (was !== null) studio.removeAttribute(mark);
+        }
+        if (kind === "typing" && was !== (size ? String(size) : null)) refitTyping();
+    }
+
+    /** The send box and the edit row's box, fitted again to their words at a
+     *  new typing size. Gradio fits a box only on `input`, so a box it has
+     *  sized -- one with a height of its own written on it, which is any box
+     *  typed into and every box after a send -- keeps the old size's height
+     *  until the next key: a line cut in half, or room for a line that is not
+     *  there. The box is asked through Gradio's own listener, with an `input`
+     *  that does not bubble and changes no value, so nothing but the fitting
+     *  hears it. A box Gradio never sized is as tall as its line already. */
+    function refitTyping() {
+        ["mc-llm-chat-message", "mc-llm-chat-editor"].forEach(function (id) {
+            const holder = byId(id);
+            const field = holder && (holder.tagName === "TEXTAREA" ? holder
+                : holder.querySelector("textarea"));
+            if (!field || !field.style || !field.style.height) return;
+            field.dispatchEvent(new Event("input"));
+        });
+    }
+
+    /** What the page shows now, for a slider with nothing kept. */
+    function drawnTextSize(kind) {
+        let node = null;
+        if (kind === "typing") {
+            const holder = byId("mc-llm-chat-message");
+            node = holder && (holder.tagName === "TEXTAREA" ? holder
+                : holder.querySelector("textarea"));
+        } else {
+            const transcript = byId("mc-llm-chat-transcript");
+            node = transcript && (transcript.querySelector(".message") || transcript);
+        }
+        if (!node || typeof window.getComputedStyle !== "function") return 0;
+        return Math.round(parseFloat(window.getComputedStyle(node).fontSize)) || 0;
+    }
+
+    function wireTextSizes() {
+        const sizes = textSizer();
+        if (!sizes) return;
+        TEXT_SIZE_KINDS.forEach(function (kind) {
+            applyTextSize(kind, sizes.kept(TEXT_SIZE_VIEW, kind));
+        });
+        const button = clickable(TEXT_SIZE_BUTTON);
+        if (!button || button.dataset.mcLlmTextSize === "1") return;
+        button.dataset.mcLlmTextSize = "1";
+        button.setAttribute("aria-expanded", "false");
+        button.setAttribute("aria-controls", TEXT_SIZES_PANEL);
+        button.title = "Text size";
+        button.setAttribute("aria-label", "Text size");
+        button.addEventListener("click", function (event) {
+            event.preventDefault();
+            if (textSizes) closeTextSizes(false);
+            else openTextSizes(button);
+        });
+    }
+
+    function openTextSizes(button) {
+        const sizes = textSizer();
+        const stage = byId("mc-llm-chat-stage");
+        if (!sizes || !stage) return false;
+        const panel = document.createElement("div");
+        panel.id = TEXT_SIZES_PANEL;
+        panel.className = "mc-llm-text-sizes";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Text size");
+        panel.appendChild(sizes.rows({view: TEXT_SIZE_VIEW, kinds: TEXT_SIZE_KINDS,
+                                      apply: applyTextSize, drawn: drawnTextSize}));
+        // Under the header, whatever the header's height is today.
+        const header = stage.querySelector(".mc-llm-chat-header");
+        if (header) panel.style.top = Math.round((header.offsetTop || 0)
+                                                 + (header.offsetHeight || 0) + 4) + "px";
+        stage.appendChild(panel);
+        const outside = function (event) {
+            const shown = textSizes;
+            if (!shown) return;
+            const target = event.target;
+            if (shown.panel.contains(target) || shown.button.contains(target)) return;
+            closeTextSizes(false);
+        };
+        const keyed = function (event) {
+            if (event.key !== "Escape" || !textSizes) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeTextSizes(true);
+        };
+        document.addEventListener("pointerdown", outside, true);
+        document.addEventListener("keydown", keyed, true);
+        textSizes = {panel, button, outside, keyed};
+        button.setAttribute("aria-expanded", "true");
+        const first = panel.querySelector("input");
+        if (first && typeof first.focus === "function") first.focus();
+        return true;
+    }
+
+    function closeTextSizes(refocus) {
+        const shown = textSizes;
+        if (!shown) return false;
+        textSizes = null;
+        document.removeEventListener("pointerdown", shown.outside, true);
+        document.removeEventListener("keydown", shown.keyed, true);
+        if (shown.panel.parentNode) shown.panel.parentNode.removeChild(shown.panel);
+        shown.button.setAttribute("aria-expanded", "false");
+        if (refocus && typeof shown.button.focus === "function") shown.button.focus();
+        return true;
     }
 
     // Each concern on its own. Polish must never be able to break the tab it is
@@ -2535,6 +2818,35 @@
         askContext();
     }
 
+    // -- the pictures your next message carries ----------------------------- //
+
+    // "make sure the image attachment is always there visible so it does not
+    // get mistakenly attached" (2026-12-06). Python draws the strip over the
+    // composer with the meter, from one reading (mc_llm_chat_panel.
+    // _pictures_strip): the pictures the next message carries, and a ✕ that
+    // names the hidden button putting them out of view. The strip is outside
+    // the Conversation pop-up, so its press is heard here; one inside the
+    // pop-up (Show again) is the pop-up's own `data-mc-press`.
+    const PICTURES_STRIP = "mc-llm-chat-pictures";
+    let picturesWired = false;
+
+    function onPicturesClick(event) {
+        const target = event.target;
+        if (!target || typeof target.closest !== "function") return;
+        const strip = byId(PICTURES_STRIP);
+        if (!strip || !strip.contains(target)) return;
+        const pressing = target.closest("[data-mc-press]");
+        if (!pressing) return;
+        event.preventDefault();
+        press(pressing.getAttribute("data-mc-press"));
+    }
+
+    function wirePictures() {
+        if (picturesWired) return;
+        picturesWired = true;
+        document.addEventListener("click", onPicturesClick);
+    }
+
     function attempt(what, run) {
         try {
             run();
@@ -2564,6 +2876,8 @@
         attempt("wire the pop-up's rows", wireRows);
         attempt("count the seconds", function () { watchActivity(); tick(); });
         attempt("show how full the context is", wireContext);
+        attempt("put the pictures out of view", wirePictures);
+        attempt("size the conversation's text", wireTextSizes);
         attempt("fit the workspace", function () { watchWindow(); fit(); });
     }
 

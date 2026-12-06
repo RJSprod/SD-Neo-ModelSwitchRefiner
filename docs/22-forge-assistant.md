@@ -5105,6 +5105,9 @@ script, 15 of the hooks, 15 of the pop-over's and 12 of the journal's, each caug
 
 ## 3.62 Docked until the reader scrolls (2026-12-06)
 
+Amended by §3.63 the same day: a scroll that came with the box and its content
+as they were is no longer the reader's; only their hand makes a scroll theirs.
+
 Asked of both conversations: "the chat conversation view keep undocking from
 bottom, so i have to keep tapping jump to last reply to see whats new. Please
 make it so it always shows the last reply unless I explicitly scroll. It seems
@@ -5184,3 +5187,144 @@ reading (nothing moved), Jump to latest. With the previous script the panel was
 79 px short after the resize and undocked by the wheel that scrolled nothing.
 Mutations of the rule, here and in LLM Studio's script, each fail a test. Not
 run in a Gecko build or on the user's machine.
+
+## 3.63 Only the reader's own hand undocks (2026-12-06)
+
+Asked of both conversations after §3.62: "simply entering the input field of
+the send box, it causes the "jump to latest" button to show ... i only want the
+docking to stop when i explicitly scroll away, it should not be any other event
+but me touching the screen, dpad, or scroll wheel. No other event should un
+dock it" -- and then, "Its actually when i type the first character".
+
+**What undocked it.** §3.62 counted a scroll as the reader's when it came with
+the transcript's box and its content as they were, for a scroll bar in a
+browser that reports no press on it. A text box that fits itself to what is
+typed makes exactly that scroll. LLM Studio's composer is Gradio 4.40's
+Textbox, which on every key sets its height to one pixel, reads its scroll
+height and sets it back (docs/07 §57); the panel's composer does the same with
+`height: auto` (`grow()`). When the panel is at its tallest -- a phone with the
+keyboard up, a short window -- the transcript takes what the composer leaves,
+so for that moment it is taller, the forced layout pulls its scroll into the
+smaller range, and when the composer is back it is its own size again and short
+of the end. On the layout page at 1200 by 330 the previous script was 39 to
+73 px short after lines typed with Shift+Enter, with Jump to latest shown.
+
+**The rule now**, the same here and in LLM Studio:
+
+- **A scroll is the reader's only while their hand is on the transcript**
+  (`transcriptHeld`): a wheel turned up over it, a finger on it, a mouse's or a
+  pen's press on it (the scroll bar's thumb included), a key that reads back
+  (↑, Page Up, Home, Shift+Space) pressed on it or with nothing focused, or a
+  scroll that hand is making (`holdTranscript` again). Every other scroll is the
+  layout's, whatever changed with it, and docked, the transcript goes back to
+  its end (`scrolledTranscript`).
+- **A mouse's or a pen's press holds for as long as it is down**
+  (`pressTranscript`, `transcriptPressed`) -- a thumb can rest on the scroll bar
+  past `TRANSCRIPT_HOLD_MS` before it drags -- and 300 ms more once it is let go
+  anywhere on the page (`releaseTranscript` on the window's `pointerup` and
+  `pointercancel`). A release the page was not told of is the next move with no
+  button down, or the window losing focus. Held by a press, nothing is put at
+  the latest and no timer runs (`settleTranscript` waits for the release).
+- **A finger's press is not held past the finger**: its scroll comes as moves
+  and scrolls, each heard again, and a finger resting on the glass does not keep
+  the latest reply off the screen.
+- **A key with nothing focused** goes to the page, and the browser scrolls the
+  box last pressed with it, so the window's own key listener holds the
+  transcript (`unfocused`, `readsBack`); a key typed in a box never does.
+- **Coming down to the end docks whoever made the scroll.**
+- **Jump to latest and another conversation** drop a press still down.
+
+What it gives up: a browser that reported no press on its scroll bar (none
+known; Chromium sends `pointerdown` and `pointerup` to the scroller for one)
+would have that scroll bar dragged up put back at the end, and a find-in-page
+that scrolls up to a word does not undock. The user named the hands that
+count.
+
+**Checked.** `tests/test_assistant_js.py`: the tests of §3.62 translated where a
+reader's scroll had come with no hand (each turns the wheel first), and six
+new -- a scroll with no hand, a box fitting itself, a press held and let go, a
+press held still setting no timer, Jump to latest and another conversation
+dropping a press, a scroll down to the end with no hand. In Chromium,
+`tests/test_assistant_layout.py::test_typing_and_the_readers_own_presses_and_keys_are_the_only_hands`
+at 1200 by 330 with a conversation in the store: five lines typed and the box
+emptied (docked throughout while the transcript changed height), a mouse's
+press held 600 ms while a reply is stored (held) and let go (docked), a press
+released by a move with no button, by a cancelled pointer and by the window's
+blur, and Page Up with nothing focused (undocked, Jump to latest shown). With
+§3.62's script the typing undocked it. Thirteen mutations of the rule each fail
+a node test or the Chromium one, and four more the Chromium test alone. Not run
+in a Gecko build or on the user's machine.
+
+## 3.64 The panel's half of a messaging app: pictures said, text sizes, a growing box (2026-12-06)
+
+Asked of both conversations with LLM Studio's (docs/07 §58): which pictures a
+vision model sees, a thread's choice, "as well in the flyout menu "..."
+somewhere near the auto attach image option"; a picture already going with the
+next message drawn where the message is written, "so it does not get mistakenly
+attached"; the edited message's picture in the edit pop-up; and the text --
+"resize the text in the conversation, but resize the text in the input field i
+use to send. If i type something that is long the input field should grow as it
+wraps text". The panel already had the composer the user then asked LLM Studio
+for -- the box the panel's whole width, its tools in a row under it -- so
+nothing of its layout changed.
+
+**⋯ → Pictures ›**, in the Composer group between Auto Attach and Send to
+Generate: *The last one* and *Every one* as radio rows, the subtitle saying the
+choice and how many pictures are out of view; *Setup's default, until this
+conversation chooses* while the thread has not chosen; *Stop showing the …
+pictures in view* (`sight: now`) and *Show again (N out of view)* (`sight:
+all`). One `set_pictures` envelope with no revision (`Store.setPictures`), the
+answer said on the status line, the submenu drawn again from the snapshot that
+follows. Shut, with a reason, while no thread is open. The server's side is
+docs/07 §58.1; the snapshot's `context.pictures` (`choice`, `chosen`,
+`in_view`, `out_of_view`) is what both read.
+
+**Two chips over the draft**, each written only when what it says changed,
+because every render -- a streamed reply's once a frame -- asks them:
+
+- **What still goes with your next message** (`renderSeen`): the thread's
+  pictures in view, up to three drawn through the page's key
+  (`Store.picture`) and the rest counted, *Goes with your next message too*,
+  and a ✕ that puts them out of view. Not under *The last one* while the
+  draft's own picture, or Auto Attach's, takes the last one's place.
+- **What Auto Attach takes on Send** (`renderAutoChip`): the picture showing
+  in txt2img or img2img, *Auto Attach · from txt2img · goes with Send*, and a
+  ✕ that leaves that picture out until the gallery shows another
+  (`autoSkipped`, per conversation). It follows the gallery through one
+  MutationObserver per gallery (`watchGallery`), which only asks the two chips
+  again and writes nothing into the gallery. Auto Attach attached a picture
+  nothing on screen had shown before Send; the user's "already attached ... not
+  visible" was the thread's pictures and this alike.
+
+**⋯ → Text size ›**, first in the Panel group: two sliders from
+`javascript/mc_text_size.js` (the one LLM Studio's Aa draws), Messages and
+Typing, 12 to 40 pixels, kept in this browser for the panel apart from LLM
+Studio's (view `panel`), Reset putting the Settings page's size back. Each is a
+custom property on the panel's root (`--forge-assistant-message-size`,
+`--forge-assistant-typing-size`) the stylesheet reads over the Settings page's
+Conversation text size; a size not chosen writes nothing. The subtitle says
+both (*Messages 18 px · Typing default*).
+
+**The box grows** a line at a time, to `COMPOSER_LINES` (8) lines of its own
+size or `COMPOSER_SHARE` (35%) of the window, whichever is less and never under
+three lines, and scrolls past that (`grow`, asked again when the typing size
+changes). It was six lines of a fixed twenty pixels, which held a bigger typing
+size to four.
+
+**Edit hands the dialog the message's picture** (`editPicture(row)`): fetched
+through the page's key as the bubble's is, `{missing: true}` when the file is
+gone, nothing for a message without one; and the typing size
+(`textSize: typingSize()`), which the dialog never draws under 16 pixels
+(`mc_message_editor.js`, docs/07 §58.2).
+
+**Checked.** `tests/test_assistant_pictures_js.py` (twenty tests: the submenu
+and its rows, the envelope, the two chips, their keys, the gallery's observer
+and the ✕s) and `tests/test_assistant_text_size_js.py` (thirteen: the submenu,
+the properties, a panel built with sizes kept, the box's ceiling), with
+`tests/test_text_size_js.py` for the shared sliders and
+`tests/test_message_editor_js.py` for the dialog's picture; the ⋯ menu's lists
+in four older files translated to the two new entries. Mutations of each rule
+fail one of them (docs/07 §58 counts them with LLM Studio's). The panel's
+chips, submenus and sizes are checked in node only -- LLM Studio's half is the
+one drawn on a real page -- and not in Chromium, a Gecko build or on the user's
+machine.

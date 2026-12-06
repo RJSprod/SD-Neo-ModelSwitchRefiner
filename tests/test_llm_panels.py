@@ -1367,14 +1367,33 @@ class TestWhoSaidWhat:
 
     def test_the_bubbles_say_it_a_second_way(self):
         """A reader who has scrolled past the face, or whose thread is one long
-        reply, still has the edge on the bubble."""
+        reply, still has the bubble to tell them apart by.
+
+        It was a two-pixel accent stripe on the text box inside each bubble;
+        since 2026-12-06 ("more like imessage") the bubble itself says it:
+        yours a fill of its own that is not the reply's, an edge in the accent,
+        and each tail corner on its own side. The fill is a step of the page
+        towards its ink, never an accent's -- the rule the theme that painted
+        one side white taught the transcript."""
+        import re
         from pathlib import Path
 
         css = ((Path(mc_llm_chat_panel.__file__).resolve().parent
                 / "style.css").read_text(encoding="utf-8"))
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
 
-        assert ".message.user {\n    border-inline-end" in css
-        assert ".message.bot {\n    border-inline-start" in css
+        def blocks(selector):
+            return [body for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+                    if selector in [piece.strip() for piece in selectors.split(",")]]
+
+        mine = "\n".join(blocks("#mc-llm-studio .mc-llm-transcript .message-row.user-row > .flex-wrap"))
+        theirs = "\n".join(blocks("#mc-llm-studio .mc-llm-transcript .message-row.bot-row > .flex-wrap"))
+        assert "border-bottom-right-radius" in mine and "border-bottom-left-radius" in theirs
+        fills = re.findall(r"background:\s*([^;]+);", mine)
+        assert any("color-mix" in fill and "--body-text-color" in fill for fill in fills)
+        assert not any("accent" in fill for fill in fills)
+        assert re.search(r"border-color:\s*color-mix\(in srgb, var\(--color-accent", mine)
+        assert re.search(r"background:\s*var\(--background-fill-secondary", theirs)
 
 
 class TestEditingAMessageInPlace:

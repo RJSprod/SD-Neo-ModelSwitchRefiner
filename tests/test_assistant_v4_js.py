@@ -526,7 +526,9 @@ class TestTheEditLooksLikeAnEdit:
         assert "min-height: 44px" in rule(".mc-message-editor-action")
 
     def test_the_box_does_not_make_a_phone_zoom(self):
-        assert "font-size: max(16px, 1em)" in rule(".mc-message-editor-text")
+        """Never under 16 pixels, whatever typing size the opener hands it."""
+        assert "font-size: max(16px, var(--mc-message-editor-size, 1em))" \
+            in rule(".mc-message-editor-text")
 
     def test_the_composer_has_no_edit_strip_any_more(self):
         bare = re.sub(r"/\*.*?\*/", "", CSS, flags=re.DOTALL)
