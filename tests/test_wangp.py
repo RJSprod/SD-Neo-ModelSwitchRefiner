@@ -576,6 +576,164 @@ class TestTheWatch:
 
 
 # --------------------------------------------------------------------------- #
+# A long required context steps aside
+# --------------------------------------------------------------------------- #
+
+MILLION = 1_048_576
+
+
+def required_on_wangps_card(tmp_path, context=MILLION, mode="fixed"):
+    """Qwen4's million, required, on WanGP's card: a server that steps aside."""
+    return runtime._replaced(on_wangps_card(tmp_path), context_mode=mode, context_size=context)
+
+
+class Aside(Server):
+    """A server of ours running a long required context."""
+
+    def configuration(self):
+        found = super().configuration()
+        found.context_mode = "fixed"
+        found.context_size = MILLION
+        return found
+
+
+class TestALongRequiredContextStepsAside:
+    """The user's rule for Qwen4's million on the 5090 (2026-12-06): it steps
+    off the card while WanGP generates, a message sent meanwhile waits, and it
+    comes back -- from its saved cache -- when WanGP is idle. Sized to the most
+    WanGP has ever held, as everything else is, it would never come back."""
+
+    def test_it_is_a_long_required_context_and_nothing_else(self, scene, tmp_path):
+        assert mc_wangp.steps_aside(required_on_wangps_card(tmp_path))
+        assert not mc_wangp.steps_aside(on_wangps_card(tmp_path))  # 8,192: short
+        assert not mc_wangp.steps_aside(required_on_wangps_card(tmp_path, mode="auto"))
+        assert not mc_wangp.steps_aside(required_on_wangps_card(tmp_path, context=65_536))
+
+    def test_it_is_sized_to_wangp_as_it_is_now_not_to_its_peak(self, scene, tmp_path):
+        move(scene.readings, OTHER_CARD, free=6)   # generating: 26 GB taken
+        mc_wangp.cap_bytes(OTHER_CARD, on_wangps_card(tmp_path))
+        move(scene.readings, OTHER_CARD, free=30)  # idle again: 2 GB taken
+
+        assert mc_wangp.cap_bytes(OTHER_CARD, on_wangps_card(tmp_path)) == 2 * _GB
+        assert mc_wangp.cap_bytes(OTHER_CARD, required_on_wangps_card(tmp_path)) == 26 * _GB
+
+    def test_while_wangp_is_known_to_generate_the_ordinary_ceiling_holds(self, scene, tmp_path):
+        move(scene.readings, OTHER_CARD, free=6)
+        mc_wangp.cap_bytes(OTHER_CARD, on_wangps_card(tmp_path))
+        move(scene.readings, OTHER_CARD, free=30)
+        scene.wangp(generating=True)
+
+        assert mc_wangp.cap_bytes(OTHER_CARD, required_on_wangps_card(tmp_path)) == 2 * _GB
+
+    def test_room_at_rest_is_the_card_less_the_least_wangp_has_held(self, scene, tmp_path):
+        configuration = required_on_wangps_card(tmp_path)
+        assert mc_wangp.room_at_rest(OTHER_CARD, configuration) == 16 * _GB  # 12 held
+        move(scene.readings, OTHER_CARD, free=30)                            # 2 held
+        assert mc_wangp.room_at_rest(OTHER_CARD, configuration) == 26 * _GB
+        move(scene.readings, OTHER_CARD, free=6)                             # 26: floor stays
+        assert mc_wangp.room_at_rest(OTHER_CARD, configuration) == 26 * _GB
+
+    def test_no_wangp_on_the_card_is_no_room_at_rest_to_wait_for(self, scene, tmp_path):
+        assert mc_wangp.room_at_rest(IMAGE_CARD,
+                                     configuration_on(tmp_path, card=IMAGE_CARD)) == -1
+        scene.wangp(running=False)
+        assert mc_wangp.room_at_rest(OTHER_CARD, required_on_wangps_card(tmp_path)) == -1
+
+    def test_the_watch_leaves_it_while_wangp_is_idle_whatever_its_peak(self, scene):
+        move(scene.readings, OTHER_CARD, free=6)  # WanGP generated earlier: 26 GB
+        mc_wangp.observe(OTHER_CARD)
+        ours = scene.hold(Aside(card=OTHER_CARD, holds=24 * _GB), "qwen4")
+        move(scene.readings, OTHER_CARD, free=6)  # idle now: 2 GB beside our 24
+
+        assert mc_wangp.Watch().tick() == mc_wangp.KEPT
+        assert not ours.stopped
+
+    def test_the_watch_steps_it_off_when_wangp_grows_into_the_reserve(self, scene):
+        ours = scene.hold(Aside(card=OTHER_CARD, holds=24 * _GB), "qwen4")
+        move(scene.readings, OTHER_CARD, free=6)
+        watch = mc_wangp.Watch()
+        assert watch.tick() == mc_wangp.KEPT
+        move(scene.readings, OTHER_CARD, free=3)  # WanGP loads into the reserve
+
+        assert watch.tick() == mc_wangp.RELEASED
+        assert ours.stopped
+        assert any("steps off the card until WanGP is idle" in decision.text
+                   for decision in mc_broker.decisions())
+
+    def test_the_watch_steps_it_off_when_wangp_starts_generating(self, scene):
+        """Before WanGP has grown at all: a known generation needs the card."""
+        move(scene.readings, OTHER_CARD, free=6)  # a peak of 26 on record
+        mc_wangp.observe(OTHER_CARD)
+        mc_wangp._learn(WANGP_UUID)               # and measured through a generation
+        ours = scene.hold(Aside(card=OTHER_CARD, holds=24 * _GB), "qwen4")
+        move(scene.readings, OTHER_CARD, free=6)
+        scene.wangp(generating=False)
+        watch = mc_wangp.Watch()
+        assert watch.tick() == mc_wangp.KEPT
+        scene.wangp(generating=True)
+
+        assert watch.tick() == mc_wangp.RELEASED
+        assert ours.stopped
+        assert any("WanGP is generating on GPU 1" in decision.text
+                   for decision in mc_broker.decisions())
+
+    def _million(self, tmp_path, monkeypatch):
+        from test_llm_context import build_model
+
+        model = build_model(tmp_path, blocks=32, size_mb=4, context=MILLION)
+        executable = tmp_path / "llama-server"
+        executable.write_bytes(b"")
+        monkeypatch.setattr(ctx, "estimate", lambda model, placement, header: ctx.Estimate(
+            model=model, context=placement.context, ceiling=0, weights_bytes=8 * _GB,
+            kv_bytes=int(12 * _GB * placement.total_context / MILLION), compute_bytes=0,
+            kv_bytes_per_token=12 * _GB / MILLION, calibrated=False, placement=placement))
+        monkeypatch.setattr(runtime, "runtime_supports", lambda flag, configuration=None: False)
+        return runtime._replaced(
+            runtime.Config(runtime=executable, model=model, mmproj=None, gpu_index=OTHER_CARD,
+                           device="CUDA1", gpu_layers="all", context_size=MILLION,
+                           context_mode="fixed", context_buffer_gb=4.0, kv_type_k="q8_0",
+                           kv_type_v="q8_0"),
+            gpu_uuid=WANGP_UUID)
+
+    def test_a_start_wangp_is_in_the_way_of_waits_for_it(self, scene, tmp_path, monkeypatch):
+        configuration = self._million(tmp_path, monkeypatch)
+        move(scene.readings, OTHER_CARD, free=30)  # WanGP at rest: 2 GB
+        mc_wangp.observe(OTHER_CARD)
+        move(scene.readings, OTHER_CARD, free=10)  # holding 22 now
+
+        refusal = runtime.negotiate(configuration).refusal
+
+        assert refusal is not None and refusal.kind == "wangp"
+        assert str(refusal).startswith(
+            "WanGP is using GPU 1: 1,048,576 tokens need at least 20.0 GB there")
+        scene.wangp(generating=True)
+        mc_wangp.forget_presence()
+        refusal = runtime.negotiate(configuration).refusal
+        assert refusal.kind == "wangp" and str(refusal).startswith("WanGP is generating on GPU 1")
+
+    def test_a_card_too_small_even_with_wangp_at_rest_is_refused_at_once(self, scene, tmp_path,
+                                                                          monkeypatch):
+        configuration = self._million(tmp_path, monkeypatch)
+        move(scene.readings, OTHER_CARD, free=10)  # 22 GB: the least WanGP has held
+        scene.wangp(generating=True)
+
+        refusal = runtime.negotiate(configuration).refusal
+
+        assert refusal is not None and refusal.kind == "card"
+        assert str(refusal).startswith("1,048,576 tokens need at least 20.0 GB on GPU 1")
+
+    def test_wangp_at_rest_lets_it_start(self, scene, tmp_path, monkeypatch):
+        configuration = self._million(tmp_path, monkeypatch)
+        move(scene.readings, OTHER_CARD, free=6)   # WanGP's peak: 26 GB
+        mc_wangp.observe(OTHER_CARD)
+        move(scene.readings, OTHER_CARD, free=30)  # at rest: 2 GB
+
+        negotiated = runtime.negotiate(configuration)
+
+        assert negotiated.fits and negotiated.placement.context == MILLION
+
+
+# --------------------------------------------------------------------------- #
 # Threads
 # --------------------------------------------------------------------------- #
 

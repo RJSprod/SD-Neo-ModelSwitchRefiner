@@ -779,7 +779,12 @@ class TestTheCommandThatStartsAnIntelServer:
 
     def test_the_context_gives_ground_before_the_request_is_refused(self, placed, tmp_path,
                                                                      monkeypatch):
-        configuration = configure_intel(monkeypatch, tmp_path, size_mb=64, context=65536)
+        # An Automatic context gives ground; a required one is refused instead
+        # (TestARequiredContextIsKept in test_llm_runtime.py). Its sizing is
+        # pinned to the request this test has always made.
+        monkeypatch.setattr(ctx, "context_for_budget", lambda *_a, **_k: 65536)
+        configuration = configure_intel(monkeypatch, tmp_path, size_mb=64, context=65536,
+                                        mode="auto")
         model = mc_gguf.read(configuration.model)
         per_token = ctx.kv_bytes_per_token(model, ctx.Placement(context=65536))
         # Room for the weights, the compute buffer and about 16K tokens.

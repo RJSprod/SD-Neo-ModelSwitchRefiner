@@ -63,6 +63,17 @@ def configure(monkeypatch, tmp_path, *, context=8192, mode="fixed", blocks=32,
     return configuration
 
 
+def automatic_asking(monkeypatch, tokens):
+    """An Automatic context that asks for ``tokens`` before the ladder runs.
+
+    Since the Setup keeps a required context per model, a fixed context is
+    never shrunk (see ``TestARequiredContextIsKept``); giving ground is what an
+    Automatic context does. Its sizing is pinned here to the request these
+    tests have always made, so the ladder still has that much to give back.
+    """
+    monkeypatch.setattr(ctx, "context_for_budget", lambda *_a, **_k: int(tokens))
+
+
 def set_free(monkeypatch, gigabytes):
     """A card with this much free, to both of the questions that asks.
 
@@ -134,7 +145,8 @@ class TestDegradation:
         """Section 13's "least disruption": a context nobody is using is
         cheaper to give up than a model somebody is about to use -- and the
         checkpoint is not on the table at all."""
-        configuration = configure(monkeypatch, tmp_path, context=131072)
+        automatic_asking(monkeypatch, 131072)
+        configuration = configure(monkeypatch, tmp_path, context=131072, mode="auto")
         set_free(monkeypatch, 3)
         image = Recorder(holds=8 * _GB)
         mc_broker.register_reclaimer(mc_broker.FAMILY_IMAGE, image)
@@ -157,7 +169,8 @@ class TestDegradation:
 
     def test_it_shrinks_the_llm_instead_of_the_checkpoint(self, placed, tmp_path,
                                                           host, monkeypatch):
-        configuration = configure(monkeypatch, tmp_path, context=131072)
+        automatic_asking(monkeypatch, 131072)
+        configuration = configure(monkeypatch, tmp_path, context=131072, mode="auto")
         set_free(monkeypatch, 3)
         image = Recorder(holds=10 * _GB)
         mc_broker.register_reclaimer(mc_broker.FAMILY_IMAGE, image)
@@ -171,7 +184,8 @@ class TestDegradation:
                                                                  host, monkeypatch):
         """The floor of the ladder, and the last thing the user asked for: when
         nothing is spare, the answer is system RAM, never the checkpoint."""
-        configuration = configure(monkeypatch, tmp_path, context=131072, size_mb=64)
+        automatic_asking(monkeypatch, 131072)
+        configuration = configure(monkeypatch, tmp_path, context=131072, mode="auto", size_mb=64)
         set_free(monkeypatch, 0.03)
         image = Recorder(holds=20 * _GB)
         mc_broker.register_reclaimer(mc_broker.FAMILY_IMAGE, image)
@@ -326,7 +340,8 @@ class TestPreview:
 
     def test_a_preview_still_reports_the_placement_it_would_use(self, placed, tmp_path,
                                                                 monkeypatch):
-        configuration = configure(monkeypatch, tmp_path, context=131072)
+        automatic_asking(monkeypatch, 131072)
+        configuration = configure(monkeypatch, tmp_path, context=131072, mode="auto")
         set_free(monkeypatch, 3)
 
         negotiated = runtime.negotiate(configuration, reclaim=False)

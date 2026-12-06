@@ -166,16 +166,21 @@ class TestAManualInstallIsUntouched:
 
         assert configuration.profile is None
         assert configuration.context_size == 16384
-        assert configuration.kv_type_k == "q8_0"
+        # The Settings page's cache type was never passed to llama-server, so
+        # a file of the user's own keeps f16 -- what it really ran with --
+        # until its own cache type is set in the Setup (mc_llm_model_settings).
+        assert configuration.kv_type_k == "f16"
 
     def test_its_command_line_gains_nothing(self, root, tmp_path):
-        """No ``--jinja``, no cache-type flags: byte for byte the command this
-        extension has always started."""
+        """No ``--jinja``, and the cache types llama.cpp used anyway: f16 for
+        both, now said on the line because the Setup keeps a cache type per
+        model and the estimate must price what the server is told."""
         mine = tmp_path / "mine.gguf"
         mine.write_bytes(b"my own weights")
         write_state(root, runtime="runtime/llama-server", model=str(mine))
 
-        assert runtime._profile_arguments(runtime.config(), ctx.Placement()) == {}
+        assert runtime._profile_arguments(runtime.config(), ctx.Placement()) == {
+            "cache_type_k": "f16", "cache_type_v": "f16"}
 
     def test_its_requests_gain_no_sampler_fields(self):
         from prompt_master.inference.llama_client import LlamaClient

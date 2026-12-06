@@ -464,8 +464,10 @@ class TestWhatAFileIsValidFor:
 
         assert window is not None and full is not None
         assert window.identity != full.identity
+        # The cache types the start was given are part of it: every start is
+        # given them now (the Setup keeps one per model).
         assert window.identity == cache.identity(files["llama-server"], files["model.gguf"],
-                                                 None, False, "")
+                                                 None, False, "f16/f16")
 
     def test_a_start_without_the_folder_cannot_save(self, files):
         process = types.SimpleNamespace(port=58915, api_key="k")
