@@ -4476,6 +4476,24 @@ def _on_script_unloaded():
         errors.report("Model Chain: failed to stop the LoRA details' jobs", exc_info=True)
 
 
+def _recover_llm_models() -> None:
+    """What a restart cut short in a model folder, put right before the page is built.
+
+    A move half done, a finished download's staging, a bundle set aside by a
+    replacement (``mc_llm_library.recover``): LLM Studio's Setup is built with
+    the page and lists the models as they then are. It asks only which files
+    are there -- nothing is read through or hashed -- so it costs the start
+    next to nothing, and a folder it cannot look into is said once and left.
+    """
+    try:
+        import mc_llm_library
+
+        mc_llm_library.recover()
+    except Exception:
+        logger.warning("Model Chain: what an interrupted model download or move left behind "
+                       "could not be put right", exc_info=True)
+
+
 def _on_cfg_denoiser(_params) -> None:
     """Every sampling step; the first one is the moment the two modules wait for."""
     mc_batch_once.first_step()
@@ -4489,6 +4507,10 @@ try:
     from modules import script_callbacks
 
     script_callbacks.on_script_unloaded(_on_script_unloaded)
+    # LLM Studio's Setup lists the model folders as the page is built, so what
+    # an interrupted download or move left there is put right just before.
+    if hasattr(script_callbacks, "on_before_ui"):
+        script_callbacks.on_before_ui(_recover_llm_models)
     script_callbacks.on_ui_tabs(mc_llm_studio.on_ui_tabs)
     script_callbacks.on_ui_tabs(mc_voice_box_ui.on_ui_tabs)
     # Both of these need the settings loaded, which is what on_app_started is:

@@ -2,6 +2,30 @@
   "version": 1,
   "registry_version": "2026.12.06-1",
   "groups": {
+    "gemma4-26b-a4b": {
+      "recommendations": [
+        {
+          "min_vram_gb": 17,
+          "tier": "Q3_K_P"
+        },
+        {
+          "system": true,
+          "tier": "Q3_K_P"
+        }
+      ]
+    },
+    "qwen38-27b-abliterated": {
+      "recommendations": [
+        {
+          "min_vram_gb": 23,
+          "tier": "Q5_K_M"
+        },
+        {
+          "system": true,
+          "tier": "Q5_K_M"
+        }
+      ]
+    },
     "qwen4-35b-a3b-abliterated": {
       "recommendations": [
         {

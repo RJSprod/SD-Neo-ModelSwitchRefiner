@@ -558,6 +558,21 @@ class TestTheModels:
         assert found[0].size_bytes == len(WEIGHTS["C"]) + len(PROJECTOR)
         assert library.gguf_choices() == [managed_root(install) / "tiny-c" / "model.gguf"]
 
+    def test_the_folder_left_alone_is_the_one_the_caches_are_saved_in(self, install,
+                                                                     catalogue, tmp_path):
+        """Two modules name it: the saved caches write there (mc_llm_slot_cache)
+        and the library leaves it alone. A cache saved where the cache code
+        saves it -- tens of gigabytes at a long context -- is no model."""
+        import mc_llm_slot_cache
+
+        added = library.add_folder(tmp_path / "D", make_default=True)
+        saved = mc_llm_slot_cache.directory()
+        assert saved.parent == added.path
+        put(saved / "qwen4" / "slot-0.gguf", gguf("cache"))
+
+        assert library.models(refresh=True) == []
+        assert library.gguf_choices() == []
+
     def test_a_table_two_tiers_share_is_counted_once(self, install, catalogue):
         first = install_bundle(managed_root(install), "tiny-a")
         install_bundle(managed_root(install), "tiny-b", link_table_from=first)
@@ -683,14 +698,49 @@ class TestTheCatalogueAsModels:
 
         assert found == wanted
 
-    @pytest.mark.parametrize("group, wanted", [
-        ("gemma4-26b-a4b", "gemma4-26b-a4b-balanced-q4kp"),
-        ("qwen38-27b-abliterated", "qwen38-27b-abliterated-q6k"),
+    @pytest.mark.parametrize("group, vram, system, wanted", [
+        ("gemma4-26b-a4b", 32 * GIB, False, "gemma4-26b-a4b-balanced-q3kp"),
+        ("gemma4-26b-a4b", 24 * GIB, False, "gemma4-26b-a4b-balanced-q3kp"),
+        ("gemma4-26b-a4b", 16 * GIB, False, "gemma4-26b-a4b-balanced-q2kp"),
+        ("gemma4-26b-a4b", None, True, "gemma4-26b-a4b-balanced-q3kp"),
+        ("qwen38-27b-abliterated", 32 * GIB, False, "qwen38-27b-abliterated-q5km"),
+        ("qwen38-27b-abliterated", 24 * GIB, False, "qwen38-27b-abliterated-q5km"),
+        ("qwen38-27b-abliterated", 22 * GIB, False, "qwen38-27b-abliterated-q4km"),
+        ("qwen38-27b-abliterated", None, True, "qwen38-27b-abliterated-q5km"),
     ])
+    def test_the_tier_the_catalogue_calls_recommended_is_offered_where_it_fits(
+            self, group, vram, system, wanted):
+        """Gemma 4 26B's and Qwen 3.8 27B's rows call one tier Recommended, and
+        before there were tiers the panel offered each row as the catalogue
+        described it: that tier, then, on a card it fits in nine tenths of and
+        on the machine's own memory; on a smaller card the largest that does --
+        never the first row, which is each one's Quality tier."""
+        found = library.recommended_tier(group,
+                                         vram_bytes=None if vram is None else int(vram),
+                                         system=system)
+
+        assert found == wanted
+
+    @pytest.mark.parametrize("group", ["gemma4-26b-a4b", "qwen38-27b-abliterated",
+                                       "qwen4-35b-a3b-abliterated"])
+    def test_what_is_offered_on_a_large_card_is_a_tier_its_row_calls_recommended(self, group):
+        for found in (library.recommended_tier(group, vram_bytes=32 * GIB),
+                      library.recommended_tier(group, system=True)):
+            assert "Recommended" in managed.entry(found).role
+
     def test_a_model_the_catalogue_recommends_nothing_for_offers_its_first_entry(
-            self, group, wanted):
-        assert library.recommended_tier(group, vram_bytes=8 * GIB) == wanted
-        assert library.recommended_tier(group, system=True) == wanted
+            self, catalogue):
+        """Its first row, which is neither its smallest nor its largest here."""
+        document = catalogue_document()
+        del document["groups"]
+        rows = {row["id"]: row for row in document["models"]}
+        document["models"] = [rows["tiny-b"], rows["tiny-a"], rows["tiny-c"], rows["solo"]]
+        catalogue.write_text(json.dumps(document), encoding="utf-8")
+        managed._registry_cache = None
+
+        assert library.recommended_tier("tiny", vram_bytes=8 * GIB) == "tiny-b"
+        assert library.recommended_tier("tiny", vram_bytes=64 * GIB) == "tiny-b"
+        assert library.recommended_tier("tiny", system=True) == "tiny-b"
 
     def test_a_model_the_catalogue_does_not_have_is_refused(self):
         with pytest.raises(library.LibraryError, match="no model called"):

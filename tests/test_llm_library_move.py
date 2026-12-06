@@ -764,3 +764,37 @@ class TestADownloadARestartCutShort:
 
         assert not aside.exists() and (home / "tiny-c" / "model.gguf").is_file()
         assert not replaced.exists() and (home / "solo" / "model.gguf").is_file()
+
+
+class TestTheStartPutsItRight:
+    """The extension asks ``recover`` before the page is built, where the Setup
+    lists the model folders (``model_chain._recover_llm_models``)."""
+
+    def test_it_is_asked_before_the_page_is_built(self, host):
+        import model_chain
+
+        assert model_chain._recover_llm_models in host.script_callbacks.registered["before_ui"]
+
+    def test_a_move_a_restart_cut_short_is_put_right_by_the_start(self, host, install, tiny_c,
+                                                                 target):
+        import model_chain
+
+        cut_short(the("managed:tiny-c"), target, "copying")
+
+        model_chain._recover_llm_models()
+
+        assert not (target / MOVING).exists() and not (target / "tiny-c").exists()
+        assert (tiny_c / "model.gguf").read_bytes() == WEIGHTS["C"]
+
+    def test_a_folder_it_cannot_put_right_is_said_and_the_page_is_built_anyway(
+            self, host, monkeypatch, caplog):
+        import model_chain
+
+        def refused():
+            raise PermissionError("that folder could not be read")
+
+        monkeypatch.setattr(library, "recover", refused)
+        with caplog.at_level(logging.WARNING, logger="model_chain"):
+            model_chain._recover_llm_models()
+
+        assert "could not be put right" in caplog.text
