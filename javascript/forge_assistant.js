@@ -157,14 +157,17 @@
     //: the end. A hand on the transcript -- a wheel turned up, a finger, a
     //: press, a key that reads back -- is not a scroll (a tap trembles, a
     //: pinch and a Ctrl+wheel zoom the page): it holds the transcript still
-    //: for TRANSCRIPT_HOLD_MS after it was last heard, so a reply arriving
-    //: meanwhile is not followed out from under a scroll that is starting, and
-    //: the scroll it makes is what undocks. A scroll the layout made -- the box or its
-    //: content changed with it -- is not the reader's either, and docked, the
-    //: transcript goes back to its end for it as for every change of size. A
-    //: scroll downward that reaches the end -- within FOLLOW_END_PX of it, for
-    //: the fractional pixels of a scaled page -- or a wheel or finger pushing
-    //: down while already there, docks again. There is no slack: an earlier
+    //: for TRANSCRIPT_HOLD_MS after it was last heard, and a mouse's or a
+    //: pen's press for as long as it is down, so a reply arriving meanwhile is
+    //: not followed out from under a scroll that is starting, and the scroll
+    //: it makes is what undocks. Every other scroll is the layout's, whatever
+    //: it looks like -- the user's word: "it should not be any other event but
+    //: me touching the screen, dpad, or scroll wheel. No other event should un
+    //: dock it" -- and docked, the transcript goes back to its end for it as
+    //: for every change of size. A scroll downward that reaches the end --
+    //: within FOLLOW_END_PX of it, for the fractional pixels of a scaled page
+    //: -- or a wheel or finger pushing down while already there, docks again,
+    //: whoever made it. There is no slack: an earlier
     //: build counted the last 100 px as "the end" and wanted a whole wheel
     //: notch before it let go, and a reader inside that slack while a reply
     //: streamed was put back at the end by every chunk.
@@ -2763,8 +2766,27 @@
         this.on(nodes.transcript, "touchmove", (event) => this.touchTranscript(event, false),
                 {passive: true});
         // A press: on the scroll bar, before it is dragged; on a message,
-        // before its actions open.
-        this.on(nodes.transcript, "pointerdown", () => this.holdTranscript(), {passive: true});
+        // before its actions open. Held until it is let go anywhere, and a
+        // release the page was not told of -- a scroll bar that kept the
+        // mouse to itself, a button let go outside the window -- is the next
+        // move with no button down.
+        this.on(nodes.transcript, "pointerdown", (event) => this.pressTranscript(event),
+                {passive: true});
+        this.on(window, "pointerup", () => this.releaseTranscript(), true);
+        this.on(window, "pointercancel", () => this.releaseTranscript(), true);
+        this.on(window, "pointermove", (event) => {
+            if (this.transcriptPressed && event && event.pointerType !== "touch"
+                && event.buttons === 0) {
+                this.releaseTranscript();
+            }
+        }, true);
+        this.on(window, "blur", () => this.releaseTranscript());
+        // A key that reads back with nothing focused: the browser scrolls the
+        // box last pressed, which can be the transcript, and the key goes to
+        // the page rather than to it.
+        this.on(window, "keydown", (event) => {
+            if (event && unfocused(event.target) && readsBack(event)) this.holdTranscript();
+        }, true);
         // A tap on a message shows its actions. See `tapBubble`.
         this.on(nodes.transcript, "click", (event) => this.tapBubble(event));
         this.on(nodes.transcript, "keydown", (event) => this.bubbleKey(event));
@@ -7271,6 +7293,7 @@
             this.following = true;
             // Whatever the reader's hand was doing in the conversation before.
             this.heldUntil = 0;
+            this.transcriptPressed = false;
             this.lastRendered = "";
             this.settled = false;
         }
@@ -7378,14 +7401,20 @@
     // a wheel turned up, a finger, a press, a key that reads back -- is not a
     // scroll: a tap trembles, a pinch and a Ctrl+wheel zoom the page. It holds
     // the transcript still for TRANSCRIPT_HOLD_MS after it was last heard
-    // (`holdTranscript`), because a chunk can arrive between the gesture and
-    // its first scroll event and would otherwise put the reader back, and the
-    // scroll it makes is what undocks. A scroll made while nothing of the
-    // reader's was heard, with the box and its content as they were, is theirs
-    // too (a scroll bar in a browser that reports no press on it); one that
-    // came with the box or the content changed is the layout's -- the panel or
-    // the window resized, turned or zoomed, a picture that grew, the browser
-    // keeping the scroll in range -- and moves nothing about the dock.
+    // (`holdTranscript`), and a mouse's or a pen's press for as long as it is
+    // down (`pressTranscript`), because a chunk can arrive between the gesture
+    // and its first scroll event and would otherwise put the reader back, and
+    // the scroll it makes is what undocks. A scroll made while nothing of the
+    // reader's was heard is the layout's, however much or little changed with
+    // it -- the panel or the window resized, turned or zoomed, a picture that
+    // grew, the browser keeping the scroll in range, a box that fits itself to
+    // what is typed by shrinking for an instant and growing back, which leaves
+    // the transcript its size and a few pixels short of the end -- and moves
+    // nothing about the dock. The first build of this rule took a scroll with
+    // the box and the content as they were for the reader's (a scroll bar in a
+    // browser that reports no press on it), and a box fitting itself made
+    // exactly that: in LLM Studio, Gradio's composer did it on every key, and
+    // the reader was undocked by typing (2026-12-06).
     // A move this code made itself is never read as the reader's: the scroll
     // and the sizes it was made in are written down with every such move
     // (`noteScroll`).
@@ -7413,27 +7442,32 @@
             || (key === " " && !!event.shiftKey);
     }
 
+    // Nothing focused: the key goes to the page.
+    function unfocused(node) {
+        return !node || node === document || node === document.body
+            || node === document.documentElement;
+    }
+
     Shell.prototype.scrolledTranscript = function () {
         const transcript = this.nodes.transcript;
         if (!transcript) return;
-        const holding = this.transcriptHeld();
-        // Nothing written down to compare with is no evidence of the layout.
-        const same = typeof this.lastScrollHeight !== "number"
-            || (transcript.scrollHeight === this.lastScrollHeight
-                && transcript.clientHeight === this.lastClientHeight);
-        if (!holding && !same) {
-            this.followNow();
-            this.noteScroll();
-            return;
-        }
         const distance = distanceToEnd(transcript);
         const last = typeof this.lastScrollTop === "number" ? this.lastScrollTop : transcript.scrollTop;
         const moved = transcript.scrollTop - last;
+        if (!this.transcriptHeld()) {
+            // The layout's. Coming down to the end docks whoever made it: there
+            // is nothing to lose by following from the end.
+            if (moved > 0 && distance <= FOLLOW_END_PX) this.following = true;
+            this.followNow();
+            this.noteScroll();
+            this.showJumpNow();
+            return;
+        }
         this.noteScroll();
         if (moved < 0 && distance > FOLLOW_END_PX) this.following = false;
         else if (moved > 0 && distance <= FOLLOW_END_PX) this.following = true;
         // A scroll the hand is making keeps it on the transcript.
-        if (holding) this.holdTranscript();
+        this.holdTranscript();
         this.showJumpNow();
     };
 
@@ -7477,7 +7511,28 @@
     };
 
     Shell.prototype.transcriptHeld = function () {
-        return typeof this.heldUntil === "number" && clock() < this.heldUntil;
+        return !!this.transcriptPressed
+            || (typeof this.heldUntil === "number" && clock() < this.heldUntil);
+    };
+
+    /** A press on the transcript is the reader's hand for as long as it is
+     *  down, not TRANSCRIPT_HOLD_MS: on a scroll bar's thumb it can rest a
+     *  while before it drags, and the drag is the reader's. A finger is the
+     *  touch listeners': its scroll comes as a stream of moves, each heard
+     *  again. */
+    Shell.prototype.pressTranscript = function (event) {
+        this.holdTranscript();
+        if (event && event.pointerType === "touch") return;
+        this.transcriptPressed = true;
+    };
+
+    /** Let go, anywhere on the page: what the press set going -- the scroll
+     *  bar's last move, a smooth scroll -- is still the hand's for
+     *  TRANSCRIPT_HOLD_MS, and then the transcript is put where it belongs. */
+    Shell.prototype.releaseTranscript = function () {
+        if (!this.transcriptPressed) return;
+        this.transcriptPressed = false;
+        this.holdTranscript();
     };
 
     // One timer at a time. A stand-in clock that runs a timer the moment it is
@@ -7495,8 +7550,10 @@
     };
 
     /** The hand let go: docked, the latest goes on screen -- a reply perhaps
-     *  having arrived meanwhile. */
+     *  having arrived meanwhile. A press still down is let go of by its
+     *  release (`releaseTranscript`). */
     Shell.prototype.settleTranscript = function () {
+        if (this.transcriptPressed) return;
         const left = (this.heldUntil || 0) - clock();
         if (left > 0) {
             this.settleTranscriptLater(left);
@@ -7608,6 +7665,7 @@
     Shell.prototype.toLatest = function () {
         this.following = true;
         this.heldUntil = 0;
+        this.transcriptPressed = false;
         this.toBottom();
         if (this.nodes && this.nodes.jump) this.nodes.jump.hidden = true;
     };

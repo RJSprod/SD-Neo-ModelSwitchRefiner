@@ -3510,3 +3510,105 @@ def test_the_conversation_stays_docked_until_the_reader_scrolls(browser):
         assert docked(page.evaluate(DOCK_STATE))
     finally:
         page.close()
+
+
+# A conversation the store holds, long enough to scroll, drawn by the panel the
+# way a reply is: the panel redraws its transcript from the store whenever the
+# draft changes, so a conversation laid into the transcript by hand would be
+# drawn away by the first key.
+STORED = """(count) => { const store = forgeAssistant.shell.store;
+    const words = 'The light comes in low across the water and the far bank goes from grey to gold. ';
+    const messages = [];
+    for (let i = 0; i < count; i += 1) messages.push({index: i, role: i % 2 ? 'assistant' : 'user',
+        text: i % 2 ? words.repeat(4) : 'Question ' + i, versions: ['m' + i], active: 0});
+    store.snapshots.set(forgeAssistant.conversationKey(store.selection.character,
+                                                       store.selection.thread),
+                        {messages, revision: count});
+    store.announce(); }"""
+
+
+def test_typing_and_the_readers_own_presses_and_keys_are_the_only_hands(browser):
+    """2026-12-06, after the first build of the rule: "simply entering the
+    input field of the send box, it causes the "jump to latest" button to show
+    ... it should not be any other event but me touching the screen, dpad, or
+    scroll wheel. No other event should un dock it." A text box that fits
+    itself to what is typed shrinks for an instant and grows back; with the
+    panel as tall as the window lets it be -- a phone with its keyboard up --
+    the transcript took that instant's room and kept the scroll the browser
+    gave it, a line's height short of the end, and the old rule read that as
+    the reader leaving. Typed now, line after line, it stays docked. A press
+    held still holds the transcript for as long as it is down, and a key that
+    reads back with nothing focused is the reader's hand too."""
+    page = open_page(browser, 1200, 330)
+    try:
+        page.evaluate("""() => { const shell = forgeAssistant.shell; shell.open();
+            shell.state.conversationExpanded = true; shell.applyChat(); }""")
+        page.evaluate(STORED, 24)
+        page.evaluate("forgeAssistant.shell.toLatest()")
+        settle(page, 6)
+        page.wait_for_timeout(100)
+
+        def docked(state) -> bool:
+            return state["following"] is True and state["gap"] <= 2 and state["shown"] is False
+
+        assert docked(page.evaluate(DOCK_STATE)), page.evaluate(DOCK_STATE)
+        page.click(".forge-assistant-input")
+        page.keyboard.type("first line")
+        heights = set()
+        for line in ("second line", "third line", "fourth", "fifth"):
+            page.keyboard.down("Shift")
+            page.keyboard.press("Enter")
+            page.keyboard.up("Shift")
+            page.keyboard.type(line)
+            settle(page, 3)
+            state = page.evaluate(DOCK_STATE)
+            heights.add(state["height"])
+            assert docked(state), (line, state)
+        assert len(heights) >= 2, ("the box's lines took the transcript's room", heights)
+        page.keyboard.type(" and more")
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Backspace")
+        settle(page, 4)
+        assert docked(page.evaluate(DOCK_STATE)), page.evaluate(DOCK_STATE)
+
+        # A press held still past a hold: a reply drawn meanwhile waits for the
+        # press to be let go, and then it is on screen.
+        box = page.evaluate("""() => { const r = document.querySelector('.forge-assistant-transcript')
+            .getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }""")
+        page.mouse.move(*box)
+        page.mouse.down()
+        page.wait_for_timeout(600)
+        page.evaluate(STORED, 26)
+        settle(page, 4)
+        pressed = page.evaluate(DOCK_STATE)
+        assert pressed["following"] is True and pressed["gap"] > 2, pressed
+        page.mouse.up()
+        page.wait_for_timeout(450)
+        settle(page, 4)
+        assert docked(page.evaluate(DOCK_STATE)), page.evaluate(DOCK_STATE)
+
+        # A release the page was not told of -- the next move with no button
+        # down, a cancelled pointer, the window losing focus -- lets go too.
+        count = 26
+        for release in ("new PointerEvent('pointermove', {buttons: 0, pointerType: 'mouse'})",
+                        "new PointerEvent('pointercancel', {pointerType: 'mouse'})",
+                        "new FocusEvent('blur')"):
+            page.evaluate("forgeAssistant.shell.pressTranscript({pointerType: 'mouse'})")
+            page.evaluate(f"() => window.dispatchEvent({release})")
+            page.wait_for_timeout(450)
+            count += 2
+            page.evaluate(STORED, count)
+            settle(page, 4)
+            assert docked(page.evaluate(DOCK_STATE)), (release, page.evaluate(DOCK_STATE))
+
+        # A key that reads back with nothing focused scrolls the box last
+        # pressed, and goes to the page: the reader's hand all the same.
+        page.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+        assert page.evaluate("document.activeElement === document.body")
+        page.keyboard.press("PageUp")
+        page.wait_for_timeout(450)
+        settle(page, 4)
+        read = page.evaluate(DOCK_STATE)
+        assert read["following"] is False and read["gap"] > 30 and read["shown"] is True, read
+    finally:
+        page.close()

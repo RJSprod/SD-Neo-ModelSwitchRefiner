@@ -353,7 +353,16 @@ class TestAnchoringTheTranscript:
         little bit, i become undocked". There is no slack any more -- the old
         100 px agreed with Gradio's own Chatbot, and both put a reader who had
         scrolled up less than that back at the end with every chunk."""
-        assert arrival(start=600, reader=550, grown=1600)["scrollTop"] == 550
+        assert arrival(start=600, reader=[{"wheel": -50}, 550, {"wait": 400}],
+                       grown=1600)["scrollTop"] == 550
+
+    def test_a_scroll_with_no_hand_heard_is_the_layouts(self):
+        """2026-12-06: "it should not be any other event but me touching the
+        screen, dpad, or scroll wheel. No other event should un dock it." The
+        same scroll with nothing of the reader's heard -- the composer fitting
+        itself, the browser keeping the scroll in range -- and a reply is
+        followed to the end."""
+        assert arrival(start=600, reader=550, grown=1600)["scrollTop"] == 1600
 
     def test_a_chunk_that_lands_between_the_wheel_and_its_scroll_waits_for_it(self):
         """A chunk can land between the wheel and the scroll it causes: the
@@ -385,30 +394,34 @@ class TestAnchoringTheTranscript:
         assert landed["scrollTop"] == 600
 
     def test_most_of_the_way_down_is_not_the_end(self):
-        assert arrival(start=600, reader=[300, 590], grown=1600)["scrollTop"] == 590
+        assert arrival(start=600, reader=[{"wheel": -300}, 300, 590, {"wait": 400}],
+                       grown=1600)["scrollTop"] == 590
 
     def test_a_wheel_downward_at_the_end_docks_without_a_scroll(self):
         """At the very end nothing can scroll, so no scroll event comes. The
         reader is undocked and at the end once the box has grown to meet them
         (a composer that shrank), which moves nothing and fires nothing."""
-        landed = arrival(start=600, reader=[590, {"box": 410}, {"wheel": 100}], grown=1600)
+        landed = arrival(start=600, reader=[{"wheel": -10}, 590, {"wait": 400}, {"box": 410},
+                                            {"wheel": 100}], grown=1600)
 
         assert landed["scrollTop"] == 1600
 
     def test_undocked_at_the_end_it_stays_undocked_until_the_reader_pushes(self):
-        landed = arrival(start=600, reader=[590, {"box": 410}], grown=1600)
+        landed = arrival(start=600, reader=[{"wheel": -10}, 590, {"wait": 400}, {"box": 410}],
+                         grown=1600)
 
         assert landed["scrollTop"] == 590
 
     def test_a_reader_who_has_scrolled_away_is_left_where_they_are(self):
-        landed = arrival(start=600, reader=120, grown=1600)
+        landed = arrival(start=600, reader=[{"wheel": -480}, 120, {"wait": 400}], grown=1600)
 
         assert landed["scrollTop"] == 120
 
     def test_a_re_render_does_not_throw_them_to_the_top(self):
         """A full re-render empties the list for an instant, and scrollTop is
         clamped to a scrollHeight that was briefly zero. Nobody scrolled."""
-        landed = arrival(start=600, reader=120, grown=1600, collapse=True)
+        landed = arrival(start=600, reader=[{"wheel": -480}, 120, {"wait": 400}], grown=1600,
+                         collapse=True)
 
         assert landed["scrollTop"] == 120
 
@@ -2454,7 +2467,10 @@ globalThis.document = {
 globalThis.window = globalThis;
 globalThis.innerHeight = 900;
 globalThis.scrollY = 0;
-globalThis.addEventListener = () => {};
+// The page's own listeners -- a release anywhere, a key with nothing focused --
+// kept so a scenario can fire them (`page`).
+const pageListeners = {};
+globalThis.addEventListener = (kind, fn) => { (pageListeners[kind] = pageListeners[kind] || []).push(fn); };
 // A clock that moves only when a scenario waits, and timers that run then.
 let now = 1000;
 const timers = [];
@@ -2480,6 +2496,7 @@ SETUP
 loaded.forEach((fn) => fn());
 
 const fire = (kind, event) => (listeners[kind] || []).forEach((fn) => fn(event || {}));
+const page = (kind, event) => (pageListeners[kind] || []).forEach((fn) => fn(event || {}));
 const jump = () => holder.children.find((c) => c.classList.contains("mc-llm-jump")) || null;
 // The reader's scroll, or the layout's: a new position, and -- when the
 // layout moved it -- the box and content it moved with.
@@ -2575,19 +2592,187 @@ class TestDockedUntilTheReaderScrolls:
         assert found["turned"]["top"] == found["turned"]["end"] == 1440
         assert found["turned"]["hidden"] is True
 
-    def test_a_scroll_with_nothing_else_changed_is_still_the_readers(self):
-        """A scroll bar dragged in a browser that tells the page nothing of the
-        press, a search that went to a word: no hand heard, the box and the
-        content as they were -- somebody scrolled."""
+    def test_a_scroll_with_no_hand_heard_is_never_the_readers(self):
+        """The first build of this rule took a scroll that came with the box
+        and its content as they were for the reader's -- a scroll bar in a
+        browser that tells the page nothing of the press. The user, after it:
+        "it should not be any other event but me touching the screen, dpad,
+        or scroll wheel. No other event should un dock it." No hand heard, and
+        it is the layout's, however little else changed."""
         found = docking("""
             scrollTo(900);
+            const scrolled = seen();
+            arrive(2600);
+            console.log(JSON.stringify({scrolled, after: seen()}));
+        """)
+
+        assert found["scrolled"] == {"top": 1600, "end": 1600, "docked": True, "hidden": True,
+                                     "anchoring": "none"}
+        assert found["after"]["top"] == 2200 and found["after"]["docked"] is True
+
+    def test_the_composer_fitting_itself_is_not_the_reader_leaving(self):
+        """What undocked the user's transcript as they typed (2026-12-06):
+        Gradio's Textbox fits itself on every key by setting its height to one
+        pixel, reading its scroll height and setting it back, all in one go.
+        In between the transcript is taller by the composer and the browser
+        pulls its scroll into range; then the composer is back, and the
+        transcript is its own size again, a few pixels short of its end. Seen
+        on a real Gradio 4.40 page: six pixels a key."""
+        found = docking("""
+            box.client = 406;                // the composer at one pixel
+            bubbles.scrollTop = box.top;     // the browser keeps the scroll in range
+            box.client = 400;                // and the composer back
+            const fitted = {top: box.top, end: end()};
+            fire("scroll");
+            const after = seen();
+            arrive(2600);
+            console.log(JSON.stringify({fitted, after, followed: seen()}));
+        """)
+
+        assert found["fitted"] == {"top": 1594, "end": 1600}, "the scroll the old rule read"
+        assert found["after"] == {"top": 1600, "end": 1600, "docked": True, "hidden": True,
+                                  "anchoring": "none"}
+        assert found["followed"]["top"] == 2200
+
+    def test_a_press_holds_for_as_long_as_it_is_down(self):
+        """A press on the scroll bar's thumb can rest there longer than a
+        hold before it drags; the drag is still the reader's. Let go, and the
+        reply that landed meanwhile is followed a moment later."""
+        found = docking("""
+            fire("pointerdown", {pointerType: "mouse"});
+            wait(1000);
+            arrive(2600);
+            const resting = seen();
+            scrollTo(1200);                  // the drag, after the rest
+            const dragged = seen();
+            page("pointerup", {pointerType: "mouse"});
+            wait(400);
+            arrive(3000);
+            console.log(JSON.stringify({resting, dragged, after: seen()}));
+        """)
+
+        assert found["resting"]["top"] == 1600 and found["resting"]["docked"] is True
+        assert found["dragged"]["docked"] is False and found["dragged"]["top"] == 1200
+        assert found["after"]["top"] == 1200, "reading, nothing follows"
+
+    def test_letting_go_of_a_press_puts_the_latest_on_screen(self):
+        found = docking("""
+            fire("pointerdown", {pointerType: "mouse"});
+            arrive(2600);
+            wait(1000);
+            const held = seen().top;
+            page("pointerup", {pointerType: "mouse"});
+            const released = seen().top;
+            wait(400);
+            console.log(JSON.stringify({held, released, after: seen()}));
+        """)
+
+        assert found["held"] == 1600 and found["released"] == 1600
+        assert found["after"]["top"] == 2200 and found["after"]["docked"] is True
+
+    def test_a_release_the_page_was_not_told_of_is_the_next_move_with_no_button(self):
+        """A scroll bar can keep the mouse to itself, a button can be let go
+        outside the window: the press must not hold the transcript for ever."""
+        found = docking("""
+            fire("pointerdown", {pointerType: "mouse"});
+            page("pointermove", {pointerType: "mouse", buttons: 1});
+            wait(400);
+            arrive(2600);
+            const stillDown = seen().top;
+            page("pointermove", {pointerType: "mouse", buttons: 0});
+            wait(400);
+            const moved = seen().top;
+            fire("pointerdown", {pointerType: "pen"});
+            page("blur", {});
+            wait(400);
+            arrive(3000);
+            const blurred = seen().top;
+            fire("pointerdown", {pointerType: "mouse"});
+            page("pointercancel", {pointerType: "mouse"});
+            wait(400);
+            arrive(3400);
+            console.log(JSON.stringify({stillDown, moved, blurred, cancelled: seen().top}));
+        """)
+
+        assert found == {"stillDown": 1600, "moved": 2200, "blurred": 2600, "cancelled": 3000}
+
+    def test_jump_to_latest_and_another_thread_drop_a_press_still_down(self):
+        """A press the page never heard let go of must not hold the transcript
+        past the reader asking for the latest, or past another thread."""
+        found = docking("""
+            fire("pointerdown", {pointerType: "mouse"});
+            (jump().handlers.click || []).forEach((fn) => fn({}));
+            arrive(2600);
+            const jumped = seen().top;
+            fire("pointerdown", {pointerType: "mouse"});
+            thread = "thread-b";
+            arrive(3000);
+            console.log(JSON.stringify({jumped, opened: seen().top}));
+        """, setup="""
+            let thread = "thread-a";
+            marker.getAttribute = (k) => (k === "data-mc-key" ? thread + ":0123456789ab" : null);
+        """)
+
+        assert found == {"jumped": 2200, "opened": 2600}
+
+    def test_a_finger_holds_only_while_it_is_heard(self):
+        """A finger's press is no mouse's: its scroll comes as a stream of
+        moves, each heard again, and a finger resting on the glass does not
+        keep the latest reply off the screen."""
+        found = docking("""
+            fire("pointerdown", {pointerType: "touch"});
+            touch("touchstart", [300]);
+            wait(400);
             arrive(2600);
             console.log(JSON.stringify(seen()));
         """)
 
-        assert found["docked"] is False
-        assert found["top"] == 900
-        assert found["hidden"] is False
+        assert found["top"] == 2200 and found["docked"] is True
+
+    def test_a_key_that_reads_back_with_nothing_focused_holds_it(self):
+        """With nothing focused the browser scrolls the box last pressed, and
+        the key goes to the page rather than to the transcript: a keyboard's
+        or a remote's d-pad."""
+        found = docking("""
+            page("keydown", {key: "ArrowUp", target: undefined});
+            arrive(2600);
+            const held = seen();
+            scrollTo(1000);
+            const read = seen();
+            wait(400);
+            toLatest();
+            page("keydown", {key: "ArrowUp", target: {tagName: "TEXTAREA"}});
+            page("keydown", {key: "PageUp", target: bubbles});
+            arrive(3000);
+            console.log(JSON.stringify({held, read, typed: seen()}));
+        """, setup="""
+            const toLatest = () => (jump().handlers.click || []).forEach((fn) => fn({}));
+        """)
+
+        assert found["held"]["top"] == 1600
+        assert found["read"]["docked"] is False and found["read"]["top"] == 1000
+        assert found["typed"]["top"] == 2600, "typed, or pressed on the transcript itself"
+
+    def test_a_scroll_down_to_the_end_docks_whoever_made_it(self):
+        """A scroll bar in a browser that tells the page nothing of the press,
+        a search that went to the last word: there is nothing to lose by
+        following from the end."""
+        found = docking("""
+            wheel(-120);
+            scrollTo(900);
+            wait(400);
+            const reading = seen().docked;
+            scrollTo(1300);
+            const lower = seen().docked;
+            scrollTo(1600);
+            const there = seen();
+            arrive(2600);
+            console.log(JSON.stringify({reading, lower, there, after: seen().top}));
+        """)
+
+        assert found["reading"] is False and found["lower"] is False
+        assert found["there"]["docked"] is True and found["there"]["hidden"] is True
+        assert found["after"] == 2200
 
     def test_ctrl_and_the_wheel_zoom_and_hold_nothing(self):
         """A touchpad's pinch arrives as a wheel with Ctrl held: the page
@@ -2744,6 +2929,7 @@ class TestDockedUntilTheReaderScrolls:
         reading it is the browser's again."""
         found = docking("""
             const docked = seen().anchoring;
+            wheel(-120);
             scrollTo(900);
             const reading = seen().anchoring;
             scrollTo(1600);
@@ -2790,7 +2976,9 @@ class TestDockedUntilTheReaderScrolls:
         move that lists a second finger -- one set down outside the
         transcript, its touches in no order -- is no push."""
         found = docking("""
+            wheel(-10);
             scrollTo(1590);
+            wait(400);
             box.client = 410;                // the end comes to the reader
             const undocked = seen().docked;
             touch("touchstart", [300]);
@@ -2815,11 +3003,12 @@ class TestDockedUntilTheReaderScrolls:
 
         assert found["top"] == 1600
 
-    def test_after_a_reply_is_followed_a_scroll_with_no_hand_is_still_the_readers(self):
+    def test_after_a_reply_is_followed_the_readers_next_scroll_is_theirs(self):
         """The follow writes down the content it moved in, so the reader's next
-        scroll is not taken for the layout's."""
+        scroll is read against where it was put."""
         found = docking("""
             arrive(2600);
+            wheel(-120);
             scrollTo(900);
             console.log(JSON.stringify(seen()));
         """)
@@ -2832,7 +3021,7 @@ class TestDockedUntilTheReaderScrolls:
         found = docking("""
             wheel(-120);                     // the hand, and its timer
             wait(200);
-            fire("pointerdown", {});         // heard again while the timer waits
+            fire("pointerdown", {pointerType: "touch"});   // heard again while the timer waits
             wait(150);                       // the first timer runs out
             arrive(2600);
             const held = seen().top;

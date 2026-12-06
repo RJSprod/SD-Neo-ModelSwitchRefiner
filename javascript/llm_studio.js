@@ -102,16 +102,29 @@
     // a wheel turned up, a finger, a press, a key that reads back -- is not a
     // scroll: a tap trembles, a pinch and a Ctrl+wheel zoom the page, a key
     // can be a button's. It holds the transcript still for HOLD_MS after it
-    // was last heard (`hold`), so a reply arriving meanwhile is not followed
+    // was last heard (`hold`), and a mouse's or a pen's press for as long as
+    // it is down (`handDown`), so a reply arriving meanwhile is not followed
     // out from under a scroll that is starting, and the scroll it makes, if
-    // it makes one, is what undocks (`scrolled`). A scroll that came with the
-    // box or its content changed is the layout's, not the reader's -- a
-    // window resized or turned, the page zoomed, a picture or a formula that
-    // grew, the browser keeping the scroll in range -- and docked, the
-    // transcript goes back to its end for it, as it does for every change of
-    // size (`wireTranscript`'s observers). While docked the browser's scroll
-    // anchoring is off (`paintDock`): its whole work is moving the scroll
-    // when content above the fold changes, and that moved it upward.
+    // it makes one, is what undocks (`scrolled`).
+    //
+    // Every other scroll is the layout's, whatever it looks like, and docked,
+    // the transcript goes back to its end for it, as it does for every change
+    // of size (`wireTranscript`'s observers). That is the user's word, after
+    // the first build of this rule still lost the dock (2026-12-06): "i only
+    // want the docking to stop when i explicitly scroll away, it should not be
+    // any other event but me touching the screen, dpad, or scroll wheel. No
+    // other event should un dock it." The first build also took a scroll
+    // with the box and its content as they were for the reader's, and the
+    // composer made exactly that on every key: Gradio's Textbox fits itself
+    // by setting its height to one pixel, reading its scroll height and
+    // setting it back, all in one go (its `resize`), and in between the
+    // transcript is taller by the composer and the browser pulls its scroll
+    // into range -- so after a key the transcript was the same size as before
+    // and a few pixels short of its end, which read as the reader leaving
+    // (found on a real Gradio 4.40 page, tests/live/llm_studio_dock_live.py).
+    // While docked the browser's scroll anchoring is off (`paintDock`): its
+    // whole work is moving the scroll when content above the fold changes,
+    // and that moved it upward.
     //
     // There is no slack. This used to count the last 100 px as "the end", to
     // agree with Gradio's own Chatbot -- and both of them put a reader who had
@@ -237,8 +250,9 @@
         return timing && typeof timing.now === "function" ? timing.now() : Date.now();
     }
 
-    // A key whose own work is scrolling back, pressed on the transcript and
-    // not in a box being typed in.
+    // A key whose own work is scrolling back -- a keyboard's or a remote's
+    // d-pad -- pressed on the transcript or with nothing focused, and not in a
+    // box being typed in.
     function readsBack(event) {
         if (!event || event.ctrlKey || event.metaKey || event.altKey) return false;
         const field = event.target;
@@ -269,8 +283,9 @@
         // opened, and a thread opens at its newest message.
         const state = {pinned: true, offset: target.scrollTop, last: target.scrollTop,
                        height: target.scrollHeight, box: target.clientHeight,
-                       touchY: null, heldUntil: 0, timer: false};
+                       touchY: null, heldUntil: 0, pressing: false, timer: false, target};
         target.mcLlmAnchor = state;
+        wireHands();
         target.addEventListener("scroll", function () {
             scrolled(state, target);
         }, {passive: true});
@@ -300,8 +315,8 @@
         }, {passive: true});
         // A press: on a scroll bar, before it is dragged; on a message, before
         // its row opens.
-        target.addEventListener("pointerdown", function () {
-            hold(state, target);
+        target.addEventListener("pointerdown", function (event) {
+            handDown(state, target, event);
         }, {passive: true});
         target.addEventListener("keydown", function (event) {
             if (readsBack(event)) hold(state, target);
@@ -318,7 +333,60 @@
     }
 
     function held(state) {
-        return clock() < state.heldUntil;
+        return !!state.pressing || clock() < state.heldUntil;
+    }
+
+    // The transcript a mouse or a pen is pressed on, until it is let go
+    // anywhere on the page.
+    let pressedOn = null;
+
+    // A press on the transcript is the reader's hand for as long as it is
+    // down, not HOLD_MS: on a scroll bar's thumb it can rest a while before it
+    // drags, and the drag is the reader's. A finger is the touch listeners':
+    // its scroll comes as a stream of moves, each heard again.
+    function handDown(state, target, event) {
+        hold(state, target);
+        if (event && event.pointerType === "touch") return;
+        state.pressing = true;
+        pressedOn = state;
+    }
+
+    // Let go: what the press set going -- the scroll bar's last move, a smooth
+    // scroll -- is still the hand's for HOLD_MS, and then the transcript is
+    // put where it belongs.
+    function handUp() {
+        const state = pressedOn;
+        pressedOn = null;
+        if (!state || !state.pressing) return;
+        state.pressing = false;
+        hold(state, state.target);
+    }
+
+    // With nothing focused the browser scrolls the box last pressed, which can
+    // be the transcript, and the key goes to the page rather than to it.
+    function unfocused(node) {
+        return !node || node === document || node === document.body
+            || node === document.documentElement;
+    }
+
+    function wireHands() {
+        if (window.mcLlmHandsWired || typeof window.addEventListener !== "function") return;
+        window.mcLlmHandsWired = true;
+        window.addEventListener("pointerup", handUp, true);
+        window.addEventListener("pointercancel", handUp, true);
+        // A release the page was not told of -- a scroll bar that kept the
+        // mouse to itself, a button let go outside the window: the next move
+        // with no button down says so.
+        window.addEventListener("pointermove", function (event) {
+            if (pressedOn && event && event.pointerType !== "touch" && event.buttons === 0) handUp();
+        }, true);
+        window.addEventListener("blur", handUp);
+        window.addEventListener("keydown", function (event) {
+            if (!event || !unfocused(event.target) || !readsBack(event)) return;
+            const holder = byId("mc-llm-chat-transcript");
+            const target = holder && scroller(holder);
+            if (target && target.mcLlmAnchor) hold(target.mcLlmAnchor, target);
+        }, true);
     }
 
     // One timer at a time, never two. A stand-in clock that runs a timer the
@@ -336,8 +404,10 @@
     }
 
     // The hand let go: the transcript is put where it belongs -- at its end if
-    // the reader is docked, a reply having perhaps arrived meanwhile.
+    // the reader is docked, a reply having perhaps arrived meanwhile. A press
+    // still down is let go of by its release (`handUp`).
     function letGo(state, target) {
+        if (state.pressing) return;
         const left = state.heldUntil - clock();
         if (left > 0) {
             letGoLater(state, target, left);
@@ -370,28 +440,30 @@
     }
 
     // A scroll. The reader's is one made while their hand is on the
-    // transcript, or one that came with nothing else changed -- the box and
-    // its content as they were: a scroll bar dragged in a browser that tells
-    // the page nothing of the press, a search that went to a word. Upward and
-    // away from the end it undocks; downward and reaching the end it docks.
-    // Any other scroll is the layout's, and changes nothing about where the
-    // reader wants to be: docked, the transcript goes back to its end.
+    // transcript (`held`): upward and away from the end it undocks; downward
+    // and reaching the end it docks. Any other scroll is the layout's -- the
+    // composer fitting itself, a window resized or turned, the page zoomed, a
+    // picture that grew, the browser keeping the scroll in range -- however
+    // much or little else changed with it, and it undocks nothing: docked, the
+    // transcript goes back to its end. Coming down to the end docks whoever
+    // made it (a scroll bar in a browser that tells the page nothing of the
+    // press, a search that went to the last word): there is nothing to lose
+    // by following from the end.
     function scrolled(state, target) {
-        const holding = held(state);
-        const same = target.scrollHeight === state.height && target.clientHeight === state.box;
-        if (!holding && !same) {
+        const moved = target.scrollTop - state.last;
+        const gap = bottomGap(target);
+        if (!held(state)) {
+            if (moved > 0 && gap <= FOLLOW_END_PX) state.pinned = true;
             follow(state, target);
             if (target.scrollTop > 0) state.offset = target.scrollTop;
             return;
         }
-        const moved = target.scrollTop - state.last;
         note(state, target);
         state.offset = target.scrollTop;
-        const gap = bottomGap(target);
         if (moved < 0 && gap > FOLLOW_END_PX) state.pinned = false;
         else if (moved > 0 && gap <= FOLLOW_END_PX) state.pinned = true;
         // A scroll the hand is making keeps it on the transcript.
-        if (holding) hold(state, target);
+        hold(state, target);
         paintJump(state, target);
     }
 
@@ -449,6 +521,7 @@
     function toLatest(state, target) {
         state.pinned = true;
         state.heldUntil = 0;
+        state.pressing = false;
         target.scrollTop = target.scrollHeight;
         note(state, target);
         state.offset = target.scrollTop;
@@ -561,6 +634,7 @@
                 if (holder.mcLlmThread !== undefined) {
                     state.pinned = true;
                     state.heldUntil = 0;
+                    state.pressing = false;
                 }
                 holder.mcLlmThread = thread;
             }

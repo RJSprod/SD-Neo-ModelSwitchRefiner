@@ -5105,6 +5105,9 @@ script, 15 of the hooks, 15 of the pop-over's and 12 of the journal's, each caug
 
 ## 3.62 Docked until the reader scrolls (2026-12-06)
 
+Amended by §3.63 the same day: a scroll that came with the box and its content
+as they were is no longer the reader's; only their hand makes a scroll theirs.
+
 Asked of both conversations: "the chat conversation view keep undocking from
 bottom, so i have to keep tapping jump to last reply to see whats new. Please
 make it so it always shows the last reply unless I explicitly scroll. It seems
@@ -5184,3 +5187,70 @@ reading (nothing moved), Jump to latest. With the previous script the panel was
 79 px short after the resize and undocked by the wheel that scrolled nothing.
 Mutations of the rule, here and in LLM Studio's script, each fail a test. Not
 run in a Gecko build or on the user's machine.
+
+## 3.63 Only the reader's own hand undocks (2026-12-06)
+
+Asked of both conversations after §3.62: "simply entering the input field of
+the send box, it causes the "jump to latest" button to show ... i only want the
+docking to stop when i explicitly scroll away, it should not be any other event
+but me touching the screen, dpad, or scroll wheel. No other event should un
+dock it" -- and then, "Its actually when i type the first character".
+
+**What undocked it.** §3.62 counted a scroll as the reader's when it came with
+the transcript's box and its content as they were, for a scroll bar in a
+browser that reports no press on it. A text box that fits itself to what is
+typed makes exactly that scroll. LLM Studio's composer is Gradio 4.40's
+Textbox, which on every key sets its height to one pixel, reads its scroll
+height and sets it back (docs/07 §57); the panel's composer does the same with
+`height: auto` (`grow()`). When the panel is at its tallest -- a phone with the
+keyboard up, a short window -- the transcript takes what the composer leaves,
+so for that moment it is taller, the forced layout pulls its scroll into the
+smaller range, and when the composer is back it is its own size again and short
+of the end. On the layout page at 1200 by 330 the previous script was 39 to
+73 px short after lines typed with Shift+Enter, with Jump to latest shown.
+
+**The rule now**, the same here and in LLM Studio:
+
+- **A scroll is the reader's only while their hand is on the transcript**
+  (`transcriptHeld`): a wheel turned up over it, a finger on it, a mouse's or a
+  pen's press on it (the scroll bar's thumb included), a key that reads back
+  (↑, Page Up, Home, Shift+Space) pressed on it or with nothing focused, or a
+  scroll that hand is making (`holdTranscript` again). Every other scroll is the
+  layout's, whatever changed with it, and docked, the transcript goes back to
+  its end (`scrolledTranscript`).
+- **A mouse's or a pen's press holds for as long as it is down**
+  (`pressTranscript`, `transcriptPressed`) -- a thumb can rest on the scroll bar
+  past `TRANSCRIPT_HOLD_MS` before it drags -- and 300 ms more once it is let go
+  anywhere on the page (`releaseTranscript` on the window's `pointerup` and
+  `pointercancel`). A release the page was not told of is the next move with no
+  button down, or the window losing focus. Held by a press, nothing is put at
+  the latest and no timer runs (`settleTranscript` waits for the release).
+- **A finger's press is not held past the finger**: its scroll comes as moves
+  and scrolls, each heard again, and a finger resting on the glass does not keep
+  the latest reply off the screen.
+- **A key with nothing focused** goes to the page, and the browser scrolls the
+  box last pressed with it, so the window's own key listener holds the
+  transcript (`unfocused`, `readsBack`); a key typed in a box never does.
+- **Coming down to the end docks whoever made the scroll.**
+- **Jump to latest and another conversation** drop a press still down.
+
+What it gives up: a browser that reported no press on its scroll bar (none
+known; Chromium sends `pointerdown` and `pointerup` to the scroller for one)
+would have that scroll bar dragged up put back at the end, and a find-in-page
+that scrolls up to a word does not undock. The user named the hands that
+count.
+
+**Checked.** `tests/test_assistant_js.py`: the tests of §3.62 translated where a
+reader's scroll had come with no hand (each turns the wheel first), and six
+new -- a scroll with no hand, a box fitting itself, a press held and let go, a
+press held still setting no timer, Jump to latest and another conversation
+dropping a press, a scroll down to the end with no hand. In Chromium,
+`tests/test_assistant_layout.py::test_typing_and_the_readers_own_presses_and_keys_are_the_only_hands`
+at 1200 by 330 with a conversation in the store: five lines typed and the box
+emptied (docked throughout while the transcript changed height), a mouse's
+press held 600 ms while a reply is stored (held) and let go (docked), a press
+released by a move with no button, by a cancelled pointer and by the window's
+blur, and Page Up with nothing focused (undocked, Jump to latest shown). With
+§3.62's script the typing undocked it. Thirteen mutations of the rule each fail
+a node test or the Chromium one, and four more the Chromium test alone. Not run
+in a Gecko build or on the user's machine.

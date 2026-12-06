@@ -4395,15 +4395,21 @@ scrollbar — and what you are reading stays where it is while the reply carries
 below, out of view. Scroll back down to the very end (or keep pushing down once
 you are there) and it is docked again. There is no "close enough to the bottom":
 the end is the end, so a streaming reply cannot pull you back while you are
-anywhere above it. Nothing else undocks it: the window or the panel resized, a
-phone turned, the page zoomed (Ctrl with the wheel, a touchpad's pinch, two
-fingers on a phone), a tap or a press on a message, a wheel turned up that
-scrolled nothing, a message above that grew when its picture or formula arrived
-— docked, it is put back at the end every time. While your hand is on the
-transcript (a finger, a press, a wheel or key that reads back) nothing pulls it
-out from under you, and a reply that arrived meanwhile is followed a moment after
-you let go. Gradio's own Chatbot autoscroll is switched off; this rule is the only
-thing that moves the transcript.
+anywhere above it. A scroll is yours only when your own hand made it — a
+finger on the transcript, a press on it (the scrollbar's thumb included, for as
+long as the button is held), the wheel turned up over it, or ↑, Page Up, Home or
+Shift+Space on it or with nothing focused (a keyboard's or a remote's d-pad);
+every other scroll is the page's and never undocks it, however it looks. So
+nothing else undocks it: typing in the composer (which fits itself to what is
+typed on every key and used to nudge the transcript a few pixels up), the window
+or the panel resized, a phone turned or its keyboard opened, the page zoomed
+(Ctrl with the wheel, a touchpad's pinch, two fingers on a phone), a tap on a
+message, a wheel turned up that scrolled nothing, a message above that grew when
+its picture or formula arrived — docked, it is put back at the end every time.
+While your hand is on the transcript nothing pulls it out from under you, and a
+reply that arrived meanwhile is followed a moment after you let go. Coming down to
+the very end docks it again whoever scrolled it there. Gradio's own Chatbot
+autoscroll is switched off; this rule is the only thing that moves the transcript.
 While you are away from the end, a **↓ Jump to latest** button sits over the
 bottom of the transcript; it takes you to the latest message and docks you
 again, and it is never there while you are at the end. A thread you open
@@ -5431,11 +5437,13 @@ down there or just the end of what you were already reading. The rule is the
 same as LLM Studio's: docked at the bottom, **undocked only by a scroll you
 make** — up away from the end by any amount, with the wheel, a finger, ↑, Page
 Up, Home or the scrollbar — and docked again only when you scroll down to the
-very end (or push down once there). A resized window or panel, a turned phone, a
-zoom or a pinch, a tap, a wheel that scrolled nothing and a picture that grew
-never undock it; your hand on the transcript holds it still, so a chunk arriving
-in the same instant cannot pin you back, and once you let go a docked transcript
-goes to the latest.
+very end (or push down once there). A scroll counts as yours only when your own
+hand on the transcript made it (a press counts for as long as it is held); typing
+in the panel's box, a resized window or panel, a turned phone or its keyboard
+opening, a zoom or a pinch, a tap, a wheel that scrolled nothing and a picture
+that grew never undock it; your hand on the transcript holds it still, so a chunk
+arriving in the same instant cannot pin you back, and once you let go a docked
+transcript goes to the latest.
 Opening the panel, or showing the conversation with **Chat**, always lands on
 the latest message and docks it again, wherever you had scrolled to before you
 put it away; and the conversation coming back from behind a menu or the docked

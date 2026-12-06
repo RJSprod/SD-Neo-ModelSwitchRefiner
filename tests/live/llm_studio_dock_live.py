@@ -11,11 +11,22 @@ and scroll anchoring is one of the two things that undocked a reader on a real
 page: a window turned or resized moved the scroll upward by itself, which read
 as the reader leaving the end. This script builds the panel's own layout on a
 real Gradio 4.40 page -- the workspace ``#mc-llm-chat`` the script measures to
-the window, its stage, the Chatbot with its id and class, a composer -- with
-the real ``javascript/llm_studio.js`` and ``style.css``, and in Chromium:
-resizes the window, grows a message without adding a node, streams a reply,
-presses on the transcript, zooms with Ctrl and the wheel, and scrolls up with
-the wheel, which is the one thing that undocks.
+the window, its stage, the Chatbot with its id and class, the composer's row
+as the panel builds it -- with the real ``javascript/llm_studio.js`` and
+``style.css``, and in Chromium: types into the composer, resizes the window,
+grows a message without adding a node, streams a reply, presses on the
+transcript and holds the press, zooms with Ctrl and the wheel, and scrolls up
+with the wheel and with a key, which are the reader's own.
+
+Then, after the first build of the rule lost the dock as the user typed
+(2026-12-06: "simply entering the input field of the send box, it causes the
+"jump to latest" button to show ... it should not be any other event but me
+touching the screen, dpad, or scroll wheel"): Gradio's Textbox fits itself on
+every key by setting its height to one pixel, reading its scroll height and
+setting it back, and in that instant the transcript is taller by the composer
+and the browser pulls its scroll into range. The composer here is the panel's
+own -- one line, up to six, no container, beside Send -- so a key moves the
+transcript as it does on the user's page.
 
 Run by ``tests/test_llm_studio_dock_live.py`` in the interpreter
 ``MC_GRADIO_PYTHON`` names; by hand::
@@ -88,8 +99,16 @@ def build():
                                       render_markdown=True, value=ROWS,
                                       elem_id="mc-llm-chat-transcript",
                                       elem_classes=["mc-llm-transcript"], **extra)
-                    gr.Textbox(show_label=False, lines=2, elem_id="mc-llm-chat-composer",
-                               placeholder="Message")
+                    # The composer's row as mc_llm_chat_panel builds it: one
+                    # line that grows to six, no container, beside Send -- the
+                    # box whose fitting itself moved the transcript.
+                    with gr.Row(elem_id="mc-llm-chat-composer", elem_classes=["mc-llm-composer"]):
+                        gr.Textbox(label=None, lines=1, max_lines=6, show_label=False,
+                                   container=False, scale=1,
+                                   placeholder="Message…  Enter sends, Shift+Enter for a new line.",
+                                   elem_id="mc-llm-chat-message")
+                        gr.Button("Send", variant="primary", size="sm", scale=0, min_width=88,
+                                  elem_id="mc-llm-chat-send")
             add_now = gr.Button("add", visible=False, elem_id="dock-add")
             stream_now = gr.Button("stream", visible=False, elem_id="dock-stream")
             add_now.click(fn=add, inputs=[chat], outputs=[chat], queue=False)
@@ -190,6 +209,26 @@ def main() -> int:
 
             found["opened"] = settle(6, 150)
 
+            # Typed into: a key, more keys, lines that grow the box, and the
+            # box emptied. Each key fits the box, and in between the
+            # transcript was taller and its scroll pulled into range.
+            page.click("#mc-llm-chat-message textarea")
+            found["typed"] = []
+            page.keyboard.type("H")
+            found["typed"].append(settle(6, 100))
+            page.keyboard.type("ello there")
+            found["typed"].append(settle(6, 100))
+            for line in ("a second line", "a third", "a fourth"):
+                page.keyboard.down("Shift")
+                page.keyboard.press("Enter")
+                page.keyboard.up("Shift")
+                page.keyboard.type(line)
+                found["typed"].append(settle(6, 100))
+            page.keyboard.press("Control+A")
+            page.keyboard.press("Backspace")
+            found["typed"].append(settle(6, 100))
+            page.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+
             # The window turned and resized, as a phone turned on its side and
             # back, and a desktop window dragged narrower: the box and every
             # message in it change size at once, which the browser's scroll
@@ -240,16 +279,26 @@ def main() -> int:
             }""")
             found["ctrl_wheel"] = settle(6, 400)
 
-            # A press on the transcript holds it while the hand is on it; a reply
+            # A press on the transcript holds it for as long as it is down --
+            # on a scroll bar's thumb it can rest before it drags -- and a reply
             # that lands meanwhile is followed once the hand lets go.
             page.mouse.move(*page.evaluate(CENTRE))
             page.mouse.down()
-            pressed = time.monotonic()
+            page.wait_for_timeout(600)
             add_one()
-            found["press_landed_ms"] = round((time.monotonic() - pressed) * 1000)
             found["pressed"] = page.evaluate(STATE)
             page.mouse.up()
             found["let_go"] = settle(6, 450)
+
+            # A key that reads back with nothing focused scrolls the box last
+            # pressed and goes to the page: the reader's hand, a keyboard's or
+            # a remote's d-pad. Then Jump to latest, and docked again.
+            page.evaluate("() => { if (document.activeElement) document.activeElement.blur(); }")
+            found["unfocused"] = page.evaluate("document.activeElement === document.body")
+            page.keyboard.press("PageUp")
+            found["paged"] = settle(6, 450)
+            page.click("#mc-llm-chat-transcript .mc-llm-jump")
+            found["paged_back"] = settle(6, 100)
 
             # The reader scrolls up with the wheel: undocked, the browser's
             # anchoring back, Jump to latest shown.
@@ -282,6 +331,10 @@ def main() -> int:
     checks = {
         "the thread opens at its newest message, docked, with the browser's anchoring off":
             docked(found["opened"]) and found["opened"]["content"] > found["opened"]["height"] + 600,
+        "typing into the composer, a key, lines and the box emptied, leaves it docked at the end":
+            all(map(docked, found["typed"])),
+        "the composer's lines took the transcript's room as they were typed":
+            len({state["height"] for state in found["typed"]}) >= 2,
         "the window resized and turned leaves it docked at the end": all(map(docked, found["resized"])),
         "the resizes changed the transcript's box":
             len({state["height"] for state in found["resized"]}) >= 3,
@@ -293,10 +346,13 @@ def main() -> int:
         "the transcript's own box is never scrolled while a reply is pending or streams":
             found["stream_frames"]["moved"] == 0,
         "a wheel turned up that scrolls nothing undocks nothing": docked(found["ctrl_wheel"]),
-        "a press holds the transcript while the hand is on it":
-            found["press_landed_ms"] >= 250 or (found["pressed"]["pinned"] is True
-                                                and found["pressed"]["gap"] > 2),
+        "a press held still past a hold holds the transcript while it is down":
+            found["pressed"]["pinned"] is True and found["pressed"]["gap"] > 2,
         "and the hand let go, the reply that landed is on screen": docked(found["let_go"]),
+        "a key that reads back with nothing focused is the reader's, and undocks":
+            found["unfocused"] is True and found["paged"]["pinned"] is False
+            and found["paged"]["gap"] > 30 and found["paged"]["jump"] is True,
+        "and Jump to latest docks it again": docked(found["paged_back"]),
         "a wheel turned up undocks, shows Jump to latest and gives the browser its anchoring back":
             read["pinned"] is False and read["gap"] > 300 and read["jump"] is True
             and read["anchoring"] == "auto",

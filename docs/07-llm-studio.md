@@ -6313,6 +6313,9 @@ WARNING for ERROR, no traceback -- each fail the live check.
 
 ## 56. Docked until the reader scrolls (6 December 2026)
 
+Amended by §57 the same day: a scroll that came with the box and its content as
+they were is no longer the reader's; only their hand makes a scroll theirs.
+
 > "the chat conversation view keep undocking from bottom, so i have to keep
 > tapping jump to last reply to see whats new. Please make it so it always shows
 > the last reply unless I explicitly scroll. It seems like a screen resize or
@@ -6374,3 +6377,78 @@ Jump to latest, and the next reply followed. On the previous script the
 transcript's own box was scrolled in 26 frames of the stream and the wheel that
 scrolled nothing undocked it, the next reply left unfollowed. Mutations of the
 rule each fail a node test. Not run in a Gecko build or on the user's machine.
+
+## 57. Only the reader's own hand undocks (6 December 2026)
+
+> "i updated and restarted, it didnt work. I noticed that simply entering the
+> input field of the send box, it causes the "jump to latest" button to show. I
+> think there is still shifting and scrolling or something happening. Again i
+> only want the docking to stop when i explicitly scroll away, it should not be
+> any other event but me touching the screen, dpad, or scroll wheel. No other
+> event should un dock it."
+>
+> "Its actually when i type the first character ... That's when the jump to
+> button shows up again, indicating that somehow, typing into the field caused
+> the undock"
+
+**What undocked it.** §56 counted two kinds of scroll as the reader's: one made
+while their hand was heard, and one that came with the box and its content as
+they were (`same`, for a scroll bar in a browser that tells the page nothing of
+the press). The composer made the second kind on every key. Gradio 4.40's
+Textbox fits itself to what is typed in its `resize`, run on every `input` and
+every change of value: it sets the text area's height to one pixel, reads its
+scroll height and sets the height back, all in one go. In between, the composer
+is shorter and the transcript -- which takes what the workspace has left --
+taller, and the forced layout pulls the transcript's scroll into the smaller
+range; when the composer is back the transcript is its own size again and the
+scroll stays where it was pulled. After a key, then, the transcript was the
+same size as before and a few pixels short of its end, and the rule read the
+scroll event as the reader leaving. Found on a real Gradio 4.40 page with the
+panel's own composer -- one line that grows to six, no container, beside Send
+-- in Chromium: on main's script the first character left it 8 px short and
+undocked with Jump to latest shown, exactly as reported; on the real panel
+built by `mc_llm_chat_panel.build()` the second character did it, 6 px, because
+the first had shrunk the box from the two lines its placeholder wrapped to.
+
+**The rule** (`scrolled`, `held`, `handDown`, `handUp`, `wireHands`): a scroll
+is the reader's only while their hand is on the transcript -- a wheel turned up
+over it, a finger on it, a mouse's or a pen's press on it (the scroll bar's
+thumb included), a key that reads back (↑, Page Up, Home, Shift+Space) pressed
+on it or with nothing focused, or a scroll the hand is making. Every other
+scroll is the layout's, whatever changed with it, and docked, the transcript
+goes back to its end. The hand is held for `HOLD_MS` (300 ms) after it was last
+heard, and a mouse's or a pen's press for as long as it is down -- a thumb can
+rest on the scroll bar longer than that before it drags -- then 300 ms more
+after it is let go, anywhere on the page (`pointerup`, `pointercancel`). A
+release the page was not told of is the next move with no button down, or the
+window losing focus; Jump to latest and another thread drop a press still down.
+A finger's press is not held past the finger: its scroll comes as a stream of
+moves and scrolls, each heard again, and a finger resting on the glass does not
+keep the latest reply off the screen. A key with nothing focused goes to the
+page rather than to the transcript, and the browser scrolls the box last
+pressed with it, so the page's own key listener holds the transcript for it; a
+key typed in a box never does. Coming down to the end docks whoever made the
+scroll: there is nothing to lose by following from the end.
+
+What this gives up: a browser that reports no press on its scroll bar (none
+known: Chromium sends `pointerdown` and `pointerup` to the scroller for a press
+on its scroll bar) would have its scroll bar dragged up put back at the end,
+and a find-in-page that scrolls up to a word does not undock either. The user
+named the hands that count, and those two are not among them.
+
+**Verified.** `tests/test_llm_studio_js.py`: the anchoring tests and
+`TestDockedUntilTheReaderScrolls` translated where a reader's scroll had come
+with no hand (each now turns the wheel first), the size-unchanged scroll
+translated to the layout's, and nine new tests -- the composer fitting itself,
+a scroll with no hand, a press held still and let go, a release the page was
+not told of (a move with no button, a pen's press and the window's blur, a
+cancelled pointer), a finger's press, a key with nothing focused and one typed
+in a box, Jump to latest and another thread dropping a press, and a scroll
+down to the end with no hand. On a real Gradio 4.40 page,
+`tests/live/llm_studio_dock_live.py` now builds the panel's own composer row
+and types a key, more keys, three lines with Shift+Enter and the box emptied,
+holds a press for 600 ms while a reply lands, and presses Page Up with nothing
+focused; on stock Gradio and Forge's patched bundle every check holds, and on
+main's script the first key undocked it and every later check failed. Sixteen
+mutations of the rule each fail a node test, and three the live check. Not run
+in a Gecko build or on the user's machine.
