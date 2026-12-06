@@ -212,7 +212,17 @@ class TestNothingLeaksIntoTheUI:
         assert "temperature" not in labels
         assert "top" not in labels
         assert "penalty" not in labels
-        assert "cache" not in labels
+        # The cache type has a control since the 2026-12-06 Setup, and it is
+        # not a profile value: it is the model's own choice (mc_llm_model_
+        # settings), which a profile only gives the default for. So the one
+        # control whose label names a cache type offers the model settings'
+        # types and nothing a profile could carry besides.
+        import mc_llm_model_settings
+
+        typed = [component for component in built.values()
+                 if "cache type" in str(getattr(component, "label", "") or "").casefold()]
+        assert len(typed) == 1
+        assert set(typed[0].choices) == set(mc_llm_model_settings.CACHE_TYPES)
 
     def test_the_only_sampler_fields_a_profile_can_set_are_whitelisted(self):
         """A profile is checked-in data that ends up in a JSON request body.

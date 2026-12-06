@@ -2836,7 +2836,7 @@ class TestThemeContract:
         hidden = set()
         for name in ("mc_llm_chat_panel.py", "mc_llm_studio.py", "mc_llm_prompt_panel.py",
                      "mc_llm_minimax_panel.py", "mc_llm_krea_panel.py",
-                     "mc_llm_browse.py"):
+                     "mc_llm_browse.py", "mc_llm_setup_panel.py"):
             tree = ast.parse((root / name).read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -3239,12 +3239,18 @@ class TestRuntimeSetup:
 
     def test_the_setup_panel_says_where_the_plain_values_went(self, store):
         """A control that used to be here and is not any more is, from the
-        reader\u2019s side, indistinguishable from one that was removed."""
+        reader\u2019s side, indistinguishable from one that was removed.
+
+        Since the 2026-12-06 Setup it says the opposite way round: everything
+        is in LLM Studio's Setup, and the Settings page keeps only the tab's
+        switch -- the line the Settings page shows."""
         pointer = mc_llm_studio._settings_pointer()
 
         assert "Settings" in pointer and "Model Chain" in pointer
-        for missing in ("Context sizing", "cache types", "residency mode"):
-            assert missing in pointer
+        assert "LLM Studio \u2192 Setup" in pointer
+        assert "Show the LLM Studio tab" in pointer
+        for moved in ("required context", "caches", "model folders", "WanGP"):
+            assert moved in pointer
 
 
 class TestChoosingAModelByPath:
@@ -3532,7 +3538,12 @@ class TestTheFilePicker:
         assert [kind for kind, _kwargs in built["folders"]._callbacks] == ["input"]
 
     def test_the_panel_carries_a_picker_for_each_path_box(self, store):
-        """Three boxes, three pickers, and ids that are this extension's."""
+        """A picker for every path box, and ids that are this extension's.
+
+        Since the 2026-12-06 Setup there are seven boxes: a models folder the
+        first time a download asks, the file of one's own and its projector,
+        a prompt writer's own model, the llama.cpp build, the LLM data folder,
+        and a folder to add."""
         import mc_llm_browse
         import mc_llm_ui as ui
 
@@ -3549,7 +3560,9 @@ class TestTheFilePicker:
         finally:
             mc_llm_browse.attach = original
 
-        assert built == ["runtime", "model", "mmproj"]
+        assert built == ["first-folder", "model", "mmproj", "writer-model", "runtime", "data",
+                         "add-folder"]
+        assert len(set(built)) == len(built)
         assert ui.ident("browse", "model") == "mc-llm-browse-model"
 
 
