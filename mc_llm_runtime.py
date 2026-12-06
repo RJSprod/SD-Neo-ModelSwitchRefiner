@@ -474,6 +474,11 @@ class Negotiation:
 
     Set only by a negotiation that kept a required context and still found no
     room for it; the start raises it before the running server is stopped."""
+    draft_given_up: bool = False
+    """Whether the placement left the draft (MTP) context off to fit
+    (:func:`_keep_the_context`), so the start leaves MTP's flags off too
+    (:func:`_plan_for`). A placement with no draft because the model has no
+    draft blocks has given nothing up."""
 
     @property
     def degraded(self) -> bool:
@@ -525,7 +530,8 @@ def negotiate(configuration: Config | None = None,
               already_ours: int = 0, extra_reserve: int = 0,
               vision: bool = False,
               expert_floor: int = mc_llm_context.NO_EXPERTS,
-              context: int | None = None) -> Negotiation:
+              context: int | None = None,
+              draft: bool | None = None) -> Negotiation:
     """Decide where the LLM goes, given what is on the card right now.
 
     ``reclaim=False`` is what the estimator panel passes, and it now makes no
@@ -582,6 +588,14 @@ def negotiate(configuration: Config | None = None,
     refusal offers). A *required* context changes the ladder: it is never
     shrunk, and a placement that still does not fit carries
     :attr:`Negotiation.refusal` -- see :func:`_keep_the_context`.
+
+    ``draft`` is whether the start will decode with the model's own draft
+    heads (MTP), whose draft context costs the card memory of its own
+    (:func:`mc_llm_context.draft_bytes`). A start passes what its plan says;
+    left as None it is read from the configuration's accelerator choice, so a
+    preview prices what a start would. A long required context may give the
+    draft up (:attr:`Placement.draft <mc_llm_context.Placement.draft>` false on
+    the answer), and the start then leaves the MTP flags off.
     """
     configuration = configuration or config()
     if not configuration.configured:
@@ -590,7 +604,8 @@ def negotiate(configuration: Config | None = None,
         )
 
     described = gguf if gguf is not None else mc_gguf.describe(configuration.model)
-    wanted = _requested_placement(configuration, described, already_ours, context=context)
+    wanted = _requested_placement(configuration, described, already_ours, context=context,
+                                  draft=draft)
     notes: list[str] = []
 
     if wanted.uma:
@@ -667,17 +682,29 @@ def _keep_the_context(configuration: Config, placement, gguf, reserve: int,
     tokens) moves experts and nothing else: whole blocks in system RAM would put
     their part of a cache that size there too, and a million tokens read by the
     processor is hours, not a slower reply -- so it stops at every expert in
-    system RAM, then gives up the writers' room, then refuses. A short one keeps
-    today's order without its first rung: experts, then blocks, then system
-    RAM, which always finds room on the card.
+    system RAM, then gives up the draft (MTP) context, then the writers' room,
+    then refuses. A short one keeps today's order without its first rung:
+    experts, then blocks, then system RAM, which always finds room on the card.
+
+    The draft goes before the writers' room. MTP makes each reply faster by
+    some fraction, and its draft context is as long as the conversation's --
+    5.6 GB for Qwen4 at a million tokens; the writers' room keeps a million
+    tokens from being read again every time a writer writes, which is minutes,
+    and costs under a gigabyte.
     """
     card = card_of(configuration)
     long = _long_ladder(configuration, placement)
-    tries = [placement]
+    tries: list[tuple] = [(placement, ())]
+    if long and placement.draft:
+        draft = mc_llm_context.draft_bytes(gguf, placement) if gguf is not None else 0
+        tries.append((placement.with_draft(False), (_draft_given_up(draft),)))
     if placement.unified_extra:
-        tries.append(placement.with_unified_extra(0).with_slots(1))
+        last, given = tries[-1]
+        tries.append((last.with_unified_extra(0).with_slots(1),
+                      (*given, "the writers' room beside the conversation was given up to "
+                               "fit; their prompts now share its cache")))
     moved, estimate = placement, mc_llm_context.estimate(configuration.model, placement, gguf)
-    for attempt, candidate in enumerate(tries):
+    for candidate, given in tries:
         if long:
             free = _spendable(already_ours, card, configuration=configuration)
             moved, estimate, said = _spill_experts(configuration, candidate, gguf, reserve,
@@ -686,17 +713,23 @@ def _keep_the_context(configuration: Config, placement, gguf, reserve: int,
             moved, estimate, said = _shrink_offload(configuration, candidate, gguf, reserve,
                                                     already_ours, expert_floor)
         if _fits(estimate, reserve, already_ours, card, configuration):
-            found = list(notes)
-            if attempt:
-                found.append("the writers' room beside the conversation was given up to "
-                             "fit; their prompts now share its cache")
+            found = [*notes, *given]
             if said:
                 found.append(said)
             found.extend(_unsatisfied(configuration, moved, gguf))
-            return Negotiation(moved, estimate, tuple(found), True)
+            return Negotiation(moved, estimate, tuple(found), True,
+                               draft_given_up=placement.draft and not moved.draft)
     refusal = _card_refusal(configuration, moved, estimate, gguf, reserve, already_ours,
                             expert_floor)
-    return Negotiation(moved, estimate, (*notes, str(refusal)), False, refusal=refusal)
+    return Negotiation(moved, estimate, (*notes, str(refusal)), False, refusal=refusal,
+                       draft_given_up=placement.draft and not moved.draft)
+
+
+def _draft_given_up(draft_bytes: int) -> str:
+    """The note for a long required context that left MTP off to fit."""
+    cost = f" ({draft_bytes / _GB:.1f} GB at this length)" if draft_bytes > 0 else ""
+    return ("MTP was left off for this start: its draft context" + cost
+            + " did not fit beside the conversation, so replies decode one token at a time")
 
 
 def _long_ladder(configuration: Config, placement) -> bool:
@@ -1195,9 +1228,24 @@ def _who_filled_the_card(configuration: Config) -> str:
             f"configured roles one server and one copy of the weights. ")
 
 
+def _builds_draft(configuration: Config, gguf: mc_gguf.Gguf | None) -> bool:
+    """Whether a start of ``configuration`` would build a draft (MTP) context.
+
+    The accelerator choice (a question about files and records, never about
+    the card) says MTP, and the model has draft blocks to build it for."""
+    if gguf is None or int(getattr(gguf, "nextn_blocks", 0) or 0) <= 0:
+        return False
+    try:
+        return accelerator_choice(configuration).accelerator == mc_llm_accel.ACCEL_MTP
+    except Exception:
+        logger.debug("Model Chain: could not read the accelerator choice", exc_info=True)
+        return False
+
+
 def _requested_placement(configuration: Config, gguf: mc_gguf.Gguf | None,
                          already_ours: int = 0, *,
-                         context: int | None = None) -> mc_llm_context.Placement:
+                         context: int | None = None,
+                         draft: bool | None = None) -> mc_llm_context.Placement:
     """The placement the user's settings ask for, before any negotiation.
 
     Mixed asks for the whole model on the card and lets the ladder below take
@@ -1268,6 +1316,9 @@ def _requested_placement(configuration: Config, gguf: mc_gguf.Gguf | None,
     placement = _capped(placement, gguf)
     if _wants_writers_room(configuration, placement):
         placement = placement.with_unified_extra(mc_llm_model_settings.SIDE_CACHE_TOKENS)
+    builds = _builds_draft(configuration, gguf) if draft is None else bool(draft)
+    if builds and gguf is not None and int(getattr(gguf, "nextn_blocks", 0) or 0) > 0:
+        placement = placement.with_draft()
     return placement
 
 
@@ -2068,6 +2119,35 @@ the output buffer from ``llama_context``.
 """
 _SLOTS_BUILT = re.compile(r"\bn_seq_max\s*=\s*(\d+)")
 """How many sequences -- warm prompt caches -- the context was built for."""
+_STATE_BUFFERS = re.compile(
+    r"(\S+)\s+(RS|rotation|h_nextn)\s+buffer size\s*=\s*([0-9.]+)\s*MiB")
+"""The buffers b13007 reports beside the cache and the compute buffer.
+
+A hybrid model's recurrent state (``llama_memory_recurrent: CUDA0 RS buffer
+size``), the Hadamard rotation a quantized cache is written through
+(``init_rotation``), and the draft context's copy of the target's hidden states
+(``h_nextn_dev_alloc``). Small but real, and on the card: the 5090's million-
+token start held 139.62 + 2.66 + 2.50 + 64.06 MiB of them."""
+_NEW_CONTEXT = re.compile(r"llama_context:\s*constructing llama_context")
+"""Where one llama_context's report ends and the next one's begins.
+
+A start with a draft (MTP) builds two -- the conversation's and the draft's --
+and each reserves a compute buffer of its own under the same name. The last
+report *within* a context replaces the earlier ones (a reserve made again is
+the same buffer); across contexts they add up. Kept per context, the 5090's
+start read 5,324.24 + 2,989.50 MiB of compute; read as one, the draft's 2,989.50
+had overwritten the conversation's."""
+_PROJECTED = re.compile(
+    r"projected to use\s+(\d+)\s*MiB of device memory vs\.\s*(\d+)\s*MiB of free device memory")
+"""llama.cpp's own projection, a second into a start (b13007's ``common/fit.cpp``).
+
+Measured, not estimated: the fit builds the contexts it is about to build --
+the conversation's and a draft's -- without allocating them, and reads the
+sizes back. It leaves out the vision projector and the draft's hidden-state
+buffer, and with ``--n-gpu-layers`` given it changes nothing: it says, and the
+start goes on. See :class:`_ProjectionGuard`."""
+_PROJECTOR_WORST = re.compile(r"worst-case memory usage of mmproj is\s*([0-9.]+)\s*MiB")
+"""What b13007 says the vision projector will take on the device, at the start."""
 
 # The second format, and the reason there is a second one. A 2025 build logs
 # none of the three above: it fits the model to the device itself, says so, and
@@ -2155,11 +2235,19 @@ class Offload:
     device_free: tuple[tuple[str, int, int], ...] = ()
     """``(device, total MiB, free MiB)`` as llama.cpp saw it at start."""
     scratch: tuple[tuple[str, float], ...] = ()
-    """The compute and output buffers, ``("SYCL0 compute", MiB)``: the last each
-    buffer was reported at, because a reserve made again replaces the one before
-    it rather than adding to it."""
+    """The compute and output buffers, ``("SYCL0 compute", MiB)``, and the
+    recurrent state, rotation and hidden-state buffers beside them: within one
+    llama_context the last each buffer was reported at, because a reserve made
+    again replaces the one before it, and summed over the contexts a start
+    builds -- a draft's beside the conversation's (:data:`_NEW_CONTEXT`)."""
     granted_slots: int = 0
     """The sequences -- warm prompt caches -- llama.cpp built the context for."""
+    projected: tuple[int, int] = ()
+    """``(projected MiB, free MiB)``: what llama.cpp's fit said the start would
+    take on the device and what the device had free when it looked."""
+    projector_worst: float = 0.0
+    """The vision projector's worst case on the device, in MiB, as b13007 says
+    it at the start; 0 when no projector was loaded or the build does not say."""
 
     @property
     def known(self) -> bool:
@@ -2210,6 +2298,50 @@ class Offload:
                    * _MB)
 
     @property
+    def device_footprint_bytes(self) -> int:
+        """Every buffer llama.cpp says the language model holds on a card.
+
+        Weights, cache, compute and output buffers, recurrent state and the
+        draft's hidden states, wherever they are not system RAM -- the card's
+        half of :attr:`footprint_bytes`, and the vision projector's not among
+        them. 0 unless the report itemised both the weights and the cache.
+
+        On Windows this is the figure to believe after an overflow. The CUDA
+        driver's system-memory fallback lets an allocation past the card
+        succeed into shared system memory, so the card's free memory reads
+        nearly nothing afterwards whatever was allocated: from the user's log
+        (2026-12-06), 30.9 GB "taken" on a card llama.cpp had put 31.9 GB of
+        buffers on, beside a 1.1 GB projector, with 30.3 GB free when it began.
+        """
+        if not self.weights or not self.cache:
+            return 0
+        return self._bytes(self.weights + self.cache + self.scratch, False)
+
+    @property
+    def free_at_start_bytes(self) -> int:
+        """What the card had free when llama.cpp looked, from its own report;
+        0 when it did not say."""
+        if self.projected:
+            return int(self.projected[1]) * _MB
+        frees = [free for _device, _total, free in self.device_free if free > 0]
+        return int(min(frees)) * _MB if frees else 0
+
+    @property
+    def overflow_bytes(self) -> int:
+        """How far past the card's free memory llama.cpp's buffers went, or 0.
+
+        The device footprint and the projector's worst case, against what the
+        card had free when the start looked. Anything above zero did not fit on
+        the card: on Windows the driver puts it in shared system memory (the
+        sysmem fallback) and every read of it crosses PCIe.
+        """
+        free = self.free_at_start_bytes
+        held = self.device_footprint_bytes
+        if free <= 0 or held <= 0:
+            return 0
+        return max(int(held + self.projector_worst * _MB) - free, 0)
+
+    @property
     def system_share(self) -> float:
         total = self.system_bytes + self.device_bytes
         return self.system_bytes / total if total else 0.0
@@ -2257,13 +2389,26 @@ def read_offload(text: str) -> Offload:
         devices = tuple((name.upper(), 0, int(free_mib))
                         for name, free_mib in _DEVICE_AT_LOAD.findall(text))
     scratch: dict[str, float] = {}
-    for name, kind, size in _SCRATCH.findall(text):
-        scratch[f"{name.strip()} {kind}"] = float(size)
+    for part in _NEW_CONTEXT.split(text):
+        # One llama_context at a time: a reserve made again within a context
+        # replaces its buffer, and a second context (a draft's) adds its own.
+        within: dict[str, float] = {}
+        for name, kind, size in _SCRATCH.findall(part):
+            within[f"{name.strip()} {kind}"] = float(size)
+        for name, kind, size in _STATE_BUFFERS.findall(part):
+            within[f"{name.strip()} {kind}"] = within.get(f"{name.strip()} {kind}", 0.0) \
+                + float(size)
+        for key, size in within.items():
+            scratch[key] = scratch.get(key, 0.0) + size
     slots = _SLOTS_BUILT.findall(text)
+    found = _PROJECTED.search(text)
+    worst = _PROJECTOR_WORST.search(text)
     return Offload(layers=layers, total_layers=total, weights=weights, cache=cache,
                    granted_context=int(granted[-1]) if granted else 0,
                    device_free=devices, scratch=tuple(scratch.items()),
-                   granted_slots=int(slots[-1]) if slots else 0)
+                   granted_slots=int(slots[-1]) if slots else 0,
+                   projected=(int(found.group(1)), int(found.group(2))) if found else (),
+                   projector_worst=float(worst.group(1)) if worst else 0.0)
 
 
 def _calibrate_shared_memory(configuration: Config, placement: mc_llm_context.Placement,
@@ -3041,6 +3186,27 @@ def _with_runtime(configuration: Config, runtime: Path | None) -> Config:
     if runtime is None or runtime == configuration.runtime:
         return configuration
     return _replaced(configuration, runtime=runtime)
+
+
+def _decodes_with_mtp(plan: mc_llm_accel.Plan) -> bool:
+    """Whether ``plan`` starts the server with the MTP flags, which build a draft context."""
+    return plan.accelerator == mc_llm_accel.ACCEL_MTP and bool(plan.flags)
+
+
+def _plan_for(plan: mc_llm_accel.Plan, negotiated: "Negotiation") -> mc_llm_accel.Plan:
+    """The plan to start ``negotiated``'s placement with: ``plan``, less MTP when
+    the placement gave its draft context up to fit (:func:`_keep_the_context`).
+
+    Read off the negotiation, never off the placement alone: a placement builds
+    no draft for a model without draft blocks too, and MTP chosen for such a
+    model is started with its flags as it always was, the build saying what it
+    makes of them. The negotiation's note says why, so this adds none. What the
+    warm server is compared against stays ``plan``'s identity: leaving the draft
+    off was a placement decision, and a warm turn must not restart a server over
+    it any more than over an expert split."""
+    if not _decodes_with_mtp(plan) or not getattr(negotiated, "draft_given_up", False):
+        return plan
+    return _replaced(plan, accelerator=mc_llm_accel.ACCEL_NONE, flags=())
 
 
 def _without_accelerator(plan: mc_llm_accel.Plan, because: str) -> mc_llm_accel.Plan:
@@ -4980,14 +5146,180 @@ def _warn_about_system_ram(configuration: Config, placement: mc_llm_context.Plac
 
 
 class _StartFailed(RuntimeError):
-    """A start that did not come up, with llama.cpp's own reason attached."""
+    """A start that did not come up, with llama.cpp's own reason attached.
+
+    ``deficit`` is how many bytes short the card was, when something measured
+    it -- llama.cpp's own projection, stopped by :class:`_ProjectionGuard` --
+    and the next attempt leaves at least that much more room."""
 
     def __init__(self, message: str, out_of_memory: bool = False,
-                 bad_argument: str = "", bad_value: str = ""):
+                 bad_argument: str = "", bad_value: str = "", deficit: int = 0):
         super().__init__(message)
         self.out_of_memory = out_of_memory
         self.bad_argument = bad_argument
         self.bad_value = bad_value
+        self.deficit = max(int(deficit), 0)
+
+
+PROJECTION_WAIT_SECONDS = 60.0
+"""How long :class:`_ProjectionGuard` looks for llama.cpp's projection.
+
+It is written about a second into a start, before the weights load; a build
+that never writes it (``--fit off``, or one older than the fit) has started
+loading long before a minute is up, and the guard has nothing to say about it."""
+
+PROJECTION_POLL_SECONDS = 0.2
+
+GUARD_HEADROOM = 256 * _MB
+"""Room a start must leave on the card beyond llama.cpp's projection.
+
+The projection is what llama.cpp will allocate for the model; the card also
+needs a little for what it allocates as it runs (cuBLAS's workspace, the
+memory pool's growth), which no projection names."""
+
+
+class _ProjectionGuard:
+    """Stop a start that llama.cpp itself says will not fit, before the weights load.
+
+    llama.cpp b13007 measures the contexts it is about to build a second into
+    every start and says so: ``projected to use 32650 MiB of device memory vs.
+    30991 MiB of free device memory``, from the user's 5090 (2026-12-06), every
+    one of four million-token starts. With ``--n-gpu-layers`` given -- this
+    extension always gives it -- it changes nothing and goes on, and on Windows
+    the CUDA driver lets the overflow land in shared system memory: the server
+    comes up, the card reads nothing free, and every token reads the spilled
+    part over PCIe. Then the WanGP watch saw a full card and stopped the server
+    in the middle of a reply.
+
+    So the projection is read as it is written, beside the two things it leaves
+    out -- the vision projector (b13007's own worst case for it, or this
+    module's) and the draft's hidden states -- and held against the card's free
+    memory less what is kept on it for others (WanGP's room, an image plan's).
+    A start past that is stopped there, about a second and a half in, and
+    fails as out of memory with the deficit: :meth:`Runtime.client` tries again
+    with that much more room, which is the ladder's next rung.
+
+    It only reads and stops. A build that writes no projection is left alone.
+    """
+
+    def __init__(self, process, log_path, offset: int, kept: int, extra: int,
+                 projector: int):
+        self._process = process
+        self._log_path = log_path
+        self._offset = int(offset)
+        self._kept = max(int(kept), 0)
+        self._extra = max(int(extra), 0)
+        self._projector = max(int(projector), 0)
+        self._done = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.tripped = ""
+        self.deficit = 0
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._watch, name="llama-projection",
+                                        daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._done.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+    def verdict(self, text: str) -> tuple[str, int] | None:
+        """``(sentence, deficit)`` for a projection that does not fit, ``("", 0)``
+        for one that does, and ``None`` while ``text`` holds no projection yet."""
+        found = _PROJECTED.search(text)
+        if found is None:
+            return None
+        projected, free = int(found.group(1)) * _MB, int(found.group(2)) * _MB
+        worst = _PROJECTOR_WORST.search(text)
+        projector = int(float(worst.group(1)) * _MB) if worst else self._projector
+        needed = projected + projector + self._extra + GUARD_HEADROOM
+        allowed = free - self._kept
+        if needed <= allowed:
+            return "", 0
+        deficit = needed - allowed
+        kept = (f", less {self._kept / _GB:.1f} GB kept on it for others"
+                if self._kept >= _GB // 10 else "")
+        sentence = (f"llama.cpp projected {projected / _GB:.1f} GB on the card, "
+                    f"{(projector + self._extra) / _GB:.1f} GB more beside it, against "
+                    f"{free / _GB:.1f} GB free{kept}: {deficit / _GB:.1f} GB short, so the "
+                    f"start was stopped before the weights loaded")
+        return sentence, deficit
+
+    def _watch(self) -> None:
+        deadline = time.monotonic() + PROJECTION_WAIT_SECONDS
+        while not self._done.is_set() and time.monotonic() < deadline:
+            found = self.verdict(_text_since(self._log_path, self._offset))
+            if found is not None:
+                sentence, deficit = found
+                if sentence:
+                    self.tripped, self.deficit = sentence, deficit
+                    _end_process(self._process)
+                return
+            self._done.wait(PROJECTION_POLL_SECONDS)
+
+
+def _kept_for_others(configuration: Config, free_before: int) -> int | None:
+    """What of the card's free memory a start may not take, or None.
+
+    WanGP's room and an image plan's share: the card's free memory less what
+    :func:`_spendable` allows. Read before the server exists, because its own
+    CUDA context comes off the card's free memory the moment it does, and
+    llama.cpp's projection is compared with a free figure that has already
+    lost it -- read after, the context would be taken off twice. None where
+    there is nothing to read: no card, or a reading of nothing free.
+    """
+    if not configuration.uses_cuda_compute or free_before <= 0:
+        return None
+    try:
+        spendable = _spendable(0, card_of(configuration), configuration=configuration)
+    except Exception:
+        logger.debug("Model Chain: could not read what the card keeps for others",
+                     exc_info=True)
+        return None
+    return max(int(free_before) - int(spendable), 0)
+
+
+def _guard_the_projection(configuration: Config, placement, projector, process, log_path,
+                          offset: int, kept: int | None, gguf) -> "_ProjectionGuard | None":
+    """A :class:`_ProjectionGuard` watching this start, or None where there is
+    nothing to guard: a placement off the card, or a card that cannot be read
+    (``kept`` None, from :func:`_kept_for_others`)."""
+    if (kept is None or not configuration.uses_cuda_compute
+            or not getattr(placement, "on_gpu", False) or getattr(placement, "uma", False)
+            or placement.gpu_layers == mc_llm_context.NO_LAYERS):
+        return None
+    try:
+        extra = mc_llm_context.draft_hidden_bytes(gguf, placement) if gguf is not None else 0
+        guard = _ProjectionGuard(process, log_path, offset, kept, extra,
+                                 projector_bytes(configuration, projector is not None))
+        guard.start()
+        return guard
+    except Exception:
+        logger.debug("Model Chain: could not watch llama.cpp's projection", exc_info=True)
+        return None
+
+
+def _end_process(process) -> None:
+    """End ``process``'s llama-server from another thread, leaving the rest to it.
+
+    The child is terminated, not the wrapper stopped: the thread waiting for it
+    to become ready sees it exit and raises as for any failed start, and stops
+    the wrapper itself -- which closes the log file it owns."""
+    child = getattr(process, "process", None)
+    try:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            return
+    except Exception:
+        logger.debug("Model Chain: could not end a start llama.cpp projected short",
+                     exc_info=True)
+    try:
+        process.stop()
+    except Exception:
+        logger.debug("Model Chain: could not stop a start llama.cpp projected short",
+                     exc_info=True)
 
 
 START_ATTEMPTS = 3
@@ -5108,6 +5440,62 @@ def _reconciled_residency(observed: int, expected: int, offload: "Offload",
                 "has not caught up, and the report is what is recorded",
                 max(observed, 0) / _GB, reported / _GB)
     return reported
+
+
+PLANNED_FRACTION = 0.9
+"""How much of the weights the placement planned for the card it must have taken."""
+
+
+def _took_what_was_planned(offload: "Offload", negotiated: "Negotiation") -> bool:
+    """Whether llama.cpp put on the card the weights the placement planned there.
+
+    Weights in system RAM are a spill only when they were meant for the card. A
+    placement that moved experts out keeps them there by design, and a model
+    whose own design keeps a large table on the host -- Qwen4's per-layer
+    n-gram embedding, 14.6 GB of host-mapped weights from the user's 5090 --
+    shows a large system share with every planned weight on the card. The
+    warning was "82% of the weights are in system RAM" about such a start.
+    """
+    estimate = getattr(negotiated, "estimate", None)
+    planned = int(getattr(estimate, "weights_bytes", 0) or 0)
+    if planned <= 0:
+        return False
+    return offload.device_bytes >= planned * PLANNED_FRACTION
+
+
+def _calibration_reading(observed: int, offload: "Offload | None", projector: int) -> int:
+    """What a CUDA start's measurement is filed at in the calibration.
+
+    The card's lost free memory, as it always was, less the vision projector:
+    the projector is priced apart (:func:`projector_bytes`), and left in the
+    measurement it was priced twice on every later start of the placement.
+
+    Unless llama.cpp's own account says more. On Windows the CUDA driver's
+    system-memory fallback lets llama.cpp allocate past the card, and the card
+    then reads nearly nothing free whatever was allocated: from the user's 5090
+    (2026-12-06), 30.9 GB "taken" by a start that had put 31.9 GB of buffers on
+    the card beside a 1.1 GB projector. So the reading is the larger of the
+    card's figure and the report's device buffers
+    (:attr:`Offload.device_footprint_bytes`, which hold no projector) together
+    with what the server's own CUDA context took before llama.cpp read the
+    card's free memory -- the card lost that too, and no buffer names it: what
+    the card lost beyond the free memory llama.cpp saw, which a start that
+    filled the card measures to within the little it left free. A report that
+    does not itemise its buffers, or names no free memory, leaves the card's
+    figure.
+    """
+    measured = max(int(observed) - max(int(projector), 0), 0)
+    reported = free = 0
+    if offload is not None:
+        try:
+            reported = int(offload.device_footprint_bytes)
+            free = int(offload.free_at_start_bytes)
+        except Exception:
+            reported = free = 0
+    if reported <= 0 or free <= 0:
+        return measured
+    return max(measured, reported + max(int(observed) - free, 0))
+
 
 OVERSPEND_TOLERANCE = 256 * 1024 * 1024
 """How far above its allowance a running server may sit before it is re-placed.
@@ -5606,9 +5994,11 @@ class Runtime:
 
             negotiated = negotiate(configuration, already_ours=ours, vision=vision,
                                    extra_reserve=reserve,
-                                   expert_floor=_starting_expert_floor(configuration))
+                                   expert_floor=_starting_expert_floor(configuration),
+                                   draft=_decodes_with_mtp(plan))
             placement = negotiated.placement
-            signature = _signature_of(configuration, projector, placement, plan)
+            launched = _plan_for(plan, negotiated)
+            signature = _signature_of(configuration, projector, placement, launched)
 
             if self._running and signature == self._signature:
                 self._identity = _identity(configuration, projector)
@@ -5648,15 +6038,17 @@ class Runtime:
                 if penalty or expert_floor:
                     negotiated = negotiate(configuration, already_ours=ours,
                                            extra_reserve=reserve + penalty,
-                                           vision=vision, expert_floor=expert_floor)
+                                           vision=vision, expert_floor=expert_floor,
+                                           draft=_decodes_with_mtp(plan))
                     placement = negotiated.placement
-                    signature = _signature_of(configuration, projector, placement, plan)
+                    launched = _plan_for(plan, negotiated)
+                    signature = _signature_of(configuration, projector, placement, launched)
                 _refuse_uma_shortfall(configuration, negotiated)
                 if negotiated.refusal is not None:
                     raise negotiated.refusal
                 try:
                     process, observed, offload = self._launch(configuration, placement,
-                                                              projector, plan)
+                                                              projector, launched)
                     break
                 except _StartFailed as failure:
                     # An option llama.cpp will not take is this extension's
@@ -5677,11 +6069,13 @@ class Runtime:
                                        "warm prompt caches were given up instead.", failure)
                         negotiated = negotiate(configuration, already_ours=ours,
                                                extra_reserve=reserve + penalty,
-                                               vision=vision, expert_floor=expert_floor)
+                                               vision=vision, expert_floor=expert_floor,
+                                               draft=_decodes_with_mtp(plan))
                         placement = negotiated.placement
-                        signature = _signature_of(configuration, projector, placement, plan)
+                        launched = _plan_for(plan, negotiated)
+                        signature = _signature_of(configuration, projector, placement, launched)
                         continue
-                    if failure.bad_argument and plan.flags and not dropped_accelerator:
+                    if failure.bad_argument and launched.flags and not dropped_accelerator:
                         dropped_accelerator = True
                         if failure.bad_value:
                             note_rejected_value(failure.bad_argument, failure.bad_value,
@@ -5692,9 +6086,11 @@ class Runtime:
                         negotiated = negotiate(configuration, already_ours=ours,
                                                extra_reserve=reserve + penalty,
                                                vision=vision,
-                                               expert_floor=expert_floor)
+                                               expert_floor=expert_floor,
+                                               draft=_decodes_with_mtp(plan))
                         placement = negotiated.placement
-                        signature = _signature_of(configuration, projector, placement, plan)
+                        launched = _plan_for(plan, negotiated)
+                        signature = _signature_of(configuration, projector, placement, launched)
                         continue
                     if _control_vector_set_aside(failure):
                         # A vector llama-server would not load: the model is not
@@ -5702,7 +6098,9 @@ class Runtime:
                         continue
                     if not failure.out_of_memory or attempt == START_ATTEMPTS - 1:
                         raise RuntimeError(str(failure)) from None
-                    penalty += RETRY_HEADROOM
+                    # At least as much more room as the card was measured short,
+                    # when llama.cpp's own projection measured it.
+                    penalty += max(RETRY_HEADROOM, failure.deficit)
                     expert_floor = _next_expert_floor(placement)
                     # And hand the allocator's blocks back again. They were
                     # released before the first attempt, but a failed start
@@ -5738,7 +6136,7 @@ class Runtime:
                 # -- not that every turn since has correctly reused it.
                 logger.info("Model Chain: %sllama-server is now vision-loaded — %s",
                             self._said_for(), self._projector.name)
-            self._record(configuration, negotiated, observed, offload, plan)
+            self._record(configuration, negotiated, observed, offload, launched)
             # Which plan this placement answers. Everything after this point
             # compares against it rather than against free VRAM, so the server
             # survives every phase of the generation it was started for -- and
@@ -6058,19 +6456,35 @@ class Runtime:
         # the variable it is written into is read in CUDA's order.
         _arm_visibility(getattr(configuration, "gpu_uuid", ""))
         _arm_backend(configuration.backend)
+        kept = _kept_for_others(configuration, before)
         began = time.monotonic()
+        guard = None
         try:
             process.start(executable, configuration.model, projector,
                           configuration.gpu_index, configuration.device,
                           _context_argument(placement),
                           log_path, gpu_layers=layers, slots=asked,
                           **_profile_arguments(configuration, placement))
+            guard = _guard_the_projection(configuration, placement, projector, process,
+                                          log_path, written_before, kept, described)
             process.wait_ready(CPU_READY_TIMEOUT if from_system_ram else GPU_READY_TIMEOUT)
         except Exception as exc:
             process.stop()
+            if guard is not None:
+                guard.stop()
+                if guard.tripped:
+                    raise _StartFailed(guard.tripped, True, deficit=guard.deficit) from exc
             said = read_failure(_text_since(log_path, written_before))
             raise _StartFailed(said.text or str(exc), said.out_of_memory,
                                said.bad_argument, said.bad_value) from exc
+        if guard is not None:
+            guard.stop()
+            if guard.tripped:
+                # Ended after it answered ready: only a guard kept from the
+                # processor for the whole load reads that late, and the start
+                # is as short as it was a second in.
+                process.stop()
+                raise _StartFailed(guard.tripped, True, deficit=guard.deficit)
         self._saved_caches = _saved_caches_for(process, flags, executable, configuration,
                                                placement, projector)
 
@@ -6547,7 +6961,10 @@ class Runtime:
         elif negotiated.placement.on_gpu and observed > 0:
             mc_broker.declare(mc_broker.FAMILY_LLM, self.residency_key, self._label(configuration),
                               observed, rank=mc_broker.RANK_HOT, card=card)
-            mc_llm_context.record_observation(configuration.model, negotiated.placement, observed)
+            mc_llm_context.record_observation(
+                configuration.model, negotiated.placement,
+                _calibration_reading(observed, offload,
+                                     projector_bytes(configuration, self._projector is not None)))
         elif negotiated.placement.on_gpu:
             mc_broker.declare(mc_broker.FAMILY_LLM, self.residency_key, self._label(configuration),
                               negotiated.estimate.resident_bytes, rank=mc_broker.RANK_HOT,
@@ -6643,8 +7060,11 @@ class Runtime:
         self._report_residency(negotiated)
         offload = self.report.offload
         granted = offload.granted_context
+        # Against what a prompt can be read against: a shared pool's whole, which
+        # llama.cpp reports as each sequence's (n_ctx_seq) -- not the
+        # conversation's own context inside it, which is not what it settled on.
         if granted and self.report.placement is not None \
-                and granted != self.report.placement.context:
+                and granted != self.report.placement.stream_cells:
             # A build with its own fitter adjusts the context to what it thinks
             # will fit, and then the number this extension is reasoning about is
             # not the number the server is running.
@@ -6658,8 +7078,19 @@ class Runtime:
                         "llama-server.log in the logs folder of the LLM data directory")
             return
         logger.info("Model Chain: llama.cpp reports %s", offload.describe())
-        if (offload.spilled and negotiated.placement.on_gpu
+        overflow = offload.overflow_bytes
+        if (overflow > 0 and negotiated.placement.on_gpu
                 and not getattr(negotiated.placement, "uma", False)):
+            logger.warning(
+                "Model Chain: llama.cpp put %.1f GB of buffers on a card that had %.1f GB free "
+                "(%.1f GB more with the vision projector): %.1f GB did not fit, and on Windows "
+                "the driver keeps it in shared system memory, read over PCIe on every token",
+                offload.device_footprint_bytes / _GB, offload.free_at_start_bytes / _GB,
+                offload.projector_worst * _MB / _GB, overflow / _GB)
+        elif (offload.spilled and negotiated.placement.on_gpu
+                and not getattr(negotiated.placement, "uma", False)
+                and not negotiated.placement.cpu_experts
+                and not _took_what_was_planned(offload, negotiated)):
             logger.warning(
                 "Model Chain: %.1f GB of the weights (%.0f%%) are in system RAM, not on the "
                 "card — generation will run at a fraction of the speed it would with all of "

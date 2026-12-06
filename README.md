@@ -5817,8 +5817,10 @@ sizes the context to the free memory and gives ground first when a card is
 short, as every context did before. A number is never shrunk:
 
 - A long one -- 131,072 tokens or more -- gets room from the experts alone,
-  moved to system RAM; then gives up the writers' room beside it; then the start
-  is refused.
+  moved to system RAM; then leaves MTP off for that start, its draft context
+  being as long as the conversation's (5.6 GB for Qwen4 at a million tokens);
+  then gives up the writers' room beside it; then the start is refused. A model
+  with no draft blocks has no draft to give up.
 - A short one moves experts, then whole blocks, then runs in system RAM, as
   before; only the context no longer gives ground.
 - A refusal is a sentence, raised before anything running is stopped: the
@@ -5843,12 +5845,23 @@ they always were.
 **What a million tokens costs, priced as b13007 allocates it.** Qwen4's cache is
 its ten attention blocks and the sparse-attention indexer's keys beside each:
 13,600 bytes a token in q8_0, 13.3 GB at 1,048,576 (a GB here, as on every line
-the extension writes, is 2^30 bytes). On top: the mask llama.cpp reserves for
-every cell a prompt is read against (2 bytes x 512 x cells, 1 GB at a million),
-and with a quantized cache the f16 copy of the widest block's keys and values it
-stages through when a long prompt is first read (2 GB at a million). The
-experts' share is read from the file's tensor table (88% of Qwen4, where the
-header's arithmetic said 98%).
+the extension writes, is 2^30 bytes). On top of it, and all reserved when the
+server starts, so the card has to hold it before the first message:
+
+- the mask llama.cpp reserves for every cell a prompt is read against (2 bytes x
+  512 x cells, 1 GB at a million);
+- the sparse attention's selection beside it -- every pool's score, and which
+  cells each token attends to (1.8 GB at a million);
+- with a quantized cache, the f16 copy of the widest block's keys and values a
+  prompt is read through (2.1 GB at a million). On a CUDA card b13007 reserves it
+  with the rest, where b10621 took it only when a long prompt was first read;
+- with MTP, its draft context: a cache of its own in f16, a mask and a selection
+  as large as the conversation's, and a copy of the model's hidden states (5.6 GB
+  at a million).
+
+The 5090's first million-token start reported each of them within a percent
+(docs/07 §54.10). The experts' share is read from the file's tensor table (88%
+of Qwen4, where the header's arithmetic said 98%).
 
 Two costs, kept separate because they behave differently:
 
@@ -5874,6 +5887,30 @@ and the panel says **calibrated** instead of **estimated** from then on. What is
 kept is the server's own overhead, with every warm cache's key/value cache taken
 out of it, so a load measured with six caches prices one cache, or three, by the
 cache arithmetic alone.
+
+**A start llama.cpp says will not fit is stopped.** About a second into a start,
+b13007 writes what it will put on the card against what is free there, and when
+it has been told how many layers to put on the card it goes on regardless: on
+Windows the driver keeps what does not fit in shared system memory, read over
+PCIe on every token, and the card reads as full. So the start's own words are
+read as they are written: llama.cpp's projection, what it leaves out of it (the
+vision projector, MTP's copy of the hidden states) and what is kept on the card
+for others, against what was free, with a quarter of a gigabyte to spare. A
+start that would not fit is stopped before the weights load, the console says by
+how much --
+
+```
+Model Chain: llama.cpp projected 31.9 GB on the card, 1.2 GB more beside it, against
+             30.3 GB free: 3.0 GB short, so the start was stopped before the weights loaded
+```
+
+-- and the next try asks for that much more room, which moves experts to system
+RAM or leaves MTP off. A build that writes no projection is left alone. After a
+start, buffers that did not fit are said in numbers (*llama.cpp put 31.9 GB of
+buffers on a card that had 30.3 GB free … 2.8 GB did not fit*), and the start is
+recorded at what llama.cpp says it took, plus its own CUDA context, rather than
+at a card that read as full: the next start is priced at what this one really
+took.
 
 ### Sharing the card
 
@@ -6282,7 +6319,10 @@ tokens or more takes turns with WanGP on WanGP's card, as you chose:
   the measure again.
 - **Stopped when WanGP needs the card.** The watch stops the server the moment
   WanGP grows into the reserve, or starts generating while the model holds more
-  than WanGP's peak leaves.
+  than WanGP's peak leaves. A reserve filled by the model itself, with WanGP no
+  bigger than at rest, is not WanGP growing, and the console says so: *the
+  language model holds more of GPU 0 than it was placed to …*, and the next start
+  is placed by what this one really took.
 - **A message waits** while WanGP holds room it gives back at rest — the least it
   has held this session — and the model starts again once that room has stayed
   free for ten seconds (WanGP's next queued task may be about to load), picking

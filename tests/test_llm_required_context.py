@@ -29,12 +29,12 @@ import mc_llm_context as ctx
 import mc_llm_model_settings as settings
 import mc_llm_runtime as runtime
 from test_llm_context import build_model
-from test_llm_qwen4_memory import MILLION, qwen4_metadata, write_with_tensors
+from test_llm_qwen4_memory import MILLION, PAIRS, qwen4_metadata, write_with_tensors
 from test_llm_runtime import FakeProcess, placed, server, set_free  # noqa: F401
 
 _GB = 1024**3
 
-QWEN4_PAIRS = 16
+QWEN4_PAIRS = PAIRS
 """The key/value pairs :func:`qwen4_metadata` writes."""
 
 RTX_5090 = "NVIDIA GeForce RTX 5090"

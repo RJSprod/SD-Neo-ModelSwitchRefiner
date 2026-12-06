@@ -5717,6 +5717,8 @@ Settings page into a Setup of LLM Studio's own; and of Qwen4's context: "this mo
 supposed to have a 1m token context. I really need that ... please protect for it." Then a
 redesign of the conversation's settings, per model, with a Thinking mode for Qwen4 that
 starts Off. Reading files into a conversation was asked about and left for later (§54.9).
+The same day the user's first million-token start on the 5090 showed what the price had
+missed, and what the extension misread after it (§54.10).
 
 ### 54.1 llama.cpp b13007 for every family
 
@@ -5758,24 +5760,40 @@ extension sends, and each handled:
 ### 54.2 A million tokens, priced as b13007 allocates it
 
 The estimate (§12, §37, §53) priced a context as its key/value cache plus a flat
-allowance sized for 8K contexts. At a million tokens three things that allowance never
-had to hold are larger than some whole models, so each is its own term now, read from
-b13007's source:
+allowance sized for 8K contexts. At a million tokens what that allowance never had to
+hold is larger than some whole models, so each is its own term now, read from b13007's
+source. The first build of these terms missed three, found by the 5090's first
+million-token start the same day; they are written here as corrected (§54.10).
 
 - **The cache** is Qwen4's ten attention blocks alone: its other blocks keep a recurrent
-  state, and its draft block is cached only by a draft context this extension never
-  opens. Beside each attention block the sparse-attention indexer keeps its own keys, raw
-  and pooled (`indexer_rows`), in the key cache's type. 13,600 bytes a token in q8_0:
-  13.3 GB at 1,048,576 tokens (this extension's lines count a GB as 2^30 bytes).
+  state, and its draft block is cached by MTP's draft context, priced apart below. Beside
+  each attention block the sparse-attention indexer keeps its own keys, raw and pooled
+  (`indexer_rows`), in the key cache's type. 13,600 bytes a token in q8_0: 13.3 GB at
+  1,048,576 tokens (this extension's lines count a GB as 2^30 bytes).
 - **The mask** llama.cpp reserves with its compute buffer, f16, one entry for every cell
-  a prompt is read against for every token of a micro-batch -- for Qwen4 the sparse
-  attention's selection, the same shape (`mask_bytes`): 1 GB at a million cells. It is in
-  every measured start, so `record_observation` takes it out at the measured context and
-  `estimate` puts it back at the asked one.
-- **The staging.** With a quantized cache, the flash-attention kernels convert the
-  widest attending block's keys and values to f16 in the CUDA pool before reading a
-  prompt (`staging_bytes`): 2 GB at a million cells in q8_0. Taken when a long prompt is
-  first read, never at the start, so no measurement holds it and none is taken out.
+  a prompt is read against for every token of a micro-batch (`mask_bytes`): 1 GB at a
+  million cells. For Qwen4, whose attending blocks build no ordinary mask, it is the
+  first of the sparse attention's two of that shape.
+- **The selection** (`selection_bytes`): b13007's `build_qsa_sel` scores every pool of
+  `compress_ratio` cells (f32), masks the pools no token may see (f16) and writes the
+  cells each token attends to as a second mask over every cell --
+  `ubatch x (2 x cells + 6 x cells / compress_ratio)`, 1.8 GB at a million cells. The
+  first build took the mask for the selection and priced one of the two.
+- **The staging.** With a quantized cache, the flash-attention kernels read a prompt
+  through an f16 copy of the widest attending block's keys and values (`staging_bytes`):
+  2.1 GB at a million cells in q8_0. Up to b10621 it came out of the CUDA pool when a
+  long prompt was first read; b13007 reserves it with the compute buffer, at the start,
+  on a CUDA card -- the first build priced it as taken later.
+- **MTP's draft context** (`draft_bytes`), when the start builds one: an f16 cache of
+  the draft block and its indexer at the conversation's length, a compute buffer with a
+  mask and a selection as large as the conversation's, and `h_nextn`, a batch of the
+  model's hidden states -- 5.6 GB at a million cells. The first build priced none of it.
+
+What a start reserves at its context -- the mask, the selection, on a CUDA card the
+staging, and a draft context it built (`_held_at_start`) -- is in every measured start,
+so `record_observation` takes it out at the measured context and `estimate` puts it back
+at the asked one. An Intel GPU's staging is left in its measurement, as before, because
+that backend's buffers were never shown to hold it.
 
 **The experts' share** decides how much moving them to system RAM frees. It is read from
 the file's tensor table when that adds up to the file: 88% of Qwen4, where the header's
@@ -5802,8 +5820,9 @@ estimate and never passed to llama-server.
 **Never shrunk.** `required()` is every fixed context; *Automatic* is the one that grows
 into the free memory and gives ground first, as every context did before. A long
 required context (131,072 tokens or more, `_long_ladder`) gets room from the experts
-alone, then gives up the writers' room (below), then is refused; a short one moves
-experts, then whole blocks, then goes to system RAM.
+alone, then leaves MTP's draft context off (§54.10), then gives up the writers' room
+(below), then is refused; a short one moves experts, then whole blocks, then goes to
+system RAM.
 
 **Refused in a sentence, before anything stops.** `ContextRefused` (kind `card`,
 `wangp` or `ram`) is raised before the running server is stopped, so a refused switch
@@ -5835,7 +5854,9 @@ the conversation up from its saved cache." So a long required context *steps asi
 - its ceiling on WanGP's card is the card less what WanGP holds now less the reserve --
   WanGP's peak again only while WanGP is known to be generating (`cap_now`);
 - the watch stops it when free memory falls into the reserve, or when WanGP is
-  generating and it holds more than the peak leaves (`_squeeze(..., aside=True)`);
+  generating and it holds more than the peak leaves (`_squeeze(..., aside=True)`); a
+  reserve the model filled itself, WanGP no bigger than at rest, is said as the model's
+  doing (`_ours_filled_it`, §54.10);
 - a start refused because WanGP holds room it gives back at rest -- the least WanGP has
   held this session (`Observation.floor`, `room_at_rest`) -- waits, before the request
   takes the card (`_Gpu.acquire` in `mc_llm_sessions`, through `Runtime.wangp_waits`;
@@ -6128,3 +6149,82 @@ the Arc and a second or two on the 5090, and with saved caches that is paid once
 thread. What it would take: the text drawn out of the file in Forge's process (no model
 needed), sent as a part of the message, with the thread's window (§50) and compaction
 already handling the length.
+
+### 54.10 The first million-token start on the 5090
+
+The user tried Qwen4 at its required 1,048,576 tokens on the RTX 5090 the day it was
+built, and sent both logs: every start failed the same way, and the extension misread
+what it saw afterwards.
+
+**What the logs showed.** Four starts at 1,081,344 cells (the conversation and the
+writers' room). A second into each, llama.cpp's own fit (`common_params_fit_impl`)
+projected 31.9 to 34.1 GB on the card against 30.3 GB free: 1.6 to 3.9 GB short before
+the vision projector's 1.1 GB. A start that names its layers -- this extension always
+passes `-ngl` -- is not adjusted by that fit: it says so and goes on. The last one's load
+report put 32,714 MiB of buffers on the card, with the projector's worst case of 1,134
+MiB to come, against 30,991 MiB free: 2,857 MiB did not fit. On Windows the CUDA driver's
+system-memory fallback kept the rest in shared system memory, read over PCIe on every
+token, and the card read 0.3 GB free. The report's compute buffers -- 5,324 MiB for the
+conversation's context, 2,989.5 for the draft's -- are the terms §54.2 lacked: the
+selection, the staging b13007 reserves at the start, and MTP's draft context; priced now,
+each matches the report within a percent.
+
+**What it misread afterwards.**
+
+- *The calibration.* A CUDA start is recorded at the free VRAM it took. With the
+  overflow in shared memory that is the whole card, whatever was allocated, and filed it
+  would have priced the next start at nearly 8 GB of overhead. A start is filed now at
+  the larger of the card's reading and llama.cpp's own account of its buffers plus what
+  the card lost before llama.cpp measured -- its CUDA context, about 0.74 GB on the 5090
+  (31.0 GB free before the server, 30.3 at the fit) -- less the vision projector, which
+  is priced apart and was priced twice (`_calibration_reading`). Every calibration of a
+  sparse-attention model from before stays unread (`/qsa` on its signature), and a start
+  that built a draft context says `/draft` on its own.
+- *The WanGP watch.* The reserve gone, it said "WanGP has grown into the 2.0 GB kept for
+  it" about an idle WanGP and stopped the server mid-reply, for the next message to
+  start the same placement again. Every reading now keeps the floor before it
+  (`Observation.rested`); a reserve gone with WanGP within half a gigabyte of that floor
+  is the model's doing (`_ours_filled_it`), said as such, and the next start is placed by
+  what this one took. With no reading before it, only a WanGP holding next to nothing is
+  known not to have grown.
+- *The load report.* "llama.cpp settled on a 1,081,344 token context, not the 1,048,576
+  asked for": llama.cpp reports a shared pool's whole for each sequence, so the
+  comparison is with the pool's cells (`stream_cells`). "82% of the weights are in system
+  RAM … check nvidia-smi": Qwen4's per-layer n-gram table is on the host by design and
+  the plan had moved experts there too, so the warning now needs the card to hold less
+  than 90% of what was planned for it and the placement to have moved no experts
+  (`_took_what_was_planned`). An overflow is said in its own numbers, read per context
+  from the report (`Offload.overflow_bytes`).
+
+**What was built.**
+
+- The price of §54.2: `selection_bytes`, the staging held at the start on a CUDA card,
+  `draft_bytes` and `draft_hidden_bytes`, from what `mc_gguf` now reads of the draft
+  block, the indexer and the pools (`draft_attention`, `embedding_length_out`,
+  `compress_ratio`).
+- The ladder (§54.3): a long required context gives up MTP's draft context after every
+  expert and before the writers' room, with a note on the status line. The negotiation
+  records it (`Negotiation.draft_given_up`) and the start leaves MTP's flags off
+  (`_plan_for`) -- read off the negotiation, because a model with no draft blocks has a
+  placement without a draft too, and keeps the MTP it was given. A warm server is
+  compared with the plan as chosen, so a warm turn does not restart it over a draft left
+  off, and the refusal's longest-that-fits is searched without the draft.
+- The guard (`_ProjectionGuard`): the start's own log, read from where the start began,
+  for the projection, for up to a minute. When the projection, what it leaves out (the
+  projector's estimate, the draft's `h_nextn`), what is kept on the card for others --
+  read before the server exists, so llama.cpp's CUDA context is not counted twice -- and
+  256 MiB more come to more than the free memory llama.cpp named, the server is ended
+  before the weights load and the start is tried again with that many bytes more
+  reserve: the rung a failed start already took, now with the number. A build that
+  writes no projection, the Intel GPU and the processor are not guarded.
+
+**Not run on the user's machine.** Priced as the logs found the 5090 -- about 29 GB to
+spend once what others hold and WanGP's 2 GB are kept -- the draft does not fit beside a
+million tokens even with every expert in system RAM, so the next start is likely to
+leave MTP off and bring some experts back to the card. The `llama.cpp reports` line, any
+guard line and MTP's note are the first things to read.
+
+**Not done.** The fused selection (`fused_top_k_mask`, which llama.cpp probes per
+device) writes the selection once; it is priced as the unfused path, the larger, which is
+what the 5090 ran. The draft is given up only once every expert is in system RAM, so a
+card that could hold MTP or more experts holds MTP; which is faster was not measured.
