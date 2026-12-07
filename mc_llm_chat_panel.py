@@ -462,18 +462,17 @@ def build() -> dict:
                 # Gradio's ceiling, and the real one is the stylesheet's, a
                 # share of the workspace's measured height, past which a long
                 # message scrolls inside its own box -- the composer stays on
-                # screen and the transcript gives way above it. Enter is a new
-                # line here (2026-12-07: "i never want to send by pressing
-                # enter on this page"): Gradio submits a box declared one line
-                # tall on Enter, so javascript/llm_studio.js keeps every Enter
-                # in the Conversation's boxes from it (`onConversationEnter`),
-                # and the box is bound to no ``submit`` -- the only way a
-                # message goes is Send, which Ctrl/Cmd+Enter presses. Until
-                # then Enter sent and Shift+Enter broke the line. The
-                # placeholder is one word, the Forge Assistant's: it said the
-                # two keys as well until 2026-12-06, and at a larger typing
-                # size or on a phone it wrapped, so an empty box stood two to
-                # four lines tall.
+                # screen and the transcript gives way above it. Gradio's own
+                # rule for a box declared one line tall is that Enter submits
+                # and Shift+Enter breaks the line, which is what a messaging
+                # application does -- and the box is bound to ``submit`` as well
+                # as to the button below, so the two agree. (Enter was a new line
+                # here for the day of 2026-12-07, and sent again at the user's
+                # word: "let's restore pressing enter to send. I want to undo
+                # that change".) The placeholder is one word, the Forge
+                # Assistant's: it said the two keys as well until 2026-12-06,
+                # and at a larger typing size or on a phone it wrapped, so an
+                # empty box stood two to four lines tall.
                 message = gr.Textbox(
                     label=None, lines=1, max_lines=COMPOSER_MAX_LINES, show_label=False,
                     container=False, placeholder="Message…",
@@ -567,8 +566,14 @@ def build() -> dict:
             # stays visible above it, which is the whole reason an edit does not
             # open a panel of its own. Laid out as the composer is since
             # 2026-12-06 -- the box on a line of its own, the tools in a row
-            # under it -- with Save where Send is and Cancel before it, the
-            # order the message editor's dialog draws over this row.
+            # under it -- with Save where Send is and Cancel before it. It is
+            # the editor (2026-12-07: "lets remove that edit pop up ... edits
+            # take place in the normal prompt input field, and when done
+            # editing, whatever was in there before gets returned"): until then
+            # the message editor's dialog was drawn over it. The composer is
+            # only put out of sight while it shows (``_selection_updates``),
+            # never emptied, so its words and picture are there again after
+            # Save or Cancel.
             with gr.Column(visible=False, scale=0, elem_id=ui.ident("chat", "edit"),
                            elem_classes=ui.classes("composer", "composer-edit",
                                                    "composer-stack")) as edit_row:
@@ -580,7 +585,13 @@ def build() -> dict:
                 # was wider than a phone.
                 gr.HTML(f'<div class="{ui.PREFIX}-editing">\u270e Editing</div>',
                         elem_classes=ui.classes("editing"))
-                edit_box = gr.Textbox(label="Editing message", lines=2,
+                # The send box's own: one line to start, growing as the words
+                # wrap to the stylesheet's ceiling, at the typing size -- and
+                # its keys, Gradio's for a box one line tall: Enter submits,
+                # which is Save here (bound below), and Shift+Enter breaks the
+                # line. javascript/llm_studio.js gives it the keyboard when the
+                # row appears, Ctrl/Cmd+Enter as Save and Escape as Cancel.
+                edit_box = gr.Textbox(label="Editing message", lines=1,
                                       max_lines=COMPOSER_MAX_LINES, show_label=False,
                                       container=False, placeholder="Editing this message…",
                                       elem_id=ui.ident("chat", "editor"))
@@ -601,10 +612,9 @@ def build() -> dict:
                                           scale=0, min_width=0,
                                           elem_id=ui.ident("chat", "edit-image"),
                                           elem_classes=ui.classes("attachment"))
-                    # Named for the browser: javascript/llm_studio.js opens the
-                    # message editor's dialog over this row and presses these
-                    # two with the dialog's answer. Without the script the row
-                    # is the editor, as it always was.
+                    # Named for the browser: javascript/llm_studio.js presses
+                    # these for the box's keys and holds a Save made while the
+                    # picture uploads.
                     cancel_edit = gr.Button("Cancel", size="sm", scale=0, min_width=80,
                                             elem_id=ui.ident("chat", "edit-cancel"))
                     save_edit = gr.Button("Save", variant="primary", size="sm", scale=0,
@@ -1176,11 +1186,11 @@ def build() -> dict:
         added.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
                    show_progress="hidden")
     # -- the start of the next reply --------------------------------------- #
-    # Set alone, pressed by hand or by Ctrl/Cmd+Enter in the box: Enter there
-    # is a new line since 2026-12-07, as in every box of the Conversation
-    # (javascript/llm_studio.js), and a start keeps its line breaks.
-    start_set.click(fn=_start_written, inputs=[character, thread_state, start_text],
-                    outputs=starts_drawn + [status], queue=False)
+    # Set, or Enter in its box (one line tall, so Gradio's Enter submits and
+    # Shift+Enter keeps a line break in the start).
+    for event in (start_set.click, start_text.submit):
+        event(fn=_start_written, inputs=[character, thread_state, start_text],
+              outputs=starts_drawn + [status], queue=False)
     start_clear.click(fn=lambda who, identifier: _start_written(who, identifier, ""),
                       inputs=[character, thread_state], outputs=starts_drawn + [status],
                       queue=False)
@@ -1503,10 +1513,12 @@ def build() -> dict:
     # say so. It edits in place, so there is nothing in front of the view. The
     # editor's Save still reads ``selected``, which the open answer set.
     nominated["edit"].click(fn=_edit_at, inputs=where, outputs=view, queue=False)
-    save_edit.click(fn=_commit_edit,
-                    inputs=[character, thread_state, selected, edit_box, edit_image,
-                            revision_state],
-                    outputs=view, queue=False)
+    # Save, or Enter in the box -- the send box's keys, the box being one line
+    # tall as the send box is.
+    for event in (save_edit.click, edit_box.submit):
+        event(fn=_commit_edit,
+              inputs=[character, thread_state, selected, edit_box, edit_image, revision_state],
+              outputs=view, queue=False)
     cancel_edit.click(fn=lambda: (gr.update(visible=False), gr.update(value=None, visible=False),
                                   gr.update(visible=True)),
                       outputs=[edit_row, edit_image, composer], queue=False)
@@ -1541,11 +1553,11 @@ def build() -> dict:
     # No sampling controls among them: a reply is sampled at the thread's own
     # settings, read where its request is built (mc_llm_generation).
     sent = [character, thread_state, message, attachment, revision_state]
-    # The one way a message goes: Send, pressed by hand or by Ctrl/Cmd+Enter in
-    # the box (javascript/llm_studio.js). The box's own ``submit`` -- Gradio's
-    # Enter in a box one line tall -- was a second until 2026-12-07, when Enter
-    # became a new line at the user's word.
     replying = send.click(fn=_send, inputs=sent, outputs=stream, show_progress="minimal")
+    # The same pathway from the keyboard. Gradio fires ``submit`` on Enter for
+    # a composer that is one line tall, which is what this one starts as.
+    submitted = message.submit(fn=_send, inputs=sent, outputs=stream,
+                               show_progress="minimal")
     # The streaming handlers whose outputs carry the thread list and the open
     # thread: regenerating in the middle of a thread branches, and a panel
     # left pointing at the thread it came from would apply the next action to
@@ -1563,15 +1575,14 @@ def build() -> dict:
         fn=_resend_at, inputs=asking,
         outputs=[threads, thread_state] + stream, show_progress="minimal")
 
-    # Built once and attached to every run below, so a fifth way of producing
+    # Built once and attached to every run below, so a sixth way of producing
     # a reply cannot be added without either joining this loop or being visibly
     # absent from it. (Five since the action row: the sheet's Regenerate and the
-    # reply's own ↻ were two paths to one action; four since 2026-12-07, when
-    # the send box's Enter stopped being a second way to send.) Section 49's
-    # requirement is exactly that the registration be structurally shared.
+    # reply's own ↻ were two paths to one action.) Section 49's requirement is
+    # exactly that the registration be structurally shared.
     speech_marker = mc_voice_ui.speech_marker(completed_reply, _character_named)
 
-    for run in (replying, regenerating, continuing, resending):
+    for run in (replying, submitted, regenerating, continuing, resending):
         # The thread list is refreshed because an untitled thread has just been
         # named, and the view is read back off disk because the message the
         # editor pointed at may not be the message that is there now.

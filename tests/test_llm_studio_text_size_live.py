@@ -5,8 +5,8 @@ shares: the suite's own interpreter has a stand-in Gradio, so the live script
 runs in the interpreter ``MC_GRADIO_PYTHON`` names -- a venv with Gradio
 4.40.0, its pins and Playwright -- and this file skips without one. Run it
 whenever the tab's text sizes, the send box's growth, the composer's layout,
-the faces, the edit pop-up's picture, the picture's chip, the line about the
-earlier pictures and the pop-up it opens, a Send held while its picture
+the faces, editing in the send box's place, the picture's chip, the line about
+the earlier pictures and the pop-up it opens, a Send held while its picture
 uploads, the clear a sent message makes, or the stylesheet's rules for any of
 them change: every one of them rests on something only a real page decides --
 the cascade Forge builds by linking ``style.css`` after everything Gradio draws,

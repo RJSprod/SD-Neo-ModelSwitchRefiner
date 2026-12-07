@@ -6527,7 +6527,10 @@ Studio hands it the picture Gradio draws in the edit row's chip
 (`editPicture`, `pictureIn`): the row, its words and its picture arrive in one
 update and the picture's element can follow the row by a frame, so the dialog
 waits up to three seconds for it, then says it is unavailable. It also takes
-`textSize`, the conversation's typing size, never under 16 pixels.
+`textSize`, the conversation's typing size, never under 16 pixels. (LLM Studio
+opens the dialog no more since §61, the same week: its edit row is the editor,
+and the picture is the one in that row's chip. The Forge Assistant's panel still
+hands the dialog its `picture` and `textSize`.)
 
 ### 58.3 Text sizes, the box that grows, and the faces
 
@@ -6726,8 +6729,10 @@ minutes (`UPLOAD_WAIT_MS`) lets the press go and sends nothing: *The picture is
 still uploading, so nothing was sent. Press Send again once it shows.* Both are
 amber on the status line and in the log (`mcShown.say`). Shift+Enter, a
 composition's Enter and the edit box -- two lines, from which no key sends --
-are left alone. (Since §60, 7 December 2026, Enter sends nothing on this page:
-the hold's key half, `onBoxKey`, is gone, and every press it holds is a click.)
+are left alone. (§60, 7 December 2026, made Enter send nothing on this page and
+took the hold's key half, `onBoxKey`, away with it; §61 put both back the same
+day, and the edit box is one line tall since, so an Enter there is a press of
+Save and held as one: `HOLDS` names each hold's box.)
 
 ### 59.4 The picture in the row, always, as tall as the buttons
 
@@ -6816,6 +6821,11 @@ and on phones of 412 and 360 pixels the count alone or nothing, never a word cut
 short. Not run in a Gecko build or on the user's machine.
 
 ## 60. Enter is a new line in the Conversation (7 December 2026)
+
+*Undone the same day (§61): Enter sends again, at the user's word. What is kept
+from here is Ctrl/Cmd+Enter as the button in the edit row's box and Start reply
+with's, and the message editor's Ctrl+Enter going no further than its box
+(§60.3).*
 
 > "for the input fields for the conversation view in llm studio, please make it
 > so enter is new line. i never want to send by pressing enter on this page.
@@ -6906,3 +6916,128 @@ pop-up keeps Enter as a new line and says so, and its Ctrl+Enter is Done; Start
 reply with breaks the line and sets on Ctrl+Enter; and a stand-in of Forge's own
 Ctrl+Enter, listening on the document, never hears one of them. Not run in a
 Gecko build or on the user's machine.
+
+## 61. Enter sends again, and a message is edited in the send box's place (7 December 2026)
+
+> "Actually, let's restore pressing enter to send. I want to undo that change.
+> Also, now that we have a pretty good edit view thanks to text resize, lets
+> remove that edit pop up. I noticed that the editable text shows up in the
+> input field anyways, so lets make it so, edits take place in the normal prompt
+> input field, and when done editing, whatever was in there before gets
+> returned."
+
+### 61.1 Enter sends, as it did before §60
+
+§60 is undone. The send box (`mc-llm-chat-message`) and Start reply with's
+(`mc-llm-chat-start-text`) are bound to `submit` again beside Send and Set, and
+both are one line tall, so Gradio's own `handle_keypress` sends on Enter and
+leaves Shift+Enter to the browser's line break. Nothing of the page's stands
+between the key and Gradio: `NEW_LINE_BOXES`, `newLineBox`,
+`onConversationEnter` and `wireEnter` are gone. Ctrl/Cmd+Enter stays the box's
+button (`wireComposer`), and goes no further than the box, so Forge's own
+Ctrl+Enter -- the tab's Generate, from the document -- never hears it. The
+speech marker covers five reply runs again, the send box's `submit` the fifth.
+The upload hold's key half is back (`onBoxKey`, `holdOfBox`, `oneLine`): Enter
+in a one-line box while its chip uploads is held as a press of its button, and
+Shift+Enter is left alone.
+
+The message editor (`mc_message_editor.js`) loses `enter: "newline"` (`newLines`,
+`DONE_HINT`, `NEW_LINE_HINT`) -- only LLM Studio asked for it, and LLM Studio
+opens it no more (§61.2) -- and says *Enter is Done. Shift+Enter starts a new
+line.* again. What §60.3 found stays: `keyed` stops Ctrl+Enter's propagation,
+so a Done made with the chord never presses Generate behind the dialog, which
+the Forge Assistant's panel still opens.
+
+### 61.2 The edit row is the editor
+
+LLM Studio's Edit has drawn its row in the composer's place since §19.3 -- *✎
+Editing* over a box drawn as the send box is (§58.4), the paperclip and the
+message's picture, Cancel and Save -- with the composer put out of sight while
+it shows, never emptied. From §58.2 the message editor's dialog opened over that
+row with the row's words and picture, and pressed the row's Save or Cancel with
+its answer; the words the user saw "in the input field anyways" were the row's,
+behind the dialog. So nothing moved: the dialog no longer opens (`wireEditor`,
+`openEditor`, `editPicture`, `pictureIn`, `typingSize` and the `EDIT_*`
+constants are gone from `llm_studio.js`), and the row does by itself what the
+dialog did for it.
+
+* **The keys are the send box's.** The row's box (`mc-llm-chat-editor`) is one
+  line tall, as the send box is, and grows as it does (`max_lines` the
+  composer's), so Enter is Gradio's submit, bound to `_commit_edit` beside Save,
+  and Shift+Enter a new line. Ctrl/Cmd+Enter presses Save and Escape presses
+  Cancel (`CONVERSATION_ACTIONS`, `wireComposer`; an input method's Escape is
+  the composition's). A Save made while a new picture uploads in the row's chip
+  waits for it, as Send does (§59.3).
+* **The keyboard.** `wireEditRow` watches the row's `class` and `style` --
+  Gradio shows and hides a column by a class -- and asks `offsetParent`. When
+  the row appears, a frame later, because the row and its words arrive in one
+  update and the observer can run on the first of them, the box takes the
+  keyboard with the caret at the end of the words and the box scrolled to them,
+  as the dialog's box did (`startEdit`). When the row goes after an edit ended
+  from the box's own keys -- Enter, Ctrl/Cmd+Enter or Escape, with no other key
+  or press since (`noteEditKey`, on the window's capture phase, so a key the
+  hold takes still counts) -- the send box takes the keyboard back, the caret at
+  the end of what was left there (`endEdit`), so a half-written message can be
+  gone on with at once, and on a phone the keyboard does not go down and come up
+  again. An edit ended by a press, a row put away by something else (another
+  window's change, a refresh) and a keyboard that went elsewhere in the meantime
+  are left alone.
+* **What was there before is there after.** No step of an edit -- Edit, Save,
+  Enter in the row's box, Cancel -- names the send box or its picture's chip
+  among its outputs, and each one decides the composer's visibility with the
+  row's, so the row and the send box never show together or both go; Cancel's
+  answer is the row put away, its chip emptied and the composer shown. Words half
+  written and a picture waiting to go are there again either way.
+
+What the dialog had that the row has not: the picture over the words, up to 30%
+of the dialog's room (the row's chip is as tall as its buttons, §59.4), and the
+frame saying the picture is unavailable when it could not be drawn, which
+Gradio's chip shows in its own way. A message whose file is gone from the
+attachments folder shows no picture in the row, as it did in the dialog
+(`_editable_picture`). The Forge Assistant's panel has no such row and keeps the
+dialog (docs/22, *Editing in a dialog*).
+
+### 61.3 Verified
+
+In node: `tests/test_llm_studio_js.py`'s `TestEditingInTheSendBoxsPlace` (17:
+the row watched and nothing done before it shows; no dialog, and the box taking
+the keyboard with the caret at the end and its end in view; a frame waited for;
+a row already showing when the page is wired; a row that stays showing not
+started again; Enter, Ctrl+Enter and Escape giving the send box the keyboard
+with its words untouched; a press, no key, a later key, a composition, a key in
+another box and a keyboard gone elsewhere each leaving it; from nothing; wired
+once; the ids the panel's), `tests/test_llm_studio_enter_js.py` (14: the send box's Enter sends,
+Shift+Enter is a new line, Ctrl/Cmd+Enter presses Send and Forge hears nothing;
+the edit row's box saves on Enter and Ctrl+Enter, breaks the line on
+Shift+Enter, cancels on Escape but not a composition's; Start reply with sets;
+nothing of the page's takes Enter from Gradio), the hold's in
+`tests/test_llm_studio_upload_hold_js.py` (Enter in the send box and in the edit
+box waits for its picture, Enter and Ctrl+Enter together save once, Shift+Enter
+is a new line), `tests/test_text_size_js.py` (the row's box at the typing size,
+nothing handed to a dialog) and `tests/test_message_editor_js.py` (Enter is Done
+again whatever an opener asks; Ctrl+Enter goes no further than the box). In
+Python: `tests/test_llm_studio_enter.py` (8: Enter in each box is its button's
+handler, each box one line tall, the edit box growing as the send box does, a
+title and an emotion's line keeping Enter), `tests/test_llm_studio_edit_in_place.py`
+(9: no step of an edit writes the send box or its chip, each decides the
+composer and the row, Cancel's answer) and `tests/test_voice_ui.py` (five runs
+share the speech marker). Forty-five mutations, each failing a test: twenty of
+the row's keyboard, twelve of the keys and the hold, ten of the server and three
+of the dialog.
+
+On a real Gradio 4.40 page, `tests/live/llm_studio_enter_live.py` walks the panel
+with Playwright's keyboard and holds 11 checks on stock Gradio and 12 on Forge's
+patched bundle: Shift+Enter breaks the line and sends nothing; Enter sends the
+words with their line break and empties the box; Ctrl+Enter sends and Forge's
+stand-in hears nothing; Edit with a half-written message in the send box opens
+no pop-up, puts the message's words in the row's box with the keyboard at their
+end and keeps the half-written one out of sight; Shift+Enter there saves
+nothing; Enter saves, Ctrl+Enter saves, Escape cancels, and after each the send
+box is back with the half-written message and the keyboard at its end; editing
+asks the model nothing; Start reply with sets on Enter. And
+`tests/live/llm_studio_text_size_live.py`'s edit checks are translated -- no
+pop-up, the message's words at the typing size with the keyboard, its picture
+in the row's chip, and Cancel giving the send box back with what was typed into
+it, on the desktop and at 412 and 360 pixels -- and it holds 32 checks on stock
+Gradio and 33 on Forge's bundle. Not run in a Gecko build or on the user's
+machine.

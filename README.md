@@ -3770,9 +3770,10 @@ opens. The picture it picks is drawn in the row under the box, beside the
 paperclip, as tall as the row's buttons and never taller, so nothing in the row
 moves; it stays in sight for as long as it waits for the next message, and its
 ✕ takes it off (2026-12-07: "i want the currently attached image to always
-show"). A Send — the button, or Ctrl/Cmd+Enter in the box — made while it is
-still uploading waits for it, the button greyed, and then sends it with the words; a picture that never
-arrives sends nothing and says so. Once a message has gone, its picture leaves
+show"). A Send — the button, or Enter or Ctrl/Cmd+Enter in the box — made while
+it is still uploading waits for it, the button greyed, and then sends it with the
+words; a picture that never arrives sends nothing and says so. A Save of an edit
+made while its new picture uploads waits the same way. Once a message has gone, its picture leaves
 the composer: after every message, where until 2026-12-07 it left only after the
 first one since Forge started and stayed, hidden, for the next message to carry
 again (the CLAUDE.md trap *Gradio takes the value out of the update it is
@@ -3864,10 +3865,21 @@ sees fewer pictures than it should: a model that was sent five and answers that
 it sees one is the model's answer, not the request.
 
 **Editing.** Every message is edited the same way, yours and the character's
-alike: pick it, change the words, change or remove the picture, Save. The edit
-pop-up shows the message's picture above its words (2026-12-06: "I should see
-that message image in the edit pop up"), and a picture that is gone says so
-without naming the file. It edits the thread. Replies that came after it stay where they are and now follow a turn
+alike: pick it and press **Edit**, and its words are in the box you type in —
+*✎ Editing* over it, in the send box's place — with the keyboard at their end,
+and its picture beside the paperclip under them (2026-12-06: "I should see that
+message image in the edit pop up"). Change the words, change or remove the
+picture, and **Save** — or Enter, Shift+Enter being a new line; **Cancel** or
+Escape leaves the message as it was. Whatever was in the send box before — words
+half written, a picture waiting to go — is there again once you Save or Cancel,
+and an edit ended from the keyboard gives the keyboard back to it (2026-12-07:
+"lets remove that edit pop up. I noticed that the editable text shows up in the
+input field anyways, so lets make it so, edits take place in the normal prompt
+input field, and when done editing, whatever was in there before gets
+returned"). Until then a pop-up opened over that row; the Forge Assistant's
+panel still opens it (*The Forge Assistant*, below), with the picture above the
+words, and a picture that is gone says so there without naming the file. It
+edits the thread. Replies that came after it stay where they are and now follow a turn
 that says something else, which is the point — asking "why did you say the sun
 was blue" only works if the earlier question really did change. **Branch from
 here** is one button along when you want the other thing.
@@ -4115,7 +4127,7 @@ small right now."
 
 **Text size.** **Aa** on the Conversation tab's header opens two sliders under
 it — **Messages**, the words of every message, and **Typing**, the words you
-type: the send box, the edit row and the edit pop-up — each from 12 to 40
+type: the send box and the box a message is edited in — each from 12 to 40
 pixels, applied as it moves, with **Reset** to go back to the page's own. Escape
 or a press outside puts them away. The sizes are this browser's and kept in it
 (nothing is sent anywhere); the Forge Assistant's panel has its own pair, under
@@ -4135,16 +4147,19 @@ way above it. A new typing size fits the words already in the box at once.
 In the panel the box grows to eight lines of its own size or about a third of
 the window, whichever is less.
 
-**Enter is a new line.** In every box you write words in on this page — the
-send box, the edit row's box, Start reply with's and the edit pop-up opened from
-here — Enter starts a new line, and Shift+Enter does too; **Ctrl+Enter**
-(⌘+Enter on a Mac) is the button: Send, Save, Set or Done. Enter never sends
-anything on this page (2026-12-07: "i never want to send by pressing enter on
-this page"); until then it sent, and Shift+Enter broke the line. A box that
+**Enter sends.** In the send box Enter sends and Shift+Enter starts a new line;
+**Ctrl+Enter** (⌘+Enter on a Mac) sends too, from anywhere in the words. The box
+a message is edited in and Start reply with's go the same way: Enter is **Save**
+or **Set**, Shift+Enter a new line and Ctrl+Enter the button as well, and Escape
+in the edit's box is **Cancel**. None of them reaches Forge's own Ctrl+Enter,
+which would press Generate. For one day Enter was a new line in all of them and
+only Ctrl+Enter sent (2026-12-07: "i never want to send by pressing enter on
+this page"); it sends again since the same day, at the user's word: "Actually,
+let's restore pressing enter to send. I want to undo that change". A box that
 holds one line by its nature — a thread's title, an emotion's line, the search,
 a character's name or yours — keeps its Enter, and none of them sends a
-message. The Forge Assistant's panel keeps its own keys ("the flyout menu can
-stay how it is"): there Enter sends and Shift+Enter starts a new line.
+message. The Forge Assistant's panel has its own keys, the same: there Enter
+sends and Shift+Enter starts a new line.
 
 **The composer** (2026-12-06: "i want message input box in chat to be full
 width, make a row below contain the buttons, send, microphone, attachment icon,
@@ -4155,10 +4170,11 @@ and **Send** at the right, **Stop** in Send's place while a reply is written. Th
 picture is as tall as the buttons, so attaching one moves nothing in the row. On
 a phone too narrow for all of it, the words about the earlier pictures shrink to
 their count and then go; the picture and Send stay. The panel's composer has
-been laid out this way all along. Editing a message in the tab borrows the composer's place in the same
-shape: *✎ Editing* over the box, the paperclip and the message's picture at the
-left, **Cancel** and **Save** at the right — the order the edit pop-up draws over
-it.
+been laid out this way all along. Editing a message in the tab borrows the
+composer's place in the same shape — *✎ Editing* over the box, the paperclip and
+the message's picture at the left, **Cancel** and **Save** at the right — and
+since 2026-12-07 that row is where the message is edited, with nothing drawn over
+it (*Editing*, under *Pictures in a conversation*).
 
 ### The Conversation pop-up
 
@@ -4491,18 +4507,19 @@ under it — a conversation whose second turn now asks about the sun, with a rep
 under it that says "blue", is a conversation you can then ask about. What was
 said is what the file says was said, and the file is the only record there is.
 Nothing is regenerated to match: rewriting a question does not silently spend a
-GPU minute rewriting every answer below it. The editor is a small dialog over
-the tab — the message's picture, when it has one, over its words in a box typed
-at your typing size, **Cancel** and **Done**, Enter for a new line and
-Ctrl/Cmd+Enter for Done, as the line under the box says (opened from the panel,
-Enter is Done and Shift+Enter a new line), and a Ctrl+Enter in it never reaches
-Forge's own Ctrl+Enter, which would press Generate behind it — the same one the
-Forge Assistant's Edit opens,
-sized to the screen you have rather than filling it. Done writes the words
-back and the thread is where you left it; Cancel leaves the message as it was,
-and the composer is not touched either way. (Without the tab's script the
-editor is the *Editing message* row that borrows the composer's space, as it
-was, where a message's picture can also be changed.)
+GPU minute rewriting every answer below it. The editor is the *✎ Editing* row
+in the composer's place: the message's words in a box drawn as the send box is
+and typed at your typing size, the paperclip and the message's picture, when it
+has one, **Cancel** and **Save** — Enter is Save, Shift+Enter a new line,
+Ctrl/Cmd+Enter Save as well and Escape Cancel, and the keyboard is in the box,
+at the end of the words, as soon as it shows. Save writes the words and the
+picture back and the thread is where you left it; Cancel leaves the message as
+it was. The send box is only put out of sight meanwhile, so what was in it is
+there again either way, with the keyboard back in it after an edit ended from
+the keys. Until 2026-12-07 a small dialog opened over that row — the same one
+the Forge Assistant's Edit opens — and pressed its Save or Cancel for you: "lets
+remove that edit pop up ... edits take place in the normal prompt input field,
+and when done editing, whatever was in there before gets returned".
 
 A thread that ends in one of your messages that never got a reply — a cancelled
 reply, a model that failed to load — opens with that message already in the
@@ -4551,8 +4568,8 @@ when it closes. One at a time, always.
 The composer is the message box on a line of its own with its tools in a row
 under it (*Reading and typing*): the paperclip and the picture it picked, then
 the microphone and one primary action that reads **Send** and becomes **Stop**
-in the same place while a reply is streaming. Enter starts a new line,
-Ctrl/Cmd+Enter sends from anywhere in the box, and Escape stops a run. An
+in the same place while a reply is streaming. Enter sends, Shift+Enter starts a
+new line, Ctrl/Cmd+Enter sends from anywhere in the box, and Escape stops a run. An
 attached picture is drawn in the tools row, as tall as its buttons, with its ✕
 (*Pictures in a conversation*).
 
@@ -4720,8 +4737,9 @@ model wrote after them is kept exactly as it wrote it (a comma straight after
 - **Where:** in LLM Studio, **Start reply with** under the Conversation
   pop-up's **More** — its row says the words kept (*Not set* without them), and
   the Conversation button carries a dot while they are — holds the words, **Clear**
-  and **Set** (Ctrl/Cmd+Enter sets; Enter is a new line, as in every box
-  there, and until 2026-12-07 Enter set); until 2026-11-06 a Start
+  and **Set** (Enter sets, Shift+Enter keeps a line break in the words, and
+  Ctrl/Cmd+Enter sets too; for one day, 2026-12-07, Enter was a new line
+  there); until 2026-11-06 a Start
   with chip of its own, with a box under the bar. In the Forge Assistant, the **T** button
   in the composer's row, beside the others, is lit while words are kept and
   opens the same box in the conversation's place.
@@ -5510,8 +5528,9 @@ one was stopped or failed. It asks for an answer to that message as it reads now
 edited or not, and the answer arrives in the same thread: your message is not
 written a second time and no copy of the thread is made.
 
-**Edit** opens the message editor — a small dialog over the panel, the same
-one LLM Studio's Edit opens — with the message's words in a box, **Cancel** and
+**Edit** opens the message editor — a small dialog over the panel, the one
+LLM Studio's Edit opened until 2026-12-07, when LLM Studio's moved into its send
+box's place — with the message's words in a box, **Cancel** and
 **Done**. Its heading says *Edit your message* or *Edit Ada's reply*, and the
 message being changed is outlined in the thread behind it. **Done** — or Enter
 — replaces the message's words where it is and does nothing else; no new reply

@@ -1701,8 +1701,10 @@ a thumb picks from and a row is chrome.
 
 ### Editing in a dialog
 
-`mc_message_editor.js` is one native modal `<dialog>` shared by both surfaces,
-and its contract is the whole of it: `open({title, text, placeholder, done,
+`mc_message_editor.js` is one native modal `<dialog>`, shared by both surfaces
+until 2026-12-07 -- LLM Studio's Edit happens in its edit row since, in the send
+box's place, with no dialog over it (docs/07 §61); the panel, which has no such
+row, keeps it -- and its contract is the whole of it: `open({title, text, placeholder, done,
 cancel})`; `done(text)` may answer at once or with a promise, `{ok: false,
 message}` keeps the dialog open with the message under the box, anything else
 closes it; `cancel()` is told when the edit is given up, by Cancel, Escape, or
@@ -5381,7 +5383,8 @@ field".
 
 **The keys stay.** Enter sends from the panel, Shift+Enter breaks the line, and
 the message editor opened from it keeps Enter for Done (it asks for no
-`enter: "newline"`). Its Ctrl+Enter no longer reaches Forge's own, which pressed
+`enter: "newline"`, an option that went the same day, when LLM Studio's Enter
+sent again and its Edit stopped opening the dialog: docs/07 §61). Its Ctrl+Enter no longer reaches Forge's own, which pressed
 the tab's Generate behind the dialog (docs/07 §60.3) -- the editor's fix, so the
 panel has it too.
 

@@ -1930,63 +1930,102 @@ class TestThePaperclipOpensThePicker:
 
 
 # --------------------------------------------------------------------------- #
-# Editing in the message editor's dialog
+# Editing in the send box's place
 # --------------------------------------------------------------------------- #
 #
-# Edit opens the row under the transcript, and that row is still what the
-# server knows about. Asked for instead: "a simple pop up ... For both LLM
-# studio conversation and our flyout menu." So the script watches the row,
-# opens the shared dialog with the box's words when it appears, and finishes
-# the press through the row's own Save and Cancel. Python decides everything
-# after that, as before.
+# Edit puts the row under the transcript in the send box's place, and that row
+# is the editor (2026-12-07: "lets remove that edit pop up ... edits take place
+# in the normal prompt input field, and when done editing, whatever was in
+# there before gets returned"). Until then the script opened the message
+# editor's dialog over it ("a simple pop up ... For both LLM studio
+# conversation and our flyout menu"); the Forge Assistant's panel still opens
+# that dialog, having no such row. What the script does now: the box takes the
+# keyboard when the row appears, the caret at the end of the words; and an edit
+# ended from the box's own keys gives the keyboard back to the send box when
+# the row goes. The send box's words are the server's to keep
+# (tests/test_llm_studio_edit_in_place.py), and the keys themselves are
+# tests/test_llm_studio_enter_js.py's.
 
-DIALOG = """
+IN_PLACE = """
+const windowListeners = [];
 function control(id, tag) {
     const node = {
-        id, tagName: tag, dataset: {}, handlers: {}, disabled: false,
-        addEventListener(kind, fn) { node.handlers[kind] = fn; },
+        id, tagName: tag, dataset: {}, handlers: {}, disabled: false, children: [],
+        addEventListener(kind, fn) { (node.handlers[kind] ||= []).push(fn); },
         querySelector: () => null,
         querySelectorAll: () => [],
+        contains(other) { return other === node || node.children.includes(other); },
         click() { pressed.push(id); },
     };
     return node;
 }
 const pressed = [];
-const events = [];
-const field = {tagName: "TEXTAREA", value: "make it top down view",
-               dispatchEvent(event) { events.push(event.type + ":" + event.bubbles); }};
-const holder = control("mc-llm-chat-editor", "DIV");
-holder.querySelector = (selector) => selector === "textarea" ? field : null;
+const focused = [];
+function field(name, value, inside) {
+    const node = {
+        tagName: "TEXTAREA", name, value, scrollTop: 0, scrollHeight: 640,
+        selection: null, offsetParent: {}, handlers: {},
+        getAttribute: (attribute) => attribute === "rows" ? "1" : null,
+        addEventListener(kind, fn) { (node.handlers[kind] ||= []).push(fn); },
+        focus() { focused.push(name); globalThis.document.activeElement = node; },
+        setSelectionRange(a, b) { node.selection = [a, b]; },
+        dispatchEvent() { return true; },
+    };
+    inside.children.push(node);
+    return node;
+}
 const row = control("mc-llm-chat-edit", "DIV");
 row.offsetParent = ROW_SHOWING ? {} : null;
+const editHolder = control("mc-llm-chat-editor", "DIV");
+row.children.push(editHolder);
+const editBox = field("edit", "make it top down view", editHolder);
+editHolder.querySelector = (selector) => selector === "textarea" ? editBox : null;
+editHolder.contains = (other) => other === editHolder || other === editBox;
+row.contains = (other) => other === row || editHolder.contains(other);
+const sendHolder = control("mc-llm-chat-message", "DIV");
+const sendBox = field("send", "half a draft", sendHolder);
+sendHolder.querySelector = (selector) => selector === "textarea" ? sendBox : null;
+const elsewhere = {tagName: "BUTTON", focus() { focused.push("elsewhere");
+                                                globalThis.document.activeElement = elsewhere; }};
 const elements = {
     "mc-llm-chat-edit": row,
-    "mc-llm-chat-editor": holder,
+    "mc-llm-chat-editor": editHolder,
+    "mc-llm-chat-message": sendHolder,
     "mc-llm-chat-edit-save": control("mc-llm-chat-edit-save", "BUTTON"),
     "mc-llm-chat-edit-cancel": control("mc-llm-chat-edit-cancel", "BUTTON"),
 };
 const opened = [];
-if (WITH_EDITOR) {
-    globalThis.mcMessageEditor = {open(options) { opened.push(options); return true; }};
-}
+globalThis.mcMessageEditor = {open(options) { opened.push(options); return true; },
+                              isOpen() { return opened.length > 0; }};
 const observers = [];
 globalThis.MutationObserver = function (callback) {
     this.callback = callback;
     this.observe = (node, options) => { observers.push({node: node.id, options, fire: callback}); };
+    this.disconnect = () => {};
 };
+const frames = [];
+globalThis.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
+const flush = () => { while (frames.length) frames.shift()(); };
 const html = {scrollTop: 0, scrollHeight: 0, clientHeight: 0,
               getAttribute: () => null, setAttribute() {}, removeAttribute() {}};
+const body = {tagName: "BODY"};
 globalThis.document = {
     documentElement: html,
+    body,
+    activeElement: body,
     querySelector: (selector) => elements[selector.replace("#", "")] || null,
+    querySelectorAll: () => [],
     addEventListener() {},
     readyState: "complete",
 };
 globalThis.window = globalThis;
 globalThis.innerHeight = 900;
 globalThis.scrollY = 0;
-globalThis.addEventListener = () => {};
+globalThis.addEventListener = (type, fn, options) => windowListeners.push(
+    {type, fn, capture: options === true || !!(options && options.capture)});
+globalThis.removeEventListener = () => {};
 globalThis.setTimeout = (fn) => { fn(); return 0; };
+globalThis.clearTimeout = () => {};
 globalThis.setInterval = () => 0;
 globalThis.gradioApp = () => globalThis.document;
 
@@ -1997,107 +2036,168 @@ globalThis.onAfterUiUpdate = () => {};
 SOURCE
 
 loaded.forEach((fn) => fn());
-const show = () => { row.offsetParent = {}; observers.forEach((o) => o.fire()); };
-const hide = () => { row.offsetParent = null; observers.forEach((o) => o.fire()); };
+flush();
+const show = () => { row.offsetParent = {}; observers.forEach((o) => o.fire()); flush(); };
+const hide = () => { row.offsetParent = null; observers.forEach((o) => o.fire()); flush(); };
+// A key as the window's capture phase hears it, before the box's own.
+function key(target, init) {
+    const event = Object.assign({target, defaultPrevented: false,
+                                 preventDefault() { this.defaultPrevented = true; },
+                                 stopPropagation() {}, stopImmediatePropagation() {}},
+                                {type: "keydown"}, init);
+    windowListeners.filter((l) => l.type === "keydown" && l.capture)
+        .forEach((l) => l.fn(event));
+    (target.handlers.keydown || []).forEach((fn) => fn(event));
+    return event;
+}
+function pointer(target) {
+    windowListeners.filter((l) => l.type === "pointerdown" && l.capture)
+        .forEach((l) => l.fn({type: "pointerdown", target}));
+}
 __SCENARIO__
 console.log(JSON.stringify({
-    opened: opened.map((o) => ({title: o.title, text: o.text, placeholder: o.placeholder})),
+    opened: opened.length,
     observed: observers.map((o) => [o.node, o.options.attributeFilter]),
-    pressed, events, value: field.value,
+    focused, pressed, active: (document.activeElement || {}).name || null,
+    edit: {selection: editBox.selection, scrollTop: editBox.scrollTop},
+    send: {selection: sendBox.selection, value: sendBox.value},
     __EXTRA__
 }));
 """
 
 
-def dialog(scenario: str = "", extra: str = "", showing: bool = False,
-           with_editor: bool = True) -> dict:
-    harness = (DIALOG.replace("SOURCE", SCRIPT.read_text())
+def in_place(scenario: str = "", extra: str = "", showing: bool = False) -> dict:
+    harness = (IN_PLACE.replace("SOURCE", SCRIPT.read_text())
                .replace("__SCENARIO__", scenario)
                .replace("__EXTRA__", extra)
-               .replace("ROW_SHOWING", "true" if showing else "false")
-               .replace("WITH_EDITOR", "true" if with_editor else "false"))
+               .replace("ROW_SHOWING", "true" if showing else "false"))
     result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-class TestEditOpensTheDialog:
-    def test_the_row_is_watched_and_nothing_opens_until_it_shows(self):
-        found = dialog()
+class TestEditingInTheSendBoxsPlace:
+    def test_the_row_is_watched_and_nothing_is_done_until_it_shows(self):
+        found = in_place()
 
         assert found["observed"] == [["mc-llm-chat-edit", ["class", "style"]]]
-        assert found["opened"] == []
+        assert found["focused"] == [] and found["opened"] == 0
 
-    def test_when_the_row_appears_the_dialog_opens_with_the_box_s_words(self):
-        found = dialog("show();")
+    def test_no_dialog_opens_and_the_box_takes_the_keyboard(self):
+        """The dialog's script is on the page -- the panel still uses it -- and
+        Edit here opens nothing over the row."""
+        found = in_place("show();")
 
-        assert found["opened"] == [{"title": "Edit message", "text": "make it top down view",
-                                    "placeholder": "The message’s new words…"}]
+        assert found["opened"] == 0
+        assert found["focused"] == ["edit"]
+        assert found["edit"]["selection"] == [21, 21], "the caret at the end of the words"
+        assert found["edit"]["scrollTop"] == 640, "a long message shows its end"
         assert found["pressed"] == []
 
-    def test_the_dialog_takes_enter_as_a_new_line(self):
-        """Every box of the Conversation does (2026-12-07: "for the input
-        fields for the conversation view in llm studio, please make it so
-        enter is new line"): Done is Ctrl/Cmd+Enter or the button. The panel
-        opens the same dialog without asking, and keeps Enter as Done."""
-        found = dialog("show();", extra="enter: opened.map((o) => o.enter),")
+    def test_it_waits_a_frame_for_the_words(self):
+        """The row and the words in its box arrive in one update, and the
+        observer may run on the first of them."""
+        found = in_place("""
+            row.offsetParent = {};
+            observers.forEach((o) => o.fire());
+            const early = focused.slice();
+            flush();
+        """, extra="early,")
 
-        assert found["enter"] == ["newline"]
+        assert found["early"] == [] and found["focused"] == ["edit"]
 
-    def test_a_row_already_showing_when_the_page_is_wired_opens_at_once(self):
-        found = dialog(showing=True)
+    def test_a_row_already_showing_when_the_page_is_wired_takes_it_at_once(self):
+        found = in_place(showing=True)
 
-        assert len(found["opened"]) == 1
+        assert found["focused"] == ["edit"]
 
-    def test_a_row_that_stays_showing_does_not_open_a_second_dialog(self):
-        """The observer fires on every attribute change; only the change
-        from hidden to showing is an Edit."""
-        found = dialog("show(); show(); hide(); show();")
+    def test_a_row_that_stays_showing_is_not_started_again(self):
+        """The observer fires on every attribute change; only the change from
+        hidden to showing is an Edit."""
+        found = in_place("show(); show(); hide(); show();")
 
-        assert len(found["opened"]) == 2
+        assert found["focused"] == ["edit", "edit"]
 
-    def test_done_hands_the_words_to_the_row_and_presses_its_save(self):
-        found = dialog("""
+    @pytest.mark.parametrize("init", [{"key": "Enter"}, {"key": "Enter", "ctrlKey": True},
+                                      {"key": "Escape"}])
+    def test_an_edit_ended_by_its_keys_gives_the_send_box_the_keyboard(self, init):
+        """Enter is Save, Ctrl/Cmd+Enter too, Escape is Cancel: the row goes
+        with the server's answer, and what was left in the send box can be gone
+        on with at once -- on a phone, the keyboard stays up."""
+        found = in_place(f"show(); key(editBox, {json.dumps(init)}); hide();")
+
+        assert found["focused"] == ["edit", "send"]
+        assert found["active"] == "send"
+        assert found["send"]["selection"] == [12, 12], "the caret at the end of the draft"
+        assert found["send"]["value"] == "half a draft", "nothing written into it"
+
+    def test_an_edit_ended_by_a_press_leaves_the_keyboard_where_the_press_left_it(self):
+        found = in_place("show(); key(editBox, {key: 'Enter'}); pointer(elements['mc-llm-chat-edit-save']); hide();")
+
+        assert found["focused"] == ["edit"]
+
+    def test_a_row_put_away_with_no_key_takes_nothing(self):
+        """Another window's change, a refresh, the thread changing under it."""
+        found = in_place("show(); hide();")
+
+        assert found["focused"] == ["edit"]
+
+    def test_a_new_line_or_another_key_after_the_last_ending_key_takes_nothing(self):
+        """A refused Save leaves the row; the next key is the person going on."""
+        found = in_place("""
             show();
-            const answer = opened[0].done("make it a top down view, at dusk");
-        """, extra="answer,")
-
-        assert found["value"] == "make it a top down view, at dusk"
-        assert found["events"] == ["input:true"], (
-            "Gradio reads the box on `input`, not on assignment")
-        assert found["pressed"] == ["mc-llm-chat-edit-save"]
-        assert found["answer"] == {"ok": True}
-
-    def test_a_save_that_cannot_be_pressed_is_a_refusal_the_dialog_shows(self):
-        found = dialog("""
+            key(editBox, {key: "Enter"});
+            key(editBox, {key: "Enter", shiftKey: true});
+            hide();
             show();
-            elements["mc-llm-chat-edit-save"].disabled = true;
-            const answer = opened[0].done("edited");
-        """, extra="answer,")
-
-        assert found["pressed"] == []
-        assert found["answer"] == {"ok": False, "message": "Save is not available right now."}
-
-    def test_cancel_presses_the_row_s_cancel(self):
-        found = dialog("""
-            show();
-            opened[0].cancel();
+            key(editBox, {key: "Escape"});
+            key(editBox, {key: "a"});
+            hide();
         """)
 
-        assert found["pressed"] == ["mc-llm-chat-edit-cancel"]
-        assert found["value"] == "make it top down view", "the words are left alone"
+        assert found["focused"] == ["edit", "edit"]
 
-    def test_without_the_dialog_s_script_the_row_is_the_editor_as_before(self):
-        found = dialog("show();", with_editor=False)
+    def test_a_key_that_ends_a_composition_is_not_the_edit_s_end(self):
+        found = in_place("""
+            show();
+            key(editBox, {key: "Enter", isComposing: true});
+            hide();
+            show();
+            key(editBox, {key: "Escape", keyCode: 229});
+            hide();
+        """)
 
-        assert found["observed"] == [] and found["opened"] == []
+        assert found["focused"] == ["edit", "edit"]
+
+    def test_a_key_in_another_box_is_not_the_edit_s(self):
+        found = in_place("show(); key(sendBox, {key: 'Enter'}); hide();")
+
+        assert found["focused"] == ["edit"]
+
+    def test_the_keyboard_gone_somewhere_else_meanwhile_is_left_there(self):
+        """Only from the edit box, or from nothing: a slow answer is not a
+        reason to take the keyboard back from wherever it went."""
+        found = in_place("show(); key(editBox, {key: 'Enter'}); elsewhere.focus(); hide();")
+
+        assert found["focused"] == ["edit", "elsewhere"]
+
+    def test_from_nothing_it_is_given_too(self):
+        """Hiding the box can blur it before the row is heard to go."""
+        found = in_place("""
+            show();
+            key(editBox, {key: "Escape"});
+            document.activeElement = document.body;
+            hide();
+        """)
+
+        assert found["focused"] == ["edit", "send"]
 
     def test_wiring_twice_watches_once(self):
-        found = dialog("loaded.forEach((fn) => fn()); show();")
+        found = in_place("loaded.forEach((fn) => fn()); show();")
 
         assert len(found["observed"]) == 1
-        assert len(found["opened"]) == 1
+        assert found["focused"] == ["edit"]
 
     def test_the_ids_are_the_panel_s(self):
         """Two halves in two languages with nothing between them but these

@@ -16,11 +16,13 @@ The harness dispatches an event as a browser does: the window's capture
 listeners first, then the target and its ancestors -- where Gradio's own
 listeners sit, counted here as what Gradio heard -- then the document. A key
 whose ``keydown`` was cancelled sends no ``keypress``, which is how Gradio
-hears Enter. Since 2026-12-07 Enter sends nothing from the Conversation's
-boxes ("i never want to send by pressing enter on this page"): it is a new
-line, and the press that sends from the keyboard is Ctrl/Cmd+Enter's click on
-Send or Save, held as any press of them (``tests/test_llm_studio_enter_js.py``
-holds the rule itself).
+hears Enter. Enter sends from the send box, and since 2026-12-07 saves from the
+edit row's box, which is one line tall as the send box is and the editor itself
+("lets remove that edit pop up ... edits take place in the normal prompt input
+field"): an Enter in either while its picture uploads is held as a press of the
+button. Enter was a new line in both for the day before ("let's restore
+pressing enter to send"), which ``tests/test_llm_studio_enter_js.py`` keeps
+from coming back.
 """
 
 from __future__ import annotations
@@ -251,7 +253,7 @@ function row(names, rows, counter) {
 const composer = row({box: "mc-llm-chat-message", send: "mc-llm-chat-send",
                       chip: "mc-llm-chat-image"}, 1, "send");
 const editor = row({box: "mc-llm-chat-editor", send: "mc-llm-chat-edit-save",
-                    chip: "mc-llm-chat-edit-image"}, 2, "save");
+                    chip: "mc-llm-chat-edit-image"}, 1, "save");
 
 // Gradio's upload, in its two halves: the progress drawn while the file is on
 // its way, then the picture -- or none, for an upload that failed.
@@ -513,8 +515,9 @@ class TestTheEditRowsSave:
         assert found == {"early": {"save": 0, "waiting": "upload", "busy": "true"},
                          "save": 1, "send": 0}
 
-    def test_the_message_editor_s_done_is_held_as_a_press(self):
-        """The dialog presses Save from the script: a click like any other."""
+    def test_a_save_pressed_from_the_script_is_held_as_a_press(self):
+        """Ctrl/Cmd+Enter in the box presses Save from the script, and the
+        message editor's Done did until 2026-12-07: a click like any other."""
         found = page("""
             startUpload(editor);
             elements["mc-llm-chat-edit-save"].querySelector("button").click();
@@ -526,66 +529,86 @@ class TestTheEditRowsSave:
 
         assert found == {"early": 0, "save": 1}
 
-    def test_enter_in_its_box_is_a_new_line_and_ctrl_enter_its_save_held(self):
-        """Enter, Shift or not, is the box's new line and never a Save, a
-        picture on its way or not; Ctrl+Enter is a click on Save since
-        2026-12-07, and waits for the picture as one."""
+    def test_enter_in_its_box_waits_for_its_picture(self):
+        """One line tall since 2026-12-07, as the send box is: Enter there is
+        Save, and a Save the picture is not in for yet. Gradio never hears the
+        Enter; the Save is pressed once the picture is in."""
         found = page("""
             startUpload(editor);
-            const plain = key(editor.box, {key: "Enter"});
-            const shift = key(editor.box, {key: "Enter", shiftKey: true});
-            const early = Object.assign({save: gradio.save}, waiting(editor));
-            const ctrl = key(editor.box, {key: "Enter", ctrlKey: true});
-            const held = Object.assign({save: gradio.save}, waiting(editor));
+            const enter = key(editor.box, {key: "Enter"});
+            const early = Object.assign({save: gradio.save, heard: gradio.heard,
+                                         prevented: enter.down.defaultPrevented},
+                                        waiting(editor));
             endUpload(editor, true);
             advance(200);
-            console.log(JSON.stringify({
-                plain: [plain.down.defaultPrevented, plain.press.defaultPrevented],
-                shift: [shift.down.defaultPrevented, shift.press.defaultPrevented],
-                early, ctrl: ctrl.down.defaultPrevented, held, save: gradio.save,
-                heard: gradio.heard}));
+            console.log(JSON.stringify({early, save: gradio.save, heard: gradio.heard,
+                                        send: gradio.send}));
         """)
 
-        assert found["plain"] == [False, False] and found["shift"] == [False, False]
-        assert found["early"] == {"save": 0, "waiting": None, "busy": None}
-        assert found["ctrl"] is True
-        assert found["held"] == {"save": 0, "waiting": "upload", "busy": "true"}
-        assert found["save"] == 1
-        assert found["heard"] == 0
+        assert found == {"early": {"save": 0, "heard": 0, "prevented": True,
+                                   "waiting": "upload", "busy": "true"},
+                         "save": 1, "heard": 0, "send": 0}
+
+    def test_enter_and_ctrl_enter_together_save_once(self):
+        found = page("""
+            startUpload(editor);
+            key(editor.box, {key: "Enter"});
+            key(editor.box, {key: "Enter", ctrlKey: true});
+            endUpload(editor, true);
+            advance(200);
+            console.log(JSON.stringify({save: gradio.save}));
+        """)
+
+        assert found == {"save": 1}
+
+    def test_shift_enter_in_its_box_is_a_new_line(self):
+        found = page("""
+            startUpload(editor);
+            const enter = key(editor.box, {key: "Enter", shiftKey: true});
+            console.log(JSON.stringify({prevented: [enter.down.defaultPrevented,
+                                                    enter.press.defaultPrevented],
+                                        waiting: waiting(editor).waiting}));
+        """)
+
+        assert found == {"prevented": [False, False], "waiting": None}
+
+    def test_enter_with_nothing_on_its_way_is_gradio_s_save(self):
+        found = page("""
+            key(editor.box, {key: "Enter"});
+            console.log(JSON.stringify({enter: gradio.enter, save: gradio.save,
+                                        waiting: waiting(editor).waiting}));
+        """)
+
+        assert found == {"enter": 1, "save": 0, "waiting": None}
 
 
 class TestKeysInTheComposer:
-    def test_enter_while_the_picture_uploads_is_a_new_line_and_sends_nothing(self):
-        """Until 2026-12-07 Enter sent from the box and was held as a Send.
-        It sends nothing now, picture or not, and nothing waits for it."""
+    def test_enter_waits_for_the_picture(self):
         found = page("""
             startUpload(composer);
             const enter = key(composer.box, {key: "Enter"});
-            const early = Object.assign({prevented: [enter.down.defaultPrevented,
-                                                     enter.press.defaultPrevented]},
+            const early = Object.assign({enter: gradio.enter, prevented: enter.down.defaultPrevented},
                                         waiting(composer));
             endUpload(composer, true);
             advance(200);
-            console.log(JSON.stringify({early, heard: gradio.heard, send: gradio.send}));
+            console.log(JSON.stringify({early, enter: gradio.enter, send: gradio.send}));
         """)
 
-        assert found == {"early": {"prevented": [False, False], "waiting": None, "busy": None},
-                         "heard": 0, "send": 0}
+        assert found == {"early": {"enter": 0, "prevented": True, "waiting": "upload",
+                                   "busy": "true"},
+                         "enter": 0, "send": 1}
 
-    def test_ctrl_enter_s_keypress_sent_anyway_is_not_gradio_s(self):
-        """A browser that sends the keypress after Ctrl+Enter's cancelled
-        keydown: Send was pressed once, held for the picture, and Gradio,
-        which would submit on it, never hears it."""
+    def test_a_keypress_sent_after_a_cancelled_keydown_is_taken_too(self):
         found = page("""
             startUpload(composer);
-            key(composer.box, {key: "Enter", ctrlKey: true}, true);
-            const early = gradio.send;
+            key(composer.box, {key: "Enter"}, true);
+            const early = gradio.enter;
             endUpload(composer, true);
             advance(200);
-            console.log(JSON.stringify({early, send: gradio.send, heard: gradio.heard}));
+            console.log(JSON.stringify({early, send: gradio.send, enter: gradio.enter}));
         """)
 
-        assert found == {"early": 0, "send": 1, "heard": 0}
+        assert found == {"early": 0, "send": 1, "enter": 0}
 
     def test_ctrl_enter_waits_for_the_picture(self):
         found = page("""
@@ -623,16 +646,13 @@ class TestKeysInTheComposer:
 
         assert found == {"prevented": False, "waiting": None}
 
-    def test_enter_with_nothing_on_its_way_is_a_new_line_too(self):
-        """It was Gradio's until 2026-12-07, which sent the message."""
+    def test_enter_with_nothing_on_its_way_is_gradio_s(self):
         found = page("""
-            const enter = key(composer.box, {key: "Enter"});
-            console.log(JSON.stringify({prevented: enter.press.defaultPrevented,
-                                        heard: gradio.heard, send: gradio.send,
-                                        waiting: waiting(composer).waiting}));
+            key(composer.box, {key: "Enter"});
+            console.log(JSON.stringify({enter: gradio.enter, waiting: waiting(composer).waiting}));
         """)
 
-        assert found == {"prevented": False, "heard": 0, "send": 0, "waiting": None}
+        assert found == {"enter": 1, "waiting": None}
 
     def test_a_key_while_the_person_writes_in_another_script_is_left_alone(self):
         """Enter that ends an input method's composition is the method's."""
@@ -659,13 +679,11 @@ class TestWiring:
 
     def test_it_listens_on_the_window_s_capture_phase(self):
         """Before Gradio's own listeners on the button and the box, and
-        before anything a theme put between: the press, and Enter's keypress,
-        kept from Gradio (a keydown is no longer the hold's: Enter sends
-        nothing, and Ctrl+Enter's send is a click)."""
+        before anything a theme put between."""
         found = page("""
             const kinds = windowListeners.filter((l) => l.capture).map((l) => l.type);
-            console.log(JSON.stringify(["click", "keypress"]
+            console.log(JSON.stringify(["click", "keydown", "keypress"]
                 .map((type) => kinds.includes(type))));
         """)
 
-        assert found == [True, True]
+        assert found == [True, True, True]

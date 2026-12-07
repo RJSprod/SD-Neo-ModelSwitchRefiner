@@ -8831,11 +8831,13 @@
     // It was `window.prompt`, then the panel's own box: the draft went away,
     // a strip said which message the box held, Send read Save, and the
     // paperclip and the microphone stood aside. Now Edit opens
-    // `mcMessageEditor` -- a dialog of this extension's own, the same one LLM
-    // Studio's Edit opens -- over the panel, with the message's words in a
-    // box, Cancel and Done. The composer is never touched: whatever was
-    // half-typed stays exactly where it was, and nothing in the panel changes
-    // shape around an edit except the outline on the message being changed.
+    // `mcMessageEditor` -- a dialog of this extension's own, which LLM
+    // Studio's Edit opened too until its edit row in the send box's place
+    // became the editor (2026-12-07) -- over the panel, with the message's
+    // words in a box, Cancel and Done. The composer is never touched:
+    // whatever was half-typed stays exactly where it was, and nothing in the
+    // panel changes shape around an edit except the outline on the message
+    // being changed.
     //
     // Done replaces the words and does nothing else -- no new reply, as the
     // service's own `_edit` says (a rewritten question keeps the answer under

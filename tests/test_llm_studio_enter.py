@@ -1,14 +1,14 @@
-"""Enter is a new line in LLM Studio's Conversation (2026-12-07), the server's half.
+"""Enter in LLM Studio's Conversation, the server's half.
 
-"for the input fields for the conversation view in llm studio, please make it
-so enter is new line. i never want to send by pressing enter on this page."
-
-Gradio 4.40 submits a box declared one line tall on Enter. The page keeps
-Enter in the boxes words are written in from Gradio
-(``javascript/llm_studio.js``, ``tests/test_llm_studio_enter_js.py``), and the
-server listens for no ``submit`` from them either: nothing on either side sends
-a message, or sets the start of a reply, from a key. The one way a message
-goes is Send, which Ctrl/Cmd+Enter presses.
+Enter sends from the send box, saves from the edit row's box and sets Start
+reply with: Gradio 4.40 submits a box declared one line tall on Enter, and each
+of the three is bound to ``submit`` beside its button. Enter was a new line in
+all three for one day (2026-12-07, "i never want to send by pressing enter on
+this page"), and the server bound no ``submit`` then; it sends again at the
+user's word the same day: "Actually, let's restore pressing enter to send. I
+want to undo that change". The page's half -- nothing of its own between Gradio
+and the key, Ctrl/Cmd+Enter the button -- is
+``tests/test_llm_studio_enter_js.py``.
 """
 
 from __future__ import annotations
@@ -25,40 +25,60 @@ def store(tmp_path, monkeypatch, host):
     yield tmp_path
 
 
+def callbacks(component) -> list:
+    return list(getattr(component, "_callbacks", []))
+
+
 def kinds(component) -> set:
-    return {kind for kind, _kwargs in getattr(component, "_callbacks", [])}
+    return {kind for kind, _kwargs in callbacks(component)}
 
 
-class TestNothingSendsOnEnter:
-    def test_the_send_box_listens_for_no_submit(self, monkeypatch):
+def wiring(component, kind: str) -> tuple:
+    """What a press does: its handler and the names of what it reads and draws."""
+    found = [kwargs for name, kwargs in callbacks(component) if name == kind]
+    assert len(found) == 1, f"one {kind} handler, found {len(found)}"
+    kwargs = found[0]
+    ids = lambda items: [getattr(item, "elem_id", None) for item in (items or [])]
+    return kwargs.get("fn"), ids(kwargs.get("inputs")), ids(kwargs.get("outputs"))
+
+
+class TestEnterIsTheButton:
+    def test_enter_in_the_send_box_sends_as_send_does(self, monkeypatch):
         built = _built(monkeypatch)
 
-        assert "submit" not in kinds(_by_id(built, "message"))
-        assert "click" in kinds(_by_id(built, "send")), "Send is still the way a message goes"
+        assert wiring(_by_id(built, "message"), "submit") \
+            == wiring(_by_id(built, "send"), "click")
 
-    def test_start_reply_with_is_set_by_set_alone(self, monkeypatch):
+    def test_enter_in_the_edit_row_s_box_saves_as_save_does(self, monkeypatch):
+        """The editor since 2026-12-07 ("edits take place in the normal prompt
+        input field"), with the send box's keys."""
         built = _built(monkeypatch)
 
-        assert "submit" not in kinds(_by_id(built, "start-text"))
-        assert "click" in kinds(_by_id(built, "start-set"))
+        assert wiring(_by_id(built, "editor"), "submit") \
+            == wiring(_by_id(built, "edit-save"), "click")
 
-    def test_no_box_words_are_written_in_has_a_submit(self, monkeypatch):
-        """The page's list of them is the server's: a box the page breaks the
-        line in that the server still submitted from would be a key that does
-        both, on a page whose script came late."""
-        import re
-        from pathlib import Path
-
-        import mc_llm_chat_panel as chat
-
-        script = (Path(chat.__file__).resolve().parent / "javascript"
-                  / "llm_studio.js").read_text(encoding="utf-8")
-        listed = re.search(r"const NEW_LINE_BOXES = \[([^\]]*)\]", script)
-        assert listed, "the page's list of the boxes words are written in"
-        names = re.findall(r'"mc-llm-chat-([a-z0-9-]+)"', listed.group(1))
-        assert sorted(names) == ["editor", "message", "start-text"]
+    def test_enter_in_start_reply_with_sets_as_set_does(self, monkeypatch):
         built = _built(monkeypatch)
-        assert [name for name in names if "submit" in kinds(_by_id(built, name))] == []
+
+        assert wiring(_by_id(built, "start-text"), "submit") \
+            == wiring(_by_id(built, "start-set"), "click")
+
+
+class TestTheyAreOneLineTall:
+    """Gradio submits on Enter only from a box declared one line tall; a
+    taller one breaks the line on Enter and submits on Shift+Enter."""
+
+    @pytest.mark.parametrize("name", ["message", "editor", "start-text"])
+    def test_declared_one_line_tall(self, monkeypatch, name):
+        built = _built(monkeypatch)
+
+        assert getattr(_by_id(built, name), "lines", None) == 1
+
+    def test_the_edit_row_s_box_grows_as_the_send_box_does(self, monkeypatch):
+        built = _built(monkeypatch)
+
+        assert getattr(_by_id(built, "editor"), "max_lines", None) \
+            == getattr(_by_id(built, "message"), "max_lines", None)
 
 
 class TestWhatKeepsItsEnter:
