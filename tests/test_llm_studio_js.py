@@ -1785,13 +1785,26 @@ class TestHidingTheFooter:
 PICKER = """
 const opened = [];
 
+// A chip's file input is there from the start unless LATE_INPUT names the
+// chip: then Python's answer draws it, after the first look.
+const LATE_INPUT = __LATE__;
+const looked = {};
+
 function chip(id) {
     const input = {type: "file", click() { opened.push(id); }};
+    const attrs = {};
     return {
         id,
         tagName: "DIV",
         dataset: {},
-        querySelector: (selector) => (selector.indexOf("file") >= 0 ? input : null),
+        attrs,
+        getAttribute: (name) => (name in attrs ? attrs[name] : null),
+        setAttribute: (name, value) => { attrs[name] = String(value); },
+        querySelector: (selector) => {
+            if (selector.indexOf("file") < 0) return null;
+            looked[id] = (looked[id] || 0) + 1;
+            return id === LATE_INPUT && looked[id] === 1 ? null : input;
+        },
         querySelectorAll: () => [],
         addEventListener() {},
     };
@@ -1829,7 +1842,13 @@ globalThis.window = globalThis;
 globalThis.innerHeight = 900;
 globalThis.scrollY = 0;
 globalThis.addEventListener = () => {};
-globalThis.setTimeout = (fn) => { fn(); return 0; };
+// Run when the scenario says (`later`), so a click made inside the press can
+// be told from one made after it: a browser opens a picker only for a press it
+// can still tie to a person's.
+const timers = [];
+globalThis.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+globalThis.clearTimeout = () => {};
+const later = () => { for (let round = 0; round < 5; round += 1) timers.splice(0).forEach((fn) => fn()); };
 globalThis.setInterval = () => 0;
 globalThis.MutationObserver = function () { this.observe = () => {}; };
 globalThis.gradioApp = () => globalThis.document;
@@ -1841,13 +1860,17 @@ globalThis.onAfterUiUpdate = () => {};
 SOURCE
 
 loaded.forEach((fn) => fn());
+later();
 __PRESS__
-console.log(JSON.stringify({opened, wired: Object.keys(elements["mc-llm-chat-attach"].handlers)}));
+console.log(JSON.stringify({opened, wired: Object.keys(elements["mc-llm-chat-attach"].handlers),
+                            marked: ["mc-llm-chat-image", "mc-llm-chat-edit-image"]
+                                .map((id) => elements[id].attrs["data-mc-llm-chip"] || null)}));
 """
 
 
-def picker(press: str = "") -> dict:
-    harness = PICKER.replace("SOURCE", SCRIPT.read_text()).replace("__PRESS__", press)
+def picker(press: str = "", late: str = "") -> dict:
+    harness = (PICKER.replace("SOURCE", SCRIPT.read_text()).replace("__PRESS__", press)
+               .replace("__LATE__", json.dumps(late)))
     result = subprocess.run(["node", "--input-type=module"], input=harness,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
@@ -1878,6 +1901,32 @@ class TestThePaperclipOpensThePicker:
                        'elements["mc-llm-chat-attach"].handlers.click();')
 
         assert found["opened"] == ["mc-llm-chat-image"]
+
+    def test_the_input_is_clicked_once_inside_the_press(self):
+        """Not after it: a browser opens a picker only for a press it can
+        still tie to a person's. A chip holding a picture keeps its input, so
+        a new picture takes the place of the one there."""
+        found = picker('elements["mc-llm-chat-attach"].handlers.click();'
+                       'const inside = opened.length; later();'
+                       'opened.push("inside:" + inside);')
+
+        assert found["opened"] == ["mc-llm-chat-image", "inside:1"]
+
+    def test_a_chip_without_its_input_yet_is_pressed_once_python_draws_it(self):
+        """Where the chip has no input yet, the one Python's answer draws --
+        and only once."""
+        found = picker('elements["mc-llm-chat-attach"].handlers.click();'
+                       'const inside = opened.length; later();'
+                       'opened.push("inside:" + inside);',
+                       late="mc-llm-chat-image")
+
+        assert found["opened"] == ["mc-llm-chat-image", "inside:0"]
+
+    def test_both_chips_are_marked_as_wired(self):
+        """The stylesheet goes by what a marked chip holds rather than by the
+        visibility Python wrote (2026-12-07: "i want the currently attached
+        image to always show"); a chip the script never wired keeps Python's."""
+        assert picker()["marked"] == ["1", "1"]
 
 
 # --------------------------------------------------------------------------- #

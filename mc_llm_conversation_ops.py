@@ -968,6 +968,7 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
                  context_size=context_size, reply_tokens=tokens, instruction=instruction,
                  every_picture=every, system_extra=extra, trim=False)
     wire = _with_thinking(wire, reasoning)
+    _note_pictures(history, window, every, wire)
     # Read from the thread the command names: a Regenerate that lands in a
     # branch spends the start written where it was pressed.
     start = _start_for(envelope.conversation, target_kind, wire)
@@ -1014,6 +1015,42 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
             "emotion": emotion, "emotion_mode": steer, "history": list(history), "every_picture": every,
             "context_size": context_size, "reply_tokens": tokens,
             "thinking": thinking, "reasoning": reasoning}
+
+
+def _note_pictures(history, window, every: bool, wire) -> None:
+    """One line in the log for a reply in a thread with pictures: how many of
+    them went with it, under which choice, and where each of the others is --
+    out of view (the pop-up's Stop showing), before the window's front, or not
+    found in the attachments folder when the request was built.
+
+    Counts only: never a picture's name, a file or a message's words. Without
+    it, a reply saying it sees one picture could not be told from a reply that
+    was sent one (2026-12-07: "the model says it only sees the last image
+    still"). A thread with no picture adds no line.
+    """
+    import mc_llm_window
+
+    history = list(history)
+    pictured = [index for index, message in enumerate(history)
+                if mc_llm_window.pictured(message)]
+    if not pictured:
+        return
+    front = max(int(getattr(window, "front", 0) or 0), 0)
+    sight = max(int(getattr(window, "sight", 0) or 0), 0)
+    meant = [index for index in mc_llm_window.stills(history, every, sight) if index >= front]
+    sent = sum(1 for message in wire if isinstance(message.get("content"), list)
+               for part in message["content"]
+               if isinstance(part, dict) and part.get("type") == "image_url")
+    hidden = sum(1 for index in pictured if index < sight)
+    behind = sum(1 for index in pictured if sight <= index < front)
+    where = [f"{hidden} out of view" if hidden else "",
+             f"{behind} before the window's front" if behind else "",
+             f"{len(meant) - sent} not found in the attachments folder"
+             if sent < len(meant) else ""]
+    logger.info("Model Chain: LLM conversation reply — %d of the thread's %d picture%s sent "
+                "(%s)%s", sent, len(pictured), "" if len(pictured) == 1 else "s",
+                "every one" if every else "the last one",
+                "".join(f"; {part}" for part in where if part))
 
 
 def _window_extra(window, emotion_note: str, injection_note: str = "") -> str:

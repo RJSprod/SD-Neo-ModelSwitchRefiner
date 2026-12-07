@@ -6633,3 +6633,183 @@ their two checks fail. The dock check's composer is rebuilt in the new shape
 and holds on both bundles, and the Conversation check now draws the faces (it
 had stubbed them out, blaming the stand-in for the missing slash). Not run in a
 Gecko build or on the user's machine.
+
+## 59. A picture attached is shown, sent once and gone (7 December 2026)
+
+> "I changed the setting that should let the model see all previous images,
+> but it cannot ... Even when i leave the setting on and send images, it says
+> it only sees the last.
+>
+> Also, the UI is not what i want. You made the images that were previous show
+> up in that line, and the line incorrectly goes full width.
+>
+> Also, when i tap the paper clip attachment icon, then i see that the previous
+> image is attached. It should not ... In conversation mode, after an image is
+> attached and sent, it should not stay attached.
+>
+> Images that are previous in the conversation dont need that wide strip line.
+> Maybe a very subtle hint somewhere that says "All previous images included"
+> or something like that, but no need to have that strip. And i want the
+> currently attached image to always show. It shouldn't have to be revealed by
+> tapping that attachment button ... i want the buttons and the image to have
+> the same height. Shrink the image so it fits the row and not displace it."
+
+### 59.1 What a request carries, and a line in the log that says so
+
+*Every one* sends every picture in the window, and that was so before this
+round: through the real service, store and request builder with only the model
+stood in, a thread under *Every one* sends a still for each picture in view
+(`TestWhatEachRequestSends` in `tests/test_llm_thread_pictures.py`), and on a
+real Gradio 4.40 page the third message of the live check went with all three
+pictures of its thread. What the model answers about how many it sees is the
+model's, and a model reads its own earlier answers back with the thread -- a
+thread in which it said it sees one picture at a time goes on saying so. A
+reply's request can be told from its answer now: a reply in a thread with
+pictures writes one line, counts only (`_note_pictures` in
+`mc_llm_conversation_ops`):
+
+```
+LLM conversation reply — 3 of the thread's 5 pictures sent (every one); 2 out of view
+```
+
+naming the choice, and where each picture not sent is: *out of view* (the
+pop-up's Stop showing), *before the window's front*, or *not found in the
+attachments folder* when the request was built. A thread with no picture adds no
+line.
+
+### 59.2 The chip was emptied once per start: Gradio spends an update's value
+
+The picture "already attached" at the next paperclip was the server's clear.
+Every message's first yield emptied and hid the composer's picture with one
+update, `SENT = gr.update(value=None, visible=False)`, kept at module level --
+and Gradio 4.40's `postprocess_update_dict` takes `value` out of the very dict
+it is handed (`update_dict.pop("value", ...)`). The first message after Forge
+started emptied the chip; every later one sent `{visible: false}` alone, which
+hid the chip with its picture still in it, and the next message carried that
+picture again, out of sight -- a copy of it saved with each message of words
+alone -- until the paperclip showed the chip once more. Found by the queue's own
+messages on a plain Gradio 4.40 page: the first message's update carried
+`"value": null`, the second message's the same update without it. With a fresh
+update per message (`_sent()`), twenty-four ways of attaching and sending -- the
+chip there from the start or shown by a paperclip first, the upload held back by
+the browser or not, Send pressed at once or 300 ms after the picture showed, by a
+script or by a real click -- all empty the chip; with the kept one, only the
+first message of each start did.
+
+An update with no `value` loses nothing and may be kept (`_UNTOUCHED`, which is
+compared by identity). `tests/test_gradio_updates.py` reads every module of the
+extension for a `gr.update(...)` carrying `value=` that runs once -- at the top
+of a module, in a class body, as a default argument or a decorator -- and finds
+none.
+
+### 59.3 A Send pressed while the picture uploads waits for it
+
+The other half, separate from the clear: a Gradio image chip holds nothing while
+its upload is in flight -- `ImageUploader` sets its value to null as the upload
+starts, and to the picture only once it has landed -- so a Send pressed in
+between went without the picture, and the picture landed in the chip a moment
+later to go with the next message instead (the real panel on real Gradio 4.40,
+on both bundles: the first message saved without its picture, the second -- and,
+under §59.2's clear, the third -- with it). `javascript/llm_studio.js` holds such
+a press (`HOLDS`, `onSendPress`, `onBoxKey`, `holdUntilUploaded`): on the
+window's capture phase, before Gradio's own listeners, a click of Send -- or of
+the edit row's Save -- Enter in the one-line send box, or the click Ctrl+Enter
+makes, made while the chip shows Gradio's upload progress (`.uploading`), is
+cancelled; the button is marked `data-mc-waiting="upload"` (faded, a progress
+cursor) and `aria-busy`; a MutationObserver on the chip waits
+for the progress to go and, 60 ms later (`UPLOAD_SETTLE_MS`, Gradio draws the
+picture a frame after it takes the progress away), presses the button itself if
+the picture is there. A second press while it waits adds nothing. An upload that
+ends with no picture sends nothing: *The picture did not upload, so nothing was
+sent. Attach it again, or send the words alone.* One still going after two
+minutes (`UPLOAD_WAIT_MS`) lets the press go and sends nothing: *The picture is
+still uploading, so nothing was sent. Press Send again once it shows.* Both are
+amber on the status line and in the log (`mcShown.say`). Shift+Enter, a
+composition's Enter and the edit box -- two lines, from which no key sends --
+are left alone.
+
+### 59.4 The picture in the row, always, as tall as the buttons
+
+The chip was a block Python showed when the paperclip was pressed, so a picture
+it held -- the one the clear had left -- appeared at the next paperclip, and one
+just picked stood taller than the row it was in. Now the paperclip opens the
+browser's picker itself, inside the press (`wirePicker`: the chip's file input
+clicked there, where a browser lets a page open one; 60 ms later for a chip not
+drawn yet), and the stylesheet decides what the chip looks like by what it
+holds, for a chip the script has marked (`data-mc-llm-chip`): empty, it is drawn
+out of sight and out of the row -- one pixel, clipped, transparent, no pointer,
+and `display: block !important` over Gradio's `display: none` for a hidden
+block, so its input is there to click -- and holding a picture or an upload, it
+is shown at once, stretched to the row's height (`align-self: stretch`, the
+buttons setting it), 2.75 em wide, the picture cropped to it, Gradio's ✕ small
+in its corner, breathing while it uploads. A page whose script never ran goes by
+Python's visibility as before, the paperclip showing Gradio's upload target. The
+display contract's one exception, in `tests/test_llm_panels.py`, is a selector
+naming `[data-mc-llm-chip]`.
+
+### 59.5 The strip is a few quiet words
+
+`_pictures_strip` draws no thumbnails now: a button in the tools row, after the
+paperclip and the picture and before the microphone -- a drawn picture glyph,
+then *Last picture included* under *The last one*, *All 17 previous pictures
+included* under *Every one* (*Previous picture included* for one), at 0.8 of the
+row's size and a little faded -- with a sentence for its title. Its block
+(`pictures-line`) is a container taking only what the tools and Send leave
+(`flex: 1 1 0%`, `overflow: hidden !important` over the overflow Gradio writes
+inline on an HTML block): under 13 of its own em the words give way to the count
+alone, and under 2.6 em it shows nothing -- the longest words, *All 117 previous
+pictures included*, take 12.6 em, measured on the real page, so they are whole
+or absent, never cut. Under *The last one* a `:has()` rule hides it while a
+picture waits in the composer, which is then the last one.
+
+A press on it opens the Conversation pop-up at its top (`openPictures`): the
+chip pressed only when the pop-up is not open, the steps put at the top screen,
+and the pictures' card -- the choice, the note under it with **Stop showing**
+and **Show again** (`_pictures_note`) -- brought into view by the smallest move
+(`showCard`, the in-view rule's `sectionScroll`, the card's place read off the
+screen). Kept there while the pop-up is drawn (`revealPictures`): Gradio draws
+the top screen several times after the press -- on the real page its content was
+1,103 pixels tall, then 1,452, then 1,278, the browser clamping the scroll, then
+1,401, all within half a second of the press. The first build scrolled the card
+into view once, and the cards drawn after it pushed it out; the second watched
+until the pop-up had kept its size for three looks and stopped in a lull, which
+on the real page left the card wholly under the pop-up's foot (the pop-up 16 to
+844 pixels, the card 852 to 935, the scroll at 336 where the card needed 429).
+So it watches for six seconds (`PICTURES_TRIES` looks a tenth of a second apart)
+and, through a ResizeObserver on the top screen, before the browser paints
+whenever the screen changes size; and it ends at once when the reader scrolls,
+presses or types in the pop-up (`wheel`, `touchstart`, `pointerdown`, `keydown`,
+heard on its capture phase), when the pop-up closes or leaves its top screen, or
+when the line is pressed again -- the scroll is theirs from then on.
+
+The panel's half is docs/22 §3.65: the same words in its toolbar, before Send,
+opening ⋯ → Pictures.
+
+**Verified.** In node: `tests/test_llm_studio_upload_hold_js.py` (26 tests:
+the press and the keys held, the button's mark, the settle, a picture that
+never comes and one that is late, the edit row's Save, the wiring once),
+`tests/test_llm_studio_pictures_js.py` (29: the press, the pop-up at its top,
+the card kept in view -- an answer seconds later, a screen still growing, a
+change before the next look, the reader's four ways of taking the scroll, a
+pop-up closed, moved on or opening late, the watch's end and its listeners), the
+picker's in `tests/test_llm_studio_js.py`, and `tests/test_assistant_pictures_js.py`
+for the panel. In Python: `tests/test_llm_thread_pictures.py` (the log's line,
+eight tests, and three messages in a row each emptying the chip, Gradio's
+spending of the last update copied between them), `tests/test_gradio_updates.py`
+(the reading of a module, and the extension), and the display contract in
+`tests/test_llm_panels.py`. Eighty-nine mutations, each failing a test but one
+shown equivalent: twenty-seven of the hold (the equivalent: the edit box taken
+for a key box, which no key sends from), four of the picker, six of the press on
+the line, fifteen of the watch, twelve of the panel's line, eighteen of the
+Python, and seven of the fresh clear and its guard. On a real Gradio 4.40 page,
+`tests/live/llm_studio_text_size_live.py` holds 31 checks on stock Gradio and 32
+on Forge's patched bundle, among them: the line between the paperclip and the
+microphone with no picture of the thread's drawn, an empty chip out of sight and
+out of reach, a picture picked shown at once at the row's height with the row no
+taller, the line stepping aside under *The last one* while a picture waits, the
+chip empty after a message, the pop-up opened at its top with the card in view,
+*Every one* chosen there and said in the line, a Send pressed while the
+upload was held by the browser's route waiting -- nothing asked of the model
+while it waited -- and going with the picture, the next message carrying none,
+and on phones of 412 and 360 pixels the count alone or nothing, never a word cut
+short. Not run in a Gecko build or on the user's machine.

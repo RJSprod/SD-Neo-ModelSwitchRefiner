@@ -1214,11 +1214,16 @@
         // `startEdit` -- so nothing here changes shape around an edit.
         const chip = element("div", "forge-assistant-chip");
         chip.hidden = true;
-        // What else the next message carries, said where it is written
-        // (`renderSeen`, `renderAutoChip`): the thread's pictures the model
-        // still sees with every message, and what Auto Attach takes on Send.
-        const seen = element("div", "forge-assistant-chip forge-assistant-seen");
+        // What else the next message carries: the thread's earlier pictures,
+        // in a few quiet words in the toolbar (`renderSeen`); and over the
+        // draft, what Auto Attach takes on Send (`renderAutoChip`). The words
+        // sit in a line that takes the toolbar's free room, so they can give
+        // way to the count alone where the room is short (style.css).
+        const seen = element("button", "forge-assistant-seen");
+        seen.type = "button";
         seen.hidden = true;
+        const seenLine = element("span", "forge-assistant-seen-line");
+        seenLine.appendChild(seen);
         const autoChip = element("div", "forge-assistant-chip forge-assistant-auto-chip");
         autoChip.hidden = true;
         const input = element("textarea", "forge-assistant-input");
@@ -1269,9 +1274,9 @@
         toolbar.appendChild(readAloud);
         toolbar.appendChild(emotion);
         toolbar.appendChild(start);
+        toolbar.appendChild(seenLine);
         toolbar.appendChild(send);
         toolbar.appendChild(stop);
-        composer.appendChild(seen);
         composer.appendChild(autoChip);
         composer.appendChild(chip);
         composer.appendChild(input);
@@ -1280,6 +1285,7 @@
         body.appendChild(composer);
         emotion.addEventListener("click", () => this.openEmotion());
         start.addEventListener("click", () => this.openStart());
+        seen.addEventListener("click", () => this.openPictures());
         Object.assign(this.nodes, {composer, chip, seen, autoChip, input, toolbar, attach,
                                    dictate,
                                    readAloud, emotion, emotionWord: emotionWordNode, start,
@@ -6323,8 +6329,13 @@
 
     const PICTURE_CHOICES = [["last", "The last one"], ["every", "Every one"]];
 
-    // How many of the pictures in view the chip draws; it counts the rest.
-    const SEEN_DRAWN = 3;
+    // The toolbar's line about them, drawn: a theme that swaps glyphs for
+    // icons rewrites the text it finds one in.
+    const PICTURE_GLYPH = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" '
+        + 'focusable="false"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" '
+        + 'stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="6.5" r="1.2" '
+        + 'fill="currentColor"/><path d="M3 12l3.5-3.5 2.5 2.5 2-2 2.5 2.5" fill="none" '
+        + 'stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
 
     /** The open thread's pictures as the server reads them, or null. */
     function shownPictures(view) {
@@ -6535,8 +6546,12 @@
         });
     };
 
-    /** The thread's pictures the model still sees with every message, over
-     *  the draft: each one's picture, a sentence, and a ✕ that puts them out
+    /** The thread's earlier pictures that go with the next message, said in
+     *  the toolbar in a few quiet words -- "All 17 previous pictures
+     *  included" -- where a chip of their thumbnails stood over the draft
+     *  (2026-12-07: "Images that are previous in the conversation dont need
+     *  that wide strip line. Maybe a very subtle hint somewhere"). A press
+     *  opens ⋯ → Pictures, where the choice is and Stop showing puts them out
      *  of view. Not while a picture of the draft's -- its own or Auto
      *  Attach's -- takes the last one's place. Written only when what it says
      *  changed: every render calls this, a streamed reply once a frame. */
@@ -6544,51 +6559,41 @@
         const node = this.nodes.seen;
         if (!node) return;
         const pictures = shownPictures(view);
-        const shown = pictures && Array.isArray(pictures.in_view) ? pictures.in_view : [];
-        const messages = (view.conversation && view.conversation.messages) || [];
+        const shown = pictures && Array.isArray(pictures.in_view) ? pictures.in_view.length : 0;
         const replaced = !!(view.draft && view.draft.attachment) || !!this.autoPicture;
         const every = !!pictures && pictures.choice === "every";
-        const urls = shown.map((index) => {
-            const attachment = messages[index] && messages[index].attachment;
-            return attachment && attachment.available && attachment.url ? attachment.url : "";
-        });
-        const key = shown.length && (every || !replaced)
-            ? [pictures.choice, shown.join(","), urls.join(",")].join("|") : "";
+        const key = shown && (every || !replaced) ? (every ? "every" : "last") + "|" + shown : "";
         if (node.dataset.key === key) return;
         node.dataset.key = key;
-        node.innerHTML = "";
         node.hidden = !key;
+        node.innerHTML = "";
         if (!key) return;
-        const thumbs = element("span", "forge-assistant-seen-thumbs");
-        const store = this.store;
-        urls.slice(-SEEN_DRAWN).forEach((url) => {
-            const image = element("img", "forge-assistant-thumb");
-            image.alt = "";
-            image.hidden = true;
-            thumbs.appendChild(image);
-            if (!url || !store || typeof store.picture !== "function") return;
-            store.picture(url).then((made) => {
-                image.src = made;
-                image.hidden = false;
-            }, () => undefined);
-        });
-        if (shown.length > SEEN_DRAWN) {
-            thumbs.appendChild(element("span", "forge-assistant-seen-more",
-                                       "+" + (shown.length - SEEN_DRAWN)));
-        }
-        node.appendChild(thumbs);
-        const one = shown.length === 1;
-        node.appendChild(element("span", "forge-assistant-chip-state",
-                                 one ? "Goes with your next message too"
-                                     : "These " + shown.length + " go with your next message too"));
-        const said = one ? "Stop showing the model this picture"
-            : "Stop showing the model these pictures";
-        const remove = element("button", "forge-assistant-icon-button", "\u2715");
-        remove.type = "button";
-        remove.title = said;
-        remove.setAttribute("aria-label", said);
-        remove.addEventListener("click", () => this.choosePictures({sight: "now"}));
-        node.appendChild(remove);
+        node.dataset.choice = every ? "every" : "last";
+        const words = every
+            ? (shown === 1 ? "Previous picture included"
+                : "All " + shown + " previous pictures included")
+            : "Last picture included";
+        const said = (every
+            ? (shown === 1
+                ? "The model sees this conversation's earlier picture with your next message too"
+                : "The model sees all " + shown
+                    + " of this conversation's earlier pictures with your next message too")
+            : "The model sees this conversation's last picture with your next message too")
+            + ". ⋯ → Pictures changes it.";
+        node.title = said;
+        node.setAttribute("aria-label", said);
+        node.innerHTML = PICTURE_GLYPH;
+        node.appendChild(element("span", "forge-assistant-seen-words", words));
+        node.appendChild(element("span", "forge-assistant-seen-count", String(shown)));
+    };
+
+    /** ⋯ → Pictures, from the toolbar's line about them. */
+    Shell.prototype.openPictures = function () {
+        const menu = this.nodes.menu;
+        menu.dataset.owner = "utilities";
+        this.showMenu("pictures");
+        this.nodes.utilities.setAttribute("aria-expanded", "true");
+        this.host.openOnly(this.menuHandle);
     };
 
     /** What Auto Attach takes on Send, before Send: the picture showing in

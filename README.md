@@ -3766,8 +3766,17 @@ described under *When it is slower than it should be*.
 ### Pictures in a conversation
 
 Press the paperclip under the message box and the browser's own file picker
-opens. What comes back is a small chip beside the paperclip, in the row under
-the box; sending clears it.
+opens. The picture it picks is drawn in the row under the box, beside the
+paperclip, as tall as the row's buttons and never taller, so nothing in the row
+moves; it stays in sight for as long as it waits for the next message, and its
+✕ takes it off (2026-12-07: "i want the currently attached image to always
+show"). A Send — or Enter — pressed while it is still uploading waits for it,
+the button greyed, and then sends it with the words; a picture that never
+arrives sends nothing and says so. Once a message has gone, its picture leaves
+the composer: after every message, where until 2026-12-07 it left only after the
+first one since Forge started and stayed, hidden, for the next message to carry
+again (the CLAUDE.md trap *Gradio takes the value out of the update it is
+handed*).
 
 A picture that has been sent is **kept**, and kept where you can find it:
 
@@ -3825,21 +3834,34 @@ is sent is the next section's.
 **What goes with your next message.** A picture the model is still shown goes
 with your next message whether or not you attach anything — which, unseen, read
 as a picture attached by mistake (2026-12-06: "the next message has it already
-attached, but its no visible in the UI"). So whatever the next message carries
-is shown over the composer: in LLM Studio a strip of its pictures saying *Goes
-with your next message too* (*These 3 go with your next message too* for
-several; four are drawn and the rest counted), in the panel a chip over the
-draft saying the same. The **✕** puts them **out of view**: from then on the
-model is not shown the pictures sent so far — their messages go as text, as an
-older picture's always did — and a picture sent afterwards is shown as usual.
-Under the Pictures choice the pop-up says how many earlier pictures are out of
-view, with **Show again**, and the panel's Pictures menu offers the same. A
-picture of your own waiting in the composer is the newest, so under *The last
-one* it takes the shown picture's place and the strip steps aside until it is
-sent; under *Every one* both go, and the strip stays. In the panel, what **Auto
-Attach** will take is shown over the draft before Send too — *Auto Attach · from
+attached, but its no visible in the UI"). So the row under the message box says
+so in a few quiet words, between the paperclip and the microphone: *Last picture
+included* under *The last one*, *All 17 previous pictures included* under *Every
+one*, and the count alone where the row has no room for the words, as on a
+phone with a picture attached (2026-12-07: "Images that are previous in the
+conversation dont need that wide strip line. Maybe a very subtle hint somewhere
+that says "All previous images included""). A press on the words opens the
+Conversation pop-up at its top with the pictures' card in view, kept there
+while the pop-up draws its cards and left alone once you scroll it: the choice,
+and **Stop showing**, which puts the pictures sent so far **out of view** — from
+then on the model is not shown them, their messages go as text, as an older
+picture's always did, and a picture sent afterwards is shown as usual. Under the
+choice the pop-up says how many earlier pictures are out of view, with **Show
+again**. A picture of your own waiting in the composer is the newest, so under
+*The last one* it takes the shown picture's place and the words step aside until
+it is sent; under *Every one* both go, and the words stay. The Forge Assistant's
+panel says the same in its toolbar, before Send, and a press there opens **⋯ →
+Pictures**, which has Stop showing and Show again too. In the panel, what **Auto
+Attach** will take is shown over the draft before Send — *Auto Attach · from
 txt2img · goes with Send* — with a ✕ that leaves that picture out until the
-gallery shows another.
+gallery shows another. A reply in a thread with pictures writes one line in
+`model_chain.log` saying how many of them went with it, under which choice, and
+where any held back under *Every one* were — out of view, before the window's
+front, or not found in the attachments folder (*LLM conversation reply — 3 of
+the thread's 5 pictures sent (every one); 2 out of view*). Counts only, nothing
+of the pictures or the words. It is the first thing to read when a model says it
+sees fewer pictures than it should: a model that was sent five and answers that
+it sees one is the model's answer, not the request.
 
 **Editing.** Every message is edited the same way, yours and the character's
 alike: pick it, change the words, change or remove the picture, Save. The edit
@@ -4104,10 +4126,12 @@ eight lines of its own size or about a third of the window, whichever is less.
 width, make a row below contain the buttons, send, microphone, attachment icon,
 and images that are attached"): the box has a line of its own, the full width,
 and the tools are a row under it — the paperclip and the picture it picked at
-the left, the microphone and **Send** at the right, **Stop** in Send's place
-while a reply is written. On a phone too narrow for all four, the picture's chip
-gives way, never Send. The panel's composer has been laid out this way all
-along. Editing a message in the tab borrows the composer's place in the same
+the left, then the few words about the thread's earlier pictures, the microphone
+and **Send** at the right, **Stop** in Send's place while a reply is written. The
+picture is as tall as the buttons, so attaching one moves nothing in the row. On
+a phone too narrow for all of it, the words about the earlier pictures shrink to
+their count and then go; the picture and Send stay. The panel's composer has
+been laid out this way all along. Editing a message in the tab borrows the composer's place in the same
 shape: *✎ Editing* over the box, the paperclip and the message's picture at the
 left, **Cancel** and **Save** at the right — the order the edit pop-up draws over
 it.

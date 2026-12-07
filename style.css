@@ -4025,18 +4025,23 @@
 }
 
 /* -- the picture for the next message -------------------------------------
-   A chip inside the composer, the height of the composer, and not in the
-   layout at all until there is a picture in it.
+   In the tools row beside the paperclip, as tall as the row's buttons, and on
+   show whenever it holds a picture or one is uploading: never only once the
+   paperclip has been pressed (2026-12-07: "i want the currently attached
+   image to always show. It shouldn't have to be revealed by tapping that
+   attachment button ... i want the buttons and the image to have the same
+   height. Shrink the image so it fits the row and not displace it").
 
-   It was a full-width drop target above the composer, opened by the paperclip:
-   a panel's worth of empty dashed border saying "no picture yet", on the one
-   surface that must never grow. The paperclip opens the browser's own file
-   picker now, and what appears afterwards is the picture itself, beside the
-   box the message is written in. */
+   The visibility Python writes is what a page whose script never ran goes by:
+   there the paperclip shows an upload target to click (the rules without the
+   mark). A chip javascript/llm_studio.js has wired is marked
+   (data-mc-llm-chip), and for it the picture decides: empty, it is drawn out
+   of sight -- not display: none, so the paperclip can hand its press to the
+   file input inside it at once -- and holding a picture or an upload, it is
+   the picture cropped to the row's height, its own ✕ in the corner. */
 #mc-llm-studio .mc-llm-attachment {
-    /* The one thing in the tools row that gives way: on a phone 360 pixels
-       wide the paperclip, the picture, the microphone's track and Send came
-       to ten pixels more than the row, and Send is the one that has to stay
+    /* The one thing in the tools row that gives way after the pictures'
+       words: on a phone 360 pixels wide Send is the one that has to stay
        whole. The picture is cropped to the chip anyway (object-fit, below). */
     flex: 0 1 auto;
     margin: 0;
@@ -4044,9 +4049,9 @@
     width: 4.5em;
 }
 
-#mc-llm-studio .mc-llm-attachment,
-#mc-llm-studio .mc-llm-attachment .image-container,
-#mc-llm-studio .mc-llm-attachment .image-frame {
+#mc-llm-studio .mc-llm-attachment:not([data-mc-llm-chip]),
+#mc-llm-studio .mc-llm-attachment:not([data-mc-llm-chip]) .image-container,
+#mc-llm-studio .mc-llm-attachment:not([data-mc-llm-chip]) .image-frame {
     height: 4.5em;
 }
 
@@ -4057,9 +4062,9 @@
 }
 
 /* Whatever the theme puts on an empty upload area, at this size it is a label
-   nobody can read inside a border that says nothing. The chip is only empty
-   for the moment between the paperclip and the picker, and in the browser that
-   never ran the script -- where a plain target to click is exactly right. */
+   nobody can read inside a border that says nothing. Only a chip the script
+   never wired is ever seen empty -- where a plain target to click is exactly
+   right. */
 #mc-llm-studio .mc-llm-attachment .wrap {
     font-size: 0.7em;
     line-height: 1.1;
@@ -4071,81 +4076,192 @@
     display: none;
 }
 
-/* -- the pictures your next message carries -------------------------------
-   Over the composer, the way a picture waiting to be sent is (2026-12-06:
-   "make sure the image attachment is always there visible so it does not get
-   mistakenly attached"): each picture's thumbnail, what happens to it, and a
-   drawn cross that puts it out of view. Only there while the next message
-   carries a picture (mc_llm_chat_panel._pictures_strip). */
+/* Wired and empty: out of sight and out of the row, and drawn all the same.
+   Gradio's own rule for a hidden block is display: none, beaten here. */
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip] {
+    border: 0 !important;
+    clip-path: inset(50%);
+    display: block !important;
+    height: 1px !important;
+    margin: 0 !important;
+    min-height: 0 !important;
+    opacity: 0;
+    overflow: hidden !important;
+    padding: 0 !important;
+    pointer-events: none;
+    position: absolute !important;
+    width: 1px !important;
+}
+
+/* Holding a picture, or one on its way: as tall as the row -- the buttons
+   set its height, which the chip's content never does, being laid over it --
+   and about as wide as tall. */
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip]:has(img),
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip]:has(.uploading) {
+    align-self: stretch;
+    border: 1px solid var(--border-color-primary, currentColor) !important;
+    border-radius: var(--radius-md, 6px) !important;
+    clip-path: none;
+    flex: 0 0 auto !important;
+    height: auto !important;
+    opacity: 1;
+    pointer-events: auto;
+    position: relative !important;
+    width: 2.75em !important;
+}
+
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip] .image-container {
+    height: 100%;
+    inset: 0;
+    position: absolute;
+    width: 100%;
+}
+
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip] .upload-container,
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip] .image-frame {
+    height: 100%;
+    min-height: 0;
+    width: 100%;
+}
+
+/* The upload's own progress, which Gradio draws 160 pixels tall with its
+   words: here the chip's whole box, wordless, breathing until the picture
+   is in. */
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip] .wrap {
+    font-size: 0;
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+}
+
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip]:has(.uploading) {
+    animation: mc-llm-updating-pulse 1.2s ease-in-out infinite alternate;
+    background: var(--background-fill-secondary, transparent);
+}
+
+/* Gradio's own ✕ for the picture, small, in the chip's corner. */
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip] div:has(> button[aria-label="Remove Image"]) {
+    right: 1px;
+    top: 1px;
+}
+
+/* The composer's rule for its buttons -- a finger's height -- is not for
+   this one: it would make the cross a bar down half the picture. */
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip] button[aria-label="Remove Image"] {
+    background: color-mix(in srgb, var(--background-fill-primary, Canvas) 82%, transparent);
+    border: none;
+    border-radius: 50%;
+    color: var(--body-text-color, CanvasText);
+    height: 1.15rem;
+    margin: 0;
+    min-height: 0;
+    min-width: 0;
+    padding: 0.15rem;
+    width: 1.15rem;
+}
+
+#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip] button[aria-label="Remove Image"] svg {
+    height: 100%;
+    width: 100%;
+}
+
+/* -- the thread's pictures that go with the next message --------------------
+   A few quiet words in the tools row -- "All 17 previous pictures included"
+   -- where a strip of their thumbnails stood over the composer, the window's
+   width (2026-12-07: "Images that are previous in the conversation dont need
+   that wide strip line. Maybe a very subtle hint somewhere"). It takes the
+   row's spare room and gives it up first; a press opens the Conversation
+   pop-up, where the choice is (mc_llm_chat_panel._pictures_strip). Gradio's
+   rule for a row's children would hold it at least 160 pixels wide, and the
+   overflow Gradio writes inline on an HTML block would let its words run on
+   under the microphone. A container, so the words can give way to the count
+   alone where the row has no room for them. */
 #mc-llm-studio #mc-llm-chat-pictures {
     background: transparent;
     border: none;
-    flex: 0 0 auto;
+    container-type: inline-size;
+    flex: 1 1 0%;
     margin: 0;
+    min-width: 0;
+    overflow: hidden !important;
     padding: 0;
 }
 
-#mc-llm-studio .mc-llm-pictures {
-    align-items: center;
-    background: var(--background-fill-secondary, transparent);
-    border: 1px solid var(--border-color-primary, currentColor);
-    border-radius: var(--radius-lg, 8px);
-    display: flex;
-    gap: 0.6em;
-    padding: 0.3em 0.35em 0.3em 0.3em;
-}
-
-#mc-llm-studio .mc-llm-pictures-thumbs {
-    align-items: center;
-    display: flex;
-    flex: 0 0 auto;
-    gap: 0.25em;
-}
-
-#mc-llm-studio .mc-llm-pictures-thumb {
-    border-radius: var(--radius-md, 6px);
-    display: block;
-    height: 2.75em;
-    object-fit: cover;
-    width: 2.75em;
-}
-
-#mc-llm-studio .mc-llm-pictures-more,
-#mc-llm-studio .mc-llm-pictures-words {
-    color: var(--body-text-color-subdued, inherit);
-    font-size: 0.85em;
-}
-
-#mc-llm-studio .mc-llm-pictures-words {
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-#mc-llm-studio .mc-llm-pictures-unsee {
+/* Over the composer's rule for its buttons, a finger's height, which a line
+   of words in the row has no use for; min-width important: a theme's rule
+   for every button (Lobe's `min-width: fit-content !important`) would hold it
+   at its words' width. */
+#mc-llm-studio #mc-llm-chat-pictures .mc-llm-pictures-hint {
     align-items: center;
     background: transparent;
     border: none;
-    border-radius: 50%;
-    color: var(--body-text-color, inherit);
+    color: var(--body-text-color-subdued, inherit);
     cursor: pointer;
     display: inline-flex;
-    flex: 0 0 auto;
-    height: 2.4em;
-    justify-content: center;
-    min-width: 2.4em;
-    padding: 0;
-    width: 2.4em;
+    font: inherit;
+    font-size: 0.8em;
+    gap: 0.35em;
+    max-width: 100%;
+    min-height: 0;
+    min-width: 0 !important;
+    opacity: 0.85;
+    padding: 0.2em 0.1em;
 }
 
-#mc-llm-studio .mc-llm-pictures-unsee:hover,
-#mc-llm-studio .mc-llm-pictures-unsee:focus-visible {
-    background: var(--background-fill-primary, transparent);
+#mc-llm-studio #mc-llm-chat-pictures .mc-llm-pictures-hint:hover,
+#mc-llm-studio #mc-llm-chat-pictures .mc-llm-pictures-hint:focus-visible {
+    color: var(--body-text-color, inherit);
+    opacity: 1;
+}
+
+#mc-llm-studio .mc-llm-pictures-hint svg {
+    flex: 0 0 auto;
+}
+
+#mc-llm-studio .mc-llm-pictures-words {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#mc-llm-studio .mc-llm-pictures-count {
+    display: none;
+}
+
+/* The words whole or not at all: the longest the row says, "All 117
+   previous pictures included", takes 12.6 times the row's text size (measured
+   on a real Gradio 4.40 page, tests/live/llm_studio_text_size_live.py); below
+   13 the count alone says it. */
+@container (max-width: 13em) {
+    #mc-llm-studio .mc-llm-pictures-words {
+        display: none;
+    }
+
+    #mc-llm-studio .mc-llm-pictures-count {
+        display: inline;
+    }
+}
+
+/* And nothing, rather than a sliver of the glyph, where not even the count
+   has room: a phone 360 pixels wide with a picture attached. */
+@container (max-width: 2.6em) {
+    #mc-llm-studio #mc-llm-chat-pictures .mc-llm-pictures-hint {
+        display: none;
+    }
+}
+
+/* Send, held while the picture it carries uploads (javascript/llm_studio.js):
+   it says it waits, and goes once the picture is in. */
+#mc-llm-studio button[data-mc-waiting] {
+    cursor: progress;
+    opacity: 0.6;
 }
 
 /* A picture waiting in the composer is the newest: under "the last one" it
-   takes the place of the one in view, so the strip has nothing true to say
-   until that message is sent. Under "every one" both go, and it stays. */
-#mc-llm-studio:has(#mc-llm-chat-image img) #mc-llm-chat-pictures:has(.mc-llm-pictures[data-choice="last"]) {
+   takes the place of the one before, so the words have nothing true to say
+   until that message is sent. Under "every one" both go, and they stay. */
+#mc-llm-studio:has(#mc-llm-chat-image img) #mc-llm-chat-pictures:has(.mc-llm-pictures-hint[data-choice="last"]) {
     display: none !important;
 }
 
@@ -10844,33 +10960,96 @@
     border-radius: var(--radius-sm, 6px);
 }
 
-/* What else the next message carries, over the draft (2026-12-06: "make sure
-   the image attachment is always there visible so it does not get mistakenly
-   attached"): the thread's pictures the model still sees with every message,
-   and what Auto Attach takes on Send. Dashed and quieter than the draft's own
-   chip, which holds the picture you chose; each has its ✕. */
-.forge-assistant-seen,
+/* What else the next message carries. What Auto Attach takes on Send, over
+   the draft (2026-12-06: "make sure the image attachment is always there
+   visible so it does not get mistakenly attached"): dashed and quieter than
+   the draft's own chip, which holds the picture you chose; with its ✕. */
 .forge-assistant-auto-chip {
     border-style: dashed;
     color: var(--body-text-color-subdued, inherit);
 }
 
-.forge-assistant-seen-thumbs {
-    align-items: center;
-    display: flex;
-    flex: 0 0 auto;
-    gap: 0.25em;
-}
-
-.forge-assistant-seen .forge-assistant-chip-state,
 .forge-assistant-auto-chip .forge-assistant-chip-state {
     flex: 1 1 auto;
     font-size: 0.9em;
     min-width: 0;
 }
 
-.forge-assistant-seen-more {
-    font-size: 0.85em;
+/* And the thread's earlier pictures, in a few quiet words in the toolbar
+   before Send -- "All 17 previous pictures included" -- where a chip of their
+   thumbnails stood over the draft (2026-12-07: "Images that are previous in
+   the conversation dont need that wide strip line. Maybe a very subtle hint
+   somewhere"). The first thing in the row to give way; a press opens ⋯ →
+   Pictures. min-width important: a theme's rule for every button (Lobe's
+   `min-width: fit-content !important`) would hold it at its words' width. */
+/* The line the words sit in takes the toolbar's free room, as a container:
+   the panel is often a phone's width, and the words give way to the count
+   alone where the room is short, as LLM Studio's do. */
+#forge-assistant-root .forge-assistant-seen-line {
+    container-type: inline-size;
+    display: flex;
+    flex: 1 1 0%;
+    min-width: 0;
+    overflow: hidden;
+}
+
+#forge-assistant-root .forge-assistant-seen {
+    align-items: center;
+    background: transparent;
+    border: none;
+    color: var(--body-text-color-subdued, inherit);
+    cursor: pointer;
+    display: inline-flex;
+    flex: 0 1 auto;
+    font: inherit;
+    font-size: 0.8em;
+    gap: 0.35em;
+    max-width: 100%;
+    min-height: 0;
+    min-width: 0 !important;
+    opacity: 0.85;
+    overflow: hidden;
+    padding: 0.2em 0.15em;
+}
+
+#forge-assistant-root .forge-assistant-seen:hover,
+#forge-assistant-root .forge-assistant-seen:focus-visible {
+    color: var(--body-text-color, inherit);
+    opacity: 1;
+}
+
+#forge-assistant-root .forge-assistant-seen svg {
+    flex: 0 0 auto;
+}
+
+.forge-assistant-seen-words {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.forge-assistant-seen-count {
+    display: none;
+}
+
+/* The words whole or not at all, at LLM Studio's measure: 13 times the
+   toolbar's text size holds the longest of them. */
+@container (max-width: 13em) {
+    #forge-assistant-root .forge-assistant-seen-words {
+        display: none;
+    }
+
+    #forge-assistant-root .forge-assistant-seen-count {
+        display: inline;
+    }
+}
+
+/* And nothing where not even the count has room. */
+@container (max-width: 2.6em) {
+    #forge-assistant-root .forge-assistant-seen-line .forge-assistant-seen {
+        display: none;
+    }
 }
 
 /* Inside the panel, in the conversation's place. It was fixed to the window

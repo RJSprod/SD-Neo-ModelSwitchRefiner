@@ -396,6 +396,149 @@ class TestWhatEachRequestSends:
         assert pictures_sent(request) == []
 
 
+class TestTheLogSaysHowManyWent:
+    """One line in the log for each reply in a thread with pictures
+    (2026-12-07: "the model says it only sees the last image still. What is
+    going wrong?"): how many of the thread's pictures went with it, under which
+    choice, and where each of the others is -- so a reply that says it sees one
+    picture can be told from a reply that was sent one. Counts only."""
+
+    @staticmethod
+    def lines(caplog) -> list:
+        """The lines, past the logger's ``Model Chain [time]:`` prefix."""
+        return [record.getMessage().split("]: ", 1)[-1] for record in caplog.records
+                if "of the thread's" in record.getMessage()]
+
+    def test_the_last_one_says_one_of_them_went(self, chats, monkeypatch, caplog):
+        import logging
+
+        conversation = pictured_thread(chats)
+        Model(monkeypatch, reply=words(80))
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(conversation, "what did you see?", "s-1")
+
+        assert self.lines(caplog) == [
+            "LLM conversation reply \u2014 1 of the thread's 2 pictures sent "
+            "(the last one)"]
+
+    def test_every_one_says_every_one_went_a_new_picture_with_them(
+            self, chats, monkeypatch, caplog):
+        import logging
+
+        conversation = pictured_thread(chats)
+        model = Model(monkeypatch, reply=words(80))
+        command("set_pictures", conversation, {"pictures": "every"})
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(conversation, "and this one", "s-1", attachment=png((10, 200, 10)))
+
+        assert pictures_sent(model.asked[-1]) == ["look at 0", "look at 1", "and this one"]
+        assert self.lines(caplog) == [
+            "LLM conversation reply \u2014 3 of the thread's 3 pictures sent "
+            "(every one)"]
+
+    def test_a_picture_whose_file_is_gone_is_counted_as_not_found(
+            self, chats, monkeypatch, caplog):
+        import logging
+
+        conversation = pictured_thread(chats)
+        model = Model(monkeypatch, reply=words(80))
+        command("set_pictures", conversation, {"pictures": "every"})
+        first = current(conversation).messages[0]
+        mc_llm_attachments.locate(first.image_path).unlink()
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(conversation, "what did you see?", "s-1")
+
+        assert pictures_sent(model.asked[-1]) == ["look at 1"]
+        assert self.lines(caplog) == [
+            "LLM conversation reply \u2014 1 of the thread's 2 pictures sent "
+            "(every one); 1 not found in the attachments folder"]
+
+    def test_pictures_out_of_view_are_counted_apart(self, chats, monkeypatch, caplog):
+        import logging
+
+        conversation = pictured_thread(chats)
+        Model(monkeypatch, reply=words(80))
+        command("set_pictures", conversation, {"pictures": "every", "sight": "now"})
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(conversation, "a new one", "s-1", attachment=png((10, 200, 10)))
+
+        assert self.lines(caplog) == [
+            "LLM conversation reply \u2014 1 of the thread's 3 pictures sent "
+            "(every one); 2 out of view"]
+
+    def test_pictures_before_the_window_s_front_are_counted_apart(
+            self, chats, monkeypatch, caplog):
+        """Trimmed or compacted away: the model is not sent what the window
+        no longer holds, whatever the choice."""
+        import logging
+
+        conversation = pictured_thread(chats)
+        model = Model(monkeypatch, reply=words(80))
+        command("set_pictures", conversation, {"pictures": "every"})
+        window_module.set_front("Ada", conversation.identifier, 2)
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(conversation, "what did you see?", "s-1")
+
+        assert pictures_sent(model.asked[-1]) == ["look at 1"]
+        assert self.lines(caplog) == [
+            "LLM conversation reply \u2014 1 of the thread's 2 pictures sent "
+            "(every one); 1 before the window's front"]
+
+    def test_out_of_view_and_before_the_front_are_each_counted_once(
+            self, chats, monkeypatch, caplog):
+        """A picture out of view is said to be out of view, wherever the front
+        is; one in view but before the front, to be before it."""
+        import logging
+
+        conversation = pictured_thread(chats, pictures=3)
+        Model(monkeypatch, reply=words(80))
+        command("set_pictures", conversation, {"pictures": "every"})
+        window_module.set_sight("Ada", conversation.identifier, 2)
+        window_module.set_front("Ada", conversation.identifier, 4)
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(conversation, "what did you see?", "s-1")
+
+        assert self.lines(caplog) == [
+            "LLM conversation reply \u2014 1 of the thread's 3 pictures sent "
+            "(every one); 1 out of view; 1 before the window's front"]
+
+    def test_a_thread_without_a_picture_adds_no_line(self, chats, monkeypatch, caplog):
+        import logging
+
+        from prompt_master.chat.history import USER
+
+        conversation = chats.new("Ada")
+        conversation.append(USER, "only words")
+        chats.save(conversation)
+        Model(monkeypatch, reply=words(80))
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(conversation, "and more words", "s-1")
+
+        assert self.lines(caplog) == []
+
+    def test_the_line_names_no_picture_and_no_folder(self, chats, monkeypatch, caplog):
+        import logging
+
+        conversation = pictured_thread(chats)
+        Model(monkeypatch, reply=words(80))
+        mc_llm_attachments.locate(current(conversation).messages[2].image_path).unlink()
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(conversation, "what did you see?", "s-1")
+
+        (line,) = self.lines(caplog)
+        assert "0 of the thread's 2 pictures sent (the last one); 1 not found" in line
+        assert "frame" not in line and ".png" not in line
+        assert "/" not in line and "\\" not in line
+
+
 class TestTheCommand:
     def test_it_asks_for_no_revision_and_changes_none(self, chats):
         conversation = pictured_thread(chats)
@@ -479,10 +622,14 @@ class TestCompaction:
 
 
 class TestInLLMStudio:
-    """The choice on the Conversation pop-up's top, and the strip over the
-    composer that says which pictures your next message carries."""
+    """The choice on the Conversation pop-up's top, with which pictures go and
+    Stop showing under it, and the few words in the composer's tools row that
+    say the same (2026-12-07: "Images that are previous in the conversation
+    dont need that wide strip line. Maybe a very subtle hint somewhere that
+    says "All previous images included")."""
 
-    def test_the_strip_is_hidden_while_the_next_message_carries_no_picture(self, chats):
+    def test_the_line_is_hidden_while_the_next_message_carries_no_earlier_picture(
+            self, chats):
         from prompt_master.chat.history import USER
 
         conversation = chats.new("Ada")
@@ -493,32 +640,58 @@ class TestInLLMStudio:
 
         assert drawn["visible"] is False
 
-    def test_the_strip_shows_the_picture_that_goes_and_a_drawn_cross(self, chats):
+    def test_the_line_says_the_last_picture_goes_in_a_few_words_and_no_strip(self, chats):
         conversation = pictured_thread(chats)
 
         drawn = mc_llm_chat_panel._pictures_strip("Ada", conversation.identifier)
 
         markup = drawn["value"]
         assert drawn["visible"] is True
-        assert markup.count('class="mc-llm-pictures-thumb"') == 1
-        assert 'src="file=' in markup
-        assert "Goes with your next message too" in markup
-        assert f'data-mc-press="{mc_llm_chat_panel.PICTURES_UNSEE}"' in markup
-        assert 'data-choice="last"' in markup
+        assert ">Last picture included<" in markup
+        assert 'data-choice="last"' in markup and 'data-count="1"' in markup
+        assert 'class="mc-llm-pictures-count">1<' in markup
+        # Words and a drawn glyph: no thumbnail, no cross, nothing pressed for
+        # it but the pop-up (javascript/llm_studio.js opens it).
+        assert "<img" not in markup and "src=" not in markup
+        assert "data-mc-press" not in markup
         assert "<svg" in markup and "×" not in markup and "✕" not in markup
+        assert "Conversation" in markup
 
-    def test_every_picture_shows_each_and_counts_those_past_four(self, chats):
+    def test_under_every_one_it_counts_every_earlier_picture(self, chats):
         conversation = pictured_thread(chats, pictures=6)
         command("set_pictures", conversation, {"pictures": "every"})
 
         markup = mc_llm_chat_panel._pictures_strip("Ada", conversation.identifier)["value"]
 
-        assert markup.count('class="mc-llm-pictures-thumb"') == 4
-        assert ">+2<" in markup
-        assert "These 6 go with your next message too" in markup
-        assert 'data-choice="every"' in markup
+        assert ">All 6 previous pictures included<" in markup
+        assert 'data-choice="every"' in markup and 'data-count="6"' in markup
+        assert 'class="mc-llm-pictures-count">6<' in markup
+        assert "<img" not in markup
 
-    def test_the_cross_puts_them_out_of_view_and_show_again_brings_them_back(self, chats):
+    def test_one_earlier_picture_under_every_one(self, chats):
+        conversation = pictured_thread(chats, pictures=1)
+        command("set_pictures", conversation, {"pictures": "every"})
+
+        markup = mc_llm_chat_panel._pictures_strip("Ada", conversation.identifier)["value"]
+
+        assert ">Previous picture included<" in markup
+
+    def test_the_pop_up_says_which_go_and_offers_stop_showing(self, chats):
+        conversation = pictured_thread(chats, pictures=3)
+
+        reading = ops.context_reading(key_of(conversation))
+        last = mc_llm_chat_panel._pictures_note(reading)
+        command("set_pictures", conversation, {"pictures": "every"})
+        every = mc_llm_chat_panel._pictures_note(ops.context_reading(key_of(conversation)))
+
+        assert "The last picture goes with your next message." in last
+        assert "All 3 pictures go with your next message." in every
+        for note in (last, every):
+            assert f'data-mc-press="{mc_llm_chat_panel.PICTURES_UNSEE}"' in note
+            assert ">Stop showing<" in note
+
+    def test_stop_showing_puts_them_out_of_view_and_show_again_brings_them_back(
+            self, chats):
         conversation = pictured_thread(chats)
 
         note, meter, strip, status = mc_llm_chat_panel._pictures_unseen(
@@ -527,6 +700,7 @@ class TestInLLMStudio:
         assert strip["visible"] is False
         assert "2 earlier pictures are out of view" in note
         assert f'data-mc-press="{mc_llm_chat_panel.PICTURES_ALL}"' in note
+        assert "Stop showing" not in note
         assert "no longer sees" in status
         assert 'class="mc-llm-context"' in meter
 
@@ -535,6 +709,7 @@ class TestInLLMStudio:
 
         assert strip["visible"] is True
         assert "out of view" not in note
+        assert "Stop showing" in note
         assert "back in view" in status
 
     def test_choosing_every_one_keeps_it_for_the_thread(self, chats):
@@ -544,7 +719,7 @@ class TestInLLMStudio:
             "Ada", conversation.identifier, "every")
 
         assert window_module.for_thread("Ada", conversation.identifier).pictures == "every"
-        assert "These 2 go with your next message too" in strip["value"]
+        assert "All 2 previous pictures included" in strip["value"]
         assert "every picture" in status
         assert "default" not in note
 
@@ -579,7 +754,7 @@ class TestInLLMStudio:
 
         assert sent == []
 
-    def test_the_meter_s_bridge_draws_the_strip_with_it(self, chats):
+    def test_the_meter_s_bridge_draws_the_line_with_it(self, chats):
         conversation = pictured_thread(chats)
 
         meter, strip = mc_llm_chat_panel._context_now("Ada", conversation.identifier)
@@ -587,7 +762,7 @@ class TestInLLMStudio:
         assert 'class="mc-llm-context"' in meter
         assert strip["visible"] is True
 
-    def test_the_controls_are_wired_and_the_strip_sits_over_the_composer(self, monkeypatch):
+    def test_the_controls_are_wired_and_the_line_sits_in_the_tools_row(self, monkeypatch):
         from test_llm_panels import _built, _by_id
 
         built = _built(monkeypatch)
@@ -607,6 +782,84 @@ class TestInLLMStudio:
         now = _by_id(built, "context-now")
         assert strip in now._callbacks[0][1]["outputs"]
         assert strip.visible is False
+        # A class of its own: Gradio puts an HTML block's classes on the prose
+        # inside it too, and the button's class there sized its words three
+        # times over.
+        assert "mc-llm-pictures-line" in strip.elem_classes
+        assert "mc-llm-pictures-hint" not in strip.elem_classes
+        # In the tools row: after the paperclip and the picture's chip, before
+        # the microphone and Send -- no longer over the composer.
         order = [getattr(one, "elem_id", None) for one in built]
-        assert order.index("mc-llm-chat-status") < order.index("mc-llm-chat-pictures") \
-            < order.index("mc-llm-chat-composer")
+        assert order.index("mc-llm-chat-composer") < order.index("mc-llm-chat-composer-tools") \
+            < order.index("mc-llm-chat-attach") < order.index("mc-llm-chat-image") \
+            < order.index("mc-llm-chat-pictures") < order.index("mc-llm-chat-send")
+
+
+CHIP = 4
+"""Which of the tab's yielded values is the composer's picture chip.
+
+Named for the reason ``STATUS`` is in ``test_llm_krea``: ``frames[0][4]`` is a
+test nobody can check without counting an outputs list.
+"""
+
+
+class Seeing:
+    """The runtime's configuration, with a vision projector loaded."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.sees = True
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class TestTheChipIsEmptiedAfterEverySend:
+    """A picture sent is gone from the composer, after every message -- not
+    only the first since Forge started (2026-12-07: "In conversation mode, after
+    an image is attached and sent, it should not stay attached")."""
+
+    def test_every_message_empties_it_however_gradio_spent_the_last_update(
+            self, chats, monkeypatch):
+        """Gradio 4.40 takes ``value`` out of the update it is handed
+        (``blocks.postprocess_update_dict`` pops it). One update kept at module
+        level therefore emptied the chip once and only hid it after that, with
+        the picture still in it for the next message -- so each update here is
+        spent the way Gradio spends it before the next message is sent."""
+        import threading
+
+        import mc_llm_runtime
+        import mc_llm_sessions as sessions
+
+        real = mc_llm_runtime.config
+        monkeypatch.setattr(mc_llm_runtime, "config", lambda *a, **k: Seeing(real(*a, **k)))
+        released = threading.Event()
+        asked = []
+
+        def answer(request, cancel):
+            asked.append(request)
+            released.wait(5)
+            yield sessions.Event(sessions.CHUNK, "Seen.")
+            yield sessions.Event(sessions.DONE, "Seen.")
+
+        monkeypatch.setattr(sessions, "conversation", answer)
+        conversation = chats.new("Ada")
+        chats.save(conversation)
+
+        chips = []
+        for turn in range(3):
+            released.clear()
+            frames = mc_llm_chat_panel._send("Ada", conversation.identifier, f"look {turn}",
+                                             picture((60 * turn, 30, 30)))
+            first = next(frames)
+            chips.append(dict(first[CHIP]))
+            first[CHIP].pop("value", None)
+            released.set()
+            for _ in frames:
+                pass
+            assert ops.drain(timeout=10), "a reply did not finish on its own thread"
+
+        assert chips == [{"value": None, "visible": False}] * 3
+        # Each went with its picture, the newest the one the model was shown.
+        assert [pictures_sent(request) for request in asked] \
+            == [["look 0"], ["look 1"], ["look 2"]]

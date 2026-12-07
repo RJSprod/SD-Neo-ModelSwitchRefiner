@@ -2886,7 +2886,41 @@ class TestThemeContract:
             if not declared:
                 continue
             for name in hidden:
+                if name == "mc-llm-attachment" and self.taken_over(selector):
+                    continue
                 assert f".{name}" not in selector, f"{selector} → {declared}"
+
+    @staticmethod
+    def taken_over(selector: str) -> bool:
+        """A picture chip javascript/llm_studio.js wired, which the stylesheet
+        shows by what it holds rather than by the visibility Python wrote: every
+        part of the rule names the script's mark (2026-12-07: "i want the
+        currently attached image to always show. It shouldn't have to be
+        revealed by tapping that attachment button"). Python empties a chip
+        whenever it hides one, so what such a rule keeps on screen is a picture
+        the next message really carries."""
+        return all("[data-mc-llm-chip]" in part for part in selector.split(","))
+
+    def test_a_wired_chip_with_nothing_in_it_is_out_of_sight_and_takes_no_press(self):
+        """What the exception above is allowed to keep drawn: an empty chip,
+        which is drawn only so that its file input opens inside the paperclip's
+        press. It shows only for a picture or one on its way."""
+        import re
+        from pathlib import Path
+
+        css = re.sub(r"/\*.*?\*/", "", (Path(__file__).resolve().parent.parent / "style.css")
+                     .read_text(encoding="utf-8"), flags=re.S)
+        rules = {rule.group(1).strip(): rule.group(2)
+                 for rule in re.finditer(r"([^{}]*)\{([^{}]*)\}", css)}
+        empty = rules["#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip]"]
+        for declaration in ("opacity: 0", "pointer-events: none", "clip-path: inset(50%)",
+                            "width: 1px !important", "height: 1px !important",
+                            "position: absolute !important"):
+            assert declaration in empty, declaration
+        shown = [selector for selector, body in rules.items()
+                 if "[data-mc-llm-chip]" in selector and "opacity: 1" in body]
+        assert shown == ["#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip]:has(img),\n"
+                         "#mc-llm-studio .mc-llm-attachment[data-mc-llm-chip]:has(.uploading)"]
 
     def test_the_escaping_helper_neutralises_metadata_from_a_model_file(self):
         """general.name is free text out of somebody else's file, and it lands
