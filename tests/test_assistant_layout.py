@@ -1573,8 +1573,13 @@ def test_on_a_phone_a_floating_panel_fits_what_shows(browser):
     context, page = open_phone(browser, free_float=True)
     try:
         grip = page.evaluate(PANEL_BOX)["grip"]
-        touch_drag(page, grip, (grip[0], 700))
+        # Low on the window and whole: a panel let go past the bottom is kept
+        # cut (docs/22 §3.43), and the send box's rounded field of 2026-12-07
+        # is four pixels taller, which put this panel's bottom past the margin
+        # by a drag to 700.
+        touch_drag(page, grip, (grip[0], 690))
         settle(page)
+        assert page.evaluate("forgeAssistant.shell.state.fitHeight") is None, "let go whole"
         keyboard(page, 2.2)
         found = page.evaluate(VISIBLE)
         assert found["bottom"] - found["top"] < 400, found
@@ -3610,5 +3615,161 @@ def test_typing_and_the_readers_own_presses_and_keys_are_the_only_hands(browser)
         settle(page, 4)
         read = page.evaluate(DOCK_STATE)
         assert read["following"] is False and read["gap"] > 30 and read["shown"] is True, read
+    finally:
+        page.close()
+
+
+# The panel's conversation as LLM Studio's draws its own (2026-12-07: "i want
+# updated UI for the fly out that matches the new conversation view, and
+# ability to resize conversation and input field"): rounded bubbles with the
+# speaker's corner tucked in, yours filled a step towards the ink with the
+# accent in its edge, the send box a rounded field, the composer's buttons
+# pills; and the Aa in the composer's row, whose sliders sit in the
+# conversation between its messages and the send box, so both follow them as
+# they move.
+LOOK_VIEW = {"conversation": {"conversation": {"revision": "r1"}, "messages": [
+    {"index": 0, "role": "user", "active": 0, "versions": ["a"],
+     "text": "Good morning. Tell me about the harbour."},
+    {"index": 1, "role": "assistant", "active": 0, "versions": ["b"],
+     "text": "The water goes from grey to gold, and a boat pulls out past the wall."},
+    {"index": 2, "role": "user", "active": 0, "versions": ["c"], "text": "And the boats?"},
+    {"index": 3, "role": "assistant", "active": 0, "versions": ["d"],
+     "text": "Three of them, red and blue, tied to the old wall."},
+]}, "selection": {"epoch": "e1"}, "unread": 0, "operation": None}
+
+ACCENT = "rgb(249, 115, 22)"
+
+LOOK = """() => {
+    const q = (s) => document.querySelector(s);
+    const cs = (n) => getComputedStyle(n);
+    const px = (v) => parseFloat(v);
+    const rect = (n) => { const r = n.getBoundingClientRect();
+        return {top: r.top, bottom: r.bottom, height: r.height}; };
+    const mine = q('.forge-assistant-mine'), reply = q('.forge-assistant-reply');
+    const input = q('.forge-assistant-input'), send = q('.forge-assistant-send');
+    const box = q('.forge-assistant-text-size-box');
+    const aa = q('.forge-assistant-text-size');
+    return {
+        mine: [px(cs(mine).borderBottomLeftRadius), px(cs(mine).borderBottomRightRadius)],
+        reply: [px(cs(reply).borderBottomLeftRadius), px(cs(reply).borderBottomRightRadius)],
+        fills: [cs(mine).backgroundColor, cs(reply).backgroundColor],
+        edges: [cs(mine).borderTopColor, cs(reply).borderTopColor],
+        field: px(cs(input).borderTopLeftRadius), typing: px(cs(input).fontSize),
+        messages: px(cs(reply).fontSize), leading: px(cs(reply).lineHeight) / px(cs(reply).fontSize),
+        pill: px(cs(send).borderTopLeftRadius) >= send.getBoundingClientRect().height / 2,
+        box: box ? rect(box) : null, transcript: rect(q('.forge-assistant-transcript')),
+        input: rect(input), panel: !q('.forge-assistant-panel').hidden,
+        rows: new Set([...q('.forge-assistant-header').querySelectorAll('button')]
+            .filter((b) => !b.hidden).map((b) => Math.round(b.getBoundingClientRect().top))).size,
+        aa: aa.getBoundingClientRect().width > 0, expanded: aa.getAttribute('aria-expanded'),
+        lit: cs(aa).borderTopColor, weight: cs(aa).fontWeight,
+        focused: (document.activeElement && document.activeElement.className) || "",
+    };
+}"""
+
+
+def test_the_conversation_is_drawn_as_llm_studios_and_aa_sizes_it_in_view(browser):
+    page = open_page(browser, 1600, 900)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        # Gradio's own names for the colours, as a theme gives them.
+        page.evaluate("""() => { const style = document.body.style;
+            style.setProperty('--color-accent', '#f97316');
+            style.setProperty('--body-text-color', '#f3f4f6');
+            style.setProperty('--background-fill-secondary', '#1f2937'); }""")
+        page.add_script_tag(content=(JAVASCRIPT / "mc_text_size.js").read_text(encoding="utf-8"))
+        page.evaluate("""() => { const shell = forgeAssistant.shell; shell.open();
+            shell.state.conversationExpanded = true; shell.applyChat(); }""")
+        # The panel draws what its store has once it opens -- nothing, on this
+        # page -- and the conversation is drawn after that.
+        settle(page, 6)
+        page.wait_for_timeout(200)
+        page.evaluate("(view) => forgeAssistant.shell.renderTranscript(view)", LOOK_VIEW)
+        settle(page, 4)
+        drawn = page.evaluate(LOOK)
+        assert drawn["mine"][1] < drawn["mine"][0] and drawn["mine"][0] >= 16, drawn
+        assert drawn["reply"][0] < drawn["reply"][1] and drawn["reply"][1] >= 16, drawn
+        assert drawn["fills"][0] != drawn["fills"][1], "yours and the reply told apart by fill"
+        assert drawn["edges"][0] != drawn["edges"][1], "the accent in your edge"
+        assert drawn["edges"][0] != ACCENT, "mixed with the border's colour, not the accent itself"
+        assert abs(drawn["leading"] - 1.45) < 0.01, drawn
+        assert drawn["field"] >= 16 and drawn["typing"] >= 16, drawn
+        assert drawn["pill"] is True and drawn["aa"] is True, drawn
+        assert drawn["box"] is None and drawn["expanded"] == "false", drawn
+        assert drawn["lit"] != ACCENT and drawn["weight"] == "600", drawn
+        assert drawn["rows"] == 1, "the header's buttons still on one row"
+
+        # A message tapped for its actions: ringed in the accent, as LLM
+        # Studio's is, where an edge alone turning to it was too little to see
+        # on your own bubble.
+        ring = page.evaluate("""() => { const mine = document.querySelector('.forge-assistant-mine');
+            const before = getComputedStyle(mine).boxShadow;
+            mine.classList.add('forge-assistant-revealed');
+            const after = getComputedStyle(mine).boxShadow;
+            mine.classList.remove('forge-assistant-revealed');
+            return [before, after]; }""")
+        assert ring[0] == "none" and ACCENT in ring[1], ring
+
+        # The status line is quiet unless a reply is on its way.
+        quiet = page.evaluate("""() => { const shell = forgeAssistant.shell;
+            document.body.style.setProperty('--body-text-color-subdued', '#9ca3af');
+            const status = document.querySelector('.forge-assistant-status');
+            const panel = getComputedStyle(document.querySelector('.forge-assistant-conversation')).color;
+            shell.say('Ready.', 'info');
+            const idle = getComputedStyle(status).color;
+            shell.nodes.stop.hidden = false;
+            const replying = getComputedStyle(status).color;
+            shell.say('Not sent.', 'warn');
+            const warned = getComputedStyle(status).color;
+            shell.nodes.stop.hidden = true;
+            return {panel, idle, replying, warned}; }""")
+        assert quiet["idle"] == "rgb(156, 163, 175)", quiet
+        assert quiet["replying"] == quiet["panel"], quiet
+        assert quiet["warned"] == ACCENT, quiet
+
+        page.click(".forge-assistant-text-size")
+        settle(page, 3)
+        opened = page.evaluate(LOOK)
+        assert opened["box"] is not None and opened["expanded"] == "true", opened
+        assert opened["lit"] == ACCENT, "Aa lit while its sliders are up"
+        assert opened["transcript"]["bottom"] <= opened["box"]["top"], (
+            "under the messages, covering none of them", opened)
+        assert opened["box"]["bottom"] <= opened["input"]["top"], (
+            "over the send box, covering none of it", opened)
+        assert opened["transcript"]["height"] > 40 and opened["input"]["height"] > 0, opened
+        assert "mc-text-size-range" in opened["focused"], opened
+
+        # The keyboard on the Messages slider, then on Typing's: each size
+        # follows on screen while the sliders are up.
+        for _ in range(6):
+            page.keyboard.press("ArrowRight")
+        page.keyboard.press("Tab")
+        for _ in range(4):
+            page.keyboard.press("ArrowRight")
+        settle(page, 3)
+        moved = page.evaluate(LOOK)
+        assert moved["box"] is not None, moved
+        assert moved["messages"] == round(drawn["messages"]) + 6, (drawn, moved)
+        assert moved["typing"] == round(drawn["typing"]) + 4, (drawn, moved)
+
+        page.keyboard.press("Escape")
+        settle(page, 2)
+        escaped = page.evaluate(LOOK)
+        assert escaped["box"] is None and escaped["expanded"] == "false", escaped
+        assert "forge-assistant-text-size" in escaped["focused"], escaped
+        assert escaped["panel"] is True, "Escape was the sliders', not the panel's"
+
+        page.click(".forge-assistant-text-size")
+        settle(page, 2)
+        middle = page.evaluate("""() => { const r = document.querySelector(
+            '.forge-assistant-transcript').getBoundingClientRect();
+            return [r.left + r.width / 2, r.top + r.height / 2]; }""")
+        page.mouse.click(*middle)
+        settle(page, 2)
+        pressed = page.evaluate(LOOK)
+        assert pressed["box"] is None and pressed["panel"] is True, pressed
+        assert pressed["messages"] == moved["messages"], "the sizes stay as they were left"
+        assert errors == []
     finally:
         page.close()

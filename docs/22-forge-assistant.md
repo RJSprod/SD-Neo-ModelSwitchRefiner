@@ -5370,3 +5370,106 @@ of the composer) and `tests/test_assistant_start_js.py` (nothing but the line
 between Start with and Send), in node; the mutations are counted with LLM
 Studio's in docs/07 §59. Not drawn in Chromium, a Gecko build or on the user's
 machine.
+
+## 3.66 The panel drawn as LLM Studio's Conversation, and its Aa (2026-12-07)
+
+The user, after LLM Studio's Conversation was redrawn as a messaging app
+(docs/07 §58 and §59) and Enter there became a new line (docs/07 §60): "the
+flyout menu can stay how it is. also, i want updated UI for the fly out that
+matches the new conversation view, and ability to resize conversation and input
+field".
+
+**The keys stay.** Enter sends from the panel, Shift+Enter breaks the line, and
+the message editor opened from it keeps Enter for Done (it asks for no
+`enter: "newline"`). Its Ctrl+Enter no longer reaches Forge's own, which pressed
+the tab's Generate behind the dialog (docs/07 §60.3) -- the editor's fix, so the
+panel has it too.
+
+**The look**, from LLM Studio's rules (docs/07 §58.3), in `style.css`'s panel
+section and nothing of its geometry changed but the field's:
+
+- the bubbles rounded 1.15 em with the speaker's own bottom corner tucked in to
+  0.35 em, half an em of padding above and below and 0.85 em at the sides, at a
+  line height of 1.45;
+- yours a fill a step from the page towards its ink -- the body's text colour at
+  10% over the page's -- with an edge mixed from the accent (55%) and the
+  border's colour, both `color-mix` under `@supports`, a browser without it
+  drawing the plain accent edge on the bubbles' own surface; the reply on that
+  neutral surface, as before (until now both were, told apart by side alone);
+- the message tapped (`forge-assistant-revealed`) ringed in the accent -- its
+  border and a 1-pixel shadow outside it, two pixels in all, because your own
+  bubble's edge carries some of the accent already;
+- the send box a rounded field (1.2 em, padding half an em by 0.9), typed at the
+  typing size and never, at the page's own size, under 16 pixels -- LLM Studio's
+  floor, because a phone zooms the page for a smaller box; `grow()` now counts
+  the box's own padding and border (`frame`) in its eight lines, and the border
+  in the height it writes, so a box of one line is as tall as its words and its
+  frame and eight lines fit without a scroll bar;
+- the toolbar's buttons, Send and Stop round (`border-radius: 999px`), the
+  header's keeping their corners as LLM Studio's header's do;
+- the status line quiet, as LLM Studio's: an `info` line in the page's subdued
+  colour, drawn in full while a reply is on its way (`:has()` on the Stop that
+  shows), a warning and an error in their own colours as before. Until now every
+  line was the body's colour at 85%.
+
+**No faces.** LLM Studio's faces are files Gradio serves by their place on this
+machine, and the panel's snapshot carries no such place
+(`mc_llm_conversation_service.snapshot`: "It carries no filesystem path"); a
+route of their own was not built for them. The bubbles' sides, corners and fills
+say who is talking.
+
+**Aa** (`forge-assistant-text-size`, *Text size*): the conversation's two sizes
+had been in ⋯ → Text size since §3.64 -- a menu, which has the conversation's
+place while it is up, so a slider moved there resized words nobody could see
+until the menu closed. Aa sits in the composer's row after **T** (Start with)
+and before the line about pictures (§3.65). Not in the header: at the panel's
+narrowest, 320 pixels with the ✕ shown (Tap Outside to Close off), one more
+button there put the header on two rows, which three Chromium checks -- the
+handle's width, the launcher's and the panel's places, a phone's floating
+panel -- caught on the first build. A press (`toggleTextSizes`, `openTextSizes`)
+draws the same sliders `mc_text_size.js` draws everywhere -- Messages and
+Typing, 12 to 40 pixels, kept for the panel in this browser, the menu's own --
+in a box of the conversation's own (`forge-assistant-text-sizes`, a dialog by
+its role) between the transcript and the composer, in the conversation's flow,
+so the messages and the send box are both on screen and follow each slider as it
+moves; the first slider takes the keyboard and Aa says `aria-expanded` and is
+lit (an accent edge and ring) while they are up. Put away (`closeTextSizes`) by
+Aa again or Escape -- the keyboard back on Aa when it was on the sliders, and
+left in the send box when Tab had carried it on there; Escape taken before
+anything of the panel's and never while a word is composed -- by a press
+anywhere else (a
+capture `pointerdown` on the document; a press on the sliders or on Aa is
+theirs), and with the conversation: the conversation put away (`applyChat`), a
+menu taking its place (`applyMenu`), the panel closed (`showOpen`) or gone
+(`dispose`), leaving no listener behind. A menu that is up when Aa is pressed
+goes first. ⋯ → Text size stays as it was.
+
+The panel's composer grew 4.4 pixels with the field's padding and floor, so
+`test_on_a_phone_a_floating_panel_fits_what_shows` let go of its panel 10 pixels
+higher (690, not 700): at 700 the drag now cut the panel to the window, which
+§3.43 keeps, where the check is of a whole panel; it now says so
+(`state.fitHeight` is none), and fails at 700.
+
+**Checked.** In node: `tests/test_assistant_text_size_aa_js.py` (twelve: Aa's
+place in the row and its names; the sliders drawn between the transcript and
+the composer with the first focused, sizing the panel's messages and box as they
+move and kept for the panel alone; Aa again, without the sizes' script; a press
+elsewhere but not inside them or on Aa, Escape before the panel's and not while
+composing, an Escape in the send box leaving the keyboard there, the
+conversation put away, a menu taking its place or up when Aa is
+pressed, the panel closed, opened again and disposed), the field's floor and
+`grow()`'s frame in `tests/test_assistant_text_size_js.py`, and the toolbar's
+order in `tests/test_assistant_start_js.py`. In Chromium,
+`test_the_conversation_is_drawn_as_llm_studios_and_aa_sizes_it_in_view` in
+`tests/test_assistant_layout.py`: the tucked corners, the two fills and edges
+told apart and the edge a mix, the leading, the field rounded and typed at 16
+pixels or more, the pills, the header on one row, the revealed ring, the status
+line quiet at rest, in full while Stop shows and in the accent for a warning;
+then Aa pressed for real, its box between the transcript's bottom and the send
+box's top, six steps of Messages and four of Typing by the keyboard each
+reaching the bubbles and the box, Escape putting it away with the keyboard on
+Aa and the panel open, and a press on the transcript doing the same with the
+sizes kept. Forty-one mutations, each failing one of them: fifteen of the
+stylesheet and twenty-six of the script. Drawn by hand on a real Gradio 4.40
+page in light and dark at 1300 and 412 pixels. Not run in a Gecko build or on
+the user's machine.

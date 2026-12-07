@@ -10323,27 +10323,49 @@
     overscroll-behavior: contain;
 }
 
-/* A message's words at the panel's own size when one is chosen (⋯ → Text
-   size, javascript/mc_text_size.js), else the Settings page's Conversation
-   text size, else the page's. */
+/* A message's words at the panel's own size when one is chosen (the
+   toolbar's Aa, or ⋯ → Text size; javascript/mc_text_size.js), else the
+   Settings page's Conversation text size, else the page's.
+
+   Drawn as LLM Studio's Conversation draws its bubbles (*The conversation, as
+   a messaging app draws one*, below), at the user's word of 2026-12-07: "i
+   want updated UI for the fly out that matches the new conversation view".
+   Rounded, with the corner at the speaker's own side tucked in as a messaging
+   app's tail is, and the line height a little more open. */
 .forge-assistant-bubble {
     max-width: var(--forge-assistant-bubble, 75%);
-    padding: 0.45em 0.65em;
+    padding: 0.5em 0.85em;
     border: 1px solid var(--border-color-primary);
-    border-radius: var(--radius-lg, 10px);
+    border-radius: 1.15em;
     background: var(--background-fill-secondary, transparent);
     font-size: var(--forge-assistant-message-size, var(--forge-assistant-text, inherit));
+    line-height: 1.45;
     word-break: break-word;
 }
 
 /* Yours on the right, the character's on the left -- the same distinction the
-   tab's avatars already make, kept when the avatars are off. */
+   tab's avatars already make, kept when the avatars are off -- and told apart
+   by the fill as well, as LLM Studio's are: yours a step from the page towards
+   its own ink, with the accent in its edge, the reply the neutral surface.
+   Neither fill is taken from an accent, so the body text reads on both. */
 .forge-assistant-mine {
     align-self: flex-end;
+    border-bottom-right-radius: 0.35em;
+    border-color: var(--color-accent, var(--border-color-primary, currentColor));
+}
+
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+    .forge-assistant-mine {
+        border-color: color-mix(in srgb, var(--color-accent, currentColor) 55%,
+                                var(--border-color-primary, transparent));
+        background: color-mix(in srgb, var(--body-text-color, currentColor) 10%,
+                              var(--background-fill-primary, transparent));
+    }
 }
 
 .forge-assistant-reply {
     align-self: flex-start;
+    border-bottom-left-radius: 0.35em;
 }
 
 /* A reply's thinking, folded above its answer: the model's working, quieter
@@ -10587,8 +10609,12 @@
     outline-offset: 2px;
 }
 
+/* Two pixels of the accent round it, as LLM Studio's ring is: your own
+   bubble's edge carries some of the accent already, and a border alone
+   turning to it was too small a change to see there. */
 .forge-assistant-revealed {
     border-color: var(--color-accent, #2563eb);
+    box-shadow: 0 0 0 1px var(--color-accent, #2563eb);
 }
 
 /* Reachable without hover, always: a control that only appears on hover is a
@@ -10632,6 +10658,19 @@
     margin: 0;
     font-size: 0.85em;
     opacity: 0.85;
+}
+
+/* Quiet, as LLM Studio's line is: "Ready." is not news. While a reply is on
+   its way -- Stop in the toolbar -- the line is the one anybody is reading,
+   and it is drawn at full weight; a warning keeps its colour whenever. */
+.forge-assistant-status[data-kind="info"] {
+    color: var(--body-text-color-subdued, inherit);
+}
+
+.forge-assistant-conversation:has(.forge-assistant-stop:not([hidden]))
+    .forge-assistant-status[data-kind="info"] {
+    color: inherit;
+    opacity: 1;
 }
 
 .forge-assistant-context {
@@ -10868,21 +10907,24 @@
     gap: 0.3em;
 }
 
-/* The send box at the panel's typing size when one is chosen (⋯ → Text
-   size), else the Settings page's Conversation text size, else the page's.
-   Its line height is stated, because the script grows the box a line at a
-   time from it (`grow`), and "normal" is a number no script can read. */
+/* The send box at the panel's typing size when one is chosen (the toolbar's
+   Aa, or ⋯ → Text size), else the Settings page's Conversation text size,
+   else the page's and never under 16 pixels (a phone zooms the page for a
+   smaller box) -- LLM Studio's send box's rule. Its line height is stated,
+   because the script grows the box a line at a time from it (`grow`), and
+   "normal" is a number no script can read. A rounded field the words sit
+   comfortably in, as LLM Studio's is since 2026-12-06. */
 .forge-assistant-input {
     width: 100%;
     min-height: 36px;
     box-sizing: border-box;
-    padding: 0.4em 0.55em;
+    padding: 0.5em 0.9em;
     border: 1px solid var(--border-color-primary);
-    border-radius: var(--radius-sm, 6px);
+    border-radius: 1.2em;
     background: var(--background-fill-primary);
     color: inherit;
     font: inherit;
-    font-size: var(--forge-assistant-typing-size, var(--forge-assistant-text, inherit));
+    font-size: var(--forge-assistant-typing-size, var(--forge-assistant-text, max(16px, 1em)));
     line-height: 1.4;
     resize: none;
 }
@@ -10890,6 +10932,28 @@
 /* The Text size submenu's rows sit in the menu as its entries do. */
 .forge-assistant-text-sizes {
     padding: 0.2em 0.5em 0.4em;
+}
+
+/* The same rows under the toolbar's Aa, in the conversation between its
+   messages and the send box (`openTextSizes`): a box on the page's own
+   surface, in the conversation's flow so it covers neither, and as wide as
+   the conversation. Aa is lit while they are up, as Chat is while the
+   conversation shows, and its two letters are a little heavier, as LLM
+   Studio's are. */
+.forge-assistant-text-size-box {
+    padding: 0.45em 0.65em;
+    border: 1px solid var(--border-color-primary);
+    border-radius: var(--radius-lg, 10px);
+    background: var(--background-fill-primary, transparent);
+}
+
+.forge-assistant-text-size {
+    font-weight: 600;
+}
+
+.forge-assistant-text-size[aria-expanded="true"] {
+    border-color: var(--color-accent, #2563eb);
+    box-shadow: inset 0 0 0 1px var(--color-accent, #2563eb);
 }
 
 .forge-assistant-toolbar {
@@ -10927,6 +10991,15 @@
 .forge-assistant-toolbar button:disabled {
     opacity: 0.45;
     cursor: default;
+}
+
+/* The composer's buttons are pills, Send and Stop among them, as LLM
+   Studio's are (2026-12-07, "matches the new conversation view"); the
+   header's keep their corners, as LLM Studio's header's do. */
+.forge-assistant-toolbar .forge-assistant-icon-button,
+.forge-assistant-toolbar .forge-assistant-send,
+.forge-assistant-toolbar .forge-assistant-stop {
+    border-radius: 999px;
 }
 
 /* Editing a message.

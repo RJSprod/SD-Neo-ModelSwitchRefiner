@@ -6726,7 +6726,8 @@ minutes (`UPLOAD_WAIT_MS`) lets the press go and sends nothing: *The picture is
 still uploading, so nothing was sent. Press Send again once it shows.* Both are
 amber on the status line and in the log (`mcShown.say`). Shift+Enter, a
 composition's Enter and the edit box -- two lines, from which no key sends --
-are left alone.
+are left alone. (Since §60, 7 December 2026, Enter sends nothing on this page:
+the hold's key half, `onBoxKey`, is gone, and every press it holds is a click.)
 
 ### 59.4 The picture in the row, always, as tall as the buttons
 
@@ -6813,3 +6814,95 @@ upload was held by the browser's route waiting -- nothing asked of the model
 while it waited -- and going with the picture, the next message carrying none,
 and on phones of 412 and 360 pixels the count alone or nothing, never a word cut
 short. Not run in a Gecko build or on the user's machine.
+
+## 60. Enter is a new line in the Conversation (7 December 2026)
+
+> "for the input fields for the conversation view in llm studio, please make it
+> so enter is new line. i never want to send by pressing enter on this page.
+> the flyout menu can stay how it is."
+
+### 60.1 Which boxes, and what does what they did
+
+The boxes words are written in, on LLM Studio's Conversation: the send box
+(`mc-llm-chat-message`), the edit row's box (`mc-llm-chat-editor`), *Start reply
+with*'s (`mc-llm-chat-start-text`) and the message editor opened from the tab
+(`mc_message_editor.js`). In every one of them Enter starts a new line, Shift,
+Alt or neither, and **Ctrl+Enter** (⌘+Enter) is the box's button: Send, the
+edit row's Save, Set, the editor's Done. Escape in the send box stops a reply
+as before; in the other two it stops nothing, having no Stop.
+
+Kept as they were: the boxes of one line by intent -- a thread's title, an
+emotion's line and the search (each an `<input>`), and a character's name and
+yours (a text area one line tall, Gradio's default, where a line break would end
+up in the name). None of them sends a message, and Enter there is what it was.
+The Forge Assistant's panel keeps its keys at the user's word ("the flyout menu
+can stay how it is"): Enter sends, Shift+Enter breaks the line, and the editor
+opened from it keeps Enter for Done.
+
+### 60.2 How: Gradio's Enter never reaches it
+
+Gradio 4.40's Textbox hears Enter as a `keypress` on the text area
+(`Textbox.svelte`, `handle_keypress`): in a box declared one line tall -- the
+send box and Start reply with are -- Enter is cancelled and submitted, and in a
+taller one Shift+Enter is, whether or not anything listens for `submit`; either
+way no line is broken. So `javascript/llm_studio.js` stops that `keypress` for
+the four boxes on the window's capture phase, before Gradio's listener on the
+box (`NEW_LINE_BOXES`, `newLineBox`, `onConversationEnter`, wired once by
+`wireEnter`), and cancels nothing: the browser breaks the line itself. A box
+Gradio draws again is the same holder by id, so it is heard as well.
+
+On the server, the send box is bound to no `submit` and Start reply with's box
+to no `submit` either (`mc_llm_chat_panel.build`): Send and Set are the only
+ways, each pressed by hand or by Ctrl/Cmd+Enter, which `wireComposer` makes a
+click on the button -- now for the edit row and Start reply with too
+(`CONVERSATION_ACTIONS`). So the speech marker's registration covers four runs
+where it covered five: the send box's `submit` was the fifth.
+
+The upload hold of §59.3 lost its key half (`onBoxKey`, `holdOfBox`,
+`oneLine`): every press it can hold is a click -- the button, the click
+Ctrl/Cmd+Enter makes, or the editor's Done pressing Save -- so a Send made while
+the picture uploads still waits for it, whichever way it was made, and an Enter
+in the meantime is a new line.
+
+### 60.3 The editor: Enter as the opener asks, and Ctrl+Enter is the dialog's
+
+`mcMessageEditor.open` takes `enter: "newline"` (LLM Studio asks for it; the
+panel does not): Enter, Shift or not, is a new line and Ctrl/Cmd+Enter is Done,
+and the line under the box says so -- *Enter starts a new line. Ctrl+Enter is
+Done.* -- where it says *Enter is Done. Shift+Enter starts a new line.* for an
+opener that does not ask; each open says its own (`newLines`, `DONE_HINT`,
+`NEW_LINE_HINT`).
+
+Found on the way: Forge's `script.js` listens on the document for Ctrl+Enter
+and presses the tab's Generate, and the editor's own Ctrl+Enter, Done until
+then too, went on to it. Its `keyed` stops the chord's propagation now, in
+either mode, so a Done never presses Generate behind the dialog. The send box,
+the edit row and Start reply with stop it already (`wireComposer` stops what it
+presses).
+
+**Verified.** In node: `tests/test_llm_studio_enter_js.py` (12: the send box's
+Enter, Shift+Enter and Alt+Enter are new lines and send nothing, Ctrl/Cmd+Enter
+sends, another key is Gradio's; the edit row's and Start reply with's boxes
+break the line and save or set on Ctrl+Enter, Escape stops nothing there; a name
+drawn one line tall, a one-line input and another workspace's composer keep
+Gradio's Enter; wired once, and a box drawn again heard too), the hold's
+translated in `tests/test_llm_studio_upload_hold_js.py` (Enter while a picture
+uploads is a new line and sends nothing; Ctrl+Enter's click held), and the
+editor's in `tests/test_message_editor_js.py` (Enter a new line and Ctrl or Cmd
+Done; the line under the box; an open that does not ask has Enter as Done again;
+Ctrl+Enter goes no further than the box). In Python:
+`tests/test_llm_studio_enter.py` (the send box and Start reply with listen for no
+`submit`, no box words are written in has one, a thread's title and an emotion's
+line still take Enter) and `tests/test_voice_ui.py` (four runs share the speech
+marker). Twenty-four mutations, each failing a test: ten of the key's capture,
+four of Ctrl+Enter's buttons, one of the editor asked for, one of the hold's
+Save, six of the editor and two of the server. On a real Gradio 4.40 page,
+`tests/live/llm_studio_enter_live.py` (run by `tests/test_llm_studio_enter_live.py`
+when `MC_GRADIO_PYTHON` is set) walks the panel itself with Playwright's
+keyboard and holds 8 checks on stock Gradio and 9 on Forge's patched bundle:
+Enter and Shift+Enter break the line in the send box, which grows, and nothing
+is asked of the model; Ctrl+Enter sends the words with their line breaks; Edit's
+pop-up keeps Enter as a new line and says so, and its Ctrl+Enter is Done; Start
+reply with breaks the line and sets on Ctrl+Enter; and a stand-in of Forge's own
+Ctrl+Enter, listening on the document, never hears one of them. Not run in a
+Gecko build or on the user's machine.

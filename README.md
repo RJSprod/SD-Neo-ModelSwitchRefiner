@@ -3770,8 +3770,8 @@ opens. The picture it picks is drawn in the row under the box, beside the
 paperclip, as tall as the row's buttons and never taller, so nothing in the row
 moves; it stays in sight for as long as it waits for the next message, and its
 ✕ takes it off (2026-12-07: "i want the currently attached image to always
-show"). A Send — or Enter — pressed while it is still uploading waits for it,
-the button greyed, and then sends it with the words; a picture that never
+show"). A Send — the button, or Ctrl/Cmd+Enter in the box — made while it is
+still uploading waits for it, the button greyed, and then sends it with the words; a picture that never
 arrives sends nothing and says so. Once a message has gone, its picture leaves
 the composer: after every message, where until 2026-12-07 it left only after the
 first one since Forge started and stayed, hidden, for the next message to carry
@@ -4041,6 +4041,16 @@ on the page's neutral surface. Never a wash taken from the accent: a fill strong
 enough to be the loudest thing on the page would be, and the transcript's job is
 to be read.
 
+The Forge Assistant's panel draws its conversation the same way since
+2026-12-07 ("i want updated UI for the fly out that matches the new conversation
+view"): the same bubbles, their tucked corners, yours with its fill and its edge
+in the accent; a tapped message ringed in the accent; the send box a rounded
+field never typed under 16 pixels, and the buttons in the row under it round;
+and the status line quiet — the page's subdued colour while it only says how things stand, in
+full while a reply is being written, and a warning or an error in its own
+colour. The panel draws no faces: what it is sent about a conversation carries
+no place on this machine, a face's included, and its bubbles say who is talking.
+
 ### How a message is drawn
 
 LLM Studio's transcript and the Forge Assistant's panel draw a message the same
@@ -4108,7 +4118,10 @@ it — **Messages**, the words of every message, and **Typing**, the words you
 type: the send box, the edit row and the edit pop-up — each from 12 to 40
 pixels, applied as it moves, with **Reset** to go back to the page's own. Escape
 or a press outside puts them away. The sizes are this browser's and kept in it
-(nothing is sent anywhere); the Forge Assistant's panel has its own pair under
+(nothing is sent anywhere); the Forge Assistant's panel has its own pair, under
+an **Aa** of its own in its composer's row, beside **T** — the sliders drawn in
+the conversation between its messages and its send box, so both follow them as
+they move, and put away by Aa again, Escape or a press anywhere else — and under
 **⋯ → Text size ›**, in its Panel group, which say what they are set to. Until a
 size is chosen, the Settings page's **Conversation text size** — which has
 always set the panel's — sets LLM Studio's messages and boxes too; a size chosen
@@ -4119,8 +4132,19 @@ phone zooms the whole page for a smaller one.
 a time as the words wrap, up to about a third of the workspace's height, then
 scrolls inside itself — the composer stays on screen and the conversation gives
 way above it. A new typing size fits the words already in the box at once.
-Enter sends and Shift+Enter starts a new line. In the panel the box grows to
-eight lines of its own size or about a third of the window, whichever is less.
+In the panel the box grows to eight lines of its own size or about a third of
+the window, whichever is less.
+
+**Enter is a new line.** In every box you write words in on this page — the
+send box, the edit row's box, Start reply with's and the edit pop-up opened from
+here — Enter starts a new line, and Shift+Enter does too; **Ctrl+Enter**
+(⌘+Enter on a Mac) is the button: Send, Save, Set or Done. Enter never sends
+anything on this page (2026-12-07: "i never want to send by pressing enter on
+this page"); until then it sent, and Shift+Enter broke the line. A box that
+holds one line by its nature — a thread's title, an emotion's line, the search,
+a character's name or yours — keeps its Enter, and none of them sends a
+message. The Forge Assistant's panel keeps its own keys ("the flyout menu can
+stay how it is"): there Enter sends and Shift+Enter starts a new line.
 
 **The composer** (2026-12-06: "i want message input box in chat to be full
 width, make a row below contain the buttons, send, microphone, attachment icon,
@@ -4469,8 +4493,11 @@ said is what the file says was said, and the file is the only record there is.
 Nothing is regenerated to match: rewriting a question does not silently spend a
 GPU minute rewriting every answer below it. The editor is a small dialog over
 the tab — the message's picture, when it has one, over its words in a box typed
-at your typing size, **Cancel** and **Done**, Enter for Done and Shift+Enter for
-a new line — the same one the Forge Assistant's Edit opens,
+at your typing size, **Cancel** and **Done**, Enter for a new line and
+Ctrl/Cmd+Enter for Done, as the line under the box says (opened from the panel,
+Enter is Done and Shift+Enter a new line), and a Ctrl+Enter in it never reaches
+Forge's own Ctrl+Enter, which would press Generate behind it — the same one the
+Forge Assistant's Edit opens,
 sized to the screen you have rather than filling it. Done writes the words
 back and the thread is where you left it; Cancel leaves the message as it was,
 and the composer is not touched either way. (Without the tab's script the
@@ -4521,12 +4548,13 @@ an overlay: it opens over the conversation, has a way back, and leaves the
 transcript exactly where it was — same scroll position, same unsent message —
 when it closes. One at a time, always.
 
-The composer is one row: attach, the message box, and one primary action that
-reads **Send** and becomes **Stop** in the same place while a reply is
-streaming. Enter sends, Shift+Enter starts a new line, Ctrl/Cmd+Enter sends from
-anywhere in the box, and Escape stops a run. An attached image is a small chip
-above the composer, there only once you have attached one, with **Remove**
-beside it.
+The composer is the message box on a line of its own with its tools in a row
+under it (*Reading and typing*): the paperclip and the picture it picked, then
+the microphone and one primary action that reads **Send** and becomes **Stop**
+in the same place while a reply is streaming. Enter starts a new line,
+Ctrl/Cmd+Enter sends from anywhere in the box, and Escape stops a run. An
+attached picture is drawn in the tools row, as tall as its buttons, with its ✕
+(*Pictures in a conversation*).
 
 The workspace sizes itself to the window: the header and the composer are
 measured first, the transcript takes whatever is left, and the page does not
@@ -4692,7 +4720,8 @@ model wrote after them is kept exactly as it wrote it (a comma straight after
 - **Where:** in LLM Studio, **Start reply with** under the Conversation
   pop-up's **More** — its row says the words kept (*Not set* without them), and
   the Conversation button carries a dot while they are — holds the words, **Clear**
-  and **Set** (Enter sets, Shift+Enter is a new line); until 2026-11-06 a Start
+  and **Set** (Ctrl/Cmd+Enter sets; Enter is a new line, as in every box
+  there, and until 2026-12-07 Enter set); until 2026-11-06 a Start
   with chip of its own, with a box under the bar. In the Forge Assistant, the **T** button
   in the composer's row, beside the others, is lit while words are kept and
   opens the same box in the conversation's place.
@@ -5201,7 +5230,7 @@ entries act on, and a **Cancel**:
 | --- | --- |
 | **Chat**, headed by the character's name | **New thread**, **Threads ›**, **System prompt…** and **More ›**, in the order of LLM Studio's Conversation pop-up (since 2026-12-05). More opens **Emotion ›**, **Context ›** and **Injection ›** (*A thread's emotion*, *The context window* and *Injection*, above). There are no generation settings here: the panel's replies use the thread's own and its model's defaults (*Generation settings*, above). |
 | **Composer** | **Auto Attach**, **Pictures ›** (which of the thread's pictures the model sees, and the ones out of view: *Pictures in a conversation*), **Send to Generate** |
-| **Panel** | **Text size ›** (*Reading and typing*), **Free Float Button**, **Free Float Panel**, **Tab Bar in Focus**, **Tap Outside to Close**, **Transpose View ›**, **Customize…** |
+| **Panel** | **Text size ›** (*Reading and typing*; **Aa** in the composer's row draws the same two sliders in the conversation, between its messages and the send box), **Free Float Button**, **Free Float Panel**, **Tab Bar in Focus**, **Tap Outside to Close**, **Transpose View ›**, **Customize…** |
 | **Models** | **Unload All Models**, **Unload LLM** |
 
 A menu opens inside the panel, in the conversation's place — or the workspace
