@@ -462,14 +462,18 @@ def build() -> dict:
                 # Gradio's ceiling, and the real one is the stylesheet's, a
                 # share of the workspace's measured height, past which a long
                 # message scrolls inside its own box -- the composer stays on
-                # screen and the transcript gives way above it. Gradio's own
-                # rule for a box declared one line tall is that Enter submits
-                # and Shift+Enter breaks the line, which is what a messaging
-                # application does -- and the box is bound to ``submit`` as well
-                # as to the button below, so the two agree. The placeholder is
-                # one word, the Forge Assistant's: it said the two keys as well
-                # until 2026-12-06, and at a larger typing size or on a phone
-                # it wrapped, so an empty box stood two to four lines tall.
+                # screen and the transcript gives way above it. Enter is a new
+                # line here (2026-12-07: "i never want to send by pressing
+                # enter on this page"): Gradio submits a box declared one line
+                # tall on Enter, so javascript/llm_studio.js keeps every Enter
+                # in the Conversation's boxes from it (`onConversationEnter`),
+                # and the box is bound to no ``submit`` -- the only way a
+                # message goes is Send, which Ctrl/Cmd+Enter presses. Until
+                # then Enter sent and Shift+Enter broke the line. The
+                # placeholder is one word, the Forge Assistant's: it said the
+                # two keys as well until 2026-12-06, and at a larger typing
+                # size or on a phone it wrapped, so an empty box stood two to
+                # four lines tall.
                 message = gr.Textbox(
                     label=None, lines=1, max_lines=COMPOSER_MAX_LINES, show_label=False,
                     container=False, placeholder="Message…",
@@ -1172,9 +1176,11 @@ def build() -> dict:
         added.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
                    show_progress="hidden")
     # -- the start of the next reply --------------------------------------- #
-    for event in (start_set.click, start_text.submit):
-        event(fn=_start_written, inputs=[character, thread_state, start_text],
-              outputs=starts_drawn + [status], queue=False)
+    # Set alone, pressed by hand or by Ctrl/Cmd+Enter in the box: Enter there
+    # is a new line since 2026-12-07, as in every box of the Conversation
+    # (javascript/llm_studio.js), and a start keeps its line breaks.
+    start_set.click(fn=_start_written, inputs=[character, thread_state, start_text],
+                    outputs=starts_drawn + [status], queue=False)
     start_clear.click(fn=lambda who, identifier: _start_written(who, identifier, ""),
                       inputs=[character, thread_state], outputs=starts_drawn + [status],
                       queue=False)
@@ -1535,11 +1541,11 @@ def build() -> dict:
     # No sampling controls among them: a reply is sampled at the thread's own
     # settings, read where its request is built (mc_llm_generation).
     sent = [character, thread_state, message, attachment, revision_state]
+    # The one way a message goes: Send, pressed by hand or by Ctrl/Cmd+Enter in
+    # the box (javascript/llm_studio.js). The box's own ``submit`` -- Gradio's
+    # Enter in a box one line tall -- was a second until 2026-12-07, when Enter
+    # became a new line at the user's word.
     replying = send.click(fn=_send, inputs=sent, outputs=stream, show_progress="minimal")
-    # The same pathway from the keyboard. Gradio fires ``submit`` on Enter for
-    # a composer that is one line tall, which is what this one starts as.
-    submitted = message.submit(fn=_send, inputs=sent, outputs=stream,
-                               show_progress="minimal")
     # The streaming handlers whose outputs carry the thread list and the open
     # thread: regenerating in the middle of a thread branches, and a panel
     # left pointing at the thread it came from would apply the next action to
@@ -1557,14 +1563,15 @@ def build() -> dict:
         fn=_resend_at, inputs=asking,
         outputs=[threads, thread_state] + stream, show_progress="minimal")
 
-    # Built once and attached to every run below, so a sixth way of producing
+    # Built once and attached to every run below, so a fifth way of producing
     # a reply cannot be added without either joining this loop or being visibly
     # absent from it. (Five since the action row: the sheet's Regenerate and the
-    # reply's own ↻ were two paths to one action.) Section 49's requirement is exactly that the registration
-    # be structurally shared.
+    # reply's own ↻ were two paths to one action; four since 2026-12-07, when
+    # the send box's Enter stopped being a second way to send.) Section 49's
+    # requirement is exactly that the registration be structurally shared.
     speech_marker = mc_voice_ui.speech_marker(completed_reply, _character_named)
 
-    for run in (replying, submitted, regenerating, continuing, resending):
+    for run in (replying, regenerating, continuing, resending):
         # The thread list is refreshed because an untitled thread has just been
         # named, and the view is read back off disk because the message the
         # editor pointed at may not be the message that is there now.

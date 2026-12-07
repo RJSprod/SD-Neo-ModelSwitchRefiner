@@ -4,14 +4,14 @@ Two kinds of test. The first kind builds the Conversation panel and reads what
 came out of it: a Voice chip in the header, a microphone in the composer row, a
 fourth overlay in the panel's existing one-at-a-time surface machinery, and --
 the one that matters most -- a success-only continuation on every single one of
-the six ways a reply can be produced.
+the ways a reply can be produced (four since 2026-12-07).
 
 That last one is worth saying plainly. ``.then()`` runs whether or not the
 event before it raised. ``.success()`` runs only after one that did not. If the
 speech marker were attached with ``then``, a generation that failed would still
 reach it, and Voice Chat would read a failure aloud. So the test walks the built
 panel's recorded callbacks and asserts the marker is on ``success`` and on all
-six -- not five.
+four -- not three.
 
 The second kind drives the handlers directly: what the flyout says when nothing
 is installed, that a switch writes through to the host's own options store
@@ -210,16 +210,19 @@ class TestSuccessOnlySpeech:
 
         markers = [(kind, fn) for kind, fn in recorded
                    if getattr(fn, "__name__", "") == "marker"]
-        # Send, the composer's submit, Regenerate, Continue and Send again from
-        # here. Six until the action row: the sheet's Regenerate and the reply's
-        # own ↻ were two paths to one action, and the row is one.
-        assert len(markers) == 5, (
-            f"expected the speech marker on all five reply paths, found {len(markers)}")
+        # Send, Regenerate, Continue and Send again from here. Six until the
+        # action row: the sheet's Regenerate and the reply's own ↻ were two
+        # paths to one action, and the row is one. Five until 2026-12-07: the
+        # composer's submit -- Enter in the send box -- was a second way to
+        # send, and Enter is a new line now ("i never want to send by pressing
+        # enter on this page").
+        assert len(markers) == 4, (
+            f"expected the speech marker on all four reply paths, found {len(markers)}")
         assert all(kind == "success" for kind, _fn in markers), (
             "the speech marker is attached with .then(), which runs after a run that "
             "failed — a failed generation would be read aloud")
 
-    def test_the_five_paths_share_one_marker_object(self):
+    def test_the_four_paths_share_one_marker_object(self):
         """Section 49: the registration must be structurally shared, so fixing
         one path cannot leave another silently unspoken."""
         import conftest
@@ -238,7 +241,7 @@ class TestSuccessOnlySpeech:
             conftest._Dependency._chain = original
 
         markers = {id(fn) for fn in recorded if getattr(fn, "__name__", "") == "marker"}
-        assert len(markers) == 1, "the five paths were wired with five different handlers"
+        assert len(markers) == 1, "the four paths were wired with four different handlers"
 
 
 class TestWhatTheRunLeftBehind:

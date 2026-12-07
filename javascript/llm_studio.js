@@ -168,6 +168,15 @@
 
     // -- Ctrl+Enter to submit, Escape to stop ------------------------------ //
 
+    // The Conversation's other boxes with an action of their own, which is
+    // Ctrl/Cmd+Enter's since Enter there is a new line (`onConversationEnter`,
+    // below): the edit row's Save and Start reply with's Set. Neither has a
+    // Stop, so Escape there is the page's own.
+    const CONVERSATION_ACTIONS = [
+        {composer: "mc-llm-chat-editor", submit: "mc-llm-chat-edit-save"},
+        {composer: "mc-llm-chat-start-text", submit: "mc-llm-chat-start-set"},
+    ];
+
     function wireComposer(panel) {
         const holder = byId(panel.composer);
         if (!holder || holder.dataset.mcLlmWired === "1") return;
@@ -178,10 +187,12 @@
         field.addEventListener("keydown", function (event) {
             if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                 // Ctrl/Cmd+Enter submits from any composer, however tall it
-                // is. Plain Enter is left to the host: Gradio submits a box
-                // declared one line tall -- Conversation's -- and breaks the
-                // line in the taller ones, which is what a composer somebody
-                // is writing a paragraph in should do.
+                // is, as a click on its button -- so a Send whose picture is
+                // still uploading waits for it (`onSendPress`). Plain Enter is
+                // a new line in every box of the Conversation
+                // (`onConversationEnter`), and the host's elsewhere: Gradio
+                // breaks the line in a box declared taller than one line,
+                // which every other workspace's composer is.
                 if (press(panel.submit)) {
                     event.preventDefault();
                     event.stopPropagation();
@@ -193,6 +204,53 @@
                 }
             }
         });
+    }
+
+    // -- Enter is a new line in the Conversation ---------------------------- //
+
+    // "for the input fields for the conversation view in llm studio, please
+    // make it so enter is new line. i never want to send by pressing enter on
+    // this page. the flyout menu can stay how it is." (2026-12-07)
+    //
+    // Gradio 4.40 hears Enter in a text box as a `keypress` on the box
+    // (Textbox.svelte's `handle_keypress`): in a box declared one line tall --
+    // the send box, Start reply with -- Enter submits, and in a taller one
+    // Shift+Enter does, cancelling the key either way, so no line is broken.
+    // So the boxes words are written in -- the send box, the edit row's and
+    // Start reply with's -- never hand Enter to Gradio: its keypress is
+    // stopped on the window's capture phase, before Gradio's listener on the
+    // box, and nothing is cancelled -- the browser breaks the line, Shift or
+    // not. What Enter did is Ctrl/Cmd+Enter's: Send from the send box, Save
+    // from the edit row's, Set from Start reply with's (`wireComposer`), each
+    // a click on its button. The message editor opened from here takes Enter
+    // as a new line too (`openEditor`). The boxes of one line by intent keep
+    // Gradio's Enter: a thread's title, an emotion's line and the search are
+    // an `<input>`, and a character's name and yours are drawn as a text area
+    // one line tall -- Gradio's default -- where a line break would end up in
+    // the name; none of them sends a message. The Forge Assistant's panel is
+    // not on this page and keeps its Enter.
+    const NEW_LINE_BOXES = ["mc-llm-chat-message", "mc-llm-chat-editor",
+                            "mc-llm-chat-start-text"];
+    let enterWired = false;
+
+    function newLineBox(target) {
+        if (!target) return false;
+        for (let index = 0; index < NEW_LINE_BOXES.length; index += 1) {
+            const holder = byId(NEW_LINE_BOXES[index]);
+            if (holder && (holder === target || holder.contains(target))) return true;
+        }
+        return false;
+    }
+
+    function onConversationEnter(event) {
+        if (event.key !== "Enter" || !newLineBox(event.target)) return;
+        event.stopImmediatePropagation();
+    }
+
+    function wireEnter() {
+        if (enterWired) return;
+        enterWired = true;
+        window.addEventListener("keypress", onConversationEnter, true);
     }
 
     // -- follow a streaming reply ------------------------------------------ //
@@ -2096,20 +2154,19 @@
     // i see that the previous image is attached" (2026-12-07), a picture going
     // again with message after message -- was the server's clear, which
     // emptied the chip only once after a start (mc_llm_chat_panel._sent, the
-    // CLAUDE.md trap). So a press of Send -- a click, Enter in its one-line
-    // box, the click Ctrl+Enter makes (wireComposer) -- or of the edit row's
-    // Save, made while its chip uploads, is held, the button saying that it
-    // waits, and made again once the picture is in. A second press while it
-    // waits adds nothing. An upload that ends with no picture sends nothing
-    // and says so; one still going at the deadline lets the press go, sends
-    // nothing and says so, and Send can be pressed again.
+    // CLAUDE.md trap). So a press of Send -- a click, or the click
+    // Ctrl/Cmd+Enter makes (wireComposer) -- or of the edit row's Save --
+    // pressed by hand, by Ctrl/Cmd+Enter in its box, or by the message
+    // editor's Done -- made while its chip uploads, is held, the button saying
+    // that it waits, and made again once the picture is in. Every one of them
+    // is a click: Enter alone sends nothing on this page since 2026-12-07
+    // (`onConversationEnter`), and until then this held its key as well. A
+    // second press while it waits adds nothing. An upload that ends with no
+    // picture sends nothing and says so; one still going at the deadline lets
+    // the press go, sends nothing and says so, and Send can be pressed again.
     const HOLDS = [
-        {send: "mc-llm-chat-send", box: "mc-llm-chat-message", chip: "mc-llm-chat-image",
-         name: "Send"},
-        // The edit row's box is two lines tall and no key sends from it: its
-        // Save is pressed by hand, or by the message editor's Done.
-        {send: "mc-llm-chat-edit-save", box: null, chip: "mc-llm-chat-edit-image",
-         name: "Save"},
+        {send: "mc-llm-chat-send", chip: "mc-llm-chat-image", name: "Send"},
+        {send: "mc-llm-chat-edit-save", chip: "mc-llm-chat-edit-image", name: "Save"},
     ];
     const UPLOAD_WAIT_MS = 120000;
     // How long the chip has to stay without its progress before the picture
@@ -2133,15 +2190,6 @@
         return null;
     }
 
-    function holdOfBox(target) {
-        if (!target) return null;
-        for (let index = 0; index < HOLDS.length; index += 1) {
-            const holder = HOLDS[index].box ? byId(HOLDS[index].box) : null;
-            if (holder && (holder === target || holder.contains(target))) return HOLDS[index];
-        }
-        return null;
-    }
-
     // Whether a press of this hold's button waits: a picture on its way, or a
     // press already waiting for one. (Not `held`: that is the dock's, above,
     // and a second declaration in this file would be the only one.)
@@ -2155,26 +2203,6 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         holdUntilUploaded(hold);
-    }
-
-    // Gradio sends from a box it drew one line tall -- Conversation's -- on
-    // Enter, Ctrl or not, which it hears as a `keypress`: a cancelled
-    // `keydown` sends none, and the `keypress` is taken as well, for a browser
-    // that sends it anyway. Shift+Enter is a new line, and so is Enter in a
-    // taller box, where Ctrl/Cmd+Enter is a click on Send (wireComposer) and
-    // held as one.
-    function onBoxKey(event) {
-        if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-        if (!oneLine(event.target)) return;
-        const hold = holdOfBox(event.target);
-        if (!hold || !waitsForPicture(hold)) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (event.type === "keydown") holdUntilUploaded(hold);
-    }
-
-    function oneLine(field) {
-        return !!field && field.tagName === "TEXTAREA" && field.getAttribute("rows") === "1";
     }
 
     function sayHeld(text) {
@@ -2238,11 +2266,9 @@
     function wireHolds() {
         if (holdsWired) return;
         holdsWired = true;
-        // The window's capture phase: before Gradio's own listeners on the
-        // button and the box, and before anything a theme put between.
+        // The window's capture phase: before Gradio's own listener on the
+        // button, and before anything a theme put between.
         window.addEventListener("click", onSendPress, true);
-        window.addEventListener("keydown", onBoxKey, true);
-        window.addEventListener("keypress", onBoxKey, true);
     }
 
     // -- the footer, which is not ours and is in the way -------------------- //
@@ -2454,6 +2480,9 @@
                 placeholder: "The message’s new words…",
                 picture: editPicture(),
                 textSize: typingSize(),
+                // A new line, as in every box of the Conversation; Done is
+                // Ctrl/Cmd+Enter or the button (`onConversationEnter`).
+                enter: "newline",
                 done: function (words) {
                     field.value = words;
                     // Gradio reads the box on `input`, not on assignment.
@@ -3146,7 +3175,11 @@
         attempt("hide the footer", hideFooter);
         attempt("wire the attachment pickers", function () { PICKERS.forEach(wirePicker); });
         attempt("hold a Send while its picture uploads", wireHolds);
+        attempt("keep Enter a new line in the Conversation", wireEnter);
         attempt("wire the composers", function () { PANELS.forEach(wireComposer); });
+        attempt("give the Conversation's boxes Ctrl+Enter", function () {
+            CONVERSATION_ACTIONS.forEach(wireComposer);
+        });
         attempt("follow the transcript", wireTranscript);
         attempt("draw the action rows", wireBubbles);
         attempt("keep the sheets in view", wireSheets);

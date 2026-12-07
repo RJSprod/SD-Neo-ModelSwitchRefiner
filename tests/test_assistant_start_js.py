@@ -215,9 +215,11 @@ class TestTheButton:
         at = [index for index, name in enumerate(names) if "forge-assistant-start" in name]
         send = [index for index, name in enumerate(names) if "forge-assistant-send" in name]
         assert at and send and at[0] < send[0]
-        # Nothing but the line about the thread's earlier pictures between
-        # them: it takes the row's free space, before Send (2026-12-07).
-        assert names[at[0] + 1:send[0]] == ["forge-assistant-seen-line"]
+        # Nothing between them but Aa, the conversation's text sizes, beside
+        # it, and the line about the thread's earlier pictures, which takes
+        # the row's free space before Send (both 2026-12-07).
+        assert names[at[0] + 1:send[0]] == ["forge-assistant-icon-button forge-assistant-text-size",
+                                            "forge-assistant-seen-line"]
         assert found["glyph"] is True
 
 

@@ -172,8 +172,10 @@ class TestTheSizes:
         assert ("font-size: var(--forge-assistant-message-size, var(--forge-assistant-text, "
                 "inherit));") in css.split(".forge-assistant-bubble {", 1)[1].split("}", 1)[0]
         box = css.split(".forge-assistant-input {", 1)[1].split("}", 1)[0]
+        # And at the page's own size never under 16 pixels, as LLM Studio's
+        # send box (2026-12-07): a phone zooms the page for a smaller box.
         assert ("font-size: var(--forge-assistant-typing-size, var(--forge-assistant-text, "
-                "inherit));") in box
+                "max(16px, 1em)));") in box
         assert "line-height: 1.4;" in box, "the script grows the box from a stated line height"
 
 
@@ -202,6 +204,33 @@ class TestTheBoxGrows:
 
     def test_a_line_height_the_browser_calls_normal_is_read_from_the_size(self):
         assert self.grow("normal", 2000, 5000)["height"] == str(round(20 * 1.4 * 8 + 12)) + "px"
+
+    def test_its_own_padding_and_border_are_counted(self):
+        """The rounded field of 2026-12-07 has more padding than the twelve
+        pixels once counted for padding and border together: eight lines are
+        eight lines of words and the box's own frame, and the box is as tall
+        as its words and its border -- its height is the border box's."""
+        found = scenario("""
+            globalThis.getComputedStyle = () => ({fontSize: "20px", lineHeight: "28px",
+                paddingTop: "8px", paddingBottom: "8px",
+                borderTopWidth: "1px", borderBottomWidth: "1px",
+                getPropertyValue: () => ""});
+            globalThis.innerHeight = 2000;
+            input.scrollHeight = 5000;
+            shell.grow();
+            const full = {height: input.style.height, overflow: input.style.overflowY};
+            input.scrollHeight = 28 * 8 + 16;
+            shell.grow();
+            const eight = {height: input.style.height, overflow: input.style.overflowY};
+            input.scrollHeight = 28 + 16;
+            shell.grow();
+            console.log(JSON.stringify({full, eight, one: input.style.height}));
+        """)
+
+        assert found["full"] == {"height": str(28 * 8 + 18) + "px", "overflow": "auto"}
+        assert found["eight"] == {"height": str(28 * 8 + 18) + "px", "overflow": "hidden"}, \
+            "eight lines fit without a scroll bar"
+        assert found["one"] == str(28 + 18) + "px"
 
 
 EDIT = """

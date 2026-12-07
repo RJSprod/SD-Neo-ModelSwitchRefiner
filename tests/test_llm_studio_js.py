@@ -2036,6 +2036,15 @@ class TestEditOpensTheDialog:
                                     "placeholder": "The message’s new words…"}]
         assert found["pressed"] == []
 
+    def test_the_dialog_takes_enter_as_a_new_line(self):
+        """Every box of the Conversation does (2026-12-07: "for the input
+        fields for the conversation view in llm studio, please make it so
+        enter is new line"): Done is Ctrl/Cmd+Enter or the button. The panel
+        opens the same dialog without asking, and keeps Enter as Done."""
+        found = dialog("show();", extra="enter: opened.map((o) => o.enter),")
+
+        assert found["enter"] == ["newline"]
+
     def test_a_row_already_showing_when_the_page_is_wired_opens_at_once(self):
         found = dialog(showing=True)
 

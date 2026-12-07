@@ -1262,6 +1262,18 @@
         start.setAttribute("aria-pressed", "false");
         start.setAttribute("aria-label", "Start the next reply with…");
         start.title = "Start the next reply with…";
+        // Aa: the conversation's two text sizes, Messages and Typing, drawn in
+        // the conversation between its messages and the send box, so both
+        // follow the sliders as they move (`toggleTextSizes`) -- LLM Studio's
+        // Aa, at the user's word of 2026-12-07: "ability to resize
+        // conversation and input field". In this row and not the header,
+        // which has no button's room to spare at the panel's narrowest. ⋯ →
+        // Text size draws the same sliders in the menu, which has the
+        // conversation's place while it is up.
+        const textSize = iconButton("forge-assistant-icon-button forge-assistant-text-size",
+                                    "Aa", "Text size");
+        textSize.setAttribute("aria-expanded", "false");
+        textSize.setAttribute("aria-controls", TEXT_SIZE_BOX);
         const send = iconButton("forge-assistant-send", SEND_GLYPH, "Send");
         const stop = iconButton("forge-assistant-stop", STOP_GLYPH, "Stop the reply");
         stop.hidden = true;
@@ -1274,6 +1286,7 @@
         toolbar.appendChild(readAloud);
         toolbar.appendChild(emotion);
         toolbar.appendChild(start);
+        toolbar.appendChild(textSize);
         toolbar.appendChild(seenLine);
         toolbar.appendChild(send);
         toolbar.appendChild(stop);
@@ -1289,7 +1302,7 @@
         Object.assign(this.nodes, {composer, chip, seen, autoChip, input, toolbar, attach,
                                    dictate,
                                    readAloud, emotion, emotionWord: emotionWordNode, start,
-                                   send, stop, filePicker});
+                                   textSize, send, stop, filePicker});
 
         const handle = element("div", "forge-assistant-resize");
         handle.setAttribute("role", "separator");
@@ -1356,6 +1369,8 @@
         // `hidden`, not a class: the body has to leave the accessibility tree,
         // not merely stop being painted.
         this.nodes.body.hidden = !open || menuUp;
+        // The Aa sliders are the conversation's, and go with it.
+        if (!open || menuUp) this.closeTextSizes(false);
         this.nodes.panel.classList.toggle("forge-assistant-collapsed", !open && !third);
         this.nodes.panel.classList.toggle("forge-assistant-docked", docked);
         this.nodes.panel.classList.toggle("forge-assistant-prompting", prompted);
@@ -2734,6 +2749,7 @@
         this.on(nodes.minimize, "click", () => this.close());
         this.on(nodes.chat, "click", () => this.toggleChat());
         this.on(nodes.settings, "click", () => this.toggleDock());
+        this.on(nodes.textSize, "click", () => this.toggleTextSizes());
         this.on(nodes.picker, "click", () => this.toggleMenu("workspaces"));
         this.on(nodes.utilities, "click", () => this.toggleMenu("utilities"));
         this.on(nodes.generate, "click", () => this.pressGenerate());
@@ -2998,12 +3014,21 @@
         const size = style ? parseFloat(style.fontSize) : NaN;
         const line = style ? parseFloat(style.lineHeight) : NaN;
         const lineHeight = line > 0 ? line : (size > 0 ? size * 1.4 : 20);
+        // The box's own padding and border, as drawn: the rounded field LLM
+        // Studio's look gave it (2026-12-07) has more of both than the 12
+        // pixels once counted for them, which a browser that says nothing of
+        // them still gets. The height is the border box's, so the words'
+        // height has the border added to it.
+        const edge = (name) => (style ? parseFloat(style[name]) || 0 : 0);
+        const borders = edge("borderTopWidth") + edge("borderBottomWidth");
+        const frame = edge("paddingTop") + edge("paddingBottom") + borders;
         // A window that says nothing of its height caps nothing.
         const tall = window.innerHeight || 0;
         const room = tall ? Math.max(lineHeight * 3, tall * COMPOSER_SHARE) : Infinity;
-        const max = Math.round(Math.min(lineHeight * COMPOSER_LINES + 12, room));
-        input.style.height = Math.min(input.scrollHeight, max) + "px";
-        input.style.overflowY = input.scrollHeight > max ? "auto" : "hidden";
+        const max = Math.round(Math.min(lineHeight * COMPOSER_LINES + (frame || 12), room));
+        const wanted = input.scrollHeight + borders;
+        input.style.height = Math.min(wanted, max) + "px";
+        input.style.overflowY = wanted > max ? "auto" : "hidden";
     };
 
     // -- open, close, focus -------------------------------------------------- //
@@ -3020,6 +3045,7 @@
         this.nodes.launcher.hidden = !!open;
         this.nodes.launcher.setAttribute("aria-expanded", String(!!open));
         if (!open) this.closeMenu();
+        if (!open) this.closeTextSizes(false);
         this._save();
         this.placeNow();
         // The store looks now and then only while the panel is on screen.
@@ -4764,6 +4790,7 @@
             nodes.panel.classList.toggle("forge-assistant-menu-open", !!open);
         }
         if (open) {
+            this.closeTextSizes(false);
             if (nodes.body) nodes.body.hidden = true;
             if (nodes.workspaces) nodes.workspaces.hidden = true;
             if (nodes.dock) nodes.dock.hidden = true;
@@ -6447,6 +6474,77 @@
         return items;
     };
 
+    // The same two sliders under the toolbar's Aa (2026-12-07: "ability to
+    // resize conversation and input field"), in the conversation between its
+    // messages and the send box and in its flow, so they cover neither: both
+    // are on screen while a slider moves, and follow it, which the menu's
+    // Text size cannot give -- a menu has the conversation's place while it is
+    // up. Put away by Aa again, a press anywhere else, Escape, or the
+    // conversation going (`applyChat`, `applyMenu`, `showOpen`), as LLM
+    // Studio's are.
+    const TEXT_SIZE_BOX = "forge-assistant-text-sizes";
+
+    /** Aa: the sliders shown, or put away. */
+    Shell.prototype.toggleTextSizes = function () {
+        if (this.textSizes) {
+            this.closeTextSizes(true);
+            return false;
+        }
+        // A menu up has the conversation's place: it goes first.
+        if (this.nodes.menu && !this.nodes.menu.hidden) this.closeMenu();
+        return this.openTextSizes();
+    };
+
+    Shell.prototype.openTextSizes = function () {
+        const sizes = textSizer();
+        const body = this.nodes.body;
+        const button = this.nodes.textSize;
+        if (!sizes || !body || !button || this.textSizes) return false;
+        const box = element("div", "forge-assistant-text-size-box");
+        box.id = TEXT_SIZE_BOX;
+        box.setAttribute("role", "dialog");
+        box.setAttribute("aria-label", "Text size");
+        box.appendChild(sizes.rows({
+            view: TEXT_SIZE_VIEW, kinds: TEXT_SIZE_KINDS,
+            apply: (kind, size) => this.applyTextSize(kind, size),
+            drawn: (kind) => this.drawnTextSize(kind),
+        }));
+        const composer = this.nodes.composer;
+        if (composer && composer.parentNode === body) body.insertBefore(box, composer);
+        else body.appendChild(box);
+        // A press anywhere else puts them away; one on Aa is Aa's own. A press
+        // outside the panel that Tap Outside to Close takes from the page never
+        // reaches the document: its release closes the panel, and that puts
+        // the sliders away (`showOpen`).
+        const outside = (event) => {
+            const target = event && event.target;
+            if (target && (box.contains(target) || button.contains(target))) return;
+            this.closeTextSizes(false);
+        };
+        document.addEventListener("pointerdown", outside, true);
+        this.textSizes = {box, outside};
+        button.setAttribute("aria-expanded", "true");
+        const first = box.querySelector("input");
+        if (first && typeof first.focus === "function") first.focus();
+        return true;
+    };
+
+    /** Put the sliders away; `refocus` when the keyboard was on them, so it
+     *  goes back to Aa. */
+    Shell.prototype.closeTextSizes = function (refocus) {
+        const shown = this.textSizes;
+        if (!shown) return false;
+        this.textSizes = null;
+        document.removeEventListener("pointerdown", shown.outside, true);
+        if (shown.box.parentNode) shown.box.parentNode.removeChild(shown.box);
+        const button = this.nodes.textSize;
+        if (button) {
+            button.setAttribute("aria-expanded", "false");
+            if (refocus && typeof button.focus === "function") button.focus();
+        }
+        return true;
+    };
+
     /** Into Pictures: which of the thread's pictures the model sees. */
     Shell.prototype.picturesItem = function () {
         const view = this.store.snapshot();
@@ -6857,6 +6955,18 @@
         if (window.mcLoraViewer && window.mcLoraViewer.isOpen()) return;
         // And a sheet's (mc_sheet.js), which takes Escape on the window first.
         if (window.mcSheet && window.mcSheet.isOpen()) return;
+        // The Aa sliders, while they are up, before anything of the panel's:
+        // put away, and the keyboard back on Aa when it was on them. Tab
+        // carries it on from the last slider into the send box, and an
+        // Escape there leaves it where the words are.
+        if (this.textSizes && !(event.isComposing || event.keyCode === 229)) {
+            event.preventDefault();
+            event.stopPropagation();
+            const active = document.activeElement;
+            this.closeTextSizes(!!active && (this.textSizes.box.contains(active)
+                                             || active === this.nodes.textSize));
+            return;
+        }
         const context = {
             composing: event.isComposing || event.keyCode === 229,
             nativeDialog: false,
@@ -9009,6 +9119,7 @@
         this.cancelHold(true);
         this.resetTaps();
         this.resetHeaderTaps();
+        this.closeTextSizes(false);
         this.disposers.forEach((off) => {
             try {
                 off();
