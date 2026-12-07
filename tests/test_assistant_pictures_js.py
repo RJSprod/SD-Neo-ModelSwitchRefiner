@@ -8,10 +8,14 @@ it does not get mistakenly attached" (2026-12-06).
 
 The ⋯ menu's Composer group gains Pictures, beside Auto Attach: the last one or
 every one, the thread's own checked, and the pictures in view put out of it or
-those out of view brought back, each through the store's ``set_pictures``. Over
-the draft, a chip says which of the thread's pictures the model still sees with
-every message, with a ✕ that puts them out of view; and another shows what Auto
-Attach takes on Send, with a ✕ that leaves that picture out.
+those out of view brought back, each through the store's ``set_pictures``. In
+the toolbar, a few quiet words say which of the thread's earlier pictures go
+with the next message -- "All 17 previous pictures included" -- and a press on
+them opens ⋯ → Pictures; a chip of their thumbnails with a ✕ stood over the
+draft until 2026-12-07 ("Images that are previous in the conversation dont need
+that wide strip line. Maybe a very subtle hint somewhere"). Over the draft, a
+chip shows what Auto Attach takes on Send, with a ✕ that leaves that picture
+out.
 """
 
 from __future__ import annotations
@@ -74,6 +78,17 @@ const describe = (node) => ({hidden: node.hidden,
                              said: node.children.map((c) => c.textContent).filter(Boolean),
                              thumbs: node.children.length
                                  ? (node.children[0].children || []).length : 0});
+// The toolbar's line: what it says, what it tells a pointer and a screen
+// reader, and whether it drew any picture.
+const part = (node, name) => node.children.find((c) => c.className === name);
+const line = (node) => ({hidden: node.hidden, choice: node.dataset.choice || null,
+                         words: node.children.length
+                             ? [(part(node, "forge-assistant-seen-words") || {}).textContent]
+                             : [],
+                         count: (part(node, "forge-assistant-seen-count") || {}).textContent
+                             || null,
+                         title: node.title || null, label: node.getAttribute("aria-label"),
+                         pictures: node.children.filter((c) => c.tagName === "IMG").length});
 """
 
 LAST = {"choice": "last", "chosen": False, "default": "last", "in_view": [2],
@@ -185,37 +200,57 @@ class TestTheSubmenu:
         assert found == [["pictures must be last or every.", "warn"]]
 
 
-class TestTheChipOverTheDraft:
-    def test_it_shows_the_picture_the_next_message_carries_and_puts_it_out_of_view(self):
+class TestTheLineInTheToolbar:
+    def test_under_the_last_one_it_says_the_last_picture_is_included(self):
         found = scene("""
             shell.renderSeen(view);
             await settle();
-            const node = shell.nodes.seen;
-            const before = describe(node);
-            const image = node.children[0].children[0];
-            const cross = node.children[2];
-            press(cross);
-            await settle();
-            console.log(JSON.stringify({before, fetched, src: image.src, shown: !image.hidden,
-                                        label: cross.getAttribute("aria-label"), sent}));
+            console.log(JSON.stringify(Object.assign(line(shell.nodes.seen), {fetched})));
         """)
 
-        assert found["before"] == {"hidden": False,
-                                   "said": ["Goes with your next message too", "✕"],
-                                   "thumbs": 1}
-        assert found["fetched"] == ["/p/c"]
-        assert found["src"] == "blob:/p/c" and found["shown"] is True
-        assert found["label"] == "Stop showing the model this picture"
-        assert found["sent"] == [{"sight": "now"}, "refresh"]
+        said = ("The model sees this conversation's last picture with your next message "
+                "too. ⋯ → Pictures changes it.")
+        assert found == {"hidden": False, "choice": "last", "words": ["Last picture included"],
+                         "count": "1", "title": said, "label": said, "pictures": 0,
+                         "fetched": []}
 
-    def test_every_one_shows_each_and_says_how_many(self):
+    def test_every_one_says_how_many_and_draws_none_of_them(self):
         found = scene("""
             shell.renderSeen(view);
-            console.log(JSON.stringify(describe(shell.nodes.seen)));
+            await settle();
+            console.log(JSON.stringify(Object.assign(line(shell.nodes.seen), {fetched})));
         """, pictures=dict(LAST, choice="every", in_view=[0, 2]))
 
-        assert found["said"][0] == "These 2 go with your next message too"
-        assert found["thumbs"] == 2
+        assert found["words"] == ["All 2 previous pictures included"]
+        # The count alone, for a toolbar with no room for the words (style.css).
+        assert found["count"] == "2"
+        assert found["choice"] == "every"
+        assert found["title"].startswith("The model sees all 2 of this conversation's earlier "
+                                         "pictures with your next message too.")
+        assert found["pictures"] == 0 and found["fetched"] == []
+
+    def test_one_earlier_picture_under_every_one(self):
+        found = scene("""
+            shell.renderSeen(view);
+            console.log(JSON.stringify(line(shell.nodes.seen).words));
+        """, pictures=dict(LAST, choice="every", in_view=[2]))
+
+        assert found == ["Previous picture included"]
+
+    def test_a_press_opens_the_pictures_submenu(self):
+        """Where the choice is, and Stop showing puts them out of view."""
+        found = scene("""
+            const opened = [];
+            shell.host.openOnly = (handle) => opened.push(handle === shell.menuHandle);
+            shell.openPictures();
+            console.log(JSON.stringify({which: menu.dataset.which, owner: menu.dataset.owner,
+                expanded: shell.nodes.utilities.getAttribute("aria-expanded"), opened,
+                listed: labels().slice(0, 2), sent}));
+        """)
+
+        assert found == {"which": "pictures", "owner": "utilities", "expanded": "true",
+                         "opened": [True], "listed": ["‹ Back", "Pictures the model sees"],
+                         "sent": []}
 
     def test_nothing_in_view_draws_nothing(self):
         found = scene("""
@@ -227,7 +262,7 @@ class TestTheChipOverTheDraft:
 
     def test_a_picture_in_the_draft_takes_the_last_one_s_place(self):
         """Under "the last one" the picture about to be sent is the newest, so
-        the one in view goes; under "every one" both go, and the chip stays."""
+        the one in view goes; under "every one" both go, and the line stays."""
         found = scene("""
             view.draft.attachment = {localId: "x", state: "ready"};
             shell.renderSeen(view);
@@ -242,17 +277,54 @@ class TestTheChipOverTheDraft:
     def test_it_is_written_only_when_what_it_says_changed(self):
         """Every render calls it, a streamed reply once a frame."""
         found = scene("""
+            const words = () => shell.nodes.seen.children
+                .find((c) => c.className === "forge-assistant-seen-words");
             shell.renderSeen(view);
-            const first = shell.nodes.seen.children[1];
+            const first = words();
             shell.renderSeen(view);
-            const same = shell.nodes.seen.children[1] === first;
+            const same = words() === first;
             pictures.in_view = [0, 2];
             pictures.choice = "every";
             shell.renderSeen(view);
-            console.log(JSON.stringify({same, redrawn: shell.nodes.seen.children[1] !== first}));
+            console.log(JSON.stringify({same, redrawn: words() !== first,
+                                        now: words().textContent}));
         """)
 
-        assert found == {"same": True, "redrawn": True}
+        assert found == {"same": True, "redrawn": True,
+                         "now": "All 2 previous pictures included"}
+
+    def test_it_sits_in_the_toolbar_before_send_and_a_press_on_it_opens_pictures(self):
+        found = run("""
+            const shell = Object.create(NS.Shell.prototype);
+            shell.settings = {label: "Forge Assistant", bubbleWidth: 80};
+            shell.state = {conversationExpanded: false};
+            shell.nodes = {root: {appendChild() {}}};
+            shell.disposers = [];
+            shell.host = {registerMenu: () => () => undefined,
+                          getActiveWorkspace: () => "tab_txt2img", listWorkspaces: () => []};
+            shell.place = () => undefined;
+            shell.buildPanel();
+            let opened = 0;
+            shell.openPictures = () => { opened += 1; };
+            const seen = shell.nodes.seen;
+            (seen.handlers.click || []).forEach((fn) => fn({}));
+            console.log(JSON.stringify({
+                row: shell.nodes.toolbar.children.map((c) => c.className),
+                composer: shell.nodes.composer.children.map((c) => c.className),
+                line: shell.nodes.toolbar.children
+                    .find((c) => c.className === "forge-assistant-seen-line")
+                    .children.map((c) => c.className),
+                tag: seen.tagName, type: seen.type, hidden: seen.hidden, opened}));
+        """, sources=("shell",))
+
+        row = found["row"]
+        assert row.index("forge-assistant-seen-line") < next(
+            index for index, name in enumerate(row) if "forge-assistant-send" in name)
+        assert found["line"] == ["forge-assistant-seen"]
+        # Not over the draft, where its chip stood.
+        assert "forge-assistant-seen" not in " ".join(found["composer"])
+        assert found["tag"] == "BUTTON" and found["type"] == "button"
+        assert found["hidden"] is True and found["opened"] == 1
 
 
 class TestAutoAttachIsShownBeforeSend:

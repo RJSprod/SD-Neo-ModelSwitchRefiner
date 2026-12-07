@@ -5328,3 +5328,45 @@ fail one of them (docs/07 §58 counts them with LLM Studio's). The panel's
 chips, submenus and sizes are checked in node only -- LLM Studio's half is the
 one drawn on a real page -- and not in Chromium, a Gecko build or on the user's
 machine.
+
+## 3.65 What goes with the next message, said in the toolbar (2026-12-07)
+
+The user, of LLM Studio's strip (docs/07 §59) and so of this panel's chip of the
+same: "Images that are previous in the conversation dont need that wide strip
+line. Maybe a very subtle hint somewhere that says "All previous images
+included" or something like that, but no need to have that strip."
+
+**The chip over the draft is a line in the toolbar.** `renderSeen` writes a
+button into a line of its own (`forge-assistant-seen-line`) between the
+toolbar's tools and Send: a drawn picture glyph, then *Last picture included*
+under *The last one*, *All 17 previous pictures included* under *Every one*
+(*Previous picture included* for one), and the count alone where the line has
+no room for the words. No thumbnails, no ✕: the line says, ⋯ → Pictures does.
+Its title says the same in a sentence and where to change it. Hidden while the
+thread has no picture in view, and under *The last one* while the draft's own
+picture, or Auto Attach's, takes the last one's place -- the same rule as the
+chip's. Written only when what it says changed (`dataset.key`, the choice and
+the count), because every render asks it.
+
+**A press opens ⋯ → Pictures** (`openPictures`): the menu, owned by the ⋯
+button as it is when that is pressed (`aria-expanded`), opened at the Pictures
+submenu, where the choice is and *Stop showing … in view* puts the pictures out
+of view. Nothing else is pressed and nothing is sent.
+
+**The line's room** is the stylesheet's. The line is a container
+(`container-type: inline-size`, `flex: 1 1 0%`), so it takes what the tools and
+Send leave and nothing from them; under 13 of its own em the words give way to
+the count, and under 2.6 em the line shows nothing. The threshold is measured,
+not guessed: the longest words drawn, *All 117 previous pictures included*,
+need 12.6 em of the line's own size, so a count of three figures is never cut
+short. The Auto Attach chip over the draft (§3.64) is unchanged: it says what
+Send will take from the gallery, which the toolbar's line does not.
+
+**Checked.** `tests/test_assistant_pictures_js.py` (`TestTheLineInTheToolbar`:
+the words under each choice and for one picture, the count, the line hidden with
+nothing in view and while the draft's picture replaces the last one, written
+only when changed, the press opening ⋯ → Pictures, its place before Send and out
+of the composer) and `tests/test_assistant_start_js.py` (nothing but the line
+between Start with and Send), in node; the mutations are counted with LLM
+Studio's in docs/07 §59. Not drawn in Chromium, a Gecko build or on the user's
+machine.

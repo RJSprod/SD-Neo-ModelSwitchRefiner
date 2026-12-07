@@ -247,7 +247,10 @@ class TestPreparedStateIsInvalidated:
         for any code path that reads the option before the settings page has
         been built.
         """
-        monkeypatch.delitem(host.shared.options_templates, mc_memory.OPT_PRESERVE_LORA)
+        # Taken away where an earlier test registered it, and absent already
+        # where this runs first -- alone, or first on its worker.
+        monkeypatch.delitem(host.shared.options_templates, mc_memory.OPT_PRESERVE_LORA,
+                            raising=False)
         assert not hasattr(host.shared.opts, mc_memory.OPT_PRESERVE_LORA)
 
         model = make_model("A", lora_hash="hash-1")

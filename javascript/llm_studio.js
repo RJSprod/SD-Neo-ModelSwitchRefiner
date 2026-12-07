@@ -2040,27 +2040,209 @@
     // says whether the model running can be shown a picture at all -- so a
     // browser where this script did not run has a target to click rather than
     // nothing.
+    //
+    // A chip wired here is marked (`data-mc-llm-chip`), and for a marked chip
+    // the stylesheet goes by what it holds rather than by the visibility
+    // Python wrote: in the row, the buttons' height, whenever it holds a
+    // picture or one is uploading; out of sight but still drawn while it is
+    // empty, so its file input can be pressed at once, inside the press
+    // (2026-12-07: "i want the currently attached image to always show. It
+    // shouldn't have to be revealed by tapping that attachment button").
     const PICKERS = [
         {button: "mc-llm-chat-attach", picker: "mc-llm-chat-image"},
         {button: "mc-llm-chat-edit-attach", picker: "mc-llm-chat-edit-image"},
     ];
 
+    function pickerInput(id) {
+        const holder = byId(id);
+        return holder ? holder.querySelector('input[type="file"]') : null;
+    }
+
     function wirePicker(pair) {
+        const chip = byId(pair.picker);
+        if (chip && chip.getAttribute("data-mc-llm-chip") !== "1") {
+            chip.setAttribute("data-mc-llm-chip", "1");
+        }
         const button = clickable(pair.button);
         if (!button || button.dataset.mcLlmPicker) return;
         button.dataset.mcLlmPicker = "1";
         button.addEventListener("click", function () {
-            // After the press has been handed to Python, which is what makes
-            // the chip visible: a file input inside a display:none ancestor
-            // opens nothing in some browsers, and the timeout is the cheapest
-            // way to be after the update rather than racing it.
+            // Inside the press where the input is there: a browser opens a
+            // picker for a press it can still tie to a person's. A chip
+            // holding a picture keeps its input too, so a new picture takes
+            // the place of the one there. Without one -- a chip not drawn
+            // yet -- once Python's answer has drawn it.
+            const input = pickerInput(pair.picker);
+            if (input) {
+                input.click();
+                return;
+            }
             window.setTimeout(function () {
-                const holder = byId(pair.picker);
-                if (!holder) return;
-                const input = holder.querySelector('input[type="file"]');
-                if (input) input.click();
+                const late = pickerInput(pair.picker);
+                if (late) late.click();
             }, 60);
         });
+    }
+
+    // -- a Send pressed while its picture is still uploading --------------- //
+
+    // A Gradio 4.40 image chip holds nothing while its upload is in flight:
+    // the picture is its value only once the upload has landed. A Send pressed
+    // in between went without the picture, and the picture landed a moment
+    // later in the chip Send had just emptied, to go with the next message
+    // instead -- the words and their picture apart (reproduced on real Gradio
+    // 4.40, on the tab's page with both bundles and on a plain page). The rest
+    // of what the owner saw -- "when i tap the paper clip attachment icon, then
+    // i see that the previous image is attached" (2026-12-07), a picture going
+    // again with message after message -- was the server's clear, which
+    // emptied the chip only once after a start (mc_llm_chat_panel._sent, the
+    // CLAUDE.md trap). So a press of Send -- a click, Enter in its one-line
+    // box, the click Ctrl+Enter makes (wireComposer) -- or of the edit row's
+    // Save, made while its chip uploads, is held, the button saying that it
+    // waits, and made again once the picture is in. A second press while it
+    // waits adds nothing. An upload that ends with no picture sends nothing
+    // and says so; one still going at the deadline lets the press go, sends
+    // nothing and says so, and Send can be pressed again.
+    const HOLDS = [
+        {send: "mc-llm-chat-send", box: "mc-llm-chat-message", chip: "mc-llm-chat-image",
+         name: "Send"},
+        // The edit row's box is two lines tall and no key sends from it: its
+        // Save is pressed by hand, or by the message editor's Done.
+        {send: "mc-llm-chat-edit-save", box: null, chip: "mc-llm-chat-edit-image",
+         name: "Save"},
+    ];
+    const UPLOAD_WAIT_MS = 120000;
+    // How long the chip has to stay without its progress before the picture
+    // is looked for: Gradio draws the picture a frame or so after it takes
+    // the progress away.
+    const UPLOAD_SETTLE_MS = 60;
+    const HELD_STATUS = "mc-llm-chat-status";
+    const holding = {};
+    let holdsWired = false;
+
+    function uploading(chip) {
+        return !!(chip && chip.querySelector(".uploading"));
+    }
+
+    function holdOfButton(target) {
+        if (!target) return null;
+        for (let index = 0; index < HOLDS.length; index += 1) {
+            const button = clickable(HOLDS[index].send);
+            if (button && (button === target || button.contains(target))) return HOLDS[index];
+        }
+        return null;
+    }
+
+    function holdOfBox(target) {
+        if (!target) return null;
+        for (let index = 0; index < HOLDS.length; index += 1) {
+            const holder = HOLDS[index].box ? byId(HOLDS[index].box) : null;
+            if (holder && (holder === target || holder.contains(target))) return HOLDS[index];
+        }
+        return null;
+    }
+
+    // Whether a press of this hold's button waits: a picture on its way, or a
+    // press already waiting for one. (Not `held`: that is the dock's, above,
+    // and a second declaration in this file would be the only one.)
+    function waitsForPicture(hold) {
+        return !!holding[hold.send] || uploading(byId(hold.chip));
+    }
+
+    function onSendPress(event) {
+        const hold = holdOfButton(event.target);
+        if (!hold || !waitsForPicture(hold)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        holdUntilUploaded(hold);
+    }
+
+    // Gradio sends from a box it drew one line tall -- Conversation's -- on
+    // Enter, Ctrl or not, which it hears as a `keypress`: a cancelled
+    // `keydown` sends none, and the `keypress` is taken as well, for a browser
+    // that sends it anyway. Shift+Enter is a new line, and so is Enter in a
+    // taller box, where Ctrl/Cmd+Enter is a click on Send (wireComposer) and
+    // held as one.
+    function onBoxKey(event) {
+        if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+        if (!oneLine(event.target)) return;
+        const hold = holdOfBox(event.target);
+        if (!hold || !waitsForPicture(hold)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === "keydown") holdUntilUploaded(hold);
+    }
+
+    function oneLine(field) {
+        return !!field && field.tagName === "TEXTAREA" && field.getAttribute("rows") === "1";
+    }
+
+    function sayHeld(text) {
+        // On the status line, as the server's own lines are drawn, until the
+        // server draws its next; and in the extension's log (mc_shown.js).
+        const status = byId(HELD_STATUS);
+        const line = status ? status.querySelector(".mc-llm-notice") : null;
+        if (line) {
+            line.className = "mc-llm-notice mc-llm-notice-warn";
+            line.textContent = text;
+        }
+        try {
+            const shown = window.mcShown;
+            if (shown && typeof shown.say === "function") shown.say(text, "warn", "LLM Studio");
+        } catch (ignored) { /* the log is never a second failure */ }
+    }
+
+    function holdUntilUploaded(hold) {
+        if (holding[hold.send]) return;
+        const chip = byId(hold.chip);
+        const button = clickable(hold.send);
+        if (!chip || !button) return;
+        const waiting = {observer: null, timer: 0, settle: 0};
+        holding[hold.send] = waiting;
+        button.setAttribute("data-mc-waiting", "upload");
+        button.setAttribute("aria-busy", "true");
+        const end = function (outcome) {
+            if (holding[hold.send] !== waiting) return;
+            delete holding[hold.send];
+            if (waiting.observer) waiting.observer.disconnect();
+            window.clearTimeout(waiting.timer);
+            window.clearTimeout(waiting.settle);
+            button.removeAttribute("data-mc-waiting");
+            button.removeAttribute("aria-busy");
+            if (outcome === "in") {
+                if (!press(hold.send)) sayHeld("The picture is in. Press " + hold.name + " to send it.");
+            } else if (outcome === "late") {
+                sayHeld("The picture is still uploading, so nothing was sent. Press "
+                        + hold.name + " again once it shows.");
+            } else {
+                sayHeld("The picture did not upload, so nothing was sent. Attach it again, "
+                        + "or send the words alone.");
+            }
+        };
+        // Every change to the chip looks again, so a settle in progress is
+        // cleared by an upload that starts again within it.
+        const look = function () {
+            window.clearTimeout(waiting.settle);
+            if (uploading(chip)) return;
+            waiting.settle = window.setTimeout(function () {
+                end(chip.querySelector("img") ? "in" : "gone");
+            }, UPLOAD_SETTLE_MS);
+        };
+        // Begun only while the chip uploads, so the first look is the
+        // observer's, at the next change to it.
+        waiting.observer = new MutationObserver(look);
+        waiting.observer.observe(chip, {childList: true, subtree: true});
+        waiting.timer = window.setTimeout(function () { end("late"); }, UPLOAD_WAIT_MS);
+    }
+
+    function wireHolds() {
+        if (holdsWired) return;
+        holdsWired = true;
+        // The window's capture phase: before Gradio's own listeners on the
+        // button and the box, and before anything a theme put between.
+        window.addEventListener("click", onSendPress, true);
+        window.addEventListener("keydown", onBoxKey, true);
+        window.addEventListener("keypress", onBoxKey, true);
     }
 
     // -- the footer, which is not ours and is in the way -------------------- //
@@ -2820,25 +3002,122 @@
 
     // -- the pictures your next message carries ----------------------------- //
 
-    // "make sure the image attachment is always there visible so it does not
-    // get mistakenly attached" (2026-12-06). Python draws the strip over the
-    // composer with the meter, from one reading (mc_llm_chat_panel.
-    // _pictures_strip): the pictures the next message carries, and a ✕ that
-    // names the hidden button putting them out of view. The strip is outside
-    // the Conversation pop-up, so its press is heard here; one inside the
-    // pop-up (Show again) is the pop-up's own `data-mc-press`.
+    // The thread's earlier pictures that go with the next message, said in a
+    // few quiet words in the composer's tools row (mc_llm_chat_panel.
+    // _pictures_strip, drawn with the meter from one reading) where a strip of
+    // their thumbnails stood over the composer (2026-12-07: "Images that are
+    // previous in the conversation dont need that wide strip line. Maybe a
+    // very subtle hint somewhere that says "All previous images included"").
+    // A press opens the Conversation pop-up at its top, with the pictures'
+    // card in view: the choice, and Stop showing, which puts them out of
+    // view, are there; its Stop showing and Show again are the pop-up's own
+    // `data-mc-press`.
     const PICTURES_STRIP = "mc-llm-chat-pictures";
+    const PICTURES_CARD = "mc-llm-chat-pictures-choice";
+    // The card watched for six seconds after the press, a look a tenth of a
+    // second: long enough for Gradio's answers to the press to be drawn.
+    const PICTURES_TRIES = 60;
+    const PICTURES_TRY_MS = 100;
+    // The pop-up's top screen, whose height changes as its cards are drawn.
+    const PICTURES_SCREEN = "mc-llm-chat-screen-top";
+    // What says the reader has taken the pop-up's scroll for themselves.
+    const READER_TAKES = ["wheel", "touchstart", "pointerdown", "keydown"];
     let picturesWired = false;
+    let picturesReveal = null;
 
     function onPicturesClick(event) {
         const target = event.target;
         if (!target || typeof target.closest !== "function") return;
-        const strip = byId(PICTURES_STRIP);
-        if (!strip || !strip.contains(target)) return;
-        const pressing = target.closest("[data-mc-press]");
-        if (!pressing) return;
+        const hint = byId(PICTURES_STRIP);
+        if (!hint || !hint.contains(target) || !target.closest("button")) return;
         event.preventDefault();
-        press(pressing.getAttribute("data-mc-press"));
+        openPictures();
+    }
+
+    function openPictures() {
+        if (!drawn(byId(CONTEXT_SHEET))) press(CONTEXT_CHIP);
+        stepsTo(["top"]);
+        revealPictures();
+    }
+
+    // Where the card is in the pop-up's scrolled content, read off the screen:
+    // its offsets are its screen's, not the pop-up's.
+    function placeOf(card, sheet) {
+        const at = card.getBoundingClientRect();
+        const frame = sheet.getBoundingClientRect();
+        return {top: (sheet.scrollTop || 0) + at.top - frame.top, height: at.height};
+    }
+
+    // The card in view by the smallest move -- the in-view rule's own -- and
+    // whether it already was.
+    function showCard(card, sheet) {
+        const wanted = sectionScroll(placeOf(card, sheet),
+                                     {scrollTop: sheet.scrollTop || 0,
+                                      clientHeight: sheet.clientHeight});
+        if (wanted === null) return true;
+        sheet.scrollTop = wanted;
+        return false;
+    }
+
+    // The pictures' card brought into view and kept there while the pop-up is
+    // drawn. Gradio draws the screen's cards after the press, and answers to
+    // the press can land a second later, so a card scrolled to once was pushed
+    // back out (the live check on real Gradio 4.40: the card shown, then the
+    // screen drawn shorter and the scroll clamped under it; a first build that
+    // stopped watching once the pop-up had kept its size for 300 ms stopped
+    // before the last answer). Watched for PICTURES_TRIES looks, and before
+    // the browser paints whenever the screen changes size -- unless the reader
+    // scrolls, presses or types in the pop-up, or it closes or leaves its top
+    // screen: the scroll is theirs from then on.
+    function revealPictures() {
+        if (picturesReveal) picturesReveal();
+        const sheet = byId(CONTEXT_SHEET);
+        let looks = 0;
+        let seen = false;
+        let ended = false;
+        let watcher = null;
+        const end = function () {
+            if (ended) return;
+            ended = true;
+            if (picturesReveal === end) picturesReveal = null;
+            if (watcher) watcher.disconnect();
+            if (sheet) {
+                READER_TAKES.forEach(function (type) {
+                    sheet.removeEventListener(type, end, true);
+                });
+            }
+        };
+        picturesReveal = end;
+        if (sheet) {
+            READER_TAKES.forEach(function (type) {
+                sheet.addEventListener(type, end, {capture: true, passive: true});
+            });
+        }
+        const show = function () {
+            if (ended) return;
+            const holder = byId(CONTEXT_SHEET);
+            const open = !!holder && drawn(holder);
+            if (seen && (!open || screenNow() !== "top")) {
+                end();
+                return;
+            }
+            seen = seen || open;
+            const card = byId(PICTURES_CARD);
+            if (open && card && drawn(card)) showCard(card, holder);
+        };
+        const look = function () {
+            if (ended) return;
+            show();
+            looks += 1;
+            if (looks < PICTURES_TRIES) window.setTimeout(look, PICTURES_TRY_MS);
+            else end();
+        };
+        const screen = byId(PICTURES_SCREEN);
+        if (screen && typeof window.ResizeObserver === "function") {
+            watcher = new window.ResizeObserver(show);
+            watcher.observe(screen);
+        }
+        window.setTimeout(look, 0);
     }
 
     function wirePictures() {
@@ -2866,6 +3145,7 @@
     function wire() {
         attempt("hide the footer", hideFooter);
         attempt("wire the attachment pickers", function () { PICKERS.forEach(wirePicker); });
+        attempt("hold a Send while its picture uploads", wireHolds);
         attempt("wire the composers", function () { PANELS.forEach(wireComposer); });
         attempt("follow the transcript", wireTranscript);
         attempt("draw the action rows", wireBubbles);
@@ -2876,7 +3156,7 @@
         attempt("wire the pop-up's rows", wireRows);
         attempt("count the seconds", function () { watchActivity(); tick(); });
         attempt("show how full the context is", wireContext);
-        attempt("put the pictures out of view", wirePictures);
+        attempt("open the pictures from the composer", wirePictures);
         attempt("size the conversation's text", wireTextSizes);
         attempt("fit the workspace", function () { watchWindow(); fit(); });
     }

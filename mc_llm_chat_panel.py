@@ -429,15 +429,8 @@ def build() -> dict:
                                     elem_id=ui.ident("chat", "context"))
             context_now = gr.Button("Read how full the context is", visible=False,
                                     elem_id=ui.ident("chat", "context-now"))
-            # The pictures your next message carries (mc_llm_window), over the
-            # composer the way a picture waiting to be sent is: "make sure the
-            # image attachment is always there visible so it does not get
-            # mistakenly attached" (2026-12-06). Drawn with the meter from one
-            # reading (``_context_now``) and hidden while there are none; its ✕
-            # presses the first hidden button, and the pop-up's Show again the
-            # second.
-            pictures_strip = gr.HTML("", visible=False, elem_id=ui.ident("chat", "pictures"),
-                                     elem_classes=ui.classes("pictures-strip"))
+            # The pop-up's Stop showing and Show again (``_pictures_note``)
+            # press these two: every picture so far out of view, and back.
             pictures_unsee = gr.Button("Put the pictures out of view", visible=False,
                                        elem_id=PICTURES_UNSEE)
             pictures_all = gr.Button("Show every picture again", visible=False,
@@ -510,12 +503,35 @@ def build() -> dict:
                     # input is not in the DOM until somebody has picked "upload".
                     # A chip this size has room for a picture and nothing else
                     # anyway.
+                    #
+                    # Shown whenever it holds a picture, as tall as the row's
+                    # buttons (2026-12-07: "i want the currently attached image
+                    # to always show. It shouldn't have to be revealed by
+                    # tapping that attachment button ... i want the buttons and
+                    # the image to have the same height"): the visibility this
+                    # side writes is what a page whose script never ran goes
+                    # by; javascript/llm_studio.js marks the chips it wires, and
+                    # for those the stylesheet goes by what the chip holds.
                     attachment = gr.Image(label="Next message", type="pil", visible=False,
                                           sources=["upload"], show_label=False,
                                           show_download_button=False, container=False,
                                           scale=0, min_width=0,
                                           elem_id=ui.ident("chat", "image"),
                                           elem_classes=ui.classes("attachment"))
+                    # The thread's earlier pictures that go with the next message
+                    # too, in a few quiet words -- "All 17 previous pictures
+                    # included" -- where a strip of their thumbnails stood over
+                    # the composer, the window's width (2026-12-07: "Images that
+                    # are previous in the conversation dont need that wide strip
+                    # line. Maybe a very subtle hint somewhere"). Drawn with the
+                    # meter from one reading (``_context_now``); a press opens
+                    # the Conversation pop-up, where the choice is and Stop
+                    # showing puts them out of view.
+                    # A class of its own, not the button's: Gradio puts an HTML
+                    # block's classes on the block and again on the prose in it.
+                    pictures_strip = gr.HTML("", visible=False,
+                                             elem_id=ui.ident("chat", "pictures"),
+                                             elem_classes=ui.classes("pictures-line"))
                     # Slide right and hold to dictate. Everything it does happens
                     # in the browser -- the gesture, the capture, the encoding -- so
                     # there is no click handler here at all: a Gradio round trip to
@@ -1267,9 +1283,10 @@ def build() -> dict:
     # -- the pictures the model sees ----------------------------------------- #
     #
     # The choice is the person's alone (``input``, never a redraw's change),
-    # and the latest of a quick to-and-fro is the one kept; the ✕ over the
-    # composer and Show again are hidden buttons the page presses. Each draws
-    # the note, the meter and the strip again from the answer's reading.
+    # and the latest of a quick to-and-fro is the one kept; the note's Stop
+    # showing and Show again are hidden buttons the page presses. Each draws
+    # the note, the meter and the tools row's hint again from the answer's
+    # reading.
     pictures_drawn = [pictures_note, context_meter, pictures_strip, status]
     pictures_choice.input(fn=_pictures_chosen,
                           inputs=[character, thread_state, pictures_choice],
@@ -3930,8 +3947,8 @@ def _context_meter(who, identifier=None, reading=None) -> str:
 
 
 def _context_now(who, identifier) -> list:
-    """The meter and the strip over the composer, from one reading: what the page
-    asks for whenever the status line changes."""
+    """The meter and the pictures' hint in the composer's tools row, from one
+    reading: what the page asks for whenever the status line changes."""
     reading = _context_reading(who, identifier)
     return [_context_meter(who, identifier, reading),
             _pictures_strip(who, identifier, reading)]
@@ -3942,19 +3959,17 @@ def _context_now(who, identifier) -> list:
 # "for vision capable models, i need an option that lets the model see all
 # images in a thread, or just the last one ive shared. By default, it should be
 # just the last" (2026-12-06): the thread's own choice (mc_llm_window), a card on
-# the Conversation pop-up's top. And, of a picture that went with the next
-# message unseen, "make sure the image attachment is always there visible so it
-# does not get mistakenly attached": the pictures the next message carries,
-# drawn over the composer with a ✕ that puts them out of view.
+# the Conversation pop-up's top, which says which of them go with the next
+# message and has Stop showing to put them out of view. In the composer's tools
+# row, a few quiet words say the same (2026-12-07: "Maybe a very subtle hint
+# somewhere that says "All previous images included" or something like that,
+# but no need to have that strip").
 
 PICTURE_CHOICES = (("The last one", "last"), ("Every one", "every"))
 """The pictures a thread's model sees, as the pop-up offers them."""
 
 PICTURES_UNSEE = ui.ident("chat", "pictures-unsee")
 PICTURES_ALL = ui.ident("chat", "pictures-all")
-
-PICTURES_SHOWN = 4
-"""How many of the pictures in view the strip draws; it counts the rest."""
 
 COMPOSER_MAX_LINES = 20
 """Gradio's ceiling for the send box, in its own 21-pixel lines (441 pixels).
@@ -3965,11 +3980,14 @@ scrolls inside it. High enough that a bigger typing size still grows the box
 line by line rather than stopping at four lines of six.
 """
 
-CROSS = ('<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" '
-         'focusable="false"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" '
-         'stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>')
-"""The strip's ✕, drawn: a theme that swaps glyphs for icons takes a cross out
-of the text it finds one in (CLAUDE.md, the Lobe theme's icon swap)."""
+PICTURE_GLYPH = ('<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" '
+                 'focusable="false"><rect x="2" y="3" width="12" height="10" rx="1.5" '
+                 'fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" '
+                 'cy="6.5" r="1.2" fill="currentColor"/><path d="M3 12l3.5-3.5 2.5 2.5 '
+                 '2-2 2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.4" '
+                 'stroke-linejoin="round"/></svg>')
+"""The hint's picture, drawn: a theme that swaps glyphs for icons rewrites the
+text it finds one in (CLAUDE.md, the Lobe theme's icon swap)."""
 
 
 def _pictures_of(reading) -> dict:
@@ -3990,6 +4008,7 @@ def _pictures_control():
 
 def _pictures_note(reading) -> str:
     """Under the choice: that it is Setup's default until the thread chooses,
+    which of the thread's pictures go with the next message, with Stop showing,
     and the pictures out of view, with Show again."""
     pictures = _pictures_of(reading)
     if not pictures:
@@ -3999,6 +4018,18 @@ def _pictures_note(reading) -> str:
     if not pictures.get("chosen"):
         lines.append(f'<span>{ui.escape("Setup’s default, until this thread chooses.")}'
                      f'</span>')
+    shown = len(pictures.get("in_view") or ())
+    if shown:
+        if pictures.get("choice") == "every":
+            said = "Its picture goes" if shown == 1 else f"All {shown} pictures go"
+        else:
+            said = "The last picture goes"
+        unsee = ("Stop showing the model this picture" if shown == 1
+                 else "Stop showing the model these pictures")
+        lines.append(f'<span>{ui.escape(said)} with your next message. '
+                     f'<button type="button" class="{prefix}-card-link" '
+                     f'data-mc-press="{PICTURES_UNSEE}" title="{ui.escape(unsee)}">'
+                     f'Stop showing</button></span>')
     hidden = int(pictures.get("out_of_view") or 0)
     if hidden:
         said = "1 earlier picture is" if hidden == 1 else f"{hidden} earlier pictures are"
@@ -4019,43 +4050,44 @@ def _pictures_card(reading) -> list:
 
 
 def _pictures_strip(who, identifier, reading=None):
-    """The pictures your next message carries, over the composer: each one's
-    thumbnail, a sentence, and the ✕ that puts them out of view. Hidden while
-    the next message carries none."""
+    """The thread's earlier pictures that go with the next message, said in the
+    composer's tools row: "All 17 previous pictures included" under every one,
+    "Last picture included" under the last one. A press on it opens the
+    Conversation pop-up at its pictures (javascript/llm_studio.js). Hidden while
+    the next message carries none of them; and under the last one, while the
+    composer holds a picture of its own, by the stylesheet -- that picture is
+    then the last one."""
     if reading is None:
         reading = _context_reading(who, identifier)
     pictures = _pictures_of(reading)
-    shown = [int(index) for index in pictures.get("in_view") or ()]
+    shown = len(pictures.get("in_view") or ())
     if not shown:
         return gr.update(value="", visible=False)
-    conversation = _load(who, identifier)
-    messages = list(getattr(conversation, "messages", None) or ())
+    choice = "every" if pictures.get("choice") == "every" else "last"
+    if choice == "every":
+        words = ("Previous picture included" if shown == 1
+                 else f"All {shown} previous pictures included")
+        title = ("The model sees this thread's earlier picture with your next message too"
+                 if shown == 1 else
+                 f"The model sees all {shown} of this thread's earlier pictures with your "
+                 f"next message too")
+    else:
+        words = "Last picture included"
+        title = "The model sees this thread's last picture with your next message too"
+    title += ". Conversation → Pictures the model sees changes it."
     prefix = ui.PREFIX
-    thumbs = [mc_llm_attachments.markup(messages[index].image_path, "",
-                                        css_class=f"{prefix}-pictures-thumb")
-              for index in shown[-PICTURES_SHOWN:]
-              if 0 <= index < len(messages) and messages[index].image_path]
-    more = len(shown) - len(thumbs)
-    if more > 0:
-        thumbs.append(f'<span class="{prefix}-pictures-more">+{more}</span>')
-    one = len(shown) == 1
-    words = ("Goes with your next message too" if one
-             else f"These {len(shown)} go with your next message too")
-    unsee = ("Stop showing the model this picture" if one
-             else "Stop showing the model these pictures")
+    # The words, and the count alone for a row with no room for them (a phone
+    # with a picture attached): the stylesheet shows one, by the room there is.
     return gr.update(visible=True, value=(
-        f'<div class="{prefix}-pictures" data-choice="{ui.escape(pictures.get("choice") or "")}" '
-        f'data-count="{len(shown)}">'
-        f'<span class="{prefix}-pictures-thumbs">{"".join(thumbs)}</span>'
-        f'<span class="{prefix}-pictures-words">{ui.escape(words)}</span>'
-        f'<button type="button" class="{prefix}-pictures-unsee" '
-        f'data-mc-press="{PICTURES_UNSEE}" title="{ui.escape(unsee)}" '
-        f'aria-label="{ui.escape(unsee)}">{CROSS}</button></div>'))
+        f'<button type="button" class="{prefix}-pictures-hint" data-choice="{choice}" '
+        f'data-count="{shown}" title="{ui.escape(title)}" aria-label="{ui.escape(title)}">'
+        f'{PICTURE_GLYPH}<span class="{prefix}-pictures-words">{ui.escape(words)}</span>'
+        f'<span class="{prefix}-pictures-count">{shown}</span></button>'))
 
 
 def _pictures_command(who, identifier, payload, done: str) -> list:
     """One SET_PICTURES, and what it changed drawn again: the note, the meter,
-    the strip and the status line, from the answer's own reading."""
+    the tools row's hint and the status line, from the answer's own reading."""
     import mc_llm_conversation_service as service
 
     if not who or not identifier:
@@ -4083,7 +4115,7 @@ def _pictures_chosen(who, identifier, choice) -> list:
 
 
 def _pictures_unseen(who, identifier) -> list:
-    """The ✕ over the composer: every picture so far out of view."""
+    """The pop-up's Stop showing: every picture so far out of view."""
     return _pictures_command(who, identifier, {"sight": "now"},
                              "Out of view: the model no longer sees those pictures.")
 
@@ -4574,7 +4606,8 @@ def _offer_attachment():
     own and is opened by javascript/llm_studio.js, which forwards this press to
     the component's file input -- so the ordinary case is a picker, and the
     case where that script did not run is a small target to click instead of
-    nothing at all.
+    nothing at all. A chip the script wired shows by what it holds, not by
+    this: an empty one stays out of sight (style.css).
     """
     try:
         sees = mc_llm_runtime.config().sees
@@ -5402,7 +5435,7 @@ def _follow(outcome, who, identifier, typed="", clearing: bool = False):
         rows, positions = _view(working, {target: thinking} if thinking else None)
         yield (operation_id, rows, positions,
                "" if first and clearing else gr.update(),
-               SENT if first and clearing else gr.update(),
+               _sent() if first and clearing else gr.update(),
                ui.working(state.get("status") or "Starting…"), *BUSY,
                state.get("speech_turn_id") or "", LLM_RUNNING,
                # The revision does not move while a reply is provisional. It is
@@ -5478,19 +5511,29 @@ def _last_reply(conversation, index) -> int:
     return conversation.last_index(ASSISTANT)
 
 
+def _sent():
+    """What the composer's picture chip becomes once the message carrying it has gone.
+
+    Emptied *and* taken out of the layout, which is one update rather than two
+    because they are one fact: a chip with nothing in it is a gap beside the
+    composer, and a chip still holding the picture that has just been sent is a
+    picture the next message would carry again without anybody asking for it.
+
+    Made afresh for every message, never kept: Gradio 4.40 takes ``value`` out of
+    the very dict it is handed (``blocks.postprocess_update_dict`` pops it), so
+    one update kept at module level emptied the chip for the first message after
+    a start and only hid it for every message after that -- the picture still in
+    it, sent again with the next words and back on screen at the next paperclip
+    (the owner's report of 2026-12-07; the CLAUDE.md trap). An update with no
+    ``value`` in it, such as ``_UNTOUCHED``, has nothing to lose and may be kept.
+    """
+    return gr.update(value=None, visible=False)
+
+
 # The composer's primary action, in its two states. Visibility *and*
 # interactivity: only one of the two is ever on screen, and the one that is not
 # is also disabled, so a keyboard shortcut aimed at a hidden Stop finds a
 # control that refuses rather than one that quietly cancels nothing.
-SENT = gr.update(value=None, visible=False)
-"""What the composer's picture chip becomes once the message carrying it has gone.
-
-Emptied *and* taken out of the layout, which is one update rather than two
-because they are one fact: a chip with nothing in it is a gap beside the
-composer, and a chip still holding the picture that has just been sent is a
-picture the next message would carry again without anybody asking for it.
-"""
-
 BUSY = (gr.update(visible=False, interactive=False), gr.update(visible=True, interactive=True))
 IDLE = (gr.update(visible=True, interactive=True), gr.update(visible=False, interactive=True))
 """Send and Stop, as ``(send, stop)`` pairs, for the two states Python knows about.
