@@ -24,8 +24,15 @@ because every one of them rests on something Gradio or the browser decides:
   front of the address Python gave it: without a slash of its own the address
   was ``http://host:portfile=...``, the picture never loaded, and the browser
   drew Gradio's alternative text, "bot avatar", cut to the circle;
-* the edit pop-up's picture is the one Gradio draws in the edit row's chip,
-  which arrives with the row;
+* Edit opens no pop-up: the edit row in the send box's place is the editor
+  since 2026-12-07 ("lets remove that edit pop up ... edits take place in the
+  normal prompt input field, and when done editing, whatever was in there
+  before gets returned"), and the message editor's script is on the page as
+  Forge puts it there, so a pop-up that still opened would be seen; the
+  message's words are in the row's box at the typing size with the keyboard at
+  their end, its picture is the one Gradio draws in the row's chip, which
+  arrives with the row, and Cancel gives the send box back with the words typed
+  into it before -- the composer only put out of sight while the row shows;
 * the thread's earlier pictures are said in a few quiet words in the tools row
   -- no thumbnails, and the words whole or the count alone, by the room a
   container query finds -- and hidden by a ``:has()`` rule while a picture
@@ -52,8 +59,8 @@ because every one of them rests on something Gradio or the browser decides:
   Gradio column whose share Gradio writes inline, buttons whose widths Gradio
   writes inline, and on a phone 360 pixels wide a row that has to give way
   somewhere: the words about the earlier pictures do, never Send or the
-  picture. The edit row behind the edit pop-up is laid out the same way, with
-  Save where Send is.
+  picture. The edit row, in the send box's place, is laid out the same way,
+  with Save where Send is.
 
 This builds the panel itself (``mc_llm_chat_panel.build()``) inside
 ``#mc-llm-studio`` with the real ``javascript/llm_studio.js``,
@@ -69,10 +76,10 @@ Run by ``tests/test_llm_studio_text_size_live.py`` in the interpreter
     <venv>/bin/python tests/live/llm_studio_text_size_live.py
 
 With ``MC_LIVE_SHOTS`` naming a folder, it leaves screenshots there to look at:
-the tab at rest, with the sizes chosen, the sliders open, a long message, the
-edit pop-up, a picture picked, sent, a Send held while its picture uploads, the
-dark theme and two phones -- empty, typed into, editing and with a picture
-picked. It prints one JSON object and exits 0 only when every check held.
+the tab at rest, with the sizes chosen, the sliders open, a long message, a
+message being edited, a picture picked, sent, a Send held while its picture
+uploads, the dark theme and two phones -- empty, typed into, editing and with a
+picture picked. It prints one JSON object and exits 0 only when every check held.
 
 The model is a stand-in that sees pictures, answers "I see it." and counts the
 pictures each request carried; nothing else of the extension is.
@@ -146,6 +153,9 @@ LONG = ("I would like to write a longer message this time, the kind that wraps a
         "several lines of the box, to see the box grow with it the way a messaging "
         "application's does, line by line, until it reaches its share of the screen "
         "and then scrolls inside itself while the conversation above it gives way. ") * 3
+
+DRAFT = "A new message, half written when Edit is pressed"
+"""Words in the send box when a message is edited, there again after."""
 
 
 def thread(data: Path) -> str:
@@ -512,23 +522,35 @@ BOX = """() => {
             window: innerHeight};
 }"""
 
-# The message editor's pop-up.
-EDITOR = """() => {
-    const dialog = document.querySelector('dialog.mc-message-editor');
-    if (!dialog || !dialog.open) return {open: false};
-    const figure = dialog.querySelector('.mc-message-editor-figure');
-    const picture = dialog.querySelector('.mc-message-editor-picture');
-    const text = dialog.querySelector('.mc-message-editor-text');
-    const f = figure.getBoundingClientRect(), t = text.getBoundingClientRect();
-    return {open: true, figure: !figure.hidden && figure.getClientRects().length > 0,
-            loaded: picture.complete && picture.naturalWidth > 0,
-            src: picture.getAttribute('src') || '',
-            picture: [Math.round(picture.getBoundingClientRect().width),
-                      Math.round(picture.getBoundingClientRect().height)],
-            above: f.bottom <= t.top + 1, missing: figure.classList.contains('mc-message-editor-figure-missing'),
-            font: parseFloat(getComputedStyle(text).fontSize), words: text.value,
-            fits: dialog.getBoundingClientRect().bottom <= innerHeight + 1};
+# Editing in the send box's place: whether a pop-up opened, which of the edit
+# row and the composer shows, the row's box -- its words, the keyboard and the
+# caret, its size -- the message's picture in the row's chip, and the send
+# box's words, kept while the row shows.
+EDITING = """() => {
+    const shown = (node) => !!node && node.getClientRects().length > 0;
+    const row = document.getElementById('mc-llm-chat-edit');
+    const box = document.querySelector('#mc-llm-chat-editor textarea');
+    const send = document.querySelector('#mc-llm-chat-message textarea');
+    const picture = document.querySelector('#mc-llm-chat-edit-image img');
+    const p = shown(picture) ? picture.getBoundingClientRect() : null;
+    return {dialog: !!document.querySelector('dialog.mc-message-editor[open]'),
+            row: shown(row), composer: shown(document.getElementById('mc-llm-chat-composer')),
+            words: box ? box.value : null, focused: !!box && document.activeElement === box,
+            caret: box ? [box.selectionStart, box.selectionEnd] : null,
+            font: box ? parseFloat(getComputedStyle(box).fontSize) : null,
+            loaded: !!picture && picture.complete && picture.naturalWidth > 0,
+            picture: p ? [Math.round(p.width), Math.round(p.height)] : null,
+            fits: shown(row) && row.getBoundingClientRect().bottom <= innerHeight + 1,
+            draft: send ? send.value : null};
 }"""
+
+# The row is drawn and the message's picture is in its chip.
+EDIT_PICTURE = ("() => { const i = document.querySelector('#mc-llm-chat-edit-image img');"
+                " return !!i && i.complete && i.naturalWidth > 0; }")
+
+# The row is put away.
+EDIT_GONE = ("() => { const r = document.getElementById('mc-llm-chat-edit');"
+             " return !r || !r.offsetParent; }")
 
 # The composer: the box and the tools row under it, where each control is, and
 # whether the row fits its width.
@@ -554,8 +576,8 @@ LAYOUT = """() => {
             resize: style.resize};
 }"""
 
-# The edit row behind the message editor's dialog: laid out as the composer
-# is, what the row is said over its box.
+# The edit row, in the send box's place: laid out as the composer is, what the
+# row is said over its box.
 EDIT_LAYOUT = """() => {
     const at = (node) => {
         if (typeof node === 'string') node = document.getElementById(node);
@@ -756,28 +778,29 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
             page.keyboard.press("Backspace")
             page.evaluate(FRAMES, 3)
             found["box_emptied"] = page.evaluate(BOX)
-            page.evaluate("() => document.activeElement && document.activeElement.blur()")
 
-            # Edit the message that carries the picture: the pop-up shows it.
+            # Edit the message that carries the picture, with a new one half
+            # written in the send box: no pop-up -- the row in the send box's
+            # place holds the message's words, the keyboard and its picture --
+            # and Cancel gives the send box back with the words in it.
+            page.fill("#mc-llm-chat-message textarea", DRAFT)
+            page.evaluate("() => document.activeElement && document.activeElement.blur()")
             page.click('#mc-llm-chat-transcript button[data-testid="user"] >> nth=1 '
                        '>> text=What is in this picture?')
             page.wait_for_function(ROW_OPEN, timeout=5000)
             page.click('#mc-llm-chat-transcript .mc-llm-message-actions:not([hidden]) '
                        'button[data-action="edit"]')
-            page.wait_for_selector("dialog.mc-message-editor[open]", timeout=10000)
-            page.wait_for_function(
-                "() => { const p = document.querySelector('dialog.mc-message-editor .mc-message-editor-picture');"
-                " return p && p.complete && p.naturalWidth > 0; }", timeout=10000)
+            page.wait_for_function(EDIT_PICTURE, timeout=10000)
             page.evaluate(FRAMES, 2)
-            found["editor"] = page.evaluate(EDITOR)
+            found["editor"] = page.evaluate(EDITING)
             found["edit_row"] = page.evaluate(EDIT_LAYOUT)
-            shoot(page, "5-edit-pop-up")
-            page.click("dialog.mc-message-editor .mc-message-editor-cancel")
-            page.wait_for_function("() => !document.querySelector('dialog.mc-message-editor[open]')",
-                                   timeout=5000)
-            page.wait_for_function("() => { const r = document.getElementById('mc-llm-chat-edit');"
-                                   " return !r || !r.offsetParent; }", timeout=10000)
-            found["editor_closed"] = True
+            shoot(page, "5-editing")
+            page.click("#mc-llm-chat-edit-cancel")
+            page.wait_for_function(EDIT_GONE, timeout=10000)
+            page.evaluate(FRAMES, 2)
+            found["editor_closed"] = page.evaluate(EDITING)
+            page.fill("#mc-llm-chat-message textarea", "")
+            page.evaluate("() => document.activeElement && document.activeElement.blur()")
 
             # A picture picked: in the row at once, as tall as its buttons; the
             # line has nothing true to say under "the last one" until it is
@@ -887,17 +910,15 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
                 small.wait_for_function(ROW_OPEN, timeout=5000)
                 small.tap('#mc-llm-chat-transcript .mc-llm-message-actions:not([hidden]) '
                           'button[data-action="edit"]')
-                small.wait_for_selector("dialog.mc-message-editor[open]", timeout=10000)
-                small.wait_for_function("() => { const i = document.querySelector("
-                                        "'#mc-llm-chat-edit-image img');"
-                                        " return i && i.complete && i.naturalWidth > 0; }",
-                                        timeout=10000)
+                small.wait_for_function(EDIT_PICTURE, timeout=10000)
                 small.evaluate(FRAMES, 2)
                 seen["edit_row"] = small.evaluate(EDIT_LAYOUT)
+                seen["editing"] = small.evaluate(EDITING)
                 shoot(small, f"10-phone-edit-{width}")
-                small.tap("dialog.mc-message-editor .mc-message-editor-cancel")
-                small.wait_for_function("() => { const r = document.getElementById('mc-llm-chat-edit');"
-                                        " return !r || !r.offsetParent; }", timeout=10000)
+                small.tap("#mc-llm-chat-edit-cancel")
+                small.wait_for_function(EDIT_GONE, timeout=10000)
+                small.evaluate(FRAMES, 2)
+                seen["cancelled"] = small.evaluate(EDITING)
                 with small.expect_file_chooser(timeout=10000) as chooser:
                     small.tap("#mc-llm-chat-attach")
                 chooser.value.set_files(str(data / "upload.png"))
@@ -935,7 +956,6 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
     short, refit = found.get("box_short") or {}, found.get("box_refit") or {}
     long_ = found.get("box_long") or {}
     heights = found.get("box_heights") or []
-    editor = found.get("editor") or {}
     hint = found.get("hint") or {}
     empty_chip, picked = found.get("chip_empty") or {}, found.get("chip_picked") or {}
 
@@ -991,6 +1011,26 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
                 and cancel[2] <= save[0] and abs(save[2] - tools[2]) <= 2
                 and seen["overflow"] <= 1 and save[2] <= seen["window"]
                 and seen["radius"] > 4 and near(seen["font"], typing))
+
+    def edited_in_place(seen, typing, draft) -> bool:
+        """Edit opened no pop-up: the row in the send box's place and the send
+        box out of sight with its words still in it, the message's words in
+        the row's box with the keyboard at their end, at the typing size, its
+        picture in the row's chip, and the row inside the window."""
+        seen = seen or {}
+        words = "What is in this picture?"
+        return (seen.get("dialog") is False and seen.get("row") is True
+                and seen.get("composer") is False and seen.get("draft") == draft
+                and seen.get("words") == words and seen.get("focused") is True
+                and seen.get("caret") == [len(words), len(words)]
+                and near(seen.get("font"), typing) and seen.get("loaded") is True
+                and min(seen.get("picture") or [0]) >= 16 and seen.get("fits") is True)
+
+    def given_back(seen, draft) -> bool:
+        """Cancel: the row away, and the send box back with what was in it."""
+        seen = seen or {}
+        return (seen.get("dialog") is False and seen.get("row") is False
+                and seen.get("composer") is True and seen.get("draft") == draft)
 
     def inside(inner, outer, slack: int = 1) -> bool:
         return bool(inner) and bool(outer) and inner[0] >= outer[0] - slack \
@@ -1175,13 +1215,16 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
                     and said_whole(seen.get("hint_picture") or {})
                     and in_the_row(seen.get("chip") or {})
                     for seen in found["phones"].values()),
-        "Edit shows the message's picture in the pop-up, above its words, at the typing size":
-            editor.get("open") is True and editor.get("figure") is True
-            and editor.get("loaded") is True and editor.get("missing") is False
-            and editor.get("above") is True and min(editor.get("picture") or [0]) >= 40
-            and near(editor.get("font"), TYPING_AGAIN)
-            and editor.get("words") == "What is in this picture?" and editor.get("fits") is True,
-        "Cancel puts the pop-up and the edit row away": found.get("editor_closed") is True,
+        "Edit opens no pop-up: the message's words are in the box in the send box's place, "
+        "the keyboard at their end, at the typing size, and its picture in the row's chip":
+            edited_in_place(found.get("editor"), TYPING_AGAIN, DRAFT),
+        "Cancel puts the edit row away and gives the send box back with what was in it":
+            given_back(found.get("editor_closed"), DRAFT),
+        "on a phone too, Edit opens no pop-up, and Cancel gives back the words typed before it":
+            set(found.get("phones") or {}) == {412, 360}
+            and all(edited_in_place(seen.get("editing"), 20, LONG[:260])
+                    and given_back(seen.get("cancelled"), LONG[:260])
+                    for seen in found["phones"].values()),
         "the sizes are this browser's, kept across a reload":
             near((found.get("after_reload") or {}).get("reply"), MESSAGES)
             and near((found.get("after_reload") or {}).get("typing"), TYPING_AGAIN),

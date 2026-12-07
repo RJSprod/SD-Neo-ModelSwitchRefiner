@@ -1,13 +1,14 @@
-"""Enter is a new line in LLM Studio's Conversation, on a real Gradio 4.40 page: ``tests/live/llm_studio_enter_live.py``.
+"""Enter sends in LLM Studio's Conversation, and a message is edited in the send box's place, on a real Gradio 4.40 page: ``tests/live/llm_studio_enter_live.py``.
 
 Opt-in, like ``tests/test_llm_studio_live.py``, whose interpreter check it
 shares: the suite's own interpreter has a stand-in Gradio, so the live script
 runs in the interpreter ``MC_GRADIO_PYTHON`` names -- a venv with Gradio
 4.40.0, its pins and Playwright -- and this file skips without one. Run it
-whenever the keys of the Conversation's boxes change, its edit pop-up's keys,
-or the way the page keeps Enter from Gradio: Gradio's own key handler on the
-text area, a real key's way to it and the browser's line break are what decide
-it, and the node harnesses have none of the three.
+whenever the keys of the Conversation's boxes change, how an edit begins and
+ends in the send box's place, or what the page puts between a key and Gradio:
+Gradio's own key handler on the text area, a real key's way to it, the
+browser's line break and the row Gradio shows and hides are what decide it, and
+the node harnesses have none of the four.
 """
 import json
 import subprocess
@@ -22,7 +23,7 @@ LIVE = ROOT / "tests" / "live" / "llm_studio_enter_live.py"
 
 
 @pytest.mark.parametrize("bundle", BUNDLES)
-def test_enter_is_a_new_line_and_ctrl_enter_sends(bundle):
+def test_enter_sends_and_a_message_is_edited_in_the_send_box_s_place(bundle):
     python = _interpreter()
     environment = _environment(bundle)
     run = subprocess.run([python, str(LIVE)], capture_output=True, text=True, timeout=900,

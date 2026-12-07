@@ -494,7 +494,16 @@ class TestLLMStudiosSizes:
         assert found["reset"] == [["send box", "input", False], ["edit box", "input", False]]
 
 
-# -- the message editor's picture and typing size, from LLM Studio ---------- #
+# -- the edit row, the editor since 2026-12-07 ------------------------------- #
+#
+# LLM Studio's Edit handed the message editor's dialog the message's picture and
+# the typing size from here until 2026-12-07, when the row in the send box's
+# place became the editor ("now that we have a pretty good edit view thanks to
+# text resize, lets remove that edit pop up ... edits take place in the normal
+# prompt input field"): the picture is the row's own chip, drawn by the server,
+# and the words are typed in the row's box at the typing size, which the
+# stylesheet gives it with the send box's (tests/test_llm_studio_text_size.py)
+# and which a new size fits again (TestLLMStudiosSizes, above).
 
 EDIT = """
 const editRow = stage.appendChild(make("div", "mc-llm-chat-edit"));
@@ -507,50 +516,15 @@ window.mcMessageEditor = {open(options) { opened.push(options); return true; }};
 """
 
 
-class TestTheEditPopUp:
-    def test_it_is_handed_the_message_s_picture_and_the_typing_size(self):
+class TestTheEditRowIsTheEditor:
+    def test_nothing_is_handed_to_the_dialog_and_the_row_s_box_takes_the_keyboard(self):
         found = studio_run("""
-            const options = opened[0];
-            options.picture.load().then((address) => console.log(JSON.stringify({
-                opened: opened.length, text: options.text, size: options.textSize,
-                alt: options.picture.alt, address})));
+            console.log(JSON.stringify({opened: opened.length, focused: focused === field,
+                                        typing: root().typing}));
         """, before=EDIT + """
             const shown = chip.appendChild(make("img"));
             shown.setAttribute("src", "/file=/chats/picture.png");
             store["mc-text-size:llm-studio:typing"] = "20";
         """)
 
-        assert found["opened"] == 1 and found["text"] == "the words"
-        assert found["size"] == 20
-        assert found["alt"] == "This message’s picture"
-        assert found["address"] == "/file=/chats/picture.png"
-
-    def test_a_message_without_a_picture_has_none_in_the_pop_up(self):
-        found = studio_run("""
-            console.log(JSON.stringify({picture: opened[0].picture, size: opened[0].textSize}));
-        """, before=EDIT + """
-            chip.shown = false;
-        """)
-
-        assert found == {"picture": None, "size": 0}
-
-    def test_a_picture_drawn_a_moment_after_the_row_is_waited_for(self):
-        found = studio_run("""
-            const waiting = opened[0].picture.load();
-            const late = chip.appendChild(make("img"));
-            late.setAttribute("src", "/file=/late.png");
-            mutate();
-            waiting.then((address) => console.log(JSON.stringify({address})));
-        """, before=EDIT)
-
-        assert found == {"address": "/file=/late.png"}
-
-    def test_a_picture_never_drawn_is_given_up_on(self):
-        found = studio_run("""
-            const waiting = opened[0].picture.load();
-            timers.filter(Boolean).forEach((fn) => fn());
-            waiting.then(() => console.log(JSON.stringify({refused: false})),
-                         () => console.log(JSON.stringify({refused: true})));
-        """, before=EDIT)
-
-        assert found == {"refused": True}
+        assert found == {"opened": 0, "focused": True, "typing": "20px"}

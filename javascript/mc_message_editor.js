@@ -1,12 +1,16 @@
 // Model Chain -- the message editor.
 //
-// One small dialog for editing a message, shared by the two places a message
-// can be edited from: LLM Studio's Conversation tab and the Forge Assistant's
-// panel. Asked for in one sentence: "when i choose to edit, i want a simple
-// pop up. It should have the current text in an input field, cancel, and a
-// done button." So that is the whole of it -- a heading saying whose message,
-// the words in a box, Cancel and Done -- and whoever opened it says what Done
-// means.
+// One small dialog for editing a message, the Forge Assistant's panel's. Asked
+// for in one sentence: "when i choose to edit, i want a simple pop up. It
+// should have the current text in an input field, cancel, and a done button."
+// So that is the whole of it -- a heading saying whose message, the words in a
+// box, Cancel and Done -- and whoever opened it says what Done means. LLM
+// Studio's Conversation opened it too, over its edit row, until 2026-12-07,
+// when that row became the editor at the user's word ("now that we have a
+// pretty good edit view thanks to text resize, lets remove that edit pop up
+// ... edits take place in the normal prompt input field"): the row is in the
+// send box's place, the send box's draft kept behind it. The panel has no
+// such row, and keeps this.
 //
 // Why a dialog of our own and not the browser's
 // ---------------------------------------------
@@ -29,17 +33,15 @@
 // the bottom, leaves it alone. The box grows with the words up to what the
 // glass leaves for it and scrolls past that.
 //
-// Keys: Enter is Done, Shift+Enter starts a new line, Escape is Cancel -- or,
-// for an opener that asks for `enter: "newline"`, Enter starts a new line,
-// Shift or not, and Ctrl/Cmd+Enter is Done. A composition in progress (an IME)
-// owns its own Enter. Ctrl/Cmd+Enter goes no further than the box either way:
-// Forge's script.js presses the tab's Generate on it from the document, behind
-// the dialog.
+// Keys: Enter is Done, Shift+Enter starts a new line, Escape is Cancel. A
+// composition in progress (an IME) owns its own Enter. Ctrl/Cmd+Enter is Done
+// too, and goes no further than the box: Forge's script.js presses the tab's
+// Generate on it from the document, behind the dialog.
 //
 // The contract with whoever opens it
 // ----------------------------------
 //   window.mcMessageEditor.open({title, text, placeholder, done, cancel,
-//                                picture, textSize, enter})
+//                                picture, textSize})
 //
 // `picture` is the message's picture, shown above the words (2026-12-06:
 // "add the attached image to the edit pop up when i edit a message i
@@ -56,12 +58,6 @@
 // conversation's own typing size, so the box an edit is typed in is the box
 // the message was typed in. Never under 16 (a phone zooms the page for a
 // smaller box); left out, the page's own size.
-//
-// `enter` is what Enter does in the box: `"done"`, the default, or
-// `"newline"` -- LLM Studio's Conversation asks for that (2026-12-07: "for the
-// input fields for the conversation view in llm studio, please make it so
-// enter is new line ... the flyout menu can stay how it is"), and the hint
-// under the box says which.
 //
 // `done(text)` is called with the box's words and may answer at once or with
 // a promise. An answer of `{ok: false, message}` keeps the dialog open with
@@ -91,10 +87,6 @@
     // is tapped.
     const TEXT_FLOOR = 16;
     const TEXT_CEILING = 48;
-    // What the line under the box says about the keys, for each way Enter
-    // can go.
-    const DONE_HINT = "Enter is Done. Shift+Enter starts a new line.";
-    const NEW_LINE_HINT = "Enter starts a new line. Ctrl+Enter is Done.";
 
     function make(tag, className, text) {
         const node = document.createElement(tag);
@@ -136,9 +128,6 @@
         // the first's.
         this.pictureTicket = 0;
         this.pictureMissing = null;
-        // Whether Enter starts a new line, the opener's `enter: "newline"`,
-        // rather than being Done.
-        this.newLines = false;
     }
 
     Editor.prototype.isOpen = function () {
@@ -157,8 +146,6 @@
         c.text.value = String(options.text === undefined || options.text === null
             ? "" : options.text);
         c.text.placeholder = options.placeholder || "";
-        this.newLines = options.enter === "newline";
-        c.hint.textContent = this.newLines ? NEW_LINE_HINT : DONE_HINT;
         this.setTextSize(options.textSize);
         this.showPicture(options.picture);
         this.note("", "info");
@@ -397,16 +384,14 @@
     Editor.prototype.keyed = function (event) {
         if (event.isComposing || event.keyCode === 229) return;   // IME
         if (event.key !== "Enter") return;
-        const chord = event.ctrlKey || event.metaKey;
-        if (chord) {
+        if (event.ctrlKey || event.metaKey) {
             // Forge's script.js presses the tab's Generate on Ctrl+Enter from
             // the document: this one is the dialog's.
             event.stopPropagation();
         }
-        // Enter alone is a new line when the opener asked for that, and
-        // Shift+Enter always is: the browser's own. Otherwise Enter, and Ctrl
-        // or Cmd with it, is Done.
-        if (this.newLines ? !chord : event.shiftKey) return;
+        // Shift+Enter is the browser's own new line. Enter, and Ctrl or Cmd
+        // with it, is Done.
+        if (event.shiftKey) return;
         event.preventDefault();
         this.done();
     };
@@ -454,7 +439,8 @@
         text.addEventListener("keydown", (event) => this.keyed(event));
         sheet.appendChild(text);
 
-        const hint = make("p", "mc-message-editor-hint", DONE_HINT);
+        const hint = make("p", "mc-message-editor-hint",
+                          "Enter is Done. Shift+Enter starts a new line.");
         sheet.appendChild(hint);
         const note = make("p", "mc-message-editor-note");
         note.setAttribute("role", "status");

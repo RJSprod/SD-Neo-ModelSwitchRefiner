@@ -1,9 +1,11 @@
 """The message editor's dialog, executed rather than read.
 
-One dialog for editing a message, shared by LLM Studio's Conversation tab and
-the Forge Assistant's panel: "a simple pop up ... current text in an input
-field, cancel, and a done button ... not full screen, make it reasonable, and
-responsive to the browser available space so it also looks good on mobile."
+One dialog for editing a message, the Forge Assistant panel's: "a simple pop up
+... current text in an input field, cancel, and a done button ... not full
+screen, make it reasonable, and responsive to the browser available space so it
+also looks good on mobile." LLM Studio's Conversation tab opened it too until
+2026-12-07, when its edit row in the send box's place became its editor ("lets
+remove that edit pop up", docs/07 §61; ``tests/test_llm_studio_js.py``).
 
 What is worth running is the contract with whoever opens it -- what Done and
 Cancel hand back, what a refused save leaves, what a second open does to the
@@ -291,8 +293,8 @@ class TestKeys:
     def test_ctrl_enter_goes_no_further_than_the_box(self):
         """Forge's script.js presses the tab's Generate on Ctrl+Enter from the
         document, behind the dialog -- over Txt2Img, the panel's Edit would
-        have generated as it saved. Either way Enter goes, and only with Ctrl
-        or Cmd."""
+        have generated as it saved. Only with Ctrl or Cmd, Shift or not: a
+        Shift+Ctrl+Enter breaks the line and is still the dialog's."""
         found = run_dialog("""
             const stopped = [];
             const key = (name, over) => Object.assign({key: "Enter", preventDefault() {},
@@ -301,71 +303,29 @@ class TestKeys:
             it().keyed(key("plain", {}));
             editor.open(request());
             it().keyed(key("ctrl", {ctrlKey: true}));
-            editor.open(request({enter: "newline"}));
-            it().keyed(key("plain-newline", {}));
-            it().keyed(key("meta-newline", {metaKey: true}));
-            settle().then(() => console.log(JSON.stringify(stopped)));
-        """)
-
-        assert found == ["ctrl", "meta-newline"]
-
-
-class TestEnterAsANewLine:
-    """LLM Studio's Conversation asks for it (2026-12-07: "for the input
-    fields for the conversation view in llm studio, please make it so enter is
-    new line ... the flyout menu can stay how it is"): Enter, Shift or not, is
-    the browser's new line, and Ctrl/Cmd+Enter is Done."""
-
-    def test_enter_is_a_new_line_and_ctrl_or_cmd_enter_is_done(self):
-        found = run_dialog("""
-            const prevented = [];
-            const key = (name, over) => Object.assign({key: "Enter",
-                preventDefault() { prevented.push(name); }, stopPropagation() {}}, over);
-            editor.open(request({enter: "newline"}));
-            it().keyed(key("plain", {}));
-            it().keyed(key("shift", {shiftKey: true}));
-            it().keyed(key("ime", {isComposing: true, ctrlKey: true}));
-            const early = {open: editor.isOpen(), log: log.slice(), prevented: prevented.slice()};
-            it().keyed(key("ctrl", {ctrlKey: true}));
-            settle().then(() => {
-                const ctrl = {open: editor.isOpen(), log: log.slice()};
-                editor.open(request({enter: "newline", text: "again"}));
-                it().keyed(key("meta", {metaKey: true}));
-                return settle().then(() => console.log(JSON.stringify(
-                    {early, ctrl, meta: log.slice(1), prevented})));
-            });
-        """)
-
-        assert found["early"] == {"open": True, "log": [], "prevented": []}
-        assert found["ctrl"] == {"open": False, "log": [["done", "make it top down view"]]}
-        assert found["meta"] == [["done", "again"]]
-        assert found["prevented"] == ["ctrl", "meta"]
-
-    def test_the_line_under_the_box_says_which_way_enter_goes(self):
-        found = run_dialog("""
-            editor.open(request({enter: "newline"}));
-            const newline = c().hint.textContent;
-            editor.cancel();
             editor.open(request());
-            const done = c().hint.textContent;
-            console.log(JSON.stringify({newline, done}));
+            it().keyed(key("meta", {metaKey: true}));
+            editor.open(request());
+            it().keyed(key("shift-ctrl", {shiftKey: true, ctrlKey: true}));
+            it().keyed(key("shift", {shiftKey: true}));
+            settle().then(() => console.log(JSON.stringify({stopped, open: editor.isOpen()})));
         """)
 
-        assert found == {"newline": "Enter starts a new line. Ctrl+Enter is Done.",
-                         "done": "Enter is Done. Shift+Enter starts a new line."}
+        assert found == {"stopped": ["ctrl", "meta", "shift-ctrl"], "open": True}
 
-    def test_an_open_that_does_not_ask_has_enter_as_done_again(self):
-        """The panel's Edit after LLM Studio's: the dialog is one, and what
-        the last opener asked for is not the next one's."""
+    def test_the_line_under_the_box_says_enter_is_done(self):
+        """Enter was a new line in it for LLM Studio's Conversation for one day
+        (2026-12-07), until LLM Studio's Edit stopped opening it at all; the
+        panel's keeps Enter as Done."""
         found = run_dialog("""
             editor.open(request({enter: "newline"}));
-            editor.cancel();
-            editor.open(request({text: "the panel's"}));
+            const hint = c().hint.textContent;
             it().keyed({key: "Enter", preventDefault() {}, stopPropagation() {}});
-            settle().then(() => console.log(JSON.stringify({open: editor.isOpen(), log})));
+            settle().then(() => console.log(JSON.stringify({hint, open: editor.isOpen(), log})));
         """)
 
-        assert found == {"open": False, "log": [["cancel"], ["done", "the panel's"]]}
+        assert found == {"hint": "Enter is Done. Shift+Enter starts a new line.",
+                         "open": False, "log": [["done", "make it top down view"]]}
 
 
 class TestFittingTheGlass:

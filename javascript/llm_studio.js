@@ -20,8 +20,9 @@
 //   * a status line that says something is in progress counts the seconds it
 //     has been in progress for;
 //   * the WebUI's footer is taken off the page, if the setting says so;
-//   * Edit opens the message editor's dialog over the edit row, and hands the
-//     row the words back.
+//   * Edit puts the message's words in the box in the send box's place, with
+//     the keyboard in it, and gives the send box the keyboard back after an
+//     edit ended from its keys.
 //
 // The counter is the one that has to justify itself, because the server could
 // in principle have written the number. It could not have kept writing it: a
@@ -168,12 +169,17 @@
 
     // -- Ctrl+Enter to submit, Escape to stop ------------------------------ //
 
-    // The Conversation's other boxes with an action of their own, which is
-    // Ctrl/Cmd+Enter's since Enter there is a new line (`onConversationEnter`,
-    // below): the edit row's Save and Start reply with's Set. Neither has a
-    // Stop, so Escape there is the page's own.
+    // The Conversation's other boxes with a button of their own: the edit
+    // row's Save and Start reply with's Set. Both are one line tall, so Enter
+    // there is Gradio's, as in the send box -- the button, and Shift+Enter a
+    // new line -- and Ctrl/Cmd+Enter is the button as well, as in every
+    // composer, and kept from Forge's own Ctrl+Enter, which presses the tab's
+    // Generate from the document. Escape in the edit row's box is its Cancel,
+    // as it was in the message editor's dialog the row stands in for since
+    // 2026-12-07 (`wireEditRow`); Start reply with has no Escape of its own.
     const CONVERSATION_ACTIONS = [
-        {composer: "mc-llm-chat-editor", submit: "mc-llm-chat-edit-save"},
+        {composer: "mc-llm-chat-editor", submit: "mc-llm-chat-edit-save",
+         cancel: "mc-llm-chat-edit-cancel"},
         {composer: "mc-llm-chat-start-text", submit: "mc-llm-chat-start-set"},
     ];
 
@@ -189,68 +195,25 @@
                 // Ctrl/Cmd+Enter submits from any composer, however tall it
                 // is, as a click on its button -- so a Send whose picture is
                 // still uploading waits for it (`onSendPress`). Plain Enter is
-                // a new line in every box of the Conversation
-                // (`onConversationEnter`), and the host's elsewhere: Gradio
-                // breaks the line in a box declared taller than one line,
-                // which every other workspace's composer is.
+                // left to the host: Gradio submits a box declared one line
+                // tall -- the Conversation's -- and breaks the line in the
+                // taller ones, which is what a composer somebody is writing a
+                // paragraph in should do.
                 if (press(panel.submit)) {
                     event.preventDefault();
                     event.stopPropagation();
                 }
             } else if (event.key === "Escape") {
-                if (press(panel.stop)) {
+                // An Escape that ends a composition (an IME's) is the
+                // composition's, and gives up nothing.
+                if (event.isComposing || event.keyCode === 229) return;
+                const target = panel.stop || panel.cancel;
+                if (target && press(target)) {
                     event.preventDefault();
                     event.stopPropagation();
                 }
             }
         });
-    }
-
-    // -- Enter is a new line in the Conversation ---------------------------- //
-
-    // "for the input fields for the conversation view in llm studio, please
-    // make it so enter is new line. i never want to send by pressing enter on
-    // this page. the flyout menu can stay how it is." (2026-12-07)
-    //
-    // Gradio 4.40 hears Enter in a text box as a `keypress` on the box
-    // (Textbox.svelte's `handle_keypress`): in a box declared one line tall --
-    // the send box, Start reply with -- Enter submits, and in a taller one
-    // Shift+Enter does, cancelling the key either way, so no line is broken.
-    // So the boxes words are written in -- the send box, the edit row's and
-    // Start reply with's -- never hand Enter to Gradio: its keypress is
-    // stopped on the window's capture phase, before Gradio's listener on the
-    // box, and nothing is cancelled -- the browser breaks the line, Shift or
-    // not. What Enter did is Ctrl/Cmd+Enter's: Send from the send box, Save
-    // from the edit row's, Set from Start reply with's (`wireComposer`), each
-    // a click on its button. The message editor opened from here takes Enter
-    // as a new line too (`openEditor`). The boxes of one line by intent keep
-    // Gradio's Enter: a thread's title, an emotion's line and the search are
-    // an `<input>`, and a character's name and yours are drawn as a text area
-    // one line tall -- Gradio's default -- where a line break would end up in
-    // the name; none of them sends a message. The Forge Assistant's panel is
-    // not on this page and keeps its Enter.
-    const NEW_LINE_BOXES = ["mc-llm-chat-message", "mc-llm-chat-editor",
-                            "mc-llm-chat-start-text"];
-    let enterWired = false;
-
-    function newLineBox(target) {
-        if (!target) return false;
-        for (let index = 0; index < NEW_LINE_BOXES.length; index += 1) {
-            const holder = byId(NEW_LINE_BOXES[index]);
-            if (holder && (holder === target || holder.contains(target))) return true;
-        }
-        return false;
-    }
-
-    function onConversationEnter(event) {
-        if (event.key !== "Enter" || !newLineBox(event.target)) return;
-        event.stopImmediatePropagation();
-    }
-
-    function wireEnter() {
-        if (enterWired) return;
-        enterWired = true;
-        window.addEventListener("keypress", onConversationEnter, true);
     }
 
     // -- follow a streaming reply ------------------------------------------ //
@@ -2154,19 +2117,19 @@
     // i see that the previous image is attached" (2026-12-07), a picture going
     // again with message after message -- was the server's clear, which
     // emptied the chip only once after a start (mc_llm_chat_panel._sent, the
-    // CLAUDE.md trap). So a press of Send -- a click, or the click
-    // Ctrl/Cmd+Enter makes (wireComposer) -- or of the edit row's Save --
-    // pressed by hand, by Ctrl/Cmd+Enter in its box, or by the message
-    // editor's Done -- made while its chip uploads, is held, the button saying
-    // that it waits, and made again once the picture is in. Every one of them
-    // is a click: Enter alone sends nothing on this page since 2026-12-07
-    // (`onConversationEnter`), and until then this held its key as well. A
-    // second press while it waits adds nothing. An upload that ends with no
+    // CLAUDE.md trap). So a press of Send -- a click, Enter in its one-line
+    // box, the click Ctrl+Enter makes (wireComposer) -- or of the edit row's
+    // Save -- a click, Enter in its box, one line tall like the send box
+    // since 2026-12-07, or Ctrl+Enter -- made while its chip uploads, is held,
+    // the button saying that it waits, and made again once the picture is in.
+    // A second press while it waits adds nothing. An upload that ends with no
     // picture sends nothing and says so; one still going at the deadline lets
     // the press go, sends nothing and says so, and Send can be pressed again.
     const HOLDS = [
-        {send: "mc-llm-chat-send", chip: "mc-llm-chat-image", name: "Send"},
-        {send: "mc-llm-chat-edit-save", chip: "mc-llm-chat-edit-image", name: "Save"},
+        {send: "mc-llm-chat-send", box: "mc-llm-chat-message", chip: "mc-llm-chat-image",
+         name: "Send"},
+        {send: "mc-llm-chat-edit-save", box: "mc-llm-chat-editor",
+         chip: "mc-llm-chat-edit-image", name: "Save"},
     ];
     const UPLOAD_WAIT_MS = 120000;
     // How long the chip has to stay without its progress before the picture
@@ -2190,6 +2153,15 @@
         return null;
     }
 
+    function holdOfBox(target) {
+        if (!target) return null;
+        for (let index = 0; index < HOLDS.length; index += 1) {
+            const holder = HOLDS[index].box ? byId(HOLDS[index].box) : null;
+            if (holder && (holder === target || holder.contains(target))) return HOLDS[index];
+        }
+        return null;
+    }
+
     // Whether a press of this hold's button waits: a picture on its way, or a
     // press already waiting for one. (Not `held`: that is the dock's, above,
     // and a second declaration in this file would be the only one.)
@@ -2203,6 +2175,26 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         holdUntilUploaded(hold);
+    }
+
+    // Gradio sends from a box it drew one line tall -- the send box, the edit
+    // row's -- on Enter, Ctrl or not, which it hears as a `keypress`: a
+    // cancelled `keydown` sends none, and the `keypress` is taken as well, for
+    // a browser that sends it anyway. Shift+Enter is a new line, and so is
+    // Enter in a taller box, where Ctrl/Cmd+Enter is a click on the button
+    // (wireComposer) and held as one.
+    function onBoxKey(event) {
+        if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+        if (!oneLine(event.target)) return;
+        const hold = holdOfBox(event.target);
+        if (!hold || !waitsForPicture(hold)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === "keydown") holdUntilUploaded(hold);
+    }
+
+    function oneLine(field) {
+        return !!field && field.tagName === "TEXTAREA" && field.getAttribute("rows") === "1";
     }
 
     function sayHeld(text) {
@@ -2266,9 +2258,11 @@
     function wireHolds() {
         if (holdsWired) return;
         holdsWired = true;
-        // The window's capture phase: before Gradio's own listener on the
-        // button, and before anything a theme put between.
+        // The window's capture phase: before Gradio's own listeners on the
+        // button and the box, and before anything a theme put between.
         window.addEventListener("click", onSendPress, true);
+        window.addEventListener("keydown", onBoxKey, true);
+        window.addEventListener("keypress", onBoxKey, true);
     }
 
     // -- the footer, which is not ours and is in the way -------------------- //
@@ -2417,130 +2411,119 @@
         }, true);
     }
 
-    // -- editing in a dialog ------------------------------------------------ //
+    // -- editing in the send box's place ----------------------------------- //
     //
-    // Edit opens the row under the transcript -- the box, the paperclip, Save
-    // and Cancel -- and that row is still what the server knows about. What
-    // was asked for is a dialog: "a simple pop up, current text in an input
-    // field, cancel, and a done button", the same one the Forge Assistant's
-    // Edit opens. So when the row appears, its words go into the dialog; Done
-    // puts the dialog's words back into the row's box and presses its Save,
-    // and Cancel presses its Cancel. Python decides everything after that,
-    // exactly as before, and a page without the dialog's script still has
-    // the row. The browser nominates and decides nothing.
+    // Edit puts the row under the transcript in the send box's place: "✎
+    // Editing" over the message's words, in a box drawn as the send box is and
+    // at its typing size, the paperclip and the message's picture, Cancel and
+    // Save where Send is. That row is the editor (2026-12-07: "now that we
+    // have a pretty good edit view thanks to text resize, lets remove that
+    // edit pop up. I noticed that the editable text shows up in the input
+    // field anyways, so lets make it so, edits take place in the normal prompt
+    // input field, and when done editing, whatever was in there before gets
+    // returned"). Until then the message editor's dialog opened over the row
+    // with its words and pressed its Save or Cancel with the answer; the Forge
+    // Assistant's panel, which has no such row, still opens that dialog. The
+    // send box is only put out of sight while the row shows, never emptied
+    // (mc_llm_chat_panel), so whatever was in it -- words, a picture -- is
+    // there again when Save or Cancel puts the row away.
     //
-    // The row is watched rather than the Edit button, because the words to
-    // edit come back from the server with the row: only once it is showing
-    // is there a message in the box. `offsetParent` is how this file already
-    // asks whether something is showing -- it is null for an element with
-    // `display: none` on it or on any ancestor, whichever way Gradio wrote it.
+    // The keys are the send box's: Enter is Save and Shift+Enter a new line --
+    // Gradio's, the box being one line tall as the send box is --
+    // Ctrl/Cmd+Enter is Save as well and Escape is Cancel (`wireComposer`).
+    // What the browser adds: the box takes the keyboard when the row appears,
+    // the caret at the end of the words, as the dialog's did; and an edit
+    // ended from the box's own keys gives the keyboard to the send box when
+    // the row goes, so what was left there can be gone on with at once -- on a
+    // phone, without the keyboard going down and coming up again. An edit
+    // ended by a press is left where the press left it. The row is watched
+    // rather than the Edit button, because the words come back from the server
+    // with the row: only once it shows is there a message in the box.
+    // `offsetParent` is how this file asks whether something shows -- null for
+    // an element with `display: none` on it or on any ancestor.
     const EDIT_ROW = "mc-llm-chat-edit";
     const EDIT_BOX = "mc-llm-chat-editor";
-    const EDIT_SAVE = "mc-llm-chat-edit-save";
-    const EDIT_CANCEL = "mc-llm-chat-edit-cancel";
-    // The message's picture, in the row's own image chip
-    // (mc_llm_chat_panel._editable_picture): shown in the dialog too, since
-    // 2026-12-06 -- "I should see that message image in the edit pop up".
-    const EDIT_IMAGE = "mc-llm-chat-edit-image";
-    // How long the dialog waits for the chip's picture to be drawn: the row,
-    // the words and the picture arrive in one update, and the picture's
-    // element can follow the row by a frame or two.
-    const EDIT_PICTURE_WAIT_MS = 3000;
+    const SEND_BOX = "mc-llm-chat-message";
+    // Whether the last thing done in the edit box was a key that ends the
+    // edit -- Enter, Ctrl/Cmd+Enter or Escape -- with no other key or press
+    // since.
+    let editKeyed = false;
 
-    function editorLoaded() {
-        return !!(window.mcMessageEditor && typeof window.mcMessageEditor.open === "function");
+    function textareaOf(id) {
+        const holder = byId(id);
+        return holder ? (holder.tagName === "TEXTAREA" ? holder
+            : holder.querySelector("textarea")) : null;
     }
 
-    function wireEditor() {
+    function wireEditRow() {
         const row = byId(EDIT_ROW);
-        if (!row || row.dataset.mcLlmEditor === "1") return;
-        if (!editorLoaded()) return;
-        row.dataset.mcLlmEditor = "1";
+        if (!row || row.dataset.mcLlmEditRow === "1") return;
+        row.dataset.mcLlmEditRow = "1";
         let was = !!row.offsetParent;
         const observer = new MutationObserver(function () {
             const now = !!row.offsetParent;
-            if (now && !was) openEditor();
+            if (now && !was) startEdit();
+            else if (was && !now) endEdit();
             was = now;
         });
         observer.observe(row, {attributes: true, attributeFilter: ["class", "style"]});
-        if (was) openEditor();
+        // On the window's capture phase, so a box Gradio draws again is heard
+        // as well, and a key the hold takes (`onBoxKey`) still counts.
+        window.addEventListener("keydown", noteEditKey, true);
+        window.addEventListener("pointerdown", function () { editKeyed = false; }, true);
+        if (was) startEdit();
     }
 
-    function openEditor() {
-        const holder = byId(EDIT_BOX);
-        const field = holder && (holder.tagName === "TEXTAREA" ? holder
-            : holder.querySelector("textarea"));
-        if (!field) return;
-        // A frame later: the row and the words in its box arrive in the same
-        // update, and the observer may run on the first of them.
-        const open = function () {
-            window.mcMessageEditor.open({
-                title: "Edit message",
-                text: field.value,
-                placeholder: "The message’s new words…",
-                picture: editPicture(),
-                textSize: typingSize(),
-                // A new line, as in every box of the Conversation; Done is
-                // Ctrl/Cmd+Enter or the button (`onConversationEnter`).
-                enter: "newline",
-                done: function (words) {
-                    field.value = words;
-                    // Gradio reads the box on `input`, not on assignment.
-                    field.dispatchEvent(new Event("input", {bubbles: true}));
-                    if (!press(EDIT_SAVE)) {
-                        return {ok: false, message: "Save is not available right now."};
-                    }
-                    return {ok: true};
-                },
-                cancel: function () {
-                    press(EDIT_CANCEL);
-                },
-            });
-        };
+    function noteEditKey(event) {
+        const box = textareaOf(EDIT_BOX);
+        if (!box || event.target !== box) return;
+        if (event.isComposing || event.keyCode === 229) return;
+        editKeyed = (event.key === "Enter" && !event.shiftKey) || event.key === "Escape";
+    }
+
+    /** A frame later: the row and the words in its box arrive in one update,
+     *  and the observer may run on the first of them. */
+    function nextFrame(work) {
         if (typeof window.requestAnimationFrame === "function") {
-            window.requestAnimationFrame(open);
+            window.requestAnimationFrame(work);
         } else {
-            open();
+            work();
         }
     }
 
-    /** The edited message's picture for the dialog, or null for a message
-     *  without one: the row's chip is shown exactly when the message has a
-     *  picture to show. */
-    function editPicture() {
-        const holder = byId(EDIT_IMAGE);
-        if (!holder || !holder.offsetParent) return null;
-        return {alt: "This message’s picture", load: function () { return pictureIn(holder); }};
+    function startEdit() {
+        editKeyed = false;
+        nextFrame(function () {
+            const box = textareaOf(EDIT_BOX);
+            if (!box || !box.offsetParent) return;
+            box.focus();
+            try {
+                const end = box.value.length;
+                box.setSelectionRange(end, end);
+            } catch (ignored) { /* a box that takes no caret still takes the words */ }
+            // A long message scrolls inside its box: to its end, where the
+            // caret is.
+            box.scrollTop = box.scrollHeight;
+        });
     }
 
-    /** The address of the picture Gradio draws in ``holder``, now or once it
-     *  is drawn; refused when none comes. */
-    function pictureIn(holder) {
-        const found = function () {
-            const image = holder.querySelector("img");
-            return (image && (image.getAttribute("src") || image.src)) || "";
-        };
-        const now = found();
-        if (now) return Promise.resolve(now);
-        return new Promise(function (resolve, reject) {
-            let settled = false;
-            let timer = 0;
-            const observer = new MutationObserver(function () {
-                const address = found();
-                if (!address || settled) return;
-                settled = true;
-                observer.disconnect();
-                clearTimeout(timer);
-                resolve(address);
-            });
-            observer.observe(holder, {childList: true, subtree: true, attributes: true,
-                                      attributeFilter: ["src"]});
-            timer = setTimeout(function () {
-                if (settled) return;
-                settled = true;
-                observer.disconnect();
-                reject(new Error("The message's picture was not drawn."));
-            }, EDIT_PICTURE_WAIT_MS);
+    function endEdit() {
+        const keyed = editKeyed;
+        editKeyed = false;
+        if (!keyed) return;
+        nextFrame(function () {
+            // Not when the keyboard has gone somewhere else in the meantime:
+            // only from the edit box, or from nothing.
+            const active = document.activeElement;
+            const row = byId(EDIT_ROW);
+            if (active && active !== document.body && !(row && row.contains(active))) return;
+            const box = textareaOf(SEND_BOX);
+            if (!box || !box.offsetParent) return;
+            box.focus();
+            try {
+                const end = box.value.length;
+                box.setSelectionRange(end, end);
+            } catch (ignored) { /* the words are there either way */ }
         });
     }
 
@@ -2555,8 +2538,8 @@
     // browser -- and each size is a custom property on the tab's root with an
     // attribute saying one is chosen, which the stylesheet reads: the messages'
     // as Gradio's own --chatbot-body-text-size on the transcript, the typing
-    // size on the send box (and handed to the message editor's box). A size not
-    // chosen is the page's own, and nothing is written for it.
+    // size on the send box and the edit row's box. A size not chosen is the
+    // page's own, and nothing is written for it.
     const TEXT_SIZE_BUTTON = "mc-llm-chat-text-size";
     // The sliders' box is the script's own, so its id is outside the
     // mc-llm-chat- names, which are the components Python builds
@@ -2573,12 +2556,6 @@
         const sizes = window.mcTextSize;
         return sizes && typeof sizes.kept === "function" && typeof sizes.rows === "function"
             ? sizes : null;
-    }
-
-    /** The typing size this browser keeps for the tab, or 0 for the page's. */
-    function typingSize() {
-        const sizes = textSizer();
-        return sizes ? sizes.kept(TEXT_SIZE_VIEW, "typing") : 0;
     }
 
     /** One size onto the tab's root. Writes only what changed: this runs on
@@ -3175,9 +3152,8 @@
         attempt("hide the footer", hideFooter);
         attempt("wire the attachment pickers", function () { PICKERS.forEach(wirePicker); });
         attempt("hold a Send while its picture uploads", wireHolds);
-        attempt("keep Enter a new line in the Conversation", wireEnter);
         attempt("wire the composers", function () { PANELS.forEach(wireComposer); });
-        attempt("give the Conversation's boxes Ctrl+Enter", function () {
+        attempt("give the edit row and Start reply with their keys", function () {
             CONVERSATION_ACTIONS.forEach(wireComposer);
         });
         attempt("follow the transcript", wireTranscript);
@@ -3185,7 +3161,7 @@
         attempt("keep the sheets in view", wireSheets);
         attempt("step through the Conversation pop-up", wireScreens);
         attempt("close a sheet on a tap outside it", wireSheetTaps);
-        attempt("edit in a dialog", wireEditor);
+        attempt("edit in the send box's place", wireEditRow);
         attempt("wire the pop-up's rows", wireRows);
         attempt("count the seconds", function () { watchActivity(); tick(); });
         attempt("show how full the context is", wireContext);
