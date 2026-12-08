@@ -48,6 +48,12 @@ resumes exactly where its own words begin. That slot is not saved: it holds the
 placeholder. A conversation that ends on a message of yours is sent as it is,
 and its slot is not saved either.
 
+**How far it has read** is asked of llama-server (``return_progress``,
+:mod:`mc_llm_reading`) and kept on the update as it comes: a message waiting
+for it says it -- *Waiting for the cache update… 45% of 26,113 tokens, about 20 s
+left* -- and so do both pages' quiet line, with a bar that fills (2026-12-08:
+"I would like to have seen some sort of progress dialogue for that waiting").
+
 **A message in the same conversation** waits for an update that is reading,
 and says so at once: *Waiting for the cache update…* (:func:`wait`). One sent
 while the update is still waiting for its turn takes its place instead -- it
@@ -75,10 +81,21 @@ for it is told *Waiting for the cache update…*."""
 WAITING = "Waiting for the cache update…"
 
 WAIT_LIMIT = 180.0
-"""Seconds a reply waits for its conversation's update to finish reading before
-going ahead anyway. A reading is a few seconds; this is for one that hung."""
+"""Seconds a reply waits for its conversation's update while hearing nothing of
+it before going ahead anyway: a reading that reports how far it has got
+(:mod:`mc_llm_reading`) is waited for however long it takes -- a conversation
+read again whole is minutes on a slow card -- and this is for one that hung, or
+a server too old to report."""
 
 POLL = 0.1
+
+TELL_EVERY = 0.5
+"""Seconds between two reports of the reading to the pages, and to a message
+waiting for it: llama-server reports once a batch, which on a fast card is many
+times a second."""
+
+LINE = "Updating cache…"
+"""The pages' quiet line while the update reads, before how far it has got."""
 
 RENDER_TIMEOUT = 15.0
 
@@ -102,6 +119,12 @@ class _Update:
         self.cancel = sessions.Cancellation()
         self.replaced = False
         self.again = None
+        self.key = None
+        # How far llama-server has read the conversation (mc_llm_reading), the
+        # count of its reports, and when the pages were last told.
+        self.progress = None
+        self.reports = 0
+        self.told = 0.0
 
 
 _guard = threading.Lock()
@@ -115,14 +138,32 @@ def pending(conversation: str) -> bool:
     return update is not None and not update.done.is_set()
 
 
+def progress(conversation: str) -> dict | None:
+    """How far this conversation's update has read it (:func:`mc_llm_reading.reading`),
+    or None before llama-server has said or when there is no update."""
+    with _guard:
+        update = _pending.get(str(conversation or ""))
+        found = update.progress if update is not None and not update.done.is_set() else None
+    return dict(found) if found else None
+
+
+def line(found: dict | None) -> str:
+    """The pages' quiet line: *Updating cache…*, and how far once it is known."""
+    import mc_llm_reading
+
+    return mc_llm_reading.said(LINE, found)
+
+
 def wait(conversation: str, cancel):
     """Generator: let a reply in this conversation go ahead, or wait for it.
 
     An update still waiting for its turn is stopped -- the reply reads the
     same conversation in its own prompt -- and the reply goes ahead at once, saying
     nothing. An update that is reading is waited for, and the reply says so in
-    one status event first. Returns True when the reply may go ahead, False
-    when it was stopped meanwhile; after :data:`WAIT_LIMIT` it goes ahead.
+    a status event at once and again as the update reports how far it has read
+    -- with how far, and the share for a page's bar in the event's ``data``.
+    Returns True when the reply may go ahead, False when it was stopped
+    meanwhile; after :data:`WAIT_LIMIT` with nothing heard it goes ahead.
     """
     with _guard:
         update = _pending.get(str(conversation or ""))
@@ -133,16 +174,42 @@ def wait(conversation: str, cancel):
             return True
     import mc_llm_sessions as sessions
 
-    yield sessions.Event(sessions.STATUS, WAITING)
-    began = time.monotonic()
+    text, data, heard = _told(update)
+    yield sessions.Event(sessions.STATUS, text, data=data)
+    shown = heard
+    quiet_since = said = time.monotonic()
     while not update.done.wait(POLL):
         if cancel is not None and cancel.is_set():
             return False
-        if time.monotonic() - began > WAIT_LIMIT:
-            logger.info("Model Chain: a reply waited %.0f s for the cache update and went "
-                        "ahead without it", WAIT_LIMIT)
+        now = time.monotonic()
+        with _guard:
+            reports = update.reports
+        if reports != heard:
+            heard, quiet_since = reports, now
+        if now - quiet_since > WAIT_LIMIT:
+            logger.info("Model Chain: a reply heard nothing from the cache update for %.0f s "
+                        "and went ahead without it", WAIT_LIMIT)
             return True
+        # How far the update has read, twice a second at most: the wait is
+        # for that reading, and a bar that fills says how long it has left.
+        if heard != shown and now - said >= TELL_EVERY:
+            text, data, shown = _told(update)
+            said = now
+            yield sessions.Event(sessions.STATUS, text, data=data)
     return True
+
+
+def _told(update: _Update):
+    """What a reply waiting for ``update`` says -- *Waiting for the cache
+    update…*, and how far it has read once that is known -- the share a page
+    draws its bar from, or None, and the count of reports both were read from,
+    taken together so that a report arriving after them is told next time."""
+    import mc_llm_reading
+
+    with _guard:
+        found, reports = update.progress, update.reports
+    shown = mc_llm_reading.view(found)
+    return mc_llm_reading.said(WAITING, found), ({"progress": shown} if shown else None), reports
 
 
 def schedule(key, build) -> bool:
@@ -159,6 +226,7 @@ def schedule(key, build) -> bool:
 
     name = service.conversation_name(key)
     update = _Update()
+    update.key = key
     with _guard:
         running = _pending.get(name)
         if running is not None and not running.done.is_set():
@@ -188,6 +256,8 @@ def _run(key, name: str, build, update: _Update) -> None:
                 if build is None or update.cancel.is_set():
                     break
                 update.reading = False
+                # The next reading starts from nothing, not from the last's end.
+                update.progress = None
     except Exception:
         logger.debug("Model Chain: the cache update failed", exc_info=True)
     finally:
@@ -233,10 +303,39 @@ def _drive(steps) -> bool:
             return bool(finished.value)
 
 
+def _heard(update: _Update):
+    """What a reading's reports go to: kept on the update, and told to the pages
+    twice a second at most, and at its end."""
+    import mc_llm_reading
+
+    def heard(report) -> None:
+        found = mc_llm_reading.reading(report)
+        if found is None:
+            return
+        now = time.monotonic()
+        with _guard:
+            update.progress = found
+            update.reports += 1
+            tell = mc_llm_reading.done(found) or now - update.told >= TELL_EVERY
+            if tell:
+                update.told = now
+        if tell and update.key is not None:
+            try:
+                import mc_llm_conversation_service as service
+
+                service.publish(service.CACHE_UPDATE, update.key, updating=True,
+                                progress=mc_llm_reading.view(found), line=line(found))
+            except Exception:
+                logger.debug("Model Chain: could not tell the pages how far the cache update "
+                             "has read", exc_info=True)
+    return heard
+
+
 def _update(build, update: _Update) -> str:
     """Build the request and read it into llama-server's cache when the language
     model's turn comes, or say why not. The console line is the answer; nothing
     raises for a reason it expects."""
+    import mc_llm_reading
     import mc_llm_sessions as sessions
 
     if _warm_client(False) is None:
@@ -278,16 +377,29 @@ def _update(build, update: _Update) -> str:
         thinking = dict(getattr(request, "thinking", None) or {})
         if thinking:
             kept["fields"] = thinking
+        # How far it has read, asked of a client that can be (mc_llm_reading).
+        heard = _heard(update)
         saving = getattr(client, "stream_conversation", None)
         if request.conversation and callable(saving):
+            if sessions._takes(saving, "on_progress"):
+                kept["on_progress"] = heard
             saving(request.conversation, messages, 1, request.seed, _discard, None,
                    temperature=request.temperature, top_p=request.top_p, **kept)
         else:
             sent = {"fields": thinking} if thinking else {}
+            if sessions._takes(client.stream_chat, "on_progress"):
+                sent["on_progress"] = heard
             client.stream_chat(messages, 1, request.seed, _discard,
                                temperature=request.temperature, top_p=request.top_p, **sent)
+        with _guard:
+            found = update.progress
+        how_much = ""
+        if found and mc_llm_reading.read(found):
+            how_much = f" ({mc_llm_reading.read(found):,} tokens"
+            speed = mc_llm_reading.rate(found)
+            how_much += f", {speed:,.0f} a second)" if speed else ")"
         return (f"the cache update read the conversation again in "
-                f"{time.monotonic() - began:.1f}s"
+                f"{time.monotonic() - began:.1f}s" + how_much
                 + ("" if continued or not on_reply else ", the last reply as a past one")
                 + "; the next message reads only what is new")
     finally:
@@ -342,5 +454,5 @@ def reset() -> None:
         _pending.clear()
 
 
-__all__ = ["LABEL", "PROBE", "WAITING", "WAIT_LIMIT", "continues", "pending", "reset",
-           "schedule", "wait", "warm"]
+__all__ = ["LABEL", "LINE", "PROBE", "TELL_EVERY", "WAITING", "WAIT_LIMIT", "continues", "line",
+           "pending", "progress", "reset", "schedule", "wait", "warm"]

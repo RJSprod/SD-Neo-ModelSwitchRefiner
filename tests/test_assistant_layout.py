@@ -3532,6 +3532,114 @@ STORED = """(count) => { const store = forgeAssistant.shell.store;
     store.announce(); }"""
 
 
+# A thread of one question and a reply that thinks, as the store hands it to
+# the panel: being written (the operation's progress) or written (the reply
+# saved in the conversation, the operation over).
+THINKS = """(step) => { const store = forgeAssistant.shell.store;
+    const key = forgeAssistant.conversationKey(store.selection.character, store.selection.thread);
+    const messages = [{index: 0, role: 'user', text: 'Which matters more, the river or the mill?',
+                       versions: ['Which matters more, the river or the mill?'], active: 0}];
+    if (step.done) messages.push({index: 1, role: 'assistant', text: step.text, thinking: step.thought,
+                                  versions: [step.text], active: 0});
+    store.snapshots.set(key, {messages, revision: step.done ? 2 : 1});
+    store.noteProgress({operation_id: 'op-think', operation_seq: step.seq,
+                        phase: step.done ? 'completed' : 'generating', generated_text: step.text,
+                        generated_thinking: step.thought, target_index: 1}, key, !!step.done);
+    store.announce(); }"""
+
+FOLD = """() => { const fold = document.querySelector('.forge-assistant-transcript details.forge-assistant-thinking');
+    if (!fold) return null;
+    const head = fold.querySelector('summary').getBoundingClientRect(), box = fold.getBoundingClientRect();
+    return {open: fold.open, live: fold.getAttribute('data-thinking'),
+            label: fold.querySelector('.forge-assistant-thinking-label').textContent,
+            head: {top: head.top, left: head.left, right: head.right, height: head.height},
+            box: {left: box.left, right: box.right},
+            revealed: !!forgeAssistant.shell.revealed,
+            wanted: localStorage.getItem('forge-assistant:thinking-open')}; }"""
+
+
+def test_a_replys_thinking_box_is_easy_to_press_and_stays_as_the_reader_left_it(browser):
+    """2026-12-08: "Its too hard to tap it. Make it easier tap, and also, it
+    should stay open when I open it. The box closes while an active reply is
+    being written." The panel makes a reply's bubble again when the reply is
+    saved, and the box was made shut each time; its header was one line of
+    text. On a real page: a header a button's height across the box, a press
+    at its far end that opens it and shows no actions of the message, and the
+    box open through more thinking, the answer and the reply saved."""
+    page = open_page(browser, 1600, 900)
+    try:
+        page.evaluate("""() => { localStorage.removeItem('forge-assistant:thinking-open');
+            const shell = forgeAssistant.shell; shell.open();
+            shell.state.conversationExpanded = true; shell.applyChat(); }""")
+        thought = "Let me weigh the river against the mill. "
+        page.evaluate(THINKS, {"thought": thought, "text": "", "seq": 2})
+        settle(page, 3)
+        first = page.evaluate(FOLD)
+        assert first is not None and first["open"] is False and first["live"] == "live", first
+        assert first["label"] == "Thinking\u2026", first
+        assert first["head"]["height"] >= 43.5, first
+        assert first["head"]["left"] - first["box"]["left"] <= 2, first
+        assert first["box"]["right"] - first["head"]["right"] <= 2, first
+
+        page.mouse.click(first["head"]["right"] - 8, first["head"]["top"] + first["head"]["height"] / 2)
+        settle(page, 2)
+        pressed = page.evaluate(FOLD)
+        assert pressed["open"] is True and pressed["revealed"] is False, pressed
+        assert pressed["wanted"] == "open", pressed
+
+        page.evaluate(THINKS, {"thought": thought * 6, "text": "", "seq": 3})
+        settle(page, 2)
+        page.evaluate(THINKS, {"thought": thought * 6, "text": "The mill", "seq": 4})
+        settle(page, 2)
+        answering = page.evaluate(FOLD)
+        page.evaluate(THINKS, {"thought": thought * 6, "text": "The mill, all year.", "seq": 5,
+                               "done": True})
+        settle(page, 3)
+        written = page.evaluate(FOLD)
+        assert answering["open"] is True and answering["label"] == "Thinking", answering
+        assert written["open"] is True and written["live"] == "done", written
+
+        page.mouse.click(written["head"]["left"] + 16, written["head"]["top"] + written["head"]["height"] / 2)
+        settle(page, 2)
+        shut = page.evaluate(FOLD)
+        assert shut["open"] is False and shut["wanted"] == "shut", shut
+    finally:
+        page.close()
+
+
+def test_a_reading_fills_a_bar_along_the_status_line_and_takes_no_room(browser):
+    """2026-12-08: "I would like to have seen some sort of progress dialogue for
+    that waiting." On the real panel: while the cache update -- or a reading a
+    reply waits on -- says how far it has got (mc_llm_reading), a two-pixel bar
+    along the status line's foot is that share of its width; the line is as tall
+    with it as without, and the next line takes it away."""
+    page = open_page(browser, 1600, 900)
+    try:
+        page.evaluate("""() => { const shell = forgeAssistant.shell; shell.open();
+            shell.state.conversationExpanded = true; shell.applyChat(); }""")
+        settle(page, 2)
+        found = page.evaluate("""() => {
+            const shell = forgeAssistant.shell, status = shell.nodes.status;
+            const look = () => { const style = getComputedStyle(status);
+                return {height: status.getBoundingClientRect().height,
+                        image: style.backgroundImage, size: style.backgroundSize,
+                        position: style.backgroundPosition, repeat: style.backgroundRepeat}; };
+            shell.say('Updating cache…', 'updating');
+            const plain = look();
+            shell.say('Updating cache… 45% of 26,000 tokens, about 12 s left', 'updating', 0.45);
+            const reading = look();
+            shell.say('Ready.', 'info');
+            return {plain, reading, after: look()}; }""")
+        plain, reading, after = found["plain"], found["reading"], found["after"]
+        assert plain["image"] == "none" and after["image"] == "none", found
+        assert "linear-gradient" in reading["image"], found
+        assert reading["size"] == "45% 2px" and reading["repeat"] == "no-repeat", found
+        assert reading["position"] == "0% 100%", found
+        assert reading["height"] == plain["height"], found
+    finally:
+        page.close()
+
+
 def test_typing_and_the_readers_own_presses_and_keys_are_the_only_hands(browser):
     """2026-12-06, after the first build of the rule: "simply entering the
     input field of the send box, it causes the "jump to latest" button to show

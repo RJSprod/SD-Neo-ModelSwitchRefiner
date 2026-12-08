@@ -58,7 +58,7 @@ def request_bias(logit_bias) -> dict:
     return {"logit_bias": found} if found else {}
 
 
-def assistant_parts(lines):
+def assistant_parts(lines, progress=False):
     """``("content" | "reasoning", text)`` for every piece of a streamed reply.
 
     :func:`assistant_chunks` (sse.py) yields the answer's pieces alone; a
@@ -66,6 +66,11 @@ def assistant_parts(lines):
     ``delta.reasoning_content`` (llama-server's own field). Only for a caller
     that asks for the thinking (``stream_chat``'s ``on_reasoning``): every
     other request reads the stream exactly as upstream does.
+
+    ``progress``: ``("progress", report)`` too, for each report of how far the
+    prompt has been read -- llama-server's ``prompt_progress``, in a chunk of
+    its own, for a request that asked with ``return_progress`` (the extension's
+    mc_llm_reading).
     """
     import json
 
@@ -80,6 +85,8 @@ def assistant_parts(lines):
             payload = json.loads(data)
         except json.JSONDecodeError:
             continue
+        if progress and isinstance(payload, dict) and isinstance(payload.get("prompt_progress"), dict):
+            yield "progress", payload["prompt_progress"]
         choices = payload.get("choices") if isinstance(payload, dict) else None
         if not choices:
             continue
@@ -124,7 +131,7 @@ class LlamaClient:
         # fields below, so an empty one is exactly upstream's body.
         self.request_fields = dict(request_fields or {})
 
-    def stream_chat(self, messages: list[dict], max_tokens: int, seed: int, on_text: Callable[[str], None], cancel: threading.Event | None = None, temperature: float = 0.85, top_p: float = 0.95, sampling: dict | None = None, logit_bias: list | None = None, fields: dict | None = None, on_reasoning: Callable[[str], None] | None = None) -> str:
+    def stream_chat(self, messages: list[dict], max_tokens: int, seed: int, on_text: Callable[[str], None], cancel: threading.Event | None = None, temperature: float = 0.85, top_p: float = 0.95, sampling: dict | None = None, logit_bias: list | None = None, fields: dict | None = None, on_reasoning: Callable[[str], None] | None = None, on_progress: Callable[[dict], None] | None = None) -> str:
         # Before the body is built, so an image llama-server would have had to
         # fetch never reaches a request at all. See local_only.check_messages.
         check_messages(messages)
@@ -141,21 +148,29 @@ class LlamaClient:
         # extension's mc_llm_thinking), laid over the client's: empty is the
         # body above exactly.
         payload.update(fields or {})
+        # Asked how far the prompt has been read (the extension's
+        # mc_llm_reading) only by a caller that shows it: every other body is
+        # the one above exactly.
+        if on_progress is not None:
+            payload["return_progress"] = True
         pieces = []
         with httpx.Client(timeout=httpx.Timeout(600, connect=10), headers={"Authorization":f"Bearer {self.api_key}"}) as client:
             with client.stream("POST", f"{self.base_url}/v1/chat/completions", json=payload) as response:
                 response.raise_for_status()
-                if on_reasoning is None:
+                if on_reasoning is None and on_progress is None:
                     for chunk in assistant_chunks(response.iter_lines()):
                         if cancel and cancel.is_set(): return "".join(pieces)
                         pieces.append(chunk); on_text(chunk)
                     return "".join(pieces)
                 # Asked for the thinking: it goes to on_reasoning, never into
-                # the answer's text or on_text.
-                for part, chunk in assistant_parts(response.iter_lines()):
+                # the answer's text or on_text; and for the reading's reports,
+                # which go to on_progress.
+                for part, chunk in assistant_parts(response.iter_lines(), progress=on_progress is not None):
                     if cancel and cancel.is_set(): return "".join(pieces)
-                    if part == "reasoning":
-                        on_reasoning(chunk)
+                    if part == "progress":
+                        on_progress(chunk)
+                    elif part == "reasoning":
+                        if on_reasoning is not None: on_reasoning(chunk)
                     else:
                         pieces.append(chunk); on_text(chunk)
         return "".join(pieces)

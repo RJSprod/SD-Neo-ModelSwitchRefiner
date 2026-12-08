@@ -1389,6 +1389,7 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
         "emotion": _emotion_of(key),
         "start_with": _start_of(key),
         "cache_update": _cache_updating(key),
+        "cache_reading": _cache_reading(key),
     }
     found["emotions"] = _emotions()
     found["emotion_mode"] = _emotion_mode()
@@ -1500,6 +1501,26 @@ def _cache_updating(key: Key) -> bool:
     except Exception:
         logger.debug("Model Chain: could not ask about the cache update", exc_info=True)
         return False
+
+
+def _cache_reading(key: Key) -> dict | None:
+    """How far the update has read this thread (:mod:`mc_llm_reading`): the
+    share for a page's bar and the line to say, or None before llama-server has
+    said or when nothing is being read."""
+    try:
+        import mc_llm_cache_update
+        import mc_llm_reading
+
+        found = mc_llm_cache_update.progress(conversation_name(key))
+        shown = mc_llm_reading.view(found)
+        if shown is None:
+            return None
+        shown["line"] = mc_llm_cache_update.line(found)
+        return shown
+    except Exception:
+        logger.debug("Model Chain: could not ask how far the cache update has read",
+                     exc_info=True)
+        return None
 
 
 def conversation_name(key: Key) -> str:
@@ -1784,7 +1805,9 @@ CONTEXT = "context"
 and how it ended with a sentence for the status line."""
 """The conversation being read again in the background -- after a change of
 emotion, or a reply started from your words -- or done: ``updating`` true, then
-false (:mod:`mc_llm_cache_update`)."""
+false (:mod:`mc_llm_cache_update`); while it reads, ``progress`` (the share read,
+the tokens and the seconds left, :mod:`mc_llm_reading`) and ``line``, what the
+quiet line says, twice a second at most."""
 
 KINDS = (SNAPSHOT, CONVERSATION_CHANGED, THREAD_CREATED, THREAD_DELETED, CHARACTER_CHANGED,
          MODE_CHANGED, OPERATION_ACCEPTED, OPERATION_PHASE, REPLY_PATCH, OPERATION_TERMINAL,

@@ -372,6 +372,7 @@
             readAloud: this.readAloud,
             storageAvailable: this.storageAvailable,
             cacheUpdate: this.updatingCache(),
+            cacheReading: this.cacheReading(),
         };
     };
 
@@ -852,9 +853,19 @@
         case "cache_update": {
             // Published before the reply's own end, so the feed is still open
             // for it, and held open by it until the update says it is done.
+            // While it reads, how far it has got (mc_llm_reading) and the line
+            // that says so, twice a second at most.
             const shown = this.snapshots.get(key);
             if (shown && shown.conversation) {
-                shown.conversation.cache_update = !!(event.payload && event.payload.updating);
+                const payload = event.payload || {};
+                shown.conversation.cache_update = !!payload.updating;
+                const reading = readingOf(payload.progress);
+                if (!payload.updating) {
+                    shown.conversation.cache_reading = null;
+                } else if (reading) {
+                    shown.conversation.cache_reading = Object.assign(
+                        reading, {line: String(payload.line || "")});
+                }
             }
             break;
         }
@@ -912,6 +923,9 @@
         operation.key = key;
         operation.phase = (event.payload && event.payload.phase) || operation.phase;
         operation.status = (event.payload && event.payload.status) || operation.status;
+        // How far a reading the reply waits on has got (mc_llm_reading): it
+        // goes with the status it was sent with, and any other phase clears it.
+        operation.progress = readingOf(event.payload && event.payload.progress);
         operation.text = (event.payload && event.payload.text) || operation.text || "";
         operation.error = (event.payload && event.payload.error) || "";
         operation.terminal = !!terminal;
@@ -1499,6 +1513,19 @@
         return !!(shown && shown.conversation && shown.conversation.cache_update);
     };
 
+    /** How far the open thread's cache update has read it, and the line that
+     *  says so -- `{share, read, of, left, line}` -- or null before
+     *  llama-server has said, and whenever no update is going. */
+    Store.prototype.cacheReading = function () {
+        if (!this.updatingCache()) return null;
+        const key = conversationKey(this.selection.character, this.selection.thread);
+        const shown = this.snapshots.get(key);
+        const found = readingOf(shown && shown.conversation && shown.conversation.cache_reading);
+        if (!found) return null;
+        found.line = String(shown.conversation.cache_reading.line || "");
+        return found;
+    };
+
     Store.prototype.stop = function (operationId) {
         const envelope = this.envelope("stop", {expected_revision: null});
         envelope.payload = {operation_id: operationId};
@@ -1746,6 +1773,7 @@
         known.key = known.key || key;
         known.phase = found.phase || known.phase || "";
         known.status = found.status || known.status || "";
+        known.progress = readingOf(found.progress);
         if (typeof found.generated_text === "string" && found.generated_text) {
             known.text = found.generated_text;
         }
@@ -1955,6 +1983,21 @@
     NS.Store = Store;
     NS.bounded = bounded;
     NS.conversationKey = conversationKey;
+
+    /** A reading's report as the server describes it (mc_llm_reading.view):
+     *  `{share, read, of, left}` with the share from 0 to 1, or null for
+     *  anything that is not one. */
+    function readingOf(found) {
+        if (!found || typeof found !== "object") return null;
+        const share = Number(found.share);
+        if (!isFinite(share)) return null;
+        const left = Number(found.left);
+        return {share: Math.min(Math.max(share, 0), 1), read: Number(found.read) || 0,
+                of: Number(found.of) || 0,
+                left: found.left === null || found.left === undefined || !isFinite(left)
+                    ? null : left};
+    }
+    NS.readingOf = readingOf;
     NS.basePath = basePath;
     NS.route = route;
     NS.uuid = uuid;

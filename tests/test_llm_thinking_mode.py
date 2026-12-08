@@ -828,6 +828,10 @@ def drawn(rows) -> str:
     return "\n".join(cell for row in rows for cell in row if cell)
 
 
+LIVE_LABEL = f'<span class="{thinking.THINKING_CLASS}-label">Thinking…</span>'
+DONE_LABEL = f'<span class="{thinking.THINKING_CLASS}-label">Thinking</span>'
+
+
 class TestLLMStudiosTranscript:
     def test_a_replys_thinking_is_folded_above_its_answer(self):
         import mc_llm_chat_panel as panel
@@ -839,9 +843,10 @@ class TestLLMStudiosTranscript:
 
         mine, reply = rows[0]
         assert thinking.THINKING_CLASS not in mine
-        fold = f'<details class="{thinking.THINKING_CLASS}"><summary>Thinking</summary>'
+        fold = f'<details class="{thinking.THINKING_CLASS}" data-mc-thinking="done">'
         assert fold in reply and reply.index(fold) < reply.index("Because.")
-        assert "I should explain." in reply
+        assert f'<span class="{thinking.THINKING_CLASS}-label">Thinking</span>' in reply
+        assert reply.index("I should explain.") < reply.index("Because.")
 
     def test_a_reply_without_thinking_has_no_fold(self):
         import mc_llm_chat_panel as panel
@@ -873,8 +878,44 @@ class TestLLMStudiosTranscript:
 
         rows, _ = panel._view(conversation, {1: "So far"})
 
-        assert "<summary>Thinking…</summary>" in rows[0][1] and "So far" in rows[0][1]
-        assert "<summary>Thinking…</summary>" in panel._folded_thinking("", live=True)
+        assert LIVE_LABEL in rows[0][1] and "So far" in rows[0][1]
+        assert 'data-mc-thinking="live"' in rows[0][1]
+        assert LIVE_LABEL in panel._folded_thinking("", live=True)
+
+    def test_the_box_is_drawn_shut_and_says_whether_its_reply_is_being_written(self):
+        """2026-12-08: "it should stay open when I open it. The box closes while
+        an active reply is being written." Whether it is open is the reader's,
+        kept by the page (llm_studio.js) across every copy of the box the tab
+        draws; an `open` written here would decide for them at every piece."""
+        import re
+
+        import mc_llm_chat_panel as panel
+
+        for live in (True, False):
+            found = panel._folded_thinking("Let me see.", live=live)
+            opening = re.match(r"<details[^>]*>", found).group(0)
+            assert " open" not in opening, opening
+            assert f'data-mc-thinking="{"live" if live else "done"}"' in opening
+
+    def test_the_header_is_the_whole_top_row_and_counts_the_words_held(self):
+        """2026-12-08: "Its too hard to tap it": the header is a row of its own
+        -- a mark, the label, the count of words the box holds -- which the
+        stylesheet makes the height of a button; the mark is an element, not a
+        pseudo-element a theme may draw into."""
+        import mc_llm_chat_panel as panel
+
+        found = panel._folded_thinking("one two\nthree")
+        name = thinking.THINKING_CLASS
+        head = found[found.index("<summary"):found.index("</summary>")]
+        assert f'<summary class="{name}-head">' in head
+        assert f'<span class="{name}-mark" aria-hidden="true"></span>' in head
+        assert f'<span class="{name}-size">3 words</span>' in head
+        assert head.index(f"{name}-mark") < head.index(f"{name}-label") < head.index(f"{name}-size")
+        assert "one two" not in head, "the words are below the header, not in it"
+        assert panel._thinking_size("") == ""
+        assert panel._thinking_size("one") == "1 word"
+        assert panel._thinking_size("a " * 1234) == "1,234 words"
+        assert f'<span class="{name}-size"></span>' in panel._folded_thinking("", live=True)
 
     def test_the_tab_draws_the_thinking_while_it_comes_and_keeps_it_after(
             self, qwen, thread, monkeypatch):
@@ -900,8 +941,9 @@ class TestLLMStudiosTranscript:
                 shown.set()
         assert ops.drain(timeout=10)
 
-        assert "<summary>Thinking…</summary>" in while_thinking
-        assert "<summary>Thinking</summary>" in last and "I should answer." in last
+        assert LIVE_LABEL in while_thinking and 'data-mc-thinking="live"' in while_thinking
+        assert DONE_LABEL in last and "I should answer." in last
+        assert 'data-mc-thinking="done"' in last
 
 
 # --------------------------------------------------------------------------- #

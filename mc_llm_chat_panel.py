@@ -2193,7 +2193,7 @@ THINKING_SUMMARY, THINKING_LIVE = "Thinking", "Thinking\u2026"
 
 
 def _folded_thinking(thinking: str, live: bool = False) -> str:
-    """A reply's thinking, folded above its answer (mc_llm_thinking).
+    """A reply's thinking, in a box of its own above its answer (mc_llm_thinking).
 
     One line of HTML -- every line break a ``<br>`` -- because marked ends an
     HTML block at the first blank line, and a thinking with an empty line in it
@@ -2201,6 +2201,14 @@ def _folded_thinking(thinking: str, live: bool = False) -> str:
     Escaped, never Markdown: it is the model's working, shown as written. The
     Chatbot's own math delimiters (mc_llm_format) cannot be in it either, or
     Gradio would lift a formula out of the middle of the fold.
+
+    Drawn shut, always: whether it is open is the reader's, and the page keeps
+    it (``llm_studio.js``, the thinking's section), because this is drawn again
+    with every piece of a reply being written and with the whole transcript
+    after it, and an ``open`` written here would decide for them. The header is
+    the whole of the box's top row, a target the size of a button (2026-12-08:
+    "Its too hard to tap it"); ``data-mc-thinking`` says whether the reply is
+    still being written, and the count of words what the box holds while shut.
     """
     text = str(thinking or "").strip()
     if not text and not live:
@@ -2209,8 +2217,20 @@ def _folded_thinking(thinking: str, live: bool = False) -> str:
         text = text.replace(mark, "")
     shown = ui.escape(text).replace("\r\n", "\n").replace("\n", "<br>")
     summary = THINKING_LIVE if live else THINKING_SUMMARY
-    return (f'<details class="{_thinking_class()}"><summary>{summary}</summary>'
-            f'<div class="{_thinking_class()}-text">{shown}</div></details>')
+    name = _thinking_class()
+    return (f'<details class="{name}" data-mc-thinking="{"live" if live else "done"}">'
+            f'<summary class="{name}-head"><span class="{name}-mark" aria-hidden="true"></span>'
+            f'<span class="{name}-label">{summary}</span>'
+            f'<span class="{name}-size">{_thinking_size(text)}</span></summary>'
+            f'<div class="{name}-text">{shown}</div></details>')
+
+
+def _thinking_size(text: str) -> str:
+    """How much a box holds, said on its header while it is shut: its words."""
+    words = len(str(text or "").split())
+    if not words:
+        return ""
+    return f"{words:,} word" + ("" if words == 1 else "s")
 
 
 def _thinking_class() -> str:
@@ -4278,13 +4298,25 @@ def _favourites_section() -> dict:
     return gr.update(visible=bool(_favourites_of_everyone()))
 
 
+def _share(state) -> float | None:
+    """The share of a reading a reply waits on (mc_llm_reading), from its
+    operation's description, for the status line's bar; None for none."""
+    found = state.get("progress") if isinstance(state, dict) else None
+    share = found.get("share") if isinstance(found, dict) else None
+    return share if isinstance(share, (int, float)) else None
+
+
 def _cache_status(who, identifier):
     """The status line while the conversation is read again, and Ready after.
 
-    Quiet -- the info line with a slow dot, no bar -- because nothing waits on
-    it unless a message is sent meanwhile, and that message's own run says
-    *Waiting for the cache update…* in the busy style. This stops writing the
-    moment such a run is going, so the two never take turns on the line.
+    Quiet -- the info line with a slow dot -- because nothing waits on it unless
+    a message is sent meanwhile, and that message's own run says *Waiting for
+    the cache update…* in the busy style. Once llama-server says how far it has
+    read (mc_llm_reading) the line says it too, with a thin bar that fills,
+    twice a second at most (2026-12-08: "I would like to have seen some sort of
+    progress dialogue for that waiting"). This stops writing the moment such a
+    run is going, so the two never take turns on the line, and when it has heard
+    nothing of the update for :data:`mc_llm_cache_update.WAIT_LIMIT`.
     """
     import time
 
@@ -4297,14 +4329,29 @@ def _cache_status(who, identifier):
     if not cache_update.pending(name):
         yield gr.update()
         return
-    yield ui.updating("Updating cache…")
-    began = time.monotonic()
-    while cache_update.pending(name) and time.monotonic() - began < cache_update.WAIT_LIMIT:
+    found = cache_update.progress(name)
+    yield ui.updating(cache_update.line(found), progress=_reading_share(found))
+    shown = found
+    quiet_since = said = time.monotonic()
+    while cache_update.pending(name) and time.monotonic() - quiet_since < cache_update.WAIT_LIMIT:
         if _replying(who, identifier):
             yield gr.update()
             return
         time.sleep(0.25)
+        found = cache_update.progress(name)
+        now = time.monotonic()
+        if found != shown:
+            quiet_since = now
+            if now - said >= cache_update.TELL_EVERY:
+                shown, said = found, now
+                yield ui.updating(cache_update.line(found), progress=_reading_share(found))
     yield gr.update() if _replying(who, identifier) else ui.notice("Ready.")
+
+
+def _reading_share(found) -> float | None:
+    import mc_llm_reading
+
+    return mc_llm_reading.share(found) if found else None
 
 
 def _replying(who, identifier) -> bool:
@@ -5454,7 +5501,7 @@ def _follow(outcome, who, identifier, typed="", clearing: bool = False):
         yield (operation_id, rows, positions,
                "" if first and clearing else gr.update(),
                _sent() if first and clearing else gr.update(),
-               ui.working(state.get("status") or "Starting…"), *BUSY,
+               ui.working(state.get("status") or "Starting…", progress=_share(state)), *BUSY,
                state.get("speech_turn_id") or "", LLM_RUNNING,
                # The revision does not move while a reply is provisional. It is
                # carried anyway so the State is written by every yield rather

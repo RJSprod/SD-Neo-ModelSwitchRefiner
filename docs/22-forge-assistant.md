@@ -5035,7 +5035,9 @@ from LLM Studio does. `menuSubtitle()` draws the second lines
 
 A reply on a thread that thinks (Qwen4, docs/07 §54.8) shows its thinking folded
 above its answer (`thinkingFold`: a `<details class="forge-assistant-thinking">`),
-summarised *Thinking…* while the answer has not begun and *Thinking* after. The
+summarised *Thinking…* while the answer has not begun and *Thinking* after.
+(Made shut with every bubble made again until §3.67, which draws it as a box of
+its own kept as the reader left it.) The
 provisional row is drawn as soon as there is either text or thinking, and its
 fingerprint counts the thinking, so the fold follows it as it streams; the store
 keeps the reasoning the progress feed sends (`generated_thinking`), and a snapshot's
@@ -5476,3 +5478,68 @@ sizes kept. Forty-one mutations, each failing one of them: fifteen of the
 stylesheet and twenty-six of the script. Drawn by hand on a real Gradio 4.40
 page in light and dark at 1300 and 412 pixels. Not run in a Gecko build or on
 the user's machine.
+
+## 3.67 A reply's thinking in a box kept as the reader left it, and a reading's bar (2026-12-08)
+
+The user, of a reply that waited on the cache update after a change to Thinking:
+"I would like to have seen some sort of progress dialogue for that waiting. And
+also, Want to see what it's thinking. So it should be in a subtle, maybe like
+within its own outline box that is within the paragraphs of response ... And I
+should be able to collapse and expand whatever the thoughts were"; and of the
+first box: "Its too hare to tap it. Make it easier tap, and also, it should stay
+open when I open it. The box closes while an active reply is being written".
+LLM Studio's half, and why the thinking was never seen, is docs/07 §62.
+
+**The box.** `thinkingFold` draws the reply's thinking as LLM Studio's box is
+drawn (docs/07 §62.2): a `<details class="forge-assistant-thinking">` with
+`data-thinking` *live* or *done*, made shut, its header
+(`forge-assistant-thinking-head`) the box's whole top row and at least 2.75 rem
+tall -- a chevron (`-mark`, an element), the label, the count of words it holds
+(`thinkingSize`) -- and its words (`-text`) as text, scrolling past
+`min(22em, 40vh)`; outlined in the accent, faintly tinted, in the subdued colour,
+the label breathing while the reply is written.
+
+**Kept as the reader left it.** The panel makes a bubble again when its reply
+is saved and when the thread moves on, and every copy of the box was made shut.
+`keepFolds`, run by `renderTranscript` once the bubbles are placed, gives every
+box what is kept for its reply -- open or shut, and where its words were
+scrolled -- keyed by the conversation (`foldThread`, set as the transcript is
+drawn) and the bubble's index (`foldKey` on the element), under the rules of
+LLM Studio's: a new reply's box as the reader last left one in this browser
+(`forge-assistant:thinking-open`), a reply already written when first seen shut,
+another reply at the index (other words at its start), one written again, or
+the same reply in another thread, afresh.
+
+**A press on its header** (`pressFold`, on the transcript in the capture phase)
+opens or shuts it and goes no further: `tapBubble` leaves a press inside a
+header alone, so the message's actions do not open. Opened on a reply being
+written while the transcript follows it, the transcript is followed still
+(`followNow`) and the newest thinking stays in view; any other press keeps the
+header where it was and `following` is read again from where the end now is. The
+words follow the newest while the reply is written unless the reader scrolled
+them (`scrolledFold`), and a reply's thinking opened only after it was written
+is read from its beginning.
+
+**A reading's bar.** While a reply waits on a reading llama-server reports --
+the cache update's, or its own long prompt (docs/07 §62.4) -- the store keeps
+how far (`readingOf`, the operation's `progress`; the update's `cacheReading`
+with its line, from the `cache_update` event or a snapshot's `cache_reading`),
+and `say(text, kind, share)` draws a two-pixel bar along the status line's foot,
+that share of its width, in the line's own background (`data-reading`,
+`--forge-assistant-reading`), so the line is as tall with it as without; the
+next line takes it away. `progressLine` counts no minutes and seconds beside a
+reading, which says how long is left instead. The cache update's quiet line says
+how far it has got the same way: *Updating cache… 45% of 26,000 tokens, about 12
+s left*.
+
+Verified in node by `tests/test_assistant_thinking_js.py` (19, nine new: every
+copy of a box as it was left, a new reply as the last was left, another reply,
+one written again and a branch afresh, the header under the finger and a
+followed reply followed, the words followed unless scrolled, a written reply
+opened at its beginning, the press no tap on the message) and
+`tests/test_assistant_reading_js.py` (13), and in Chromium on the real panel by
+`tests/test_assistant_layout.py` (the box: a header a button's height across
+it, a press at its far end opening it with no actions shown, open through more
+thinking, the answer and the reply saved, shut by a press on its word; the bar:
+45% of the line along its foot, the line's height unchanged, gone with the next
+line). Not run in a Gecko build or on the user's machine.

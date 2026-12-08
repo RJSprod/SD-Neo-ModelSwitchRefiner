@@ -4422,7 +4422,8 @@ computed with the line in view, so its memory of the reply would stay biased.
   patience. Skipped, the next message reads the reply again, as it would have.
 - **The next message waits for it**, in the same conversation, and says so at
   once: `_conversation` yields *Waiting for the cache update…* before it asks for
-  the card (`mc_llm_cache_update.wait`, at most three minutes). Started beside it
+  the card (`mc_llm_cache_update.wait`, at most three minutes; since §62.4,
+  three minutes with no word of how far it has read). Started beside it
   in another slot it would read the whole conversation. Anything else that
   wants the model meanwhile waits on the lock under the same name.
 - **Saved caches.** A prefilled reply's slot is not saved (`ChatRequest.prefilled`
@@ -7041,3 +7042,217 @@ in the row's chip, and Cancel giving the send box back with what was typed into
 it, on the desktop and at 412 and 360 pixels -- and it holds 32 checks on stock
 Gradio and 33 on Forge's bundle. Not run in a Gecko build or on the user's
 machine.
+
+## 62. A reply's thinking in a box of its own, and how far a prompt has been read (8 December 2026)
+
+> "I was in the middle of a conversation and switched to thinking mode, the
+> highest setting, and it took a while because I saw a message that said
+> waiting for the cache update. I would like to have seen some sort of progress
+> dialogue for that waiting. And also, Want to see what it's thinking. So it
+> should be in a subtle, maybe like within its own outline box that is within
+> the paragraphs of response. It should stand out a little bit and indicate
+> that it's the thinking. And I should be able to collapse and expand whatever
+> the thoughts were. Can we reveal them without adding any additional tokens to
+> the response so it can keep the same speed?"
+
+And, of the first box, while it was being built: "Its too hare to tap it. Make
+it easier tap, and also, it should stay open when I open it. The box closes
+while an active reply is being written".
+
+### 62.1 Why the thinking was not seen
+
+Since §54.8 both views kept a reply's thinking and drew it folded above the
+answer -- LLM Studio's `_folded_thinking` a `<details>` with a bare
+`<summary>Thinking…</summary>`, the panel's `thinkingFold` the same (docs/22
+§3.60) -- shut, and drew it again shut with every piece of a reply being
+written. Gradio 4.40's Chatbot draws a message's HTML with `{@html}`, which
+makes every node again whenever the message changes, and LLM Studio hands it
+the whole transcript with every piece and once more after it; the panel makes a
+bubble again when its reply is saved and when the thread moves on. So a box the
+reader opened came back shut at the next piece, nothing opened one by itself,
+and while a reply was written its thinking could not be watched -- on a real
+Gradio 4.40 page in Chromium, and in a Gecko build, which does give a press
+inside Gradio's message button to the box. The header was the summary's one
+line of text inside that button, whose press is Gradio's select and LLM
+Studio's tap that opens the message's row of actions.
+
+### 62.2 The box
+
+**Drawn.** `_folded_thinking(thinking, live)` draws `<details
+class="mc-llm-thinking" data-mc-thinking="live|done">`, never with `open` --
+whether it is open is the reader's -- and in it a header (`mc-llm-thinking-head`)
+of a chevron (`-mark`, an element, `aria-hidden`, not a pseudo-element a theme
+may already draw into), the label (*Thinking…* while the answer has not begun,
+*Thinking* after) and the count of words the box holds (`-size`,
+`_thinking_size`), then the words (`-text`): escaped, never Markdown, each line
+break a `<br>`, the Chatbot's own math marks taken out (§42). The panel's
+`thinkingFold` draws the same shape (`forge-assistant-thinking`,
+`data-thinking`, `thinkingSize`).
+
+**Its look** (`style.css`, both): an outline in the accent mixed 35% into the
+border's colour and a 6% tint of the accent, the subdued text colour at 0.92
+em, corners of 0.6 em; the header a flex row the box's whole width and at least
+2.75 rem tall -- a button's height, 44 pixels -- with `touch-action:
+manipulation`, nothing selectable and the browser's own marker hidden; the
+label breathing while the reply is written and holding still under reduced
+motion; the words scrolling inside the box past `min(24em, 40vh)` (the
+panel's `min(22em, 40vh)`), so an open box never takes the whole transcript.
+
+**Kept as the reader left it** (`llm_studio.js`'s thinking section:
+`foldFor`, `keepFolds`, `placeFoldWords`, `pressFold`, `turnFold`,
+`scrolledFold`, `wireFolds`; the panel's the same names on `Shell`):
+
+- A box belongs to a reply: the thread and the reply's place -- LLM Studio's
+  `threadOf` and the box's bubble's place among the replies, the panel's
+  `foldThread` (the conversation's key) and the bubble's index -- which a reply
+  being written keeps from its first piece to its last and to the transcript
+  drawn after it, while its marker's key, made from its words, changes with
+  every piece. A box at that place whose first 80 characters neither start the
+  other's is another reply's (a message deleted above it), one being written
+  again after it was written (Regenerate, Continue) is a new reply, and the same
+  reply in another thread (a branch) is another box.
+- Every new copy of a box is given what is kept for its reply before the
+  browser draws it: LLM Studio's from the transcript's MutationObserver, which
+  runs before the paint (`tests/live/llm_studio_thinking_live.py` counts the
+  frames: none drawn shut), the panel's right after `renderTranscript` places
+  the bubbles.
+- A reply's box starts the way the reader last left one, in this browser
+  (`mc-llm:thinking-open`, `forge-assistant:thinking-open`): shut until one is
+  opened, then open, so the thinking of every reply after it can be watched as
+  it comes, until one is shut. A reply already written when it is first seen
+  starts shut.
+- A press on the header is the box's alone: heard on the transcript in the
+  capture phase, ahead of the tap that opens a message's row and of Gradio's
+  select on its button, the default action and the rest of the press stopped,
+  and the box opened or shut here, the choice remembered. Opened on a reply
+  being written that the transcript follows, the transcript is followed still
+  (`follow`, `followNow`), so the newest thinking stays in view. Anywhere else
+  the header stays where it was under the finger -- which Chromium's scroll
+  anchoring already does, the box growing below its header; the script puts it
+  back should an engine move it -- and the transcript stays docked only if it
+  can still see its end.
+- The words follow the newest while the reply is written, unless the reader
+  scrolled them (`scrolledFold`, heard in the capture phase, because a `scroll`
+  does not bubble); back at their end, they follow again. A reply's thinking
+  opened only after it was written is read from its beginning.
+
+### 62.3 Showing it costs nothing
+
+The user's question -- "Can we reveal them without adding any additional tokens
+to the response so it can keep the same speed?" -- has a plain answer: a model
+that thinks writes its thinking before its answer whether a page shows it or
+not, and llama-server streams it beside the answer (`delta.reasoning_content`,
+§54.8) either way. The page had it all along and kept it folded away; nothing
+about any request changed in this round, so nothing more is generated, sent or
+read. What goes back to the model of earlier replies' thinking is Keep earlier
+thinking's (§54.8), unchanged.
+
+### 62.4 How far a prompt has been read
+
+Before it writes a word, llama-server reads a prompt from where it parts from
+its cache to its end, and a conversation read again whole -- the cache update
+after a change of the thread's Thinking or emotion (§40), a reply on a server
+that lost its cache -- is minutes on a slow card. Asked with `return_progress:
+true` on a streamed request, b13007 reports as it reads, in chunks of their own
+whose only choice's delta is an empty assistant turn: `prompt_progress` with
+`total` (the prompt's tokens), `cache` (those the cache held), `processed` (read
+so far, the cached ones counted) and `time_ms`; one report once the cache is
+matched and one for each batch read after it. A build that does not know the
+field ignores it and reports nothing.
+
+- **`mc_llm_reading`** takes a report in (`reading`), and says it: the share of
+  what this request reads -- never of what the cache held, which would start a
+  long reading at 90% -- of how many tokens, and the time left at the speed so
+  far, once the reading has gone on a second (`SETTLED_MS`): `said` makes the
+  line (*Waiting for the cache update… 45% of 26,000 tokens, about 12 s left*)
+  and `view` what a page draws a bar from (`share`, `read`, `of`, `left`).
+- **Asked only by a caller that shows it.** The vendored client's
+  `stream_chat(on_progress=)` puts `return_progress` in the body only then, and
+  `assistant_parts` hands every report over; `prompt_master/VENDORED_FROM.txt`
+  lists it among the changes to the vendored copy. The cache-saving client
+  (`mc_llm_slot_cache`) does the same.
+- **The cache update** (`mc_llm_cache_update`) keeps its last reading and a
+  count of reports (`_Update.progress`, `reports`), publishes `cache_update`
+  with `progress` and its quiet `line` at most twice a second (`TELL_EVERY`) and
+  always at its end, starts a second reading of the same update from nothing,
+  and logs its tokens and its speed when it ends. A reply waiting for it
+  (`wait`) says *Waiting for the cache update…* at once, and how far each time a
+  new report has come and half a second has passed, as `STATUS` events carrying
+  the view (`data={"progress": …}`); the line and the count of reports it
+  answers are read together (`_told`), so a report that lands as the wait first
+  speaks is said next. **`WAIT_LIMIT` counts silence**: the wait goes ahead
+  without the update only after three minutes with no new report. It counted
+  from the start, which a long conversation read on the Intel GPU could outlast
+  while still reading -- and then the reply read it all again in a slot of its
+  own.
+- **A reply's own reading** (`mc_llm_sessions`): the client is handed
+  `on_progress` only if its signature takes it (`_takes`), and a reading that has
+  gone on a second and is not done is said as *Reading the conversation…* at most
+  twice a second (`READING`, `READING_EVERY`, `_Shown`), so a short message on a
+  warm cache flashes nothing.
+- **To the pages.** An operation keeps the view with the status it came with and
+  drops it with the next move (`Operation.progress`), and its description and
+  the feed carry it; the snapshot carries the update's (`cache_reading`).
+  LLM Studio's busy line (`mc_llm_ui.working(progress=)`) is marked
+  `mc-llm-measured` with the share in `--mc-llm-reading`, so its bar is that
+  share of the line, still and solid, and the tab's clock (`tickStatus`) counts
+  no seconds beside it -- the line says how long is left; the quiet line
+  (`updating(progress=)`) gains a two-pixel bar at its foot that takes no room,
+  told again by `_cache_status` as the reading moves. The panel's store keeps
+  the operation's and the update's readings (`readingOf`, `cacheReading`), and
+  `say(text, kind, share)` draws a two-pixel bar along its status line's foot
+  (`data-reading`, `--forge-assistant-reading`) that the next line takes away
+  (docs/22 §3.67).
+
+### 62.5 Verified
+
+The thinking: `tests/test_llm_thinking_mode.py` (the box drawn shut and saying
+whether its reply is being written, its header's row and count; the old fold's
+tests translated), `tests/test_llm_studio_thinking_js.py` (10, in Chromium on a
+transcript in Gradio's message shape drawn again as Gradio draws it, with the
+real stylesheet: a box opened open in every copy before it is drawn; a new reply
+as the last was left and a written one shut; another reply at the place, one
+written again and a branch afresh; a press the box's alone; the header under the
+finger; a followed reply followed still; the words following unless scrolled; a
+reply opened after it was written read from its beginning; the header a button's
+height across the box), `tests/test_assistant_thinking_js.py` (19, nine new: the
+panel's rules in node) and `tests/test_assistant_layout.py` (the panel's box on
+the real panel in Chromium: a header a button's height across the box, a press
+at its far end opening it with no actions shown, open through more thinking,
+the answer and the reply saved, and shut by a press on its word). The reading:
+`tests/test_llm_reading.py` (81: a report's arithmetic and words; both clients
+asking only when shown and handing every report over, against a stand-in server
+streaming b13007's chunks; a reply's own reading said after a second and twice a
+second at most, never through a client that cannot take it; the update keeping
+how far and a second reading starting from nothing; a waiting reply saying it,
+again as it moves, a report landing as it first speaks said next, and the limit
+counted from the last report on a stand-in clock; the snapshot, an operation and
+LLM Studio's lines), `tests/test_assistant_reading_js.py` (13: the panel's store
+and status line), `tests/test_llm_reading_layout.py` (5, Chromium: the measured
+bar's width, still and solid, under reduced motion too; a line with no share as
+it was; the quiet line's bar at its foot taking no room), the panel's bar in
+`tests/test_assistant_layout.py`, and the tab's clock in
+`tests/test_llm_studio_js.py`.
+
+On a real Gradio 4.40 page, on stock Gradio and Forge's patched bundle:
+`tests/live/llm_studio_thinking_live.py` (14 checks, 15 on Forge's) builds the
+panel with a stand-in model that thinks in pieces -- a box shut until opened, a
+press at the header's far end opening it with no row of actions, not one frame
+drawn shut through the rest of the reply, the words following inside the box,
+the header under the finger, a new reply's box starting open, words the reader
+scrolled staying put as more come, every box shut after a reload once the last
+was shut -- and `tests/live/llm_studio_reading_live.py` (9 checks, 10 on Forge's)
+a reply waiting on an update's reading at 45% and 92% (the line, its bar, no
+count beside it), the update's quiet line at 30% with its bar, then *Ready.*
+
+Mutations: fifty-seven of the reading, each failing a test; thirty-six of the
+box, thirty-four failing one. Two are equivalent: LLM Studio's header kept
+under the finger -- on the real page, on both bundles, the header stays without
+the script's correction, the browser's scroll anchoring holding it as the box
+grows below it -- and the panel's press heard in the capture phase, since its
+listener is registered on the transcript before `tapBubble`'s and runs first in
+either phase, and `tapBubble` leaves a press inside a header alone by its own
+test. A first pass let six through; four tests were added and one extended for
+them -- a followed reply's box, a reply opened only after it was written in both
+views, and the thread in both views' keys -- with one more mutation for LLM
+Studio's own key. Not run in a Gecko build or on the user's machine.

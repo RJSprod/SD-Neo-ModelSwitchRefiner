@@ -753,6 +753,74 @@ class _Thought:
         self.text = text
 
 
+class _Reading:
+    """A report of how far the prompt has been read (:mod:`mc_llm_reading`), on
+    its way through :func:`_streamed`'s queue beside the answer's pieces and
+    never mistaken for one."""
+
+    __slots__ = ("report",)
+
+    def __init__(self, report):
+        self.report = report
+
+
+READING = "Reading the conversation…"
+"""What a reply's own status line says while llama-server reads its prompt, once
+that has taken long enough to be waited for (:func:`mc_llm_reading.worth_showing`)."""
+
+READING_EVERY = 0.5
+"""Seconds between two reports of the same reading on the status line."""
+
+
+def _takes(method, name: str) -> bool:
+    """Whether ``method`` takes the keyword ``name``: a client from before it --
+    a test double, an older client -- is then called exactly as it always was."""
+    import inspect
+
+    try:
+        parameters = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in parameters or any(p.kind is inspect.Parameter.VAR_KEYWORD
+                                     for p in parameters.values())
+
+
+def _reading_to(method, on_text) -> dict:
+    """``{"on_progress": ...}`` putting each report of the prompt's reading on
+    the reply's own queue, marked (:class:`_Reading`), for a client that can be
+    asked for it; ``{}`` otherwise."""
+    if not _takes(method, "on_progress"):
+        return {}
+    return {"on_progress": lambda report: on_text(_Reading(report))}
+
+
+class _Shown:
+    """When a reading was last put on the status line, so a fast stream of
+    reports says it twice a second and no more."""
+
+    def __init__(self):
+        self.at = 0.0
+
+    def due(self) -> bool:
+        now = time.monotonic()
+        if now - self.at < READING_EVERY:
+            return False
+        self.at = now
+        return True
+
+
+def _read_status(report, shown: _Shown):
+    """The status event for one report of a reply's own reading, or None: a
+    reading that has gone on long enough to be waited for, twice a second."""
+    import mc_llm_reading
+
+    found = mc_llm_reading.reading(report)
+    if found is None or not mc_llm_reading.worth_showing(found) or not shown.due():
+        return None
+    return Event(STATUS, mc_llm_reading.said(READING, found),
+                 data={"progress": mc_llm_reading.view(found)})
+
+
 def _prefill(request: ChatRequest) -> str:
     """The line a prefilled request ends on, or ``""`` for any other request."""
     if not request.prefilled or not request.messages:
@@ -858,14 +926,16 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                 return saving(request.conversation, request.messages, request.max_tokens,
                               request.seed, on_text, cancel.event,
                               temperature=request.temperature, top_p=request.top_p,
-                              **unsaved, **own_sampling, **_reasoning_to(heard, on_text))
+                              **unsaved, **own_sampling, **_reasoning_to(heard, on_text),
+                              **_reading_to(saving, on_text))
         else:
             def work(on_text):
                 return client.stream_chat(request.messages, request.max_tokens,
                                           request.seed, on_text, cancel.event,
                                           temperature=request.temperature,
                                           top_p=request.top_p, **own_sampling,
-                                          **_reasoning_to(heard, on_text))
+                                          **_reasoning_to(heard, on_text),
+                                          **_reading_to(client.stream_chat, on_text))
         # llama-server sends a prefilled reply back with its line at the front;
         # the line is taken off here, before anything shows, speaks or saves it.
         line = _prefill(request)
@@ -875,9 +945,16 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
             import mc_llm_emotions
 
             unechoed = mc_llm_emotions.Unechoed(line, trim=trim)
+        # How far the prompt has been read, on the status line while it is
+        # read -- minutes for a conversation read again whole on a slow card.
+        shown = _Shown()
         for chunk, result in _streamed(work, when_done=gpu.release):
             if chunk is None:
                 text = result or ""
+            elif isinstance(chunk, _Reading):
+                status = _read_status(chunk.report, shown)
+                if status is not None:
+                    yield status
             elif isinstance(chunk, _Thought):
                 yield Event(THINKING, chunk.text)
             elif unechoed is None:

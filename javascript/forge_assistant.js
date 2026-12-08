@@ -2826,6 +2826,11 @@
         this.on(window, "keydown", (event) => {
             if (event && unfocused(event.target) && readsBack(event)) this.holdTranscript();
         }, true);
+        // A press on a reply's thinking box's header opens or shuts it, and is
+        // no tap on the message: in the capture phase, ahead of `tapBubble`.
+        this.on(nodes.transcript, "click", (event) => this.pressFold(event), true);
+        // `scroll` does not bubble: a box's words scrolled, heard on the way down.
+        this.on(nodes.transcript, "scroll", (event) => this.scrolledFold(event), true);
         // A tap on a message shows its actions. See `tapBubble`.
         this.on(nodes.transcript, "click", (event) => this.tapBubble(event));
         this.on(nodes.transcript, "keydown", (event) => this.bubbleKey(event));
@@ -7673,11 +7678,25 @@
         } catch (error) { /* the log is never why the panel did not draw */ }
     }
 
-    Shell.prototype.say = function (text, kind) {
+    /** The status line: `text`, its `kind`, and -- while a prompt is being
+     *  read that llama-server says how far it has got with (mc_llm_reading)
+     *  -- `share`, from 0 to 1, which a thin bar along the line's foot fills
+     *  to (2026-12-08: "I would like to have seen some sort of progress
+     *  dialogue for that waiting"). */
+    Shell.prototype.say = function (text, kind, share) {
         const status = this.nodes.status;
         if (!status) return;
         status.textContent = text;
         status.dataset.kind = kind || "info";
+        const measured = typeof share === "number" && isFinite(share);
+        if (measured) {
+            status.dataset.reading = "1";
+            status.style.setProperty("--forge-assistant-reading",
+                                     (Math.min(Math.max(share, 0), 1) * 100).toFixed(1) + "%");
+        } else if (status.dataset.reading) {
+            delete status.dataset.reading;
+            status.style.removeProperty("--forge-assistant-reading");
+        }
         if (kind === "warn" || kind === "error") logShown(text, kind, "the Forge Assistant");
     };
 
@@ -7823,6 +7842,10 @@
 
         const rows = conversation.messages.slice();
         const operation = view.operation;
+        // Which thread the replies' thinking boxes belong to (`keepFolds`).
+        const selection = view.selection || {};
+        this.foldThread = typeof NS.conversationKey === "function"
+            ? NS.conversationKey(selection.character, selection.thread) : "";
         // A reply being written -- its thinking first, for a model that thinks.
         if (operation && !operation.terminal && (operation.text || operation.thinking)) {
             const at = operation.targetIndex;
@@ -7883,6 +7906,10 @@
         });
         transcript.innerHTML = "";
         wanted.forEach((node) => transcript.appendChild(node));
+        // Every thinking box open or shut as the reader left it, before the
+        // browser draws it: a bubble is made again when its reply is saved
+        // and when the thread moves on.
+        this.keepFolds(transcript);
         this.lastRendered = fingerprint;
         this.observeRows();
         if (this.revealed) this.reveal(this.revealed);
@@ -8302,18 +8329,24 @@
 
     Shell.prototype.updateBubble = function (node, row) {
         const text = node.querySelector(".forge-assistant-text");
-        // The fold is kept, open or shut as the reader left it, and only its
-        // words and its heading follow the reply.
+        // The box is kept, open or shut as the reader left it (`keepFolds`),
+        // and only its words, its header and whether its reply is still being
+        // written follow the reply.
         const fold = node.querySelector(".forge-assistant-thinking");
         const thinking = row.role === "assistant" ? String(row.thinking || "") : "";
         if (fold && !thinking && !row.provisional) {
             fold.parentNode.removeChild(fold);
         } else if (fold) {
-            const summary = fold.querySelector("summary");
+            const label = fold.querySelector(".forge-assistant-thinking-label");
+            const size = fold.querySelector(".forge-assistant-thinking-size");
             const words = fold.querySelector(".forge-assistant-thinking-text");
             const heading = thinkingHeading(row);
-            if (summary && summary.textContent !== heading) summary.textContent = heading;
+            const counted = thinkingSize(thinking);
+            if (label && label.textContent !== heading) label.textContent = heading;
+            if (size && size.textContent !== counted) size.textContent = counted;
             if (words && words.textContent !== thinking) words.textContent = thinking;
+            const live = row.provisional ? "live" : "done";
+            if (fold.getAttribute("data-thinking") !== live) fold.setAttribute("data-thinking", live);
         } else {
             const made = thinkingFold(row);
             if (made) node.insertBefore(made, text || node.firstChild);
@@ -8327,19 +8360,168 @@
         return row.provisional && !String(row.text || "").trim() ? "Thinking\u2026" : "Thinking";
     }
 
-    /** A reply's thinking, folded above its answer: the model's working,
-     *  shown as written (text, never Markdown or HTML), shut until opened, and
-     *  never part of what is copied, sent or read aloud -- those read the
-     *  answer. Nothing for a reply without it. */
+    /** How much a box holds, said on its header while it is shut. */
+    function thinkingSize(thinking) {
+        const words = String(thinking || "").split(/\s+/).filter(Boolean).length;
+        if (!words) return "";
+        return words.toLocaleString("en-US") + (words === 1 ? " word" : " words");
+    }
+
+    /** A reply's thinking, in a box of its own above its answer: the model's
+     *  working, shown as written (text, never Markdown or HTML), and never
+     *  part of what is copied, sent or read aloud -- those read the answer.
+     *  Its header is the whole of its top row, a target the size of a button
+     *  (2026-12-08: "Its too hard to tap it"). Made shut: whether it is open
+     *  is the reader's (`keepFolds`). Nothing for a reply without it. */
     function thinkingFold(row) {
         const thinking = row && row.role === "assistant" ? String(row.thinking || "") : "";
         if (!thinking.trim()) return null;
         const fold = element("details", "forge-assistant-thinking");
-        fold.appendChild(element("summary", "forge-assistant-thinking-head", thinkingHeading(row)));
+        fold.setAttribute("data-thinking", row.provisional ? "live" : "done");
+        const head = element("summary", "forge-assistant-thinking-head");
+        const mark = element("span", "forge-assistant-thinking-mark");
+        mark.setAttribute("aria-hidden", "true");
+        head.appendChild(mark);
+        head.appendChild(element("span", "forge-assistant-thinking-label", thinkingHeading(row)));
+        head.appendChild(element("span", "forge-assistant-thinking-size", thinkingSize(thinking)));
+        fold.appendChild(head);
         fold.appendChild(element("div", "forge-assistant-thinking-text", thinking));
         return fold;
     }
     NS.thinkingFold = thinkingFold;
+    NS.thinkingSize = thinkingSize;
+
+    // -- A reply's thinking, as the reader leaves it --------------------------- //
+    //
+    // The same rules as LLM Studio's (llm_studio.js, the thinking's section):
+    // each box's open or shut is kept for the reply it belongs to -- the thread
+    // and the reply's index -- and given back to every new copy of the box
+    // before it is drawn, with where the reader had scrolled its words to; a
+    // bubble is made again when its reply is saved and when the thread moves
+    // on, and the box used to come back shut (2026-12-08: "it should stay open
+    // when I open it"). A reply's box starts the way the reader last left one
+    // in this browser (FOLD_OPEN), shut until one is opened; one already
+    // written when it was first drawn starts shut. A box at that index with
+    // other words at its start is another reply's, and one being written again
+    // after it was written (Regenerate, Continue) is a new reply. A press on
+    // the header opens or shuts it with the header kept under the finger --
+    // or, for a reply being written while the transcript follows it, the
+    // newest of its thinking in view -- and is no tap on the message.
+    const FOLD_OPEN = "forge-assistant:thinking-open";
+    const FOLD_HEAD_CHARS = 80;
+
+    function foldWanted() {
+        try {
+            return !!window.localStorage && window.localStorage.getItem(FOLD_OPEN) === "open";
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function keepFoldWanted(open) {
+        try {
+            if (window.localStorage) window.localStorage.setItem(FOLD_OPEN, open ? "open" : "shut");
+        } catch (error) { /* a browser that keeps nothing keeps the box alone */ }
+    }
+
+    function foldText(fold) {
+        const words = fold.querySelector(".forge-assistant-thinking-text");
+        return String((words && words.textContent) || "");
+    }
+
+    Shell.prototype.foldFor = function (key, fold) {
+        if (!this.folds) this.folds = new Map();
+        const live = fold.getAttribute("data-thinking") === "live";
+        const head = foldText(fold).slice(0, FOLD_HEAD_CHARS);
+        let kept = this.folds.get(key);
+        if (kept && ((live && !kept.live) || !(kept.head.indexOf(head) === 0
+                                                || head.indexOf(kept.head) === 0))) {
+            kept = null;
+        }
+        if (!kept) {
+            kept = {open: live && foldWanted(), head, live, follow: live, scroll: 0};
+            this.folds.set(key, kept);
+        }
+        if (head.length > kept.head.length) kept.head = head;
+        kept.live = live;
+        return kept;
+    };
+
+    Shell.prototype.keepFolds = function (transcript) {
+        if (!transcript || typeof transcript.querySelectorAll !== "function") return;
+        const shown = transcript.querySelectorAll("details.forge-assistant-thinking");
+        Array.prototype.forEach.call(shown, (fold) => {
+            const bubble = typeof fold.closest === "function"
+                ? fold.closest(".forge-assistant-bubble") : null;
+            if (!bubble || !bubble.dataset) return;
+            const key = String(this.foldThread || "") + "#" + bubble.dataset.index;
+            const kept = this.foldFor(key, fold);
+            fold.foldKey = key;
+            if (!!fold.open !== kept.open) fold.open = kept.open;
+            if (kept.open) placeFoldWords(fold, kept);
+        });
+    };
+
+    function placeFoldWords(fold, kept) {
+        const words = fold.querySelector(".forge-assistant-thinking-text");
+        if (!words) return;
+        const wanted = kept.follow ? words.scrollHeight : kept.scroll;
+        if (words.scrollTop !== wanted) words.scrollTop = wanted;
+    }
+
+    /** A press on a thinking box's header: the box opened or shut here rather
+     *  than by the browser, and the press goes no further (`tapBubble`). */
+    Shell.prototype.pressFold = function (event) {
+        const target = event && event.target;
+        const head = target && typeof target.closest === "function" ? target.closest("summary") : null;
+        const fold = head && head.parentNode;
+        const transcript = this.nodes && this.nodes.transcript;
+        if (!fold || fold.tagName !== "DETAILS" || !fold.classList
+            || !fold.classList.contains("forge-assistant-thinking")
+            || !transcript || !transcript.contains(fold)) return false;
+        event.preventDefault();
+        event.stopPropagation();
+        const open = !fold.open;
+        const kept = (this.folds && this.folds.get(fold.foldKey)) || null;
+        if (kept) {
+            kept.open = open;
+            // A written reply's thinking opened is read from its beginning.
+            if (open && !kept.live && kept.follow) {
+                kept.follow = false;
+                kept.scroll = 0;
+            }
+        }
+        keepFoldWanted(open);
+        const before = head.getBoundingClientRect().top;
+        fold.open = open;
+        if (open && kept) placeFoldWords(fold, kept);
+        if (kept && kept.live && this.following) {
+            // A reply being written that the transcript follows: the newest of
+            // its thinking stays in view.
+            this.followNow();
+            return true;
+        }
+        // Any other: the header where it was under the finger, and the end
+        // followed only if it can still be seen.
+        const moved = head.getBoundingClientRect().top - before;
+        if (moved) transcript.scrollTop += moved;
+        this.following = distanceToEnd(transcript) <= FOLLOW_END_PX;
+        this.noteScroll();
+        this.showJumpNow();
+        return true;
+    };
+
+    /** The reader scrolling a box's words: followed again once at their end. */
+    Shell.prototype.scrolledFold = function (event) {
+        const words = event && event.target;
+        if (!words || !words.classList
+            || !words.classList.contains("forge-assistant-thinking-text")) return;
+        const fold = words.parentNode;
+        const kept = fold && fold.open && this.folds ? this.folds.get(fold.foldKey) : null;
+        if (!kept) return;
+        kept.scroll = words.scrollTop;
+        kept.follow = words.scrollHeight - words.scrollTop - words.clientHeight <= FOLLOW_END_PX;
+    };
 
     // The actions the panel offers, and which message each belongs on.
     //
@@ -8470,7 +8652,7 @@
     Shell.prototype.tapBubble = function (event) {
         const target = event && event.target;
         if (!target || typeof target.closest !== "function") return false;
-        if (target.closest("button, a, input, textarea, select")) return false;
+        if (target.closest("button, a, input, textarea, select, summary")) return false;
         const node = target.closest(".forge-assistant-bubble");
         if (!node || !node.dataset || !node.dataset.actions) return false;
         const selection = typeof window.getSelection === "function"
@@ -9023,7 +9205,9 @@
     function progressLine(view) {
         const operation = (view && view.operation) || {};
         let line = operation.status || "Generating…";
-        if (!(view && view.writing) && operation.since) {
+        // A reading that says how far it has got says how long is left, and
+        // its bar fills: no count beside it.
+        if (!(view && view.writing) && operation.since && !operation.progress) {
             const waited = Math.max(0, Math.round((Date.now() - operation.since) / 1000));
             if (waited * 1000 >= PROGRESS_AFTER) {
                 const minutes = Math.floor(waited / 60);
@@ -9071,8 +9255,10 @@
         }
         if (view.operation && !view.operation.terminal) {
             // The phase, and once it has been a while, for how long: three
-            // minutes of prompt reading should look like three minutes.
-            this.say(progressLine(view), "info");
+            // minutes of prompt reading should look like three minutes -- and
+            // a reading that says how far it has got, a bar that fills.
+            const reading = view.operation.progress;
+            this.say(progressLine(view), "info", reading ? reading.share : undefined);
             return;
         }
         // The answer to a press, while it is fresh. See `tell`.
@@ -9097,7 +9283,10 @@
             return;
         }
         if (view.cacheUpdate && view.selection.thread) {
-            this.say("Updating cache…", "updating");
+            // And how far it has read, once llama-server has said.
+            const reading = view.cacheReading;
+            this.say((reading && reading.line) || "Updating cache…", "updating",
+                     reading ? reading.share : undefined);
             return;
         }
         // Connected, with nothing chosen to show. Worth saying: an empty
