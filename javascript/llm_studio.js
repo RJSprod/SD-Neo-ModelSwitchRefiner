@@ -629,8 +629,204 @@
         holder.mcLlmObserved = wanted;
     }
 
+    // -- a reply's thinking, as the reader leaves it ------------------------ //
+    //
+    // A reply that thinks has its thinking in a box above its answer
+    // (`_folded_thinking` in mc_llm_chat_panel.py), drawn shut by the server
+    // every time -- and drawn again with every piece of a reply being written,
+    // and with the whole transcript after it. So a box the reader opened was
+    // shut again at the next piece, and the thinking could not be watched
+    // (2026-12-08: "it should stay open when I open it. The box closes while
+    // an active reply is being written"; found on a real Gradio 4.40 page, and
+    // in a Gecko build, which does give a press inside Gradio's message button
+    // to the box). Here each box's open or shut is kept for the reply it
+    // belongs to -- the thread and which of its replies it is -- and given to
+    // every new copy of the box before the browser draws it (`keepFolds`, from
+    // the transcript's MutationObserver, which runs before the paint), with
+    // where the reader had scrolled its words to. A press on the box's header
+    // is the box's: it opens or shuts it, keeps the header where it was under
+    // the finger, and opens no row of actions (`pressFold`).
+    //
+    // A reply's box starts the way the reader last left one, in this browser
+    // (`FOLD_OPEN`): shut until one is opened, and then open -- so the
+    // thinking of every reply after it can be watched as it comes -- until
+    // one is shut again. A reply already written when the page drew it starts
+    // shut.
+    //
+    // Which reply a box is: the thread and the box's reply's place among the
+    // replies, which a reply being written keeps from its first piece to its
+    // last and to the transcript drawn after it -- its words, and so the
+    // marker's key, change with every piece. A box that comes back at that
+    // place with other words at its start (a message deleted above it) is
+    // another reply's, and one that comes back still being written after it
+    // had been written (Regenerate, Continue) is a new reply.
+    const FOLD_OPEN = "mc-llm:thinking-open";
+    const FOLD_HEAD_CHARS = 80;
+    const folds = new Map();
+
+    function foldWanted() {
+        try {
+            return window.localStorage && window.localStorage.getItem(FOLD_OPEN) === "open";
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function keepFoldWanted(open) {
+        try {
+            if (window.localStorage) window.localStorage.setItem(FOLD_OPEN, open ? "open" : "shut");
+        } catch (error) { /* a browser that keeps nothing keeps the box alone */ }
+    }
+
+    function foldText(fold) {
+        const box = fold.querySelector ? fold.querySelector("." + THINKING_CLASS + "-text") : null;
+        return String((box && box.textContent) || "");
+    }
+
+    function foldLive(fold) {
+        return !!fold.getAttribute && fold.getAttribute("data-mc-thinking") === "live";
+    }
+
+    // Every box on screen, with its reply's place among the replies.
+    function foldsIn(holder) {
+        const shown = holder && holder.querySelectorAll
+            ? holder.querySelectorAll("details." + THINKING_CLASS) : [];
+        if (!shown || !shown.length) return [];
+        const order = new Map();
+        replyBubbles(holder).forEach(function (bubble, index) { order.set(bubble, index); });
+        const found = [];
+        for (let at = 0; at < shown.length; at += 1) {
+            let node = shown[at];
+            while (node && node !== holder && !order.has(node)) node = node.parentNode;
+            if (node && order.has(node)) found.push({fold: shown[at], place: order.get(node)});
+        }
+        return found;
+    }
+
+    // What is kept for the reply a box belongs to, made the first time it is
+    // seen: open as the reader last left a box for a reply being written,
+    // shut for one already written; its words followed while it is written.
+    function foldFor(key, fold) {
+        const live = foldLive(fold);
+        const head = foldText(fold).slice(0, FOLD_HEAD_CHARS);
+        let kept = folds.get(key);
+        if (kept && ((live && !kept.live) || !(kept.head.indexOf(head) === 0
+                                                || head.indexOf(kept.head) === 0))) {
+            kept = null;
+        }
+        if (!kept) {
+            kept = {open: live && foldWanted(), head, live, follow: live, scroll: 0};
+            folds.set(key, kept);
+        }
+        if (head.length > kept.head.length) kept.head = head;
+        kept.live = live;
+        return kept;
+    }
+
+    // Every box as the reader left it, before the browser draws it.
+    function keepFolds(holder) {
+        const thread = threadOf(holder) || "";
+        foldsIn(holder).forEach(function (found) {
+            const fold = found.fold;
+            const key = thread + "#" + found.place;
+            const kept = foldFor(key, fold);
+            fold.mcLlmFold = key;
+            if (!!fold.open !== kept.open) fold.open = kept.open;
+            if (kept.open) placeFoldWords(fold, kept);
+        });
+    }
+
+    // The words where the reader had them: following the newest while a
+    // reply is written and they had not scrolled up, else where they left
+    // them.
+    function placeFoldWords(fold, kept) {
+        const box = fold.querySelector ? fold.querySelector("." + THINKING_CLASS + "-text") : null;
+        if (!box) return;
+        const wanted = kept.follow ? box.scrollHeight : kept.scroll;
+        if (box.scrollTop !== wanted) box.scrollTop = wanted;
+    }
+
+    // The header of a box a press landed on, or null.
+    function foldHeadAt(holder, target) {
+        const head = target && typeof target.closest === "function" ? target.closest("summary") : null;
+        const fold = head && head.parentNode;
+        if (!fold || fold.tagName !== "DETAILS" || !fold.classList
+            || !fold.classList.contains(THINKING_CLASS)) return null;
+        return holder.contains && holder.contains(fold) ? head : null;
+    }
+
+    // A press on a box's header: the box opened or shut by this file rather
+    // than the browser, so the header stays under the finger, and the press
+    // goes no further -- it is no tap on the message (`wireTaps`) and no
+    // select of Gradio's.
+    function pressFold(holder, event) {
+        const head = foldHeadAt(holder, event && event.target);
+        if (!head) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const fold = head.parentNode;
+        const open = !fold.open;
+        const kept = folds.get(fold.mcLlmFold) || null;
+        if (kept) {
+            kept.open = open;
+            // A written reply's thinking opened is read from its beginning.
+            if (open && !kept.live && kept.follow) {
+                kept.follow = false;
+                kept.scroll = 0;
+            }
+        }
+        keepFoldWanted(open);
+        turnFold(holder, fold, head, open, kept);
+    }
+
+    // Open or shut, and the transcript where the reader would have it: a
+    // reply being written that the transcript follows is followed still, so
+    // the newest of its thinking stays in view; any other keeps the header
+    // where it was, and the transcript follows the end only if it can still
+    // see it.
+    function turnFold(holder, fold, head, open, kept) {
+        const target = scroller(holder);
+        const state = target ? watch(target) : null;
+        const before = head.getBoundingClientRect().top;
+        fold.open = open;
+        if (open && kept) placeFoldWords(fold, kept);
+        if (!target || !state) return;
+        if (kept && kept.live && state.pinned) {
+            follow(state, target);
+            return;
+        }
+        const moved = head.getBoundingClientRect().top - before;
+        if (moved) target.scrollTop += moved;
+        state.pinned = bottomGap(target) <= FOLLOW_END_PX;
+        note(state, target);
+        state.offset = target.scrollTop;
+        paintJump(state, target);
+    }
+
+    // The reader scrolling a box's words: followed again once at their end.
+    function scrolledFold(event) {
+        const box = event && event.target;
+        if (!box || !box.classList || !box.classList.contains(THINKING_CLASS + "-text")) return;
+        const fold = box.parentNode;
+        const kept = fold && fold.open ? folds.get(fold.mcLlmFold) : null;
+        if (!kept) return;
+        kept.scroll = box.scrollTop;
+        kept.follow = box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_END_PX;
+    }
+
+    function wireFolds(holder) {
+        if (!holder || holder.dataset.mcLlmFolds === "1") return;
+        holder.dataset.mcLlmFolds = "1";
+        // In the capture phase, ahead of the tap that opens a message's row
+        // and of Gradio's own select on the message's button.
+        holder.addEventListener("click", function (event) { pressFold(holder, event); }, true);
+        holder.addEventListener("scroll", scrolledFold, true);
+        keepFolds(holder);
+    }
+
     function wireTranscript() {
         const holder = byId("mc-llm-chat-transcript");
+        if (holder) wireFolds(holder);
         if (!holder || holder.dataset.mcLlmFollow === "1") return;
         if (typeof MutationObserver !== "function") return;
         holder.dataset.mcLlmFollow = "1";
@@ -641,6 +837,9 @@
         // height; the window resized, turned or zoomed; a picture or a formula
         // that grew -- and on a thread opened.
         const anchor = function () {
+            // The thinking's boxes first: open or shut, they are part of the
+            // height the end is measured from.
+            keepFolds(holder);
             const target = scroller(holder);
             if (!target) return;
             const state = watch(target);
@@ -1096,7 +1295,8 @@
         // in the words, a button of the row -- except the host's own message
         // button, which *is* the message: Gradio 4.40 wraps every message's
         // words in one, so a tap anywhere on the words lands inside it.
-        const control = target.closest("button, a, input, textarea, select, ." + ROW_CLASS);
+        // A thinking box's header is the box's (`pressFold`).
+        const control = target.closest("button, a, input, textarea, select, summary, ." + ROW_CLASS);
         if (control && control !== bubble && control !== messageButtonOf(bubble)) return null;
         return bubble;
     }
@@ -2018,7 +2218,12 @@
         }
         if (!holder.dataset.mcLlmSince) holder.dataset.mcLlmSince = String(now);
 
-        const label = elapsedLabel((now - Number(holder.dataset.mcLlmSince)) / 1000);
+        // A line that says how far a prompt has been read says how long is
+        // left, and its bar fills (mc_llm_ui, mc_llm_reading): no count beside
+        // it. The clock runs on underneath, for the lines after it.
+        const measured = (" " + busy.className + " ").indexOf(" mc-llm-measured ") >= 0;
+        const label = measured ? ""
+            : elapsedLabel((now - Number(holder.dataset.mcLlmSince)) / 1000);
         let readout = busy.querySelector(".mc-llm-busy-elapsed");
         if (!readout) {
             readout = document.createElement("span");

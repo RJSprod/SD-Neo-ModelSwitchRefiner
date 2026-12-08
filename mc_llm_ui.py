@@ -222,7 +222,21 @@ def notice(text: str, kind: str = "info") -> str:
             f'{escape(text)}</div>')
 
 
-def working(text: str, kind: str = "info") -> str:
+def _measured(progress) -> tuple[str, str]:
+    """The class and the inline style of a line whose bar fills: a share from 0
+    to 1, as far as llama-server has read a prompt (mc_llm_reading); nothing
+    for anything else."""
+    try:
+        share = float(progress)
+    except (TypeError, ValueError):
+        return "", ""
+    if share != share:
+        return "", ""
+    share = min(max(share, 0.0), 1.0)
+    return f" {PREFIX}-measured", f' style="--{PREFIX}-reading: {share * 100:.1f}%"'
+
+
+def working(text: str, kind: str = "info", progress=None) -> str:
     """A status line for something that is still happening.
 
     The same line :func:`notice` draws, plus one class. Everything the class
@@ -247,22 +261,34 @@ def working(text: str, kind: str = "info") -> str:
     hold the whole file to: a pseudo-element is somewhere a theme may already
     be drawing, and an element this extension created is somewhere no theme
     has ever heard of.
+
+    ``progress``, a share from 0 to 1, is the one exception to the bar's
+    indeterminacy, because it is not invented: llama-server reports how far it
+    has read a prompt (mc_llm_reading), and while a reply waits on such a
+    reading the bar fills to it rather than sweeps (2026-12-08: "I would like
+    to have seen some sort of progress dialogue for that waiting").
     """
-    return (f'<div class="{PREFIX}-notice {PREFIX}-notice-{kind} {PREFIX}-busy" role="status">'
+    measured, style = _measured(progress)
+    return (f'<div class="{PREFIX}-notice {PREFIX}-notice-{kind} {PREFIX}-busy{measured}" '
+            f'role="status"{style}>'
             f'<span class="{PREFIX}-busy-text">{escape(text)}</span>'
             f'<span class="{PREFIX}-busy-bar" aria-hidden="true"></span></div>')
 
 
-def updating(text: str) -> str:
+def updating(text: str, progress=None) -> str:
     """A quiet line for work going on behind a finished one.
 
     The cache update after a change of emotion: nothing waits on it,
-    so it is not :func:`working`'s busy line with its bar -- the info line, with
-    a slow dot in front that the stylesheet pulses.
+    so it is not :func:`working`'s busy line with its sweeping bar -- the info
+    line, with a slow dot in front that the stylesheet pulses. Once llama-server
+    has said how far it has read (``progress``, a share from 0 to 1), a thin bar
+    along the line's foot fills to it.
     """
-    return (f'<div class="{PREFIX}-notice {PREFIX}-notice-info {PREFIX}-updating" '
-            f'role="status"><span class="{PREFIX}-updating-dot" aria-hidden="true"></span>'
-            f'<span class="{PREFIX}-updating-text">{escape(text)}</span></div>')
+    measured, style = _measured(progress)
+    bar = (f'<span class="{PREFIX}-busy-bar" aria-hidden="true"></span>' if measured else "")
+    return (f'<div class="{PREFIX}-notice {PREFIX}-notice-info {PREFIX}-updating{measured}" '
+            f'role="status"{style}><span class="{PREFIX}-updating-dot" aria-hidden="true"></span>'
+            f'<span class="{PREFIX}-updating-text">{escape(text)}</span>{bar}</div>')
 
 
 def state(label: str, kind: str = "info", detail: str = "") -> str:

@@ -57,5 +57,8 @@ fixed body: thinking off in the model's own words and the echo a llama.cpp
 from b12971 on needs; see mc_llm_thinking), and stream_chat's fields (one
 request's own thinking fields, laid last) and on_reasoning (a thinking
 request's reasoning, read by assistant_parts beside the answer; without it the
-stream is read by assistant_chunks exactly as upstream reads it). `git log` on those two files
+stream is read by assistant_chunks exactly as upstream reads it) and on_progress
+(how far llama-server has read the prompt: the body asks with return_progress
+only then, and assistant_parts hands each prompt_progress report over; see
+mc_llm_reading). `git log` on those two files
 names each change and why; a re-copy has to carry them forward.

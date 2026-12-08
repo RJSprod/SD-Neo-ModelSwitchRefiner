@@ -4423,15 +4423,50 @@ screen's Generation card, and shown only for a model that thinks: Qwen4. It is
 **Off** for a new thread and in Qwen4's defaults (the model card's own default
 is High; the user: "keep off as default").
 
-A reply's thinking is shown **folded above its answer**, in LLM Studio and in
-the Forge Assistant's panel: *Thinking…* while it thinks, *Thinking* after. It is
-kept with the reply in the thread. It is never part of the answer: copying a
-reply, Send to Voice Box and Voice Chat's speech read only the answer.
+A reply's thinking is shown **in a box of its own above its answer**, in LLM
+Studio and in the Forge Assistant's panel: outlined and faintly tinted with the
+accent, in quieter text than the answer, under a header that is the box's whole
+top row — a chevron, *Thinking…* (breathing) while the model thinks and
+*Thinking* after, and how many words it holds. A press anywhere on the header
+opens or shuts it. The header is the height of a button, and a press on it is
+the box's alone: it never opens the message's row of actions.
+
+- **It stays the way you leave it.** Open, it stays open through every piece of
+  the reply, its answer, the reply being saved and the conversation drawn again;
+  shut, it stays shut. Until 2026-12-08 both views drew the box shut every time
+  the reply was drawn again — with every piece — so the thinking could never be
+  watched as it came.
+- **A new reply's box starts the way you last left one**, in this browser: shut
+  until you open one, then open — so the thinking of every reply after it can be
+  watched as it comes — until you shut one again. A reply already written when
+  the page drew it starts shut, and so does the same reply in another thread (a
+  branch).
+- **Its words follow the newest while the reply is written**, inside the box,
+  which scrolls once it is about a third of the window tall, unless you scroll
+  them up; back at their end, they follow again. A reply's thinking opened only
+  after the reply was written is read from its beginning. Opened while the
+  conversation follows a reply being written, the conversation stays at its
+  end, so the newest thinking stays in view; anywhere else the header stays
+  where it was under your finger.
+- **Showing it costs nothing.** A model that thinks writes its thinking before
+  its answer whether it is shown or not, and llama-server sends it to the page
+  beside the answer either way; the page used to keep it folded away. Nothing
+  more is generated, sent or read, so no reply is slower. (How much of earlier
+  replies' thinking goes back to the model is **Keep earlier thinking**'s,
+  above, unchanged.)
+
+The thinking is kept with the reply in the thread. It is never part of the
+answer: copying a reply, Send to Voice Box and Voice Chat's speech read only the
+answer.
 
 Qwen4 writes the thinking level into the first line of its prompt, so a change
 of a thread's Thinking (or of Keep earlier thinking) starts the conversation's
 prompt differently. The conversation is read again in the background, as a
-change of emotion does, and the status line says so quietly.
+change of emotion does, and the status line says so quietly — and, once
+llama-server has said, how far it has got: *Updating cache… 45% of 26,000
+tokens, about 12 s left*, with a thin bar along the line's foot filled to that
+share. A message sent before it is done waits for it and says the same in its
+progress (*While it is working*, below).
 
 ### Conversation, per message
 
@@ -4665,7 +4700,9 @@ would read the whole conversation again before its first word (on the Intel
 GPU, 25 to 90 tokens a second, a long thread is minutes). So the moment the
 emotion changes, the conversation is **read again in the background** under the
 new prompt, while you type: the status line says *Updating cache…* quietly,
-with a slow dot and no bar, and then *Ready.* Send stays Send. As the start of
+with a slow dot, then how far llama-server has read — *Updating cache… 45% of
+26,000 tokens, about 12 s left*, with a thin bar along the line's foot filled to
+that share — and then *Ready.* Send stays Send. As the start of
 the reply, a change costs nothing until the next reply; but llama-server's cache
 then holds the line before that reply, which no later prompt has, so the moment
 such a reply is saved it is read again in the background instead, the same way.
@@ -4690,8 +4727,12 @@ emotion at its next message.
   their cache back freely, so the next message resumes exactly where its words
   begin. A thread that ends on a message of yours is read as it is.
 - **A message sent meanwhile.** If the update is already reading, the message
-  says **Waiting for the cache update…** in its progress, as the busy line, and
-  starts the moment it is done. If the update is still waiting for its turn,
+  says how far it has got in its progress, as the busy line — **Waiting for the
+  cache update… 45% of 26,000 tokens, about 12 s left** — whose bar fills to that
+  share, and starts the moment it is done. It waits as long as the update keeps
+  reading, and goes ahead without it only after three minutes in which the
+  update has said nothing (until 2026-12-08, three minutes from the start, which
+  a long conversation read on the Intel GPU could outlast while still reading). If the update is still waiting for its turn,
   the message takes its place: it reads the same conversation in its own prompt,
   so nothing is waited for twice.
 - **Changing it again** while an update waits for its turn replaces that
@@ -4762,6 +4803,30 @@ on the page moves when a reply starts. It is indeterminate on purpose — nothin
 knows how long a reply will be — and under `prefers-reduced-motion` it stops
 moving and stays lit. The state chip says *Loading…* while the model is being
 read off the disk.
+
+**How far a prompt has been read** is the one thing that is known, and it is
+shown (2026-12-08: "I would like to have seen some sort of progress dialogue for
+that waiting"). llama-server reports, as it reads a prompt, how many of its
+tokens it has read; so while a reply waits on such a reading the line says how
+far, of how much, and how long is left once that can be told — about a second
+in — and the bar **fills** to that share and stays still instead of sweeping,
+with no count of seconds beside it:
+
+- **Waiting for the cache update… 45% of 26,000 tokens, about 12 s left**: a
+  message sent while the conversation is read again in the background (a change
+  of emotion, of Thinking, of the window).
+- **Reading the conversation… 45% of 26,000 tokens, about 12 s left**: a reply's
+  own prompt, when reading it takes more than a second — a long thread whose
+  cache did not hold it.
+- **Updating cache… 30% of 26,000 tokens, about 14 s left**: the background
+  reading itself, on the quiet line, with a thin bar of its own at the line's
+  foot.
+
+The count is of what is still to be read: what llama-server's cache already
+held is left out of the share and the total. The Forge Assistant's status line
+says the same and draws the same bar along its foot. Asking for the reports
+costs the reading nothing: they come in the stream the reply already uses, one
+after each batch llama-server reads.
 
 ### The Forge Assistant
 

@@ -3228,27 +3228,116 @@
     gap: 0.5em;
 }
 
-/* A reply's thinking, folded above its answer (mc_llm_thinking): quieter than
-   the answer, shut until opened. */
+/* A reply's thinking (mc_llm_thinking): a box of its own above the answer,
+   outlined and faintly tinted from the accent so it reads as something other
+   than the answer, and quieter than it. Its header is the whole of its top
+   row and the height of a button, so a finger finds it (2026-12-08: "Its too
+   hard to tap it"); llm_studio.js keeps it open or shut as the reader left it
+   while the reply is drawn again, and opens or shuts it on a press. The
+   chevron is an element, not a pseudo-element a theme may already draw into.
+   Its words scroll inside it past a third of the window or so, so an open box
+   never takes the whole transcript. */
 #mc-llm-studio .mc-llm-thinking {
-    border-left: 2px solid var(--border-color-primary, currentColor);
+    background: transparent;
+    background: color-mix(in srgb, var(--color-accent, #3b82f6) 6%, transparent);
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-color: color-mix(in srgb, var(--color-accent, #3b82f6) 35%,
+                            var(--border-color-primary, transparent));
+    border-radius: 0.6em;
     color: var(--body-text-color-subdued, inherit);
-    font-size: 0.9em;
-    margin: 0 0 0.5em;
-    padding: 0.1em 0 0.1em 0.6em;
+    display: block;
+    font-size: 0.92em;
+    margin: 0.1em 0 0.65em;
+    min-width: min(16em, 100%);
+    overflow: hidden;
 }
 
-#mc-llm-studio .mc-llm-thinking > summary {
+#mc-llm-studio .mc-llm-thinking > .mc-llm-thinking-head {
+    align-items: center;
+    box-sizing: border-box;
     cursor: pointer;
+    display: flex;
+    gap: 0.55em;
+    list-style: none;
+    min-height: 2.75rem;
+    padding: 0.35em 0.8em;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+#mc-llm-studio .mc-llm-thinking > .mc-llm-thinking-head::-webkit-details-marker {
+    display: none;
+}
+
+#mc-llm-studio .mc-llm-thinking > .mc-llm-thinking-head:hover,
+#mc-llm-studio .mc-llm-thinking > .mc-llm-thinking-head:focus-visible {
+    background: color-mix(in srgb, var(--color-accent, #3b82f6) 8%, transparent);
+}
+
+#mc-llm-studio .mc-llm-thinking-mark {
+    border-bottom: 0.14em solid currentColor;
+    border-right: 0.14em solid currentColor;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    height: 0.5em;
+    margin: 0 0.1em;
+    transform: rotate(-45deg);
+    transition: transform 0.15s ease;
+    width: 0.5em;
+}
+
+#mc-llm-studio .mc-llm-thinking[open] .mc-llm-thinking-mark {
+    transform: rotate(45deg);
+}
+
+#mc-llm-studio .mc-llm-thinking-label {
     font-weight: 600;
 }
 
+#mc-llm-studio .mc-llm-thinking-size {
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+    opacity: 0.75;
+    white-space: nowrap;
+}
+
 #mc-llm-studio .mc-llm-thinking-text {
-    line-height: 1.45;
-    margin-top: 0.3em;
-    max-height: 18em;
+    border-top: 1px solid var(--border-color-primary, currentColor);
+    border-top-color: color-mix(in srgb, var(--color-accent, #3b82f6) 20%,
+                                var(--border-color-primary, transparent));
+    line-height: 1.5;
+    max-height: min(24em, 40vh);
     overflow-y: auto;
+    padding: 0.55em 0.8em 0.65em;
     white-space: normal;
+}
+
+/* Still thinking: the header's word breathes, the way the status line's dot
+   does. Still under reduced motion. */
+#mc-llm-studio .mc-llm-thinking[data-mc-thinking="live"] .mc-llm-thinking-label {
+    animation: mc-llm-thinking-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes mc-llm-thinking-breathe {
+    0%, 100% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: 0.45;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #mc-llm-studio .mc-llm-thinking[data-mc-thinking="live"] .mc-llm-thinking-label {
+        animation: none;
+    }
+
+    #mc-llm-studio .mc-llm-thinking-mark {
+        transition: none;
+    }
 }
 
 /* -- the Conversation pop-up ----------------------------------------------
@@ -4522,6 +4611,27 @@
     to {
         transform: translateX(260%);
     }
+}
+
+/* The one bar that fills rather than sweeps: a prompt being read, whose share
+   llama-server reports (mc_llm_reading) -- the cache update a message waits
+   for, or the message's own reading of a long conversation, and the quiet line
+   of the cache update itself (2026-12-08: "I would like to have seen some sort
+   of progress dialogue for that waiting"). A number reported, not invented, so
+   the reason above for sweeping does not hold. The share is the line's own
+   custom property, written by mc_llm_ui. Outranks the reduced-motion rule
+   below, which would draw it whole: a still bar that fills is no motion. */
+#mc-llm-studio .mc-llm-measured .mc-llm-busy-bar {
+    animation: none;
+    background: var(--color-accent, currentColor);
+    opacity: 1;
+    transform: none;
+    width: var(--mc-llm-reading, 0%);
+}
+
+#mc-llm-studio .mc-llm-updating.mc-llm-measured {
+    overflow: hidden;
+    position: relative;
 }
 
 /* -- the runtime state chip -----------------------------------------------
@@ -10368,27 +10478,120 @@
     border-bottom-left-radius: 0.35em;
 }
 
-/* A reply's thinking, folded above its answer: the model's working, quieter
-   than the answer and shut until opened (mc_llm_thinking). */
+/* A reply's thinking (mc_llm_thinking): a box of its own above the answer,
+   outlined and faintly tinted from the accent, quieter than the answer -- as
+   LLM Studio draws it. Its header is the whole of its top row and the height
+   of a button (2026-12-08: "Its too hard to tap it"); the panel keeps it open
+   or shut as the reader left it (`keepFolds`) and opens or shuts it on a
+   press (`pressFold`). The chevron is an element of its own. Its words scroll
+   inside it past a third of the window or so. */
 .forge-assistant-thinking {
-    border-left: 2px solid var(--border-color-primary, currentColor);
-    font-size: 0.9em;
-    margin: 0 0 0.4em;
-    opacity: 0.8;
-    padding: 0.1em 0 0.1em 0.5em;
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: 0.6em;
+    color: var(--body-text-color-subdued, inherit);
+    display: block;
+    font-size: 0.92em;
+    margin: 0.1em 0 0.6em;
+    min-width: min(14em, 100%);
+    overflow: hidden;
 }
 
-.forge-assistant-thinking > summary {
+.forge-assistant-thinking > .forge-assistant-thinking-head {
+    align-items: center;
+    box-sizing: border-box;
     cursor: pointer;
+    display: flex;
+    gap: 0.55em;
+    list-style: none;
+    min-height: 2.75rem;
+    padding: 0.35em 0.75em;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.forge-assistant-thinking > .forge-assistant-thinking-head::-webkit-details-marker {
+    display: none;
+}
+
+.forge-assistant-thinking-mark {
+    border-bottom: 0.14em solid currentColor;
+    border-right: 0.14em solid currentColor;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    height: 0.5em;
+    margin: 0 0.1em;
+    transform: rotate(-45deg);
+    transition: transform 0.15s ease;
+    width: 0.5em;
+}
+
+.forge-assistant-thinking[open] .forge-assistant-thinking-mark {
+    transform: rotate(45deg);
+}
+
+.forge-assistant-thinking-label {
     font-weight: 600;
 }
 
+.forge-assistant-thinking-size {
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+    opacity: 0.75;
+    white-space: nowrap;
+}
+
 .forge-assistant-thinking-text {
-    line-height: 1.45;
-    margin-top: 0.25em;
-    max-height: 14em;
+    border-top: 1px solid var(--border-color-primary, currentColor);
+    line-height: 1.5;
+    max-height: min(22em, 40vh);
     overflow-y: auto;
+    padding: 0.5em 0.75em 0.6em;
     white-space: pre-wrap;
+}
+
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+    .forge-assistant-thinking {
+        background: color-mix(in srgb, var(--color-accent, currentColor) 6%, transparent);
+        border-color: color-mix(in srgb, var(--color-accent, currentColor) 35%,
+                                var(--border-color-primary, transparent));
+    }
+
+    .forge-assistant-thinking > .forge-assistant-thinking-head:hover,
+    .forge-assistant-thinking > .forge-assistant-thinking-head:focus-visible {
+        background: color-mix(in srgb, var(--color-accent, currentColor) 8%, transparent);
+    }
+
+    .forge-assistant-thinking-text {
+        border-top-color: color-mix(in srgb, var(--color-accent, currentColor) 20%,
+                                    var(--border-color-primary, transparent));
+    }
+}
+
+/* Still thinking: the header's word breathes. Still under reduced motion. */
+.forge-assistant-thinking[data-thinking="live"] .forge-assistant-thinking-label {
+    animation: forge-assistant-thinking-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes forge-assistant-thinking-breathe {
+    0%, 100% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: 0.45;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .forge-assistant-thinking[data-thinking="live"] .forge-assistant-thinking-label {
+        animation: none;
+    }
+
+    .forge-assistant-thinking-mark {
+        transition: none;
+    }
 }
 
 .forge-assistant-provisional {
@@ -11421,6 +11624,20 @@
 @keyframes forge-assistant-updating {
     0%, 100% { opacity: 0.25; }
     50% { opacity: 1; }
+}
+
+/* A prompt being read that llama-server says how far it has got with
+   (mc_llm_reading) -- the cache update, or the one a reply waits on: a thin
+   bar along the line's foot fills to the share the panel writes on the line
+   (`say`). A background, not a pseudo-element -- the line's ::before is the
+   updating dot's -- and inside the line's own box, so nothing moves when it
+   comes and goes. */
+.forge-assistant-status[data-reading] {
+    background-image: linear-gradient(var(--color-accent, #2563eb),
+                                      var(--color-accent, #2563eb));
+    background-position: left bottom;
+    background-repeat: no-repeat;
+    background-size: var(--forge-assistant-reading, 0%) 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1039,14 +1039,16 @@ def _define_client():
         def stream_conversation(self, conversation, messages, max_tokens, seed, on_text,
                                 cancel=None, temperature=0.85, top_p=0.95,
                                 save: bool = True, sampling=None, logit_bias=None,
-                                fields=None, on_reasoning=None) -> str:
+                                fields=None, on_reasoning=None, on_progress=None) -> str:
             """``save`` false: restore as usual, but keep no file of this reply's
             slot -- a reply started from the thread's emotion, whose cache holds a
             line no later prompt has (:mod:`mc_llm_cache_update` saves after it).
             ``sampling``: the thread's own sampler fields (:mod:`mc_llm_generation`);
             ``logit_bias``: its injected words (:mod:`mc_llm_injection`);
             ``fields``: its thinking (:mod:`mc_llm_thinking`), whose reasoning
-            goes to ``on_reasoning`` and never into the answer."""
+            goes to ``on_reasoning`` and never into the answer;
+            ``on_progress``: told how far the prompt has been read
+            (:mod:`mc_llm_reading`), the request asking for it then."""
             server = self.saved_caches
             if not conversation or server is None or not active():
                 extra = {"sampling": sampling} if sampling else {}
@@ -1056,6 +1058,8 @@ def _define_client():
                     extra["fields"] = fields
                 if on_reasoning is not None:
                     extra["on_reasoning"] = on_reasoning
+                if on_progress is not None:
+                    extra["on_progress"] = on_progress
                 return self.stream_chat(messages, max_tokens, seed, on_text, cancel,
                                         temperature=temperature, top_p=top_p, **extra)
             check_messages(messages)
@@ -1063,6 +1067,10 @@ def _define_client():
                                         sampling, logit_bias, fields)
             pinned = server.restore(conversation, dict(payload))
             payload.update(slot_fields(pinned))
+            if on_progress is not None:
+                import mc_llm_reading
+
+                payload.update(mc_llm_reading.FIELDS)
             found: dict = {}
             pieces = []
             with httpx.Client(timeout=httpx.Timeout(600, connect=10),
@@ -1071,13 +1079,18 @@ def _define_client():
                                  json=payload) as response:
                     response.raise_for_status()
                     lines = watching(response.iter_lines(), found)
-                    parts = (assistant_parts(lines) if on_reasoning is not None
+                    parts = (assistant_parts(lines, progress=on_progress is not None)
+                             if on_reasoning is not None or on_progress is not None
                              else (("content", chunk) for chunk in assistant_chunks(lines)))
                     for part, chunk in parts:
                         if cancel and cancel.is_set():
                             return "".join(pieces)
+                        if part == "progress":
+                            on_progress(chunk)
+                            continue
                         if part == "reasoning":
-                            on_reasoning(chunk)
+                            if on_reasoning is not None:
+                                on_reasoning(chunk)
                             continue
                         pieces.append(chunk)
                         on_text(chunk)

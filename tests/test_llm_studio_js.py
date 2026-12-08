@@ -448,10 +448,10 @@ class TestAnchoringTheTranscript:
 CLOCK = """
 // A status component whose notice can be replaced under it, as Gradio replaces
 // it: a fresh object with the same class, exactly as a repaint produces.
-function notice() {
+function notice(measured) {
     const children = [];
     return {
-        className: "mc-llm-notice mc-llm-busy",
+        className: "mc-llm-notice mc-llm-busy" + (measured ? " mc-llm-measured" : ""),
         querySelector(selector) {
             return children.find((child) => "." + child.className === selector) || null;
         },
@@ -510,6 +510,7 @@ STEPS.forEach((step) => {
     if (step.repaint) status.current = notice();
     if (step.idle) status.current = null;
     if (step.busy) status.current = notice();
+    if (step.measured) status.current = notice(true);
     tick();
     written.push(readout());
 });
@@ -556,6 +557,15 @@ class TestTheElapsedReadout:
         ])
 
         assert written == ["", "30s", None, "", "5s"]
+
+    def test_a_line_that_says_how_long_is_left_is_not_counted_and_the_clock_runs_on(self):
+        """A reading's line (mc_llm_reading) says how long is left and its bar
+        fills: no count beside it, as the panel keeps none. The run is still one
+        run: the line after it counts from the first."""
+        written = clock([{"at": 0}, {"at": 30000, "measured": True},
+                         {"at": 45000, "repaint": True}])
+
+        assert written == ["", "", "45s"]
 
 
 # --------------------------------------------------------------------------- #

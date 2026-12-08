@@ -230,6 +230,10 @@ class Operation:
     reasoning: str = ""
     """What a reply that thinks has thought so far (mc_llm_thinking): kept with
     the reply when it is saved, never in its text or its speech."""
+    progress: dict | None = None
+    """How far the prompt this reply waits on has been read -- the cache update's
+    or its own (:func:`mc_llm_reading.view`) -- while the status says so, for a
+    page to draw a bar that fills; None the moment the status moves on."""
     error: str = ""
     seq: int = 0
     started: float = field(default_factory=time.time)
@@ -262,6 +266,7 @@ class Operation:
                 "target_version": self.target_version,
                 "generated_text": self.text, "provisional": self.phase not in TERMINAL,
                 "generated_thinking": self.reasoning,
+                "progress": self.progress,
                 "operation_seq": self.seq, "accepted_revision": self.accepted_revision,
                 "speech_turn_id": self.speech_turn_id,
                 "recovery_status": self.recovery or None,
@@ -352,12 +357,14 @@ def _publish(operation: Operation, kind: str, force: bool = False, **payload) ->
                     operation_seq=operation.seq, force=force, **payload)
 
 
-def _advance(operation: Operation, phase: str, status: str = "", error: str = "") -> None:
+def _advance(operation: Operation, phase: str, status: str = "", error: str = "",
+             progress: dict | None = None) -> None:
     """Move one operation to a phase and tell everybody. Under the lock.
 
     The sequence number moves with the phase, which is what lets a subscriber
     discard an event that arrived out of order without having to reason about
-    what the phase means.
+    what the phase means. ``progress`` goes with ``status`` and with nothing
+    else: any other move clears it, so a bar never outlives its sentence.
     """
     import mc_llm_conversation_service as service
 
@@ -366,6 +373,7 @@ def _advance(operation: Operation, phase: str, status: str = "", error: str = ""
             return
         operation.phase = phase
         operation.status_text = status or PHASE_TEXT.get(phase, phase)
+        operation.progress = progress if isinstance(progress, dict) else None
         if error:
             operation.error = error
         operation.seq += 1
@@ -376,7 +384,7 @@ def _advance(operation: Operation, phase: str, status: str = "", error: str = ""
              service.OPERATION_TERMINAL if phase in TERMINAL else service.OPERATION_PHASE,
              force=True, phase=operation.phase, status=operation.status_text,
              text=operation.text, error=operation.error or None,
-             revision=operation.result_revision or None)
+             revision=operation.result_revision or None, progress=operation.progress)
 
 
 # --------------------------------------------------------------------------- #
@@ -1482,8 +1490,10 @@ def _execute(operation: Operation, plan: dict) -> None:
                     _advance(operation, PREPARING if operation.phase in (WAITING, ACCEPTED)
                              else operation.phase, status=THINKING_TEXT)
             elif event.kind == sessions.STATUS:
+                # A reading's report carries how far it has got (mc_llm_reading).
+                found = event.data.get("progress") if isinstance(event.data, dict) else None
                 _advance(operation, PREPARING if operation.phase in (WAITING, ACCEPTED)
-                         else operation.phase, status=event.text)
+                         else operation.phase, status=event.text, progress=found)
             elif event.kind in (sessions.DONE, sessions.CANCELLED):
                 whole = event.text if event.kind == sessions.DONE and not opening else streamed
                 streamed = whole or streamed
