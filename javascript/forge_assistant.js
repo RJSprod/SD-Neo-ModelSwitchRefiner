@@ -4031,9 +4031,11 @@
     // -- Super Focused ----------------------------------------------------------- //
     //
     // Four presses on the launcher or on the header's space, on Mini Paint
-    // NEO's WanGP tab: focus with WanGP's page laid out as a studio -- its
-    // prompt beside its Generate, its progress and its gallery -- and nothing
-    // else on the screen: the panel put away, the tab bar with it. Asked for
+    // NEO's WanGP tab: focus with WanGP's page laid out as a studio -- since
+    // Mini Paint's bridge 1.20.0 its prompt, the conversation (drawn into the
+    // studio by forge_assistant_studio.js), its frames, sizes and LoRAs beside
+    // its gallery, its queues and Generate (docs/22 §3.68) -- the panel put
+    // away and the tab bar as focus keeps it (§3.68: it used to go too). Asked for
     // as "a wan2gp focused mode ... when i return out of it, everything and
     // all settings return (except updated prompt and gallery)" (docs/22
     // §3.39). The studio itself is WanGP's page, drawn by Mini Paint's bridge
@@ -4455,12 +4457,11 @@
 
     Shell.prototype.applyFocusBar = function () {
         if (!this.focus || typeof this.focus.setBar !== "function") return;
-        // Super focus is the studio and nothing else: no bar, whatever the
-        // setting says, and no peek of it.
-        if (this.studio) {
-            this.focus.setBar("hidden");
-            return;
-        }
+        // Super focus keeps the bar as focus does -- shown while Tab Bar in
+        // Focus is on, peeked at while it is off -- at the user's word: "super
+        // focus today take over the whole screen, but i want it to now just
+        // work like the current focus mode, so i can see the forge neo tab bar
+        // (if enabled)" (docs/22 §3.68).
         this.focus.setBar(this.state.focusBar ? "shown" : (this.peekTimer ? "peek" : "hidden"));
     };
 
@@ -4478,7 +4479,7 @@
     /** The bar over the workspace for a moment, when focus is on with the bar
      *  hidden and kept for this workspace; true if it peeks. */
     Shell.prototype.peekBar = function () {
-        if (this.studio || this.state.focusBar || !this.focus || typeof this.focus.setBar !== "function"
+        if (this.state.focusBar || !this.focus || typeof this.focus.setBar !== "function"
             || !this.focus.isActive() || !this.focus.keptBar()) return false;
         this.focus.setBar("peek");
         this.armPeek();

@@ -1,0 +1,481 @@
+"""The conversation in WanGP's studio, drawn and pressed, in Chromium.
+
+2026-12-08: "So we introduced a super focused mode for wan2gp ... i want to
+enhance it" -- the conversation with the language model beside WanGP's prompt
+in Super Focused's studio -- and, of its mockup, "I would like the ability,
+from this view, to set the first frame, last frame, or reference image.
+Additionally, the prompt should only take one image ... i should have option
+to select which (if any) are used in the prompt to LLM"; "you need to support
+thinking in case i turn that on for qwen4"; no quick asks.
+
+Mini Paint NEO's bridge (1.20.0) keeps a room for the conversation in WanGP's
+page, inside Mini Paint's frame, and its tab announces it
+(``minipaint:wangp-studio``). Here the room is in a same-origin frame shaped
+the same way -- WanGP's page hostile to what is drawn in it, the LoRA panel's
+Triggers bar beside it -- and the real ``javascript/forge_assistant_studio.js``
+draws in it, with the real renderer and thinking box, against a stand-in of
+the store, the panel's picture staging and Mini Paint's tab.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+sync_api = pytest.importorskip("playwright.sync_api")
+
+from test_llm_studio_sheet_taps_js import _launch  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = [ROOT / "javascript" / name for name in
+           ("forge_assistant_markdown.js", "forge_assistant.js", "forge_assistant_studio.js")]
+
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
+body { margin: 0; } iframe { width: 900px; height: 700px; border: 0; display: block; }
+</style></head><body><iframe id="wangp"></iframe></body></html>"""
+
+# WanGP's page, as far as the room is concerned: the room where the bridge
+# puts it, with the inline sizing the bridge writes; WanGP's colours; rules of
+# the page's that would take a button's colour and a text box away from
+# anything drawn in the page itself; and the LoRA panel's Triggers bar, one
+# word in the prompt, one not.
+FRAME = """<!doctype html><html><head><meta charset="utf-8"><style>
+body { margin: 0; font: 14px sans-serif; --color-accent: rgb(37, 99, 235);
+       --border-color-primary: rgb(200, 200, 200); --body-text-color: rgb(20, 20, 20); }
+button { background: rgb(255, 0, 0) !important; }
+textarea { display: none !important; }
+</style></head><body>
+<div id="settings">
+  <div id="room" data-minipaint-studio="chat"
+       style="display: flex; flex-direction: column; overflow: hidden; height: 420px; width: 420px"></div>
+  <div class="lb-triggers"><span class="lb-trig" data-word="ohwx" data-state="present"></span>
+    <button type="button" class="lb-trig" data-word="zzz" data-state="missing"></button></div>
+</div></body></html>"""
+
+FAKES = r"""
+window.calls = [];
+const NS = window.forgeAssistant = window.forgeAssistant || {};
+const GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+window.GIF = GIF;
+window.fake = {
+    view: {
+        ready: true, connected: true, everConnected: true, idle: true, waiting: false,
+        writing: false, stalled: false, error: "", capabilities: {vision: true},
+        selection: {character: "Ada", thread: "t1", epoch: "e1"},
+        conversation: {
+            conversation: {character: "Ada", thread_id: "t1", title: "Foxes", revision: "r1"},
+            messages: [
+                {index: 0, role: "user", text: "Write a prompt about a fox."},
+                {index: 1, role: "assistant", text: "A fox runs.\n\nIt leaps.",
+                 thinking: "First I consider the fox."},
+            ],
+            threads: [{thread_id: "t1", title: "Foxes"}, {thread_id: "t2", title: "Hares"}],
+        },
+        characters: ["Ada"], draft: {text: "", attachment: null, draftVersion: 0},
+        operation: null, cacheUpdate: false, cacheReading: null,
+    },
+    listeners: new Set(),
+    snapshot() { return JSON.parse(JSON.stringify(this.view)); },
+    subscribeState(fn) {
+        this.listeners.add(fn);
+        fn(this.snapshot());
+        return () => this.listeners.delete(fn);
+    },
+    announce() { const view = this.snapshot(); this.listeners.forEach((fn) => fn(view)); },
+    setStudioShown(on) { calls.push(["shown", on]); },
+    look() { calls.push(["look"]); return Promise.resolve(null); },
+    setDraftText(text) { this.view.draft.text = text; },
+    draft() { return this.view.draft; },
+    submit() {
+        const draft = this.view.draft;
+        calls.push(["submit", draft.text, draft.attachment ? draft.attachment.token : null]);
+        this.view.draft = {text: "", attachment: null, draftVersion: draft.draftVersion + 1};
+        this.announce();
+        return Promise.resolve({ok: true});
+    },
+    stop(id) { calls.push(["stop", id]); return Promise.resolve({ok: true}); },
+    select(character, thread) { calls.push(["select", character, thread]); return Promise.resolve(null); },
+    createThread(character) {
+        calls.push(["create", character]);
+        return Promise.resolve({ok: true, resulting_conversation: {character, thread_id: "t9"}});
+    },
+    picture() { return Promise.resolve(GIF); },
+};
+NS.store = () => window.fake;
+NS.shell = {
+    attachFailure: "",
+    attachShowing(picture, key) {
+        calls.push(["attach", picture.src.slice(-2), picture.name, picture.label]);
+        window.fake.view.draft.attachment = {state: "ready", token: "tok"};
+        window.fake.announce();
+        return Promise.resolve(true);
+    },
+    openInStudio(thread) { calls.push(["open", thread]); return true; },
+};
+// Every amber or red line the page shows has a line in the log (mc_shown.js).
+window.mcShown = {say(text, kind, where) { calls.push(["logged", text, kind, where]); }};
+window.wangpPrompt = "ohwx, a cat sits";
+window.pictures = [];
+window.minipaintWanGP = {
+    studio() { return {open: false, room: null}; },
+    studioImages() { return window.pictures; },
+    prompt() { return Promise.resolve({ok: true, prompt: window.wangpPrompt}); },
+    setPrompt(value) {
+        calls.push(["setPrompt", value]);
+        window.wangpPrompt = value;
+        return Promise.resolve({ok: true, prompt: value, written: true});
+    },
+    generate() {
+        calls.push(["generate"]);
+        return Promise.resolve({ok: true, status: "started", message: "WanGP is generating."});
+    },
+};
+window.room = () => document.getElementById("wangp").contentDocument.getElementById("room");
+window.root = () => window.room().shadowRoot;
+window.openStudio = () => {
+    document.dispatchEvent(new CustomEvent("minipaint:wangp-studio",
+                                           {detail: {open: true, room: window.room()}}));
+    return !!window.root();
+};
+window.readPictures = () => NS.studio.current().readPictures();
+window.statusLine = () => {
+    const status = window.root().querySelector(".status");
+    return [status.querySelector(".line").textContent, status.getAttribute("data-kind")];
+};
+"""
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_api.sync_playwright() as playwright:
+        found = _launch(playwright)
+        if found is None:
+            pytest.skip("no Chromium to render with")
+        yield found
+        found.close()
+
+
+@pytest.fixture()
+def page(browser):
+    made = browser.new_page(viewport={"width": 1000, "height": 760})
+    # A page of an origin of its own, so the browser keeps what it is told to
+    # (the picture chosen, how a thinking box was left).
+    made.route("http://studio.test/**", lambda route: route.fulfill(body=PAGE, content_type="text/html"))
+    made.goto("http://studio.test/")
+    made.evaluate("""(frame) => new Promise((resolve) => {
+        const iframe = document.getElementById("wangp");
+        iframe.addEventListener("load", () => resolve(true), {once: true});
+        iframe.srcdoc = frame;
+    })""", FRAME)
+    for script in SCRIPTS:
+        made.add_script_tag(content=script.read_text(encoding="utf-8"))
+    made.add_script_tag(content=FAKES)
+    yield made
+    made.close()
+
+
+def frame(page):
+    return page.frame_locator("#wangp")
+
+
+def settle(page, ms=60):
+    page.wait_for_timeout(ms)
+
+
+def test_the_conversation_is_drawn_in_the_rooms_shadow_root(page):
+    assert page.evaluate("openStudio()")
+    found = page.evaluate("""() => { const r = root(); return {
+        who: r.querySelector(".who").textContent,
+        threads: [...r.querySelectorAll(".threads option")].map((o) => [o.value, o.textContent, o.selected]),
+        bubbles: [...r.querySelectorAll(".transcript .bubble")].map((b) => b.className),
+        actions: [...r.querySelectorAll(".bubble.reply .actions button")].map((b) => b.textContent),
+        lightDom: room().children.length,
+        calls: calls.slice()}; }""")
+
+    assert found["who"] == "Ada"
+    assert found["threads"] == [["t1", "Foxes", True], ["t2", "Hares", False]]
+    assert found["bubbles"] == ["bubble mine", "bubble reply"]
+    assert found["actions"] == ["Use", "Use & Generate", "Copy"]
+    # Nothing of the studio's in WanGP's own document but the room.
+    assert found["lightDom"] == 0
+    assert ["shown", True] in found["calls"] and ["look"] in found["calls"]
+
+
+def test_wangps_stylesheet_does_not_reach_the_conversation(page):
+    """WanGP's page says things about every button and text box in it; the
+    shadow root keeps them out, so the composer is there and the buttons are
+    the conversation's own."""
+    page.evaluate("openStudio()")
+    found = page.evaluate("""() => { const r = root(); const w = room().ownerDocument.defaultView;
+        const input = r.querySelector(".input"); const send = r.querySelector(".send");
+        return {display: w.getComputedStyle(input).display, height: input.getBoundingClientRect().height,
+                background: w.getComputedStyle(send).backgroundColor,
+                accent: w.getComputedStyle(r.querySelector(".mine")).borderTopColor}; }""")
+
+    assert found["display"] != "none" and found["height"] > 20
+    assert found["background"] != "rgb(255, 0, 0)"
+    # And the page's own colours are what it is drawn in.
+    assert found["accent"] != "rgb(200, 200, 200)"
+
+
+def test_the_whole_conversation_fits_the_room_with_the_composer_at_its_foot(page):
+    page.evaluate("openStudio()")
+    found = page.evaluate("""() => { const r = root(); const box = (s) => r.querySelector(s).getBoundingClientRect();
+        const roomBox = room().getBoundingClientRect();
+        return {room: [roomBox.top, roomBox.bottom], composer: [box(".composer").top, box(".composer").bottom],
+                transcript: [box(".transcript").top, box(".transcript").bottom], head: box(".head").top}; }""")
+
+    room_top, room_bottom = found["room"]
+    assert room_top <= found["head"] < found["transcript"][0]
+    assert found["transcript"][1] <= found["composer"][0]
+    assert room_bottom - 16 <= found["composer"][1] <= room_bottom
+
+
+def test_a_replys_thinking_is_in_its_box_and_kept_open_when_the_reply_is_drawn_again(page):
+    page.evaluate("localStorage.removeItem('forge-assistant:thinking-open'); openStudio()")
+    shut = page.evaluate("""() => { const fold = root().querySelector(".bubble.reply details.forge-assistant-thinking");
+        return {open: fold.open, words: fold.querySelector(".forge-assistant-thinking-text").textContent,
+                answer: root().querySelector(".bubble.reply .text").textContent}; }""")
+    assert shut == {"open": False, "words": "First I consider the fox.", "answer": "A fox runs.It leaps."}
+
+    frame(page).locator(".bubble.reply summary").click()
+    settle(page)
+    # The thread moves on: a new revision makes every bubble again, and the
+    # box is given back open before the browser draws it.
+    found = page.evaluate("""() => {
+        const old = root().querySelector(".bubble.reply details");
+        old.setAttribute("data-old", "1");
+        fake.view.conversation.conversation.revision = "r2";
+        fake.announce();
+        const fold = root().querySelector(".bubble.reply details");
+        return {made: !fold.hasAttribute("data-old"), open: fold.open,
+                wanted: localStorage.getItem("forge-assistant:thinking-open")}; }""")
+
+    assert found == {"made": True, "open": True, "wanted": "open"}
+
+
+def test_a_reply_being_written_shows_its_thinking_live_as_the_reader_last_left_a_box(page):
+    page.evaluate("""() => { localStorage.setItem('forge-assistant:thinking-open', 'open');
+        fake.view.operation = {id: "op1", terminal: false, status: "Generating…", text: "",
+                               thinking: "Hmm, a hare.", since: Date.now()};
+        openStudio(); }""")
+    found = page.evaluate("""() => { const bubbles = root().querySelectorAll(".bubble.reply");
+        const fold = bubbles[bubbles.length - 1].querySelector("details");
+        return {count: bubbles.length, live: fold.getAttribute("data-thinking"), open: fold.open,
+                label: fold.querySelector(".forge-assistant-thinking-label").textContent,
+                send: root().querySelector(".send").textContent}; }""")
+
+    assert found == {"count": 2, "live": "live", "open": True, "label": "Thinking…", "send": "Stop"}
+
+
+def test_use_makes_the_reply_wangps_prompt_on_one_line_after_its_trigger_words(page):
+    page.evaluate("openStudio()")
+    frame(page).locator(".bubble.reply .act.use").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'setPrompt')")
+    settle(page)
+    found = page.evaluate("() => ({calls: calls.filter((c) => c[0] !== 'shown' && c[0] !== 'look'), status: statusLine()})")
+
+    # "ohwx" was in the prompt it replaces; "zzz" was not.
+    assert found["calls"] == [["setPrompt", "ohwx, A fox runs. It leaps."]]
+    assert found["status"] == ["The reply is WanGP's prompt now, after its trigger words.", "info"]
+
+
+def test_use_and_generate_writes_the_prompt_then_presses_wangps_generate(page):
+    page.evaluate("openStudio()")
+    frame(page).locator(".bubble.reply .act.go").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'generate')")
+    settle(page)
+    found = page.evaluate("() => ({calls: calls.filter((c) => c[0] === 'setPrompt' || c[0] === 'generate'), status: statusLine()})")
+
+    assert found["calls"] == [["setPrompt", "ohwx, A fox runs. It leaps."], ["generate"]]
+    assert found["status"] == ["WanGP is generating.", "info"]
+
+
+def test_copy_puts_the_answer_on_the_clipboard_never_the_thinking(page):
+    page.evaluate("""() => { const w = room().ownerDocument.defaultView;
+        Object.defineProperty(w.navigator, "clipboard", {configurable: true,
+            value: {writeText: (text) => { calls.push(["copy", text]); return Promise.resolve(); }}});
+        openStudio(); }""")
+    frame(page).locator(".bubble.reply .act.copy").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'copy')")
+
+    assert page.evaluate("calls.filter((c) => c[0] === 'copy')") == [["copy", "A fox runs.\n\nIt leaps."]]
+
+
+def test_an_older_reply_shows_its_actions_when_tapped(page):
+    page.evaluate("""() => { fake.view.conversation.messages.push(
+        {index: 2, role: "user", text: "Another."}, {index: 3, role: "assistant", text: "A hare sits."});
+        openStudio(); }""")
+    before = page.evaluate("[...root().querySelectorAll('.bubble.reply')].map((b) => !!b.querySelector('.actions'))")
+    frame(page).locator(".bubble.reply .text").first.click()
+    after = page.evaluate("[...root().querySelectorAll('.bubble.reply')].map((b) => !!b.querySelector('.actions'))")
+
+    assert before == [False, True]
+    assert after == [True, True]
+
+
+PICTURES = """() => { window.pictures = [
+    {kind: "first", index: 0, label: "First frame", src: GIF + "#a"},
+    {kind: "last", index: 0, label: "Last frame", src: GIF + "#b"},
+    {kind: "reference", index: 0, label: "Reference 1", src: GIF + "#c"}]; }"""
+
+CHIPS = """() => [...root().querySelectorAll('.pictures .chip')].map((c) =>
+    [c.textContent, c.getAttribute('aria-checked'), c.disabled])"""
+
+
+def test_the_model_is_shown_no_picture_until_one_of_wangps_is_chosen(page):
+    page.evaluate("localStorage.removeItem('forge-assistant:studio-picture'); openStudio()")
+    assert page.evaluate("root().querySelector('.pictures').hidden")
+    page.evaluate(PICTURES)
+    page.evaluate("readPictures()")
+    chips = page.evaluate(CHIPS)
+
+    assert chips == [["None", "true", False], ["First frame", "false", False],
+                     ["Last frame", "false", False], ["Reference 1", "false", False]]
+    frame(page).locator(".input").fill("hello")
+    frame(page).locator(".input").press("Enter")
+    page.wait_for_function("calls.some((c) => c[0] === 'submit')")
+
+    assert page.evaluate("calls.filter((c) => c[0] === 'attach' || c[0] === 'submit')") == [["submit", "hello", None]]
+
+
+def test_the_picture_chosen_goes_with_the_message_once_and_only_it(page):
+    page.evaluate("localStorage.removeItem('forge-assistant:studio-picture'); openStudio()")
+    page.evaluate(PICTURES)
+    page.evaluate("readPictures()")
+    frame(page).locator(".chip", has_text="Last frame").click()
+    chosen = page.evaluate(CHIPS)
+    assert [c[1] for c in chosen] == ["false", "false", "true", "false"]
+    assert page.evaluate("localStorage.getItem('forge-assistant:studio-picture')") == "last:0"
+
+    frame(page).locator(".input").fill("hello")
+    frame(page).locator(".input").press("Enter")
+    page.wait_for_function("calls.some((c) => c[0] === 'submit')")
+    first = page.evaluate("calls.filter((c) => c[0] === 'attach' || c[0] === 'submit')")
+    assert first == [["attach", "#b", "wangp-last-frame.png", "WanGP's last frame"], ["submit", "hello", "tok"]]
+
+    # The thread now holds it; the same picture again is context spent on
+    # nothing, so the next message goes without it, and says so.
+    page.evaluate("""() => { calls.length = 0;
+        fake.view.conversation.messages.push({index: 2, role: "user", text: "hello",
+                                              attachment: {url: "/p/1", available: true}});
+        fake.view.conversation.conversation.revision = "r3"; fake.announce(); }""")
+    frame(page).locator(".input").fill("again")
+    frame(page).locator(".input").press("Enter")
+    page.wait_for_function("calls.some((c) => c[0] === 'submit')")
+    again = page.evaluate("calls.filter((c) => c[0] === 'attach' || c[0] === 'submit')")
+    status = page.evaluate("statusLine()")
+
+    assert again == [["submit", "again", None]]
+    assert status == ["Same last frame as last time, so it was not sent again.", "info"]
+
+
+def test_a_model_that_cannot_see_is_sent_no_picture_and_told_so(page):
+    page.evaluate("""() => { localStorage.setItem('forge-assistant:studio-picture', 'first:0');
+        fake.view.capabilities.vision = false; openStudio(); }""")
+    page.evaluate(PICTURES)
+    page.evaluate("readPictures()")
+    chips = page.evaluate(CHIPS)
+    note = page.evaluate("root().querySelector('.pictures .note') && root().querySelector('.pictures .note').textContent")
+    frame(page).locator(".input").fill("hi")
+    frame(page).locator(".input").press("Enter")
+    page.wait_for_function("calls.some((c) => c[0] === 'submit')")
+
+    assert [c[2] for c in chips] == [False, True, True, True]
+    assert note == "The model running cannot see pictures."
+    assert page.evaluate("calls.filter((c) => c[0] === 'attach' || c[0] === 'submit')") == [["submit", "hi", None]]
+    assert page.evaluate("statusLine()") == ["The model running cannot see pictures, so the first frame was left out.",
+                                            "warn"]
+    # In the log, once, however often the line is drawn again.
+    page.evaluate("fake.announce(); fake.announce()")
+    assert page.evaluate("calls.filter((c) => c[0] === 'logged')") == [
+        ["logged", "The model running cannot see pictures, so the first frame was left out.", "warn",
+         "the WanGP studio's conversation"]]
+
+
+def test_enter_never_stops_a_reply_and_stop_is_the_buttons(page):
+    page.evaluate("""() => { fake.view.operation = {id: "op1", terminal: false, status: "Generating…",
+                                                   text: "partial", since: Date.now()};
+        openStudio(); }""")
+    frame(page).locator(".input").fill("next")
+    frame(page).locator(".input").press("Enter")
+    settle(page, 100)
+    assert page.evaluate("calls.filter((c) => c[0] === 'stop' || c[0] === 'submit')") == []
+    assert page.evaluate("root().querySelector('.send').textContent") == "Stop"
+
+    frame(page).locator(".send").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'stop')")
+    assert page.evaluate("calls.filter((c) => c[0] === 'stop')") == [["stop", "op1"]]
+
+
+LONG = """() => { const messages = [];
+    for (let i = 0; i < 40; i += 1) messages.push({index: i, role: i % 2 ? "assistant" : "user",
+                                                    text: "Line " + i + " of a long conversation."});
+    fake.view.conversation.messages = messages; }"""
+
+DOCK = """() => { const t = root().querySelector('.transcript');
+    return {end: Math.round(t.scrollHeight - t.scrollTop - t.clientHeight), jump: root().querySelector('.jump').hidden}; }"""
+
+
+def test_the_conversation_follows_its_end_until_the_reader_scrolls(page):
+    page.evaluate(LONG)
+    page.evaluate("openStudio()")
+    settle(page)
+    assert page.evaluate(DOCK) == {"end": 0, "jump": True}
+
+    # The room fitted again (the window, the phone's pages): still at the end.
+    page.evaluate("room().style.height = '300px'")
+    settle(page, 120)
+    assert page.evaluate(DOCK) == {"end": 0, "jump": True}
+
+    # The reader's wheel: undocked, and a reply growing does not move them.
+    frame(page).locator(".transcript").hover()
+    page.mouse.wheel(0, -300)
+    settle(page, 150)
+    undocked = page.evaluate(DOCK)
+    top = page.evaluate("root().querySelector('.transcript').scrollTop")
+    page.evaluate("""() => { fake.view.conversation.messages[39].text += " More words, and more, and more.";
+                             fake.view.conversation.conversation.revision = "r9"; fake.announce(); }""")
+    settle(page)
+    kept = page.evaluate("root().querySelector('.transcript').scrollTop")
+
+    assert undocked["end"] > 100 and undocked["jump"] is False
+    assert kept == top
+
+    frame(page).locator(".jump").click()
+    settle(page)
+    assert page.evaluate(DOCK) == {"end": 0, "jump": True}
+
+
+def test_a_thread_chosen_or_started_here_moves_llm_studios_tab_with_it(page):
+    page.evaluate("openStudio()")
+    frame(page).locator(".threads").select_option("t2")
+    frame(page).locator(".new").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'open' && c[1] === 't9')")
+
+    assert page.evaluate("calls.filter((c) => ['select', 'create', 'open'].includes(c[0]))") == [
+        ["select", "Ada", "t2"], ["open", "t2"], ["create", "Ada"], ["open", "t9"]]
+
+
+def test_the_studio_ending_takes_the_conversation_out_of_the_room(page):
+    page.evaluate("openStudio()")
+    page.evaluate("""() => document.dispatchEvent(new CustomEvent("minipaint:wangp-studio",
+                                                                  {detail: {open: false, room: null}}))""")
+    found = page.evaluate("() => ({children: root().childNodes.length, shown: calls.filter((c) => c[0] === 'shown')})")
+
+    assert found == {"children": 0, "shown": [["shown", True], ["shown", False]]}
+
+    # And the next studio's room -- the same element, kept by the bridge --
+    # is drawn again.
+    page.evaluate("openStudio()")
+    assert page.evaluate("root().querySelectorAll('.bubble').length") == 2
+
+
+def test_a_room_already_there_is_drawn_when_the_page_looks(page):
+    """A studio already showing when the scripts ran: Mini Paint's tab is
+    asked once (`minipaintWanGP.studio()`)."""
+    page.evaluate("() => { minipaintWanGP.studio = () => ({open: true, room: room()}); }")
+    page.add_script_tag(content=(ROOT / "javascript" / "forge_assistant_studio.js").read_text(encoding="utf-8"))
+
+    assert page.evaluate("root() && root().querySelectorAll('.bubble').length") == 2

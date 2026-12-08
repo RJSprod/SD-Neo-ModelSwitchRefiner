@@ -5088,8 +5088,10 @@ pop-ups work in focus mode as on the page: a card's details and metadata
 editor, LoRA Details' dialog, the picture viewer and Generate's right-click
 menu all show over the focused workspace. A press on the
 launcher still does what it always did (the panel opens after its 300 ms);
-two presses still go back and three still turn focus off. Super Focused has no
-tab bar at all, whatever this setting says, and no tap brings it.
+two presses still go back and three still turn focus off. Super Focused keeps
+the tab bar as focus does, by this setting (since 2026-12-08: "i want it to now
+just work like the current focus mode, so i can see the forge neo tab bar (if
+enabled)").
 
 **Transpose View.** **Transpose View ›**, in the **⋯** menu's Panel group,
 holds two choices, each **Top** (as it always was), **Left** or **Right**, each
@@ -5215,22 +5217,47 @@ height from then on, in this browser, on every page (as tall as 60% of the
 window at most).
 
 **Super Focused on the WanGP tab.** Four presses on the launcher or the
-header's space, on the WanGP tab, give the window to WanGP's
-prompt in one column — the prompt alone, its box the whole height of the
-column, scrolling inside itself when the text is longer — and, in the other,
-its Generate and its progress over its gallery (the video playing, with its
-playback controls, and the strip of results under it), like Txt2Img's prompt
-and gallery, and nothing else: WanGP's title, tabs, model row, every other
-setting and its queue are put away, the panel goes back to its launcher and
-Forge's tab bar goes too. The divider between the two columns can be dragged
-(or moved with the arrow keys once it has the keyboard, or put back with a
-double click), which makes the prompt's box wider or narrower, and the share
-you give the prompt's column is remembered in this browser for the next time.
-Only a phone's page, narrower than 520 pixels, stacks the columns — the prompt,
-then Generate, the progress and the gallery — and opens at the prompt; a tablet,
-or a folded-out phone zoomed in, keeps two. While WanGP generates, its own live
-controls (One More, Pause, Abort) take Generate's place over the gallery, which
-gives up the room they need.
+header's space, on the WanGP tab, make WanGP's page a studio of two columns.
+On the left, WanGP's prompt, then **the conversation** with the language model
+(below), then WanGP's own first frame, last frame and reference pictures — set
+there as WanGP sets them — its sizes (resolution, frames, steps) and its LoRAs
+(the LoRA panel, with its trigger words). On the right, WanGP's gallery (the
+video playing, with its playback controls, and the strip of results), its
+**Queue** and its **Queue History** — WanGP's own sections, each opened or
+folded with a press on its heading — its progress, and Generate at the foot.
+WanGP's title, tabs, model row and every other setting are put away; the panel
+goes back to its launcher, the conversation being in the studio; Forge's tab bar
+stays as focus mode keeps it (the ⋯ menu's Tab Bar in Focus). The page scrolls
+as Txt2Img's split view does: the left column first, to its end, then the
+right, never both at once, with Generate always at the window's foot. The
+divider between the two columns can be dragged (or moved with the arrow keys
+once it has the keyboard, or put back with a double click), and the share you
+give the left column is remembered in this browser. Only a phone's page,
+narrower than 520 pixels, is one column at a time, as three pages — **Chat**
+(the conversation alone), **Prompt** (the prompt and what it is set with) and
+**Watch** (the gallery, the queue and its history) — chosen from a bar along
+its top, with the progress and Generate at the window's foot on every page and
+a dot on Watch when a video arrives while another page shows; a tablet, or a
+folded-out phone zoomed in, keeps two columns. While WanGP generates, its own
+live controls (One More, Pause, Abort) take Generate's place.
+
+**The conversation in the studio** is the one the panel is on — the same
+thread, the same draft — with the character, the thread (a list of its threads)
+and New thread at its head; a thread chosen or started there moves LLM Studio's
+tab with it. Its messages are drawn as the panel draws them, a reply's
+thinking in its box above the answer, kept open or shut as you left it. On the
+newest reply, and on an older one when you tap it: **Use** makes the reply
+WanGP's prompt — its answer, never its thinking, on one line (WanGP reads each
+line of a prompt as a prompt of its own, a video each), after the trigger words
+of the running LoRAs your prompt had — **Use & Generate** does that and presses
+WanGP's Generate (Add to Queue while WanGP is busy), and **Copy** copies it.
+**Show the model** lists None and each of WanGP's first frame, last frame and
+references, with a thumbnail: one picture at most goes with a message, the one
+you choose, and None until you choose one — the choice is kept in this browser.
+A picture already sent and still the thread's newest is not sent again (the
+model keeps the newest in view); a model that cannot see pictures is sent none;
+each of these is said on the conversation's status line. Enter sends,
+Shift+Enter is a new line, and Send is Stop while a reply is on its way.
 
 It is focus, on the WanGP tab. Two presses on the launcher — the one thing
 left on the screen — go back to the tab you were on before, still in focus,
@@ -5239,17 +5266,18 @@ WanGP, Super Focused again. Any switch does the same — a tab pressed on the
 bar, a picture sent to another tab: while focus lasts, the WanGP tab is Super
 Focused whenever you come back to it, until four presses make it Focused again.
 Three presses leave focus altogether, and everything is as it was: WanGP's page
-whole, every setting where it was, the panel open again if it was open before,
-the tab bar back; Escape and the browser leaving full screen do the same. Focus
+whole, every setting where it was, the panel open again if it was open before;
+Escape and the browser leaving full screen do the same. Focus
 turned on again later is Focused, and four presses make it Super Focused. What
 you did meanwhile stays: the prompt you typed is WanGP's prompt, and the
 gallery holds what you generated. A reload in Super Focused starts outside
 focus, as every reload does, with the panel as it was before Super Focused.
 
-It needs Mini Paint NEO, and its bridge 1.15.1 installed in WanGP (from the
-WanGP tab; 1.15.0 put Generate and the progress under the prompt and stacked
-the columns below 720 pixels): with a bridge older than 1.15.0 four presses
-leave you Focused and the panel's status line says to reinstall it.
+It needs Mini Paint NEO, and its bridge 1.20.0 installed in WanGP (from the
+WanGP tab): a bridge from 1.15.0 to 1.19.x lays out the earlier studio — the
+prompt beside Generate, the progress and the gallery — with no conversation in
+it, and with a bridge older than 1.15.0 four presses leave you Focused and the
+panel's status line says to reinstall it.
 While WanGP is not loaded yet it can still be had: its page is laid out as soon
 as it is ready. Mini Paint NEO lays the page out; here it is one class on the
 focused panel, `forge-assistant-wangp-studio`, which its WanGP tab reads.

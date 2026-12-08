@@ -1,0 +1,1443 @@
+// Forge Assistant -- the conversation, drawn in WanGP's studio.
+//
+// Asked for (2026-12-08): "So we introduced a super focused mode for wan2gp.
+// it works okay now, but i want to enhance it. I want a new view" -- WanGP's
+// prompt, the conversation with the language model ("should have what the
+// flyout has essentially"), the LoRAs, WanGP's gallery, its queue and its
+// history and Generate, on one page -- and then, of its mockup: "I would like
+// the ability, from this view, to set the first frame, last frame, or
+// reference image. Additionally, the prompt should only take one image. I fi
+// have first, last, and reference, than i should have option to select which
+// (if any) are used in the prompt to LLM"; "you need to support thinking in
+// case i turn that on for qwen4".
+//
+// Mini Paint NEO's bridge (1.20.0) lays WanGP's page out as that studio under
+// Super Focused and keeps a room for the conversation in its left column, under
+// WanGP's prompt: an element of WanGP's own document, inside Mini Paint's frame
+// (on a phone, the whole of its Chat page). Mini
+// Paint's tab says when there is one -- `minipaint:wangp-studio` on this
+// document, `{open, room}`, and `minipaintWanGP.studio()` -- and lists the
+// frames and references WanGP's page holds (`minipaintWanGP.studioImages()`).
+// WanGP's own controls for those are in the studio's left column, so they are
+// set where WanGP sets them; this file draws the conversation in the room:
+//
+// * the conversation the panel is on -- the same store, thread and draft --
+//   with its thread chosen, or a new one started, at its head;
+// * its messages as the panel draws them, a reply's thinking in its box above
+//   the answer, kept open or shut as the reader left it, and its words
+//   followed while it is written;
+// * on a reply, Use: its words as WanGP's prompt, on one line -- WanGP reads
+//   each line of its prompt as a prompt of its own, a video each -- after the
+//   trigger words of the LoRAs that run which the prompt it replaces held;
+//   Use & Generate, which then presses WanGP's Generate; and Copy. Shown on
+//   the newest reply, and on an older one when it is tapped;
+// * Show the model: None, or one of WanGP's frames and references. One
+//   picture at most goes with a message, the one chosen; None until one is,
+//   and the choice is kept in this browser;
+// * a composer: Enter sends, Shift+Enter is a new line, and Send is Stop
+//   while a reply is on its way.
+//
+// No quick asks: "seems like you are trying to create a quick prompt for me to
+// send into LLM, i dont want that."
+//
+// Drawn in a shadow root of the room, so neither WanGP's stylesheet nor this
+// one reaches the other; its colours are the WanGP page's own variables, which
+// the bridge's theme hijack maps to the Forge page's. It holds nothing open:
+// the store's own feed carries the replies, and the frames are read off the
+// page now and then while the studio shows (`PICTURES_EVERY_MS`), never
+// asked of a server.
+
+(function () {
+    "use strict";
+
+    const NS = (window.forgeAssistant = window.forgeAssistant || {});
+
+    const EVENT = "minipaint:wangp-studio";
+    // Which of WanGP's pictures goes with a message: "none", or a picture's
+    // kind and its place among the pictures of that kind ("first:0",
+    // "reference:1"), which is what its label counts too.
+    const CHOICE_KEY = "forge-assistant:studio-picture";
+    // The panel's: a reply's thinking box starts the way the reader last left
+    // one in this browser, in either view.
+    const FOLD_OPEN = "forge-assistant:thinking-open";
+    const PICTURES_EVERY_MS = 2000;
+    // A scroll is the reader's only while their hand is on the transcript: a
+    // wheel or a finger within this long, a press for as long as it lasts.
+    const HAND_MS = 300;
+    const FOLLOW_END_PX = 2;
+    const TOLD_FOR = 6000;
+    const COMPOSER_MAX_LINES = 8;
+    const WHERE = "the WanGP studio's conversation";
+    const KINDS = ["first", "last", "reference"];
+
+    function wangp() {
+        const found = window.minipaintWanGP;
+        return found && typeof found === "object" ? found : null;
+    }
+
+    function make(doc, tag, className, text) {
+        const node = doc.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+
+    function button(doc, className, text, title) {
+        const node = make(doc, "button", className, text);
+        node.type = "button";
+        if (title) node.title = title;
+        return node;
+    }
+
+    function stored(key, fallback) {
+        try {
+            const found = window.localStorage ? window.localStorage.getItem(key) : null;
+            return found === null || found === undefined ? fallback : found;
+        } catch (error) {
+            return fallback;
+        }
+    }
+
+    function store(key, value) {
+        try {
+            if (window.localStorage) window.localStorage.setItem(key, value);
+        } catch (error) { /* a browser that keeps nothing keeps it for the page */ }
+    }
+
+    function conversationKey(view) {
+        const selection = (view && view.selection) || {};
+        return typeof NS.conversationKey === "function"
+            ? NS.conversationKey(selection.character, selection.thread)
+            : String(selection.character || "") + "\u0000" + String(selection.thread || "");
+    }
+
+    function drawWords(text) {
+        if (typeof NS.renderMarkdown === "function") return NS.renderMarkdown(text);
+        return "<p>" + String(text === undefined || text === null ? "" : text)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/\n/g, "<br>") + "</p>";
+    }
+
+    // -- a reply, as WanGP's prompt ----------------------------------------- //
+
+    /** A reply's words as WanGP's prompt: the answer alone (its thinking is
+     *  never part of it), a reply that is one fenced block or one quotation
+     *  taken out of it, and on one line, because WanGP reads each line of its
+     *  prompt as a prompt of its own, a video each. */
+    function promptOf(text) {
+        let words = String(text || "").replace(/\r/g, "").trim();
+        const fenced = /^```[^\n]*\n([\s\S]*?)\n?```$/.exec(words);
+        if (fenced) words = fenced[1].trim();
+        const quoted = /^["“]([\s\S]*)["”]$/.exec(words);
+        if (quoted && !/["“”]/.test(quoted[1])) words = quoted[1].trim();
+        return words.replace(/\s+/g, " ").trim();
+    }
+
+    function escapePattern(value) {
+        return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
+    /** Whether a text holds the word as words of their own, whatever their
+     *  case: "rain" is not in "rainslick". The LoRA panel's own rule. */
+    function holds(text, word) {
+        return new RegExp("(^|[^0-9A-Za-z_])" + escapePattern(word) + "(?=$|[^0-9A-Za-z_])", "i")
+            .test(String(text || ""));
+    }
+
+    /** The trigger words the LoRA panel lists for the LoRAs that run (its
+     *  Triggers bar, `.lb-triggers`, one `data-word` a chip), once each. */
+    function triggerWords(doc) {
+        const found = [];
+        if (!doc || typeof doc.querySelectorAll !== "function") return found;
+        Array.prototype.forEach.call(doc.querySelectorAll(".lb-triggers [data-word]"), (chip) => {
+            const word = String(chip.getAttribute("data-word") || "").trim();
+            if (word && found.indexOf(word) === -1) found.push(word);
+        });
+        return found;
+    }
+
+    /** The reply as WanGP's prompt, after the trigger words the prompt it
+     *  replaces held: a trigger leads its prompt (the LoRA panel puts one at
+     *  the start of it), and a reply written for the scene knows nothing of
+     *  them. A word the reply has already is not said twice. */
+    function withTriggers(prompt, before, words) {
+        const kept = (words || []).filter((word) => holds(before, word) && !holds(prompt, word));
+        return kept.length ? kept.join(", ") + ", " + prompt : prompt;
+    }
+
+    // -- the pictures WanGP's page holds ------------------------------------ //
+
+    /** WanGP's frames and references as the tab lists them, each with the
+     *  choice that names it: its kind and its place among that kind's. */
+    function picturesFrom(list) {
+        const counted = {};
+        const found = [];
+        (Array.isArray(list) ? list : []).forEach((item) => {
+            if (!item || KINDS.indexOf(item.kind) === -1 || typeof item.src !== "string" || !item.src) return;
+            const at = counted[item.kind] || 0;
+            counted[item.kind] = at + 1;
+            found.push({kind: item.kind, label: String(item.label || item.kind), src: item.src,
+                        choice: item.kind + ":" + at});
+        });
+        return found;
+    }
+
+    /** A name for the picture's file, for the upload: the address's own when
+     *  it names an image, else one that says what it was. */
+    function pictureName(picture) {
+        const path = String(picture.src || "").split(/[?#]/)[0];
+        let last = path.slice(path.lastIndexOf("/") + 1).replace(/^file=/, "");
+        try {
+            last = decodeURIComponent(last);
+        } catch (error) { /* left as it is */ }
+        last = last.slice(Math.max(last.lastIndexOf("/"), last.lastIndexOf("\\")) + 1);
+        if (/^[^\\/:*?"<>|]{1,120}\.(png|jpe?g|webp|gif|bmp)$/i.test(last)) return last;
+        return "wangp-" + (picture.kind === "reference" ? "reference" : picture.kind + "-frame") + ".png";
+    }
+
+    // -- the studio ----------------------------------------------------------- //
+
+    function Studio(source) {
+        this.source = source;
+        this.room = null;
+        this.doc = null;
+        this.root = null;
+        this.nodes = {};
+        this.unsubscribe = null;
+        this.view = null;
+        this.following = true;
+        this.handUntil = 0;
+        this.pressing = false;
+        this.pictures = [];
+        this.picturesKey = "";
+        this.timer = 0;
+        this.choice = stored(CHOICE_KEY, "none");
+        // What this view last sent with a message, per conversation: the
+        // picture and how many messages of the thread held a picture then.
+        this.sent = new Map();
+        this.folds = new Map();
+        this.told = null;
+        this.shownEpoch = "";
+        this.lastRendered = "";
+        this.headKey = "";
+        this.draftKey = null;
+        this.opened = -1;
+        this.sending = false;
+        this.observers = [];
+        this.listeners = [];
+    }
+
+    Studio.prototype.store = function () {
+        if (this.source) return this.source;
+        return typeof NS.store === "function" ? NS.store() : null;
+    };
+
+    Studio.prototype.isOpen = function () {
+        return !!this.room;
+    };
+
+    /** Draw the conversation in the studio's room, once. */
+    Studio.prototype.open = function (room) {
+        if (!room || room.nodeType !== 1) return false;
+        if (this.room === room && this.root && room.isConnected !== false) return true;
+        this.close();
+        const store = this.store();
+        if (!store || typeof store.subscribeState !== "function") return false;
+        const doc = room.ownerDocument;
+        let root = null;
+        try {
+            root = room.shadowRoot || room.attachShadow({mode: "open"});
+        } catch (error) {
+            console.warn("Forge Assistant: the studio's room took no conversation", error);
+            return false;
+        }
+        this.room = room;
+        this.doc = doc;
+        this.root = root;
+        this.shownEpoch = "";
+        this.lastRendered = "";
+        this.headKey = "";
+        this.draftKey = null;
+        this.picturesKey = "";
+        this.following = true;
+        this.build();
+        this.unsubscribe = store.subscribeState((view) => this.render(view));
+        if (typeof store.setStudioShown === "function") store.setStudioShown(true);
+        // Fresh: the conversation may have moved in LLM Studio meanwhile.
+        if (typeof store.look === "function") {
+            try {
+                const looked = store.look();
+                if (looked && typeof looked.catch === "function") looked.catch(() => null);
+            } catch (error) { /* the next reply brings it */ }
+        }
+        this.readPictures();
+        this.timer = window.setInterval(() => this.readPictures(), PICTURES_EVERY_MS);
+        return true;
+    };
+
+    /** Take the conversation out of the room: the studio has ended. */
+    Studio.prototype.close = function () {
+        if (this.timer) window.clearInterval(this.timer);
+        this.timer = 0;
+        if (this.unsubscribe) {
+            try {
+                this.unsubscribe();
+            } catch (error) { /* already gone */ }
+        }
+        this.unsubscribe = null;
+        this.observers.forEach((observer) => {
+            try {
+                observer.disconnect();
+            } catch (error) { /* its document is gone */ }
+        });
+        this.observers = [];
+        this.listeners.forEach((undo) => {
+            try {
+                undo();
+            } catch (error) { /* its document is gone */ }
+        });
+        this.listeners = [];
+        const wasOpen = !!this.room;
+        if (this.root) {
+            try {
+                while (this.root.firstChild) this.root.removeChild(this.root.firstChild);
+            } catch (error) { /* its document is gone */ }
+        }
+        this.room = null;
+        this.doc = null;
+        this.root = null;
+        this.nodes = {};
+        this.view = null;
+        if (wasOpen) {
+            const store = this.store();
+            if (store && typeof store.setStudioShown === "function") store.setStudioShown(false);
+        }
+        return wasOpen;
+    };
+
+    Studio.prototype.on = function (target, type, handler, options) {
+        target.addEventListener(type, handler, options);
+        this.listeners.push(() => target.removeEventListener(type, handler, options));
+    };
+
+    Studio.prototype.build = function () {
+        const doc = this.doc;
+        const root = this.root;
+        while (root.firstChild) root.removeChild(root.firstChild);
+        const style = make(doc, "style");
+        style.textContent = STYLE;
+        root.appendChild(style);
+
+        const shell = make(doc, "section", "studio");
+        shell.setAttribute("aria-label", "Conversation");
+
+        const head = make(doc, "header", "head");
+        const who = make(doc, "span", "who");
+        const threads = make(doc, "select", "threads");
+        threads.setAttribute("aria-label", "Thread");
+        const fresh = button(doc, "new", "New thread", "Start a new thread with this character");
+        head.appendChild(who);
+        head.appendChild(threads);
+        head.appendChild(fresh);
+
+        const transcript = make(doc, "div", "transcript");
+        transcript.setAttribute("role", "log");
+        transcript.setAttribute("aria-live", "polite");
+        transcript.tabIndex = 0;
+        const jump = button(doc, "jump", "Jump to latest");
+        jump.hidden = true;
+
+        const status = make(doc, "div", "status");
+        status.setAttribute("role", "status");
+        const line = make(doc, "span", "line");
+        const bar = make(doc, "span", "bar");
+        const fill = make(doc, "span", "fill");
+        bar.appendChild(fill);
+        bar.hidden = true;
+        status.appendChild(line);
+        status.appendChild(bar);
+
+        const pictures = make(doc, "div", "pictures");
+        pictures.setAttribute("role", "radiogroup");
+        pictures.setAttribute("aria-label", "The picture the model is shown with your message");
+        pictures.hidden = true;
+
+        const composer = make(doc, "div", "composer");
+        const input = make(doc, "textarea", "input");
+        input.rows = 1;
+        input.placeholder = "Message…";
+        input.setAttribute("aria-label", "Message");
+        const send = button(doc, "send", "Send", "Send (Enter); Shift+Enter is a new line");
+        composer.appendChild(input);
+        composer.appendChild(send);
+
+        shell.appendChild(head);
+        shell.appendChild(transcript);
+        shell.appendChild(jump);
+        shell.appendChild(status);
+        shell.appendChild(pictures);
+        shell.appendChild(composer);
+        root.appendChild(shell);
+
+        this.nodes = {shell, who, threads, fresh, transcript, jump, status, line, bar, fill,
+                      pictures, input, send};
+        this.wire();
+    };
+
+    Studio.prototype.wire = function () {
+        const nodes = this.nodes;
+        const doc = this.doc;
+        const win = doc.defaultView || window;
+        this.on(nodes.threads, "change", () => this.chooseThread(nodes.threads.value));
+        this.on(nodes.fresh, "click", () => this.newThread());
+        this.on(nodes.jump, "click", () => {
+            this.following = true;
+            this.pressing = false;
+            this.handUntil = 0;
+            this.pin();
+            this.showJump();
+        });
+        this.on(nodes.send, "click", () => this.pressSend());
+        this.on(nodes.input, "input", () => {
+            const store = this.store();
+            if (store && typeof store.setDraftText === "function") {
+                store.setDraftText(nodes.input.value, this.view ? conversationKey(this.view) : undefined);
+            }
+            this.grow();
+            this.paintSend(this.view);
+        });
+        this.on(nodes.input, "keydown", (event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.altKey) return;
+            event.preventDefault();
+            event.stopPropagation();
+            // Enter sends, and never stops a reply on its way: Stop is the
+            // button's alone.
+            const store = this.store();
+            if (store) this.send(store.snapshot());
+        });
+        this.on(nodes.pictures, "click", (event) => {
+            const chip = event.target && typeof event.target.closest === "function"
+                ? event.target.closest("[data-choice]") : null;
+            if (!chip || chip.disabled) return;
+            this.choose(chip.getAttribute("data-choice"));
+        });
+        // The transcript: a tap on a reply shows its actions; a press on an
+        // action does it; a scroll is the reader's only under their hand.
+        const transcript = nodes.transcript;
+        this.on(transcript, "click", (event) => this.tapTranscript(event));
+        this.on(transcript, "wheel", () => { this.handUntil = Date.now() + HAND_MS; }, {passive: true});
+        this.on(transcript, "touchstart", () => { this.handUntil = Date.now() + HAND_MS; }, {passive: true});
+        this.on(transcript, "touchmove", () => { this.handUntil = Date.now() + HAND_MS; }, {passive: true});
+        this.on(transcript, "pointerdown", (event) => {
+            if (event.pointerType === "mouse" || event.pointerType === "pen") this.pressing = true;
+        });
+        this.on(transcript, "keydown", (event) => {
+            if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].indexOf(event.key) !== -1) {
+                this.handUntil = Date.now() + HAND_MS;
+            }
+        });
+        const letGo = () => {
+            if (!this.pressing) return;
+            this.pressing = false;
+            this.handUntil = Date.now() + HAND_MS;
+        };
+        this.on(win, "pointerup", letGo, true);
+        this.on(win, "pointercancel", letGo, true);
+        this.on(win, "blur", letGo);
+        this.on(transcript, "scroll", () => this.scrolled(), {passive: true});
+        // A thinking box opened or shut is the reader's, kept for its reply.
+        this.on(transcript, "toggle", (event) => this.toggled(event), true);
+        this.on(transcript, "scroll", (event) => this.scrolledFold(event), true);
+        // The transcript and what is in it, sized again -- the room fitted to
+        // the window, a picture loaded, the composer grown: followed while
+        // docked at the end.
+        const Watch = win.ResizeObserver || window.ResizeObserver;
+        if (typeof Watch === "function") {
+            const sized = new Watch(() => {
+                if (this.following) this.pin();
+            });
+            sized.observe(transcript);
+            this.observers.push(sized);
+            this.sized = sized;
+        }
+    };
+
+    // -- rendering ------------------------------------------------------------ //
+
+    Studio.prototype.render = function (view) {
+        if (!this.root || !view) return;
+        this.view = view;
+        this.renderHead(view);
+        this.renderTranscript(view);
+        this.renderStatus(view);
+        this.renderComposer(view);
+        this.renderPictures(view);
+    };
+
+    Studio.prototype.renderHead = function (view) {
+        const conversation = view.conversation || {};
+        const about = conversation.conversation || {};
+        const character = String(about.character || (view.selection && view.selection.character) || "");
+        const threads = Array.isArray(conversation.threads) ? conversation.threads : [];
+        const selected = String((view.selection && view.selection.thread) || "");
+        const key = JSON.stringify([character, selected,
+                                    threads.map((thread) => [thread.thread_id, thread.title])]);
+        const nodes = this.nodes;
+        if (key !== this.headKey) {
+            this.headKey = key;
+            nodes.who.textContent = character || "No character";
+            nodes.who.title = character;
+            const select = nodes.threads;
+            while (select.firstChild) select.removeChild(select.firstChild);
+            const listed = threads.slice();
+            if (selected && !listed.some((thread) => String(thread.thread_id) === selected)) {
+                listed.unshift({thread_id: selected, title: about.title || "This thread"});
+            }
+            if (!listed.length) {
+                const none = make(this.doc, "option", "", "No threads yet");
+                none.value = "";
+                select.appendChild(none);
+            }
+            listed.forEach((thread) => {
+                const option = make(this.doc, "option", "", String(thread.title || "Untitled"));
+                option.value = String(thread.thread_id || "");
+                if (option.value === selected) option.selected = true;
+                select.appendChild(option);
+            });
+            select.value = selected;
+        }
+        const busy = !!(view.operation && !view.operation.terminal);
+        nodes.threads.disabled = busy || !threads.length;
+        nodes.fresh.disabled = busy || !character || !view.ready;
+    };
+
+    Studio.prototype.renderTranscript = function (view) {
+        const transcript = this.nodes.transcript;
+        const conversation = view.conversation;
+        const epoch = (view.selection && view.selection.epoch) || "";
+        if (epoch !== this.shownEpoch) {
+            this.shownEpoch = epoch;
+            this.following = true;
+            this.pressing = false;
+            this.handUntil = 0;
+            this.lastRendered = "";
+            this.opened = -1;
+        }
+        if (!conversation || !conversation.messages) {
+            while (transcript.firstChild) transcript.removeChild(transcript.firstChild);
+            this.lastRendered = "";
+            this.showJump();
+            return;
+        }
+        const rows = conversation.messages.slice();
+        const operation = view.operation;
+        if (operation && !operation.terminal && (operation.text || operation.thinking)) {
+            const at = operation.targetIndex;
+            const text = operation.text || "";
+            const thinking = operation.thinking || "";
+            if (at !== undefined && at !== null && at < rows.length) {
+                rows[at] = Object.assign({}, rows[at], {text, thinking, provisional: true});
+            } else {
+                rows.push({index: rows.length, role: "assistant", text, thinking, provisional: true});
+            }
+        }
+        // The reply whose actions show: the newest finished reply, and an
+        // older one the reader tapped.
+        let newest = -1;
+        rows.forEach((row) => {
+            if (row.role === "assistant" && !row.provisional) newest = row.index;
+        });
+        const revision = conversation.conversation && conversation.conversation.revision;
+        const fingerprint = JSON.stringify([revision, newest, this.opened,
+            rows.map((row) => [row.index, row.role, row.text, row.active, !!row.provisional,
+                               row.thinking || "", !!row.attachment])]);
+        if (fingerprint !== this.lastRendered) {
+            this.lastRendered = fingerprint;
+            const stamp = epoch + ":" + revision + ":";
+            const existing = new Map();
+            Array.prototype.forEach.call(transcript.children, (node) => {
+                existing.set(node.dataset.key, node);
+            });
+            const wanted = [];
+            rows.forEach((row) => {
+                const acts = row.role === "assistant" && !row.provisional
+                    && (row.index === newest || row.index === this.opened);
+                const key = stamp + row.index + ":" + (row.active || 0) + ":"
+                    + (row.provisional ? "p" : "s") + ":" + (acts ? "a" : "-");
+                let node = existing.get(key);
+                if (!node) node = this.bubble(row, acts);
+                else this.updateBubble(node, row);
+                node.dataset.key = key;
+                wanted.push(node);
+            });
+            const keep = new Set(wanted);
+            Array.prototype.slice.call(transcript.children).forEach((node) => {
+                if (!keep.has(node)) transcript.removeChild(node);
+            });
+            wanted.forEach((node, at) => {
+                if (transcript.children[at] !== node) {
+                    transcript.insertBefore(node, transcript.children[at] || null);
+                }
+            });
+            this.keepFolds();
+            this.typeset();
+        }
+        if (this.following) this.pin();
+        this.showJump();
+    };
+
+    Studio.prototype.bubble = function (row, acts) {
+        const doc = this.doc;
+        const node = make(doc, "article", "bubble " + (row.role === "assistant" ? "reply" : "mine"));
+        node.dataset.index = String(row.index);
+        if (row.role === "assistant") node.dataset.reply = "1";
+        const fold = typeof NS.thinkingFold === "function" ? NS.thinkingFold(row) : null;
+        if (fold) node.appendChild(fold);
+        const text = make(doc, "div", "forge-assistant-text text");
+        text.innerHTML = drawWords(row.text);
+        node.appendChild(text);
+        if (row.provisional) node.classList.add("provisional");
+        if (row.attachment) node.appendChild(this.figure(row.attachment));
+        if (acts) node.appendChild(this.actions(row));
+        return node;
+    };
+
+    Studio.prototype.updateBubble = function (node, row) {
+        const text = node.querySelector(".text");
+        const fold = node.querySelector(".forge-assistant-thinking");
+        const thinking = row.role === "assistant" ? String(row.thinking || "") : "";
+        if (fold && !thinking && !row.provisional) {
+            fold.parentNode.removeChild(fold);
+        } else if (fold) {
+            const label = fold.querySelector(".forge-assistant-thinking-label");
+            const size = fold.querySelector(".forge-assistant-thinking-size");
+            const words = fold.querySelector(".forge-assistant-thinking-text");
+            const heading = row.provisional && !String(row.text || "").trim() ? "Thinking…" : "Thinking";
+            const counted = typeof NS.thinkingSize === "function" ? NS.thinkingSize(thinking) : "";
+            if (label && label.textContent !== heading) label.textContent = heading;
+            if (size && size.textContent !== counted) size.textContent = counted;
+            if (words && words.textContent !== thinking) words.textContent = thinking;
+            const live = row.provisional ? "live" : "done";
+            if (fold.getAttribute("data-thinking") !== live) fold.setAttribute("data-thinking", live);
+        } else if (thinking && typeof NS.thinkingFold === "function") {
+            const made = NS.thinkingFold(row);
+            if (made) node.insertBefore(made, text || node.firstChild);
+        }
+        if (text) text.innerHTML = drawWords(row.text);
+        node.classList.toggle("provisional", !!row.provisional);
+    };
+
+    /** A message's picture, fetched by the store with the page's key; a
+     *  frame that says so where it cannot be shown, never the file's name. */
+    Studio.prototype.figure = function (attachment) {
+        const doc = this.doc;
+        const figure = make(doc, "figure", "picture");
+        const missing = () => {
+            if (figure.classList.contains("missing")) return;
+            while (figure.firstChild) figure.removeChild(figure.firstChild);
+            figure.classList.add("missing");
+            figure.appendChild(make(doc, "span", "note", "Picture unavailable"));
+        };
+        const store = this.store();
+        if (!attachment.url || !attachment.available || !store || typeof store.picture !== "function") {
+            missing();
+            return figure;
+        }
+        const image = make(doc, "img");
+        image.alt = "Attached picture";
+        image.addEventListener("error", missing);
+        figure.appendChild(image);
+        store.picture(attachment.url).then((made) => {
+            if (image.parentNode) image.src = made;
+        }, missing);
+        return figure;
+    };
+
+    Studio.prototype.actions = function (row) {
+        const doc = this.doc;
+        const bar = make(doc, "div", "actions");
+        const use = button(doc, "act use", "Use", "Make this reply WanGP's prompt");
+        const go = button(doc, "act go", "Use & Generate",
+                          "Make this reply WanGP's prompt and press WanGP's Generate");
+        const copy = button(doc, "act copy", "Copy", "Copy the reply");
+        use.dataset.act = "use";
+        go.dataset.act = "go";
+        copy.dataset.act = "copy";
+        [use, go, copy].forEach((node) => {
+            node.dataset.index = String(row.index);
+            bar.appendChild(node);
+        });
+        return bar;
+    };
+
+    /** A tap in the transcript: an action pressed, or a reply tapped to show
+     *  its actions (and tapped again to put them away). */
+    Studio.prototype.tapTranscript = function (event) {
+        const target = event.target;
+        if (!target || typeof target.closest !== "function") return;
+        const act = target.closest("[data-act]");
+        if (act) {
+            const index = Number(act.dataset.index);
+            const row = this.rowAt(index);
+            if (!row) return;
+            if (act.dataset.act === "copy") this.copy(row);
+            else this.use(row, act.dataset.act === "go");
+            return;
+        }
+        if (target.closest("summary, a, button, img, figure")) return;
+        const bubble = target.closest(".bubble.reply");
+        if (!bubble) return;
+        const index = Number(bubble.dataset.index);
+        this.opened = this.opened === index ? -1 : index;
+        if (this.view) this.render(this.view);
+    };
+
+    Studio.prototype.rowAt = function (index) {
+        const conversation = this.view && this.view.conversation;
+        const messages = (conversation && conversation.messages) || [];
+        for (let at = 0; at < messages.length; at += 1) {
+            if (messages[at].index === index) return messages[at];
+        }
+        return null;
+    };
+
+    // -- a reply's thinking, as the reader leaves it -------------------------- //
+
+    Studio.prototype.foldKey = function (fold) {
+        const bubble = typeof fold.closest === "function" ? fold.closest(".bubble") : null;
+        return bubble ? conversationKey(this.view) + "#" + bubble.dataset.index : "";
+    };
+
+    /** Every box drawn given what the reader left it as: a reply being written
+     *  starts as the reader last left one in this browser, a written one shut;
+     *  a box at that index whose words begin otherwise is another reply's. */
+    Studio.prototype.keepFolds = function () {
+        const transcript = this.nodes.transcript;
+        Array.prototype.forEach.call(transcript.querySelectorAll("details.forge-assistant-thinking"), (fold) => {
+            const key = this.foldKey(fold);
+            if (!key) return;
+            const live = fold.getAttribute("data-thinking") === "live";
+            const words = fold.querySelector(".forge-assistant-thinking-text");
+            const head = String((words && words.textContent) || "").slice(0, 80);
+            let kept = this.folds.get(key);
+            if (kept && ((live && !kept.live) || !(kept.head.indexOf(head) === 0 || head.indexOf(kept.head) === 0))) {
+                kept = null;
+            }
+            if (!kept) {
+                kept = {open: live && stored(FOLD_OPEN, "shut") === "open", head, live, follow: true};
+                this.folds.set(key, kept);
+            }
+            if (head.length > kept.head.length) kept.head = head;
+            kept.live = live;
+            fold.dataset.kept = key;
+            if (!!fold.open !== kept.open) fold.open = kept.open;
+            if (kept.open && words && kept.follow && live) words.scrollTop = words.scrollHeight;
+        });
+    };
+
+    Studio.prototype.toggled = function (event) {
+        const fold = event.target;
+        if (!fold || fold.tagName !== "DETAILS" || !fold.dataset || !fold.dataset.kept) return;
+        const kept = this.folds.get(fold.dataset.kept);
+        if (!kept || kept.open === !!fold.open) return;
+        kept.open = !!fold.open;
+        store(FOLD_OPEN, kept.open ? "open" : "shut");
+        if (kept.open && !kept.live) {
+            kept.follow = false;
+            const words = fold.querySelector(".forge-assistant-thinking-text");
+            if (words) words.scrollTop = 0;
+        }
+        if (this.following) this.pin();
+    };
+
+    Studio.prototype.scrolledFold = function (event) {
+        const words = event.target;
+        if (!words || !words.classList || !words.classList.contains("forge-assistant-thinking-text")) return;
+        const fold = words.parentNode;
+        const kept = fold && fold.dataset ? this.folds.get(fold.dataset.kept) : null;
+        if (!kept) return;
+        kept.follow = words.scrollHeight - words.scrollTop - words.clientHeight <= FOLLOW_END_PX;
+    };
+
+    /** Formulas typeset once KaTeX is there; its stylesheet given to the
+     *  shadow root, which the page's does not reach. */
+    Studio.prototype.typeset = function () {
+        const root = this.root;
+        if (!root || typeof root.querySelector !== "function") return;
+        const pending = root.querySelector(".forge-assistant-math[data-tex]");
+        if (!pending) return;
+        const sheet = document.querySelector("link[data-forge-assistant-katex]");
+        if (sheet && !root.querySelector("link[data-forge-assistant-katex]")) {
+            const copy = this.doc.createElement("link");
+            copy.rel = "stylesheet";
+            copy.href = sheet.href;
+            copy.setAttribute("data-forge-assistant-katex", sheet.getAttribute("data-forge-assistant-katex") || "");
+            root.insertBefore(copy, root.firstChild);
+        }
+        if (typeof NS.typesetMath === "function" && NS.typesetMath(root)) return;
+        const loading = typeof NS.loadKatex === "function" ? NS.loadKatex() : null;
+        if (loading && typeof loading.then === "function") {
+            loading.then(() => {
+                if (this.root === root) this.typeset();
+            }, () => null);
+        }
+    };
+
+    // -- following the conversation ------------------------------------------- //
+
+    Studio.prototype.distanceToEnd = function () {
+        const transcript = this.nodes.transcript;
+        return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight;
+    };
+
+    Studio.prototype.pin = function () {
+        const transcript = this.nodes.transcript;
+        if (!transcript) return;
+        const end = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
+        if (Math.abs(transcript.scrollTop - end) > 0.5) transcript.scrollTop = end;
+    };
+
+    /** A scroll: the reader's while their hand is on the transcript, the
+     *  layout's otherwise -- and the layout's is put back at the end while
+     *  the conversation is followed. */
+    Studio.prototype.scrolled = function () {
+        if (!this.nodes.transcript) return;
+        const hand = this.pressing || Date.now() < this.handUntil;
+        if (this.distanceToEnd() <= FOLLOW_END_PX) {
+            this.following = true;
+        } else if (hand) {
+            this.following = false;
+        } else if (this.following) {
+            this.pin();
+        }
+        this.showJump();
+    };
+
+    Studio.prototype.showJump = function () {
+        const jump = this.nodes.jump;
+        if (!jump) return;
+        const hidden = !!this.following;
+        if (jump.hidden !== hidden) jump.hidden = hidden;
+    };
+
+    // -- the status line -------------------------------------------------------- //
+
+    Studio.prototype.tell = function (text, kind) {
+        this.told = {text: String(text || ""), kind: kind || "info", at: Date.now()};
+        if (this.view) this.renderStatus(this.view);
+        window.setTimeout(() => {
+            if (this.view && this.root) this.renderStatus(this.view);
+        }, TOLD_FOR + 50);
+    };
+
+    Studio.prototype.say = function (text, kind, share) {
+        const nodes = this.nodes;
+        if (!nodes.line) return;
+        const words = String(text || "");
+        const shown = kind || "info";
+        const changed = nodes.line.textContent !== words || nodes.status.getAttribute("data-kind") !== shown;
+        if (nodes.line.textContent !== words) nodes.line.textContent = words;
+        if (nodes.status.getAttribute("data-kind") !== shown) nodes.status.setAttribute("data-kind", shown);
+        const measured = typeof share === "number" && isFinite(share);
+        nodes.bar.hidden = !measured;
+        if (measured) nodes.fill.style.width = Math.round(Math.min(Math.max(share, 0), 1) * 1000) / 10 + "%";
+        // Every amber or red line the page shows has a line in the log.
+        if (changed && (shown === "warn" || shown === "error") && words && window.mcShown
+            && typeof window.mcShown.say === "function") {
+            try {
+                window.mcShown.say(words, shown, WHERE);
+            } catch (error) { /* the log is never a second failure */ }
+        }
+    };
+
+    Studio.prototype.renderStatus = function (view) {
+        if (!view.ready) {
+            this.say(view.error || "Connecting…", view.error ? "warn" : "info");
+            return;
+        }
+        if (view.error) {
+            this.say(view.error, "warn");
+            return;
+        }
+        const fresh = this.told && Date.now() - this.told.at < TOLD_FOR;
+        if (fresh && this.told.kind !== "info") {
+            this.say(this.told.text, this.told.kind);
+            return;
+        }
+        const operation = view.operation;
+        if (operation && !operation.terminal) {
+            const line = typeof NS.progressLine === "function" ? NS.progressLine(view)
+                : (operation.status || "Writing…");
+            this.say(line, "info", operation.progress ? operation.progress.share : undefined);
+            return;
+        }
+        if (fresh) {
+            this.say(this.told.text, this.told.kind);
+            return;
+        }
+        if (view.cacheUpdate && view.selection && view.selection.thread) {
+            const reading = view.cacheReading;
+            this.say((reading && reading.line) || "Updating cache…", "info",
+                     reading ? reading.share : undefined);
+            return;
+        }
+        if (!view.selection || !view.selection.thread) {
+            this.say(view.characters && view.characters.length
+                ? "Pick a conversation in LLM Studio, or start a new thread."
+                : "No conversations yet. Start one in LLM Studio.", "info");
+            return;
+        }
+        if (!view.conversation) {
+            this.say("Loading the conversation…", "info");
+            return;
+        }
+        this.say("", "info");
+    };
+
+    // -- the composer ------------------------------------------------------------ //
+
+    Studio.prototype.renderComposer = function (view) {
+        const input = this.nodes.input;
+        const key = conversationKey(view);
+        const text = (view.draft && view.draft.text) || "";
+        const doc = this.doc;
+        const focused = !!doc && (typeof doc.hasFocus !== "function" || doc.hasFocus())
+            && doc.activeElement === this.room && this.root.activeElement === input;
+        // Never written under somebody's typing -- but a different thread's
+        // draft is that thread's, whatever has the keyboard.
+        if (key !== this.draftKey || (!focused && input.value !== text)) {
+            if (input.value !== text) input.value = text;
+            this.draftKey = key;
+            this.grow();
+        }
+        this.paintSend(view);
+    };
+
+    Studio.prototype.paintSend = function (view) {
+        const send = this.nodes.send;
+        if (!send || !view) return;
+        const running = !!(view.operation && !view.operation.terminal);
+        const label = running ? "Stop" : "Send";
+        if (send.textContent !== label) send.textContent = label;
+        send.setAttribute("data-stop", running ? "1" : "0");
+        send.title = running ? "Stop the reply" : "Send (Enter); Shift+Enter is a new line";
+        send.disabled = this.sending || (!running && !this.canSend(view));
+    };
+
+    Studio.prototype.canSend = function (view) {
+        if (!view || !view.ready || view.error || !view.conversation) return false;
+        if (view.operation && !view.operation.terminal) return false;
+        const draft = view.draft || {};
+        if (draft.attachment && draft.attachment.state !== "ready") return false;
+        const typed = String(this.nodes.input ? this.nodes.input.value : draft.text || "").trim();
+        return !!typed || !!draft.attachment || !!this.chosenPicture();
+    };
+
+    /** The box as tall as its words, to a few lines, then scrolling. */
+    Studio.prototype.grow = function () {
+        const input = this.nodes.input;
+        if (!input) return;
+        const win = (this.doc && this.doc.defaultView) || window;
+        let line = 20;
+        try {
+            line = parseFloat(win.getComputedStyle(input).lineHeight) || 20;
+        } catch (error) { /* the default */ }
+        input.style.height = "auto";
+        const most = Math.round(line * COMPOSER_MAX_LINES + 18);
+        const wanted = Math.min(input.scrollHeight + 2, most);
+        input.style.height = wanted + "px";
+        input.style.overflowY = input.scrollHeight + 2 > most ? "auto" : "hidden";
+    };
+
+    Studio.prototype.pressSend = function () {
+        const view = this.store() ? this.store().snapshot() : null;
+        if (!view) return;
+        if (view.operation && !view.operation.terminal) {
+            this.stop(view);
+            return;
+        }
+        this.send(view);
+    };
+
+    Studio.prototype.stop = function (view) {
+        const store = this.store();
+        if (store && view.operation) store.stop(view.operation.id);
+        if (NS.speech && typeof NS.speech.stopPlayback === "function") {
+            NS.speech.stopPlayback({origin: "any"});
+        }
+    };
+
+    /** What goes with this message from WanGP's page: `{picture}` to attach
+     *  the one chosen, and a `note` when it is left out for a reason worth
+     *  saying. */
+    Studio.prototype.pictureFor = function (view) {
+        const chosen = this.chosenPicture();
+        if (!chosen) return {};
+        const label = chosen.label.charAt(0).toLowerCase() + chosen.label.slice(1);
+        if (view.capabilities && view.capabilities.vision === false) {
+            return {note: "The model running cannot see pictures, so the " + label + " was left out.",
+                    kind: "warn"};
+        }
+        if (view.draft && view.draft.attachment) {
+            return {note: "A picture is already attached to this message, so the " + label
+                + " was not added.", kind: "info"};
+        }
+        const key = conversationKey(view);
+        const messages = (view.conversation && view.conversation.messages) || [];
+        const pictured = messages.filter((message) => message.attachment).length;
+        const last = this.sent.get(key);
+        // The model keeps the newest picture of a thread in view; the same one
+        // again, with none sent since, is context spent on nothing.
+        if (last && last.src === chosen.src && last.pictured === pictured && pictured > 0) {
+            return {note: "Same " + label + " as last time, so it was not sent again.", kind: "info",
+                    same: true};
+        }
+        return {picture: {src: chosen.src, name: pictureName(chosen), label: "WanGP's " + label,
+                          kind: chosen.kind}, pictured};
+    };
+
+    Studio.prototype.send = function (view) {
+        if (this.sending || !this.canSend(view)) return Promise.resolve(false);
+        const store = this.store();
+        const key = conversationKey(view);
+        // What was typed is the store's draft before anything else happens.
+        if (typeof store.setDraftText === "function" && this.nodes.input) {
+            store.setDraftText(this.nodes.input.value, key);
+        }
+        const plan = this.pictureFor(view);
+        const typed = String((this.nodes.input && this.nodes.input.value) || "").trim();
+        if (!typed && !(view.draft && view.draft.attachment) && !plan.picture) {
+            if (plan.note) this.tell(plan.note, plan.kind);
+            return Promise.resolve(false);
+        }
+        const shell = NS.shell;
+        let staged = Promise.resolve(true);
+        if (plan.picture) {
+            if (!shell || typeof shell.attachShowing !== "function") {
+                this.tell("The " + plan.picture.label.replace(/^WanGP's /, "") + " could not be attached "
+                    + "here, so nothing was sent.", "warn");
+                return Promise.resolve(false);
+            }
+            staged = Promise.resolve(shell.attachShowing(plan.picture, key));
+        }
+        this.sending = true;
+        this.paintSend(view);
+        return staged.then((ready) => {
+            if (!ready) {
+                const why = shell && shell.attachFailure ? ": " + shell.attachFailure : "";
+                this.tell("The " + plan.picture.label.replace(/^WanGP's /, "") + " could not be attached"
+                    + why + ". Nothing was sent.", "warn");
+                return false;
+            }
+            if (plan.note) this.tell(plan.note, plan.kind);
+            return Promise.resolve(store.submit()).then((outcome) => {
+                if (outcome && outcome.ok) {
+                    if (plan.picture) this.sent.set(key, {src: plan.picture.src, pictured: plan.pictured + 1});
+                    if (this.nodes.input && !(store.draft && store.draft(key).text)) {
+                        this.nodes.input.value = "";
+                        this.grow();
+                    }
+                    this.following = true;
+                    this.pin();
+                    return true;
+                }
+                if (outcome && outcome.lost) {
+                    this.tell("Checking whether your message was sent…", "warn");
+                    Promise.resolve(store.checkPending && store.checkPending()).then((found) => {
+                        if (found && found.ok) {
+                            if (typeof store.refresh === "function") store.refresh();
+                        } else {
+                            this.tell("Your message was not sent. Press Send to try again.", "warn");
+                        }
+                    });
+                    return false;
+                }
+                this.tell((outcome && outcome.error && outcome.error.message) || "That could not be sent.",
+                          "warn");
+                return false;
+            });
+        }).catch((error) => {
+            this.tell((error && error.message) || "That could not be sent.", "warn");
+            return false;
+        }).then((done) => {
+            this.sending = false;
+            if (this.view) this.paintSend(this.store().snapshot());
+            return done;
+        });
+    };
+
+    // -- threads -------------------------------------------------------------------- //
+
+    Studio.prototype.chooseThread = function (thread) {
+        const store = this.store();
+        const view = this.view;
+        if (!store || !view || !thread || thread === (view.selection && view.selection.thread)) return;
+        const character = (view.conversation && view.conversation.conversation
+                           && view.conversation.conversation.character) || view.selection.character;
+        store.select(character, thread);
+        // And LLM Studio's tab with it: the two are one conversation.
+        if (NS.shell && typeof NS.shell.openInStudio === "function") NS.shell.openInStudio(thread);
+    };
+
+    Studio.prototype.newThread = function () {
+        const store = this.store();
+        const view = this.view;
+        if (!store || !view) return Promise.resolve(false);
+        const character = (view.conversation && view.conversation.conversation
+                           && view.conversation.conversation.character) || view.selection.character;
+        if (!character) {
+            this.tell("Choose a character in LLM Studio first.", "warn");
+            return Promise.resolve(false);
+        }
+        this.tell("Starting a new thread with " + character + "…", "info");
+        return Promise.resolve(store.createThread(character)).then((outcome) => {
+            if (!outcome || !outcome.ok) {
+                this.tell((outcome && outcome.error && outcome.error.message)
+                    || "A new thread could not be started.", "warn");
+                return false;
+            }
+            const made = outcome.resulting_conversation || {};
+            if (NS.shell && typeof NS.shell.openInStudio === "function") NS.shell.openInStudio(made.thread_id || "");
+            this.tell("New thread with " + character + ".", "info");
+            if (this.nodes.input) this.nodes.input.focus();
+            return true;
+        });
+    };
+
+    // -- Use, Use & Generate, Copy -------------------------------------------------- //
+
+    /** A reply as WanGP's prompt -- and, for Use & Generate, WanGP's Generate
+     *  pressed once the prompt is written. */
+    Studio.prototype.use = function (row, generate) {
+        const api = wangp();
+        if (!api || typeof api.setPrompt !== "function") {
+            this.tell("WanGP's page is not ready to take a prompt.", "warn");
+            return Promise.resolve(false);
+        }
+        const prompt = promptOf(row && row.text);
+        if (!prompt) {
+            this.tell("That reply has no words to use.", "warn");
+            return Promise.resolve(false);
+        }
+        const before = typeof api.prompt === "function"
+            ? Promise.resolve(api.prompt()).catch(() => null) : Promise.resolve(null);
+        return before.then((current) => {
+            const was = current && current.ok ? String(current.prompt || "") : "";
+            const words = triggerWords(this.doc);
+            const value = withTriggers(prompt, was, words);
+            const kept = value.length - prompt.length;
+            return Promise.resolve(api.setPrompt(value)).then((answer) => {
+                if (!answer || !answer.ok) {
+                    this.tell("WanGP's prompt was not written"
+                        + (answer && answer.message ? ": " + answer.message : "") + ".", "warn");
+                    return false;
+                }
+                if (!generate) {
+                    this.tell(kept ? "The reply is WanGP's prompt now, after its trigger words."
+                        : "The reply is WanGP's prompt now.", "info");
+                    return true;
+                }
+                if (typeof api.generate !== "function") {
+                    this.tell("The reply is WanGP's prompt now; press Generate to start.", "warn");
+                    return true;
+                }
+                return Promise.resolve(api.generate()).then((started) => {
+                    if (started && started.ok) {
+                        this.tell(started.message || "WanGP is generating.", "info");
+                        return true;
+                    }
+                    this.tell("The reply is WanGP's prompt now, but WanGP did not start"
+                        + (started && started.message ? ": " + started.message : "") + ".", "warn");
+                    return false;
+                });
+            });
+        }).catch((error) => {
+            this.tell("WanGP's prompt was not written: " + ((error && error.message) || "no answer") + ".",
+                      "warn");
+            return false;
+        });
+    };
+
+    /** A reply's answer -- never its thinking -- on the clipboard, by the
+     *  frame's own navigator, whose document the press focused. */
+    Studio.prototype.copy = function (row) {
+        const text = String((row && row.text) || "");
+        const win = (this.doc && this.doc.defaultView) || window;
+        const done = () => {
+            this.tell("Copied.", "info");
+            return true;
+        };
+        const fallback = () => {
+            const doc = this.doc;
+            const area = make(doc, "textarea");
+            area.value = text;
+            area.setAttribute("readonly", "");
+            area.style.position = "fixed";
+            area.style.opacity = "0";
+            this.root.appendChild(area);
+            area.select();
+            let ok = false;
+            try {
+                ok = doc.execCommand("copy");
+            } catch (error) {
+                ok = false;
+            }
+            this.root.removeChild(area);
+            if (ok) return done();
+            this.tell("The reply could not be copied.", "warn");
+            return false;
+        };
+        const clipboard = win.navigator && win.navigator.clipboard;
+        if (clipboard && typeof clipboard.writeText === "function") {
+            return clipboard.writeText(text).then(done, fallback);
+        }
+        return Promise.resolve(fallback());
+    };
+
+    // -- Show the model: one of WanGP's pictures ------------------------------------- //
+
+    Studio.prototype.readPictures = function () {
+        if (!this.root) return;
+        const api = wangp();
+        let list = [];
+        try {
+            list = api && typeof api.studioImages === "function" ? api.studioImages() : [];
+        } catch (error) {
+            list = [];
+        }
+        const found = picturesFrom(list);
+        const key = JSON.stringify(found.map((picture) => [picture.choice, picture.label, picture.src]));
+        if (key === this.picturesKey) return;
+        this.picturesKey = key;
+        this.pictures = found;
+        if (this.view) {
+            this.renderPictures(this.view);
+            this.paintSend(this.view);
+        }
+    };
+
+    /** The picture chosen, if WanGP's page holds it now. */
+    Studio.prototype.chosenPicture = function () {
+        if (!this.choice || this.choice === "none") return null;
+        for (let at = 0; at < this.pictures.length; at += 1) {
+            if (this.pictures[at].choice === this.choice) return this.pictures[at];
+        }
+        return null;
+    };
+
+    Studio.prototype.choose = function (choice) {
+        const wanted = choice && choice !== "none" ? String(choice) : "none";
+        this.choice = wanted;
+        store(CHOICE_KEY, wanted);
+        if (this.view) {
+            this.renderPictures(this.view);
+            this.paintSend(this.view);
+        }
+    };
+
+    Studio.prototype.renderPictures = function (view) {
+        const row = this.nodes.pictures;
+        if (!row) return;
+        const blind = !!(view && view.capabilities && view.capabilities.vision === false);
+        const chosen = this.chosenPicture();
+        const key = JSON.stringify([this.picturesKey, chosen ? chosen.choice : "none", blind]);
+        if (row.dataset.drawn === key) return;
+        row.dataset.drawn = key;
+        while (row.firstChild) row.removeChild(row.firstChild);
+        row.hidden = !this.pictures.length;
+        if (!this.pictures.length) return;
+        const doc = this.doc;
+        row.appendChild(make(doc, "span", "label", "Show the model"));
+        const chip = (choice, label, picture) => {
+            const node = button(doc, "chip", undefined, picture ? "Send WanGP's " + label.toLowerCase()
+                + " with your message" : "Send no picture from WanGP's page");
+            node.setAttribute("role", "radio");
+            node.setAttribute("data-choice", choice);
+            const on = (chosen ? chosen.choice : "none") === choice;
+            node.setAttribute("aria-checked", String(on));
+            node.disabled = blind && !!picture;
+            if (picture) {
+                const thumb = make(doc, "img", "thumb");
+                thumb.alt = "";
+                thumb.src = picture.src;
+                node.appendChild(thumb);
+            }
+            node.appendChild(make(doc, "span", "", label));
+            row.appendChild(node);
+        };
+        chip("none", "None", null);
+        this.pictures.forEach((picture) => chip(picture.choice, picture.label, picture));
+        if (blind) row.appendChild(make(doc, "span", "note", "The model running cannot see pictures."));
+    };
+
+    // -- styles ---------------------------------------------------------------------- //
+
+    const STYLE = [
+        ".studio { box-sizing: border-box; display: flex; flex-direction: column; flex: 1 1 auto;",
+        "  min-height: 0; height: 100%; gap: 6px; padding: 6px 0 8px;",
+        "  color: var(--body-text-color, inherit); font-size: var(--text-md, 14px); }",
+        ".studio * { box-sizing: border-box; }",
+        "[hidden] { display: none !important; }",
+        "button, select, textarea { font: inherit; color: inherit; }",
+        ".head { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; }",
+        ".who { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis;",
+        "  white-space: nowrap; font-weight: 600; }",
+        ".threads { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 8px;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  border-radius: 8px; background: var(--input-background-fill, transparent); }",
+        ".new, .jump, .act, .chip, .send { cursor: pointer; border-radius: 999px;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".new { flex: 0 0 auto; height: 32px; padding: 0 12px; white-space: nowrap; }",
+        "button:disabled { cursor: default; opacity: 0.5; }",
+        ".transcript { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-anchor: none;",
+        "  overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px;",
+        "  padding: 4px 2px; outline: none; }",
+        ".bubble { max-width: 88%; padding: 0.5em 0.85em; border-radius: 1.15em;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  background: var(--background-fill-secondary, transparent); line-height: 1.45;",
+        "  overflow-wrap: anywhere; }",
+        ".mine { align-self: flex-end; border-bottom-right-radius: 0.35em;",
+        "  border-color: var(--color-accent, rgba(128, 128, 128, 0.6)); }",
+        ".reply { align-self: flex-start; border-bottom-left-radius: 0.35em; }",
+        ".provisional { opacity: 0.85; border-style: dashed; }",
+        "@supports (background: color-mix(in srgb, red 50%, blue)) {",
+        "  .mine { border-color: color-mix(in srgb, var(--color-accent, currentColor) 55%,",
+        "      var(--border-color-primary, transparent));",
+        "    background: color-mix(in srgb, var(--body-text-color, currentColor) 10%,",
+        "      var(--background-fill-primary, transparent)); }",
+        "  .chip[aria-checked=\"true\"] { background: color-mix(in srgb,",
+        "      var(--color-accent, currentColor) 16%, transparent); }",
+        "  .forge-assistant-thinking { background: color-mix(in srgb, var(--color-accent, currentColor) 6%, transparent);",
+        "    border-color: color-mix(in srgb, var(--color-accent, currentColor) 35%, var(--border-color-primary, transparent)); }",
+        "}",
+        ".text > :first-child { margin-top: 0; } .text > :last-child { margin-bottom: 0; }",
+        ".text p { margin: 0.35em 0; } .text ul, .text ol { margin: 0.35em 0; padding-left: 1.4em; }",
+        ".text blockquote { margin: 0.4em 0; padding-left: 0.7em;",
+        "  border-left: 3px solid var(--border-color-primary, rgba(128, 128, 128, 0.4)); }",
+        ".text code { font-family: var(--font-mono, monospace); font-size: 0.92em; }",
+        ".text .forge-assistant-code { margin: 0.4em 0; padding: 0.5em 0.65em; overflow-x: auto;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4)); border-radius: 6px;",
+        "  background: var(--background-fill-primary, transparent); white-space: pre; }",
+        ".text table { margin: 0.4em 0; border-collapse: collapse; font-size: 0.95em; }",
+        ".text th, .text td { padding: 0.2em 0.5em; text-align: start;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4)); }",
+        ".text a { color: var(--link-text-color, var(--color-accent, inherit)); }",
+        ".text .forge-assistant-quote { color: var(--color-accent, currentColor); }",
+        ".text .forge-assistant-math { font-family: var(--font-mono, monospace); font-size: 0.92em;",
+        "  white-space: pre-wrap; opacity: 0.85; }",
+        ".text .forge-assistant-math-display { display: block; margin: 0.4em 0; }",
+        ".text .katex-display { margin: 0.45em 0; overflow-x: auto; overflow-y: hidden; }",
+        ".forge-assistant-thinking { display: block; margin: 0.1em 0 0.6em; min-width: min(14em, 100%);",
+        "  overflow: hidden; border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  border-radius: 0.6em; font-size: 0.92em; color: var(--body-text-color-subdued, inherit); }",
+        ".forge-assistant-thinking-head { display: flex; align-items: center; gap: 0.55em;",
+        "  min-height: 2.5rem; padding: 0.35em 0.75em; cursor: pointer; list-style: none;",
+        "  user-select: none; touch-action: manipulation; }",
+        ".forge-assistant-thinking-head::-webkit-details-marker { display: none; }",
+        ".forge-assistant-thinking-mark { flex: 0 0 auto; width: 0.5em; height: 0.5em; margin: 0 0.1em;",
+        "  border-right: 0.14em solid currentColor; border-bottom: 0.14em solid currentColor;",
+        "  transform: rotate(-45deg); transition: transform 0.15s ease; }",
+        ".forge-assistant-thinking[open] .forge-assistant-thinking-mark { transform: rotate(45deg); }",
+        ".forge-assistant-thinking-label { font-weight: 600; }",
+        ".forge-assistant-thinking[data-thinking=\"live\"] .forge-assistant-thinking-label {",
+        "  animation: breathe 1.6s ease-in-out infinite; }",
+        "@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }",
+        "@media (prefers-reduced-motion: reduce) {",
+        "  .forge-assistant-thinking[data-thinking=\"live\"] .forge-assistant-thinking-label { animation: none; }",
+        "  .forge-assistant-thinking-mark { transition: none; } }",
+        ".forge-assistant-thinking-size { margin-left: auto; white-space: nowrap; opacity: 0.75;",
+        "  font-size: 0.92em; font-variant-numeric: tabular-nums; }",
+        ".forge-assistant-thinking-text { max-height: min(18em, 40vh); overflow-y: auto;",
+        "  padding: 0.5em 0.75em 0.6em; white-space: pre-wrap; line-height: 1.5;",
+        "  border-top: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4)); }",
+        ".picture { margin: 0.4em 0 0; } .picture img { display: block; max-width: 100%;",
+        "  max-height: 14em; border-radius: 0.6em; }",
+        ".picture.missing .note { opacity: 0.7; font-size: 0.9em; }",
+        ".actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 0.5em; }",
+        ".act { min-height: 30px; padding: 2px 12px; font-size: 0.9em; }",
+        ".act.go { border-color: var(--color-accent, currentColor); }",
+        ".jump { align-self: center; flex: 0 0 auto; margin-top: -2px; padding: 4px 14px;",
+        "  font-size: 0.85em; }",
+        ".status { position: relative; flex: 0 0 auto; min-height: 1.3em; font-size: 0.85em;",
+        "  color: var(--body-text-color-subdued, inherit); }",
+        ".status[data-kind=\"warn\"] { color: var(--color-orange-600, #c2410c); }",
+        ".status[data-kind=\"error\"] { color: var(--error-text-color, #dc2626); }",
+        ".status .line:empty { display: none; }",
+        ".bar { position: absolute; left: 0; right: 0; bottom: -2px; height: 2px;",
+        "  background: var(--border-color-primary, rgba(128, 128, 128, 0.3)); overflow: hidden; }",
+        ".bar .fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",
+        ".pictures { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 0 0 auto; }",
+        ".pictures .label { font-size: 0.85em; color: var(--body-text-color-subdued, inherit); margin-right: 2px; }",
+        ".pictures .note { font-size: 0.85em; opacity: 0.75; }",
+        ".chip { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 2px 10px;",
+        "  font-size: 0.85em; }",
+        ".chip[aria-checked=\"true\"] { border-color: var(--color-accent, currentColor); font-weight: 600; }",
+        ".chip .thumb { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; margin-left: -4px; }",
+        ".composer { display: flex; align-items: flex-end; gap: 6px; flex: 0 0 auto; }",
+        ".input { flex: 1 1 auto; min-width: 0; resize: none; overflow-y: hidden; line-height: 1.4;",
+        "  padding: 8px 12px; border-radius: 14px; outline: none;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  background: var(--input-background-fill, transparent); }",
+        ".input:focus { border-color: var(--color-accent, currentColor); }",
+        ".send { flex: 0 0 auto; height: 38px; padding: 0 16px; font-weight: 600;",
+        "  border-color: var(--button-primary-border-color, var(--color-accent, currentColor));",
+        "  background: var(--button-primary-background-fill, var(--color-accent, transparent));",
+        "  color: var(--button-primary-text-color, inherit); }",
+        ".send[data-stop=\"1\"] { background: transparent; color: inherit; }",
+    ].join("\n");
+
+    // -- the room, as Mini Paint's tab says ------------------------------------------- //
+
+    let studio = null;
+
+    function theStudio() {
+        if (!studio) studio = new Studio(null);
+        return studio;
+    }
+
+    function hear(event) {
+        const detail = (event && event.detail) || {};
+        try {
+            if (detail.open && detail.room) theStudio().open(detail.room);
+            else if (studio) studio.close();
+        } catch (error) {
+            console.error("Forge Assistant: the studio's conversation could not be drawn", error);
+        }
+    }
+
+    /** A room already there when this ran: Mini Paint's tab said so before. */
+    function look() {
+        const api = wangp();
+        if (!api || typeof api.studio !== "function") return;
+        let found = null;
+        try {
+            found = api.studio();
+        } catch (error) {
+            found = null;
+        }
+        if (found && found.open && found.room) hear({detail: found});
+    }
+
+    document.addEventListener(EVENT, hear);
+    if (typeof onUiLoaded === "function") {
+        onUiLoaded(look);
+    } else if (document.readyState !== "loading") {
+        look();
+    } else {
+        document.addEventListener("DOMContentLoaded", look);
+    }
+
+    NS.studio = {
+        Studio,
+        current: () => studio,
+        promptOf,
+        withTriggers,
+        triggerWords,
+        picturesFrom,
+        pictureName,
+        holds,
+        EVENT,
+        CHOICE_KEY,
+    };
+})();

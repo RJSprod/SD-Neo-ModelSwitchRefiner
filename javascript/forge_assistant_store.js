@@ -297,9 +297,12 @@
         this._heldTooLong = false;
         this._expecting = 0;
         this._connecting = null;
-        // Whether the panel is on screen, as the shell reports it: the idle
-        // look happens only then.
+        // Whether the panel is on screen, as the shell reports it, and whether
+        // the conversation is drawn in WanGP's studio (forge_assistant_studio.js,
+        // which puts the panel away): the idle look happens only while one of
+        // the two shows it (`onScreen`).
         this.shown = false;
+        this.studioShown = false;
         this._watchTimer = null;
         this._watchFailures = 0;
         this._lookTimer = null;
@@ -1687,7 +1690,7 @@
             return;
         }
         this.stopWatching();
-        if (this.shown && !this.asleep) this.lookLater();
+        if (this.onScreen() && !this.asleep) this.lookLater();
         else this.stopLooking();
     };
 
@@ -1805,6 +1808,20 @@
         this.review();
     };
 
+    /** The studio says whether it draws the conversation: Super Focused on
+     *  the WanGP tab puts the panel away and draws the conversation in
+     *  WanGP's page instead, which is a conversation on screen all the same.
+     *  Kept apart from the panel's word, so neither takes back the other's. */
+    Store.prototype.setStudioShown = function (shown) {
+        this.studioShown = !!shown;
+        this.review();
+    };
+
+    /** Whether the conversation is on screen anywhere: the panel or the studio. */
+    Store.prototype.onScreen = function () {
+        return !!(this.shown || this.studioShown);
+    };
+
     /** One look, not more often than LOOK_COOLDOWN: the panel opening, the
      * window focused, the workspace changed. */
     Store.prototype.look = function () {
@@ -1816,7 +1833,7 @@
     };
 
     Store.prototype.lookLater = function () {
-        if (this._lookTimer || !this.shown || this.asleep) return;
+        if (this._lookTimer || !this.onScreen() || this.asleep) return;
         this._lookTimer = window.setTimeout(() => {
             this._lookTimer = null;
             this.look().finally(() => this.review());

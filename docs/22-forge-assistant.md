@@ -5543,3 +5543,107 @@ it, a press at its far end opening it with no actions shown, open through more
 thinking, the answer and the reply saved, shut by a press on its word; the bar:
 45% of the line along its foot, the line's height unchanged, gone with the next
 line). Not run in a Gecko build or on the user's machine.
+
+## 3.68 The conversation in WanGP's studio, and the tab bar kept in Super Focused (2026-12-08)
+
+The user, of Super Focused: "it works okay now, but i want to enhance it. I want a
+new view" -- WanGP's prompt, the conversation with the language model ("should
+have what the flyout has essentially"), the LoRAs, WanGP's gallery, its queue and
+its history and Generate, on one page; then, of the mockup: "I would like the
+ability, from this view, to set the first frame, last frame, or reference image.
+Additionally, the prompt should only take one image. I fi have first, last, and
+reference, than i should have option to select which (if any) are used in the
+prompt to LLM. ... super focus today take over the whole screen, but i want it to
+now just work like the current focus mode, so i can see the forge neo tab bar (if
+enabled). ... One thing i didnt understand is the screenshot "slower" "more
+motion" etc ... i dont want that. ... you need to support thinking in case i turn
+that on for qwen4. Make the queues collapsible as well."
+
+Three repositories: Mini Paint NEO's bridge 1.20.0 lays WanGP's page out as the
+studio and keeps a room for the conversation in it; Wan2GP_lora's LoRA panel has
+the trigger words (its PR #34); this extension draws the conversation in the room
+and keeps the tab bar.
+
+**The tab bar in Super Focused** is focus mode's: shown while the ⋯ menu's Tab
+Bar in Focus is on, hidden and peeked by a press on the launcher otherwise
+(`applyFocusBar`, `peekBar` no longer ask `this.studio`). Super Focused still puts
+the panel away -- the studio has the conversation -- and everything else of
+§3.39 and §3.40 stands.
+
+**The room.** Mini Paint's tab announces it on this document,
+`minipaint:wangp-studio` with `{open, room}`, when the bridge's studio has one and
+when it goes, and answers `minipaintWanGP.studio()` -> `{open, room, offered}`
+for a page that asks; the room is an element of WanGP's own document inside Mini
+Paint's frame, sized by the bridge (under WanGP's prompt in the left column, the
+window's remaining height; the whole Chat page on a phone), and kept by the bridge
+from one studio to the next. `javascript/forge_assistant_studio.js` draws in a
+shadow root of it, so WanGP's stylesheet does not reach the conversation and this
+one does not reach WanGP; its colours are the WanGP page's variables, which the
+bridge's theme hijack maps to the Forge page's.
+
+**What it draws**, for the conversation the panel is on -- the same store, thread
+and draft (`NS.store()`):
+
+* its head: the character, the thread as a select of the character's threads and
+  New thread; a thread chosen or started here moves LLM Studio's tab with it
+  (`NS.shell.openInStudio`), as the panel's do;
+* its messages as the panel draws them (`NS.renderMarkdown`, formulas typeset
+  with KaTeX's stylesheet given to the shadow root), a reply's thinking in
+  `NS.thinkingFold`'s box above its answer, kept open or shut for its reply and
+  given back to every new copy before the browser draws it, a new reply's box as
+  the reader last left one (`forge-assistant:thinking-open`, the panel's key),
+  its words followed while written unless scrolled;
+* on the newest reply, and on an older one when tapped, **Use** (its answer as
+  WanGP's prompt, through `minipaintWanGP.setPrompt`), **Use & Generate** (then
+  `minipaintWanGP.generate()`, WanGP's own Generate, or Add to Queue when busy)
+  and **Copy**. A reply is made WanGP's prompt as its answer alone -- never its
+  thinking -- out of a reply that is one fenced block or one quotation, and on one
+  line, because WanGP reads each line of its prompt as a prompt of its own, a
+  video each (`promptOf`); the trigger words of the LoRAs that run (the LoRA
+  panel's Triggers bar, `.lb-triggers [data-word]`) that the prompt it replaces
+  held lead it, as the panel puts one at a prompt's start (`withTriggers`);
+* a status line: the reply's progress (`NS.progressLine`, a reading's bar), the
+  answers of its presses, an amber or red line handed to `mcShown.say` once each
+  time it is drawn;
+* **Show the model**: None and each of WanGP's frames and references
+  (`minipaintWanGP.studioImages()`, read when the studio opens and every two
+  seconds while it shows -- the page, never a server), a thumbnail and the page's
+  own words on each. One picture at most goes with a message: the one chosen,
+  None until one is, the choice kept in this browser
+  (`forge-assistant:studio-picture`, the picture's kind and its place among that
+  kind's: `first:0`, `reference:1`). Sent, it is staged as the panel stages Auto
+  Attach's picture (`NS.shell.attachShowing`); not sent again while it is the
+  thread's newest picture (the model keeps the newest in view), and said; not sent
+  to a model that cannot see, and said; not added to a message that has a picture
+  of its own already; a picture that could not be attached sends nothing. The
+  frames themselves are set with WanGP's own controls, which the studio keeps in
+  its left column;
+* a composer: Enter sends and never stops a reply, Shift+Enter is a new line, the
+  box grows to eight lines; Send is Stop while a reply is on its way.
+
+No quick asks. **Following**: the transcript stays at its end until the reader
+scrolls -- a scroll is theirs only while their hand is on it (a wheel or a finger
+within 300 ms, a press while it lasts), any other is put back at the end while
+docked, and a change of the transcript's size (the room fitted to the window,
+the composer grown) is followed (§3.62, §3.63's rule, smaller). **The store**
+looks now and then while the conversation is on screen anywhere: the studio says
+so apart from the panel (`setStudioShown`, `onScreen`), so neither takes back the
+other's word. When the studio ends, the room is emptied and the store told.
+
+Verified in node by `tests/test_assistant_studio_js.py` (7: a reply on one line,
+a fence or quotation taken out, the trigger words kept, read off the bar once
+each, the pictures named by kind and place, a file named by its address, the
+store's look while only the studio shows) and in Chromium by
+`tests/test_assistant_studio_layout.py` (17, the real module, renderer and
+thinking box in a same-origin frame shaped like the room, WanGP's page hostile to
+buttons and text boxes, against a stand-in of the store, the panel's staging and
+Mini Paint's tab: drawn in the shadow root alone and out of WanGP's stylesheet's
+reach, the composer at the room's foot, a box kept open across a bubble made
+again, a reply being written live, Use and Use & Generate, Copy without the
+thinking, an older reply's actions on a tap, no picture until one is chosen, the
+chosen one once, a model that cannot see, Enter never Stop, following, threads,
+the room emptied and drawn again, a room already there); twenty mutations of the
+module each fail one. The Super Focused tests (`tests/test_assistant_modes_js.py`
+and, in Chromium, `tests/test_assistant_wangp_prompt.py`) were translated from
+the bar hidden to the bar as focus keeps it. Not run against a real WanGP, a real
+llama-server or on the user's machine, or in a Gecko build.
