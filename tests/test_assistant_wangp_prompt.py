@@ -354,10 +354,12 @@ def presses(page, where, count):
 def test_three_presses_are_focus_four_super_focus_and_four_again_focus(browser):
     """On the WanGP tab, from an open panel: three presses on the header's
     space are Focused (the panel stays); four more are Super Focused -- the
-    panel put away, the tab bar with it, the studio's class on the focused
-    panel for Mini Paint's tab to hear; four on the launcher, the one thing
-    left, are Focused again with the panel back; and three on the header's
-    space are Normal."""
+    panel put away, the tab bar kept as focus mode keeps it (2026-12-08:
+    "super focus ... i want it to now just work like the current focus mode,
+    so i can see the forge neo tab bar (if enabled)"), the studio's class on
+    the focused panel for Mini Paint's tab to hear; four on the launcher, the
+    panel's one thing left, are Focused again with the panel back; and three
+    on the header's space are Normal."""
     page = open_wangp(browser)
     try:
         start = page.evaluate(MODE)
@@ -369,7 +371,7 @@ def test_three_presses_are_focus_four_super_focus_and_four_again_focus(browser):
         superfocused = page.evaluate(MODE)
         assert superfocused["focus"] and superfocused["studio"], superfocused
         assert superfocused["open"] is False and superfocused["panelHidden"] and superfocused["launcher"], superfocused
-        assert superfocused["bar"] == "hidden", "the tab bar goes with the panel"
+        assert superfocused["bar"] == "shown", "the tab bar stays, as focus mode keeps it"
         presses(page, "launcher", 4)
         again = page.evaluate(MODE)
         assert again["focus"] and not again["studio"] and again["open"], again
@@ -399,10 +401,10 @@ def test_a_switch_away_keeps_focus_and_coming_back_is_super_focus_again(browser)
     """"Treat super focus the same as focus mode, meaning if I switch to
     another tab, then I'm still in focus mode, but when I return back to
     wan2gp It should be in either focus or super focus, whichever I left it
-    off on." In super focus the launcher is all there is, and two presses on
-    it go back to the tab before -- in focus, with the panel and the tab bar
-    as focus has them; two on the header's space there come back to WanGP in
-    super focus."""
+    off on." In super focus the launcher is the panel's one thing on screen,
+    and two presses on it go back to the tab before -- in focus, with the
+    panel and the tab bar as focus has them; two on the header's space there
+    come back to WanGP in super focus, the tab bar kept as focus keeps it."""
     page = open_wangp(browser)
     try:
         page.evaluate(TAB_BUTTONS, SWITCH)
@@ -419,7 +421,7 @@ def test_a_switch_away_keeps_focus_and_coming_back_is_super_focus_again(browser)
         presses(page, "grip", 2)
         back = page.evaluate(MODE)
         assert back["focus"] and back["studio"], back
-        assert back["open"] is False and back["panelHidden"] and back["bar"] == "hidden", back
+        assert back["open"] is False and back["panelHidden"] and back["bar"] == "shown", back
     finally:
         page.close()
 
@@ -452,7 +454,7 @@ def test_a_tab_changed_by_the_page_keeps_focus_and_the_bars_wangp_button_brings_
         page.wait_for_timeout(300)
         settle(page)
         back = page.evaluate(MODE)
-        assert back["focus"] and back["studio"] and back["open"] is False and back["bar"] == "hidden", back
+        assert back["focus"] and back["studio"] and back["open"] is False and back["bar"] == "shown", back
     finally:
         page.close()
 

@@ -100,7 +100,7 @@ class TestThreeAndFour:
         focused, superfocused, again = found["seen"]
         assert focused["focus"] is True and focused["studio"] is False and focused["open"] is True
         assert superfocused == {"focus": True, "studio": True, "mode": "super", "open": False,
-                                "bar": "hidden", "back": {"panelOpen": True}, "marked": "on",
+                                "bar": "shown", "back": {"panelOpen": True}, "marked": "on",
                                 "focused": "on"}
         assert again["focus"] is True and again["studio"] is False and again["mode"] is None
         assert again["open"] is True and again["back"] is None and again["marked"] == "off"
@@ -287,7 +287,7 @@ class TestItIsFocusOnTheWanGPTab:
             "on another tab it is ordinary focus: the panel and the tab bar as they were")
         assert back["focus"] is True and back["on"] == "tab_wangp"
         assert back["studio"] is True and back["mode"] == "super" and back["open"] is False
-        assert back["bar"] == "hidden" and back["back"] == {"panelOpen": True}
+        assert back["bar"] == "shown" and back["back"] == {"panelOpen": True}
 
     def test_two_presses_back_and_forth_through_the_switch_do_the_same(self):
         """Going back is `switchWorkspace`, which takes focus off for the
@@ -346,8 +346,14 @@ class TestItIsFocusOnTheWanGPTab:
         assert found["after"]["focus"] is True and found["after"]["studio"] is False
 
 
-class TestNoBarInSuperFocus:
-    def test_the_bar_is_hidden_whatever_the_setting_and_no_tap_peeks_it(self):
+class TestTheBarInSuperFocusIsFocuss:
+    """Super focus keeps the tab bar as focus does (docs/22 §3.68): "super
+    focus today take over the whole screen, but i want it to now just work
+    like the current focus mode, so i can see the forge neo tab bar (if
+    enabled)". Until then it was hidden whatever the setting, and no tap
+    peeked it."""
+
+    def test_the_bar_shows_while_tab_bar_in_focus_is_on(self):
         found = run(WORLD + """
             fakeWanGP(STUDIO);
             const shell = modeShell("tab_wangp", {focusBar: true});
@@ -356,14 +362,26 @@ class TestNoBarInSuperFocus:
             shell.pressFour();
             const inside = shell.focus.bar;
             const peeked = shell.peekBar();
-            shell.state.focusBar = false;
-            const peekedHidden = shell.peekBar();
             shell.pressFour();
-            console.log(JSON.stringify({focused, inside, peeked, peekedHidden, after: shell.focus.bar}));
+            console.log(JSON.stringify({focused, inside, peeked, after: shell.focus.bar}));
         """)
 
-        assert found == {"focused": "shown", "inside": "hidden", "peeked": False,
-                         "peekedHidden": False, "after": "hidden"}
+        assert found == {"focused": "shown", "inside": "shown", "peeked": False, "after": "shown"}
+
+    def test_with_the_setting_off_it_is_hidden_and_a_tap_peeks_it_as_in_focus(self):
+        found = run(WORLD + """
+            fakeWanGP(STUDIO);
+            const shell = modeShell("tab_wangp", {focusBar: false});
+            shell.pressThree();
+            shell.pressFour();
+            const inside = shell.focus.bar;
+            const peeked = shell.peekBar();
+            const during = shell.focus.bar;
+            if (shell.peekTimer) clearTimeout(shell.peekTimer);
+            console.log(JSON.stringify({studio: shell.focus.studio, inside, peeked, during}));
+        """)
+
+        assert found == {"studio": True, "inside": "hidden", "peeked": True, "during": "peek"}
 
 
 class TestGoingBackIsInTheWorkspaceMenu:
