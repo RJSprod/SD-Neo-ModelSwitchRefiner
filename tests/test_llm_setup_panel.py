@@ -398,6 +398,11 @@ class Server:
     def resident_bytes(self, *, card=None) -> int:
         return 18 * GB if self.up else 0
 
+    def counted_bytes(self, *, card=None) -> int:
+        # A card whose free reading saw the server take all of it, as the real
+        # runtime's does wherever the reading moved at its start.
+        return self.resident_bytes(card=card)
+
     def host_ram_bytes(self) -> int:
         return 0
 
@@ -612,6 +617,24 @@ class TestThePlan:
                                      for _where, kwargs in machine.asked)
         assert machine.events == []
         assert machine.server.up
+
+    def test_the_running_server_is_added_back_as_its_card_s_reading_counts_it(
+            self, machine, shelf, monkeypatch):
+        """The user's 3090: its free reading never saw the server's 18 GB, so the
+        price of that card adds none of it back -- the reading already counts it
+        as free, and adding it as well priced a card of 41 GB."""
+        model = shelf.install("qwen4-iq4", shelf.today)
+        # Running elsewhere, so the card is a plan the panel prices rather than
+        # the device it says is running now; the stand-in holds its 18 GB on
+        # whatever card it is asked about.
+        machine.record("cpu", model.path)
+        machine.server.up = True
+        monkeypatch.setattr(machine.server, "counted_bytes", lambda *, card=None: 0)
+
+        panel.plan("card:0", GROUP)
+
+        assert machine.asked
+        assert all(kwargs["already_ours"] == 0 for _where, kwargs in machine.asked)
 
     def test_a_card_that_fits_says_what_goes_where(self, machine, shelf):
         model = shelf.install("qwen4-iq4", shelf.today)
