@@ -769,7 +769,9 @@ def price(place: Place, choice: FileChoice | None) -> Price:
         configuration = candidate(place, choice)
         ours = 0
         if place.kind == CARD and mc_llm_runtime.runtime.running():
-            ours = int(mc_llm_runtime.runtime.resident_bytes(card=place.index) or 0)
+            # What the card's free reading counts as the running server's: the
+            # bytes it would give back, as a start would count them.
+            ours = int(mc_llm_runtime.runtime.counted_bytes(card=place.index) or 0)
         vision = _projector_wanted(configuration)
         negotiated = _negotiate(configuration, reclaim=False, already_ours=ours, vision=vision)
         refusal = negotiated.refusal

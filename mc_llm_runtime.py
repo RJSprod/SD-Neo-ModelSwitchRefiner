@@ -1466,6 +1466,11 @@ def _free_vram(already_ours: int = 0, card: int | None = None) -> int:
     the host's number, a placement asks for VRAM that exists only inside this
     process -- and what comes back is ``cudaMalloc failed: out of memory`` on a
     card reporting twenty-two gigabytes free.
+
+    ``already_ours`` is what the reading *counted* of that server
+    (:meth:`Runtime.counted_bytes`), never what it holds: a reading that never
+    saw the server take its memory -- the user's 3090, docs/07 section 63 --
+    still has those bytes in it, and adding them again counts them twice.
     """
     return mc_broker.device_free_vram_bytes(card) + max(int(already_ours), 0)
 
@@ -5102,6 +5107,17 @@ class Report:
     was decided with so the two cannot be reported out of step."""
     speculation: "Speculation" = field(default_factory=lambda: Speculation())
     """Drafted and accepted token counts, where llama.cpp reported them."""
+    seen_bytes: int = -1
+    """What the card's free reading saw this server take, where that is less than
+    :attr:`observed_bytes`; -1 where the two are the same.
+
+    They part where llama.cpp's load report stood in for a reading that had not
+    moved (:func:`_reconciled_residency`). On the user's Windows 3090 the reading
+    never moved at all -- "moved by 0.0 GB ... llama.cpp reports 18.5 GB", on
+    every start, and still 22.7 GB free thirteen minutes later -- so the bytes
+    this server holds were still counted as free by every later reading, and
+    adding them back as well counted them twice: 22.7 + 18.5 GB on a 24 GB card.
+    See :meth:`Runtime._counted`."""
 
 
 SYSTEM_RAM_MARGIN = 1.15
@@ -5556,6 +5572,80 @@ def _next_expert_floor(placement) -> int:
     return layers + EXPERT_RETRY_STEP
 
 
+OUTGROWN_ROOM = "room"
+OUTGROWN_OVERSPEND = "overspend"
+
+
+@dataclass(frozen=True)
+class _Working:
+    """A start that came up: what it was negotiated, planned and signed as."""
+
+    negotiated: "Negotiation"
+    plan: "mc_llm_accel.Plan | None"
+    signature: tuple
+
+
+@dataclass(frozen=True)
+class _RefusedUpgrade:
+    """An upgrade that did not start, and what has to change before it is tried again.
+
+    ``room`` is what :func:`_spendable` has to read, with the running server's
+    counted bytes added back, before a placement that :func:`_covers` this one
+    is proposed again: the room the upgrade was proposed in, and the shortfall
+    llama.cpp measured on top (or :data:`RETRY_HEADROOM` where nothing measured
+    it). ``identity`` is the server's it was refused for; another model, card or
+    setting is another question."""
+
+    identity: tuple
+    placement: mc_llm_context.Placement
+    room: int
+    total_layers: int = 0
+
+
+def _covers(wanted: mc_llm_context.Placement, refused: mc_llm_context.Placement,
+            total_layers: int = 0) -> bool:
+    """Whether ``wanted`` asks the card for at least everything ``refused`` asked.
+
+    On the card where it was, as many blocks there, no more of their experts in
+    system RAM, as many warm caches, as long a context, and the draft context if
+    it had one. A placement smaller in any of those is a different question,
+    and the negotiation that priced it is left to answer it."""
+    if bool(refused.on_gpu) and not bool(wanted.on_gpu):
+        return False
+    return (_offloaded_layers(wanted, total_layers) >= _offloaded_layers(refused, total_layers)
+            and _spilled_experts(wanted, total_layers) <= _spilled_experts(refused, total_layers)
+            and int(wanted.slots) >= int(refused.slots)
+            and int(wanted.context) >= int(refused.context)
+            and (bool(getattr(wanted, "draft", False))
+                 or not bool(getattr(refused, "draft", False))))
+
+
+def _unreturned(counted: int, before_stop: int, card) -> int:
+    """What of a stopped server's VRAM the card's free reading has not given back yet.
+
+    ``counted`` is what the reading counted as the server's while it ran
+    (:meth:`Runtime._counted`) and ``before_stop`` the reading just before it
+    was stopped. A reading that has caught up has given all of it back, and
+    adding it again would count it twice -- which every retry after a failed
+    start did, by passing the stopped server's bytes as still ours: "Trying
+    again with 5.3 GB more headroom" and then "10.7 GB more", each with the
+    identical placement, because the headroom was taken out of 18.5 GB that were
+    being counted a second time. A reading that lags is topped up by what it
+    still owes; one that never saw the server is owed nothing. A card that
+    cannot be read keeps the old answer, ``counted``.
+    """
+    counted = max(int(counted), 0)
+    if counted <= 0 or before_stop <= 0:
+        return counted
+    try:
+        now = int(mc_broker.device_free_vram_bytes(card))
+    except Exception:
+        return counted
+    if now <= 0:
+        return counted
+    return max(counted - max(now - int(before_stop), 0), 0)
+
+
 class Runtime:
     """One managed llama-server, placed by the broker and reclaimable by it."""
 
@@ -5589,6 +5679,22 @@ class Runtime:
         warm vision-capable server satisfies it as it stands -- see
         :meth:`_wanted_projector`, and design intent sections 5.6 and 6."""
         self._placement: mc_llm_context.Placement | None = None
+        self._working: "_Working | None" = None
+        """The start that is running -- its negotiation, plan and signature -- kept
+        so that an upgrade which will not start can start it again (see
+        :meth:`client`). Cleared with the rest of the process's state."""
+        self._refused: "_RefusedUpgrade | None" = None
+        """An upgrade that did not start, and the room it is waiting for.
+
+        Kept past the stop that follows, deliberately: it is what keeps the next
+        request from proposing the same placement again (rule 16), and a server
+        started from other settings is a different question, which
+        :meth:`_outgrown` tells by the identity it was recorded under."""
+        self._why_outgrown = ""
+        """Why :meth:`_outgrown` last said yes: :data:`OUTGROWN_ROOM` for a larger
+        placement that now fits, :data:`OUTGROWN_OVERSPEND` for a server that
+        holds more than the plan leaves it. Only the first is an upgrade that
+        may go back to the placement it came from."""
         self._log: tuple | None = None
         """``(path, offset)`` of the running server's slice of the log."""
         self._saved_caches = None
@@ -5785,7 +5891,7 @@ class Runtime:
             while time.monotonic() - began < WANGP_WAIT_SECONDS:
                 if _cancelled(cancel):
                     return
-                negotiated = negotiate(configuration, already_ours=self.resident_bytes())
+                negotiated = negotiate(configuration, already_ours=self.counted_bytes())
                 refusal = negotiated.refusal
                 if negotiated.fits or refusal is None or refusal.kind != "wangp":
                     if not waited or not negotiated.fits:
@@ -5926,7 +6032,13 @@ class Runtime:
             if chosen.refused:
                 raise RuntimeError(chosen.refusal)
 
-            ours = self.resident_bytes()
+            # On the card this placement is for. Bytes a server holds on
+            # another card come back on that card, and added to this one's
+            # reading they are room that is not here.
+            here = card_of(configuration)
+            ours = (self.resident_bytes(card=here) if here is not None
+                    else self.resident_bytes())
+            counted = self._counted(ours)
             if configuration.uses_sycl_compute:
                 # Unified memory: what this server holds is host RAM that a
                 # re-placement gives back before the next start, exactly as a
@@ -5934,10 +6046,11 @@ class Runtime:
                 # it. Without this a restart -- the projector arriving, a
                 # setting change -- would be admitted against a budget the
                 # running server itself had emptied.
-                ours = self._held_host_ram()
+                ours = counted = self._held_host_ram()
             # An Intel GPU server has nothing to grow into: every layer is on
             # the device already, and the question "could the card now hold
             # more" is about a card it is not on.
+            self._why_outgrown = ""
             grown = (configuration.uses_cuda_compute
                      and self._outgrown(configuration, ours, vision))
             if (self._running and self._identity == _identity(configuration, projector)
@@ -5970,7 +6083,10 @@ class Runtime:
                 logger.info("Model Chain: returned %.1f GB of cached VRAM to the driver before "
                             "placing the LLM", recovered / _GB)
 
-            plan = accelerator_plan(configuration, already_ours=ours,
+            # ``counted`` from here on rather than ``ours``: each of these adds
+            # it to a free reading, and the reading holds what it saw of this
+            # server and nothing it did not (see :meth:`_counted`).
+            plan = accelerator_plan(configuration, already_ours=counted,
                                     needs_vision=vision, extra_reserve=reserve,
                                     chosen=chosen)
             if plan.refused:
@@ -5980,7 +6096,7 @@ class Runtime:
             # the user configured does not fit beside it: it is the lowest-
             # ranking thing on any card (mc_turns, rule 6). Before the
             # negotiation, for the reason given below.
-            _make_room_from_a_warm_guest(configuration, ours, vision, reserve)
+            _make_room_from_a_warm_guest(configuration, counted, vision, reserve)
 
             # The one place image residency can be released for the language
             # model, and only because somebody set LLM priority: on the card it
@@ -5989,10 +6105,10 @@ class Runtime:
             # promises to move nothing and is relied on for that by the
             # estimator -- what it does here is find more free VRAM than it
             # would have found a moment ago, and place against that.
-            _make_room_for_the_llm(configuration, ours, vision, reserve,
+            _make_room_for_the_llm(configuration, counted, vision, reserve,
                                    allowed=image_reclaim)
 
-            negotiated = negotiate(configuration, already_ours=ours, vision=vision,
+            negotiated = negotiate(configuration, already_ours=counted, vision=vision,
                                    extra_reserve=reserve,
                                    expert_floor=_starting_expert_floor(configuration),
                                    draft=_decodes_with_mtp(plan))
@@ -6011,11 +6127,29 @@ class Runtime:
             # the longest context that would fit, once. Nothing is stopped for
             # a start that is not going to be made.
             refusal = negotiated.refusal or ram_refusal(
-                configuration, negotiated, held=self._held_host_ram(), already_ours=ours)
+                configuration, negotiated, held=self._held_host_ram(), already_ours=counted)
             if refusal is not None:
                 logger.info("Model Chain: %snot started — %s", self._said_for(), refusal)
                 raise refusal
 
+            # An upgrade of a server that is working -- the same settings, the
+            # card found roomier -- may go back to that server's placement if
+            # the larger one will not start. Nothing else may: a setting change,
+            # a projector arriving or a server giving back what the plan wants
+            # are each a reason the old placement is no longer the answer.
+            upgrading = (self._working if self._running and grown
+                         and self._why_outgrown == OUTGROWN_ROOM
+                         and self._identity == _identity(configuration, projector)
+                         and self._accelerator == chosen.identity else None)
+            upgrading_from = self._identity
+            # The room the upgrade is proposed in, the reading just before the
+            # stop, and the card both are of: what a failed upgrade is
+            # remembered against, and what a retry asks the reading to have
+            # given back (see :func:`_unreturned`).
+            room = (_spendable(counted, here, configuration=configuration)
+                    if upgrading is not None else 0)
+            before_stop = (mc_broker.device_free_vram_bytes(here)
+                           if configuration.uses_cuda_compute and counted > 0 else 0)
             self._stop_locked("making way for a new placement")
             # Only now, with this server stopped and a new one about to start:
             # a build of ours from an older release is replaced by the pinned
@@ -6031,24 +6165,33 @@ class Runtime:
             # this module knows can predict it, so it is *learned*, once, by
             # asking for less and trying again. Two extra attempts, each with
             # more headroom than the last, and every one of them says so.
+            #
+            # Every negotiation from here on is made with this server stopped,
+            # so it counts only what the card's reading has not given back yet
+            # (:func:`_unreturned`) -- which on a reading that has caught up is
+            # nothing at all. Counting the stopped server again is what made
+            # each retry's headroom come out of bytes that were already free.
             penalty = 0
             expert_floor = _starting_expert_floor(configuration)
             dropped_accelerator = False
+            going_back = False
             for attempt in range(START_ATTEMPTS):
-                if penalty or expert_floor:
-                    negotiated = negotiate(configuration, already_ours=ours,
+                if (penalty or expert_floor) and not going_back:
+                    negotiated = negotiate(configuration,
+                                           already_ours=_unreturned(counted, before_stop, here),
                                            extra_reserve=reserve + penalty,
                                            vision=vision, expert_floor=expert_floor,
                                            draft=_decodes_with_mtp(plan))
                     placement = negotiated.placement
                     launched = _plan_for(plan, negotiated)
                     signature = _signature_of(configuration, projector, placement, launched)
+                going_back = False
                 _refuse_uma_shortfall(configuration, negotiated)
                 if negotiated.refusal is not None:
                     raise negotiated.refusal
                 try:
-                    process, observed, offload = self._launch(configuration, placement,
-                                                              projector, launched)
+                    process, observed, offload, seen = self._launch(configuration, placement,
+                                                                    projector, launched)
                     break
                 except _StartFailed as failure:
                     # An option llama.cpp will not take is this extension's
@@ -6067,7 +6210,9 @@ class Runtime:
                                             _with_runtime(configuration, plan.runtime))
                         logger.warning("Model Chain: %s. The accelerator was kept and the "
                                        "warm prompt caches were given up instead.", failure)
-                        negotiated = negotiate(configuration, already_ours=ours,
+                        negotiated = negotiate(configuration,
+                                               already_ours=_unreturned(counted, before_stop,
+                                                                        here),
                                                extra_reserve=reserve + penalty,
                                                vision=vision, expert_floor=expert_floor,
                                                draft=_decodes_with_mtp(plan))
@@ -6083,7 +6228,9 @@ class Runtime:
                         logger.warning("Model Chain: %s. It has been left off and the "
                                        "start tried again.", failure)
                         plan = _without_accelerator(plan, str(failure))
-                        negotiated = negotiate(configuration, already_ours=ours,
+                        negotiated = negotiate(configuration,
+                                               already_ours=_unreturned(counted, before_stop,
+                                                                        here),
                                                extra_reserve=reserve + penalty,
                                                vision=vision,
                                                expert_floor=expert_floor,
@@ -6098,6 +6245,22 @@ class Runtime:
                         continue
                     if not failure.out_of_memory or attempt == START_ATTEMPTS - 1:
                         raise RuntimeError(str(failure)) from None
+                    if upgrading is not None:
+                        # An upgrade that will not start goes back to the
+                        # placement it was upgrading, which was running a moment
+                        # ago -- rather than down the ladder below it, and
+                        # rather than leaving the request with no server, which
+                        # is what the user's 3090 did on every second message.
+                        # And it is remembered, so the next request does not
+                        # stop that server to try it again (rule 16).
+                        self._refuse_upgrade(configuration, upgrading_from, placement, room,
+                                             failure)
+                        negotiated, launched, signature = (upgrading.negotiated,
+                                                           upgrading.plan,
+                                                           upgrading.signature)
+                        placement = negotiated.placement
+                        upgrading, going_back = None, True
+                        continue
                     # At least as much more room as the card was measured short,
                     # when llama.cpp's own projection measured it.
                     penalty += max(RETRY_HEADROOM, failure.deficit)
@@ -6118,6 +6281,7 @@ class Runtime:
                                    "to the driver" if reclaimed else "")
 
             self._process, self._signature, self._placement = process, signature, placement
+            self._working = _Working(negotiated, launched, signature)
             if _once(configuration):
                 # Spent: the next start asks for the required context again.
                 mc_llm_model_settings.clear_once(configuration.model)
@@ -6136,7 +6300,13 @@ class Runtime:
                 # -- not that every turn since has correctly reused it.
                 logger.info("Model Chain: %sllama-server is now vision-loaded — %s",
                             self._said_for(), self._projector.name)
-            self._record(configuration, negotiated, observed, offload, launched)
+            self._record(configuration, negotiated, observed, offload, launched, seen)
+            refused = self._refused
+            if refused is not None and (refused.identity != self._identity or _covers(
+                    placement, refused.placement, refused.total_layers)):
+                # Other settings, or the very placement it was waiting for has
+                # now started: either way it is no longer anything to wait for.
+                self._refused = None
             # Which plan this placement answers. Everything after this point
             # compares against it rather than against free VRAM, so the server
             # survives every phase of the generation it was started for -- and
@@ -6150,6 +6320,30 @@ class Runtime:
             prepared = self._client(configuration)
             _prime_prompt_cache(prepared)
             return prepared
+
+    def _refuse_upgrade(self, configuration: Config, identity: tuple | None,
+                        placement: mc_llm_context.Placement, room: int,
+                        failure: "_StartFailed") -> None:
+        """Remember an upgrade that would not start, and say what happens instead.
+
+        Waiting for the room llama.cpp said was missing, on top of the room the
+        upgrade was proposed in -- :data:`RETRY_HEADROOM` where nothing measured
+        it -- so the next request does not stop the working server to find out
+        again. See :class:`_RefusedUpgrade` and :meth:`_outgrown`.
+        """
+        short = failure.deficit if failure.deficit > 0 else RETRY_HEADROOM
+        total = 0
+        try:
+            described = mc_gguf.describe(configuration.model)
+            total = int(described.block_count) if described is not None else 0
+        except Exception:
+            total = 0
+        self._refused = _RefusedUpgrade(identity=identity, placement=placement,
+                                        room=max(int(room), 0) + short, total_layers=total)
+        logger.warning("Model Chain: %s%s. The placement that was running is started again, "
+                       "and the larger one (%s) is not tried again until the card has %.1f GB "
+                       "more room", self._said_for(), failure, placement.describe(total),
+                       short / _GB)
 
     def _release_the_image_cache_if_it_helps(self, configuration: Config) -> int:
         """Empty Forge's allocator cache, but only for a start that can use it.
@@ -6349,7 +6543,8 @@ class Runtime:
 
     def _launch(self, configuration: Config, placement: mc_llm_context.Placement,
                 projector=None, plan: mc_llm_accel.Plan | None = None):
-        """One llama-server, started and waited for. Returns it, its VRAM and its report.
+        """One llama-server, started and waited for. Returns it, its VRAM, its report and
+        what the card's free reading saw of it (``Report.seen_bytes``).
 
         Raises :class:`_StartFailed` carrying llama.cpp's own reason rather
         than "llama-server exited before becoming ready", which is true of
@@ -6493,7 +6688,12 @@ class Runtime:
                                             expected)
         _check_slots(log_path, written_before, placement)
         offload = _await_offload(log_path, written_before)
-        return process, _reconciled_residency(observed, expected, offload, placement), offload
+        recorded = _reconciled_residency(observed, expected, offload, placement)
+        # What the reading saw, kept beside what is recorded when the report
+        # stood in for it: the reading is what every later "free, plus ours"
+        # is added to, and it does not hold what it never saw.
+        seen = max(observed, 0) if before > 0 and recorded > observed else -1
+        return process, recorded, offload, seen
 
     # -- how long that took ----------------------------------------------- #
 
@@ -6667,8 +6867,13 @@ class Runtime:
             # vision-capable server to reach it. Section 21 -- once
             # VISION_LOADED, a request must not re-negotiate as though the
             # projector were absent.
-            preview = negotiate(configuration, described, reclaim=False, already_ours=ours,
-                                vision=vision)
+            # What the card's reading counts as this server's, and no more:
+            # see :meth:`_counted`. Added back in full on the user's 3090,
+            # whose reading never saw the server, this preview found 41 GB on a
+            # 24 GB card and stopped a working server for every second message.
+            counted = self._counted(ours)
+            preview = negotiate(configuration, described, reclaim=False,
+                                already_ours=counted, vision=vision)
         except Exception:
             logger.debug("Model Chain: could not re-check the LLM placement", exc_info=True)
             return False
@@ -6688,16 +6893,32 @@ class Runtime:
             # was the thing in the way.
             logger.info("Model Chain: re-placing llama-server — it holds %.1f GB where the "
                         "active plan leaves %.1f GB, so it gives the difference back",
-                        ours / _GB, max(self._allowance(ours), 0) / _GB)
+                        ours / _GB, max(self._allowance(counted), 0) / _GB)
+            self._why_outgrown = OUTGROWN_OVERSPEND
             return True
 
-        if not _worth_restarting(current, preview.placement,
-                                 described.block_count if described else 0):
+        total = described.block_count if described else 0
+        if not _worth_restarting(current, preview.placement, total):
             self._reconciled()
             return False
+        refused = self._refused
+        if (refused is not None and refused.identity == self._identity
+                and _covers(preview.placement, refused.placement, refused.total_layers)):
+            # Rule 16: not proposed again until the card has the room it was
+            # missing. Without this, an upgrade that would not start was tried
+            # again by the next request, and the one after it: a restart and a
+            # lost prompt cache each time, for a placement known not to fit.
+            room = _spendable(counted, card_of(configuration), configuration=configuration)
+            if room < refused.room:
+                logger.debug("Model Chain: %s did not start when it was tried, and the card "
+                             "has %.1f GB of the %.1f GB it was waiting for; the server is "
+                             "left where it is", refused.placement.describe(total),
+                             room / _GB, refused.room / _GB)
+                self._reconciled()
+                return False
         logger.info("Model Chain: re-placing llama-server — %s now fits, where it is running %s",
-                    preview.placement.describe(described.block_count if described else 0),
-                    current.describe(described.block_count if described else 0))
+                    preview.placement.describe(total), current.describe(total))
+        self._why_outgrown = OUTGROWN_ROOM
         return True
 
     def _image_job_conflicts(self, configuration: Config | None = None) -> bool:
@@ -6848,7 +7069,10 @@ class Runtime:
         with whatever else is on the card. Restarting a server to recover a
         rounding error would be the flapping this whole change set removed.
         """
-        allowance = self._allowance(ours)
+        # The allowance adds what the server holds back to a free reading, so
+        # it adds what that reading counts as the server's (see
+        # :meth:`_counted`); what is compared with it is what the server holds.
+        allowance = self._allowance(self._counted(ours))
         if allowance < 0:
             return False
         return ours > allowance + OVERSPEND_TOLERANCE
@@ -6926,7 +7150,7 @@ class Runtime:
 
     def _record(self, configuration: Config, negotiated: Negotiation, observed: int,
                 offload: Offload | None = None,
-                plan: mc_llm_accel.Plan | None = None) -> None:
+                plan: mc_llm_accel.Plan | None = None, seen: int = -1) -> None:
         # The placement's notes and the accelerator's, in one list. Both are
         # section 13's "say what you changed": a context that had to shrink and
         # an accelerator that stepped down are the same kind of news, and the
@@ -6937,7 +7161,7 @@ class Runtime:
             notes=notes, observed_bytes=observed, started_at=time.time(),
             model=Path(configuration.model).name if configuration.model else "",
             fits=negotiated.fits, offload=offload or Offload(),
-            plan=plan or mc_llm_accel.Plan(),
+            plan=plan or mc_llm_accel.Plan(), seen_bytes=int(seen),
         )
         for text in notes:
             mc_broker.note(mc_broker.FAMILY_LLM, text)
@@ -7509,6 +7733,37 @@ class Runtime:
             return self.report.observed_bytes or (
                 self.report.estimate.resident_bytes if self.report.estimate else 0)
 
+    def counted_bytes(self, *, card=mc_broker.ANY_CARD) -> int:
+        """What of :meth:`resident_bytes` the card's free reading counts as taken.
+
+        The figure to add back to a free reading -- in a negotiation, a preview
+        or a table -- for "the room this card would have without this server".
+        Not the figure to declare: what the server holds is still
+        :meth:`resident_bytes`. The two differ only where the reading did not
+        see the server take its memory (``Report.seen_bytes``).
+        """
+        with self._lock:
+            return self._counted(self.resident_bytes(card=card))
+
+    def _counted(self, ours: int) -> int:
+        """``ours``, less what the card's free reading never saw this server take.
+
+        ``ours`` is what the server holds. A free reading that saw it all
+        reads that much lower while the server runs, and adding it back is what
+        stops the next placement reading its own footprint as somebody else's
+        (:func:`_free_vram`). A reading that never saw it -- the user's Windows
+        3090, "moved by 0.0 GB" beside llama.cpp's 18.5 -- reads as though the
+        server were not there, and the same addition counts it twice: on
+        2026-12-08 every second message on that card stopped a working server
+        for a placement 5.3 GB larger than the card, because 22.7 GB free plus
+        18.5 GB ours said 41 GB.
+        """
+        ours = max(int(ours), 0)
+        seen = int(getattr(self.report, "seen_bytes", -1))
+        if seen < 0:
+            return ours
+        return min(ours, seen)
+
     def speed(self) -> tuple[float, float]:
         """``(prompt, reply)`` tokens per second for the most recent request.
 
@@ -7608,6 +7863,7 @@ class Runtime:
         held = self.report.observed_bytes if self._placement is not None else 0
         said_vision = self._projector is not None
         self._signature, self._identity, self._placement = None, None, None
+        self._working = None
         # Section 7: vision residency ends when the server does, and only then.
         # Cleared with the rest of the running process's state rather than by
         # any request, so the next start is asked what it needs rather than

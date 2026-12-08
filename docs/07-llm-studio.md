@@ -7256,3 +7256,116 @@ test. A first pass let six through; four tests were added and one extended for
 them -- a followed reply's box, a reply opened only after it was written in both
 views, and the thread in both views' keys -- with one more mutation for LLM
 Studio's own key. Not run in a Gecko build or on the user's machine.
+
+## 63. A server the card's reading never saw (8 December 2026)
+
+> "I was trying to chat in the new superfocus mode. I submitted a prompt and
+> nothing happened. I go over to LLM studio conversation view and the message is
+> not there. I had to resend it and reinvoke."
+
+And then: "If my 3090 is not good for this use case im okay to not use it, but i
+thought it was enough vram on my 3090 to run this model!" It is. Every start on
+the 3090 in that log worked: 18.5 GB on the card, the experts of 3 of 41 layers
+in system RAM, 65,536 tokens, writing at 92 to 101 tokens a second. What kept
+failing was the extension stopping that server.
+
+### 63.1 What the log showed
+
+The replies alternated: those at 17:33:03, 17:40:22 and 17:45:02 failed, and
+those at 17:33:56 and 17:41:31 worked. Before each failing one, the growth check
+(`_outgrown`) found that the card could now hold every expert and six warm
+prompt caches, and stopped the working server to start that placement. llama.cpp
+projected 26.7 GB on the card and 1.2 GB beside it, against 22.8 GB free, and
+the guard (§54.10) stopped the start before its weights loaded. The ladder then
+tried again "with 5.3 GB more headroom" and "with 10.7 GB more", and got the
+same placement both times. The reply failed with no server left; the next
+message started from nothing on the placement that fits, and worked. Then the
+cycle began again.
+
+### 63.2 Why
+
+`_free_vram(already_ours)` is the card's free reading plus what this server
+holds. That assumes the reading took the server's memory away when it started.
+On the user's Windows 3090 it never did: every start logged *the card's free
+VRAM moved by 0.0 GB after llama-server started, but llama.cpp reports 18.5 GB*,
+and since §54.10 the start is recorded at llama.cpp's figure
+(`_reconciled_residency`). Added back to a reading that still held it, the
+18.5 GB was counted twice: 22.7 + 18.5 = 41 GB, on a 24 GB card.
+
+The retries counted twice on any card. Each was negotiated with
+`already_ours` = the server that had just been stopped, against a reading that
+had already given its memory back. So each retry's extra headroom came out of
+bytes that were free twice over, and the placement never changed.
+
+### 63.3 What was built
+
+- **What the reading saw, recorded beside what the server holds.** `_launch`
+  returns, beside the residency it records, what the card's free reading saw
+  the server take, where that is less (`Report.seen_bytes`; -1 where the two
+  agree, as on any card whose reading moves). `Runtime.counted_bytes(card=)` is
+  the smaller of the two. Every question of the form *how much room is there
+  without this server* asks it: the growth check and its preview, the plan
+  allowance's overspend (`_overspending`), the start's own negotiation and its
+  RAM refusal, making room from a warm guest or for the language model, Setup's
+  **Run on** price (`mc_llm_setup_panel.price`), LLM Studio's estimate table
+  (`_estimate_html`) and the wait for WanGP's room (`wangp_waits`). On a card
+  whose reading moves nothing changes.
+- **A stopped server is counted once.** The reading just before the stop is
+  kept, and every negotiation after the stop adds back only what the reading has
+  not yet given back since (`_unreturned`): nothing on a reading that caught up,
+  the rest on one that lags, all of it on one that has not moved.
+- **An upgrade that will not start goes back.** When the growth check said yes
+  because the card has room (`OUTGROWN_ROOM`, not a server giving back what an
+  image plan wants, `OUTGROWN_OVERSPEND`), with the same settings and the same
+  accelerator, the working placement is kept (`_Working`). If the larger one then
+  fails out of memory, the working one is started again in the same request, so
+  the reply comes. A setting change, a projector arriving and an overspend each
+  make the old placement the wrong answer, and none of them goes back.
+- **And is not tried again until the room is there.** The refusal is remembered
+  (`_RefusedUpgrade`): the room the upgrade was proposed in, plus the deficit
+  llama.cpp named, or `RETRY_HEADROOM` (3 GB) where it named none. The growth
+  check does not propose that placement, or one that covers it (`_covers`: as
+  much on the card, as few experts off it, as many caches, as long a context,
+  the draft if it had one), until the card's spendable room reaches that figure.
+  The refusal is forgotten once the settings change or such a placement starts.
+  The log says it once: *The placement that was running is started again, and
+  the larger one (…) is not tried again until the card has 5.3 GB more room.*
+
+### 63.4 The context
+
+Asked whether a shorter context would help on the 3090 ("bringing it down where
+I currently have it, I think at around 65,000 ... even around a quarter of
+that"): not much. At 65,536 tokens with one cache, Qwen4's context costs about
+0.9 GB on the card, and the draft's about 0.16 GB more. llama.cpp projected
+19,572 MiB against 23,336 MiB free for that placement, leaving 3.7 GB. A quarter
+of it, 16,384 tokens, saves about 0.75 GB. That could bring the experts of one
+of the three layers kept in system RAM back onto the card, a small gain on a
+placement already writing 92 to 101 tokens a second. The failures were the
+re-placement above, not the context, so the context stays where it was.
+
+### 63.5 Verified
+
+`tests/test_llm_unseen_residency.py` (29):
+- **The user's 3090:** a reading that never moves through a start, against a
+  stand-in llama.cpp report of 17.5 GB. The start records `seen_bytes` 0 and
+  counts nothing. The growth check keeps the server, and three requests make one
+  start. A card whose reading follows the server still counts all of it; a
+  partial reading counts what it saw.
+- **`_unreturned`:** five cases.
+- **A retry after the stop:** it asks for less than before the stop, against a
+  card that tracks what is held.
+- **The going back:** the working placement and signature started again, with
+  the log line above; not tried again at 20 or 21 GB, but tried at 22.5; the
+  refusal forgotten for other settings; a setting change and a plan's overspend
+  never going back.
+- **`_covers`:** eight cases.
+- **Everything else counts what the reading saw:** another card's server,
+  the plan's allowance, LLM Studio's table and the wait for WanGP's room.
+
+`tests/test_llm_setup_panel.py` holds that Setup's price adds back what the
+reading counts. The 891 tests of the runtime's other files pass unchanged.
+
+Twenty-five mutations each fail a test. Two survived a first pass (the growth
+check's preview adding back the whole server, and the WanGP wait counting what
+is held) and are caught since the two tests were added. Not run on the user's
+machine or a GPU.

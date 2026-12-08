@@ -2067,7 +2067,9 @@ def _estimate_html() -> str:
     # constraint on where it can go. A table drawn without this term reads a
     # loaded model as a card with no room on it, and reports that the model
     # currently answering at 7,168 tokens could not be given a context at all.
-    ours = mc_llm_runtime.runtime.resident_bytes()
+    # What the card's free reading counts as the server's, which is not always
+    # all of what it holds: see ``Runtime.counted_bytes``.
+    ours = mc_llm_runtime.runtime.counted_bytes()
     if getattr(configuration, "uses_sycl_compute", False):
         # Unified memory: what the running server holds is host RAM a
         # re-placement gives back first, and it is what the table adds back.

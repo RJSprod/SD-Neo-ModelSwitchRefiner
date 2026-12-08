@@ -6217,6 +6217,37 @@ recorded at what llama.cpp says it took, plus its own CUDA context, rather than
 at a card that read as full: the next start is priced at what this one really
 took.
 
+**A server the card's reading never saw is not added back.** Some drivers report
+a card's free memory late, or not at all: on the 3090 of 8 December the reading
+was the same before and after a start that put 18.5 GB on the card (*the card's
+free VRAM moved by 0.0 GB after llama-server started, but llama.cpp reports
+18.5 GB*). The start is recorded at llama.cpp's figure, as above, and beside it
+what the reading saw. Every question of the form *how much room is there without
+this server* adds back only what the reading saw: whether a running server could
+hold more of the model, the price of the start that would replace it, Setup's
+**Run on**, LLM Studio's table, and the wait for WanGP's room. Memory the reading
+never took away, added back, is counted twice. On that 3090 it read as 41 GB on
+a 24 GB card, so every second message stopped a server that worked, to start
+one that could not fit.
+
+**An upgrade that will not start goes back.** A running server stopped for a
+larger placement that then fails to start is started again as it was, in the
+same request, so the reply still comes:
+
+```
+Model Chain: llama.cpp projected 26.7 GB on the card, 1.2 GB more beside it, against
+             22.8 GB free: 5.3 GB short, so the start was stopped before the weights
+             loaded. The placement that was running is started again, and the larger
+             one (all layers on the GPU, 6 warm prompt caches) is not tried again until
+             the card has 5.3 GB more room
+```
+
+The larger placement is not proposed again until the card reads the room it
+was proposed in plus what llama.cpp said was missing (3 GB where it said
+nothing), or the model's settings change. A start tried again after the stop
+counts the stopped server only while the card's reading has not yet given its
+memory back.
+
 ### Sharing the card
 
 One rule, and it is not a setting:
