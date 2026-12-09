@@ -789,6 +789,13 @@
             card.appendChild(words);
         }
 
+        // What the call changed of the macro's settings, as you asked (mc_plus_macros.changes).
+        const changes = job.changes && typeof job.changes === "object" ? Object.keys(job.changes) : [];
+        if (changes.length) {
+            card.appendChild(make(doc, "div", "job-changes", "Changed: " + changes.slice(0, 6)
+                .map((key) => key + " " + String(job.changes[key])).join(" · ")));
+        }
+
         const media = make(doc, "div", "job-media");
         (job.outputs || []).forEach((output) => media.appendChild(this.output(output, doc)));
         card.appendChild(media);
@@ -1608,7 +1615,7 @@
         "  border-radius: 8px; border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--input-background-fill, transparent); font: inherit; color: inherit; }",
         ".job-prompt:focus { outline: none; border-color: var(--color-accent, currentColor); }",
-        ".job-note { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-note, .job-changes { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
         ".made-nothing { margin: 0; padding: 2px 0 2px 10px; font-size: 0.85em; line-height: 1.4;",
         "  color: var(--body-text-color-subdued, inherit);",
         "  border-left: 2px solid var(--border-color-primary, currentColor); }",
@@ -1720,6 +1727,10 @@
                     + "×" + macro.size.height + "'s area" : macro.size.width + "×" + macro.size.height);
             }
             if (macro.loras && macro.loras.length) extras.push(macro.loras.length + " LoRA" + (macro.loras.length === 1 ? "" : "s"));
+            if (macro.editable && macro.editable.length) {
+                extras.push("The model may change " + macro.editable.slice(0, 4).join(", ")
+                    + (macro.editable.length > 4 ? "…" : ""));
+            }
             if (extras.length) words.appendChild(docMake("span", "mc-plus-macro-extras", extras.join(" · ")));
             row.appendChild(words);
             const acts = docMake("div", "mc-plus-macro-acts");
@@ -1745,9 +1756,106 @@
         });
     }
 
-    /** One macro's form: name, label, kind, prompt, size, LoRAs and guide. `model` is
-     *  a macro, or a snapshot's answer. Answers `{node, read(), dirty()}`. */
-    function macroForm(model, facts) {
+    /** A setting's value as the macro shows it: Forge's runs take a new seed each
+     *  unless a call names one, and so do WanGP's at -1 (mc_plus.setting_value). */
+    function settingShown(row, target) {
+        const value = row.value;
+        if (row.key === "seed" && (target !== "wangp" || Number(value) === -1)) return "a new one each run";
+        if (value === true) return "on";
+        if (value === false) return "off";
+        const text = value === undefined || value === null ? "" : String(value);
+        return text === "" ? "(empty)" : text;
+    }
+
+    /** A macro's settings as PNG Info -- WanGP: its Load Settings -- would show them,
+     *  each with a tick for "the model may change it when you ask it to" (the macro's
+     *  `sheet` and `editable`); the Settings page's settings still at their defaults
+     *  folded away, and the macro's own model never ticked. With `retake`, a button
+     *  that takes the snapshot again. Answers `{node, draw(sheet, editable, target),
+     *  read()}`: what `read` answers is the keys ticked, in the sheet's order. */
+    function settingsBlock(retake) {
+        const node = docMake("div", "mc-plus-settings");
+        const said = docMake("span", "mc-plus-settings-said");
+        node.appendChild(said);
+        const list = docMake("details", "mc-plus-settings-list");
+        list.appendChild(docMake("summary", "", "Show them"));
+        const rows = docMake("div", "mc-plus-settings-rows");
+        list.appendChild(rows);
+        node.appendChild(list);
+        let sheet = [];
+        let ticks = new Map();
+
+        const read = () => sheet.filter((row) => ticks.has(row.key) && ticks.get(row.key).checked)
+            .map((row) => row.key);
+        const say = () => {
+            if (!sheet.length) {
+                said.textContent = "Saved before a macro kept its settings: take its snapshot again to "
+                    + "see them, and to choose which the model may change.";
+                list.hidden = true;
+                return;
+            }
+            list.hidden = false;
+            const chosen = read();
+            said.textContent = sheet.length + (sheet.length === 1 ? " setting" : " settings")
+                + " kept · the model may change " + (chosen.length ? chosen.join(", ") : "none of them");
+        };
+        const line = (row, holder, target, allowed) => {
+            const item = docMake("label", "mc-plus-setting");
+            if (row.type === "fixed") {
+                item.classList.add("mc-plus-setting-fixed");
+                item.title = "The macro's own: it never changes";
+                item.appendChild(docMake("span", "mc-plus-setting-tick"));
+            } else {
+                const tick = docMake("input", "mc-plus-setting-tick");
+                tick.type = "checkbox";
+                tick.checked = allowed.has(row.key);
+                tick.setAttribute("data-setting", row.key);
+                tick.setAttribute("aria-label", "The model may change " + row.name);
+                tick.addEventListener("change", say);
+                ticks.set(row.key, tick);
+                item.appendChild(tick);
+            }
+            item.appendChild(docMake("span", "mc-plus-setting-name", row.name + (row.hint ? " · " + row.hint : "")));
+            const value = settingShown(row, target);
+            const shown = docMake("span", "mc-plus-setting-value", value.length > 120 ? value.slice(0, 119) + "…" : value);
+            if (value.length > 120) shown.title = value;
+            item.appendChild(shown);
+            holder.appendChild(item);
+        };
+        const draw = (given, editable, target) => {
+            sheet = Array.isArray(given) ? given.filter((row) => row && row.key) : [];
+            const allowed = new Set(Array.isArray(editable) ? editable : []);
+            ticks = new Map();
+            while (rows.firstChild) rows.removeChild(rows.firstChild);
+            // The Settings page's settings at its defaults are what every picture has.
+            const folded = sheet.filter((row) => row.option && row.value === row.default && !allowed.has(row.key));
+            sheet.filter((row) => folded.indexOf(row) === -1).forEach((row) => line(row, rows, target, allowed));
+            if (folded.length) {
+                const more = docMake("details", "mc-plus-settings-more");
+                more.appendChild(docMake("summary", "", folded.length + " more at the Settings page's defaults"));
+                folded.forEach((row) => line(row, more, target, allowed));
+                rows.appendChild(more);
+            }
+            say();
+        };
+        if (typeof retake === "function") {
+            const again = docButton("mc-plus-retake", "Retake snapshot",
+                                    "Take the tab's settings again, as it is set now: saved at once, and "
+                                    + "the rest of the macro is kept");
+            again.addEventListener("click", () => {
+                if (again.disabled) return;
+                again.disabled = true;
+                Promise.resolve(retake()).catch(() => null).then(() => { again.disabled = false; });
+            });
+            node.appendChild(again);
+        }
+        return {node, draw, read};
+    }
+
+    /** One macro's form: name, label, kind, prompt, size, LoRAs, settings and guide.
+     *  `model` is a macro, or a snapshot's answer; `options.retake`, a macro's own
+     *  Retake snapshot. Answers `{node, read(), dirty(), setSettings(sheet, editable)}`. */
+    function macroForm(model, facts, options) {
         const form = docMake("div", "mc-plus-form");
         let changed = false;
         const touched = () => { changed = true; };
@@ -1760,8 +1868,10 @@
             form.appendChild(about);
         }
 
-        const field = (labelText, control, hint) => {
-            const row = docMake("label", "mc-plus-field");
+        // A label, so a press on its words reaches its control; a field of several
+        // controls is a div, since a label may hold no label and takes the first.
+        const field = (labelText, control, hint, tag) => {
+            const row = docMake(tag || "label", "mc-plus-field");
             row.appendChild(docMake("span", "mc-plus-field-label", labelText));
             row.appendChild(control);
             if (hint) row.appendChild(docMake("span", "mc-plus-hint", hint));
@@ -1907,6 +2017,11 @@
         (model.loras || []).forEach((item) => addRow(item));
         field("LoRAs", loras);
 
+        const settings = settingsBlock(options && options.retake);
+        settings.draw(model.sheet, model.editable, model.target);
+        field("Settings", settings.node, "Tick what the model may change when you ask it to, as \"use 40 "
+            + "steps\"; everything else runs as the snapshot has it.", "div");
+
         const guides = model.guides || model.default_guides || {};
         const guide = docMake("textarea", "mc-plus-text mc-plus-guide");
         guide.rows = 8;
@@ -1944,18 +2059,60 @@
                 size: sized.checked ? {width: Number(width.value), height: Number(height.value),
                                        mode: byPicture.checked && !byPicture.disabled ? "picture" : "fixed"} : null,
                 loras: items,
+                editable: settings.read(),
                 guide: guide.value,
             };
         };
-        return {node: form, read, dirty: () => changed, focus: () => name.focus()};
+        return {node: form, read, dirty: () => changed, focus: () => name.focus(),
+                setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target)};
+    }
+
+    /** Where a Forge tab's capture is not on the page, said as the page can be put right. */
+    function notOnPage(label) {
+        return new Error("Conversation+'s capture of " + label + " is not on this page. It comes with "
+            + "LLM Studio's tab, which has to be shown; if it is, restart Forge. If it still says so, "
+            + "the log says why.");
+    }
+
+    /** Take a macro's snapshot again, from its own tab as it is set now: its settings
+     *  and their sheet are replaced, the rest of it kept. Answers the macro. */
+    function retakeSnapshot(macro) {
+        const source = String(macro.target || "");
+        const label = SOURCE_LABELS[source];
+        if (!label) return Promise.reject(new Error("That macro's tab is not one a snapshot is taken of."));
+        let asked;
+        if (source === "wangp") {
+            const wangp = window.minipaintWanGP;
+            const saved = wangp && typeof wangp.saveForSend === "function"
+                ? within(wangp.saveForSend("snapshot as macro"), SAVE_FORM_MS, null) : Promise.resolve(null);
+            asked = saved.then(() => api("/snapshot", {json: {source, macro: macro.id}, deadline: SNAPSHOT_MS}));
+        } else {
+            const token = captureForge(source);
+            asked = token ? api("/snapshot", {json: {source, token, macro: macro.id}, deadline: SNAPSHOT_MS})
+                : Promise.reject(notOnPage(label));
+        }
+        return asked.then((answer) => (answer && answer.macro) || null);
     }
 
     /** Edit one macro, on a sheet over the list. */
     function editMacro(macro, after) {
         const sheets = sheetApi();
         if (!sheets) return null;
+        const label = SOURCE_LABELS[macro.target] || macro.target_label || "its tab";
+        const retake = () => retakeSnapshot(macro).then((changed) => {
+            if (sheet.closed || !changed) return null;
+            form.setSettings(changed.sheet, changed.editable);
+            sheet.say("@" + macro.name + "'s settings were taken again from " + label + " as it is now.");
+            return loadCatalog(true).then(() => {
+                if (typeof after === "function") after();
+                return changed;
+            });
+        }).catch((error) => {
+            if (!sheet.closed) sheet.say(failure(error, "The snapshot could not be taken again."), "warn");
+            return null;
+        });
         const form = macroForm(macro, [macro.family_label, macro.target_label + (macro.stitch ? " with ImageStitch" : "")]
-            .filter(Boolean));
+            .filter(Boolean), {retake});
         let saving = false;
         const save = () => {
             if (saving) return Promise.resolve(false);
@@ -2116,9 +2273,7 @@
         } else {
             const token = captureForge(source);
             asked = token ? api("/snapshot", {json: {source, token}, deadline: SNAPSHOT_MS})
-                : Promise.reject(new Error("Conversation+'s capture of " + label + " is not on this page. "
-                    + "It comes with LLM Studio's tab, which has to be shown; if it is, restart Forge. "
-                    + "If it still says so, the log says why."));
+                : Promise.reject(notOnPage(label));
         }
         return asked.then((found) => {
             if (sheet.closed) return null;
@@ -2138,7 +2293,9 @@
         const form = macroForm({name: found.name, label: "", kinds: found.kinds, kind: found.kind,
                                 prompt: {mode: "model", text: found.prompt || ""}, size: found.size
                                     ? {width: found.size.width, height: found.size.height, mode: "fixed"} : null,
-                                loras: found.loras || [], guides: found.guides || {}}, facts);
+                                loras: found.loras || [], guides: found.guides || {},
+                                sheet: found.sheet || [], editable: found.editable || [],
+                                target: found.target}, facts);
         sheet.body.appendChild(form.node);
         let saving = false;
         const save = () => {

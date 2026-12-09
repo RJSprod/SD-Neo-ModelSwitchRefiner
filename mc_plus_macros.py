@@ -26,8 +26,18 @@ A macro is a record in ``plus-macros.json`` beside the threads:
 ``size``      ``{"width", "height", "mode": "fixed" | "picture"}``: a size, or for an
               edit the picture's own shape at the snapshot's area.
 ``loras``     ``[{"name", "weight"}]``: Forge's extra networks or WanGP's LoRAs.
-``settings``  everything else, as the snapshot took it: Forge's Generate inputs, or
-              Mini Paint's WanGP snapshot. Never shown, never logged.
+``settings``  everything else, as the snapshot took it: Forge's Generate inputs and the
+              Settings page's infotext settings, or Mini Paint's WanGP snapshot -- the
+              settings WanGP records for its model, the dict it writes into a video.
+              Never shown, never logged.
+``sheet``     those settings as PNG Info or WanGP's Load Settings would name them, one
+              row a setting (``{key, name, value, type, ...}``): what the macro shows,
+              and the names the model may change them by.
+``editable``  the keys of the rows the model may change in a call, when the user asks
+              (``<macro name="NAME" steps="40">``): chosen on the macro, from
+              :data:`EDITABLE_FORGE` or :data:`EDITABLE_WANGP` at first. Asked for on
+              2026-12-09: "Our macro should indicate what fields can be edited, if so the
+              user ask the LLM to do so."
 
 Nothing here logs a prompt, a guide or a path: names of macros are the user's choices
 from a list and are named, as presets are.
@@ -39,6 +49,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import re
 import secrets
 import threading
@@ -93,6 +104,24 @@ PROMPT_MODES = (MODEL_WRITES, FIXED)
 SIZE_FIXED = "fixed"
 SIZE_PICTURE = "picture"
 SIZE_MODES = (SIZE_FIXED, SIZE_PICTURE)
+
+ROW_TYPES = ("int", "float", "bool", "text", "choice", "size", "fixed")
+"""A sheet row's kind: what a change to it is read as; ``fixed`` rows never change."""
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+MAX_ROWS = 260
+EDITABLE_FORGE = ("size", "steps", "cfg_scale", "distilled_cfg_scale", "sampler", "schedule_type",
+                  "seed", "denoising_strength", "negative_prompt")
+EDITABLE_WANGP = ("size", "seed", "num_inference_steps", "guidance_scale", "video_length",
+                  "negative_prompt")
+"""The settings the model may change in a new macro, where its sheet has them."""
+WANGP_LEFT_OUT = ("prompt", "activated_loras", "loras_multipliers", "model_type", "base_model_type",
+                  "model_filename", "type", "settings_version", "state", "mode", "lset_name",
+                  "client_id", "resolution")
+"""WanGP's keys a sheet leaves out: the prompt and the LoRAs are the macro's own fields, the
+size is one row, and the rest say what the settings are, not how they generate."""
+WANGP_NAMES = {"num_inference_steps": "steps", "video_length": "frames", "guidance_scale": "guidance",
+               "flow_shift": "shift", "negative_prompt": "negative prompt"}
+"""A word for the model beside some of WanGP's keys."""
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 RESERVED = ("image", "video", "output", "step")
@@ -245,6 +274,186 @@ def _clean_loras(raw) -> list:
     return kept
 
 
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(float(value)) else None
+
+
+def _clean_row(raw) -> dict | None:
+    """One row of a macro's sheet, or None for one that is not."""
+    if not isinstance(raw, dict):
+        return None
+    key = str(raw.get("key") or "")
+    kind = raw.get("type")
+    value = raw.get("value")
+    if not KEY_RE.match(key) or kind not in ROW_TYPES:
+        return None
+    if isinstance(value, str):
+        value = value[:2000]
+    elif not isinstance(value, (bool, int, float)) or (not isinstance(value, bool) and _number(value) is None):
+        return None
+    row = {"key": key, "name": _clean_line(raw.get("name"), 80) or key, "value": value, "type": kind}
+    for field in ("min", "max", "step"):
+        number = _number(raw.get(field))
+        if number is not None:
+            row[field] = number
+    if kind == "choice":
+        choices = [item[:120] for item in list(raw.get("choices") or [])[:200] if isinstance(item, str) and item]
+        if choices:
+            row["choices"] = choices
+        else:
+            row["type"] = "text"
+    at = raw.get("at")
+    if isinstance(at, int) and not isinstance(at, bool) and 0 <= at < 100000:
+        row["at"] = at
+    if raw.get("option"):
+        row["option"] = True
+        default = raw.get("default")
+        row["default"] = default if isinstance(default, (bool, int, float, str)) else None
+    if raw.get("hint"):
+        row["hint"] = _clean_line(raw.get("hint"), 60)
+    return row
+
+
+def _clean_sheet(raw) -> list:
+    rows, seen = [], set()
+    for item in list(raw or [])[:MAX_ROWS] if isinstance(raw, list) else []:
+        row = _clean_row(item)
+        if row is not None and row["key"] not in seen:
+            seen.add(row["key"])
+            rows.append(row)
+    return rows
+
+
+def _clean_editable(raw, sheet: list) -> list:
+    """The keys of ``sheet`` the model may change: rows that can change, in the sheet's order."""
+    wanted = {str(item) for item in raw or [] if isinstance(item, str)} if isinstance(raw, (list, tuple)) else set()
+    return [row["key"] for row in sheet if row["key"] in wanted and row["type"] != "fixed"]
+
+
+def default_editable(target: str, sheet: list) -> list:
+    """What the model may change in a new macro: :data:`EDITABLE_FORGE` or
+    :data:`EDITABLE_WANGP`, where its sheet has them."""
+    wanted = EDITABLE_WANGP if target == WANGP else EDITABLE_FORGE
+    return _clean_editable(wanted, sheet)
+
+
+def wangp_sheet(settings) -> list:
+    """WanGP's settings for a macro as its Load Settings names them: a row a setting of
+    plain value, by WanGP's own key (the dict WanGP writes into a video), the size as one
+    row; the prompt, the LoRAs and what only says which model they are left out."""
+    settings = settings if isinstance(settings, dict) else {}
+    rows = []
+    found = re.match(r"^\s*(\d{2,5})\s*[xX]\s*(\d{2,5})\s*$", str(settings.get("resolution") or ""))
+    if found:
+        rows.append({"key": "size", "name": "resolution", "value": f"{int(found.group(1))}x{int(found.group(2))}",
+                     "type": "size"})
+    for name, value in settings.items():
+        if not isinstance(name, str) or name in WANGP_LEFT_OUT or value is None:
+            continue
+        key = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40]
+        if not KEY_RE.match(key) or key in ("name", "prompt", "picture", "first", "last", "size"):
+            continue
+        if isinstance(value, bool):
+            kind = "bool"
+        elif isinstance(value, int):
+            kind = "int"
+        elif isinstance(value, float):
+            kind = "float"
+        elif isinstance(value, str) and len(value) <= 2000 and "\n" not in value:
+            kind = "text"
+        else:
+            continue
+        row = {"key": key, "name": name[:80], "value": value, "type": kind}
+        if name in WANGP_NAMES:
+            row["hint"] = WANGP_NAMES[name]
+        rows.append(row)
+        if len(rows) >= MAX_ROWS:
+            break
+    return _clean_sheet(rows)
+
+
+def _shown(value) -> str:
+    return '"' + " ".join(str(value).split())[:40] + '"'
+
+
+def read_value(row: dict, value):
+    """``value``, as a call wrote it, read as ``row``'s kind of value; :class:`Refused`
+    with a sentence for one that is not."""
+    kind, key = row["type"], row["key"]
+    if kind == "bool":
+        if isinstance(value, bool):
+            return value
+        word = str(value).strip().lower()
+        if word in ("true", "on", "yes", "1"):
+            return True
+        if word in ("false", "off", "no", "0"):
+            return False
+        raise Refused(f"{key} is on or off, not {_shown(value)}.")
+    if kind in ("int", "float"):
+        try:
+            number = float(str(value).strip()) if not isinstance(value, (int, float)) else float(value)
+        except (TypeError, ValueError):
+            raise Refused(f"{key} is a number, not {_shown(value)}.")
+        if not math.isfinite(number) or isinstance(value, bool):
+            raise Refused(f"{key} is a number, not {_shown(value)}.")
+        if kind == "int":
+            if not number.is_integer():
+                raise Refused(f"{key} is a whole number, not {_shown(value)}.")
+            number = int(number)
+        low, high = row.get("min"), row.get("max")
+        if low is not None and number < low or high is not None and number > high:
+            span = f"{low:g} to {high:g}" if low is not None and high is not None else (
+                f"at least {low:g}" if low is not None else f"at most {high:g}")
+            raise Refused(f"{key} {_shown(value)} is not {span}.")
+        return number
+    if kind == "choice":
+        word = str(value).strip().lower()
+        for choice in row.get("choices") or []:
+            if choice.lower() == word:
+                return choice
+        raise Refused(f"{key} {_shown(value)} is not one of its choices.")
+    if kind == "size":
+        found = re.match(r"^\s*(\d{2,5})\s*[x×*,]\s*(\d{2,5})\s*$", str(value), re.IGNORECASE)
+        if not found:
+            raise Refused(f"size is two numbers, as 1024x768, not {_shown(value)}.")
+        width, height = int(found.group(1)), int(found.group(2))
+        if not (MIN_SIDE <= width <= MAX_SIDE and MIN_SIDE <= height <= MAX_SIDE):
+            raise Refused(f"size {width}x{height} is not {MIN_SIDE} to {MAX_SIDE} a side.")
+        return f"{width}x{height}"
+    if kind == "text":
+        return str(value)[:2000]
+    raise Refused(f"{key} is the macro's own and does not change.")
+
+
+def changes(record: dict, raw) -> tuple:
+    """The settings a call changes, read against ``record``'s sheet: ``(kept, notes)``.
+
+    A setting the macro does not let the model change, and a value that is not one of
+    the setting's, are left as the macro has them, each with a sentence for its card; a
+    word that names no setting of the macro's is no setting the call can mean, and is
+    passed over (a model writes ``type="image"`` as readily as ``steps="40"``)."""
+    rows = {row["key"]: row for row in record.get("sheet") or []}
+    allowed = set(record.get("editable") or [])
+    kept, notes = {}, []
+    if not isinstance(raw, dict):
+        return kept, notes
+    for given, value in list(raw.items())[:24]:
+        key = str(given or "").strip().lower().replace("-", "_")
+        row = rows.get(key)
+        if row is None:
+            continue
+        if key not in allowed:  # a fixed row never is (:func:`_clean_editable`)
+            notes.append(f"@{record['name']} does not let the model change {key}: it ran as the macro has it.")
+            continue
+        try:
+            kept[key] = read_value(row, value)
+        except Refused as said:
+            notes.append(f"{said} It ran as the macro has it.")
+    return kept, notes
+
+
 def _normalized(raw) -> dict | None:
     """One stored macro, or None for a record that is not one."""
     if not isinstance(raw, dict):
@@ -263,6 +472,7 @@ def _normalized(raw) -> dict | None:
     if mode == FIXED and not text.strip():
         mode = MODEL_WRITES
     settings = raw.get("settings") if isinstance(raw.get("settings"), dict) else {}
+    sheet = _clean_sheet(raw.get("sheet"))
     identifier = str(raw.get("id") or "")
     if not re.match(r"^m[0-9a-f]{12}$", identifier):
         identifier = "m" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
@@ -279,6 +489,8 @@ def _normalized(raw) -> dict | None:
         "size": _clean_size(raw.get("size")),
         "loras": _clean_loras(raw.get("loras")),
         "settings": settings,
+        "sheet": sheet,
+        "editable": _clean_editable(raw.get("editable"), sheet),
         "created": float(raw.get("created") or 0.0),
         "updated": float(raw.get("updated") or 0.0),
     }
@@ -320,10 +532,11 @@ def get(name_or_id: str) -> dict | None:
 
 def fingerprint() -> str:
     """What the model's list of macros is drawn from: changes only when a macro's
-    name, kind, label or prompt mode does, so its system prompt -- and its cache --
-    stays the same while only a guide or a size is edited."""
+    name, kind, label, prompt mode or the settings the model may change do, so its
+    system prompt -- and its cache -- stays the same while only a guide or a size is
+    edited."""
     shown = [(record["name"], record["kind"], record["label"], record["prompt"]["mode"],
-              record["family"]) for record in catalog()]
+              record["family"], record["editable"]) for record in catalog()]
     return hashlib.sha256(json.dumps(shown).encode("utf-8")).hexdigest()[:16]
 
 
@@ -391,6 +604,11 @@ def _edited(record: dict, changes: dict) -> dict:
             if size["mode"] == SIZE_PICTURE and changed["kind"] not in NEEDS_PICTURE:
                 raise Refused("Only a macro given a picture can take its shape from it.")
             changed["size"] = size
+    if "editable" in changes:
+        raw = changes.get("editable")
+        if not isinstance(raw, list):
+            raise Refused("The settings the model may change are a list.")
+        changed["editable"] = _clean_editable(raw, changed["sheet"])
     if "loras" in changes:
         raw = changes.get("loras")
         if not isinstance(raw, list):
@@ -404,8 +622,10 @@ def _edited(record: dict, changes: dict) -> dict:
 
 def create(*, target: str, family: str, kind: str, name: str, settings: dict, label: str = "",
            guide: str | None = None, prompt: dict | None = None, size: dict | None = None,
-           loras: list | None = None, stitch: bool = False) -> dict:
-    """Save a new macro from a snapshot. Raises :class:`Refused` with a sentence."""
+           loras: list | None = None, stitch: bool = False, sheet: list | None = None,
+           editable: list | None = None) -> dict:
+    """Save a new macro from a snapshot. Raises :class:`Refused` with a sentence.
+    ``editable`` None lets the model change what a new macro of its target does."""
     if target not in TARGETS:
         raise Refused("A macro is made on Txt2Img, Img2Img or WanGP.")
     if family not in FAMILIES:
@@ -437,9 +657,13 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
             "size": None,
             "loras": [],
             "settings": settings,
+            "sheet": _clean_sheet(sheet),
+            "editable": [],
             "created": now,
             "updated": now,
         }
+        record["editable"] = (default_editable(target, record["sheet"]) if editable is None
+                              else _clean_editable(editable, record["sheet"]))
         record["name"] = _check_name(name, data["macros"])
         changes = {"label": label}
         if guide is not None:
@@ -460,7 +684,8 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
 
 def update(macro_id: str, changes: dict) -> dict:
     """Change a macro's editable fields: its name, label, guide, kind (where it may
-    be another), prompt, size and LoRAs. Its settings are the snapshot's."""
+    be another), prompt, size, LoRAs and the settings the model may change. Its
+    settings are the snapshot's: :func:`retake` takes them again."""
     if not isinstance(changes, dict):
         raise Refused("Nothing to change.")
     with _lock:
@@ -476,6 +701,44 @@ def update(macro_id: str, changes: dict) -> dict:
             changed["updated"] = time.time()
             data["macros"][at] = changed
             _write(data)
+            return changed
+    raise Refused("That macro is gone.")
+
+
+def retake(macro_id: str, *, target: str, family: str, settings: dict, sheet: list,
+           stitch: bool = False) -> dict:
+    """Put a new snapshot's settings in a macro, keeping everything else of it: its name,
+    guide, prompt, size, LoRAs, and the settings the model may change that the new
+    sheet still has. The snapshot must be of the macro's tab and model family."""
+    if not isinstance(settings, dict) or not settings:
+        raise Refused("The snapshot holds no settings. Take it again.")
+    with _lock:
+        data = _read()
+        if data.get("unreadable"):
+            raise Refused("The macros file could not be read, so nothing was saved over it.")
+        for at, record in enumerate(data["macros"]):
+            if record["id"] != macro_id:
+                continue
+            if target != record["target"]:
+                raise Refused(f"@{record['name']} runs on {TARGET_LABELS[record['target']]}; take its "
+                              f"snapshot there.")
+            if family != record["family"]:
+                raise Refused(f"@{record['name']} is a {FAMILIES[record['family']]} macro, and the "
+                              f"snapshot is of {FAMILIES.get(family, 'another model')}. Load "
+                              f"{FAMILIES[record['family']]} and take it again.")
+            stitch = bool(stitch) and target == TXT2IMG
+            if record["kind"] not in kinds_for(target, stitch):
+                raise Refused(f"@{record['name']} makes {KIND_LABELS[record['kind']].lower()}, and with "
+                              f"ImageStitch {'on' if stitch else 'off'} the tab makes something else. "
+                              "Set ImageStitch as the macro had it, or save the snapshot as a new macro.")
+            changed = copy.deepcopy(record)
+            changed["settings"] = settings
+            changed["sheet"] = _clean_sheet(sheet)
+            changed["editable"] = _clean_editable(record["editable"], changed["sheet"])
+            changed["updated"] = time.time()
+            data["macros"][at] = changed
+            _write(data)
+            logger.info("Model Chain: Conversation+ macro @%s's snapshot taken again", changed["name"])
             return changed
     raise Refused("That macro is gone.")
 

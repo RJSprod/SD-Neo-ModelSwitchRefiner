@@ -259,3 +259,201 @@ class TestTheFile:
         assert macros.fingerprint() == before
         macros.update(record["id"], {"label": "Now labelled"})
         assert macros.fingerprint() != before
+
+
+# ----------------------------------------------- the settings a macro shows and lets go --
+
+
+FORGE_SHEET = [
+    {"key": "size", "name": "Size", "value": "1024x768", "type": "size"},
+    {"key": "negative_prompt", "name": "Negative prompt", "value": "blurry", "type": "text", "at": 2},
+    {"key": "cfg_scale", "name": "CFG scale", "value": 7.0, "type": "float", "at": 6,
+     "min": 1, "max": 30, "step": 0.5},
+    {"key": "steps", "name": "Steps", "value": 30, "type": "int", "at": 27, "min": 1, "max": 150, "step": 1},
+    {"key": "sampler", "name": "Sampler", "value": "Euler", "type": "choice", "at": 28,
+     "choices": ["Euler", "DPM++ 2M"]},
+    {"key": "hires_fix", "name": "Hires. fix", "value": False, "type": "bool", "at": 10},
+    {"key": "seed", "name": "Seed", "value": 1234, "type": "int", "at": 31},
+    {"key": "model", "name": "Model", "value": "moss.safetensors", "type": "fixed"},
+    {"key": "clip_skip", "name": "Clip skip", "value": 2, "type": "int", "option": True, "default": 1},
+]
+
+
+class TestTheSheet:
+    def test_a_new_forge_macro_keeps_its_sheet_and_lets_the_model_change_the_usual_few(self):
+        record = made(sheet=FORGE_SHEET)
+        assert record["sheet"] == FORGE_SHEET
+        # In the sheet's order, and only what the sheet has.
+        assert record["editable"] == ["size", "negative_prompt", "cfg_scale", "steps", "sampler", "seed"]
+
+    def test_a_new_wangp_macro_lets_the_model_change_wangps_few(self):
+        sheet = macros.wangp_sheet({"resolution": "832x480", "num_inference_steps": 8, "seed": -1,
+                                    "guidance_scale": 1.0, "video_length": 121, "flow_shift": 5.0})
+        record = macros.create(target="wangp", family="ltx23", kind="video", name="ltx.walk",
+                               settings={"snapshot": {}}, sheet=sheet)
+        assert record["editable"] == ["size", "num_inference_steps", "seed", "guidance_scale",
+                                      "video_length"]
+
+    def test_the_settings_chosen_at_saving_are_kept_and_a_fixed_one_is_never_one(self):
+        record = made(sheet=FORGE_SHEET, editable=["steps", "model", "clip_skip", "nothing", 3])
+        assert record["editable"] == ["steps", "clip_skip"]
+        assert made(name="krea.none", sheet=FORGE_SHEET, editable=[])["editable"] == []
+
+    def test_what_a_page_sees_has_the_sheet_and_what_may_change(self):
+        shown = macros.public(made(sheet=FORGE_SHEET))
+        assert shown["sheet"] == FORGE_SHEET and shown["editable"][:2] == ["size", "negative_prompt"]
+        assert "settings" not in shown
+
+    def test_what_may_change_is_edited_from_the_sheet(self):
+        record = made(sheet=FORGE_SHEET)
+        changed = macros.update(record["id"], {"editable": ["seed", "steps", "model", "gone"]})
+        assert changed["editable"] == ["steps", "seed"]
+        with pytest.raises(macros.Refused, match="are a list"):
+            macros.update(record["id"], {"editable": "steps"})
+
+    def test_the_lists_fingerprint_moves_with_what_may_change(self):
+        record = made(sheet=FORGE_SHEET)
+        before = macros.fingerprint()
+        macros.update(record["id"], {"editable": ["steps"]})
+        assert macros.fingerprint() != before
+
+    def test_a_macro_from_before_its_sheet_still_reads_and_lets_nothing_change(self, data):
+        (data / macros.FILE_NAME).write_text(json.dumps({"macros": [
+            {"name": "moss.image", "target": "txt2img", "family": "moss", "kind": "image",
+             "settings": {"x": 1}}]}), encoding="utf-8")
+        (found,) = macros.catalog()
+        assert found["sheet"] == [] and found["editable"] == []
+
+    def test_a_row_that_is_not_one_is_left_out(self):
+        rows = [
+            {"key": "Steps", "name": "Steps", "value": 30, "type": "int"},
+            {"key": "steps", "name": "Steps", "value": 30, "type": "number"},
+            {"key": "steps", "name": "Steps", "value": [30], "type": "int"},
+            {"key": "steps", "name": "Steps", "value": float("nan"), "type": "float"},
+            {"key": "steps", "name": "Steps\nsecond line", "value": 30, "type": "int", "at": True,
+             "min": "1", "max": float("inf")},
+            {"key": "steps", "name": "Again", "value": 31, "type": "int"},
+            {"key": "sampler", "name": "Sampler", "value": "Euler", "type": "choice", "choices": []},
+            {"key": "rng", "name": "RNG", "value": "CPU", "type": "text", "option": True, "default": ["x"]},
+            "not a row",
+        ]
+        assert macros._clean_sheet(rows) == [
+            {"key": "steps", "name": "Steps second line", "value": 30, "type": "int"},
+            {"key": "sampler", "name": "Sampler", "value": "Euler", "type": "text"},
+            {"key": "rng", "name": "RNG", "value": "CPU", "type": "text", "option": True, "default": None}]
+        assert len(macros._clean_sheet([{"key": f"k{n}", "name": "x", "value": n, "type": "int"}
+                                        for n in range(macros.MAX_ROWS + 5)])) == macros.MAX_ROWS
+
+
+class TestWanGPsSheet:
+    def test_wangps_settings_by_its_own_keys_the_size_first(self):
+        sheet = macros.wangp_sheet({
+            "prompt": "a cat walks", "negative_prompt": "", "resolution": "832x480",
+            "num_inference_steps": 8, "guidance_scale": 1.0, "NAG_scale": 1.5, "seed": -1,
+            "video_length": 121, "activated_loras": ["a.safetensors"], "loras_multipliers": "1",
+            "model_type": "ltx2_22B_distilled", "image_prompt_type": "S", "multi": "a\nb",
+            "listed": [1, 2], "nothing": None, "flow_shift": 5.0, "remove_background": True})
+        assert sheet == [
+            {"key": "size", "name": "resolution", "value": "832x480", "type": "size"},
+            {"key": "negative_prompt", "name": "negative_prompt", "value": "", "type": "text",
+             "hint": "negative prompt"},
+            {"key": "num_inference_steps", "name": "num_inference_steps", "value": 8, "type": "int",
+             "hint": "steps"},
+            {"key": "guidance_scale", "name": "guidance_scale", "value": 1.0, "type": "float",
+             "hint": "guidance"},
+            {"key": "nag_scale", "name": "NAG_scale", "value": 1.5, "type": "float"},
+            {"key": "seed", "name": "seed", "value": -1, "type": "int"},
+            {"key": "video_length", "name": "video_length", "value": 121, "type": "int", "hint": "frames"},
+            {"key": "image_prompt_type", "name": "image_prompt_type", "value": "S", "type": "text"},
+            {"key": "flow_shift", "name": "flow_shift", "value": 5.0, "type": "float", "hint": "shift"},
+            {"key": "remove_background", "name": "remove_background", "value": True, "type": "bool"}]
+
+    def test_nothing_that_is_not_wangps_settings_makes_a_sheet(self):
+        assert macros.wangp_sheet(None) == [] and macros.wangp_sheet({"resolution": "big"}) == []
+
+
+class TestACallsChanges:
+    def record(self, **fields):
+        return made(sheet=FORGE_SHEET, editable=["size", "steps", "cfg_scale", "sampler", "seed",
+                                                 "hires_fix", "negative_prompt", "clip_skip"], **fields)
+
+    def test_each_is_read_as_its_kind_of_value(self):
+        kept, notes = macros.changes(self.record(), {
+            "steps": "40", "cfg-scale": "5.5", "sampler": "dpm++ 2m", "hires_fix": "on",
+            "seed": 7, "size": "640 x 960", "negative_prompt": "  dark  ", "clip_skip": "1"})
+        assert kept == {"steps": 40, "cfg_scale": 5.5, "sampler": "DPM++ 2M", "hires_fix": True,
+                        "seed": 7, "size": "640x960", "negative_prompt": "  dark  ", "clip_skip": 1}
+        assert notes == []
+
+    def test_a_value_that_is_not_one_runs_as_the_macro_has_it_and_says_so(self):
+        kept, notes = macros.changes(self.record(), {
+            "steps": "40.5", "cfg_scale": "50", "sampler": "Heun", "hires_fix": "maybe",
+            "size": "big", "seed": "x"})
+        assert kept == {}
+        assert notes == [
+            'steps is a whole number, not "40.5". It ran as the macro has it.',
+            'cfg_scale "50" is not 1 to 30. It ran as the macro has it.',
+            'sampler "Heun" is not one of its choices. It ran as the macro has it.',
+            'hires_fix is on or off, not "maybe". It ran as the macro has it.',
+            'size is two numbers, as 1024x768, not "big". It ran as the macro has it.',
+            'seed is a number, not "x". It ran as the macro has it.']
+
+    def test_a_setting_the_macro_keeps_is_not_changed_and_a_word_that_is_none_is_passed_over(self):
+        record = made(sheet=FORGE_SHEET, editable=["steps"])
+        kept, notes = macros.changes(record, {"cfg_scale": "5", "model": "other.st", "type": "image",
+                                              "steps": 12})
+        assert kept == {"steps": 12}
+        assert notes == ["@krea.cat does not let the model change cfg_scale: it ran as the macro has it.",
+                         "@krea.cat does not let the model change model: it ran as the macro has it."]
+
+    def test_a_size_in_range_and_bounds_on_a_number(self):
+        row = {"key": "size", "type": "size"}
+        assert macros.read_value(row, "1024×768") == "1024x768"
+        with pytest.raises(macros.Refused, match="64 to 4096 a side"):
+            macros.read_value(row, "8000x512")
+        low = {"key": "steps", "type": "int", "min": 1}
+        with pytest.raises(macros.Refused, match="is not at least 1"):
+            macros.read_value(low, 0)
+        high = {"key": "cfg", "type": "float", "max": 2}
+        with pytest.raises(macros.Refused, match="is not at most 2"):
+            macros.read_value(high, 3)
+        with pytest.raises(macros.Refused, match="is a number"):
+            macros.read_value(high, True)
+        assert macros.read_value({"key": "denoise", "type": "float"}, "0.35") == 0.35
+        with pytest.raises(macros.Refused, match="does not change"):
+            macros.read_value({"key": "model", "type": "fixed"}, "x")
+
+    def test_nothing_asked_is_nothing_changed(self):
+        assert macros.changes(self.record(), None) == ({}, [])
+        assert macros.changes(made(name="krea.bare"), {"steps": 40}) == ({}, [])
+
+
+class TestTakingASnapshotAgain:
+    def test_the_settings_and_the_sheet_are_the_new_snapshots_and_the_rest_is_kept(self):
+        record = made(sheet=FORGE_SHEET, editable=["steps", "sampler"], label="Cats",
+                      guide="Mine.", prompt={"mode": "fixed", "text": "a cat"},
+                      size={"width": 640, "height": 960}, loras=[{"name": "Fur", "weight": 0.5}])
+        sheet = [row for row in FORGE_SHEET if row["key"] != "sampler"]
+        changed = macros.retake(record["id"], target="txt2img", family="krea2",
+                                settings={"tab": "txt2img", "frozen": {"values": [1]}}, sheet=sheet)
+        assert changed["settings"] == {"tab": "txt2img", "frozen": {"values": [1]}}
+        assert changed["sheet"] == sheet and changed["editable"] == ["steps"]
+        for field in ("id", "name", "label", "guide", "prompt", "size", "loras", "kind", "created"):
+            assert changed[field] == record[field]
+        assert macros.get(record["id"]) == changed
+
+    def test_only_a_snapshot_of_the_macros_own_tab_and_model(self):
+        record = made()
+        with pytest.raises(macros.Refused, match="runs on Txt2Img; take its snapshot there"):
+            macros.retake(record["id"], target="img2img", family="krea2", settings={"x": 1}, sheet=[])
+        with pytest.raises(macros.Refused, match="is a Krea 2 macro, and the snapshot is of MOSS-Image"):
+            macros.retake(record["id"], target="txt2img", family="moss", settings={"x": 1}, sheet=[])
+        with pytest.raises(macros.Refused, match="with ImageStitch on the tab makes something else"):
+            macros.retake(record["id"], target="txt2img", family="krea2", settings={"x": 1}, sheet=[],
+                          stitch=True)
+        with pytest.raises(macros.Refused, match="holds no settings"):
+            macros.retake(record["id"], target="txt2img", family="krea2", settings={}, sheet=[])
+        with pytest.raises(macros.Refused, match="gone"):
+            macros.retake("m000000000000", target="txt2img", family="krea2", settings={"x": 1}, sheet=[])
+        assert macros.get(record["id"]) == record
+

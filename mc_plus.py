@@ -62,7 +62,7 @@ CALL = re.compile(r"<macro\b(?P<attrs>[^<>]*?)(?:/>|>(?P<body>(?:(?!<macro\b).)*
                   re.IGNORECASE | re.DOTALL)
 TAG = re.compile(r"<macro\b(?P<attrs>[^<>]*?)(?P<closing>/)?>", re.IGNORECASE)
 CLOSE = re.compile(r"</macro\s*>", re.IGNORECASE)
-ATTR = re.compile(r"""([a-z]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|[\u201c\u201d]([^\u201c\u201d]*)[\u201c\u201d]"""
+ATTR = re.compile(r"""([a-z][a-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|[\u201c\u201d]([^\u201c\u201d]*)[\u201c\u201d]"""
                   r"""|[\u2018\u2019]([^\u2018\u2019]*)[\u2018\u2019]|([^\s"'\u201c\u201d\u2018\u2019<>/]+))""",
                   re.IGNORECASE)
 PARAGRAPH_END = re.compile(r"\n[ \t]*\n")
@@ -77,6 +77,9 @@ PROMPT_KEYS = ("prompt", "text", "description", "input")
 REFERENCE = re.compile(r"^@(?:(image)\.(\d{1,4})|(output)\.last|(step)\.(\d{1,2}))$", re.IGNORECASE)
 PICTURE_LABEL = "[@image.{n}]"
 INPUTS = ("picture", "first", "last")
+CALL_WORDS = ("name", "prompt") + INPUTS
+"""A call's own attributes; every other is a setting it changes (``steps="40"``)."""
+MAX_SETTINGS = 12
 MAX_CALLS = 4
 
 _lock = threading.RLock()
@@ -363,7 +366,7 @@ def _attributes(text) -> tuple:
         groups = match.groups()[1:]
         value = next((group for group in groups if group is not None), "")
         quoted = quoted and groups[0] is not None
-        found.setdefault(match.group(1).lower(), value.strip())
+        found.setdefault(match.group(1).lower().replace("-", "_"), value.strip())
     return found, quoted
 
 
@@ -380,12 +383,16 @@ def _call(attrs_text, body, span, closed: bool = True) -> dict | None:
         form = "open"
     elif not quoted:
         form = "quotes"
+    settings = {key: value[:200] for key, value in attrs.items() if key not in CALL_WORDS}
     return {"name": name[:48], "prompt": (body or "").strip()[:6000], "inputs": inputs,
-            "fixed": body is None, "span": span, "form": form}
+            "fixed": body is None, "span": span, "form": form,
+            "settings": dict(list(settings.items())[:MAX_SETTINGS])}
 
 
 def calls(text) -> list:
-    """The calls a reply makes: ``[{name, prompt, inputs, fixed, span, form}]``, at most four.
+    """The calls a reply makes: ``[{name, prompt, inputs, fixed, span, form, settings}]``,
+    at most four; ``settings`` are the attributes that are not the call's own
+    (:data:`CALL_WORDS`), each a setting it changes, by its key in the macro's sheet.
 
     As asked -- ``<macro name="NAME">the prompt</macro>``, or ``<macro name="NAME"/>`` --
     and as models write them otherwise: in other quotes or none (``form`` "quotes"),
@@ -424,10 +431,16 @@ def calls(text) -> list:
     return found
 
 
-def written(name, prompt="", inputs=None, fixed: bool = False) -> str:
+def _attribute(value) -> str:
+    return " ".join(str(value).replace('"', "'").replace("<", "‹").replace(">", "›").split())[:200]
+
+
+def written(name, prompt="", inputs=None, fixed: bool = False, settings=None) -> str:
     """A call as it is asked for, and as the thread keeps it."""
     attrs = f' name="{name}"' + "".join(f' {slot}="{(inputs or {})[slot]}"' for slot in INPUTS
                                          if (inputs or {}).get(slot))
+    attrs += "".join(f' {key}="{_attribute(value)}"' for key, value in list((settings or {}).items())[:MAX_SETTINGS]
+                     if re.match(r"^[a-z][a-z0-9_]{0,39}$", str(key)) and str(key) not in CALL_WORDS)
     words = _safe_prompt(prompt)
     if fixed or not words:
         return f"<macro{attrs}/>"
@@ -473,8 +486,16 @@ def _from_tool(body, every) -> dict | None:
     prompt = next((str(arguments[key]) for key in PROMPT_KEYS if arguments.get(key)), "")
     inputs = {slot: str(arguments[slot]).strip() for slot in INPUTS
               if REFERENCE.match(str(arguments.get(slot) or "").strip())}
+    # Every other argument is a setting the call changes, as an attribute is (``_call``).
+    own = set(PROMPT_KEYS) | set(CALL_WORDS) | {"macro", "function"}
+    settings = {}
+    for given, value in arguments.items():
+        word = str(given).lower().replace("-", "_")
+        if (word not in own and isinstance(value, (str, int, float, bool))
+                and re.match(r"^[a-z][a-z0-9_]{0,39}$", word)):
+            settings[word] = str(value).strip()[:200]
     return {"name": record["name"], "prompt": prompt.strip()[:6000], "inputs": inputs,
-            "fixed": not prompt.strip()}
+            "fixed": not prompt.strip(), "settings": dict(list(settings.items())[:MAX_SETTINGS])}
 
 
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
@@ -509,7 +530,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
             notes.append("a tool call that names no macro was left as written")
             continue
         pieces.append((match.span(), written(call["name"], call["prompt"], call["inputs"],
-                                             call["fixed"])))
+                                             call["fixed"], call.get("settings"))))
         notes.append(f"a tool call of @{call['name']} was written as a macro call")
     for (start, end), piece in reversed(pieces):
         text = text[:start] + piece + text[end:]
@@ -519,7 +540,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         if call["form"] == "macro" and name == call["name"]:
             continue
         start, end = call["span"]
-        text = text[:start] + written(name, call["prompt"], call["inputs"], call["fixed"]) + text[end:]
+        text = text[:start] + written(name, call["prompt"], call["inputs"], call["fixed"],
+                                      call.get("settings")) + text[end:]
         reason = {"quotes": "written in other quotes", "prompt": "with its prompt in an attribute",
                   "open": "left open"}.get(call["form"], f"named @{call['name']}")
         notes.append(f"a call of @{name} {reason} was written as asked")
@@ -575,6 +597,8 @@ def kind_line(kind: str, records: list) -> str:
             words += ": " + record["label"]
         if record["prompt"]["mode"] == mc_plus_macros.FIXED:
             words += "; fixed prompt"
+        if record.get("editable"):
+            words += "; you may set " + ", ".join(record["editable"][:10])
         shown.append(f"@{record['name']} ({words})")
     return f"- {label}: " + ", ".join(shown)
 
@@ -603,8 +627,14 @@ def plus_note(key) -> str:
     if example:
         lines.append(f'For example: <macro name="{example}">A red fox asleep in fresh snow at '
                      'dawn, soft light.</macro>')
+    lines.append('A macro marked fixed prompt runs its own prompt: call it as <macro name="NAME"/>.')
+    if any(record.get("editable") for record in catalog):
+        lines.append(
+            "A macro runs at the settings it was saved with. Where its entry says you may set "
+            "some, and only when the user asks for a different one, put each in the call: "
+            '<macro name="NAME" steps="40" seed="1234">the prompt</macro>. Never change a setting '
+            "the user did not ask for.")
     lines += [
-        'A macro marked fixed prompt runs its own prompt: call it as <macro name="NAME"/>.',
         "When the user names a macro, how to prompt it comes with their message: call that "
         "macro in your reply, with a prompt written that way. When you choose a macro "
         "yourself, call it with a plain description of what to make as its prompt; you are "
@@ -627,20 +657,62 @@ def plus_note(key) -> str:
     return "\n".join(lines)
 
 
-def guide_block(record: dict) -> str:
-    """A macro's guide, as it goes with your message for one request."""
+def setting_value(record: dict, row: dict) -> str:
+    """A setting's value as the model is told it: as a call would write it."""
+    import mc_plus_macros
+
+    value = row.get("value")
+    if row["key"] == "seed" and record.get("target") != mc_plus_macros.WANGP:
+        # Forge's runs take a new seed each unless a call names one.
+        return "a new one each run"
+    if row["key"] == "seed" and value == -1:
+        return "a new one each run"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return '"' + " ".join(str(value).split())[:120] + '"' if isinstance(value, str) else str(value)
+
+
+def settings_lines(record: dict) -> list:
+    """What the model is told of a macro's settings when it is used: the ones it may
+    change, with their values now, and how to change one."""
+    rows = {row["key"]: row for row in record.get("sheet") or []}
+    shown = []
+    for key in record.get("editable") or []:
+        row = rows.get(key)
+        if row is None:
+            continue
+        said = f"{key}={setting_value(record, row)}"
+        if row.get("hint"):
+            said += f" ({row['hint']})"
+        if row.get("type") == "choice":
+            said += " (one of: " + ", ".join(row.get("choices", [])[:12]) + ")"
+        shown.append(said)
+    if not shown:
+        return []
+    return ["Settings you may change, as they are now: " + "; ".join(shown) + ".",
+            "Change one only when the user asks for it: put it in the call, as "
+            f'<macro name="{record["name"]}" {record["editable"][0]}="...">the prompt</macro>.']
+
+
+def guide_block(record: dict, settings: bool = True) -> str:
+    """A macro's guide, as it goes with your message for one request: and, with
+    ``settings``, the settings it lets the model change (:func:`settings_lines`)."""
     import mc_plus_macros
 
     kind = mc_plus_macros.KIND_LABELS[record["kind"]].lower()
     family = mc_plus_macros.FAMILIES[record["family"]]
-    return (f"[How to prompt @{record['name']} ({family}, {kind})]\n"
-            f"{record['guide'].strip()}\n"
-            f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
+    lines = [f"[How to prompt @{record['name']} ({family}, {kind})]", record["guide"].strip()]
+    if settings:
+        lines += settings_lines(record)
+    lines.append(f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
+    return "\n".join(line for line in lines if line)
 
 
 def refine_instruction(record: dict, draft: str) -> str:
     """The refine pass's question: the macro's guide, and the prompt drafted without it."""
-    return (guide_block(record).rsplit("\n", 1)[0]
+    return (guide_block(record, settings=False).rsplit("\n", 1)[0]
             + "\n\nYour first draft of its prompt was:\n" + str(draft or "").strip()
             + "\n\nWrite the final prompt for @" + record["name"] + ", following that guide. "
             "Reply with the prompt alone: no call, no quotes, nothing before or after it.")
@@ -996,8 +1068,12 @@ def result_line(job: dict) -> str:
         for output in job.get("outputs") or []:
             noun = "video" if output.get("kind") == "video" else "image"
             made.append(f"@{noun}.{int(output.get('number') or 0)}")
+        # Brackets in a value would end the line early where it is read back (RESULT).
+        changed = ", ".join(f"{key}={_attribute(value)[:40]}".replace("[", "(").replace("]", ")")
+                            for key, value in list((job.get("changes") or {}).items())[:6])
+        with_ = f" with {changed}" if changed else ""
         if made:
-            return f"[{', '.join(made)} made by {name}]"
+            return f"[{', '.join(made)} made by {name}{with_}]"
         return f"[{name} made nothing]"
     said = " ".join(str(job.get("error") or job.get("status") or "").split())[:300].rstrip(".")
     said = said.replace("[", "(").replace("]", ")")
@@ -1031,10 +1107,10 @@ def with_result(text: str, step: int, line: str, prompt: str = "") -> str:
         if call["form"] == "macro" and tag is not None:
             piece = f"<macro{tag.group('attrs').rstrip()}>{_safe_prompt(prompt)}</macro>"
         else:
-            piece = written(call["name"], prompt, call["inputs"])
+            piece = written(call["name"], prompt, call["inputs"], settings=call.get("settings"))
     elif call["form"] != "macro":
         # A call written otherwise is written as asked, so the line after it is read.
-        piece = written(call["name"], call["prompt"], call["inputs"], call["fixed"])
+        piece = written(call["name"], call["prompt"], call["inputs"], call["fixed"], call.get("settings"))
     rest = text[end:]
     taken = 0
     while True:

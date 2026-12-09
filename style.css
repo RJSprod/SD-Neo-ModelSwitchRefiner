@@ -15682,6 +15682,43 @@ div.form > div.mc-lv-launch {
 .mc-sheet-plus .mc-plus-lora .mc-plus-lora-name { flex: 1 1 14em; min-width: 0; }
 .mc-sheet-plus .mc-plus-lora .mc-plus-lora-weight { width: 6em; }
 .mc-sheet-plus .mc-plus-by { color: var(--body-text-color-subdued, inherit); }
+/* A macro's settings, as PNG Info would show them, each with the model's tick. */
+.mc-sheet-plus .mc-plus-settings {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-settings-said { color: var(--body-text-color-subdued, inherit); }
+.mc-sheet-plus .mc-plus-settings-list { align-self: stretch; }
+.mc-sheet-plus .mc-plus-settings-list > summary,
+.mc-sheet-plus .mc-plus-settings-more > summary {
+    min-height: 30px;
+    line-height: 30px;
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-settings-rows {
+    display: flex;
+    flex-direction: column;
+    max-height: 24em;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.mc-sheet-plus .mc-plus-setting {
+    display: grid;
+    grid-template-columns: 1.75em minmax(7em, 2fr) minmax(0, 3fr);
+    align-items: center;
+    gap: 2px 8px;
+    min-height: 30px;
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-setting-fixed { cursor: default; }
+.mc-sheet-plus .mc-plus-setting-tick { accent-color: var(--color-accent, currentColor); }
+.mc-sheet-plus .mc-plus-setting-name { overflow-wrap: anywhere; }
+.mc-sheet-plus .mc-plus-setting-value {
+    overflow-wrap: anywhere;
+    color: var(--body-text-color-subdued, inherit);
+}
 .mc-sheet-plus [hidden] { display: none; }
 
 /* ==========================================================================

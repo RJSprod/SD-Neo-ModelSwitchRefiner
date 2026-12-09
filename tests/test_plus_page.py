@@ -576,12 +576,26 @@ def test_the_menu_offers_snapshot_on_the_three_tabs_and_nowhere_else(page):
     assert found["extras"] == [] and found["none"] == []
 
 
+SHEET = [
+    {"key": "size", "name": "Size", "value": "1024x1024", "type": "size"},
+    {"key": "steps", "name": "Steps", "value": 30, "type": "int", "at": 27},
+    {"key": "sampler", "name": "Sampler", "value": "Euler", "type": "choice", "at": 28,
+     "choices": ["Euler", "DPM++ 2M"]},
+    {"key": "seed", "name": "Seed", "value": 1234, "type": "int", "at": 31},
+    {"key": "hires_fix", "name": "Hires. fix", "value": False, "type": "bool", "at": 10},
+    {"key": "model", "name": "Model", "value": "krea2.safetensors", "type": "fixed"},
+    {"key": "clip_skip", "name": "Clip skip", "value": 2, "type": "int", "option": True, "default": 1},
+    {"key": "rng", "name": "RNG", "value": "GPU", "type": "text", "option": True, "default": "GPU"},
+    {"key": "eta", "name": "Eta", "value": 0.0, "type": "float", "option": True, "default": 0.0},
+]
+
 SNAPSHOT = {"ok": True, "preview": "p1", "target": "txt2img", "target_label": "Txt2Img",
             "family": "krea2", "family_label": "Krea 2", "stitch": False,
             "kinds": [{"value": "image", "label": "New picture"}], "kind": "image",
             "name": "krea2.picture", "guides": {"image": "Krea's guide."}, "size_modes": False,
             "prompt": "a cat", "size": {"width": 1024, "height": 1024},
-            "loras": [{"name": "fluffy", "weight": 0.7}], "model_label": "krea2.safetensors"}
+            "loras": [{"name": "fluffy", "weight": 0.7}], "model_label": "krea2.safetensors",
+            "sheet": SHEET, "editable": ["size", "steps", "sampler", "seed"]}
 
 
 def test_snapshot_presses_the_capture_and_saves_the_form(page):
@@ -614,8 +628,146 @@ def test_snapshot_presses_the_capture_and_saves_the_form(page):
     assert saved == [{"preview": "p1", "name": "krea.portrait", "label": "", "kind": "image",
                       "prompt": {"mode": "model", "text": "a cat"},
                       "size": {"width": 1024, "height": 1024, "mode": "fixed"},
-                      "loras": [{"name": "fluffy", "weight": 0.7}], "guide": "Krea's guide."}]
+                      "loras": [{"name": "fluffy", "weight": 0.7}],
+                      "editable": ["size", "steps", "sampler", "seed"], "guide": "Krea's guide."}]
     assert page.evaluate("document.querySelector('.mc-sheet-plus')") is None
+
+
+SETTINGS_SHOWN = """() => { const sheet = [...document.querySelectorAll('.mc-sheet-plus')].pop();
+    const rows = (holder) => [...holder.querySelectorAll(':scope > .mc-plus-setting')].map((row) => {
+        const tick = row.querySelector('input.mc-plus-setting-tick');
+        return [row.querySelector('.mc-plus-setting-name').textContent,
+                row.querySelector('.mc-plus-setting-value').textContent,
+                tick ? tick.checked : null]; });
+    const list = sheet.querySelector('.mc-plus-settings-rows');
+    const more = sheet.querySelector('.mc-plus-settings-more');
+    return {said: sheet.querySelector('.mc-plus-settings-said').textContent,
+            listed: !sheet.querySelector('.mc-plus-settings-list').hidden,
+            rows: list ? rows(list) : [], folded: more ? rows(more) : [],
+            more: more ? more.querySelector('summary').textContent : "",
+            retake: !!sheet.querySelector('.mc-plus-retake')}; }"""
+
+
+def test_a_snapshot_shows_its_settings_and_the_ones_the_model_may_change(page):
+    page.evaluate("(answer) => { answers.snapshot = answer; }", SNAPSHOT)
+    page.evaluate("forgeAssistant.plus.snapshot('txt2img')")
+    settle(page, 200)
+    found = page.evaluate(SETTINGS_SHOWN)
+    assert found["said"] == "9 settings kept · the model may change size, steps, sampler, seed"
+    assert found["rows"] == [["Size", "1024x1024", True], ["Steps", "30", True],
+                             ["Sampler", "Euler", True], ["Seed", "a new one each run", True],
+                             ["Hires. fix", "off", False], ["Model", "krea2.safetensors", None],
+                             ["Clip skip", "2", False]]
+    # The Settings page's settings at their defaults are what every picture has: folded.
+    assert found["more"] == "2 more at the Settings page's defaults"
+    assert found["folded"] == [["RNG", "GPU", False], ["Eta", "0", False]]
+    # A new macro is not taken again: it is being taken.
+    assert found["retake"] is False
+
+    sheet = page.locator(".mc-sheet-plus")
+    # The field holds several controls: a press on its words ticks none of them.
+    sheet.locator(".mc-plus-settings-said").click()
+    assert page.evaluate(SETTINGS_SHOWN)["said"] == found["said"]
+    sheet.locator(".mc-plus-settings-list > summary").click()
+    sheet.locator("[data-setting=seed]").click()
+    # A press on a setting's words ticks it, as on its box.
+    sheet.locator(".mc-plus-setting", has_text="Hires. fix").locator(".mc-plus-setting-name").click()
+    sheet.locator(".mc-plus-settings-more > summary").click()
+    sheet.locator("[data-setting=rng]").click()
+    assert page.evaluate(SETTINGS_SHOWN)["said"] == \
+        "9 settings kept · the model may change size, steps, sampler, hires_fix, rng"
+    sheet.locator(".mc-sheet-save").click()
+    settle(page, 200)
+    saved = page.evaluate("requests('POST', '/plus/macros').filter((c) => c[2] === '/plus/macros')"
+                          ".map((c) => c[3].editable)")
+    assert saved == [["size", "steps", "sampler", "hires_fix", "rng"]]
+
+
+def test_a_macro_saved_before_its_settings_says_to_take_it_again(page):
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    page.locator(".mc-sheet-plus .mc-plus-edit").first.click()
+    settle(page, 150)
+    found = page.evaluate(SETTINGS_SHOWN)
+    assert found["said"].startswith("Saved before a macro kept its settings: take its snapshot again")
+    assert found["listed"] is False and found["retake"] is True
+    page.locator(".mc-sheet-plus").last.locator(".mc-sheet-save").click()
+    settle(page, 200)
+    assert page.evaluate("requests('POST', '/plus/macros/').map((c) => c[3].editable)") == [[]]
+
+
+def test_retake_snapshot_takes_the_tabs_settings_again_and_shows_them(page):
+    retaken = dict(MACROS[0], sheet=SHEET, editable=["steps", "rng"])
+    page.evaluate("""(answer) => { answers.snapshot = answer;
+        const box = document.querySelector('#mc-plus-capture-token textarea');
+        document.querySelector('#mc-plus-capture-txt2img button').addEventListener('click', () =>
+            calls.push(['captured', box.value])); }""", {"ok": True, "macro": retaken})
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    page.locator(".mc-sheet-plus .mc-plus-edit").first.click()
+    settle(page, 150)
+    before = len(page.evaluate("requests('GET', '/plus/macros')"))
+    editor = page.locator(".mc-sheet-plus").last
+    editor.locator(".mc-plus-guide").fill("My own guide.")
+    editor.locator(".mc-plus-retake").click()
+    settle(page, 250)
+    asked = page.evaluate("requests('POST', '/plus/snapshot').map((c) => c[3])")
+    assert len(asked) == 1 and asked[0]["source"] == "txt2img" and asked[0]["macro"] == "m000000000001"
+    assert page.evaluate("calls.filter((c) => c[0] === 'captured').map((c) => c[1])") == [asked[0]["token"]]
+    found = page.evaluate(SETTINGS_SHOWN)
+    assert found["said"] == "9 settings kept · the model may change steps, rng"
+    # A setting at the Settings page's default the model may change is not folded away.
+    assert ["RNG", "GPU", True] in found["rows"] and found["folded"] == [["Eta", "0", False]]
+    assert editor.locator(".mc-sheet-message").text_content() == \
+        "@krea.cat's settings were taken again from Txt2Img as it is now."
+    # The list behind it is read again; the guide typed meanwhile is still there to save.
+    assert len(page.evaluate("requests('GET', '/plus/macros')")) > before
+    assert editor.locator(".mc-plus-guide").input_value() == "My own guide."
+    editor.locator(".mc-sheet-save").click()
+    settle(page, 200)
+    assert page.evaluate("requests('POST', '/plus/macros/').map((c) => [c[3].editable, c[3].guide])") == [
+        [["steps", "rng"], "My own guide."]]
+
+
+def test_a_refused_retake_says_why_and_a_wangp_macro_saves_wangps_form_first(page):
+    page.evaluate("""() => { const serve = window.serve; window.serve = (m, p, b) => p === '/plus/snapshot'
+        ? new Error('@ltx.move is a LTX 2.3 macro, and the snapshot is of MiniMax H3.') : serve(m, p, b);
+        window.minipaintWanGP = {saveForSend(reason) { calls.push(['saved', reason]);
+                                                      return Promise.resolve({ok: true}); }}; }""")
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    page.locator(".mc-sheet-plus .mc-plus-edit").nth(1).click()
+    settle(page, 150)
+    page.locator(".mc-sheet-plus").last.locator(".mc-plus-retake").click()
+    settle(page, 250)
+    found = page.evaluate("""() => ({asked: requests('POST', '/plus/snapshot').map((c) => c[3]),
+        saved: calls.filter((c) => c[0] === 'saved').map((c) => c[1]),
+        said: [...document.querySelectorAll('.mc-sheet-plus')].pop().querySelector('.mc-sheet-message').textContent,
+        logged: calls.filter((c) => c[0] === 'logged').map((c) => c[1]),
+        again: [...document.querySelectorAll('.mc-sheet-plus')].pop().querySelector('.mc-plus-retake').disabled})""")
+    assert found["saved"] == ["snapshot as macro"]
+    assert found["asked"] == [{"source": "wangp", "macro": "m000000000002"}]
+    assert found["said"] == "@ltx.move is a LTX 2.3 macro, and the snapshot is of MiniMax H3."
+    assert found["logged"] == [found["said"]]
+    assert found["again"] is False
+
+
+def test_a_card_says_what_its_call_changed_and_the_list_what_may_change(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j10": job(id="j10", changes={"steps": 40, "sampler": "DPM++ 2M"}),
+                              "j11": job(id="j11", changes={})}},
+        reply_with('<macro name="krea.cat" steps="40" sampler="DPM++ 2M">x</macro> '
+                   '<macro name="krea.cat">y</macro>', ["j10", "j11"])])
+    settle(page, 120)
+    changed = page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-changes')].map((n) => n.textContent))")
+    assert changed == [["Changed: steps 40 · sampler DPM++ 2M"], []]
+    page.evaluate("() => { window.MACROS[0].editable = ['size', 'steps', 'sampler', 'seed', 'cfg_scale']; }")
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    extras = page.evaluate("[...document.querySelectorAll('.mc-sheet-plus .mc-plus-macro-extras')]"
+                           ".map((n) => n.textContent)")
+    assert extras[0].endswith("The model may change size, steps, sampler, seed…")
 
 
 def test_a_refused_snapshot_says_why_on_the_sheet_and_in_the_log(page):

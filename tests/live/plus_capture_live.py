@@ -13,7 +13,11 @@ is on its way is handed over too, and that Generate is neither run nor disturbed
 So this builds the page as Forge Neo does (``modules/ui.py``, ``modules/scripts.py``):
 Txt2Img in a Blocks of its own, every component announced to the ``after_component``
 callback as Forge's patched ``Component.__init__`` announces it, its Generate bound with a
-script of its own to a dummy box, the prompt, sliders, a checkbox and a picture; Img2Img
+script of its own to a dummy box, the prompt, sliders, a checkbox and a picture -- by a
+function that is ``modules.txt2img.txt2img`` inside wrappers made with ``functools.wraps``,
+as Forge's ``wrap_gradio_gpu_call`` keeps it, and after another extension's event bound
+to the same click with more inputs, as on the user's Forge on 2026-12-09, so only the
+function says which event is Generate's (``mc_plus_forge.choose``); Img2Img
 in another, its Generate bound to nothing; then LLM Studio's Blocks with
 :func:`mc_plus_panel.wire_capture`; then the page, each Blocks rendered in a tab. In
 Chromium it types a prompt, moves a slider, ticks a box, puts a picture in and calls
@@ -29,7 +33,10 @@ It prints one JSON object and exits 0 only when every check held.
 """
 from __future__ import annotations
 
+import functools
 import json
+import re
+import logging
 import sys
 import tempfile
 import time
@@ -133,10 +140,25 @@ def build(gr, calls):
         dummy = gr.Textbox(visible=False)
         inputs = [dummy, prompt, negative, steps, width, seed, stitch, picture]
 
-        def run(*values):
+        def forge_txt2img(*values):
             calls["generate"].append(values)
             return f"generated {values[3]}"
 
+        # Forge's own function, as modules.txt2img names it (the name ``txt2img`` is this
+        # page's Blocks here).
+        forge_txt2img.__module__ = "modules.txt2img"
+        forge_txt2img.__name__ = forge_txt2img.__qualname__ = "txt2img"
+        # As Forge's wrap_gradio_gpu_call keeps it: wrappers that keep its name.
+        run = functools.wraps(forge_txt2img)(functools.wraps(forge_txt2img)(
+            lambda *values: forge_txt2img(*values)))
+
+        def extension_hook(*values):
+            calls["extension"].append(len(values))
+
+        # Another extension's event on Generate's click, bound before Forge's own: more
+        # inputs than Generate's, the prompt among them, so its shape cannot tell them apart.
+        generate.click(fn=extension_hook, inputs=[prompt, negative, steps, width, seed, stitch, picture,
+                                                  result, dummy], outputs=[], show_progress=False)
         # As Forge binds it: Enter in the prompt and Generate, the same inputs, Generate's
         # script putting the task id in place of the dummy's value.
         args = dict(fn=run, js=GENERATE_JS, inputs=inputs, outputs=[result], show_progress=False)
@@ -186,7 +208,17 @@ def main() -> int:  # noqa: C901 -- one walk through the capture, in order
     import gradio as gr
     import mc_plus_forge
 
-    calls = {"generate": []}
+    calls = {"generate": [], "extension": []}
+    said = []
+
+    class Lines(logging.Handler):
+        def emit(self, record):
+            # The extension's logger heads every line "Model Chain: " or, in Forge's own
+            # format, "Model Chain [time]: ".
+            said.append(re.sub(r"^Model Chain(?: \[[^\]]*\])?: ", "", record.getMessage()))
+
+    logging.getLogger("model_chain").addHandler(Lines())
+    logging.getLogger("model_chain").setLevel(logging.INFO)
     forge_callbacks(gr, mc_plus_forge.on_after_component)
     install_assets()
     demo, inputs, made = build(gr, calls)
@@ -195,6 +227,10 @@ def main() -> int:  # noqa: C901 -- one walk through the capture, in order
     errors: list = []
     checks["Txt2Img's Generate was found and a capture made for it"] = mc_plus_forge.wired("txt2img") \
         and list(made) == ["txt2img"]
+    found["said"] = said[:]
+    checks["the log says what else Generate runs and which one a snapshot reads"] = (
+        "Conversation+: txt2img's Generate runs 1 other event(s) too (__main__.build.<locals>."
+        "extension_hook); a snapshot reads Forge's own, 8 values") in said
     checks["Img2Img's Generate, bound to nothing, has no capture"] = not mc_plus_forge.wired("img2img")
     if "txt2img" not in made:
         print(json.dumps({"checks": checks, "found": found, "errors": errors}, indent=1))
@@ -317,6 +353,8 @@ def main() -> int:  # noqa: C901 -- one walk through the capture, in order
             ran = calls["generate"][0] if calls["generate"] else ()
             checks["Generate still runs, with its own script and the page's values"] = (
                 len(calls["generate"]) == 1 and ran[0] == "task(live)" and ran[1] == PROMPT and ran[3] == 31)
+            page.wait_for_timeout(300)
+            checks["the other extension's event on Generate runs as it did"] = calls["extension"] == [9]
             checks["Generate hands nothing to the capture"] = not mc_plus_forge._captures
 
             page.evaluate("() => { forgeAssistant.plus.snapshot('img2img'); }")

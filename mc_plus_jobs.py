@@ -328,6 +328,7 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             "wangp_job": "",
             "outputs": [],
             "size": None,
+            "changes": {},
             "note": "",
             "written": False,
             "seq": 1,
@@ -349,6 +350,11 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
                 # mc_plus.check_question: the reply called nothing, and the model,
                 # asked whether your message wanted something made, chose this one.
                 job["note"] = "The reply called no macro, so the model was asked again and chose it."
+            # The settings the call changes: only those the macro lets the model change,
+            # read as their kind of value; the rest run as the macro has them, said why.
+            job["changes"], said = macros.changes(record, call.get("settings"))
+            if said:
+                job["note"] = " ".join(part for part in [job["note"]] + said[:3] if part)
             if ask_first and chosen:
                 # The model chose it: under Ask first nothing it chose runs until you
                 # press Run, a fixed prompt included.
@@ -662,7 +668,7 @@ def _work(job: dict) -> None:
             prompt = job.get("draft") or ""
         if record["prompt"]["mode"] != macros.FIXED and not prompt.strip():
             raise Refused("No prompt was written for it.")
-        size = _size_for(record, pictures)
+        size = _size_for(record, pictures, job.get("changes"))
         _set(job, RUNNING, prompt=prompt, size=size)
         if stop is not None and stop.is_set():
             raise _Cancelled()
@@ -772,18 +778,25 @@ def output_file(record: str):
     return found if found.is_file() else None
 
 
-def _size_for(record: dict, pictures: dict):
-    """The size a run makes: the macro's, or for one sized by its picture, the
-    picture's shape at the macro's area, on the model's grid."""
+def _size_for(record: dict, pictures: dict, changes=None):
+    """The size a run makes: one the call asked for, on the model's grid; else the
+    macro's, or for one sized by its picture, the picture's shape at the macro's area,
+    on the model's grid."""
     import mc_plus_macros as macros
 
+    align = WANGP_ALIGN if record["target"] == macros.WANGP else FORGE_ALIGN
+    asked = str((changes or {}).get("size") or "")
+    if asked:
+        width, height = (int(side) for side in asked.lower().split("x", 1))
+        width = min(max(int(round(width / align)) * align, macros.MIN_SIDE), macros.MAX_SIDE)
+        height = min(max(int(round(height / align)) * align, macros.MIN_SIDE), macros.MAX_SIDE)
+        return {"width": width, "height": height}
     size = record.get("size")
     if not size:
         return None
     width, height = int(size["width"]), int(size["height"])
     source = pictures.get("picture") or pictures.get("first")
     if size.get("mode") == macros.SIZE_PICTURE and source is not None:
-        align = WANGP_ALIGN if record["target"] == macros.WANGP else FORGE_ALIGN
         area = float(width * height)
         aspect = source.size[0] / float(max(source.size[1], 1))
         width = int(round(math.sqrt(area * aspect) / align)) * align
@@ -866,11 +879,17 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         args = forge.prepared(tab, settings.get("frozen") or {}, prompt=prompt, size=size,
                               loras=record.get("loras") or [], picture=pictures.get("picture"),
                               checkpoint=str(settings.get("checkpoint") or ""),
-                              modules=settings.get("modules"))
+                              modules=settings.get("modules"), options=settings.get("options"),
+                              changes=job.get("changes"), sheet=record.get("sheet"))
+    except forge.Stale as said:
+        logger.info("Model Chain: Conversation+ macro @%s's snapshot does not hold Generate's own "
+                    "settings; it is to be taken again", record.get("name"))
+        raise Refused(f"@{record.get('name')}: {said}")
     except Exception as exc:
         logger.warning("Model Chain: a Conversation+ macro's settings could not be laid out "
                        "for Generate", exc_info=True)
-        raise Refused(f"Its settings could not be laid out for Generate ({type(exc).__name__}).")
+        raise Refused(f"Its settings could not be laid out for Generate ({type(exc).__name__}). "
+                      "Take its snapshot again: Macros…, Edit, Retake snapshot.")
     task = forge.task_id()
     _set(job, task=task, status="Running in Forge…")
     try:
@@ -926,9 +945,9 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         images["start"] = pictures["first"]
     if pictures.get("last") is not None:
         images["end"] = pictures["last"]
-    answer = mini.submit({"snapshot": settings.get("snapshot"), "target": settings.get("target"),
-                          "model": settings.get("model")}, prompt, images=images or None,
-                         size=size, loras=record.get("loras") or [])
+    answer = mini.submit({"snapshot": changed_snapshot(settings.get("snapshot"), record, job.get("changes")),
+                          "target": settings.get("target"), "model": settings.get("model")},
+                         prompt, images=images or None, size=size, loras=record.get("loras") or [])
     if not isinstance(answer, dict) or not answer.get("ok"):
         said = (answer or {}).get("message") if isinstance(answer, dict) else ""
         raise Refused(said or "WanGP did not take the job.")
@@ -986,6 +1005,25 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                         "height": int((size or {}).get("height") or 0),
                         "type": suffix.lstrip(".") or "mp4"})
     return outputs
+
+
+def changed_snapshot(snapshot, record: dict, changes) -> dict | None:
+    """Mini Paint's snapshot with a call's changes put into WanGP's settings, by the
+    keys WanGP gave them (a row's ``name``); the macro's own snapshot untouched. The
+    size goes in as the run's size; WanGP's own check of the job judges the rest. A
+    snapshot holding no settings goes as it is, for Mini Paint to refuse in its words:
+    the changes alone are no job."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("settings"), dict):
+        return snapshot
+    rows = {row["key"]: row for row in record.get("sheet") or []}
+    wanted = {key: value for key, value in (changes or {}).items()
+              if key in rows and key != "size" and rows[key].get("type") != "fixed"}
+    if not wanted:
+        return snapshot
+    changed = copy.deepcopy(snapshot)
+    for key, value in wanted.items():
+        changed["settings"][rows[key]["name"]] = value
+    return changed
 
 
 def served(job_id: str, index: int):

@@ -121,11 +121,20 @@ class TestTheMacros:
         assert macros.catalog() == []
 
 
+def generates_own(tab):
+    """A capture of Generate's own values, as Forge lays them out where its function cannot
+    be read: the task id, then the tab's prompt, then a control Forge's paste fields name."""
+    return {"values": ["task", "a cat", 30],
+            "descriptors": [{"fixed": 0}, {"fixed": 1, "elem_id": f"{tab}_prompt"},
+                            {"fixed": 2, "elem_id": f"{tab}_steps"}]}
+
+
 class TestASnapshotOfForge:
-    def captured(self, monkeypatch, *, family="krea2", stitch=False, tab="txt2img"):
-        forge._wired[tab] = {"inputs": ["x"]}
-        monkeypatch.setattr(forge, "captured", lambda token: {
-            "tab": tab, "values": ["v"], "descriptors": [{"fixed": 0}]} if token == "t" * 32 else None)
+    def captured(self, monkeypatch, *, family="krea2", stitch=False, tab="txt2img", frozen=None):
+        forge._wired[tab] = {"inputs": ["x", "y", "z"], "names": {1: "Prompt", 2: "Steps"}}
+        held = frozen or generates_own(tab)
+        monkeypatch.setattr(forge, "captured", lambda token: dict(held, tab=tab) if token == "t" * 32 else None)
+        monkeypatch.setattr(forge, "options_now", lambda: {"Clip skip": {"value": 2, "default": 1}})
         monkeypatch.setattr(forge, "model_now", lambda: {
             "checkpoint": "krea2.safetensors", "modules": ["vae.st"], "family": family,
             "label": "SDXL" if family == "sdxl" else "Krea 2"})
@@ -146,8 +155,8 @@ class TestASnapshotOfForge:
         assert found["size_modes"] is False
         held, _ = api._previews[found["preview"]]
         assert held["settings"] == {"tab": "txt2img", "checkpoint": "krea2.safetensors",
-                                    "modules": ["vae.st"],
-                                    "frozen": {"values": ["v"], "descriptors": [{"fixed": 0}]}}
+                                    "modules": ["vae.st"], "frozen": generates_own("txt2img"),
+                                    "options": {"Clip skip": 2}}
 
     def test_imagestitch_on_makes_it_an_edit(self, monkeypatch):
         self.captured(monkeypatch, stitch=True)
@@ -189,6 +198,38 @@ class TestASnapshotOfForge:
     def test_a_snapshot_not_asked_for_properly(self):
         assert api.snapshot({"source": "txt2img"})[0] == 400
         assert api.snapshot({"source": "nothing", "token": "t" * 32})[0] == 400
+
+    def test_what_png_info_would_show_and_what_the_model_may_change(self, monkeypatch, caplog):
+        import logging
+
+        self.captured(monkeypatch)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            found = api.snapshot({"source": "txt2img", "token": "t" * 32})[1]
+        assert found["sheet"] == [
+            {"key": "steps", "name": "Steps", "value": 30, "type": "int", "at": 2},
+            {"key": "model", "name": "Model", "value": "krea2.safetensors", "type": "fixed"},
+            {"key": "vae_te", "name": "VAE/TE", "value": "vae.st", "type": "fixed"},
+            {"key": "clip_skip", "name": "Clip skip", "value": 2, "type": "int", "option": True, "default": 1}]
+        assert found["editable"] == ["steps"]
+        held, _ = api._previews[found["preview"]]
+        assert held["sheet"] == found["sheet"]
+        assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
+            "Conversation+ snapshot of txt2img (krea2, 4 settings)"]
+
+    def test_another_events_values_are_never_taken_for_generates(self, monkeypatch, caplog):
+        import logging
+
+        # Before 2026-12-09 a snapshot could be another extension's handful.
+        self.captured(monkeypatch, frozen={"values": ["a cat", 0.5],
+                                           "descriptors": [{"fixed": 0, "elem_id": "something"},
+                                                           {"fixed": 1}]})
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})
+        assert status == 409 and found["error"]["code"] == "unavailable"
+        assert "not Txt2Img Generate's own" in found["error"]["message"]
+        assert api._previews == {}
+        assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
+            "Conversation+'s capture of txt2img held 2 values, not Generate's own"]
 
 
 class TestASnapshotOfWanGP:
@@ -241,6 +282,29 @@ class TestSavingASnapshot:
         status, found = api.macro_save({"preview": preview, "name": "krea.fix", "kind": "edit"})
         assert status == 200 and found["macro"]["stitch"] is True and found["macro"]["kind"] == "edit"
 
+    def test_the_settings_the_model_may_change_are_chosen_at_saving(self, monkeypatch, wangp):
+        TestASnapshotOfForge().captured(monkeypatch)
+        preview = api.snapshot({"source": "txt2img", "token": "t" * 32})[1]["preview"]
+        found = api.macro_save({"preview": preview, "name": "krea.cat", "kind": "image",
+                                "editable": ["clip_skip", "model"]})[1]
+        assert found["macro"]["editable"] == ["clip_skip"]
+        assert [row["key"] for row in found["macro"]["sheet"]] == ["steps", "model", "vae_te", "clip_skip"]
+        assert "settings" not in found["macro"]
+        # Not chosen: what a new macro of its tab lets the model change.
+        wangp["module"] = Mini(a_wangp_snapshot(snapshot={"model_type": "x", "settings": {
+            "prompt": "a cat walks", "num_inference_steps": 8, "resolution": "832x480"}}))
+        preview = api.snapshot({"source": "wangp"})[1]["preview"]
+        found = api.macro_save({"preview": preview, "name": "ltx.walk", "kind": "video", "editable": "x"})[1]
+        assert found["macro"]["editable"] == ["size", "num_inference_steps"]
+
+    def test_and_changed_afterwards(self, monkeypatch):
+        TestASnapshotOfForge().captured(monkeypatch)
+        preview = api.snapshot({"source": "txt2img", "token": "t" * 32})[1]["preview"]
+        saved = api.macro_save({"preview": preview, "name": "krea.cat", "kind": "image"})[1]["macro"]
+        status, found = api.macro_update(saved["id"], {"editable": []})
+        assert status == 200 and found["macro"]["editable"] == []
+        assert api.macro_update(saved["id"], {"editable": "steps"})[0] == 400
+
     def test_a_macro_refused_keeps_its_preview_for_another_try(self, wangp):
         wangp["module"] = Mini(a_wangp_snapshot())
         preview = api.snapshot({"source": "wangp"})[1]["preview"]
@@ -258,6 +322,57 @@ class TestSavingASnapshot:
         api._previews[stale] = (held, at - api.PREVIEW_TTL - 1)
         fresh = api._hold({"n": 3})
         assert set(api._previews) == {kept, fresh}
+
+
+class TestTakingASnapshotAgain:
+    def saved(self, monkeypatch, **fields):
+        TestASnapshotOfForge().captured(monkeypatch)
+        preview = api.snapshot({"source": "txt2img", "token": "t" * 32})[1]["preview"]
+        return api.macro_save(dict({"preview": preview, "name": "krea.cat", "kind": "image",
+                                    "label": "Cats", "guide": "Mine."}, **fields))[1]["macro"]
+
+    def test_the_settings_are_taken_again_and_everything_else_is_kept(self, monkeypatch):
+        saved = self.saved(monkeypatch, editable=["steps", "clip_skip"])
+        frozen = generates_own("txt2img")
+        frozen["values"][2] = 45
+        TestASnapshotOfForge().captured(monkeypatch, frozen=frozen)
+        status, found = api.snapshot({"source": "txt2img", "token": "t" * 32, "macro": saved["id"]})
+        assert status == 200
+        macro = found["macro"]
+        assert [row["value"] for row in macro["sheet"] if row["key"] == "steps"] == [45]
+        assert (macro["name"], macro["label"], macro["guide"]) == ("krea.cat", "Cats", "Mine.")
+        assert macro["editable"] == ["steps", "clip_skip"]
+        assert macros.get(saved["id"])["settings"]["frozen"] == frozen
+        # A retake is saved at once: nothing is held to be saved.
+        assert api._previews == {}
+
+    def test_from_its_own_tab_and_model_only(self, monkeypatch):
+        saved = self.saved(monkeypatch)
+        TestASnapshotOfForge().captured(monkeypatch, tab="img2img")
+        status, found = api.snapshot({"source": "img2img", "token": "t" * 32, "macro": saved["id"]})
+        assert status == 409 and "runs on Txt2Img" in found["error"]["message"]
+        TestASnapshotOfForge().captured(monkeypatch, family="moss")
+        status, found = api.snapshot({"source": "txt2img", "token": "t" * 32, "macro": saved["id"]})
+        assert status == 409 and "is a Krea 2 macro" in found["error"]["message"]
+        assert macros.get(saved["id"])["settings"]["frozen"] == generates_own("txt2img")
+
+    def test_a_macro_that_is_gone_or_a_tab_not_asked_for_properly(self, monkeypatch):
+        saved = self.saved(monkeypatch)
+        assert api.snapshot({"source": "txt2img", "token": "t" * 32, "macro": "m000000000000"})[0] == 409
+        assert api.snapshot({"source": "txt2img", "macro": saved["id"]})[0] == 400
+
+    def test_a_wangp_macro_from_wangp(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        preview = api.snapshot({"source": "wangp"})[1]["preview"]
+        saved = api.macro_save({"preview": preview, "name": "ltx.walk", "kind": "video"})[1]["macro"]
+        again = a_wangp_snapshot(snapshot={"model_type": "ltx2_22B_distilled",
+                                           "settings": {"prompt": "x", "num_inference_steps": 12}})
+        wangp["module"] = Mini(again)
+        status, found = api.snapshot({"source": "wangp", "macro": saved["id"]})
+        assert status == 200 and found["macro"]["sheet"] == [
+            {"key": "num_inference_steps", "name": "num_inference_steps", "value": 12, "type": "int",
+             "hint": "steps"}]
+        assert macros.get(saved["id"])["settings"]["snapshot"] == again["snapshot"]
 
 
 class TestAThreadsSwitches:

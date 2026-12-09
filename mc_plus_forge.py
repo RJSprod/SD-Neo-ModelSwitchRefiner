@@ -11,6 +11,16 @@ writes a token and presses it; :func:`captured` hands the values to the snapshot
 Nothing of the tab is moved or pressed, and no other tab's component is in any outputs
 list (Mini Paint NEO's trap: a silent, total failure).
 
+**Which event is Generate's.** A button's click can run several events: Forge's own,
+and any an extension bound to the same button (on the user's Forge on 2026-12-09, one
+with a handful of inputs came first, the snapshot took its values for Generate's, and
+every run failed laying them out). So :func:`choose` takes Forge's own -- the event whose
+function, unwrapped, is ``modules.txt2img.txt2img`` (``modules.img2img.img2img``), as
+Forge's ``wrap_gradio_gpu_call`` keeps it -- else the one laid out as Forge's function
+reads its inputs (:func:`shaped`), and :func:`covers` refuses a snapshot that does not
+hold Generate's own values, so one taken before is asked to be taken again instead of
+running at defaults.
+
 Each value is kept beside what it was the value of -- its control's element id, a
 script's title and its place among that script's controls, or its place among Forge's
 own -- so a macro still runs after Forge or an extension has added a control or taken one
@@ -18,6 +28,16 @@ away: :func:`rebuild` lays the values out for the inputs Generate has now, by el
 where one names a single control on both sides, else by script and place, and a control
 the snapshot did not know takes its default. A picture held in a control is never kept:
 a macro's pictures come from the conversation.
+
+**What PNG Info would show.** :func:`sheet_of` names the values as Forge's infotext
+names them -- through Forge's own paste fields, what Send to txt2img writes into each
+control -- so a macro shows its settings as PNG Info shows an image's, and the model may
+be let change some of them by those names (``steps``, ``cfg_scale``, ``sampler``). The
+settings Forge writes into infotext from its Settings page (Clip skip, RNG, MOSS-Image's
+Skip Layer Guidance, every option with an infotext name) are not Generate's inputs, so a
+snapshot keeps them too (:func:`options_now`) and a run hands them to Forge as override
+settings, as a pasted infotext's would be: a macro runs at the settings it was taken
+with, whatever the Settings page says later.
 
 **The run** is Forge's own: ``modules.txt2img.txt2img`` or ``modules.img2img.img2img``,
 on Forge's main thread, under its queue lock and with a task id of the form the browser
@@ -46,6 +66,8 @@ logger = logging.getLogger("model_chain")
 
 TABS = ("txt2img", "img2img")
 GENERATE_IDS = {"txt2img": "txt2img_generate", "img2img": "img2img_generate"}
+FORGE_FUNCTIONS = {"txt2img": ("modules.txt2img", "txt2img"), "img2img": ("modules.img2img", "img2img")}
+"""The function Forge's own Generate event runs on each tab, unwrapped: its module and name."""
 STITCH_TITLE = "ImageStitch Integrated"
 SEED_IDS = {"txt2img": "txt2img_seed", "img2img": "img2img_seed"}
 SELECTOR = "$selector"
@@ -68,7 +90,11 @@ _lock = threading.Lock()
 
 
 def on_after_component(component, **kwargs) -> None:
-    """``script_callbacks.on_after_component``: remember each Generate button."""
+    """``script_callbacks.on_after_component``: remember each tab's Generate button --
+    the first made with Generate's id in its Blocks. Forge makes its own before any
+    script's controls (its top row comes first), so a control an extension makes later
+    with the same id is never taken for it; a UI built again is another Blocks, whose
+    button replaces the last."""
     elem_id = kwargs.get("elem_id") or getattr(component, "elem_id", None)
     for tab, wanted in GENERATE_IDS.items():
         if elem_id == wanted:
@@ -78,28 +104,86 @@ def on_after_component(component, **kwargs) -> None:
                 root = Context.root_block
             except Exception:
                 root = None
+            held = _seen.get(tab)
+            if held is not None and root is not None and held.get("root") is root:
+                continue
             _seen[tab] = {"button": component, "root": root}
 
 
-def generate_inputs(tab: str) -> list | None:
-    """The inputs Forge's Generate on ``tab`` is bound to, or None."""
+def bound(tab: str) -> list:
+    """Every event bound to the click of ``tab``'s Generate, in the order bound."""
     seen = _seen.get(tab) or {}
     button, root = seen.get("button"), seen.get("root")
     if button is None or root is None:
-        return None
+        return []
     target = getattr(button, "_id", None)
     try:
         functions = root.fns.values() if isinstance(root.fns, dict) else list(root.fns)
     except Exception:
-        return None
-    for function in functions:
-        targets = getattr(function, "targets", None) or []
-        if any(isinstance(item, (tuple, list)) and item and item[0] == target and item[-1] == "click"
-               for item in targets):
-            inputs = list(getattr(function, "inputs", None) or [])
-            if inputs:
-                return inputs
+        return []
+    return [function for function in functions
+            if any(isinstance(item, (tuple, list)) and item and item[0] == target and item[-1] == "click"
+                   for item in (getattr(function, "targets", None) or []))]
+
+
+def _function_of(event):
+    function = getattr(event, "fn", None)
+    try:
+        return inspect.unwrap(function) if callable(function) else function
+    except Exception:  # a wrapper whose chain loops
+        return function
+
+
+def forges_own(tab: str, event) -> bool:
+    """Whether ``event`` runs Forge's own Generate on ``tab``: its function, unwrapped
+    through the ``__wrapped__`` Forge's ``wrap_gradio_gpu_call`` keeps, is Forge's."""
+    module, name = FORGE_FUNCTIONS[tab]
+    found = _function_of(event)
+    return getattr(found, "__module__", None) == module and getattr(found, "__name__", None) == name
+
+
+def shaped(tab: str, inputs) -> bool:
+    """Whether ``inputs`` are laid out as Forge's Generate reads them: every parameter
+    Forge's function takes by place, the tab's prompt where it reads the prompt. Where
+    that function cannot be read (not on Forge), the tab's prompt among them."""
+    inputs = list(inputs or [])
+    prompt_id = f"{tab}_prompt"
+    place = positions(tab)
+    if not place:
+        return any(str(getattr(item, "elem_id", "") or "") == prompt_id for item in inputs)
+    at = place.get("prompt")
+    return (at is not None and len(inputs) > max(place.values())
+            and str(getattr(inputs[at], "elem_id", "") or "") == prompt_id)
+
+
+def choose(tab: str, events: list):
+    """Forge's own Generate among ``events``: the one running Forge's function, else the
+    one laid out as Forge reads its inputs (the most of them), else None."""
+    with_inputs = [event for event in events or [] if list(getattr(event, "inputs", None) or [])]
+    own = [event for event in with_inputs if forges_own(tab, event)]
+    if own:
+        return own[0]
+    laid_out = [event for event in with_inputs if shaped(tab, event.inputs)]
+    if laid_out:
+        return max(laid_out, key=lambda event: len(list(event.inputs)))
     return None
+
+
+def _named(event) -> str:
+    """What an event runs, for the log: its function's module and name, never a path."""
+    found = _function_of(event)
+    if found is None:
+        return "a page script"
+    module = str(getattr(found, "__module__", "") or "")
+    name = str(getattr(found, "__qualname__", None) or getattr(found, "__name__", "") or "")
+    said = ".".join(part for part in (module, name) if part) or "a function"
+    return re.sub(r"[\\/]", "", said)[:80]
+
+
+def generate_inputs(tab: str) -> list | None:
+    """The inputs Forge's own Generate on ``tab`` is bound to, or None."""
+    chosen = choose(tab, bound(tab))
+    return list(chosen.inputs) if chosen is not None else None
 
 
 def wire(gr) -> dict:
@@ -109,19 +193,32 @@ def wire(gr) -> dict:
     button, and the snapshot of it says so. Every press is handed over
     (``trigger_mode="multiple"``): Gradio 4.40's default drops a press made while the
     last is on its way, and that snapshot would wait for a token that never comes.
+    The log says when Generate runs other events too, and which one a snapshot reads.
     """
     made = {}
     token = gr.Textbox(value="", visible=False, container=False, elem_id="mc-plus-capture-token")
     for tab in TABS:
-        inputs = generate_inputs(tab)
-        if not inputs:
-            logger.info("Model Chain: Conversation+ found no Generate on %s; it cannot be "
-                        "snapshotted as a macro", tab)
+        events = bound(tab)
+        chosen = choose(tab, events)
+        if chosen is None:
+            if events:
+                logger.info("Model Chain: Conversation+ found %d event(s) on %s's Generate and none is "
+                            "Forge's own (%s); it cannot be snapshotted as a macro", len(events), tab,
+                            ", ".join(_named(event) for event in events[:3]))
+            else:
+                logger.info("Model Chain: Conversation+ found no Generate on %s; it cannot be "
+                            "snapshotted as a macro", tab)
             continue
+        inputs = list(chosen.inputs)
+        others = [event for event in events if event is not chosen]
+        if others:
+            logger.info("Model Chain: Conversation+: %s's Generate runs %d other event(s) too (%s); "
+                        "a snapshot reads Forge's own, %d values", tab, len(others),
+                        ", ".join(_named(event) for event in others[:3]), len(inputs))
         button = gr.Button(f"Snapshot {tab}", visible=False, elem_id=f"mc-plus-capture-{tab}")
         button.click(fn=_capture_for(tab), inputs=[token] + inputs, outputs=[], queue=False,
                      show_progress="hidden", trigger_mode="multiple")
-        _wired[tab] = {"inputs": inputs}
+        _wired[tab] = {"inputs": inputs, "names": paste_names(tab, inputs)}
         made[tab] = button
     return made
 
@@ -250,36 +347,285 @@ def _default(component):
 
 def rebuild(tab: str, frozen: dict) -> list:
     """The values for the inputs Generate has now, from a snapshot's ``frozen``."""
+    return laid_out(tab, frozen)[0]
+
+
+def laid_out(tab: str, frozen: dict) -> tuple:
+    """``(values, where)``: :func:`rebuild`'s values, and for each place in the snapshot
+    whose value was kept, the place it went to among Generate's inputs now."""
     inputs = (_wired.get(tab) or {}).get("inputs") or []
     if not inputs:
         raise RuntimeError("Generate on this tab could not be found")
     stored = {}
     by_elem: dict = {}
-    for descriptor, value in zip(frozen.get("descriptors") or [], frozen.get("values") or []):
+    for at, (descriptor, value) in enumerate(zip(frozen.get("descriptors") or [], frozen.get("values") or [])):
         if not isinstance(descriptor, dict):
             continue
-        stored[_key(descriptor)] = (value, str(descriptor.get("elem_id") or ""))
+        stored[_key(descriptor)] = (value, str(descriptor.get("elem_id") or ""), at)
         if descriptor.get("elem_id"):
-            by_elem.setdefault(descriptor["elem_id"], []).append(value)
+            by_elem.setdefault(descriptor["elem_id"], []).append((value, at))
     current = describe(tab, inputs)
     counts: dict = {}
     for descriptor in current:
         if descriptor.get("elem_id"):
             counts[descriptor["elem_id"]] = counts.get(descriptor["elem_id"], 0) + 1
-    args = []
-    for component, descriptor in zip(inputs, current):
+    args, where = [], {}
+    for now, (component, descriptor) in enumerate(zip(inputs, current)):
         elem = descriptor.get("elem_id")
         if elem and counts.get(elem) == 1 and len(by_elem.get(elem, [])) == 1:
             # One control by that id on both sides: Forge's own controls all have one,
             # and a control added before it moves its place, never its id.
-            value = by_elem[elem][0]
+            value, was_at = by_elem[elem][0]
         else:
-            value, was = stored.get(_key(descriptor), (SKIP, ""))
+            value, was, was_at = stored.get(_key(descriptor), (SKIP, "", None))
             if elem and was and was != elem:
                 # The same place held another control then: one Forge has added since.
-                value = SKIP
+                value, was_at = SKIP, None
+        if was_at is not None and not _skipped(value):
+            where[was_at] = now
         args.append(_default(component) if _skipped(value) else value)
-    return args
+    return args, where
+
+
+def covers(tab: str, frozen: dict) -> bool:
+    """Whether a snapshot holds Generate's own values: one for every parameter Forge's
+    function reads by place, the tab's prompt where it reads the prompt. One taken before
+    2026-12-09 could hold another event's handful -- an extension's, bound to the same
+    button -- and laid out for Generate it would run at defaults, or not at all."""
+    values = list((frozen or {}).get("values") or [])
+    descriptors = list((frozen or {}).get("descriptors") or [])
+    if not values or len(descriptors) != len(values):
+        return False
+    prompt_id = f"{tab}_prompt"
+    place = positions(tab)
+    if not place:
+        return any(isinstance(item, dict) and item.get("elem_id") == prompt_id for item in descriptors)
+    at = place.get("prompt")
+    if at is None or len(values) <= max(place.values()):
+        return False
+    held = descriptors[at]
+    return isinstance(held, dict) and held.get("elem_id") == prompt_id and held.get("fixed") == at
+
+
+# ------------------------------------------------------------ what PNG Info shows --
+
+
+KNOWN_KEYS = {"get_sampler_from_infotext": "Sampler", "get_scheduler_from_infotext": "Schedule type",
+              "get_hr_sampler_from_infotext": "Hires sampler",
+              "get_hr_scheduler_from_infotext": "Hires schedule type"}
+"""Forge's paste fields that read infotext through a function, by its name: the infotext
+name each reads (``modules/sd_samplers.py``)."""
+HIRES_SWITCH = "Hires. fix"
+LEFT_OUT = ("Prompt", "Batch size", "Styles array", "Size-1", "Size-2")
+"""Infotext names a sheet leaves out: the prompt is the run's, one picture a run, and the
+size is one row."""
+OWN_KEYS = ("name", "prompt", "picture", "first", "last")
+"""A call's own words, never a setting's key."""
+MAX_OPTIONS = 120
+
+
+def slug(name) -> str:
+    """A setting's key as a call writes it: ``CFG scale`` is ``cfg_scale``."""
+    found = re.sub(r"[^a-z0-9]+", "_", str(name or "").lower()).strip("_")[:40]
+    if found and not found[0].isalpha():
+        found = "s_" + found
+    if found in OWN_KEYS:
+        found = "setting_" + found
+    return found
+
+
+def paste_names(tab: str, inputs) -> dict:
+    """``{place among Generate's inputs: infotext name}``, from Forge's own paste fields --
+    what Send to txt2img writes into each control: its key, or the name a known reader of
+    Forge's reads. Hires. fix's switch, which Forge sets from other names, by its place."""
+    inputs = list(inputs or [])
+    try:
+        from modules import infotext_utils
+
+        fields = list(((infotext_utils.paste_fields or {}).get(tab) or {}).get("fields") or [])
+    except Exception:
+        fields = []
+    where = {id(component): at for at, component in enumerate(inputs)}
+    names = {}
+    for field in fields:
+        try:
+            component, key = field[0], field[1]
+        except (TypeError, IndexError, KeyError):
+            continue
+        at = where.get(id(component))
+        if at is None or at in names:
+            continue
+        name = key if isinstance(key, str) else KNOWN_KEYS.get(getattr(key, "__name__", ""), "")
+        if name:
+            names[at] = name
+    switch = positions(tab).get("enable_hr")
+    if switch is not None and switch < len(inputs) and switch not in names:
+        names[switch] = HIRES_SWITCH
+    return names
+
+
+def _choices(component) -> list:
+    raw = getattr(component, "choices", None)
+    if not isinstance(raw, (list, tuple)):
+        return []
+    found = []
+    for item in list(raw)[:200]:
+        value = item[1] if isinstance(item, (list, tuple)) and len(item) > 1 else item
+        if isinstance(value, str) and value:
+            found.append(value[:120])
+    return found
+
+
+def _kind(value, component=None) -> str:
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        # A whole number on a slider that moves in tenths is a number with a point.
+        step = getattr(component, "step", None)
+        return "float" if isinstance(step, float) and not float(step).is_integer() else "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "text"
+    return ""
+
+
+def _row(name, value, component=None, at=None) -> dict | None:
+    if value is None or _skipped(value):
+        return None
+    kind = _kind(value, component)
+    if not kind:
+        return None
+    row = {"key": slug(name), "name": str(name)[:80],
+           "value": value[:2000] if isinstance(value, str) else value, "type": kind}
+    if at is not None:
+        row["at"] = at
+    for attribute, field in (("minimum", "min"), ("maximum", "max"), ("step", "step")):
+        number = getattr(component, attribute, None)
+        if isinstance(number, (int, float)) and not isinstance(number, bool):
+            row[field] = number
+    choices = _choices(component) if kind == "text" else []
+    if choices:
+        row["type"] = "choice"
+        row["choices"] = choices
+    return row
+
+
+def options_now() -> dict:
+    """The settings Forge writes into infotext from its Settings page -- every option
+    with an infotext name -- as they are now: ``{infotext name: {"value", "default"}}``.
+    Plain values only; the model and the VAE/TE are a macro's own."""
+    try:
+        from modules import shared
+
+        labels = list(shared.opts.data_labels.items())
+        data = dict(shared.opts.data)
+    except Exception:
+        return {}
+    found = {}
+    for key, info in labels:
+        name = getattr(info, "infotext", None)
+        if not isinstance(name, str) or not name.strip() or ":" in name or name in ("Model", "VAE/TE"):
+            continue
+        default = getattr(info, "default", None)
+        value = data.get(key, default)
+        if default is None or value is None or isinstance(value, (list, dict, tuple)):
+            continue
+        if not isinstance(value, (bool, int, float, str)) or not isinstance(default, (bool, int, float, str)):
+            continue
+        if isinstance(value, str) and ("\n" in value or len(value) > 500):
+            continue
+        found[name.strip()] = {"value": value, "default": default}
+        if len(found) >= MAX_OPTIONS:
+            break
+    return found
+
+
+def pairs(texts) -> dict:
+    """Generate's override settings, ``["Clip skip: 2"]``, as ``{"Clip skip": "2"}``."""
+    found = {}
+    for text in list(texts or []) if isinstance(texts, (list, tuple)) else []:
+        if isinstance(text, str) and ":" in text:
+            name, value = text.split(":", 1)
+            if name.strip():
+                found[name.strip()] = value.strip()
+    return found
+
+
+def sheet_of(tab: str, values: list, *, checkpoint: str = "", modules=None, options=None) -> list:
+    """What a snapshot holds, as PNG Info would show it: one row a setting,
+    ``{key, name, value, type, ...}`` -- Generate's controls by their infotext names
+    (``at``: their place among the snapshot's values; ``min``, ``max``, ``step``,
+    ``choices`` from the control), the size as one row, the model and its VAE/TE
+    (``fixed``), and the Settings page's infotext settings (``option``, with their
+    ``default``) -- what Generate's override box held over what the Settings page said."""
+    held = _wired.get(tab) or {}
+    inputs = list(held.get("inputs") or [])
+    names = held.get("names")
+    if names is None:
+        names = paste_names(tab, inputs)
+    values = list(values or [])
+    rows, size = [], {}
+    for at in sorted(names):
+        if at >= len(values):
+            continue
+        name = names[at]
+        if name in ("Size-1", "Size-2"):
+            size[name] = values[at]
+            continue
+        if name in LEFT_OUT:
+            continue
+        row = _row(name, values[at], inputs[at] if at < len(inputs) else None, at)
+        if row is not None:
+            rows.append(row)
+    width, height = size.get("Size-1"), size.get("Size-2")
+    if isinstance(width, (int, float)) and isinstance(height, (int, float)) and width and height:
+        rows.insert(0, {"key": "size", "name": "Size", "value": f"{int(width)}x{int(height)}",
+                        "type": "size"})
+    if checkpoint:
+        rows.append({"key": "model", "name": "Model", "value": str(checkpoint)[:300], "type": "fixed"})
+    if modules:
+        rows.append({"key": "vae_te", "name": "VAE/TE", "value": ", ".join(str(item) for item in modules)[:500],
+                     "type": "fixed"})
+    place = positions(tab).get("override_settings_texts")
+    boxed = pairs(values[place]) if place is not None and place < len(values) else {}
+    for name, held_option in (options or {}).items():
+        value = held_option.get("value") if isinstance(held_option, dict) else held_option
+        default = held_option.get("default") if isinstance(held_option, dict) else None
+        if name in boxed:
+            value = _like(boxed.pop(name), value)
+        row = _row(name, value)
+        if row is not None:
+            row["option"] = True
+            row["default"] = default
+            rows.append(row)
+    for name, value in boxed.items():
+        if name in ("Model", "VAE/TE"):
+            continue
+        row = _row(name, value)
+        if row is not None:
+            row["option"] = True
+            rows.append(row)
+    seen, kept = set(), []
+    for row in rows:
+        if row["key"] and row["key"] not in seen:
+            seen.add(row["key"])
+            kept.append(row)
+    return kept
+
+
+def _like(text, model):
+    """``text`` as the kind of value ``model`` is, or as it is."""
+    try:
+        if isinstance(model, bool):
+            return str(text).strip().lower() in ("true", "1", "yes", "on")
+        if isinstance(model, int):
+            return int(float(text))
+        if isinstance(model, float):
+            return float(text)
+    except (TypeError, ValueError):
+        pass
+    return str(text)
 
 
 # ----------------------------------------------------------------------- reading --
@@ -379,12 +725,39 @@ def lora_tags(loras: list) -> str:
     return "\n".join(f"<lora:{item['name']}:{float(item['weight']):g}>" for item in loras or [])
 
 
+class Stale(RuntimeError):
+    """A snapshot that does not hold Generate's own values (:func:`covers`): it is taken
+    again, never run at defaults."""
+
+
+STALE = ("Its snapshot does not hold Generate's own settings: it was taken before Conversation+ "
+         "could tell Forge's Generate from another extension's event on the same button. Take it "
+         "again with the tab set up as you want it: Macros…, Edit, Retake snapshot.")
+
+
+def _text(value) -> str:
+    return str(value).replace("\n", " ").strip()
+
+
 def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: list,
-             picture=None, checkpoint: str = "", modules: list | None = None) -> list:
-    """Generate's values for one run: the snapshot's, with the run's own put in."""
-    args = rebuild(tab, frozen)
+             picture=None, checkpoint: str = "", modules: list | None = None,
+             options: dict | None = None, changes: dict | None = None,
+             sheet: list | None = None) -> list:
+    """Generate's values for one run: the snapshot's, with the run's own put in.
+
+    ``options``: the Settings page's infotext settings the snapshot kept, ``{name:
+    value}``, handed to Forge as override settings beneath what Generate's own override
+    box held. ``changes``: the settings a call changed, by their keys in ``sheet`` (the
+    macro's rows): a control of Generate's, an option or the seed; a changed size is the
+    run's ``size``, put on the model's grid by the caller. Raises :class:`Stale` for a
+    snapshot that does not hold Generate's own values."""
+    if not covers(tab, frozen):
+        raise Stale(STALE)
+    args, where = laid_out(tab, frozen)
     place = positions(tab)
     descriptors = describe(tab)
+    rows = {row.get("key"): row for row in sheet or [] if isinstance(row, dict)}
+    changes = {key: value for key, value in (changes or {}).items() if key in rows}
 
     def put(name, value):
         at = place.get(name)
@@ -399,17 +772,33 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     if size:
         put("width", int(size["width"]))
         put("height", int(size["height"]))
-    overrides = [item for item in (args[place["override_settings_texts"]]
-                                   if place.get("override_settings_texts") is not None else []) or []
-                 if isinstance(item, str) and not item.split(":", 1)[0].strip() in ("Model", "VAE/TE")]
+    at = place.get("override_settings_texts")
+    boxed = args[at] if at is not None and 0 <= at < len(args) else []
+    settled = {name: value for name, value in (options or {}).items()}
+    settled.update(pairs(boxed))
+    for key, value in changes.items():
+        if rows[key].get("option"):
+            settled[rows[key]["name"]] = value
+    overrides = [f"{name}: {_text(value)}" for name, value in settled.items()
+                 if name not in ("Model", "VAE/TE")]
     if checkpoint:
         overrides.append(f"Model: {checkpoint}")
     if modules is not None:
         overrides.append(f"VAE/TE: {list(modules)!r}")
     put("override_settings_texts", overrides)
+    seed = -1
+    for key, value in changes.items():
+        if key == "seed":
+            seed = value
+            continue
+        # A control of Generate's, where it is now; an option, the size and the model
+        # are no control (no ``at``) and went in above, or are the caller's.
+        now = where.get(rows[key].get("at"))
+        if now is not None and 0 <= now < len(args):
+            args[now] = value
     for at, descriptor in enumerate(descriptors):
         if descriptor.get("elem_id") == SEED_IDS.get(tab):
-            args[at] = -1
+            args[at] = seed
         if descriptor.get("script") == STITCH_TITLE and tab == "txt2img":
             if descriptor.get("arg") == 0:
                 args[at] = picture is not None
