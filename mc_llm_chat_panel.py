@@ -179,7 +179,7 @@ a ``Cancellation`` object, and it holds the id of the operation the server is
 running. Stop is a request about that id now, not the closing of a generator.
 """
 
-SELECTION_ORDER = ("edit", "edit_box", "edit_image", "composer")
+SELECTION_ORDER = ("edit", "edit_box", "edit_image", "composer", "editing")
 """The order :func:`_selection_updates` answers in.
 
 The editor is redrawn from that one function by every handler that changes
@@ -200,6 +200,13 @@ the middle of a thread had to branch, because sending it again would have
 destroyed the replies that followed. That made Edit a second Branch. It is now
 what it says: the words in the thread change, the thread stays where it is, and
 what follows is a conversation whose earlier turn now says something else.
+
+The fifth is not a control: it is whether the editor is open, kept beside the
+edit row's visibility by the same answer. ``selected`` cannot say it -- paging a
+reply's versions and a refused command keep a message selected with the editor
+shut -- and the refresh bridge has to know, because a press from the Forge
+Assistant may not put away an edit somebody is in the middle of
+(:func:`_refresh_from_event`).
 """
 
 
@@ -233,6 +240,10 @@ def build() -> dict:
     # transcript that has been edited since the tap is a different transcript
     # and the nomination has to be read against the one it was made on.
     selected = gr.State(NO_SELECTION)
+    # Whether the editor is open, written with the edit row's visibility by
+    # every answer that writes it (SELECTION_ORDER): read by the refresh
+    # bridge, which leaves an edit in progress alone.
+    edit_open = gr.State(False)
     positions = gr.State(initial_map)
     # Which overlay is open, by name. Held here rather than read back off the
     # components because a Column has no value a handler can be given -- and
@@ -374,15 +385,24 @@ def build() -> dict:
             # nothing uses.
             gr.Textbox(value=_conversation_key(), visible=False, container=False,
                        elem_id=ui.ident("chat", "conversation-key"))
-            # The refresh bridge. When another window writes to the thread this
-            # tab is showing, the page store presses this, and the handler
-            # re-reads the conversation and redraws the rows. It is READ-ONLY
+            # The refresh bridge. When the Forge Assistant -- the panel, or its
+            # conversation in WanGP's studio -- writes to the thread this tab is
+            # showing, and when this tab is shown again, the page presses this,
+            # and the handler re-reads the conversation and redraws the rows
+            # (_refresh_from_event; nothing is held open). It is READ-ONLY
             # and deliberately does not go through ``_open_thread``: that lifts
             # an unanswered last message out of the thread and deletes it,
             # which is fine as something somebody asked for and catastrophic as
             # something an event triggers.
             refresh_at = gr.Textbox(value="", visible=False, container=False,
                                     elem_id=ui.ident("chat", "refresh-at"))
+            # The thread the Forge Assistant is on, written beside the refresh
+            # bridge on the first showing of this tab in a page: this tab's
+            # thread is the one the page was given when Forge built it, and a
+            # reload since puts the panel on the thread last chosen while this
+            # tab is still on that one (_follow_from_event). Empty otherwise.
+            follow_at = gr.Textbox(value="", visible=False, container=False,
+                                   elem_id=ui.ident("chat", "follow-at"))
             refresh_now = gr.Button("Refresh this conversation", visible=False,
                                     elem_id=ui.ident("chat", "refresh-now"))
             # The open bridge. A thread started or chosen in the Forge
@@ -1071,7 +1091,7 @@ def build() -> dict:
     # header and the editor describing four different conversations.
 
     selection = {"edit": edit_row, "edit_box": edit_box, "edit_image": edit_image,
-                 "composer": composer}
+                 "composer": composer, "editing": edit_open}
     view = ([transcript, positions, selected, status, header]
             + [selection[key] for key in SELECTION_ORDER] + [revision_state])
     # Two more outputs than V1, and both are hidden values rather than
@@ -1519,9 +1539,11 @@ def build() -> dict:
         event(fn=_commit_edit,
               inputs=[character, thread_state, selected, edit_box, edit_image, revision_state],
               outputs=view, queue=False)
-    cancel_edit.click(fn=lambda: (gr.update(visible=False), gr.update(value=None, visible=False),
-                                  gr.update(visible=True)),
-                      outputs=[edit_row, edit_image, composer], queue=False)
+    # Cancel puts the editor away and draws the thread as it is now: an edit
+    # keeps the revision it began on while the Forge Assistant writes to the
+    # thread (_refresh_from_event), so this is where the thread catches up.
+    cancel_edit.click(fn=_cancel_edit, inputs=[character, thread_state], outputs=view,
+                      queue=False)
 
     nominated["branch"].click(fn=_branch_at, inputs=where + [search, revision_state],
                               outputs=[threads, thread_state] + view, queue=False)
@@ -1536,8 +1558,17 @@ def build() -> dict:
     # browser's own, forwarded to this component's file input by
     # javascript/llm_studio.js -- a press that reaches Python and comes back is
     # a round trip to open a dialog that was already one tap away.
-    refresh_now.click(fn=_refresh_from_event, inputs=[character, thread_state, refresh_at],
-                      outputs=view, queue=False)
+    # Pressed by the page when the Forge Assistant has written to a thread and
+    # when this tab is shown again (_refresh_from_event). Two presses close
+    # together -- a message accepted, then its reply ended -- are both wanted,
+    # and the second is the one that draws the reply: Gradio 4.40's default
+    # drops an event fired while the last is on its way, so the latest is sent
+    # once that one answers (CHOSEN_TRIGGER).
+    refresh_now.click(fn=_follow_from_event,
+                      inputs=[character, thread_state, refresh_at, edit_open, revision_state,
+                              follow_at, search],
+                      outputs=[threads, thread_state] + view, queue=False,
+                      trigger_mode=CHOSEN_TRIGGER)
     open_now.click(fn=_open_from_event, inputs=[character, open_at, search],
                    outputs=[threads, thread_state] + view, queue=False)
     paste_now.click(fn=_attach_staged, inputs=[paste_token],
@@ -4541,7 +4572,7 @@ def _selection_updates(conversation, index: int, editing: bool = False) -> list:
     drawn in the browser from the marker :func:`_meta` puts in the bubble.
     """
     home = [gr.update(visible=False), gr.update(), gr.update(value=None, visible=False),
-            gr.update(visible=True)]
+            gr.update(visible=True), False]
     if (conversation is None or index < 0 or index >= len(conversation.messages)):
         return home
 
@@ -4554,6 +4585,9 @@ def _selection_updates(conversation, index: int, editing: bool = False) -> list:
         gr.update(value=message.text),
         _editable_picture(message) if editing else gr.update(value=None, visible=False),
         gr.update(visible=not editing),
+        # Whether the editor is open: the same fact as the edit row's
+        # visibility, as a value a handler can be given.
+        bool(editing),
     ]
 
 
@@ -4748,33 +4782,180 @@ def _conversation_key() -> str:
         return ""
 
 
-def _refresh_from_event(who, identifier, wanted=""):
-    """Redraw the thread this tab is showing. Reads; never writes.
+ELSEWHERE_REPLY = "A reply is being written in the Forge Assistant."
+"""What the status line says while a reply the Forge Assistant asked for runs in
+the thread this tab shows: the panel or the studio is writing it, and this tab
+draws it once it has ended (:func:`_refresh_from_event`)."""
 
-    What keeps one window current when the other one writes, without a polling
-    loop: an event arrives, the page store presses the hidden button, this runs
-    once. ``wanted`` is the thread the event was about, and a mismatch is not an
-    error -- the tab has moved on since, and redrawing it with somebody else's
-    conversation is the bug this check exists to prevent.
+NO_REPLY = "Your last message has no reply."
+"""What the status line says over a thread that ends with a message of yours
+nothing is answering -- the Forge Assistant's words for the same state."""
 
-    Attachment adoption is deliberately not done here. It is a write, it is a
-    write nobody asked for, and a refresh is the one path that must be
-    incapable of changing a file.
+CHANGED_WHILE_EDITING = "This thread changed elsewhere: cancel the edit to see it."
+"""What the status line says when the thread changed while the editor is open
+on one of its messages. The editor is left as it is: a Save is checked against
+the thread the edit began on, and refused if it moved."""
+
+READY = "Ready."
+"""A thread with nothing to say about it: no reply running, none failed, the
+last word not yours alone. A refresh that finds it so and the thread as this tab
+last drew it leaves the status line to whatever this tab last said there."""
+
+
+def _thread_said(key, conversation) -> tuple[str, str]:
+    """``(sentence, kind)`` for a thread drawn as it is now, from nothing pressed here.
+
+    The thread's own state, in the words the Forge Assistant uses for it: a
+    reply running in it, the reply that last failed in it and why (the
+    failure's words and amber, as in the panel and the studio), a message of
+    yours with nothing answering it, or ready.
+    """
+    import mc_llm_conversation_ops as ops
+    from prompt_master.chat.history import USER
+
+    running = ops.for_conversation(key)
+    if running is not None:
+        if running.page_id:
+            return ELSEWHERE_REPLY, "info"
+        return running.status_text or ops.PHASE_TEXT.get(running.phase, "Working…"), "info"
+    failure = ops.last_failure(key, _token(conversation))
+    if failure:
+        return failure.get("status") or ops.PHASE_TEXT[ops.FAILED], "warn"
+    messages = getattr(conversation, "messages", None) or ()
+    if messages and messages[-1].role == USER:
+        return NO_REPLY, "info"
+    return READY, "info"
+
+
+def _drawn_now(who, identifier, wanted="", edit_open=False, revision=None) -> tuple[list, bool]:
+    """:func:`_refresh_from_event`'s answer, and whether it drew the transcript again."""
+    import mc_llm_conversation_ops as ops
+    import mc_llm_conversation_store as guarded
+
+    unchanged = [gr.update()] * len(_refresh(None, ""))
+    if wanted and str(wanted).strip() and str(wanted).strip() != str(identifier or ""):
+        return unchanged, False
+    if not (who and identifier):
+        return unchanged, False
+    key = guarded.Key(character=who, thread_id=identifier)
+    running = ops.for_conversation(key)
+    if running is not None and not running.page_id:
+        return unchanged, False
+    try:
+        conversation, _ = guarded.read(_chats(), key)
+    except Exception:
+        logger.debug("Model Chain: could not re-read a thread for a refresh", exc_info=True)
+        return unchanged, False
+    token = _token(conversation)
+    moved = not guarded.matches(revision, token)
+    if edit_open:
+        return (_view_saying(CHANGED_WHILE_EDITING, "warn") if moved else unchanged), False
+    note, kind = _thread_said(key, conversation)
+    drawn = _view_saying(note, kind) if moved or note != READY else unchanged
+    if moved:
+        rows, positions = _view(conversation)
+        drawn[0], drawn[1] = rows, positions
+        drawn[4] = _heading(None, conversation)
+        drawn[-1] = token
+    return drawn, moved
+
+
+def _refresh_from_event(who, identifier, wanted="", edit_open=False, revision=None):
+    """Draw the thread this tab is showing as it is now. Reads; never writes.
+
+    What keeps this tab current when the Forge Assistant -- the panel, or its
+    conversation in WanGP's studio -- writes to the thread, with nothing held
+    open between them: the page presses the hidden button once a command of the
+    Forge Assistant's is accepted and once the reply it asked for has ended, and
+    when this tab is shown again (2026-12-08: "I expect to see content
+    reflected in both LLM studio, flyout, and the super focus mode to be in
+    sync. I don't want live connection though"). ``wanted`` is the thread the
+    press was about, and a mismatch is not an error -- the tab has moved on
+    since, and redrawing it with somebody else's conversation is the bug this
+    check exists to prevent; an empty ``wanted`` is this tab's own thread,
+    whatever it is.
+
+    It never disturbs what is being done here:
+
+    - A reply this tab asked for is drawn by its own follower, a piece at a
+      time; the file does not hold it until it ends, so a drawing from the file
+      would take it off the screen until the next piece. Left alone.
+    - An edit in progress (``edit_open``) keeps its editor, its words and the
+      revision it began on; the status line says the thread changed, and Cancel
+      draws it (:func:`_cancel_edit`).
+    - The editor, the selection and the composer are never answered: a press
+      from elsewhere puts nothing away and opens nothing.
+
+    The rows, the header and the revision are drawn only when the file has
+    moved past the one this tab last drew (``revision``). The status line is
+    said then, and whenever the thread has something to say -- a reply running
+    in it, one that failed (which changes no file), a message of yours with no
+    reply -- and is otherwise left to what this tab last said there. Attachment
+    adoption is deliberately not done here. It is a write, it is a write nobody
+    asked for, and a refresh is the one path that must be incapable of changing
+    a file.
+    """
+    return _drawn_now(who, identifier, wanted, edit_open, revision)[0]
+
+
+def _follow_from_event(who, identifier, wanted="", edit_open=False, revision=None,
+                       follow="", filter_text=""):
+    """:func:`_refresh_from_event`, the Threads list, and this tab moved onto the Forge Assistant's thread.
+
+    The list is drawn again whenever the transcript is: a thread written to
+    moves up it, and its first message names it.
+
+    This tab's thread, its rows and its revision are the ones the page was
+    given when Forge built it: a browser reload brings them back, while the
+    Forge Assistant starts on the thread last chosen on this machine. So the
+    first showing of this tab in a page writes the panel's thread in
+    ``follow``, and this tab opens it the way the open bridge does
+    (:func:`_open_from_event`: the list, the thread, the rows, remembered) --
+    one call, in the refresh's own order, so no redraw of the old thread can
+    land after it. Not when there is nothing to move from or to, nor over an
+    edit in progress or a reply this tab is drawing, nor onto a thread this
+    tab's character does not have: then it is the refresh alone.
+    """
+    import mc_llm_conversation_ops as ops
+    import mc_llm_conversation_store as guarded
+
+    wanted_thread = str(follow or "").strip()
+    moving = bool(who and wanted_thread) and wanted_thread != str(identifier or "") \
+        and not edit_open
+    if moving and identifier:
+        running = ops.for_conversation(guarded.Key(character=who, thread_id=identifier))
+        moving = running is None or bool(running.page_id)
+    conversation = _load(who, wanted_thread) if moving else None
+    if conversation is None:
+        drawn, moved = _drawn_now(who, identifier, wanted, edit_open, revision)
+        listed = _thread_rows(who, filter_text, identifier) if moved else gr.update()
+        return [listed, gr.update()] + drawn
+    _selected(who, wanted_thread)
+    note, kind = _thread_said(guarded.Key(character=who, thread_id=wanted_thread), conversation)
+    return ([_thread_rows(who, filter_text, wanted_thread), wanted_thread]
+            + _refresh(conversation, note, kind))
+
+
+def _cancel_edit(who, identifier):
+    """Put the editor away, and draw the thread as it is now.
+
+    The editor keeps the revision its edit began on (:func:`_refresh_from_event`
+    leaves an edit alone), so putting it away is where the thread is drawn
+    again: a thread that changed elsewhere while the edit was open is shown
+    then, and the next command from this tab claims the revision it shows. The
+    composer comes back as it was left -- nothing here writes the send box --
+    and a thread that cannot be read leaves the transcript as it is.
     """
     import mc_llm_conversation_store as guarded
 
-    if wanted and str(wanted).strip() and str(wanted).strip() != str(identifier or ""):
-        return [gr.update()] * len(_refresh(None, ""))
-    if not (who and identifier):
-        return _refresh(None, "Ready.")
-    try:
-        conversation, _ = guarded.read(_chats(),
-                                       guarded.Key(character=who, thread_id=identifier))
-    except Exception:
-        logger.debug("Model Chain: could not re-read %s for a refresh", identifier,
-                     exc_info=True)
-        return [gr.update()] * len(_refresh(None, ""))
-    return _refresh(conversation, conversation.title)
+    conversation = _load(who, identifier) if who and identifier else None
+    if conversation is None:
+        drawn = [gr.update()] * len(_refresh(None, ""))
+        drawn[2] = NO_SELECTION
+        drawn[5:5 + len(SELECTION_ORDER)] = _selection_updates(None, NO_SELECTION)
+        return drawn
+    note, kind = _thread_said(guarded.Key(character=who, thread_id=identifier), conversation)
+    return _refresh(conversation, note, kind)
 
 
 def _open_from_event(who, wanted, filter_text=""):

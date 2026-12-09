@@ -103,6 +103,16 @@
     // button that opens it there (mc_llm_chat_panel.py). See `openInStudio`.
     const STUDIO_OPEN_AT = "mc-llm-chat-open-at";
     const STUDIO_OPEN_NOW = "mc-llm-chat-open-now";
+    // The same tab's refresh bridge: a box for the thread that moved, a box for
+    // the thread this page's conversation is on, and the button that draws the
+    // tab's thread again (mc_llm_chat_panel.py). See `followInStudio`.
+    const STUDIO_REFRESH_AT = "mc-llm-chat-refresh-at";
+    const STUDIO_FOLLOW_AT = "mc-llm-chat-follow-at";
+    const STUDIO_REFRESH_NOW = "mc-llm-chat-refresh-now";
+    // How long the presses of one moment are gathered into one: a command
+    // accepted and the reply that ends at once, a page shown and its window
+    // focused.
+    const FOLLOW_SETTLE_MS = 250;
     // The header's and the composer's buttons are glyphs, and their words are
     // their `aria-label` and their tooltip. Two rows of words -- Workspace,
     // Focus, Send -- was most of a collapsed panel, and on a phone twice over.
@@ -666,6 +676,11 @@
         // is kept for the WanGP tab while focus lasts. See "Super Focused".
         this.studio = null;
         this.studioKept = false;
+        // LLM Studio's tab, followed: the press gathered for this moment, and
+        // whether this page has given the tab its conversation's thread yet
+        // (`studioShown`).
+        this._studioFollow = null;
+        this._studioFollowed = false;
         this.applyFocusBar();
         // Which picture Auto Attach last sent, per conversation, and which one
         // its chip's ✕ left out. See `autoAttachable` and `renderAutoChip`.
@@ -2911,6 +2926,9 @@
             this.heal();
             this.store.wake();
             if (this.state.panelOpen && !this._memoryBusy) this.readMemory();
+            // LLM Studio's tab shown again with the page: one look at its
+            // thread (`studioShown`).
+            if (inLlmStudio(this.currentWorkspace())) this.studioShown();
         });
         this.on(window, "blur", () => this.cancelGestures());
         this.on(window, "focus", () => {
@@ -2919,6 +2937,7 @@
             // window after doing something in another one -- LLM Studio in a
             // second tab, say. Rate-limited in the store.
             if (this.store && typeof this.store.look === "function") this.store.look();
+            if (inLlmStudio(this.currentWorkspace())) this.studioShown();
         });
         this.on(window, "online", () => this.store.reconcile(true));
         this.on(window, "pageshow", (event) => {
@@ -2962,6 +2981,7 @@
         // frame the screen could only show once. A hidden tab draws nothing
         // until it is looked at again.
         this.disposers.push(this.store.subscribeState((view) => {
+            this.noteReady(view);
             this.pendingView = view;
             if (this.viewFrame) return;
             this.viewFrame = window.requestAnimationFrame(() => {
@@ -2977,11 +2997,18 @@
             });
         }));
         this.disposers.push(this.host.subscribeNavigation((active) => this.navigated(active)));
+        // LLM Studio's tab follows what this page writes to a thread: a
+        // command accepted, a reply ended (`followInStudio`).
+        if (typeof this.store.onThreadMoved === "function") {
+            this.disposers.push(this.store.onThreadMoved((thread) => this.followInStudio(thread, "")));
+        }
     };
 
     /** The host's selection moved, or was read again: what follows it. */
     Shell.prototype.navigated = function (active) {
         this.noteWorkspace(active);
+        // LLM Studio's tab chosen: one look at its thread (`studioShown`).
+        if (inLlmStudio(active) && !inLlmStudio(this.workspaceBefore)) this.studioShown();
         this.applyGenerate();
         this.watchFrames();
         this.applyDock();
@@ -3806,6 +3833,8 @@
             }
             this.lastWorkspace = active;
         }
+        // What it was, for what follows a move rather than a stay (`navigated`).
+        this.workspaceBefore = this.activeWorkspace;
         this.activeWorkspace = active;
     };
 
@@ -6332,6 +6361,86 @@
         return true;
     };
 
+    /** Draw LLM Studio's Conversation tab again: once a moment, and with
+     *  nothing held open between them.
+     *
+     * "I expect to see content reflected in both LLM studio, flyout, and the
+     * super focus mode to be in sync. I don't want live connection though"
+     * (2026-12-08). The panel and the studio draw from this page's store, so
+     * they agree with each other; the tab is Gradio and heard nothing of what
+     * they wrote, so a message sent from the studio was not in the tab -- nor,
+     * after a reload, was anything since Forge built it. The tab carries a
+     * refresh bridge (`refresh-at`, `follow-at`, `refresh-now` in
+     * mc_llm_chat_panel.py), and this presses it: when the store says a thread
+     * this page wrote to has moved (a command accepted, a reply ended:
+     * `onThreadMoved`), and when the tab is shown again (`studioShown`).
+     *
+     * `thread` is the thread that moved, which the tab draws only if it shows
+     * it, or "" for whatever it shows; `follow` is the thread this page's
+     * conversation is on, given at the tab's first showing. The presses of one
+     * moment are gathered into one: two threads become any thread, and a
+     * thread to follow is kept. */
+    Shell.prototype.followInStudio = function (thread, follow) {
+        const moved = String(thread || "");
+        const pending = this._studioFollow;
+        if (pending) {
+            if (pending.thread !== moved) pending.thread = "";
+            if (follow) pending.follow = String(follow);
+            return true;
+        }
+        const next = {thread: moved, follow: String(follow || ""), timer: 0};
+        this._studioFollow = next;
+        next.timer = window.setTimeout(() => {
+            if (this._studioFollow === next) this._studioFollow = null;
+            this.pressStudioRefresh(next.thread, next.follow);
+        }, FOLLOW_SETTLE_MS);
+        return true;
+    };
+
+    /** The press itself: both boxes written as Gradio hears typing, then the
+     *  button. A page without the tab's controls -- LLM Studio not built --
+     *  presses nothing. */
+    Shell.prototype.pressStudioRefresh = function (thread, follow) {
+        const box = promptBox(STUDIO_REFRESH_AT);
+        const holder = hostElement(STUDIO_REFRESH_NOW);
+        const button = holder && (holder.tagName === "BUTTON" ? holder
+            : (typeof holder.querySelector === "function" ? holder.querySelector("button")
+                : null));
+        if (!box || !button || typeof button.click !== "function") return false;
+        publish(box, String(thread || ""));
+        // Written every time, empty or not: a thread left in it from the first
+        // showing would move the tab at every press after it.
+        const followBox = promptBox(STUDIO_FOLLOW_AT);
+        if (followBox) publish(followBox, String(follow || ""));
+        button.click();
+        return true;
+    };
+
+    /** LLM Studio's tab is on screen again -- chosen, or the page or the window
+     *  come back with it showing: one look at its thread. Its first showing in
+     *  a page gives it the thread this page's conversation is on too: the tab's
+     *  own is the one Forge built it with, which a reload brings back while the
+     *  conversation starts on the thread last chosen. Until the conversation
+     *  is ready there is no thread to give, and it is given once it is
+     *  (`noteReady`). */
+    Shell.prototype.studioShown = function () {
+        let follow = "";
+        if (!this._studioFollowed && this.store && this.store.ready) {
+            this._studioFollowed = true;
+            follow = String((this.store.selection && this.store.selection.thread) || "");
+        }
+        return this.followInStudio("", follow);
+    };
+
+    /** The conversation is ready, or said something new: LLM Studio's tab on
+     *  screen and not yet given the conversation's thread is given it now --
+     *  a page loaded onto that tab, or one chosen before the conversation was
+     *  ready. Once a page, so every other announcement costs two reads. */
+    Shell.prototype.noteReady = function (view) {
+        if (this._studioFollowed || !view || !view.ready) return;
+        if (inLlmStudio(this.currentWorkspace())) this.studioShown();
+    };
+
     Shell.prototype.setAutoAttach = function (on) {
         this.state.autoAttach = !!on;
         this._saveAutoAttach();
@@ -7749,9 +7858,8 @@
 
     Shell.prototype.applySuppression = function () {
         const view = this.store.snapshot();
-        const studio = this.activeWorkspace
-            && /llm[_-]?studio/i.test(String(this.activeWorkspace));
-        const suppress = !!studio && view.mode === "chat" && !this.state.showAnyway;
+        const studio = inLlmStudio(this.activeWorkspace);
+        const suppress = studio && view.mode === "chat" && !this.state.showAnyway;
         this.nodes.suppressed.hidden = !suppress;
         if (suppress && !this.nodes.suppressed.firstChild) {
             this.nodes.suppressed.appendChild(
@@ -8857,6 +8965,11 @@
         return PROMPT_TARGETS[workspace] || DEFAULT_PROMPT_TARGET;
     }
 
+    /** Whether a workspace is LLM Studio's tab, by its id or its name. */
+    function inLlmStudio(workspace) {
+        return !!workspace && /llm[_-]?studio/i.test(String(workspace));
+    }
+
     function hostElement(id) {
         const app = typeof gradioApp === "function" ? gradioApp() : null;
         return (app && typeof app.querySelector === "function"
@@ -9347,6 +9460,10 @@
 
     Shell.prototype.dispose = function () {
         this.stopMemory();
+        if (this._studioFollow) {
+            window.clearTimeout(this._studioFollow.timer);
+            this._studioFollow = null;
+        }
         if (this.drag && this.drag.pan && this.drag.pan.stop) this.drag.pan.stop();
         this.unlockScroll();
         window.clearTimeout(this._generateShown);

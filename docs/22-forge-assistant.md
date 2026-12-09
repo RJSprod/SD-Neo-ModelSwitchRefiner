@@ -5674,3 +5674,35 @@ button; a refusal is told, in amber.
 Verified in node (`tests/test_reply_failure_js.py`) and in Chromium on the real
 panel and store (`tests/test_assistant_layout.py`) and the studio
 (`tests/test_assistant_studio_layout.py`).
+
+## 3.70 LLM Studio follows the thread the panel and the studio write to (2026-12-08)
+
+"I expect to see content reflected in both LLM studio, flyout, and the super
+focus mode to be in sync. I don't want live connection though." docs/07 §65 is
+the whole of it; this is the page's half.
+
+**The store** says which thread moved (`onThreadMoved`). It does so when a
+command of this page's is accepted, and again when the operation it started is
+heard to end, however that is heard:
+- the feed;
+- the answer to asking after it;
+- a snapshot;
+- a server with no record of it.
+
+Each end is said once. Another page's operations say nothing.
+
+**The shell** presses LLM Studio's refresh bridge:
+- on every thread move, whether or not the tab is on screen;
+- when the tab is chosen;
+- when the window or the page comes back with the tab showing.
+
+The presses of one moment (250 ms) are one press. Both hidden boxes are written
+as typing, then the button is pressed. The first showing in a page carries the
+conversation's thread, and LLM Studio's tab moves onto it. A page loaded onto
+the tab is given it once the conversation is ready (`noteReady`).
+
+Nothing is held open: each press is one ordinary request.
+
+Verified in node (`tests/test_llm_studio_follow_js.py`), in Chromium on the real
+store and shell (`tests/test_llm_studio_follow_layout.py`), and on real Gradio
+4.40, both bundles (`tests/live/llm_studio_follow_live.py`).
