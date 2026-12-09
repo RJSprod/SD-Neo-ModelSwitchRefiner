@@ -5621,6 +5621,17 @@ one was stopped or failed. It asks for an answer to that message as it reads now
 edited or not, and the answer arrives in the same thread: your message is not
 written a second time and no copy of the thread is made.
 
+**A reply that failed says why.** A reply that fails — the model would not
+start, the server it needed was stopped, a context that will not fit — says so
+on the status line in amber, in the failure's own words: *The reply failed: …*.
+The panel and the studio say it, LLM Studio says it for a reply it sent, and the
+log has it. While the thread ends with a message of yours that nothing is
+answering, **Send again** stands at the end of the line and sends that message
+again, in the same thread. It stands beside the failure, or beside *Your last
+message has no reply.* after a reload or a reply stopped before its first word.
+The failure is said until the thread moves on: a reply that comes, an edit or a
+delete takes it away (2026-12-08: "I submitted a prompt and nothing happened").
+
 **Edit** opens the message editor — a small dialog over the panel, the one
 LLM Studio's Edit opened until 2026-12-07, when LLM Studio's moved into its send
 box's place — with the message's words in a box, **Cancel** and

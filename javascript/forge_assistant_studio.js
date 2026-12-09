@@ -354,7 +354,13 @@
         const fill = make(doc, "span", "fill");
         bar.appendChild(fill);
         bar.hidden = true;
+        // Send again, beside the line that says a reply failed and why, or that
+        // your last message has no reply (2026-12-08: "I submitted a prompt and
+        // nothing happened"): the panel's, here too.
+        const retry = button(doc, "retry", "Send again", "Send your last message again");
+        retry.hidden = true;
         status.appendChild(line);
+        status.appendChild(retry);
         status.appendChild(bar);
 
         const pictures = make(doc, "div", "pictures");
@@ -379,8 +385,8 @@
         shell.appendChild(composer);
         root.appendChild(shell);
 
-        this.nodes = {shell, who, threads, fresh, transcript, jump, status, line, bar, fill,
-                      pictures, input, send};
+        this.nodes = {shell, who, threads, fresh, transcript, jump, status, line, retry, bar,
+                      fill, pictures, input, send};
         this.wire();
     };
 
@@ -398,6 +404,7 @@
             this.showJump();
         });
         this.on(nodes.send, "click", () => this.pressSend());
+        this.on(nodes.retry, "click", () => this.sendAgain());
         this.on(nodes.input, "input", () => {
             const store = this.store();
             if (store && typeof store.setDraftText === "function") {
@@ -850,7 +857,31 @@
         }
     };
 
+    /** Send the thread's unanswered message again -- the store's, as the
+     *  panel's Send again is -- and say so when it could not be. */
+    Studio.prototype.sendAgain = function () {
+        const store = this.store();
+        if (!store || typeof store.sendAgain !== "function") return Promise.resolve(null);
+        if (this.nodes.retry) this.nodes.retry.hidden = true;
+        this.following = true;
+        return Promise.resolve(store.sendAgain()).then((outcome) => {
+            if (outcome && !outcome.ok) {
+                this.tell((outcome.error && outcome.error.message) || "That could not be sent again.",
+                          "warn");
+            }
+            return outcome;
+        }).catch((error) => {
+            this.tell((error && error.message) || "That could not be sent again.", "warn");
+            return null;
+        });
+    };
+
     Studio.prototype.renderStatus = function (view) {
+        // Send again stands beside whatever the line says, for as long as the
+        // thread ends with a message of yours that nothing is answering.
+        const retry = this.nodes.retry;
+        const offered = !!(view.ready && !view.error && view.unanswered);
+        if (retry && retry.hidden === offered) retry.hidden = !offered;
         if (!view.ready) {
             this.say(view.error || "Connecting…", view.error ? "warn" : "info");
             return;
@@ -875,6 +906,12 @@
             this.say(this.told.text, this.told.kind);
             return;
         }
+        // The thread's newest reply failed: why, in amber, until the thread
+        // moves on (the store's `failureFor`).
+        if (view.failure) {
+            this.say(view.failure.line, "warn");
+            return;
+        }
         if (view.cacheUpdate && view.selection && view.selection.thread) {
             const reading = view.cacheReading;
             this.say((reading && reading.line) || "Updating cache…", "info",
@@ -891,7 +928,7 @@
             this.say("Loading the conversation…", "info");
             return;
         }
-        this.say("", "info");
+        this.say(view.unanswered ? "Your last message has no reply." : "", "info");
     };
 
     // -- the composer ------------------------------------------------------------ //
@@ -1285,7 +1322,7 @@
         ".threads { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 8px;",
         "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
         "  border-radius: 8px; background: var(--input-background-fill, transparent); }",
-        ".new, .jump, .act, .chip, .send { cursor: pointer; border-radius: 999px;",
+        ".new, .jump, .act, .chip, .send, .retry { cursor: pointer; border-radius: 999px;",
         "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
         "  background: var(--button-secondary-background-fill, transparent); }",
         ".new { flex: 0 0 auto; height: 32px; padding: 0 12px; white-space: nowrap; }",
@@ -1364,6 +1401,8 @@
         ".status[data-kind=\"warn\"] { color: var(--color-orange-600, #c2410c); }",
         ".status[data-kind=\"error\"] { color: var(--error-text-color, #dc2626); }",
         ".status .line:empty { display: none; }",
+        ".status .retry { margin-left: 0.6em; min-height: 26px; padding: 1px 12px; font-size: inherit;",
+        "  border-color: var(--color-accent, currentColor); }",
         ".bar { position: absolute; left: 0; right: 0; bottom: -2px; height: 2px;",
         "  background: var(--border-color-primary, rgba(128, 128, 128, 0.3)); overflow: hidden; }",
         ".bar .fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",

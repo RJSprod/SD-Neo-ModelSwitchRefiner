@@ -609,7 +609,7 @@ class TestTheStylesheetCanHideThings:
                           "composer", "status", "filePicker", "launcherIcon",
                           "launcherLabel", "input", "ghost", "workspaces",
                           "picker", "editBar", "dock", "wangp", "promptNote",
-                          "context"}, hidden
+                          "context", "retry"}, hidden
 
 
 class TestOpeningAndClosing:

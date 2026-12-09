@@ -99,6 +99,35 @@ tab used to show between the queue accepting a run and llama-server answering
 -- and that gap is measured in tens of seconds on a cold model.
 """
 
+FAILED_SAYS = "The reply failed: "
+"""How a failed reply's status begins when it knows why (:func:`failed_status`)."""
+
+FAILED_WORDS = 320
+"""The most of a failure's reason a status carries, in characters.
+
+Enough for llama.cpp's projection sentence (about 150) and a refused context's
+(about 250) whole; a traceback's worth is cut with an ellipsis, and the log has
+the rest."""
+
+
+def failed_status(error: str) -> str:
+    """What a failed reply's status says: that it failed, and why.
+
+    "That did not work." was all any view said, and the reason went to the log
+    alone -- so a reply sent from the Forge Assistant's panel or the studio that
+    failed looked like nothing happening at all (2026-12-08: "I submitted a
+    prompt and nothing happened"). The reason is the failure's own words, on one
+    line, ended as a sentence; with none, the phase's line as it was.
+    """
+    reason = " ".join(str(error or "").split())
+    if not reason:
+        return PHASE_TEXT[FAILED]
+    if len(reason) > FAILED_WORDS:
+        reason = reason[:FAILED_WORDS - 1].rstrip(" ,;:") + "\u2026"
+    if not reason.endswith((".", "!", "?", "\u2026")):
+        reason += "."
+    return FAILED_SAYS + reason[0].upper() + reason[1:]
+
 # -- how a target is written back ------------------------------------------- #
 
 APPEND = "append"
@@ -314,6 +343,33 @@ def running() -> list:
                 if operation.phase not in TERMINAL]
 
 
+def last_failure(key: Key, revision) -> dict | None:
+    """The thread's newest reply, when it failed and the thread is as it left it.
+
+    What every view reads with the thread (the snapshot's ``failure``), so a
+    reply that failed is said and its message offered again wherever the
+    thread is next shown -- after a reload, in the other view, or in the panel
+    that heard the end only as the reply no longer running. "As it left it" is
+    ``revision``, the conversation's token now, against the one the failure
+    left: the reply's own write when it saved what it had written, else the one
+    it was accepted at. An edit, a delete or another reply since is a thread
+    the failure no longer describes.
+    """
+    with _guard:
+        latest = None
+        for operation in _operations.values():
+            if operation.key == key:
+                latest = operation
+        if latest is None or latest.phase != FAILED:
+            return None
+        left = latest.result_revision or latest.accepted_revision
+        if revision is None or isinstance(revision, bool) or left != revision:
+            return None
+        return {"operation_id": latest.operation_id, "action": latest.action,
+                "status": latest.status_text, "error": latest.error or None,
+                "target_index": latest.target_index, "at": latest.finished or None}
+
+
 def recoverable(key: Key | None = None) -> list:
     with _guard:
         return [item for item in _unresolved.values()
@@ -372,10 +428,12 @@ def _advance(operation: Operation, phase: str, status: str = "", error: str = ""
         if operation.phase in TERMINAL and phase not in TERMINAL:
             return
         operation.phase = phase
-        operation.status_text = status or PHASE_TEXT.get(phase, phase)
-        operation.progress = progress if isinstance(progress, dict) else None
         if error:
             operation.error = error
+        # A failure says why, in every view that shows the status (failed_status).
+        operation.status_text = status or (failed_status(operation.error) if phase == FAILED
+                                           else PHASE_TEXT.get(phase, phase))
+        operation.progress = progress if isinstance(progress, dict) else None
         operation.seq += 1
         if phase in TERMINAL:
             operation.finished = time.time()

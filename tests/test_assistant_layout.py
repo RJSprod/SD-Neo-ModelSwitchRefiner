@@ -3881,3 +3881,62 @@ def test_the_conversation_is_drawn_as_llm_studios_and_aa_sizes_it_in_view(browse
         assert errors == []
     finally:
         page.close()
+
+
+def test_a_failed_reply_is_said_in_amber_with_send_again_that_sends_it(browser):
+    """2026-12-08: "I submitted a prompt and nothing happened." The reply had
+    failed and the panel went back to "Ready." On the real panel and store: the
+    line says why, in amber; Send again stands at the line's end, the theme's
+    `min-width` on every button taken off it, beside the context meter; a press
+    sends the thread's last message again, once, and the button goes."""
+    page = open_page(browser, 1600, 900)
+    try:
+        page.evaluate("""() => { const shell = forgeAssistant.shell; shell.open();
+            shell.state.conversationExpanded = true; shell.applyChat(); }""")
+        settle(page, 2)
+        page.evaluate("""() => {
+            const store = forgeAssistant.shell.store;
+            window.sent = [];
+            // A store that has met its server, which this page has none of.
+            store.start = () => Promise.resolve();
+            store.look = () => Promise.resolve(null);
+            store.refresh = () => Promise.resolve(null);
+            store.request = (path, options) => {
+                if (path === '/commands') window.sent.push(JSON.parse(options.body));
+                return new Promise(() => {});
+            };
+            Object.assign(store, {ready: true, error: '', connected: false, sleeping: true,
+                                  everConnected: true, serverEpoch: 'e'});
+            store.selection = Object.assign({}, store.selection, {character: 'Ada', thread: 't1'});
+            const messages = [
+                {index: 0, role: 'user', text: 'Which matters more?', versions: ['a'], active: 0},
+                {index: 1, role: 'assistant', text: 'The river.', versions: ['b'], active: 0},
+                {index: 2, role: 'user', text: 'And the mill?', versions: ['c'], active: 0}];
+            store.remember(forgeAssistant.conversationKey('Ada', 't1'),
+                           {conversation: {revision: 3}, messages,
+                            failure: {operation_id: 'op-1',
+                                      status: 'The reply failed: The server would not start.'}});
+            store.announce(); }""")
+        settle(page, 3)
+        found = page.evaluate("""() => {
+            const shell = forgeAssistant.shell;
+            const status = shell.nodes.status, retry = shell.nodes.retry;
+            const box = (node) => node.getBoundingClientRect();
+            const before = {text: status.textContent, kind: status.dataset.kind,
+                            shown: !retry.hidden && box(retry).width > 0,
+                            sameRow: Math.abs(box(retry).top - box(status).top) < box(status).height,
+                            narrow: box(retry).width < 140,
+                            minWidth: getComputedStyle(retry).minWidth};
+            retry.click();
+            retry.click();
+            return {before, sent: window.sent.map((body) => [body.action, body.target]),
+                    after: {hidden: retry.hidden}}; }""")
+        before = found["before"]
+        assert before["text"] == "The reply failed: The server would not start."
+        assert before["kind"] == "warn"
+        assert before["shown"] and before["sameRow"] and before["narrow"], before
+        assert before["minWidth"] in ("0px", "0"), before
+        assert found["sent"] == [["resend_from_user", {"index": 2, "version": 0}]]
+        assert found["after"]["hidden"] is True
+    finally:
+        page.close()

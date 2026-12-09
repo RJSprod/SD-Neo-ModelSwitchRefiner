@@ -1365,6 +1365,7 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
                  "stream_cursor": feed.cursor() if cursor is None else int(cursor)},
         "selection_epoch": selection_epoch or "",
         "operation": None,
+        "failure": None,
     }
     if not key.valid:
         found["conversation"] = None
@@ -1408,6 +1409,9 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
     running = ops.for_conversation(key)
     if running is not None:
         found["operation"] = running.describe()
+    # The thread's newest reply, when it failed and nothing has changed the
+    # thread since: said, with Send again, in every view that shows it.
+    found["failure"] = ops.last_failure(key, found["conversation"]["revision"])
     found["recovery"] = [item.describe() for item in ops.recoverable(key)]
     return found
 

@@ -90,6 +90,10 @@
     // feed is held open for it, as for a reply.
     const COMPACTING = ["waiting", "preparing", "writing"];
     const TERMINAL = ["completed", "stopped", "failed", "save_failed", "interrupted"];
+    // What a failed reply says when the server gave no line of its own: the
+    // server's own begins the same way and says why (mc_llm_conversation_ops
+    // failed_status). See `failureFor`.
+    const FAILED_LINE = "The reply failed.";
 
     // WHILE THE PANEL IS OPEN AND NOTHING IS COMING, IT LOOKS NOW AND THEN.
     //
@@ -260,6 +264,7 @@
         this.mode = "";
         this.activeWorkspace = "";
         this.snapshots = new Map();      // conversationKey -> snapshot
+        this.askedAt = new Map();        // conversationKey -> when that snapshot was asked for
         this.order = [];                 // LRU of conversation keys
         this.drafts = new Map();         // conversationKey -> draft
         this.operations = new Map();     // operation id -> operation
@@ -277,6 +282,7 @@
         this.readAloud = null;
         this.error = "";
         this._pending = null;
+        this._resending = null;
         this._draftTimer = null;
         this._reconnect = null;
         this._pollTimer = null;
@@ -367,6 +373,10 @@
                                   pendingTranscripts: [], editBuffer: null},
                                  this.drafts.get(key) || {}),
             operation: this.operationFor(key),
+            // How the thread's newest reply ended, when it failed, and the
+            // message of yours nothing is answering -- what Send again sends.
+            failure: this.failureFor(key),
+            unanswered: this.unanswered(key),
             unread: this.unread.get(key) || 0,
             unreadTotal: Array.from(this.unread.values())
                 .reduce((total, count) => total + count, 0),
@@ -385,6 +395,71 @@
             if (operation.key === key && !operation.terminal) found = operation;
         });
         return found ? Object.assign({}, found) : null;
+    };
+
+    /** The thread's newest reply, when it failed: `{id, line}`, the line the
+     *  server's status for it -- "The reply failed:" and why -- or null.
+     *
+     *  2026-12-08: "I submitted a prompt and nothing happened." The reply had
+     *  failed, and the panel and the studio, which show a reply only while it
+     *  runs, went back to "Ready." the moment it ended. Two witnesses, and the
+     *  later decides: the reply's own end as this page heard it (its terminal
+     *  event, or the answer to asking after it), and the thread's snapshot,
+     *  whose `failure` is the server's word on the thread's newest reply while
+     *  nothing has changed the thread since (mc_llm_conversation_ops
+     *  last_failure) -- which is also what says it after a reload, or for a
+     *  reply this page saw end only as no longer running. */
+    Store.prototype.failureFor = function (key) {
+        if (this.operationFor(key)) return null;
+        let latest = null;
+        this.operations.forEach((operation) => {
+            if (operation && operation.key === key) latest = operation;
+        });
+        if (latest && latest.terminal && Number(latest.ended || 0) >= (this.askedAt.get(key) || 0)) {
+            return latest.phase === "failed"
+                ? {id: String(latest.id), line: String(latest.status || FAILED_LINE)} : null;
+        }
+        const shown = this.snapshots.get(key);
+        const said = shown && shown.failure;
+        if (!said || !said.operation_id) return null;
+        return {id: String(said.operation_id), line: String(said.status || FAILED_LINE)};
+    };
+
+    /** The thread's last message, when it is yours and nothing is answering it:
+     *  `{index, version}`, what Send again sends, or null. The state a failed,
+     *  stopped or interrupted reply leaves, and the server answers such a
+     *  message in place (mc_llm_conversation_ops._plan_resend). */
+    Store.prototype.unanswered = function (key) {
+        if (this.operationFor(key) || this.waiting()) return null;
+        const shown = this.snapshots.get(key);
+        const messages = shown && shown.messages;
+        if (!messages || !messages.length) return null;
+        const last = messages[messages.length - 1];
+        if (!last || last.role !== "user") return null;
+        const index = typeof last.index === "number" ? last.index : messages.length - 1;
+        return {index, version: Number(last.active) || 0};
+    };
+
+    /** Send the thread's unanswered message again (`unanswered`), once a
+     *  press: a second press while the first is on its way is the first. */
+    Store.prototype.sendAgain = function () {
+        if (this._resending) return this._resending;
+        const key = conversationKey(this.selection.character, this.selection.thread);
+        const last = this.unanswered(key);
+        if (!last) {
+            return Promise.resolve({ok: false, error: {code: "NOTHING_TO_SEND",
+                message: "There is no unanswered message of yours to send again."}});
+        }
+        const envelope = this.envelope("resend_from_user",
+                                       {target: {index: last.index, version: last.version}});
+        envelope.payload = {};
+        const sending = this.send(envelope);
+        this._resending = sending;
+        const done = () => {
+            if (this._resending === sending) this._resending = null;
+        };
+        sending.then(done, done);
+        return sending;
     };
 
     // -- the capability -------------------------------------------------- //
@@ -934,6 +1009,8 @@
         operation.terminal = !!terminal;
         operation.provisional = !terminal;
         operation.since = operation.since || Date.now();
+        // When this page heard how it ended (`failureFor`).
+        if (terminal) operation.ended = operation.ended || Date.now();
         this.operations.set(event.operation_id, operation);
         if (terminal && this._pending && this._pending.operationId === event.operation_id) {
             this._pending = null;
@@ -961,12 +1038,15 @@
         const path = "/snapshot?character=" + encodeURIComponent(character)
             + "&thread=" + encodeURIComponent(thread)
             + "&selection_epoch=" + encodeURIComponent(epoch);
+        // What the snapshot can know of is what had happened by the time it was
+        // asked for, so that is the time it is kept with (`failureFor`).
+        const asked = Date.now();
         return this.request(path).then((found) => {
             // A late answer for a selection the reader has moved away from
             // updates the cache and nothing else. It must never redraw the
             // thread they are looking at now.
             const key = conversationKey(character, thread);
-            this.remember(key, found);
+            this.remember(key, found, asked);
             this.noteOperation(key, found);
             if (epoch === this.selection.epoch) {
                 this.error = (found.error && found.error.message) || "";
@@ -980,8 +1060,9 @@
         });
     };
 
-    Store.prototype.remember = function (key, snapshot) {
+    Store.prototype.remember = function (key, snapshot, asked) {
         this.snapshots.set(key, snapshot);
+        this.askedAt.set(key, typeof asked === "number" ? asked : Date.now());
         this.order = this.order.filter((item) => item !== key);
         this.order.push(key);
         // A cache is allowed to forget a conversation. It is never allowed to
@@ -1793,6 +1874,8 @@
         known.since = known.since || Date.now();
         known.terminal = !!ended || TERMINAL.indexOf(known.phase) >= 0;
         known.provisional = !known.terminal;
+        // When this page heard how it ended (`failureFor`).
+        if (known.terminal) known.ended = known.ended || Date.now();
         this.operations.set(id, known);
         if (known.terminal && this._pending && this._pending.operationId === id) {
             this._pending = null;

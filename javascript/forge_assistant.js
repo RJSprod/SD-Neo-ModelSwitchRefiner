@@ -1199,6 +1199,16 @@
         status.setAttribute("role", "status");
         status.setAttribute("aria-live", "polite");
         statusline.appendChild(status);
+        // Send again, beside the line that says a reply failed and why, or that
+        // your last message has no reply (2026-12-08: "I submitted a prompt and
+        // nothing happened"). Shown while the thread ends with a message of
+        // yours that nothing is answering; it sends that message again.
+        const retry = element("button", "forge-assistant-retry", "Send again");
+        retry.type = "button";
+        retry.hidden = true;
+        retry.title = "Send your last message again";
+        retry.addEventListener("click", () => this.sendAgain());
+        statusline.appendChild(retry);
         const context = element("button", "forge-assistant-context");
         context.type = "button";
         context.hidden = true;
@@ -1206,6 +1216,7 @@
         statusline.appendChild(context);
         body.appendChild(statusline);
         this.nodes.status = status;
+        this.nodes.retry = retry;
         this.nodes.context = context;
 
         const composer = element("div", "forge-assistant-composer");
@@ -7716,6 +7727,26 @@
         this.say(text, kind);
     };
 
+    /** Send again, shown or not: written only when it changes, since every
+     *  render asks. */
+    Shell.prototype.showRetry = function (shown) {
+        const retry = this.nodes && this.nodes.retry;
+        if (retry && retry.hidden === !!shown) retry.hidden = !shown;
+    };
+
+    /** Send the thread's unanswered message again (the store's `sendAgain`),
+     *  and say so when it could not be. */
+    Shell.prototype.sendAgain = function () {
+        this.showRetry(false);
+        return Promise.resolve(this.store.sendAgain()).then((outcome) => {
+            if (outcome && !outcome.ok) {
+                this.tell((outcome.error && outcome.error.message)
+                    || "That could not be sent again.", "warn");
+            }
+            return outcome;
+        });
+    };
+
     Shell.prototype.applySuppression = function () {
         const view = this.store.snapshot();
         const studio = this.activeWorkspace
@@ -7740,6 +7771,7 @@
             if (node) node.hidden = suppress;
         });
         if (this.nodes.context && suppress) this.nodes.context.hidden = true;
+        if (this.nodes.retry && suppress) this.nodes.retry.hidden = true;
         // Suppression hides; it never unsubscribes, never cancels a reply and
         // never stops playback. What is behind it is still happening.
     };
@@ -9222,6 +9254,9 @@
     NS.progressLine = progressLine;
 
     Shell.prototype.renderStatus = function (view) {
+        // Send again stands beside whatever the line says, for as long as the
+        // thread ends with a message of yours that nothing is answering.
+        this.showRetry(!!(view.ready && !view.error && view.unanswered));
         if (!view.ready) {
             this.say(view.error || "Connecting…", view.error ? "warn" : "info");
             return;
@@ -9267,6 +9302,12 @@
             this.say(this.told.text, this.told.kind);
             return;
         }
+        // The thread's newest reply failed: why, in amber, until the thread
+        // moves on (the store's `failureFor`).
+        if (view.failure) {
+            this.say(view.failure.line, "warn");
+            return;
+        }
         // The conversation being read again in the background, after a change
         // of emotion or a reply started from your words. Quiet: nothing waits
         // on it until a message is sent, and
@@ -9299,7 +9340,9 @@
                 : "No conversations yet. Start one in LLM Studio.", "info");
             return;
         }
-        this.say("Ready.", "info");
+        // A message of yours with nothing answering it -- after a reload, a
+        // stop, a reply that ended in another window: Send again is beside it.
+        this.say(view.unanswered ? "Your last message has no reply." : "Ready.", "info");
     };
 
     Shell.prototype.dispose = function () {
