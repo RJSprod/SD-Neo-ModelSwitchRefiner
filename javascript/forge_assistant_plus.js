@@ -669,7 +669,8 @@
                 return;
             }
             const ids = Array.isArray(row.plus_jobs) ? row.plus_jobs : [];
-            if (!ids.length) {
+            const said = typeof row.plus_note === "string" ? row.plus_note : "";
+            if (!ids.length && !said) {
                 if (this.unhold(node)) moved = true;
                 return;
             }
@@ -688,6 +689,7 @@
                 drawn.set(id, {node: card, key});
                 return card;
             });
+            if (said) wanted.push(this.madeNothing(box, said, doc));
             Array.prototype.slice.call(box.children).forEach((child) => {
                 if (wanted.indexOf(child) !== -1) return;
                 box.removeChild(child);
@@ -702,6 +704,15 @@
         this.drawnCards = drawn;
         drawn.forEach((entry, id) => this.paintLive(id));
         if (moved) this.ask("drawn");
+    };
+
+    /** Why a reply made nothing though something was asked of it -- a macro that
+     *  needed a picture, none that makes what was asked, a check that failed
+     *  (mc_plus.keep_note) -- where its cards would be. Kept while it says the same. */
+    Cards.prototype.madeNothing = function (box, said, doc) {
+        const kept = box.querySelector(".made-nothing");
+        if (kept && kept.textContent === said) return kept;
+        return make(doc, "p", "made-nothing", said);
     };
 
     /** Nothing of Conversation+'s in this bubble. */
@@ -1598,6 +1609,9 @@
         "  background: var(--input-background-fill, transparent); font: inherit; color: inherit; }",
         ".job-prompt:focus { outline: none; border-color: var(--color-accent, currentColor); }",
         ".job-note { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
+        ".made-nothing { margin: 0; padding: 2px 0 2px 10px; font-size: 0.85em; line-height: 1.4;",
+        "  color: var(--body-text-color-subdued, inherit);",
+        "  border-left: 2px solid var(--border-color-primary, currentColor); }",
         ".job-words summary { cursor: pointer; font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         ".job-words-text { margin-top: 4px; white-space: pre-wrap; font-size: 0.9em; max-height: 12em;",
         "  overflow-y: auto; }",

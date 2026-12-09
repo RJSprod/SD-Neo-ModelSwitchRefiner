@@ -80,17 +80,29 @@ def macro(name, target="txt2img", family="krea2", kind="image", **fields):
 
 
 class Model:
-    """The model: what it is asked, and the reply it gives."""
+    """The model: what it is asked, and the reply it gives. The check Conversation+
+    asks after a reply that called nothing (``mc_plus.check_question``) is answered
+    with ``check`` and kept apart, in ``checks``: ``requests`` are the replies."""
 
-    def __init__(self, monkeypatch, reply="A reply."):
+    def __init__(self, monkeypatch, reply="A reply.", check='{"make": false}'):
         self.requests = []
+        self.checks = []
         self.reply = reply
+        self.check = check
         monkeypatch.setattr(sessions, "conversation", self.conversation)
 
     def conversation(self, request, cancel):
-        self.requests.append(request)
-        yield sessions.Event(sessions.CHUNK, self.reply)
-        yield sessions.Event(sessions.DONE, self.reply)
+        last = request.messages[-1] if request.messages else {}
+        asked = last.get("role") == "user" and str(last.get("content") or "").startswith(
+            mc_plus.CHECK_MARK)
+        (self.checks if asked else self.requests).append(request)
+        if asked and callable(self.check):
+            # A check that fails, stalls or waits: the test's own events.
+            yield from self.check(request, cancel)
+            return
+        answer = self.check if asked else self.reply
+        yield sessions.Event(sessions.CHUNK, answer)
+        yield sessions.Event(sessions.DONE, answer)
 
     @property
     def system(self):
@@ -134,6 +146,16 @@ def send(conversation, text, operation_id="op-1", attachment: bytes = b"", **ext
 
 def snapshot(conversation):
     return service.snapshot(conversation.character, conversation.identifier)
+
+
+def run(action, conversation, *, index=None, payload=None, operation_id="op-1"):
+    from test_conversation_service import envelope
+
+    outcome = service.submit(envelope(action, conversation, index=index,
+                                      payload=payload, operation_id=operation_id))
+    assert outcome["ok"], outcome
+    assert ops.drain(timeout=10), "a reply did not finish on its own thread"
+    return outcome
 
 
 class TestWhatTheModelIsTold:
@@ -392,13 +414,308 @@ class TestANamedMacroRunsAnywhere:
         Model(monkeypatch, reply="Hello!")
         with caplog.at_level(logging.INFO, logger="model_chain"):
             send(plus, "hi")
-        assert self.lines(caplog) == ["Conversation+ reply called no macro"]
+        assert self.lines(caplog) == [
+            "Conversation+ reply called no macro",
+            "Conversation+: the model is asked whether your message asked for something to "
+            "be made",
+            "Conversation+: asked again, the model said your message asks for nothing to be "
+            "made"]
 
     def test_an_ordinary_reply_is_saved_as_it_was_written(self, thread, monkeypatch, chats):
         Model(monkeypatch, reply="<macro name='x'>y")
         send(thread, "hi")
         assert chats.load("Ada", thread.identifier).messages[-1].text == "<macro name='x'>y"
         assert mc_plus.state(key_of(thread))["on"] is False
+
+
+CHOSEN = '{"make": true, "macro": "moss.image", "prompt": "a mossy stone garden"}'
+
+
+def waits_for_stop(asked=None):
+    """A check that answers nothing until it is cancelled."""
+    import time
+
+    def check(request, cancel):
+        if asked is not None:
+            asked.set()
+        while not cancel.is_set():
+            time.sleep(0.01)
+        yield sessions.Event(sessions.CANCELLED, "")
+
+    return check
+
+
+class TestTheCheck:
+    """2026-12-09, the user's second run: asked in plain words for a picture, the model
+    said twice that it was making one and wrote no call, and nothing was made and nothing
+    said why. A reply that calls nothing, where the choice was the model's, is followed
+    by one question of its own (``mc_plus.check_question``)."""
+
+    lines = staticmethod(TestANamedMacroRunsAnywhere.lines)
+
+    def test_the_macro_the_model_chooses_when_asked_is_called_at_the_replys_end(
+            self, plus, monkeypatch, chats, caplog):
+        import logging
+
+        macro("moss.image", family="moss")
+        model = Model(monkeypatch, reply="Creating a mossy garden for you now!", check=CHOSEN)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(plus, "make me a picture of a garden with moss")
+        assert chats.load("Ada", plus.identifier).messages[-1].text == (
+            'Creating a mossy garden for you now!\n\n'
+            '<macro name="moss.image">a mossy stone garden</macro>')
+        found = snapshot(plus)
+        (job_id,) = found["messages"][-1]["plus_jobs"]
+        job = found["plus"]["jobs"][job_id]
+        assert (job["macro"], job["state"], job["refine"], job["chosen"], job["draft"]) == \
+            ("moss.image", "queued", True, True, "a mossy stone garden")
+        assert job["note"] == "The reply called no macro, so the model was asked again and chose it."
+        assert "plus_note" not in found["messages"][-1]
+        assert self.lines(caplog) == [
+            "Conversation+ reply called no macro",
+            "Conversation+: the model is asked whether your message asked for something to "
+            "be made",
+            "Conversation+: asked again, the model chose @moss.image; its call was added to "
+            "the reply",
+            "Conversation+ reply called @moss.image (queued)"]
+        assert (len(model.requests), len(model.checks)) == (1, 1)
+
+    def test_under_ask_first_the_models_choice_waits_for_run(self, plus, monkeypatch):
+        macro("moss.image", family="moss")
+        mc_plus.set_state(key_of(plus), ask_first=True)
+        Model(monkeypatch, reply="On it!", check=CHOSEN)
+        send(plus, "a garden with moss")
+        found = snapshot(plus)
+        (job_id,) = found["messages"][-1]["plus_jobs"]
+        assert found["plus"]["jobs"][job_id]["state"] == "proposed"
+
+    def test_the_question_goes_after_the_reply_on_the_wire_it_was_written_from(
+            self, plus, monkeypatch):
+        macro("moss.image", family="moss")
+        model = Model(monkeypatch, reply="A garden, coming up.")
+        send(plus, "a garden with moss")
+        (reply,), (asked,) = model.requests, model.checks
+        assert asked.messages[:-2] == reply.messages
+        assert asked.messages[-2:] == [
+            {"role": "assistant", "content": "A garden, coming up."},
+            {"role": "user", "content": mc_plus.check_question()}]
+        assert asked.fields == mc_plus.check_format()
+        schema = asked.fields["response_format"]["json_schema"]["schema"]
+        assert schema["anyOf"][1]["properties"]["macro"]["enum"] == ["moss.image"]
+        # Read from the conversation's cache and never saved over it; no thinking,
+        # and nothing of the thread's sampling.
+        assert asked.conversation and asked.conversation == reply.conversation
+        assert (asked.prefilled, asked.thinking, asked.sampling, asked.injection) == \
+            (True, {}, {}, ())
+        assert (asked.max_tokens, asked.temperature) == (mc_plus.CHECK_TOKENS,
+                                                         ops.CHECK_TEMPERATURE)
+        assert [message.text for message in current(plus).messages][-1] == "A garden, coming up."
+
+    def test_a_reply_begun_on_the_wire_is_asked_after_whole(self, plus, monkeypatch):
+        import mc_llm_start_with
+
+        mc_llm_start_with.write("Ada", plus.identifier, "The garden is")
+        model = Model(monkeypatch, reply=" ready.")
+        send(plus, "a garden")
+        (reply,), (asked,) = model.requests, model.checks
+        assert reply.messages[-1]["role"] == "assistant"
+        assert asked.messages[:-2] == reply.messages[:-1]
+        assert asked.messages[-2] == {"role": "assistant", "content": "The garden is ready."}
+
+    def test_a_message_that_asks_for_nothing_is_left_as_it_was(self, plus, monkeypatch, chats):
+        macro("moss.image", family="moss")
+        Model(monkeypatch, reply="Hello to you!", check='{"make": false}')
+        send(plus, "how are you?")
+        assert chats.load("Ada", plus.identifier).messages[-1].text == "Hello to you!"
+        last = snapshot(plus)["messages"][-1]
+        assert "plus_jobs" not in last and "plus_note" not in last
+
+    def test_something_no_macro_makes_is_said_where_its_card_would_be(
+            self, plus, monkeypatch, chats, caplog):
+        import logging
+
+        macro("moss.image", family="moss")
+        Model(monkeypatch, reply="Here is your video!", check='{"make": true, "fits": false}')
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(plus, "a video of a waterfall")
+        assert chats.load("Ada", plus.identifier).messages[-1].text == "Here is your video!"
+        last = snapshot(plus)["messages"][-1]
+        assert last["plus_note"] == ops.NONE_FITS and "plus_jobs" not in last
+        assert self.lines(caplog)[-1] == ("Conversation+: asked again, the model said none of "
+                                          "your macros makes what your message asks for")
+
+    def test_its_words_are_the_draft_when_the_answer_gives_none(self, plus, monkeypatch, chats):
+        macro("moss.image", family="moss")
+        Model(monkeypatch, reply="Sure!", check='{"make": true, "macro": "moss.image"}')
+        send(plus, "a garden with moss")
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Sure!\n\n<macro name="moss.image">a garden with moss</macro>'
+
+    def test_a_picture_the_answer_names_goes_to_the_macro(self, plus, monkeypatch, chats):
+        macro("moss.edit", target="img2img", family="moss", kind="edit")
+        macro("ltx.go", target="wangp", family="ltx23", kind="frame_video")
+        Model(monkeypatch, reply="Darker it is.",
+              check='{"make": true, "macro": "moss.edit", "prompt": "darker", '
+                    '"picture": "@image.1"}')
+        send(plus, "make this darker", attachment=png())
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Darker it is.\n\n<macro name="moss.edit" picture="@image.1">darker</macro>'
+        Model(monkeypatch, reply="Rolling.",
+              check='{"make": true, "macro": "ltx.go", "prompt": "it moves", '
+                    '"picture": "@image.1"}')
+        send(plus, "now animate it", operation_id="op-2")
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Rolling.\n\n<macro name="ltx.go" first="@image.1">it moves</macro>'
+        # A macro that makes a new picture takes none.
+        macro("moss.image", family="moss")
+        Model(monkeypatch, reply="Fresh.",
+              check='{"make": true, "macro": "moss.image", "prompt": "a fox", '
+                    '"picture": "@image.1"}')
+        send(plus, "a new one", operation_id="op-3")
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Fresh.\n\n<macro name="moss.image">a fox</macro>'
+
+    def test_a_fixed_prompt_chosen_is_called_with_its_own(self, plus, monkeypatch, chats):
+        macro("moss.night", target="img2img", family="moss", kind="edit",
+              prompt={"mode": "fixed", "text": "make it night"})
+        Model(monkeypatch, reply="Night falls.",
+              check='{"make": true, "macro": "moss.night", "prompt": "night please", '
+                    '"picture": "@image.1"}')
+        send(plus, "make it night", attachment=png())
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Night falls.\n\n<macro name="moss.night" picture="@image.1"/>'
+
+    def test_a_stopped_reply_is_not_followed_by_the_check(self, plus, monkeypatch, chats):
+        asked = []
+
+        def conversation(request, cancel):
+            asked.append(request)
+            yield sessions.Event(sessions.CHUNK, "Making a")
+            yield sessions.Event(sessions.CANCELLED, "Making a")
+
+        monkeypatch.setattr(sessions, "conversation", conversation)
+        macro("moss.image", family="moss")
+        send(plus, "a fox")
+        assert len(asked) == 1
+        assert chats.load("Ada", plus.identifier).messages[-1].text == "Making a"
+
+    def test_an_answer_that_cannot_be_read_says_so(self, plus, monkeypatch, chats, caplog):
+        import logging
+
+        Model(monkeypatch, reply="Done!", check="Yes, I made it.")
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(plus, "a fox")
+        assert chats.load("Ada", plus.identifier).messages[-1].text == "Done!"
+        assert snapshot(plus)["messages"][-1]["plus_note"] == (
+            "Nothing was made: the reply called no macro, and the model's answer to whether "
+            "it should have could not be read.")
+        assert [record.levelname for record in caplog.records
+                if "could not be read" in record.getMessage()] == ["WARNING"]
+
+    def test_a_server_that_refuses_the_schema_is_asked_again_without_it(
+            self, plus, monkeypatch, chats, caplog):
+        import logging
+
+        macro("moss.image", family="moss")
+
+        def refuses_the_schema(request, cancel):
+            if request.fields:
+                yield sessions.Event(sessions.FAILED, "Server error '400 Bad Request'")
+                return
+            yield sessions.Event(sessions.DONE, CHOSEN)
+
+        model = Model(monkeypatch, reply="On it!", check=refuses_the_schema)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(plus, "a garden with moss")
+        assert [bool(asked.fields) for asked in model.checks] == [True, False]
+        assert chats.load("Ada", plus.identifier).messages[-1].text.endswith(
+            '<macro name="moss.image">a mossy stone garden</macro>')
+        assert ("Conversation+: the check was refused with its schema (Server error '400 Bad "
+                "Request'); it is asked again without one") in self.lines(caplog)
+
+    def test_a_check_that_fails_twice_says_so(self, plus, monkeypatch, chats, caplog):
+        import logging
+
+        def fails(request, cancel):
+            yield sessions.Event(sessions.FAILED, "the server went away")
+
+        model = Model(monkeypatch, reply="On it!", check=fails)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(plus, "a fox")
+        assert len(model.checks) == 2
+        assert chats.load("Ada", plus.identifier).messages[-1].text == "On it!"
+        assert snapshot(plus)["messages"][-1]["plus_note"] == (
+            "Nothing was made: the reply called no macro, and asking the model whether it "
+            "should have did not work (the model failed).")
+        assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records
+                if record.levelname == "WARNING"] == [
+            "Conversation+ could not ask the model whether your message asked for something "
+            "to be made (the server went away); nothing was made"]
+
+    def test_a_check_that_takes_too_long_is_given_up_and_said(self, plus, monkeypatch, chats):
+        monkeypatch.setattr(ops, "CHECK_LIMIT_SECONDS", 0.3)
+        model = Model(monkeypatch, reply="On it!", check=waits_for_stop())
+        send(plus, "a fox")
+        assert len(model.checks) == 1
+        assert chats.load("Ada", plus.identifier).messages[-1].text == "On it!"
+        assert snapshot(plus)["messages"][-1]["plus_note"] == (
+            "Nothing was made: the reply called no macro, and asking the model whether it "
+            "should have did not work (it took too long).")
+
+    def test_stop_ends_the_check_and_the_reply_is_saved_as_it_was(self, plus, monkeypatch, chats):
+        import threading
+
+        from test_conversation_service import envelope
+
+        asked = threading.Event()
+        model = Model(monkeypatch, reply="On it!", check=waits_for_stop(asked))
+        outcome = service.submit(envelope("send", current(plus), payload={"text": "a fox"}))
+        assert outcome["ok"], outcome
+        assert asked.wait(5), "the check was never asked"
+        assert ops.stop(outcome["operation_id"]) is True
+        assert ops.drain(timeout=10)
+        assert len(model.checks) == 1
+        assert chats.load("Ada", plus.identifier).messages[-1].text == "On it!"
+        last = snapshot(plus)["messages"][-1]
+        assert "plus_note" not in last and "plus_jobs" not in last
+
+    def test_the_status_line_says_what_is_waited_for(self, plus, monkeypatch):
+        said = []
+        advance = ops._advance
+
+        def told(operation, phase, *rest, **named):
+            said.append((phase, named.get("status", rest[0] if rest else "")))
+            return advance(operation, phase, *rest, **named)
+
+        monkeypatch.setattr(ops, "_advance", told)
+        Model(monkeypatch, reply="Hello!")
+        send(plus, "hello")
+        assert (ops.SAVING, "Checking whether to make something…") in said
+
+    def test_no_question_where_the_choice_was_not_the_models(self, plus, monkeypatch, chats):
+        macro("moss.image", family="moss")
+        model = Model(monkeypatch, reply="Sure!", check=CHOSEN)
+        send(plus, "@moss.image a fox")  # named: called with your words
+        send(plus, "another", operation_id="op-2")
+        assert len(model.checks) == 1  # plain words: asked
+        model.reply = '<macro name="moss.image">a cat</macro>'
+        send(plus, "a cat", operation_id="op-3")  # called: nothing to ask
+        mc_plus.set_state(key_of(plus), pin="moss.image")
+        model.reply = "Sure!"
+        send(plus, "a dog", operation_id="op-4")  # pinned: called with your words
+        assert len(model.checks) == 1
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Sure!\n\n<macro name="moss.image">a dog</macro>'
+
+    def test_nor_for_a_continued_reply_or_a_thread_that_is_not_conversation_plus(
+            self, plus, thread, chats, monkeypatch):
+        model = Model(monkeypatch, reply=" and more.")
+        run("continue", current(plus), index=1)
+        assert len(model.requests) == 1 and model.checks == []
+        other = chats.new("Ada")
+        chats.save(other)
+        send(other, "a fox", operation_id="op-2")
+        assert len(model.requests) == 2 and model.checks == []
 
 
 class TestTheRefineRequest:

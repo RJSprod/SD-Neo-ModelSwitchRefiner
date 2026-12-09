@@ -1792,8 +1792,10 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
 
     _advance(operation, SAVING)
     # A Conversation+ reply is saved with its calls as asked, and a call for a
-    # macro your message named that it did not call (mc_plus.settle).
-    whole = _plus_calls(plan, whole)
+    # macro your message named that it did not call (mc_plus.settle) -- or, when
+    # the choice was the model's and it called nothing, the call it gives when
+    # asked whether your message wanted something made (_plus_check).
+    whole = _plus_calls(operation, plan, whole, outcome)
     operation.text = whole
     try:
         revision = _commit(operation, plan, whole)
@@ -1827,13 +1829,31 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
     _forget_checkpoint(operation)
 
 
-def _plus_calls(plan: dict, whole: str) -> str:
-    """The text a Conversation+ reply is saved as, its calls, and the ids its jobs will
-    have: kept with the reply in the write that saves it, made into jobs once it is
-    saved. Every Conversation+ reply says in the log what it called, or that it called
-    nothing, and why when that is known (2026-12-09: a reply that called nothing left
-    no line at all). Any other reply is saved as it was written."""
-    plan["plus_calls"], plan["plus_ids"] = [], []
+CHECKING_TEXT = "Checking whether to make something…"
+"""The status while Conversation+ asks the model whether the message a reply answered
+wanted something made, the reply having called no macro (:func:`_plus_check`)."""
+
+CHECK_LIMIT_SECONDS = 90.0
+"""The most the check may take, both its tries together: the reply is saved after it."""
+
+CHECK_TEMPERATURE = 0.2
+CHECK_TOP_P = 0.9
+CHECK_WATCH_SECONDS = 0.25
+
+NONE_FITS = ("Nothing was made: none of your macros makes what was asked. Snapshot as "
+             "macro, in the Forge Assistant's ⋯ menu on Txt2Img, Img2Img or WanGP, makes "
+             "one.")
+
+
+def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COMPLETED) -> str:
+    """The text a Conversation+ reply is saved as, its calls, the ids its jobs will have,
+    and why it made nothing when something was asked of it: kept with the reply in the
+    write that saves it, made into jobs once it is saved. Every Conversation+ reply says
+    in the log what it called, or that it called nothing, and why when that is known
+    (2026-12-09: a reply that called nothing left no line at all). A reply that calls
+    nothing when the choice was the model's is followed by the check
+    (:func:`_plus_check`). Any other reply is saved as it was written."""
+    plan["plus_calls"], plan["plus_ids"], plan["plus_said"] = [], [], ""
     plus = plan.get("plus") or {}
     if not plus.get("plus"):
         return whole
@@ -1841,20 +1861,166 @@ def _plus_calls(plan: dict, whole: str) -> str:
         import mc_plus
         import mc_plus_jobs
 
+        said = []
         settled, found, notes = mc_plus.settle(whole, mentioned=plus.get("mentioned") or (),
+                                               pinned=plus.get("pinned") or "",
                                                words=plus.get("words") or "",
-                                               picture=plus.get("picture") or "")
-        plan["plus_calls"] = found
-        plan["plus_ids"] = [mc_plus_jobs.new_id() for _ in found]
+                                               picture=plus.get("picture") or "",
+                                               said=said)
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
         if not found:
             logger.info("Model Chain: Conversation+ reply called no macro")
+            if plus.get("check") and outcome == COMPLETED:
+                settled, found, checked = _plus_check(operation, plan, settled)
+                if checked:
+                    said.append(checked)
+        plan["plus_calls"] = found
+        plan["plus_ids"] = [mc_plus_jobs.new_id() for _ in found]
+        plan["plus_said"] = " ".join(said)
         return settled
     except Exception:
         logger.warning("Model Chain: a Conversation+ reply's calls could not be read",
                        exc_info=True)
         return whole
+
+
+def _plus_check(operation: Operation, plan: dict, text: str) -> tuple:
+    """``(text, calls, said)`` once the model, asked whether the message its reply
+    answered wanted something made (:func:`mc_plus.check_question`), has answered:
+    the reply with the call it chose added at its end, as a reply's own call is
+    written; or the reply as it was, with the sentence the page shows when something
+    was asked and nothing could be made.
+
+    Added on 2026-12-09, after the user's second run: asked in plain words for a
+    picture, the model said twice that it was making one and wrote no call, and
+    nothing was made and nothing said why. The question goes after the reply on the
+    wire the reply was written from, so llama-server reads only the question; its
+    answer is held to :func:`mc_plus.check_schema`, and asked once more without the
+    schema if the server refuses it. Never fails the reply, and Stop ends it."""
+    import mc_plus
+    import mc_plus_macros
+
+    if getattr(operation, "request", None) is None:
+        return text, [], ""
+    catalog = mc_plus_macros.catalog()
+    logger.info("Model Chain: Conversation+: the model is asked whether your message asked "
+                "for something to be made")
+    _advance(operation, SAVING, status=CHECKING_TEXT)
+    deadline = time.monotonic() + CHECK_LIMIT_SECONDS
+    answer, failure, why = _ask_check(operation, _check_request(operation, text, catalog),
+                                      deadline)
+    if failure == "failed" and time.monotonic() < deadline:
+        logger.info("Model Chain: Conversation+: the check was refused with its schema (%s); "
+                    "it is asked again without one", _short(why))
+        answer, failure, why = _ask_check(
+            operation, _check_request(operation, text, catalog, schema=False), deadline)
+    if failure == "stopped":
+        logger.info("Model Chain: Conversation+: the check was stopped; nothing was made")
+        return text, [], ""
+    if failure:
+        reason = "it took too long" if failure == "slow" else "the model failed"
+        logger.warning("Model Chain: Conversation+ could not ask the model whether your "
+                       "message asked for something to be made (%s); nothing was made",
+                       reason if failure == "slow" else _short(why))
+        return text, [], ("Nothing was made: the reply called no macro, and asking the "
+                          f"model whether it should have did not work ({reason}).")
+    decision = mc_plus.read_check(answer, catalog)
+    if decision["make"] is None:
+        logger.warning("Model Chain: Conversation+: the model's answer to whether your "
+                       "message asked for something to be made could not be read; nothing "
+                       "was made")
+        return text, [], ("Nothing was made: the reply called no macro, and the model's "
+                          "answer to whether it should have could not be read.")
+    if not decision["make"]:
+        logger.info("Model Chain: Conversation+: asked again, the model said your message "
+                    "asks for nothing to be made")
+        return text, [], ""
+    record = decision["macro"]
+    if record is None:
+        logger.info("Model Chain: Conversation+: asked again, the model said none of your "
+                    "macros makes what your message asks for")
+        return text, [], NONE_FITS
+    fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
+    inputs = {}
+    if decision["picture"] and record["kind"] in mc_plus_macros.NEEDS_PICTURE:
+        slot = "first" if record["kind"] == mc_plus_macros.FRAME_VIDEO else "picture"
+        inputs[slot] = decision["picture"]
+    prompt = decision["prompt"] or (plan.get("plus") or {}).get("words") or ""
+    text = text.rstrip() + "\n\n" + mc_plus.written(record["name"], prompt, inputs, fixed)
+    found = mc_plus.calls(text)
+    for call in reversed(found):
+        if call["name"] == record["name"]:
+            call["checked"] = True
+            break
+    logger.info("Model Chain: Conversation+: asked again, the model chose @%s; its call "
+                "was added to the reply", record["name"])
+    return text, found, ""
+
+
+def _stopping(operation: Operation) -> bool:
+    """Whether Stop has been pressed for ``operation``."""
+    cancel = getattr(operation, "cancel", None)
+    return bool(operation.stop_requested or (cancel is not None and cancel.is_set()))
+
+
+def _short(text) -> str:
+    """A failure's words for one log line."""
+    return " ".join(str(text or "").split())[:200] or "no reason given"
+
+
+def _check_request(operation: Operation, text: str, catalog, schema: bool = True):
+    """The check's request: the wire the reply was written from, the reply, and the
+    question -- prefilled, so its slot is not saved over the conversation's."""
+    import mc_plus
+    import mc_llm_sessions as sessions
+    from prompt_master.core.models import draw_seed
+
+    request = operation.request
+    wire = [dict(message) for message in request.messages]
+    if wire and wire[-1].get("role") == "assistant":
+        # A reply begun on the wire (Start reply with, an emotion's line): the
+        # reply itself, whole, takes its place.
+        wire.pop()
+    wire.append({"role": "assistant", "content": str(text or "")})
+    wire.append({"role": "user", "content": mc_plus.check_question()})
+    return sessions.ChatRequest(
+        messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
+        max_tokens=mc_plus.CHECK_TOKENS, seed=draw_seed(), temperature=CHECK_TEMPERATURE,
+        top_p=CHECK_TOP_P, conversation=request.conversation, prefilled=True,
+        fields=mc_plus.check_format(catalog) if schema else {})
+
+
+def _ask_check(operation: Operation, request, deadline: float) -> tuple:
+    """``(answer, failure, why)``: the check's answer, or why there is none --
+    ``"stopped"`` (Stop was pressed), ``"slow"`` (the deadline passed) or ``"failed"``
+    (the server's words in ``why``)."""
+    import mc_llm_sessions as sessions
+
+    token = sessions.Cancellation()
+    done = threading.Event()
+
+    def watch():
+        while not done.wait(CHECK_WATCH_SECONDS):
+            if _stopping(operation) or time.monotonic() >= deadline:
+                token.cancel()
+                return
+
+    threading.Thread(target=watch, name="mc-plus-check", daemon=True).start()
+    answer, failure, why = "", "", ""
+    try:
+        for event in sessions.conversation(request, token):
+            if event.kind == sessions.DONE:
+                answer = event.text or ""
+            elif event.kind == sessions.FAILED:
+                failure, why = "failed", event.text or ""
+            elif event.kind == sessions.CANCELLED:
+                failure = "stopped" if _stopping(operation) else "slow"
+    except Exception as exc:
+        failure, why = "failed", str(exc)
+    finally:
+        done.set()
+    return answer, failure, why
 
 
 def _plus_jobs(operation: Operation, plan: dict) -> None:
@@ -2054,6 +2220,10 @@ def _commit(operation: Operation, plan: dict, whole: str) -> int:
             import mc_plus
 
             mc_plus.keep_jobs(conversation, whole, plan["plus_ids"])
+        if plan.get("plus_said"):
+            import mc_plus
+
+            mc_plus.keep_note(conversation, whole, plan["plus_said"])
         conversation.retitle()
         return True
 

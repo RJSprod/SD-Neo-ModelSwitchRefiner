@@ -4975,9 +4975,11 @@ itself.
 - name a macro with `@`, and it runs -- with your words as its draft if the
   model's reply does not call it;
 - **Ask first**;
-- plain words, where the model picks and chains up to four calls a reply;
+- plain words, where the model picks and chains up to four calls a reply -- and,
+  when its reply calls none, is asked once more whether your message wanted
+  something made;
 - a fixed-prompt macro named alone, which is run without asking the model;
-- a pinned macro.
+- a pinned macro, run with your words if the reply does not call it.
 
 **Where things run.** Forge's macros run as Generate runs, one at a time, on
 Forge's own queue and progress. WanGP's go into WanGP's queue through Mini Paint
@@ -4996,12 +4998,21 @@ you turned the switch off by hand. Conversation+, the Forge Assistant's panel
 and the WanGP studio draw the cards. LLM Studio's Conversation shows the reply as
 the model wrote it.
 
-**When nothing is made, the log says why.** After every Conversation+ reply,
-`model_chain.log` has `Conversation+ reply called @name (state)` for each macro
-it runs, or `Conversation+ reply called no macro`. A call written in another form
-(a tool call, other quotes, left open) is read and saved in the asked-for form,
-and the log says so. ([docs/28 §13](docs/28-conversation-plus.md) tells how a
-MOSS-Image macro made nothing on 2026-12-09, and what changed.)
+**When nothing is made, the reply says why.** A reply that calls no macro, where
+the choice was the model's, is followed by a short question of its own: does your
+message ask for a picture or a video, and which macro makes it? The status line
+says *Checking whether to make something…* for those few seconds, and Stop ends
+it. The macro it names runs as the model's choice, so under Ask first it waits for
+**Run**. When something was asked and nothing could be made -- no macro makes it,
+the macro needs a picture your message does not carry, or the question got no
+answer -- the reply says so in a line where its cards would be.
+
+After every Conversation+ reply, `model_chain.log` has `Conversation+ reply called
+@name (state)` for each macro it runs, or `Conversation+ reply called no macro`
+and what the model said when asked again. A call written in another form (a tool
+call, other quotes, left open) is read and saved in the asked-for form, and the
+log says so. ([docs/28 §13 and §14](docs/28-conversation-plus.md) tell how a
+MOSS-Image macro made nothing twice on 2026-12-09, and what changed.)
 
 ### The Forge Assistant
 

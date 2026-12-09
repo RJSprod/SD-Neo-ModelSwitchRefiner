@@ -752,6 +752,10 @@ class ChatRequest:
     laid over the client's own off fields for this request alone. Empty is a
     reply without thinking, and a client is then called exactly as it always
     was; a reply that thinks streams its reasoning as :data:`THINKING` events."""
+    fields: dict = field(default_factory=dict)
+    """Fields of this request alone, laid over its thinking's: Conversation+'s
+    check asks for its answer in a schema (``response_format``,
+    :func:`mc_plus.check_format`). Empty is the request as it always was."""
 
 
 class _Thought:
@@ -919,8 +923,11 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         # The thread's thinking, asked only of a reply that has some, as the
         # rest: a reply without thinking calls the client as it always did.
         thinking = dict(request.thinking or {})
-        if thinking:
-            own_sampling["fields"] = thinking
+        # And this request's own fields after them (Conversation+'s check: its
+        # answer's schema), asked only of a request that has some, as the rest.
+        sent = dict(thinking, **dict(request.fields or {}))
+        if sent:
+            own_sampling["fields"] = sent
         heard = {}
         if _thinks(thinking):
             heard["on_reasoning"] = None

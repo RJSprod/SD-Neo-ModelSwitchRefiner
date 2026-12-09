@@ -5830,6 +5830,13 @@ the transcript laid out (not under a menu). `showOpen` wakes the cards, which as
 once for a Conversation+ thread, and puts them to sleep. A running job is asked after
 every two seconds while that holds, as in the room. Nothing is held open.
 
+**Why nothing was made.** A reply that made nothing, though something was asked of
+it, carries `plus_note` in the snapshot, and the cards draw it as one line where the
+cards would be, after any cards it has (`madeNothing`), here as in the room and the
+studio (docs/28 §14). It is drawn again only when it says something else. While the
+model is asked whether a reply that called nothing should have, the status line says
+*Checking whether to make something…*, from the server like every status.
+
 **⋯ → Chat → Conversation+.** A `menuitemcheckbox` after System prompt…
 (`NS.plus.threadItem`): on or off for the thread the panel is on, saved through
 Conversation+'s `/thread` route, the conversation then read again. It is absent while
@@ -5842,6 +5849,8 @@ order in the bubble, a hostile page rule, a plain thread drawn as written, a tap
 card, the ask while open and none while put away -- nor after an answer that was on
 its way when the panel was put away -- the ask on return, Ask first's typed prompt
 kept and Ctrl+Enter, Send to prompt and Send to Generate, the menu's switch, a
-picture's number, a job's new state with unchanged words, and the switch turned on
-with unchanged words. Every mutation of the panel's half fails one of these
-(docs/28 §11): eleven of the page's thirty-four.
+picture's number, a job's new state with unchanged words, the switch turned on
+with unchanged words, and a reply that made nothing saying why -- alone, after a
+card, kept across a redraw and gone with the reply it was about. Every mutation of
+the panel's half fails one of these (docs/28 §11): eleven of the page's thirty-four,
+and the four of the line that says why.
