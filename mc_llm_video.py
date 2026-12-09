@@ -42,6 +42,19 @@ A clip is cut from a **source**: a file uploaded from the page
 (:func:`receive`), or one already on this machine, such as WanGP's video
 (:func:`adopt_file`). A source is kept in the LLM data folder's cache for a
 day at most and removed as soon as its clip has been sent.
+
+**Since 2026-12-09 a video is seen once.** It is no part of a thread's *last
+picture or every picture* any more (the user: "Video takes up more space, I
+never want it to be apart of that list"): the model is shown a clip with the
+message it goes with and that message's reply, and after that it has what it
+wrote down about it (:mod:`mc_llm_video_descriptions`, :mod:`mc_llm_media`).
+So that what it writes down keeps the video's own times, every frame of a clip
+cut since then carries its time **in the source video** in its top-left corner
+(:func:`stamp`), like a camcorder's clock -- llama.cpp's own ``<x.x seconds>``
+count from the clip's start, which is not the video's time for a trimmed part.
+And a source is fingerprinted by its bytes (``Source.digest``), so the same
+video, uploaded again or found in WanGP's folder, is known for the same video
+whatever its name or folder (:func:`identity`).
 """
 
 from __future__ import annotations
@@ -376,6 +389,10 @@ class Source:
     file that is somebody else's (WanGP's video), which is never removed."""
     created: float = field(default_factory=time.time)
     scope: str = ""
+    digest: str = ""
+    """SHA-256 of the source's bytes: which video this is, whatever its name or
+    folder (:func:`identity`). Taken as an upload arrives, and read through once
+    for a file already on this machine."""
 
     def describe(self) -> dict:
         return {"source": self.token, "seconds": round(self.seconds, 3),
@@ -414,6 +431,7 @@ class Upload:
         self.folder = _new_folder()
         self.path = self.folder / SOURCE_NAME
         self.written = 0
+        self._hash = hashlib.sha256()
         self._handle = self.path.open("wb")
 
     def write(self, chunk) -> None:
@@ -424,6 +442,7 @@ class Upload:
             self.abandon()
             raise VideoError("That video is larger than 1 GB. Choose a shorter one, or a "
                              "smaller copy of it.")
+        self._hash.update(chunk)
         self._handle.write(chunk)
 
     def finish(self) -> Source:
@@ -431,7 +450,7 @@ class Upload:
         try:
             if self.written == 0:
                 raise VideoError("That file was empty.")
-            return _register(self.path, self.folder, self.scope)
+            return _register(self.path, self.folder, self.scope, self._hash.hexdigest())
         except BaseException:
             self.abandon()
             raise
@@ -464,14 +483,29 @@ def adopt_file(path, scope: str = "") -> Source:
     if not found.is_file():
         raise VideoError("That video is not there any more.")
     sweep()
-    return _register(found, None, scope)
+    return _register(found, None, scope, digest_of(found))
 
 
-def _register(path: Path, folder: Path | None, scope: str) -> Source:
+HASH_CHUNK = 1024 * 1024
+
+
+def digest_of(path) -> str:
+    """SHA-256 of a file's bytes, read through once; ``""`` when it cannot be read."""
+    found = hashlib.sha256()
+    try:
+        with Path(path).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(HASH_CHUNK), b""):
+                found.update(chunk)
+    except OSError:
+        return ""
+    return found.hexdigest()
+
+
+def _register(path: Path, folder: Path | None, scope: str, digest: str = "") -> Source:
     shown = probe(path)
     source = Source(token=secrets.token_urlsafe(18), path=path, seconds=shown["seconds"],
                     width=shown["width"], height=shown["height"], fps=shown["fps"],
-                    folder=folder, scope=str(scope or ""))
+                    folder=folder, scope=str(scope or ""), digest=str(digest or ""))
     with _guard:
         _sources[source.token] = source
         mine = sorted((found for found in _sources.values() if found.scope == source.scope),
@@ -530,10 +564,12 @@ def sweep() -> int:
 
 
 def reset() -> None:
-    """Forget every source and remove their folders. For the tests."""
+    """Forget every source and remove their folders, and what records said about
+    their clips. For the tests."""
     with _guard:
         for token in list(_sources):
             _forget_source_locked(token)
+    forget_metas()
 
 
 # --------------------------------------------------------------------------- #
@@ -684,6 +720,11 @@ class Clip:
     source_seconds: float
     preview: str = ""
     """The contact sheet as a ``data:`` URL, for the composer's chip."""
+    source_digest: str = ""
+    """The source's fingerprint (``Source.digest``): with the clip's start and
+    frames, which part of which video this is (:func:`identity`)."""
+    clock: bool = False
+    """Whether every frame carries its time in the source video (:func:`stamp`)."""
 
     @property
     def clip(self) -> Path:
@@ -694,11 +735,16 @@ class Clip:
         return self.folder / SHEET_NAME
 
     def meta(self) -> dict:
-        return {"kind": "video", "version": META_VERSION, "fps": FPS,
-                "seconds": round(self.seconds, 3), "frames": self.frames,
-                "width": self.width, "height": self.height, "tokens": self.tokens,
-                "start": round(self.start, 3), "end": round(self.end, 3),
-                "source_seconds": round(self.source_seconds, 3)}
+        found = {"kind": "video", "version": META_VERSION, "fps": FPS,
+                 "seconds": round(self.seconds, 3), "frames": self.frames,
+                 "width": self.width, "height": self.height, "tokens": self.tokens,
+                 "start": round(self.start, 3), "end": round(self.end, 3),
+                 "source_seconds": round(self.source_seconds, 3)}
+        if self.source_digest:
+            found["source"] = self.source_digest
+        if self.clock:
+            found["clock"] = True
+        return found
 
     def describe(self) -> dict:
         found = self.meta()
@@ -793,6 +839,9 @@ def cut(found: Source, start, end, factor: int = FACTOR, cancel=None,
         pictures.append(pictures[0])
     shown = pictures[0].size
     width, height = frame_size(shown[0], shown[1], len(pictures), factor)
+    # Sized once, then each frame stamped with its time in the video at the size
+    # the model reads it: the sheet is drawn from the same frames.
+    pictures = stamped(pictures, start, width, height)
     folder = _new_folder()
     try:
         _write_clip(folder / CLIP_NAME, pictures, width, height)
@@ -801,7 +850,8 @@ def cut(found: Source, start, end, factor: int = FACTOR, cancel=None,
         clip = Clip(folder=folder, seconds=len(pictures) / FPS, frames=len(pictures),
                     width=width, height=height,
                     tokens=tokens(width, height, len(pictures), factor), start=start,
-                    end=start + len(pictures) / FPS, source_seconds=found.seconds)
+                    end=start + len(pictures) / FPS, source_seconds=found.seconds,
+                    source_digest=str(getattr(found, "digest", "") or ""), clock=True)
         sheet = _sheet(pictures, clip)
         (folder / SHEET_NAME).write_bytes(sheet)
         clip.preview = "data:image/jpeg;base64," + base64.b64encode(sheet).decode("ascii")
@@ -838,6 +888,54 @@ def _write_clip(path: Path, pictures, width: int, height: int) -> None:
             container.mux(packet)
     finally:
         container.close()
+
+
+def stamped(pictures, start: float, width: int, height: int) -> list:
+    """The frames at the size they are written, each with its time in the video:
+    frame *k* of a clip starting at ``start`` is ``start + k / FPS``.
+
+    One decoded frame can stand at several places -- a source slower than two
+    frames a second, or a clip shorter than a second -- and each place has its
+    own time, so each is a copy stamped with its own; the frame is sized once."""
+    from PIL import Image
+
+    sized: dict = {}
+    made = []
+    for index, picture in enumerate(pictures):
+        found = sized.get(id(picture))
+        if found is None:
+            found = picture if picture.size == (width, height) else picture.resize(
+                (width, height), Image.Resampling.LANCZOS)
+            sized[id(picture)] = found
+        made.append(stamp(found.copy(), start + index / FPS))
+    return made
+
+
+STAMP_HEIGHT = 0.06
+"""The clock's text, as a share of the frame's height: about 19 pixels on a
+320-pixel frame, which the model reads and which covers little of the picture."""
+
+
+def stamp(picture, seconds: float):
+    """``picture`` with ``seconds`` -- its time in the video -- drawn in its
+    top-left corner, white on a dark box, like a camcorder's clock."""
+    from PIL import ImageDraw
+
+    width, height = picture.size
+    size = max(int(round(height * STAMP_HEIGHT)), 10)
+    font = _font(size)
+    text = _clock(seconds)
+    canvas = ImageDraw.Draw(picture)
+    margin = max(size // 4, 2)
+    try:
+        left, top, right, bottom = canvas.textbbox((0, 0), text, font=font)
+    except Exception:
+        left, top, right, bottom = 0, 0, len(text) * size // 2, size
+    box = (margin, margin, margin + (right - left) + 2 * margin,
+           margin + (bottom - top) + 2 * margin)
+    canvas.rectangle(box, fill=(0, 0, 0))
+    canvas.text((2 * margin - left, 2 * margin - top), text, font=font, fill=(255, 255, 255))
+    return picture
 
 
 def _clock(seconds: float) -> str:
@@ -981,10 +1079,88 @@ def clip_of(recorded) -> Path | None:
     return found[0] if found is not None else None
 
 
+_metas: dict = {}
+_metas_guard = threading.Lock()
+META_TTL = 30.0
+"""How long what a record says about its clip is remembered. A kept clip never
+changes -- it is named by its bytes -- but its files are the user's to remove,
+and a prompt asks after every picture of a thread several times a reply."""
+METAS_KEPT = 512
+
+
 def meta_of(recorded) -> dict | None:
     """What a video record says about its clip, or ``None``."""
-    found = _video_of(recorded)
-    return found[1] if found is not None else None
+    name = str(recorded or "")
+    now = time.monotonic()
+    with _metas_guard:
+        held = _metas.get(name)
+    if held is not None and now - held[0] < META_TTL:
+        return dict(held[1]) if held[1] is not None else None
+    found = _video_of(name)
+    meta = found[1] if found is not None else None
+    with _metas_guard:
+        _metas[name] = (now, meta)
+        while len(_metas) > METAS_KEPT:
+            _metas.pop(next(iter(_metas)))
+    return dict(meta) if meta is not None else None
+
+
+def forget_metas() -> None:
+    """Forget what records said about their clips. For the tests."""
+    with _metas_guard:
+        _metas.clear()
+
+
+def identity(recorded, meta: dict | None = None) -> str:
+    """Which part of which video a record's clip is, for the description library
+    (:mod:`mc_llm_video_descriptions`): its source's fingerprint, where the part
+    starts to the half second and how many frames it has -- the same file,
+    uploaded again or found in another folder, cut to the same part, is the same
+    video. A clip cut before sources were fingerprinted is known by its own bytes
+    (its record's name). ``""`` for a record that is not a video's."""
+    meta = meta if meta is not None else meta_of(recorded)
+    if not meta:
+        return ""
+    source = str(meta.get("source") or "")
+    if source:
+        try:
+            start = round(float(meta.get("start") or 0.0) * FPS) / FPS
+            frames = int(meta.get("frames") or 0)
+        except (TypeError, ValueError):
+            start, frames = 0.0, 0
+        return f"{source}:{start:.1f}:{frames}"
+    # A clip cut before fingerprints, by its own record; a clip not kept yet has
+    # none, and is no video the library can know.
+    name = Path(str(recorded or "")).stem
+    return "clip:" + name if name else ""
+
+
+def planned_identity(found: Source, start, end) -> str:
+    """The :func:`identity` the clip of ``start`` .. ``end`` of a source will have,
+    before it is cut: what the trimmer asks the description library about. ``""``
+    for a source from before sources were fingerprinted."""
+    digest = str(getattr(found, "digest", "") or "")
+    if not digest:
+        return ""
+    start, end = span(start, end, getattr(found, "seconds", 0.0))
+    return identity("", {"source": digest, "start": start, "frames": frames_for(end - start)})
+
+
+def span_words(meta: dict | None) -> str:
+    """Where a clip is in its video, as a person reads it: ``0:20-0:40`` and, when
+    it is part of a longer video, ``of 1:30``."""
+    if not meta:
+        return ""
+    try:
+        start = float(meta.get("start") or 0.0)
+        end = float(meta.get("end") or start)
+        whole = float(meta.get("source_seconds") or 0.0)
+    except (TypeError, ValueError):
+        return ""
+    said = f"{_clock(start)}–{_clock(end)}"
+    if whole > 0 and (start > 0.25 or end < whole - 0.75):
+        said += f" of {_clock(whole)}"
+    return said
 
 
 def is_video(message) -> bool:
@@ -1162,7 +1338,7 @@ def url_tokens(url, factor: int = FACTOR) -> int:
 
 __all__ = ["DEFAULT_SECONDS", "FPS", "MAX_SECONDS", "MAX_SIDE", "Clip", "Source",
            "VideoError", "adopt_file", "as_video_parts", "capability", "carries_video",
-           "clip_of", "clip_url", "cut", "discard_source", "estimate", "frame_size",
-           "is_video", "keep", "message_tokens", "meta_of", "probe", "readable", "receive",
-           "refusal", "request_url", "smart_resize", "source", "span", "sweep", "tokens",
-           "url_tokens"]
+           "clip_of", "clip_url", "cut", "digest_of", "discard_source", "estimate",
+           "frame_size", "identity", "is_video", "keep", "message_tokens", "meta_of", "probe",
+           "readable", "receive", "refusal", "request_url", "smart_resize", "source", "span",
+           "span_words", "stamp", "stamped", "sweep", "tokens", "url_tokens"]

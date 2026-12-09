@@ -232,21 +232,34 @@ class TestSent:
         assert model.asked == []
         assert staging.resolve(held.token) is held and held.video.folder.is_dir()
 
-    def test_an_earlier_video_goes_as_its_sheet_when_video_cannot_be_read_now(
-            self, chats, model, readable, tmp_path):
+    @pytest.mark.parametrize("now", ["", "Video needs ffmpeg."], ids=["reads video", "cannot"])
+    def test_an_earlier_video_goes_as_what_was_written_down_about_it(
+            self, chats, model, readable, tmp_path, now):
+        """Translated on 2026-12-09, when a video came to be seen once ("Video takes up
+        more space, I never want it to be apart of that list of everything or even
+        last"): an earlier video went as its sheet when the model running could not read
+        video, and as its clip when it could. It goes as what the character wrote down
+        about it either way -- never as a picture, and never refused."""
         conversation = chats.new("Ada")
         chats.save(conversation)
         assert send(conversation, "watch", "v-1", staged_clip(tmp_path).token)["ok"]
-        readable["text"] = "Video needs ffmpeg."
+        readable["text"] = now
 
         assert send(conversation, "and now?", "v-2")["ok"], "a reply is never refused for it"
 
         request = model.asked[-1]
-        assert parts(request) == ["image_url"] and request.needs_video is False
-        assert urls(request, "image_url")[0].startswith("data:image/jpeg;base64,")
+        assert parts(request) == [] and request.needs_video is False
+        first = [message for message in request.messages if message["role"] == "user"][0]
+        assert isinstance(first["content"], str)
+        assert "What you saw:\nI watched it." in first["content"]
+        assert first["content"].endswith("watch")
 
-    def test_a_video_is_one_picture_for_the_threads_last_picture(self, chats, model, readable,
-                                                                 tmp_path):
+    def test_a_video_is_no_part_of_the_threads_last_or_every_picture(self, chats, model,
+                                                                     readable, tmp_path):
+        """Translated on 2026-12-09: a video was one picture for the thread's last
+        picture, and taken the still's place. It is none now: the last picture is the
+        still, and the video goes with its own message besides; after its reply, every
+        picture is the still alone."""
         from prompt_master.chat.history import ASSISTANT, USER
 
         conversation = chats.new("Ada")
@@ -255,11 +268,13 @@ class TestSent:
         chats.save(conversation)
 
         assert send(conversation, "then a video", "v-1", staged_clip(tmp_path).token)["ok"]
-        assert parts(model.asked[-1]) == ["input_video"], "the video is the last picture"
+        replied = [request for request in model.asked if not request.prefilled][-1]
+        assert parts(replied) == ["image_url", "input_video"], \
+            "the still is the last picture, and the video goes with its message besides"
 
         window_module.set_pictures("Ada", conversation.identifier, window_module.EVERY)
         assert send(conversation, "both?", "v-2")["ok"]
-        assert parts(model.asked[-1]) == ["image_url", "input_video"]
+        assert parts(model.asked[-1]) == ["image_url"], "the video is what was written down"
 
     def test_the_pictures_line_counts_what_went_as_video(self, chats, model, readable, tmp_path,
                                                          caplog):
@@ -267,19 +282,49 @@ class TestSent:
         chats.save(conversation)
         with caplog.at_level(logging.INFO, logger="model_chain"):
             assert send(conversation, "watch", "v-1", staged_clip(tmp_path).token)["ok"]
-        lines = [record.getMessage() for record in caplog.records if "1 as video" in
-                 record.getMessage()]
+        lines = [record.getMessage() for record in caplog.records
+                 if "the video your message carries as its clip" in record.getMessage()]
         assert lines, [record.getMessage() for record in caplog.records]
+        assert "0 of the thread's 0 pictures sent" in lines[0], \
+            "a video is not counted among the thread's pictures"
 
-    def test_the_cache_and_the_look_ahead_send_the_clip_as_the_reply_did(
+    def test_stop_showing_counts_the_pictures_it_put_out_of_view_and_no_video(
             self, chats, model, readable, tmp_path):
+        import io
+
+        conversation = chats.new("Ada")
+        chats.save(conversation)
+        assert send(conversation, "watch", "v-1", staged_clip(tmp_path).token)["ok"]
+        buffer = io.BytesIO()
+        picture().save(buffer, format="PNG")
+        assert send(conversation, "and this", "v-2",
+                    staging.stage(buffer.getvalue(), "still.png").token)["ok"]
+
+        assert submit("set_pictures", conversation, {"sight": "now"}, "v-3")["ok"]
+
+        shown = ops.context_reading(key_of(conversation))["pictures"]
+        assert shown["out_of_view"] == 1, "a video is no picture put out of view"
+        assert shown["sight"] == 4
+
+    def test_the_cache_and_the_look_ahead_send_the_video_as_the_next_message_will(
+            self, chats, model, readable, tmp_path):
+        """Translated on 2026-12-09: the cache update read the thread with the clip, as
+        the reply had. After the reply, the thread's next prompt begins with your next
+        message, which carries what the character wrote down about the video, so that is
+        what the update reads -- and so its cache is the next message's."""
         conversation = chats.new("Ada")
         chats.save(conversation)
         assert send(conversation, "watch", "v-1", staged_clip(tmp_path).token)["ok"]
 
         asked = ops._thread_request(key_of(conversation))
 
-        assert asked.needs_video is True and parts(asked) == ["input_video"]
+        assert asked.needs_video is False and parts(asked) == []
+        assert "What you saw:\nI watched it." in asked.messages[1]["content"]
+
+        assert send(conversation, "and then?", "v-2")["ok"]
+        nxt = model.asked[-1]
+        assert nxt.messages[:len(asked.messages)] == asked.messages, \
+            "the next message's prompt begins with what the update read"
 
 
 class TestEdited:
@@ -362,12 +407,18 @@ class TestCounted:
         assert ops._picture_tokens(messages[2], STILL) == clip.tokens
         assert ops._picture_tokens(messages[0], STILL) == STILL
 
-    def test_the_meter_charges_a_carried_video_its_clip(self, chats, model, readable, tmp_path):
+    def test_the_meter_charges_a_video_without_a_reply_its_clip(self, chats, readable,
+                                                                 tmp_path):
+        """Translated on 2026-12-09: the meter charged the clip after its reply. Now it
+        charges the clip only while the message that carries it has no reply -- what
+        Send again would send -- and after that what the character wrote down."""
+        from prompt_master.chat.history import USER
+
+        clip = cut_clip(tmp_path)
         conversation = chats.new("Ada")
+        conversation.append(USER, "watch", image_name="beach.mp4",
+                            image_path=video.keep(clip, "Ada"))
         chats.save(conversation)
-        held = staged_clip(tmp_path)
-        clip = held.video
-        assert send(conversation, "watch", "v-1", held.token)["ok"]
         key = key_of(conversation)
 
         as_video = ops.context_reading(key)["used"]
@@ -377,6 +428,43 @@ class TestCounted:
 
         assert clip.tokens != STILL
         assert as_video - as_sheet == clip.tokens - STILL
+
+    def test_after_its_reply_the_meter_charges_what_was_written_down(self, chats, model,
+                                                                     readable, tmp_path):
+        conversation = chats.new("Ada")
+        chats.save(conversation)
+        held = staged_clip(tmp_path)
+        clip = held.video
+        assert send(conversation, "watch", "v-1", held.token)["ok"]
+        key = key_of(conversation)
+
+        described = ops.context_reading(key)["used"]
+        readable["text"] = "The model running reads pictures but not video."
+        ops._readings.clear()
+        assert ops.context_reading(key)["used"] == described, \
+            "what was written down is words, whatever the model reads"
+        assert described < clip.tokens
+
+    def test_the_window_moves_by_what_the_next_request_carries(self, chats, model, readable,
+                                                               tmp_path):
+        """Looking ahead after the reply that watched it, the window counts the video
+        as the next message will send it -- what was written down -- and not as the
+        clip that went once."""
+        conversation = chats.new("Ada")
+        chats.save(conversation)
+        assert send(conversation, "watch", "v-1", staged_clip(tmp_path).token)["ok"]
+        key = key_of(conversation)
+        history = list(current(conversation).messages)
+
+        def total(**named):
+            found, _extra, _counter = ops._windowed(
+                key, history, ops._character("Ada"), ops._persona(), reply_limit=64,
+                every=False, emotion="", steer="", persist=False, **named)
+            return found.total
+
+        ahead = total(ahead=True)
+        assert ahead == total(ahead=True, spent=True)
+        assert total(ahead=True, spent=False) > ahead, "the clip costs more than its words"
 
     def test_a_requests_count_reads_a_clips_cost_off_its_header(self, history):
         clip, messages = history
@@ -703,15 +791,19 @@ class TestTheComposer:
                                          held.token):
             pass
         assert ops.drain(timeout=10)
-        assert parts(model.asked[-1]) == ["input_video"]
+        replies = [request for request in model.asked if not request.prefilled]
+        assert parts(replies[-1]) == ["input_video"]
 
         # The token stays in the page's State; the chip Send emptied sends nothing.
         for _ in mc_llm_chat_panel._send("Ada", conversation.identifier, "and?", None, None,
                                          held.token):
             pass
         assert ops.drain(timeout=10)
-        assert len(model.asked) == 2 and parts(model.asked[-1]) == ["input_video"], \
-            "the earlier video goes as the thread's last picture, not as a new attachment"
+        replies = [request for request in model.asked if not request.prefilled]
+        # Translated on 2026-12-09: the earlier video went as the thread's last picture.
+        # It goes as what the character wrote down about it now (mc_llm_media).
+        assert len(replies) == 2 and parts(replies[-1]) == [], \
+            "the earlier video goes as what was written down, not as a new attachment"
         thread = chats.load("Ada", conversation.identifier).messages
         assert [bool(message.image_path) for message in thread] == [True, False, False, False]
 

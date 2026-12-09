@@ -227,7 +227,8 @@ def start(key, keep_tokens: int, summary_tokens: int) -> dict:
     every = ops._every_picture(key)
     cut, _ = mc_llm_window.keep_latest(history, window, counter, keep_tokens, every)
     first = mc_llm_window.start_of(window, history)
-    span = history[first:cut]
+    # A video is summarized from what the character wrote down about it.
+    span = ops._as_sent(key, history)[first:cut]
     if not any(message.text.strip() for message in span):
         raise Refused("Nothing older than that is being sent now. Keep fewer tokens to "
                       "compact more of the conversation.")

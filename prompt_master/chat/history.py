@@ -36,6 +36,8 @@ from .characters import safe_stem
 
 USER = "user"
 ASSISTANT = "assistant"
+SHOWN_AS = ("look", "again", "description")
+"""How a turn's video may have reached the model: see :attr:`Message.shown_as`."""
 
 # What a chat is called before anything has been said in it.
 UNTITLED = "New chat"
@@ -72,6 +74,17 @@ class Message:
     :func:`mc_llm_attachments.adopt`. A message never has both.
     """
     image_name: str = ""
+    shown_as: str = ""
+    """How this turn's video reached the model, chosen when it was sent (the
+    extension's ``mc_llm_media``): ``"look"`` -- the video itself, nobody had
+    described it yet; ``"again"`` -- the video itself, asked for by ``.again``
+    over a description there was; ``"description"`` -- what the character wrote
+    down about it last time, in its place. Empty for a turn with no video, and
+    for one sent before there was a choice, which was shown the video.
+
+    Kept with the turn so that its own reply, regenerated or continued, is shown
+    what the first one was: a description written after the first reply must not
+    turn a regenerate of it into a reply about the description."""
 
     @property
     def text(self) -> str:
@@ -113,6 +126,10 @@ class Message:
             written["image_path"] = self.image_path
         elif self.image:
             written["image"] = self.image
+        # Written only when there is one, so a chat without videos keeps the
+        # exact shape it had.
+        if self.shown_as:
+            written["shown_as"] = self.shown_as
         return written
 
     @classmethod
@@ -125,10 +142,12 @@ class Message:
         active = data.get("active", 0)
         active = active if isinstance(active, int) and 0 <= active < len(versions) else 0
         role = ASSISTANT if str(data.get("role")) == ASSISTANT else USER
+        shown_as = str(data.get("shown_as", "") or "")
         return cls(role=role, versions=versions, active=active,
                    image_path=str(data.get("image_path", "")),
                    image=str(data.get("image", "")),
-                   image_name=str(data.get("image_name", "")))
+                   image_name=str(data.get("image_name", "")),
+                   shown_as=shown_as if shown_as in SHOWN_AS else "")
 
 
 def _revision_of(data: dict) -> tuple[int, bool]:
@@ -235,9 +254,10 @@ class Conversation:
     # ── editing ──────────────────────────────────────────────────────────────
 
     def append(self, role: str, text: str = "", image: str = "", image_name: str = "",
-               image_path: str = "") -> Message:
+               image_path: str = "", shown_as: str = "") -> Message:
         message = Message(role=role, versions=[text], image=image, image_name=image_name,
-                          image_path=image_path)
+                          image_path=image_path,
+                          shown_as=shown_as if shown_as in SHOWN_AS else "")
         self.messages.append(message)
         self.retitle()
         return message

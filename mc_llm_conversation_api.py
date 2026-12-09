@@ -256,6 +256,15 @@ def commands(body: dict) -> tuple[dict, int]:
     return outcome, status
 
 
+async def _off_loop(call, *args):
+    """``call(*args)`` on Starlette's thread pool, or here where there is none."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+    except ImportError:                              # pragma: no cover - tests
+        return call(*args)
+    return await run_in_threadpool(call, *args)
+
+
 def snapshot(character: str, thread: str, selection_epoch: str = "",
              cursor: int | None = None) -> dict:
     return service.snapshot(character, thread, selection_epoch, cursor)
@@ -737,7 +746,10 @@ def install(_demo=None, app=None) -> bool:
         except Refused as exc:
             return _refusal(exc)
         try:
-            payload, status = commands(body)
+            # Off the event loop: a message that names a video a macro made has
+            # it cut before it is saved (mc_llm_media), and a blocking read in a
+            # coroutine holds up every other request this server is answering.
+            payload, status = await _off_loop(commands, body)
             return _json(payload, status)
         except Exception:
             return _failed("a conversation command failed", "That could not be done.")

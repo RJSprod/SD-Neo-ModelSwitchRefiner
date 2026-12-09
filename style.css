@@ -3314,6 +3314,105 @@
     white-space: normal;
 }
 
+/* What the character saw in a video (mc_llm_media): a box under the reply
+   that watched it, dashed where the thinking box is solid -- it is what the
+   character keeps of the video, not the model's working -- folded shut, with
+   Edit and Delete (llm_studio.js, mc_media.js). */
+#mc-llm-studio .mc-llm-saw {
+    border: 1px dashed var(--border-color-primary, currentColor);
+    border-radius: 0.6em;
+    color: var(--body-text-color-subdued, inherit);
+    display: block;
+    font-size: 0.92em;
+    margin: 0.65em 0 0.1em;
+    min-width: min(16em, 100%);
+    overflow: hidden;
+}
+
+#mc-llm-studio .mc-llm-saw > .mc-llm-saw-head {
+    align-items: center;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: flex;
+    gap: 0.55em;
+    list-style: none;
+    min-height: 2.75rem;
+    padding: 0.35em 0.8em;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+#mc-llm-studio .mc-llm-saw > .mc-llm-saw-head::-webkit-details-marker {
+    display: none;
+}
+
+#mc-llm-studio .mc-llm-saw-mark {
+    border-bottom: 0.14em solid currentColor;
+    border-right: 0.14em solid currentColor;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    height: 0.5em;
+    margin: 0 0.1em;
+    transform: rotate(-45deg);
+    transition: transform 0.15s ease;
+    width: 0.5em;
+}
+
+#mc-llm-studio .mc-llm-saw[open] .mc-llm-saw-mark {
+    transform: rotate(45deg);
+}
+
+#mc-llm-studio .mc-llm-saw-label {
+    font-weight: 600;
+}
+
+#mc-llm-studio .mc-llm-saw-span {
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+    opacity: 0.75;
+    white-space: nowrap;
+}
+
+#mc-llm-studio .mc-llm-saw-text {
+    border-top: 1px dashed var(--border-color-primary, currentColor);
+    line-height: 1.5;
+    max-height: min(24em, 40vh);
+    overflow-y: auto;
+    padding: 0.55em 0.8em 0.4em;
+    white-space: pre-wrap;
+}
+
+#mc-llm-studio .mc-llm-saw-actions {
+    display: flex;
+    gap: 0.4em;
+    padding: 0 0.8em 0.6em;
+}
+
+#mc-llm-studio .mc-llm-saw-action {
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.9rem;
+    padding: 0 0.9em;
+    user-select: none;
+}
+
+#mc-llm-studio .mc-llm-saw-action:hover,
+#mc-llm-studio .mc-llm-saw-action:focus-visible {
+    border-color: var(--color-accent, currentColor);
+    outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #mc-llm-studio .mc-llm-saw-mark {
+        transition: none;
+    }
+}
+
 /* Still thinking: the header's word breathes, the way the status line's dot
    does. Still under reduced motion. */
 #mc-llm-studio .mc-llm-thinking[data-mc-thinking="live"] .mc-llm-thinking-label {
@@ -10478,6 +10577,99 @@
     border-bottom-left-radius: 0.35em;
 }
 
+/* What the character saw in a video (mc_llm_media, mc_media.js): under the
+   reply that watched it, dashed, folded shut, with Edit and Delete -- as LLM
+   Studio draws it. */
+.forge-assistant-saw {
+    border: 1px dashed var(--border-color-primary, currentColor);
+    border-radius: 0.6em;
+    color: var(--body-text-color-subdued, inherit);
+    display: block;
+    font-size: 0.92em;
+    margin: 0.6em 0 0.1em;
+    min-width: min(14em, 100%);
+    overflow: hidden;
+}
+
+.forge-assistant-saw > .forge-assistant-saw-head {
+    align-items: center;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: flex;
+    gap: 0.55em;
+    list-style: none;
+    min-height: 2.75rem;
+    padding: 0.35em 0.75em;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.forge-assistant-saw > .forge-assistant-saw-head::-webkit-details-marker {
+    display: none;
+}
+
+.forge-assistant-saw-mark {
+    border-bottom: 0.14em solid currentColor;
+    border-right: 0.14em solid currentColor;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    height: 0.5em;
+    margin: 0 0.1em;
+    transform: rotate(-45deg);
+    transition: transform 0.15s ease;
+    width: 0.5em;
+}
+
+.forge-assistant-saw[open] .forge-assistant-saw-mark {
+    transform: rotate(45deg);
+}
+
+.forge-assistant-saw-label {
+    font-weight: 600;
+}
+
+.forge-assistant-saw-span {
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+    opacity: 0.75;
+    white-space: nowrap;
+}
+
+.forge-assistant-saw-text {
+    border-top: 1px dashed var(--border-color-primary, currentColor);
+    line-height: 1.5;
+    max-height: min(22em, 40vh);
+    overflow-y: auto;
+    padding: 0.5em 0.75em 0.4em;
+    white-space: pre-wrap;
+}
+
+.forge-assistant-saw-actions {
+    display: flex;
+    gap: 0.4em;
+    padding: 0 0.75em 0.55em;
+}
+
+.forge-assistant-saw-actions > button {
+    background: transparent;
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: 999px;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    min-height: 1.9rem;
+    min-width: 0;
+    padding: 0 0.9em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .forge-assistant-saw-mark {
+        transition: none;
+    }
+}
+
 /* A reply's thinking (mc_llm_thinking): a box of its own above the answer,
    outlined and faintly tinted from the accent, quieter than the answer -- as
    LLM Studio draws it. Its header is the whole of its top row and the height
@@ -15481,6 +15673,70 @@ div.form > div.mc-lv-launch {
     flex: 0 0 auto;
     color: var(--body-text-color-subdued, inherit);
     font-size: 13px;
+}
+/* A part the conversation's character has watched before: what it wrote down
+   is sent in the video's place, unless Watch it again is on (mc_llm_media). */
+.mc-video-described {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm, 4px);
+    border: 1px solid var(--border-color-primary, transparent);
+    color: var(--body-text-color, inherit);
+    font-size: 13px;
+    line-height: 1.4;
+}
+.mc-video-described[hidden] { display: none; }
+.mc-video-described-text { flex: 1 1 14em; min-width: 0; }
+.mc-sheet .mc-video-again {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    min-width: 0;
+    padding: 4px 6px;
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-sm, 4px);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.mc-sheet .mc-video-again:focus-visible {
+    outline: 2px solid var(--color-accent, currentColor);
+    outline-offset: 2px;
+}
+.mc-video-again-track {
+    position: relative;
+    display: inline-block;
+    width: 30px;
+    height: 18px;
+    flex: 0 0 auto;
+    border-radius: 9px;
+    background: var(--border-color-primary, currentColor);
+    transition: background-color 0.15s;
+}
+.mc-video-again-knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--background-fill-primary, #fff);
+    transition: transform 0.15s;
+}
+.mc-video-again[aria-checked="true"] .mc-video-again-track {
+    background: var(--color-accent, currentColor);
+}
+.mc-video-again[aria-checked="true"] .mc-video-again-knob { transform: translateX(12px); }
+@media (prefers-reduced-motion: reduce) {
+    .mc-video-again-track, .mc-video-again-knob { transition: none; }
 }
 .mc-video-sending {
     position: relative;

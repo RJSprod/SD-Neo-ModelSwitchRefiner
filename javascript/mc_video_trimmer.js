@@ -17,6 +17,13 @@
  *   window.mcVideoTrimmer.open({file})          a video picked from this device
  *   window.mcVideoTrimmer.open({wangp: {src}})  WanGP's gallery video
  *
+ * with `character` (the panel's and the studio's) or `thread` (LLM Studio's)
+ * beside either: whose conversation the clip goes to. A part of a video that
+ * character has watched before is sent as what it wrote down about it
+ * (mc_llm_media), and the trimmer says so, with a switch to have it watched
+ * again instead (asked on 2026-12-09: "some sort of operation ... that says
+ * reanalyze this rather than using the existing description").
+ *
  * resolves with the staged clip -- ``{token, name, kind: "VIDEO", video:
  * {seconds, frames, tokens, preview, ...}}``, sent with a message as a staged
  * picture's token is -- or with ``{refused: sentence}`` when no video can be
@@ -43,6 +50,8 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
     const CLASS = "mc-video";
 
     const CAPABILITY_DEADLINE = 10000;
+    const DESCRIBED_DEADLINE = 10000;
+    const DESCRIBED_WAIT = 400;               // ms after the part last moved
     const WANGP_DEADLINE = 30000;
     const CUT_DEADLINE = 180000;
     const UPLOAD_BASE = 60000;
@@ -264,11 +273,20 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
                    WANGP_DEADLINE, "WanGP's video was not found in time.");
     }
 
-    function cut(source, start, end, name) {
+    function cut(source, start, end, name, look) {
         return ask("/" + encodeURIComponent(source) + "/cut",
                    {method: "POST", headers: {"content-type": "application/json"},
-                    body: JSON.stringify({start, end, name: name || "Video"})},
+                    body: JSON.stringify({start, end, name: name || "Video", look: !!look})},
                    CUT_DEADLINE, "The clip was not cut in time.");
+    }
+
+    /** Whether the conversation's character has written down what it saw in
+     *  this part of this video: `{described: {...} | null}`. */
+    function described(source, start, end, whose) {
+        return ask("/" + encodeURIComponent(source) + "/described",
+                   {method: "POST", headers: {"content-type": "application/json"},
+                    body: JSON.stringify(Object.assign({start, end}, whose || {}))},
+                   DESCRIBED_DEADLINE, "The library did not answer in time.");
     }
 
     function giveUp(source) {
@@ -348,6 +366,11 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
         this.wanted = null;
         this.cutting = false;
         this.result = null;
+        // What the library says of the chosen part, and the switch over it.
+        this.described = null;
+        this.look = false;
+        this.describedTimer = 0;
+        this.describedAsked = "";
     }
 
     Trimmer.prototype.build = function () {
@@ -397,6 +420,21 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
         const cost = el("div", CLASS + "-cost");
         cost.setAttribute("role", "status");
         root.appendChild(cost);
+        const known = el("div", CLASS + "-described");
+        known.hidden = true;
+        const knownText = el("span", CLASS + "-described-text");
+        const again = el("button", CLASS + "-again");
+        again.type = "button";
+        again.setAttribute("role", "switch");
+        again.setAttribute("aria-checked", "false");
+        const againTrack = el("span", CLASS + "-again-track");
+        againTrack.setAttribute("aria-hidden", "true");
+        againTrack.appendChild(el("span", CLASS + "-again-knob"));
+        again.appendChild(againTrack);
+        again.appendChild(el("span", CLASS + "-again-label", "Watch it again"));
+        known.appendChild(knownText);
+        known.appendChild(again);
+        root.appendChild(known);
         const sending = el("div", CLASS + "-sending");
         const sendingText = el("span", CLASS + "-sending-text");
         const sendingBar = el("span", CLASS + "-sending-bar");
@@ -418,8 +456,8 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
         this.sheet.end.appendChild(use);
 
         Object.assign(this, {root, stage, video, note, track, rail, band, head, first, last,
-                             from, span, to, cost, sending, sendingText, sendingBar, play,
-                             cancel, use});
+                             from, span, to, cost, known, knownText, again, sending, sendingText,
+                             sendingBar, play, cancel, use});
         this.wire();
     };
 
@@ -447,6 +485,10 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
             handle.addEventListener("keydown", (event) => this.key(event, handle === this.first));
         });
         this.play.addEventListener("click", () => this.togglePlay());
+        this.again.addEventListener("click", () => {
+            this.look = !this.look;
+            this.drawDescribed();
+        });
         this.cancel.addEventListener("click", () => this.sheet.request("cancel"));
         this.use.addEventListener("click", () => this.confirm());
     };
@@ -502,6 +544,51 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
         this.use.disabled = this.waiting || !(this.duration > 0 && chosen > 0)
             || !!this.sourceError;
         this.drawHead();
+        this.askDescribed();
+    };
+
+    /** Whose conversation the clip goes to, as the library is asked about it. */
+    Trimmer.prototype.whose = function () {
+        const options = this.options;
+        if (options.character) return {character: String(options.character)};
+        if (options.thread) return {thread: String(options.thread)};
+        return {};
+    };
+
+    /** Ask the library about the chosen part once it has stopped moving, and
+     *  only when the part or the video changed since the last answer. */
+    Trimmer.prototype.askDescribed = function () {
+        if (!this.source || !this.source.source || this.done) return;
+        const asked = [this.source.source, Math.round(this.start * 2) / 2,
+                       Math.round((this.end - this.start) * 2) / 2].join(":");
+        if (asked === this.describedAsked) return;
+        if (this.describedTimer) window.clearTimeout(this.describedTimer);
+        this.describedTimer = window.setTimeout(() => {
+            this.describedTimer = 0;
+            if (this.done || !this.source) return;
+            this.describedAsked = asked;
+            described(this.source.source, this.start, this.end, this.whose()).then((found) => {
+                if (this.done || asked !== this.describedAsked) return;
+                this.described = (found && found.described) || null;
+                this.drawDescribed();
+            }, () => {
+                // Not knowing is not knowing: the server decides at the send.
+                if (asked === this.describedAsked) this.describedAsked = "";
+            });
+        }, DESCRIBED_WAIT);
+    };
+
+    Trimmer.prototype.drawDescribed = function () {
+        const found = this.described;
+        this.known.hidden = !found;
+        if (!found) return;
+        const who = String(found.character || "The character");
+        this.knownText.textContent = this.look
+            ? who + " watches this part again, and writes down what it sees over what was written."
+            : "Already described by " + who + ": what was written down is sent in the "
+              + "video's place.";
+        this.again.setAttribute("aria-checked", this.look ? "true" : "false");
+        this.known.dataset.look = this.look ? "true" : "false";
     };
 
     Trimmer.prototype.drawHead = function () {
@@ -717,7 +804,7 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
             this.cutting = true;
             return cut(this.source.source, this.start, this.end,
                        this.options.name || (this.options.file && this.options.file.name)
-                       || "Video");
+                       || "Video", this.look && !!this.described);
         }).then((staged) => {
             this.cutting = false;
             this.source = null;            // let go of by the server with the cut
@@ -749,6 +836,7 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
     Trimmer.prototype.close = function () {
         this.done = true;
         this.pause();
+        if (this.describedTimer) window.clearTimeout(this.describedTimer);
         if (this.transfer) this.transfer.abort();
         // A video being cut is the cut's until it answers (above): giving it up
         // under the cut would race the cut's own read of it.

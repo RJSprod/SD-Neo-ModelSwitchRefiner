@@ -135,8 +135,10 @@ WANGP_NAMES = {"num_inference_steps": "steps", "video_length": "frames", "guidan
 """A word for the model beside some of WanGP's keys."""
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
-RESERVED = ("image", "video", "output", "step")
-"""First parts a name may not have: they are how the conversation names its pictures."""
+RESERVED = ("image", "video", "output", "step", "media")
+"""First parts a name may not have, being the conversation's own words: ``@image.N``,
+``@video.N``, ``@output.last``, ``@step.K``, and ``@media``, the list of the thread's
+pictures and videos (:mod:`mc_llm_media`)."""
 MAX_LABEL = 120
 MAX_GUIDE = 6000
 MAX_FIXED = 6000

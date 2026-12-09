@@ -2793,6 +2793,17 @@
         // `headerClick`.
         this.on(nodes.panel, "click", (event) => this.headerClick(event));
 
+        // @media, @image and @video list the thread's pictures and videos
+        // (mc_media.js), before the box's own keys: Enter chooses there.
+        withMedia(nodes.input, {
+            whose: () => {
+                const view = this.store && typeof this.store.snapshot === "function"
+                    ? this.store.snapshot() : null;
+                const selection = (view && view.selection) || {};
+                return {character: selection.character || "", thread: selection.thread || ""};
+            },
+            holder: () => nodes.input.parentNode,
+        });
         this.on(nodes.input, "input", () => this.typed());
         this.on(nodes.input, "keydown", (event) => this.composerKey(event));
         this.on(nodes.input, "paste", (event) => this.paste(event));
@@ -7486,7 +7497,10 @@
         }
         const view = this.store.snapshot();
         const key = NS.conversationKey(view.selection.character, view.selection.thread);
-        return trimmer.open(what).then((staged) => {
+        // Whose conversation the clip goes to: a part its character watched
+        // before is sent as what it wrote down, and the trimmer says so.
+        const asked = Object.assign({character: view.selection.character || ""}, what || {});
+        return trimmer.open(asked).then((staged) => {
             if (!staged) return null;
             if (staged.refused) {
                 say(staged.refused, "warn");
@@ -8119,10 +8133,14 @@
         const revision = conversation.conversation && conversation.conversation.revision;
         // Whether a reply's calls show by name (Conversation+) is part of what was drawn.
         const macros = !!(NS.plus && typeof NS.plus.plusOn === "function" && NS.plus.plusOn(view));
+        // And what a character wrote down about a video, which comes after the
+        // reply it follows is saved -- the same revision, the same words -- and
+        // changes when it is edited or deleted (mc_llm_media).
         const fingerprint = JSON.stringify([revision, macros,
             rows.map((row) => [row.index, row.role, row.text, row.active,
                                (row.versions || []).length, !!row.provisional,
-                               row.thinking || "", (row.plus_jobs || []).join(",")])]);
+                               row.thinking || "", (row.plus_jobs || []).join(","),
+                               sawMark(row.saw)])]);
         if (fingerprint === this.lastRendered) {
             this.renderPlus(view);
             this.pin(wasFollowing);
@@ -8524,6 +8542,8 @@
         const text = element("div", "forge-assistant-text");
         text.innerHTML = drawWords(this.wordsOf(row));
         node.appendChild(text);
+        const saw = this.sawFold(row);
+        if (saw) node.appendChild(saw);
         if (row.provisional) node.classList.add("forge-assistant-provisional");
         if (row.attachment) node.appendChild(this.figure(row.attachment));
         const bar = this.actions(row, view);
@@ -8605,7 +8625,80 @@
             if (made) node.insertBefore(made, text || node.firstChild);
         }
         if (text) text.innerHTML = drawWords(this.wordsOf(row));
+        this.keepSaw(node, row, text);
         node.classList.toggle("forge-assistant-provisional", !!row.provisional);
+    };
+
+    // -- What a character saw in a video ------------------------------------- //
+    //
+    // Under a reply to a message of yours with a video: what the character wrote
+    // down about it once it had watched it (mc_llm_media, mc_media.js) -- what
+    // the next messages carry in the video's place. Folded shut, with Edit and
+    // Delete; deleted, the video is watched again the next time it is attached.
+
+    Shell.prototype.sawFold = function (row) {
+        const media = window.mcMedia;
+        if (!media || typeof media.sawFold !== "function" || !row || row.role !== "assistant"
+            || !row.saw || row.provisional) return null;
+        const made = media.sawFold(document, row.saw, {
+            prefix: "forge-assistant",
+            changed: () => this.lookAgain(),
+            failed: (said) => this.tell(said, "warn"),
+        });
+        if (made) {
+            made.setAttribute("data-saw-mark", sawMark(row.saw));
+            keepSawOpen(this, made, row.saw.id);
+        }
+        return made;
+    };
+
+    /** A box stays open or shut as the reader left it while the page lives --
+     *  through every bubble made again when the thread moves on. */
+    function keepSawOpen(owner, made, id) {
+        const open = owner.sawOpen || (owner.sawOpen = new Set());
+        const name = String(id);
+        if (open.has(name)) made.open = true;
+        made.addEventListener("toggle", () => {
+            if (made.open) open.add(name);
+            else open.delete(name);
+        });
+    }
+    NS.keepSawOpen = keepSawOpen;
+
+    /** A reply's box as its description now is: kept as it is -- open or shut
+     *  as the reader left it -- while the description is the same. */
+    Shell.prototype.keepSaw = function (node, row, text) {
+        const held = Array.prototype.find.call(node.children || [], (child) =>
+            child.classList && child.classList.contains("forge-assistant-saw")) || null;
+        const saw = row && row.role === "assistant" && !row.provisional ? row.saw : null;
+        const mark = saw ? sawMark(saw) : "";
+        if (held && held.getAttribute("data-saw-mark") === mark) return;
+        const made = this.sawFold(row);
+        if (held && made) {
+            made.open = held.open;
+            node.replaceChild(made, held);
+        } else if (held) {
+            node.removeChild(held);
+        } else if (made) {
+            const after = text ? text.nextSibling : null;
+            node.insertBefore(made, after);
+        }
+    };
+
+    /** Which description a box shows, as it stood: its id and when it changed. */
+    function sawMark(saw) {
+        return saw ? String(saw.id) + ":" + String(saw.changed || saw.written || "") : "";
+    }
+    NS.sawMark = sawMark;
+
+    /** The conversation read again: a description edited or deleted. */
+    Shell.prototype.lookAgain = function () {
+        const store = this.store;
+        if (!store || typeof store.look !== "function") return;
+        try {
+            const looked = store.look();
+            if (looked && typeof looked.catch === "function") looked.catch(() => null);
+        } catch (error) { /* the next look brings it */ }
     };
 
     // -- Conversation+'s cards ---------------------------------------------------- //
@@ -8709,6 +8802,27 @@
         const box = host.shadowRoot && host.shadowRoot.querySelector(".jobs");
         return box ? {box, host} : null;
     };
+
+    /** The @media list on `input` (mc_media.js) -- at once when the page has
+     *  the module, else at the box's first focus or key: Forge loads this file
+     *  before that one. */
+    function withMedia(input, options) {
+        const now = () => {
+            const media = window.mcMedia;
+            return media && typeof media.attach === "function" ? media.attach(input, options) : null;
+        };
+        if (!input || now()) return;
+        const later = () => {
+            const made = now();
+            if (!made) return;
+            input.removeEventListener("focus", later);
+            input.removeEventListener("input", later);
+            made.update();
+        };
+        input.addEventListener("focus", later);
+        input.addEventListener("input", later);
+    }
+    NS.withMedia = withMedia;
 
     /** "Thinking…" while the answer has not begun, "Thinking" after. */
     function thinkingHeading(row) {

@@ -208,8 +208,8 @@ alone, and is told none of it.
 **Pictures are numbered.** Every picture that enters the thread gets a number
 in arrival order: yours and those the macros make, `@image.N`. Videos are
 numbered apart, `@video.N`. Each of your messages that carries a picture is sent
-with `[@image.N]` before its text (`labelled`, on a copy of the message: the
-thread itself is unchanged). `@output.last` is the newest picture a macro made.
+with `[@image.N]` before its text, and one that carries a video with `[@video.N]`
+since §18 (`labelled`, on a copy of the message: the thread itself is unchanged). `@output.last` is the newest picture a macro made.
 `@step.K` is the picture of the K-th call in the same reply.
 
 A Conversation+ thread keeps each picture you send whole
@@ -994,3 +994,34 @@ now takes a moment.
 and Mini Paint's code; Mini Paint's journal says what it asked WanGP and why
 WanGP could not say. A WanGP whose bridge is older than 1.17.0 cannot say which
 model it chose last; the page's model still reaches it.
+
+## 18. A video is a video, and @media is the conversation's (2026-12-09)
+
+> "I need a new tool, something like @media ... Once a video is generated, the only
+> way for the model to see it should be with the @media tool"; "I don't plan to have
+> any macro by the title of image. So I really wanted to reserve that for this use
+> case."
+
+The list, the names that attach, a video seen once and what the character saw are
+every conversation's (docs/07 §68, docs/22 §3.74). What changed in Conversation+:
+
+- **Videos are counted on their own.** `labelled` numbered every attachment of
+  yours as a picture, so a video went to the model as `[@image.N]` and could be
+  handed to a macro as a picture. It reads a video as `[@video.N]` now, numbered
+  with the videos (`VIDEO_LABEL`, `number_videos`), and neither `decide` nor the
+  jobs' fallback picture (`_plus_jobs`) ever gives a macro a video. The snapshot's
+  view says `plus_video` beside `plus_picture`, and the badge on your message says
+  `@video.N` for a video (`paintBadge`), as it says `@image.N` for a picture.
+- **A number a macro's output had is kept** when a message names it and it is kept
+  with your pictures (`alias`): a picture a macro made stays `@image.N`, and a video
+  a macro made, cut when it is first named, stays `@video.N`.
+- **`media` is reserved** beside `image`, `video`, `output` and `step`: no macro may
+  be called `media` or `media.anything`, and one saved under it before is never what
+  `@media` names (`mc_plus.RESERVED`).
+- **The room's @ list** offers the macros and `@output.last`, and stands aside for
+  `@media`, `@image` and `@video`, which open the conversation's own list with its
+  pictures.
+
+A macro-made video reaches the model only when a message names it: its job's line
+tells the model what was made, and its card shows it, but nothing is shown to the
+model unasked.

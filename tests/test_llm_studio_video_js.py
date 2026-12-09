@@ -144,6 +144,24 @@ class TestAVideoPicked:
         assert found["pressed"] == 1
         assert found["said"] == []
 
+    def test_the_trimmer_is_told_whose_conversation_the_clip_goes_to(self):
+        """By the thread on screen, which the library is asked about: a part its
+        character watched before goes as what it wrote down about it."""
+        found = page("""
+            const transcript = page.appendChild(make("div", "mc-llm-chat-transcript"));
+            const marker = transcript.appendChild(make("span"));
+            marker.className = "mc-llm-meta";
+            marker.setAttribute("data-mc-key", "t-42:abc123");
+            pick(composer, VIDEO);
+            await settled();
+            console.log(JSON.stringify({opened}));
+        """, trimmer=r"""{
+            open(what) { opened.push({name: what.name, thread: what.thread}); return answer; },
+            isVideo(file) { return /^video\//.test(file.type || ""); },
+        }""")
+
+        assert found["opened"] == [{"name": "clip.mp4", "thread": "t-42"}]
+
     def test_wired_twice_it_is_taken_once(self):
         found = page("""
             loaded.forEach((fn) => fn());

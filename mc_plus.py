@@ -56,7 +56,10 @@ NOTES_KEY = "plus_notes"
 sentence by the digest of its text, as its jobs are, which the page shows where its
 cards would be (:func:`keep_note`)."""
 
-RESERVED = ("image", "video", "output", "step")
+RESERVED = ("image", "video", "output", "step", "media")
+"""First parts that name no macro, being the conversation's own words: as
+:data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
+macro saved before one was reserved is never what ``@media`` names."""
 MENTION = re.compile(r"(?<![\w@.])@([a-z0-9][a-z0-9._-]{0,47})(?![\w-])", re.IGNORECASE)
 CALL = re.compile(r"<macro\b(?P<attrs>[^<>]*?)(?:/>|>(?P<body>(?:(?!<macro\b).)*?)</macro\s*>)",
                   re.IGNORECASE | re.DOTALL)
@@ -76,6 +79,7 @@ GENERIC_TOOLS = ("macro", "run_macro", "call_macro", "use_macro", "macros")
 PROMPT_KEYS = ("prompt", "text", "description", "input")
 REFERENCE = re.compile(r"^@(?:(image)\.(\d{1,4})|(output)\.last|(step)\.(\d{1,2}))$", re.IGNORECASE)
 PICTURE_LABEL = "[@image.{n}]"
+VIDEO_LABEL = "[@video.{n}]"
 INPUTS = ("picture", "first", "last")
 CALL_WORDS = ("name", "prompt") + INPUTS
 """A call's own attributes; every other is a setting it changes (``steps="40"``)."""
@@ -272,6 +276,36 @@ def number_videos(key, records) -> dict:
     return _number(key, "videos", "next_video", records)
 
 
+def alias(key, kind: str, record: str, number: int) -> None:
+    """Give ``record`` the thread's number ``number`` when it has none: a picture or
+    video a macro made, kept again with your pictures as a message names it
+    (:mod:`mc_llm_media`), is still ``@image.N`` or ``@video.N``."""
+    field_name = "videos" if kind == "video" else "pictures"
+    record = str(record or "")
+    if not record or number < 1:
+        return
+    with _lock:
+        data = _read()
+        name = thread_key(key.character, key.thread_id)
+        found = data["threads"].get(name) or _blank()
+        numbers = dict(found.get(field_name) or {})
+        if record in numbers:
+            return
+        numbers[record] = int(number)
+        found[field_name] = numbers
+        data["threads"][name] = found
+        _write(data)
+
+
+def _is_video_record(record: str) -> bool:
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.meta_of(record) is not None
+    except Exception:
+        return False
+
+
 def picture_record(key, number: int) -> str:
     """The record of picture ``@image.number`` in a thread, or ``""``."""
     for record, found in state(key)["pictures"].items():
@@ -282,20 +316,29 @@ def picture_record(key, number: int) -> str:
 
 def labelled(key, history) -> list:
     """``history`` as the model reads it in a Conversation+ thread: each of your
-    messages that holds a picture begins with its number, ``[@image.N]``. Copies: the
-    thread's own messages are never changed."""
+    messages that holds a picture begins with its number, ``[@image.N]``, and one that
+    holds a video with the video's, ``[@video.N]`` (2026-12-09: a video is a video,
+    numbered as one, never a picture). Copies: the thread's own messages are never
+    changed."""
     if not is_plus(key):
         return list(history)
-    pictured = [message.image_path for message in history
-                if getattr(message, "role", "") == "user" and getattr(message, "image_path", "")]
-    numbers = number_pictures(key, pictured) if pictured else {}
+    records = [message.image_path for message in history
+               if getattr(message, "role", "") == "user" and getattr(message, "image_path", "")]
+    videos = [record for record in records if _is_video_record(record)]
+    pictures = [record for record in records if record not in videos]
+    numbers = number_pictures(key, pictures) if pictures else {}
+    video_numbers = number_videos(key, videos) if videos else {}
     shown = []
     for message in history:
         record = getattr(message, "image_path", "") if getattr(message, "role", "") == "user" else ""
-        if record and record in numbers:
+        label = ""
+        if record and record in video_numbers:
+            label = VIDEO_LABEL.format(n=video_numbers[record])
+        elif record and record in numbers:
+            label = PICTURE_LABEL.format(n=numbers[record])
+        if label:
             copied = copy.copy(message)
             copied.versions = list(message.versions)
-            label = PICTURE_LABEL.format(n=numbers[record])
             copied.text = (label + " " + str(message.text or "")).strip()
             shown.append(copied)
         else:
@@ -900,7 +943,7 @@ def decide(key, history, target_kind: str) -> dict:
         return found
     named = mentions(last.text)
     picture = ""
-    if getattr(last, "image_path", ""):
+    if getattr(last, "image_path", "") and not _is_video_record(last.image_path):
         picture = "@image.%d" % number_pictures(key, [last.image_path])[last.image_path]
     found.update(mentioned=list(named), words=your_words(last.text), picture=picture)
     if not named and settings["pin"] and mc_plus_macros.get(settings["pin"]) is not None:

@@ -546,6 +546,18 @@ def test_a_picture_of_yours_carries_its_number(page):
     assert page.evaluate("$('.bubble.mine .badge').textContent") == "@image.2"
 
 
+def test_a_video_of_yours_carries_its_own_number(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {}},
+        [{"index": 0, "role": "user", "text": "Watch this", "plus_video": 3},
+         {"index": 1, "role": "assistant", "text": "Done."}]])
+    settle(page, 120)
+    badge = page.evaluate("(() => { const b = $('.bubble.mine .badge'); "
+                          "return [b.textContent, b.title]; })()")
+    assert badge == ["@video.3", "Name this video in a message as @video.3"]
+
+
 def test_the_reply_offers_copy_alone_and_copies_its_words_without_markup(page):
     page.evaluate("""() => Object.defineProperty(navigator, "clipboard", {configurable: true, value: {
         writeText(text) { calls.push(["copied", text]); return Promise.resolve(); }}})""")

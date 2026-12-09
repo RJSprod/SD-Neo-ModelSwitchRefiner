@@ -263,6 +263,14 @@ def _cost(message: Message, still: bool = False) -> int:
     return len(message.text) + 32 + extra
 
 
+def _is_video(message: Message) -> bool:
+    """Whether a message's still is a video clip read back for the request (the
+    extension's ``mc_llm_video``): a ``data:video/`` URL. A video is no part of
+    the newest-picture or every-picture choice -- the one a request carries goes
+    whatever that choice keeps."""
+    return str(message.image or "").strip().lower().startswith("data:video/")
+
+
 def _fit(messages: list[Message], budget: int, every: bool = False) -> list[Message]:
     """The newest messages that fit, oldest-first. The last one always does.
 
@@ -272,8 +280,10 @@ def _fit(messages: list[Message], budget: int, every: bool = False) -> list[Mess
     Only the pictures sent as stills are charged as stills -- the newest, or
     every one when ``every`` is set (:func:`_limit_images`).
     """
-    pictured = [index for index, message in enumerate(messages) if message.image]
+    pictured = [index for index, message in enumerate(messages)
+                if message.image and not _is_video(message)]
     stills = set(pictured[len(pictured) - stills_carried(len(pictured), every):])
+    stills.update(index for index, message in enumerate(messages) if _is_video(message))
     costs = [_cost(message, still=index in stills)
              for index, message in enumerate(messages)]
     if sum(costs) <= budget:
@@ -298,10 +308,16 @@ def _fit(messages: list[Message], budget: int, every: bool = False) -> list[Mess
 
 
 def _limit_images(messages: list[Message], every: bool = False) -> list[tuple[Message, bool]]:
-    """Which of the kept messages still carry their still. See :func:`stills_carried`."""
-    allowance = stills_carried(sum(1 for message in messages if message.image), every)
+    """Which of the kept messages still carry their still. See :func:`stills_carried`.
+    A video read back for the request is carried as it is and takes no picture's
+    place (:func:`_is_video`)."""
+    allowance = stills_carried(sum(1 for message in messages
+                                   if message.image and not _is_video(message)), every)
     marked = []
     for message in reversed(messages):
+        if _is_video(message):
+            marked.append((message, True))
+            continue
         keep = bool(message.image) and allowance > 0
         allowance -= 1 if keep else 0
         marked.append((message, keep))

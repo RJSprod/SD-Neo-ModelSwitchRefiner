@@ -290,8 +290,17 @@
         return rows.slice(0, AT_MOST);
     }
 
-    /** The conversation's pictures and videos by number, newest first. */
+    /** The conversation's pictures and videos by number, newest first. With the
+     *  conversation's own list on the page (mc_media.js, @media), only
+     *  @output.last: a picture or video is chosen there, with its picture. */
     function referencesOf(view, jobs) {
+        const found = allReferences(view, jobs);
+        const media = window.mcMedia;
+        return media && typeof media.attach === "function"
+            ? found.filter((reference) => reference.name === "output.last") : found;
+    }
+
+    function allReferences(view, jobs) {
         const found = [];
         const seen = new Set();
         const add = (name, detail) => {
@@ -303,6 +312,7 @@
         const pictures = [];
         messages.forEach((row) => {
             if (row.plus_picture) pictures.push({number: Number(row.plus_picture), detail: "Your picture"});
+            if (row.plus_video) pictures.push({number: Number(row.plus_video), video: true, detail: "Your video"});
             (row.plus_jobs || []).forEach((id) => {
                 const job = jobs.get(id);
                 ((job && job.outputs) || []).forEach((output) => {
@@ -726,12 +736,15 @@
         return true;
     };
 
+    /** Your picture's or video's name, as a message names it: @image.N, or @video.N
+     *  for a video, counted on its own (mc_llm_media). */
     Cards.prototype.paintBadge = function (node, row, doc) {
-        const number = Number(row.plus_picture) || 0;
+        const video = Number(row.plus_video) || 0;
+        const number = video || Number(row.plus_picture) || 0;
         if (!number) return this.unhold(node);
         const place = this.ask("holder", node, true);
         if (!place || !place.box) return false;
-        const text = "@image." + number;
+        const text = (video ? "@video." : "@image.") + number;
         let badge = place.box.querySelector(".badge");
         let moved = false;
         if (!badge) {
@@ -741,7 +754,7 @@
         }
         if (badge.textContent !== text) {
             badge.textContent = text;
-            badge.title = "Name this picture in a message as " + text;
+            badge.title = "Name this " + (video ? "video" : "picture") + " in a message as " + text;
         }
         return moved;
     };
@@ -1440,8 +1453,16 @@
         Plus.prototype.updateAt = function () {
             const input = this.nodes.input;
             if (!input) return;
-            const found = atQuery(input.value, input.selectionStart === undefined || input.selectionStart === null
-                ? input.value.length : input.selectionStart);
+            const caret = input.selectionStart === undefined || input.selectionStart === null
+                ? input.value.length : input.selectionStart;
+            // @media, @image and @video are the conversation's own list, with
+            // its pictures (mc_media.js): this list stands aside for them.
+            const media = window.mcMedia;
+            if (media && typeof media.query === "function" && media.query(input.value, caret)) {
+                this.closeAt();
+                return;
+            }
+            const found = atQuery(input.value, caret);
             if (!found) {
                 this.closeAt();
                 return;

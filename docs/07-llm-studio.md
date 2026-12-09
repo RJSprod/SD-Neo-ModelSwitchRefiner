@@ -7749,7 +7749,8 @@ Every route is a coroutine that hands its file work to a thread.
   rule a picture's is held to: embedded, never fetched (`prompt_master/VENDORED_FROM.txt`).
 - **One picture to the thread's choice.** A video is one picture for *Pictures
   the model sees*: the newest picture or video under *The last one*, every one
-  under *Every one*.
+  under *Every one*. **Replaced the same day** (§68): a video is no part of that
+  choice, and is seen by its own message's reply alone.
 - **Counted at what it costs.** The window and the meter charge a carried video
   its clip's tokens (`message_tokens`, from its `.json`). The token counter reads
   a request's clip off the AVI's own header (`url_tokens`).
@@ -7889,3 +7890,175 @@ own wire, its answer held to a JSON schema sent through a request's own fields
 whether to make something…* on the status line while it is asked. A reply that made
 nothing though something was asked keeps why (`plus_note`), which the snapshot carries
 beside its jobs. A thread with the switch off is still built exactly as before.
+
+## 68. @media, a video seen once, and what the character saw (9 December 2026)
+
+> "I need a new tool, something like @media where I can see a list of media, that
+> way I can choose to insert media from the current conversation as apart of
+> current reply ... We do have that setting to allow the model to read all images
+> in a thread or just the last. Video takes up more space, I never want it to be
+> apart of that list of everything or even last... Once a video is generated, the
+> only way for the model to see it should be with the @media tool."
+
+Then, once the plan was put to the user: "I don't plan to have any macro by the
+title of image. So I really wanted to reserve that for this use case"; a library
+of what the model wrote down about each video, "so that I could eventually go back
+to it. That way we don't need to reprocess each video when I attach it again ...
+and delete it if I wanted to get rid of it, so that when I attach it again, it does
+a regeneration"; "some sort of operation that I could do in line that says
+reanalyze this rather than using the existing description"; descriptions
+"timestamped somehow"; and "it should be on the lens of the character when it's
+creating a description". And: "Yes, submit PRs for all of these and merge them
+all."
+
+### 68.1 Numbers, and a name that attaches (`mc_llm_media.py`)
+
+- **Every thread numbers its pictures and videos** in the order they come in --
+  `@image.N`, and `@video.N` counted on their own -- in `mc_plus`'s thread state,
+  which a branch carries and a delete forgets, for any thread, Conversation+ or
+  not. A thread written before is numbered the first time it is listed or named
+  (`number_history`); a message sent since is numbered as it is saved
+  (`_number_media`).
+- **A message with no picture of its own that names one is sent with it**
+  (`_plan_send`, `_named_media`, `resolve`): the first name in it. `@image.N` is a
+  picture of yours, or a picture a macro made, kept with your pictures as the
+  message is saved; `@video.N` a video of yours, or a video a macro made, cut as
+  it is first named (its first `DEFAULT_SECONDS`, `_cut_output`) and kept under
+  the same number (`keep`, `mc_plus.alias`). A name the thread has not given, or
+  whose file is gone, is refused at Send in a sentence (`MediaRefused`). The
+  commands route now runs off the event loop (`_off_loop`), since a cut is
+  blocking work.
+- **`@media` is the conversation's word**: `mc_plus_macros.RESERVED` gains
+  `media`, so no macro is called that, and `mc_plus.RESERVED` too, so a macro saved
+  under it before is never what `@media` names.
+
+### 68.2 A video seen once
+
+- **No part of the last or every picture.** `mc_llm_window.stills`,
+  `prompt._fit`, `prompt._limit_images` and `mc_llm_chat_panel._with_pictures`
+  leave a video out of the choice; the one a request carries is added whatever
+  the choice keeps (`mc_llm_media.carried`: your last message, while its video
+  was not sent as its description).
+- **How a video goes is chosen at Send and kept with the message**
+  (`Message.shown_as`, written only when there is one): `look` -- nobody had
+  described it; `again` -- `@video.N.again` or the trimmer's Watch it again asked;
+  `description` -- the character's description in its place. A regenerate or a
+  continue of its reply is shown what the first was.
+- **Every prompt the thread builds says the same** (`mc_llm_media.as_sent`,
+  through `ops._as_sent`): the video your last message carries, after a line
+  saying where it is in its video and, for a stamped clip, that each frame shows
+  its time; every other video as `[A video was shown here (20 s, 0:00–0:20). What
+  you saw: …]`, or *You kept no description of it.* when nothing was written.
+  Replies, the window, the cache update, the look-ahead, the meter and compaction
+  all go through it, so a description in a video's place never changes the
+  prompt's front between one request and the next. `spent` treats the last
+  message's video as a later message's: what the next message's prompt will
+  begin with, which is what a thread ending on a reply reads ahead
+  (`_thread_request`, `_windowed(ahead=True)`, the meter's `_reading`).
+  `as_sent` marks what it copies, so a history passed through it twice is changed
+  once.
+- **Counted as sent.** The meter's memo holds the library's revision, so a
+  description written, edited or deleted is counted at once. A reply's pictures
+  line says *the video your message carries as its clip* (or *as its sheet*) and
+  *N earlier videos as what was written down about them*.
+
+### 68.3 What the character saw (`mc_llm_video_descriptions.py`)
+
+- **The question** (`ops._describe`): after a reply whose request carried the
+  clip, to a message whose video the character has not described -- or asked to
+  look again -- the character is asked to write a timeline in the video's own
+  times (`describe_instruction`). It goes after the reply on the reply's wire
+  (`_describe_request`): a trailing prefill is taken off, the whole reply and the
+  question are added, prefilled so the slot is not saved, with the reply's own
+  thinking fields and budget, so llama-server reads only the question.
+  *Describing the video…* on the status line; Stop ends it, three minutes is the
+  most it waits (`DESCRIBE_LIMIT_SECONDS`), and nothing fails the reply. A
+  description kept starts the read-ahead (`_read_ahead`).
+- **The clock** (`mc_llm_video.stamp`, `stamped`): every frame of a clip cut since
+  is stamped with its time in the source video, the frames sized once first;
+  `Clip.clock` says so in the clip's numbers, and the question tells the model to
+  read the times off the frames. A clip cut before is told where it starts.
+- **Which video** (`identity`): the source's SHA-256 (`Source.digest`: hashed as
+  an upload arrives, read through once for a file on this machine), the start to
+  the half second and the frames; a clip from before fingerprints is known by its
+  record's name. The trimmer asks before the cut (`planned_identity`).
+- **The library**: `video-descriptions` in the LLM data folder, a text file a
+  description (`<character> - <video> - <id>.txt`), the contact sheet beside it
+  (`.jpg`) and `index.json` with who, which part, when, which model, edited or not
+  and how many words. Kept per part and character (`entry_id`); written again over
+  an old one; read again only when its file changed; a file taken out by hand is no
+  description; a description is at most 12,000 characters. Nothing it logs carries
+  a word or a name.
+- **Routes** (`mc_llm_media_api.py`, behind the conversation's key, read off the
+  loop): the thread's media for the list (the thread alone is enough: its
+  character is found by its id, `character_of`), the library, one description,
+  its edit and delete, and its picture. The trimmer's `described` route
+  (`mc_llm_video_api.py`) answers whether the chosen part is described, never its
+  words; the cut takes `look`.
+
+### 68.4 On LLM Studio's page
+
+- **Under the reply**: `_folded_saw` draws *What Ada saw · 0:00–0:20* folded, one
+  line of escaped HTML with the math delimiters taken out, its Edit and Delete
+  spans with a button's role (a Chatbot message is itself a button), never while
+  the reply is being written. `llm_studio.js` (`pressSaw`, `keySaw`) opens and
+  shuts it, edits it on the pop-over and deletes it on a second press, ahead of the
+  message's tap and Gradio's select; Copy leaves it out.
+- **More → Video descriptions** (`_descriptions_row`) opens the library
+  (`wireLibrary`, `mcMedia.library`).
+- **The send box's list** (`wireMedia`): fixed on the page's body over the box,
+  because Gradio writes `overflow: hidden` on a text box's block; it names the
+  thread alone. The paperclip's trimmer is told the thread.
+
+### 68.5 Verified
+
+- `tests/test_llm_media.py` (79):
+  - names and their numbers;
+  - a video out of the last or every picture: `stills`, `in_view`, the builder's
+    `_limit_images` and its own `_fit`, which charges a video a still's price;
+  - `as_sent` and `spent`, the window and the builder;
+  - the library: kept per part and character, written over, edited, deleted, a
+    file taken out or emptied by hand, another data folder read as itself, its
+    picture;
+  - the question in the video's own times, after the reply on its wire;
+  - the box under the reply in LLM Studio, never while it is written; the meter
+    following a description as it is written, edited and deleted; compaction
+    summarizing a video from what was written down;
+  - the list: the newest sixty, what a macro made where its reply is, a picture
+    sent again where it was last sent;
+  - Conversation+ reading a video as `[@video.N]`, its snapshot naming it so, and
+    never handing it to a macro as a picture;
+  - the routes, on a real FastAPI app where there is one.
+- `tests/test_llm_media_video.py` (40, with PyAV):
+  - the video's fingerprint: uploaded, adopted or in another folder, the same
+    video; a part's start to the half second;
+  - the clock on every frame at its time in the video, a part further in included;
+  - what a record says, remembered for thirty seconds and then read again;
+  - the question after a reply that watched, with its status, Stop, limit and
+    failure, and none after a reply that was not shown the video;
+  - a part attached again goes as its words; `.again` and Watch it again look and
+    write over; another part or character watches for itself;
+  - a named picture or video attached, refused to a model that cannot see or read
+    it before anything is kept, and numbered as it is sent whether or not the list
+    was opened; a macro's video cut when first named.
+- `tests/test_media_list_page.py` (25, Chromium): the list on `@media`, `@image` and
+  `@video`, asked for once as it opens; the keys (Enter chooses and sends nothing,
+  Shift+Enter the box's new line, Tab, Escape), a press that keeps the keyboard in
+  the box; a late answer for another thread not drawn; the foot; the library, its
+  edit and two-press delete; the box, and a press inside it its own.
+- `tests/test_media_in_the_views_page.py` (16, Chromium): LLM Studio's box and list
+  over its clipping block; the panel's box -- on the same revision, as the reader
+  left it, left alone when the thread is drawn again for something else, not drawn
+  under a reply being written again -- and its list; the studio's box, gone when
+  deleted, and its list; Conversation+'s room standing aside for `@video`.
+- Added beside earlier checks: `tests/test_llm_video_conversation.py` (54, 4 more:
+  the window moving by what the next request carries, and Stop showing counting no
+  video), `tests/test_video_trimmer_layout.py` (13, 4 more), `tests/test_llm_studio_js.py`
+  (Copy leaves the box out), `tests/test_llm_studio_video_js.py` (the trimmer told the
+  thread), `tests/test_plus.py` (`@media` naming no macro saved before),
+  `tests/test_plus_page.py` (the badge on your video says `@video.N`), and
+  `tests/test_assistant_video_js.py` translated: 172 tests more in all.
+- 236 mutations -- 161 of the server's half and 75 of the page's -- each fail a test:
+  182 on the first pass, and the 51 that survived it, with the 3 made afterwards for
+  code changed since, once a test was written for each or, for one, tightened (the
+  studio's box went with a delete only because a new revision made its bubble again).

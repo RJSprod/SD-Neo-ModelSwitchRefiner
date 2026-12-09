@@ -820,8 +820,128 @@
         // In the capture phase, ahead of the tap that opens a message's row
         // and of Gradio's own select on the message's button.
         holder.addEventListener("click", function (event) { pressFold(holder, event); }, true);
+        holder.addEventListener("click", function (event) { pressSaw(holder, event); }, true);
+        holder.addEventListener("keydown", function (event) { keySaw(holder, event); }, true);
         holder.addEventListener("scroll", scrolledFold, true);
         keepFolds(holder);
+    }
+
+    // -- what the character saw in a video ------------------------------------ //
+
+    // Under a reply that watched a video, Python draws what the character wrote
+    // down about it (mc_llm_chat_panel._folded_saw), folded shut, with Edit and
+    // Delete (asked on 2026-12-09: "some way to manage that description and
+    // delete it"). A press inside the box is the box's: no tap on the message
+    // and no select of Gradio's. Edit opens the description on the pop-over and
+    // Delete takes two presses (mc_media.js); the box shows the change at once,
+    // and the transcript drawn next draws it from the library.
+    const SAW_CLASS = "mc-llm-saw";
+    const SAW_CONFIRM_MS = 4000;
+
+    function pressSaw(holder, event) {
+        const target = event && event.target;
+        if (!target || typeof target.closest !== "function") return;
+        const fold = target.closest("details." + SAW_CLASS);
+        if (!fold || !holder.contains || !holder.contains(fold)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const action = target.closest("[data-mc-saw-action]");
+        if (!action) {
+            if (target.closest("summary")) fold.open = !fold.open;
+            return;
+        }
+        const media = window.mcMedia;
+        const id = fold.getAttribute("data-mc-saw") || "";
+        if (!media || !id) {
+            sayHeld("The video descriptions did not load. Reload the page.");
+            return;
+        }
+        const kind = action.getAttribute("data-mc-saw-action");
+        if (kind === "edit") {
+            media.editDescription(id, {
+                after: function (entry) {
+                    const box = fold.querySelector("." + SAW_CLASS + "-text");
+                    if (box && entry && typeof entry.text === "string") box.textContent = entry.text;
+                    const span = fold.querySelector("." + SAW_CLASS + "-span");
+                    if (span && entry) span.textContent = [entry.span, "edited"].filter(Boolean).join(" · ");
+                },
+                failed: sayHeld,
+            });
+            return;
+        }
+        if (kind !== "delete") return;
+        if (action.dataset.mcArmed !== "1") {
+            action.dataset.mcArmed = "1";
+            action.textContent = "Delete? Press again";
+            window.setTimeout(function () {
+                if (action.dataset.mcArmed !== "1") return;
+                delete action.dataset.mcArmed;
+                action.textContent = "Delete";
+            }, SAW_CONFIRM_MS);
+            return;
+        }
+        delete action.dataset.mcArmed;
+        action.textContent = "Delete";
+        media.deleteDescription(id, {
+            after: function () {
+                if (fold.parentNode) fold.parentNode.removeChild(fold);
+            },
+            failed: sayHeld,
+        });
+    }
+
+    function keySaw(holder, event) {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        const target = event.target;
+        if (!target || !target.getAttribute || !target.getAttribute("data-mc-saw-action")) return;
+        if (!holder.contains || !holder.contains(target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        target.click();
+    }
+
+    // More's Video descriptions: the library on the pop-over (mc_media.js),
+    // opened on the character the Conversation is with.
+    let libraryWired = false;
+
+    function wireLibrary() {
+        if (libraryWired) return;
+        libraryWired = true;
+        document.addEventListener("click", function (event) {
+            const target = event.target;
+            const row = target && typeof target.closest === "function"
+                ? target.closest("[data-mc-library]") : null;
+            if (!row) return;
+            event.preventDefault();
+            const media = window.mcMedia;
+            if (!media || typeof media.library !== "function") {
+                sayHeld("The video descriptions did not load. Reload the page.");
+                return;
+            }
+            media.library({character: row.getAttribute("data-mc-library-character") || ""});
+        });
+    }
+
+    // -- @media: the thread's pictures and videos by name (mc_media.js) ------- //
+
+    // Typing @media, @image or @video in the send box lists the thread's
+    // pictures and videos with their pictures; a choice puts its name in the
+    // message, and a message with no picture of its own is sent with the one it
+    // names (mc_llm_media.py). Drawn on the page's body, over the box: Gradio
+    // writes `overflow: hidden` on a text box's block.
+    function wireMedia() {
+        const media = window.mcMedia;
+        if (!media || typeof media.attach !== "function") return;
+        const holder = byId(SEND_BOX);
+        const field = holder && (holder.tagName === "TEXTAREA" ? holder
+            : holder.querySelector("textarea"));
+        if (!field) return;
+        media.attach(field, {
+            fixed: true,
+            whose: function () {
+                return {thread: threadOf(byId("mc-llm-chat-transcript")) || ""};
+            },
+        });
     }
 
     function wireTranscript() {
@@ -1106,7 +1226,7 @@
         const copy = typeof bubble.cloneNode === "function" ? bubble.cloneNode(true) : null;
         if (copy && copy.querySelectorAll) {
             const strays = copy.querySelectorAll("." + ROW_CLASS + ", ." + META_CLASS
-                                                  + ", ." + THINKING_CLASS);
+                                                  + ", ." + THINKING_CLASS + ", .mc-llm-saw");
             for (let index = 0; index < strays.length; index += 1) {
                 const stray = strays[index];
                 if (stray.parentNode && stray.parentNode.removeChild) {
@@ -2358,7 +2478,10 @@
         // Gradio's picture component never hears of it.
         event.stopImmediatePropagation();
         try { input.value = ""; } catch (ignored) { /* a list the browser keeps */ }
-        found.open({file: file, name: file.name}).then(function (staged) {
+        // Whose conversation the clip goes to, by its thread: a part its
+        // character watched before is sent as what it wrote down about it.
+        const thread = threadOf(byId("mc-llm-chat-transcript")) || "";
+        found.open({file: file, name: file.name, thread: thread}).then(function (staged) {
             if (!staged) return;
             if (staged.refused) {
                 sayHeld(staged.refused);
@@ -3449,6 +3572,8 @@
         attempt("show how full the context is", wireContext);
         attempt("open the pictures from the composer", wirePictures);
         attempt("size the conversation's text", wireTextSizes);
+        attempt("list the conversation's pictures on @media", wireMedia);
+        attempt("open the video descriptions", wireLibrary);
         attempt("fit the workspace", function () { watchWindow(); fit(); });
     }
 

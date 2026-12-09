@@ -84,11 +84,13 @@ class Served:
         self.capability = None
         self.hold: set = set()
         self.held: list = []
+        self.described: list = []
+        self.hold_described = False
 
     def __call__(self, request_route):
         request = request_route.request
         path = urllib.parse.urlsplit(request.url).path
-        if path in self.hold:
+        if path in self.hold or (self.hold_described and path.endswith("/described")):
             self.held.append(request_route)
             return None
         if path == "/":
@@ -133,6 +135,12 @@ class Served:
             return self.answer(request_route, 200, dict(found, ok=True))
         if request.method == "POST" and rest == "/wangp":
             status, payload = api.adopt_wangp(json.loads(request.post_data or "{}"))
+            return self.answer(request_route, status, payload)
+        if request.method == "POST" and rest.endswith("/described"):
+            body = json.loads(request.post_data or "{}")
+            self.described.append(body)
+            status, payload = api.described(urllib.parse.unquote(rest[1:-len("/described")]),
+                                            body)
             return self.answer(request_route, status, payload)
         if request.method == "POST" and rest.endswith("/cut"):
             body = json.loads(request.post_data or "{}")
@@ -280,7 +288,8 @@ class TestTheTrimmer:
         page_.locator(".mc-video-use").click()
         page_.wait_for_function("window.answer !== undefined", timeout=30000)
         answer = page_.evaluate("window.answer")
-        assert served.cuts == [{"start": 1, "end": 6, "name": "beach.webm"}]
+        # Since 2026-12-09 a cut says whether the part is watched again (mc_llm_media).
+        assert served.cuts == [{"start": 1, "end": 6, "name": "beach.webm", "look": False}]
         assert answer["kind"] == "VIDEO" and answer["name"] == "beach.webm"
         assert answer["video"]["frames"] == 10 and answer["video"]["tokens"] == video.estimate(
             320, 240, 5)["tokens"]
@@ -372,3 +381,121 @@ class TestTheTrimmer:
         answer = page_.evaluate("window.answer")
         assert answer["name"] == "made.webm" and answer["video"]["frames"] == 12
         assert served.uploads == [] and made.is_file(), "WanGP's file is read, never moved"
+
+
+class TestAPartWatchedBefore:
+    """2026-12-09: a part of a video the character has written down what it saw in
+    is sent as what was written (mc_llm_media). The trimmer says so, with a switch to
+    have it watched again instead -- "some sort of operation ... that says reanalyze
+    this rather than using the existing description"."""
+
+    def described_already(self, clip_bytes, character="Ada", start=0.0, seconds=SECONDS):
+        import hashlib
+
+        import mc_llm_video_descriptions as library
+
+        whole = {"source": hashlib.sha256(clip_bytes).hexdigest(), "start": start,
+                 "frames": video.frames_for(seconds)}
+        return library.save(video.identity("", whole), character, "0:00 a grey field")
+
+    def open_for(self, page_, **whose):
+        page_.evaluate("async (whose) => window.trim(Object.assign("
+                       "{file: await window.pick('beach.webm')}, whose))", whose)
+        page_.wait_for_function(USABLE)
+
+    def shown(self, page_):
+        return page_.evaluate("""() => {
+            const row = document.querySelector('.mc-video-described');
+            const again = row.querySelector('.mc-video-again');
+            return {hidden: row.hidden, visible: row.getClientRects().length > 0,
+                    text: row.querySelector('.mc-video-described-text').textContent,
+                    checked: again.getAttribute('aria-checked'),
+                    role: again.getAttribute('role')};
+        }""")
+
+    def test_it_says_so_and_watch_it_again_goes_with_the_cut(self, page, clip_bytes):
+        page_, served = page
+        self.described_already(clip_bytes)
+        self.open_for(page_, character="Ada")
+        page_.wait_for_function("() => !document.querySelector('.mc-video-described').hidden")
+        assert served.described[0] == {"start": 0, "end": SECONDS, "character": "Ada"}
+        shown = self.shown(page_)
+        assert shown["visible"] and shown["role"] == "switch" and shown["checked"] == "false"
+        assert shown["text"] == ("Already described by Ada: what was written down is sent in "
+                                 "the video's place.")
+        page_.locator(".mc-video-again").click()
+        page_.locator(".mc-video-again").click()
+        assert self.shown(page_)["checked"] == "false", "a switch: a second press undoes it"
+        page_.locator(".mc-video-again").click()
+        shown = self.shown(page_)
+        assert shown["checked"] == "true"
+        assert shown["text"] == ("Ada watches this part again, and writes down what it sees "
+                                 "over what was written.")
+        page_.locator(".mc-video-use").click()
+        page_.wait_for_function("window.answer !== undefined", timeout=30000)
+        assert served.cuts[-1]["look"] is True
+        assert staging.resolve(page_.evaluate("window.answer.token")).look is True
+
+    def test_a_part_nobody_described_says_nothing_and_is_not_watched_again(self, page,
+                                                                          clip_bytes):
+        page_, served = page
+        self.described_already(clip_bytes, character="Bea")
+        self.open_for(page_, thread="t-ada")
+        page_.wait_for_function("() => document.querySelector('.mc-video-described') && "
+                                "window.mcVideoTrimmer")
+        for _ in range(40):
+            if served.described:
+                break
+            page_.wait_for_timeout(50)
+        assert served.described == [{"start": 0, "end": SECONDS, "thread": "t-ada"}]
+        assert self.shown(page_)["hidden"] is True
+        page_.locator(".mc-video-use").click()
+        page_.wait_for_function("window.answer !== undefined", timeout=30000)
+        assert served.cuts[-1]["look"] is False
+
+    def test_it_asks_again_once_the_part_has_stopped_moving(self, page, clip_bytes):
+        page_, served = page
+        self.described_already(clip_bytes)
+        self.open_for(page_, character="Ada")
+        page_.wait_for_function("() => !document.querySelector('.mc-video-described').hidden")
+        end = page_.locator(".mc-video-handle-end")
+        end.focus()
+        for _ in range(4):
+            end.press("ArrowLeft")
+        page_.wait_for_function("() => document.querySelector('.mc-video-described').hidden",
+                                timeout=5000)
+        assert len(served.described) == 2, "one question for the four presses"
+        assert served.described[-1]["end"] == SECONDS - 2
+        # A press that moves nothing asks nothing: the answer is for this part.
+        start = page_.locator(".mc-video-handle-start")
+        start.focus()
+        start.press("ArrowLeft")
+        page_.wait_for_timeout(800)
+        assert len(served.described) == 2
+
+    def test_an_answer_for_a_part_left_behind_is_not_drawn(self, page, clip_bytes):
+        page_, served = page
+        self.described_already(clip_bytes)
+        served.hold_described = True
+        self.open_for(page_, character="Ada")
+        for _ in range(40):
+            if served.held:
+                break
+            page_.wait_for_timeout(50)
+        assert len(served.held) == 1, "the whole part's question, held"
+        served.hold_described = False
+        end = page_.locator(".mc-video-handle-end")
+        end.focus()
+        for _ in range(4):
+            end.press("ArrowLeft")
+        for _ in range(40):
+            if served.described:
+                break
+            page_.wait_for_timeout(50)
+        assert served.described[-1]["end"] == SECONDS - 2
+        page_.wait_for_timeout(300)
+        served(served.held.pop())
+        page_.wait_for_timeout(500)
+        assert self.shown(page_)["hidden"] is True, \
+            "the answer about the whole video came after the part moved"
+

@@ -164,6 +164,22 @@ class TestWhatANameMeans:
         assert mc_plus.mentions("@moss a fox") == []
         assert mc_plus.resolve("@image.2") is None and mc_plus.resolve("") is None
 
+    def test_the_conversations_own_words_name_no_macro_saved_before_they_were_its(
+            self, data):
+        """``media`` was reserved on 2026-12-09, when ``@media`` came to list the
+        thread's pictures and videos: a macro already saved under it names nothing."""
+        import json
+
+        record = macro("medias.mix", family="moss")
+        stored = json.loads(macros.path().read_text(encoding="utf-8"))
+        stored["macros"][0]["name"] = "media.mix"
+        macros.path().write_text(json.dumps(stored), encoding="utf-8")
+        assert macros.get(record["id"])["name"] == "media.mix"
+
+        assert mc_plus.resolve("media") is None and mc_plus.resolve("@media.mix") is None
+        assert mc_plus.mentions("what is in @media and @media.mix?") == []
+        assert mc_plus.your_words("@media.mix a fox") == "@media.mix a fox"
+
     def test_your_words_without_the_macros_and_your_pictures_number(self):
         macro("moss.image", family="moss")
         assert mc_plus.your_words("[@image.3] @moss.image, a fox by @image.2 and @nobody") == \

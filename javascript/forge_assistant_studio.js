@@ -406,6 +406,11 @@
         const send = button(doc, "send", "Send", "Send (Enter); Shift+Enter is a new line");
         composer.appendChild(input);
         composer.appendChild(send);
+        // @media, @image and @video list the thread's pictures and videos
+        // (mc_media.js): the panel's list, here in the studio's own room.
+        if (typeof NS.withMedia === "function") {
+            NS.withMedia(input, {whose: () => this.whose(), holder: () => composer});
+        }
 
         shell.appendChild(head);
         shell.appendChild(transcript);
@@ -605,9 +610,13 @@
         const revision = conversation.conversation && conversation.conversation.revision;
         // Whether a reply's calls show by name (Conversation+) is part of what was drawn.
         const macros = !!(NS.plus && typeof NS.plus.plusOn === "function" && NS.plus.plusOn(view));
+        // And what a character wrote down about a video: it comes after its reply
+        // is saved, and changes when it is edited or deleted (mc_llm_media).
+        const sawMark = typeof NS.sawMark === "function" ? NS.sawMark : () => "";
         const fingerprint = JSON.stringify([revision, newest, this.opened, macros,
             rows.map((row) => [row.index, row.role, row.text, row.active, !!row.provisional,
-                               row.thinking || "", !!row.attachment, (row.plus_jobs || []).join(",")])]);
+                               row.thinking || "", !!row.attachment, (row.plus_jobs || []).join(","),
+                               sawMark(row.saw)])]);
         if (fingerprint !== this.lastRendered) {
             this.lastRendered = fingerprint;
             const stamp = epoch + ":" + revision + ":";
@@ -643,6 +652,55 @@
         this.showJump();
     };
 
+    /** The conversation this view is on, as the server names it. */
+    Studio.prototype.whose = function () {
+        const store = this.store();
+        const view = this.view || (store && typeof store.snapshot === "function" ? store.snapshot() : null);
+        const selection = (view && view.selection) || {};
+        return {character: selection.character || "", thread: selection.thread || ""};
+    };
+
+    /** What the character saw in the video the message a reply answers carried
+     *  (mc_media.js), folded under the reply: the panel's box. */
+    Studio.prototype.sawFold = function (row) {
+        const media = window.mcMedia;
+        if (!media || typeof media.sawFold !== "function" || !row || row.role !== "assistant"
+            || !row.saw || row.provisional || !this.doc) return null;
+        const made = media.sawFold(this.doc, row.saw, {
+            prefix: "forge-assistant",
+            changed: () => {
+                const store = this.store();
+                if (store && typeof store.look === "function") {
+                    try {
+                        const looked = store.look();
+                        if (looked && typeof looked.catch === "function") looked.catch(() => null);
+                    } catch (error) { /* the next look brings it */ }
+                }
+            },
+            failed: (said) => this.tell(said, "warn"),
+        });
+        if (made && typeof NS.sawMark === "function") made.setAttribute("data-saw-mark", NS.sawMark(row.saw));
+        if (made && typeof NS.keepSawOpen === "function") NS.keepSawOpen(this, made, row.saw.id);
+        return made;
+    };
+
+    Studio.prototype.keepSaw = function (node, row, text) {
+        const held = Array.prototype.find.call(node.children || [], (child) =>
+            child.classList && child.classList.contains("forge-assistant-saw")) || null;
+        const saw = row && row.role === "assistant" && !row.provisional ? row.saw : null;
+        const mark = saw && typeof NS.sawMark === "function" ? NS.sawMark(saw) : "";
+        if (held && held.getAttribute("data-saw-mark") === mark) return;
+        const made = this.sawFold(row);
+        if (held && made) {
+            made.open = held.open;
+            node.replaceChild(made, held);
+        } else if (held) {
+            node.removeChild(held);
+        } else if (made) {
+            node.insertBefore(made, text ? text.nextSibling : null);
+        }
+    };
+
     Studio.prototype.bubble = function (row, acts) {
         const doc = this.doc;
         const node = make(doc, "article", "bubble " + (row.role === "assistant" ? "reply" : "mine"));
@@ -653,6 +711,8 @@
         const text = make(doc, "div", "forge-assistant-text text");
         text.innerHTML = drawWords(this.wordsOf(row));
         node.appendChild(text);
+        const saw = this.sawFold(row);
+        if (saw) node.appendChild(saw);
         if (row.provisional) node.classList.add("provisional");
         if (row.attachment) node.appendChild(this.figure(row.attachment));
         if (acts) node.appendChild(this.actions(row));
@@ -681,6 +741,7 @@
             if (made) node.insertBefore(made, text || node.firstChild);
         }
         if (text) text.innerHTML = drawWords(this.wordsOf(row));
+        this.keepSaw(node, row, text);
         node.classList.toggle("provisional", !!row.provisional);
     };
 
@@ -1600,6 +1661,28 @@
         ".forge-assistant-thinking-text { max-height: min(18em, 40vh); overflow-y: auto;",
         "  padding: 0.5em 0.75em 0.6em; white-space: pre-wrap; line-height: 1.5;",
         "  border-top: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4)); }",
+        ".forge-assistant-saw { display: block; margin: 0.6em 0 0.1em; min-width: min(14em, 100%);",
+        "  overflow: hidden; border: 1px dashed var(--border-color-primary, rgba(128, 128, 128, 0.5));",
+        "  border-radius: 0.6em; font-size: 0.92em; color: var(--body-text-color-subdued, inherit); }",
+        ".forge-assistant-saw-head { display: flex; align-items: center; gap: 0.55em;",
+        "  min-height: 2.5rem; padding: 0.35em 0.75em; cursor: pointer; list-style: none;",
+        "  user-select: none; touch-action: manipulation; }",
+        ".forge-assistant-saw-head::-webkit-details-marker { display: none; }",
+        ".forge-assistant-saw-mark { flex: 0 0 auto; width: 0.5em; height: 0.5em; margin: 0 0.1em;",
+        "  border-right: 0.14em solid currentColor; border-bottom: 0.14em solid currentColor;",
+        "  transform: rotate(-45deg); transition: transform 0.15s ease; }",
+        ".forge-assistant-saw[open] .forge-assistant-saw-mark { transform: rotate(45deg); }",
+        ".forge-assistant-saw-label { font-weight: 600; }",
+        ".forge-assistant-saw-span { margin-left: auto; white-space: nowrap; opacity: 0.75;",
+        "  font-size: 0.92em; font-variant-numeric: tabular-nums; }",
+        ".forge-assistant-saw-text { max-height: min(18em, 40vh); overflow-y: auto;",
+        "  padding: 0.5em 0.75em 0.4em; white-space: pre-wrap; line-height: 1.5;",
+        "  border-top: 1px dashed var(--border-color-primary, rgba(128, 128, 128, 0.5)); }",
+        ".forge-assistant-saw-actions { display: flex; gap: 4px; padding: 0 0.75em 0.55em; }",
+        ".forge-assistant-saw-actions button { cursor: pointer; min-height: 28px; padding: 1px 12px;",
+        "  font-size: 0.9em; border-radius: 999px; background: transparent;",
+        "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4)); }",
+        "@media (prefers-reduced-motion: reduce) { .forge-assistant-saw-mark { transition: none; } }",
         ".picture { margin: 0.4em 0 0; } .picture img { display: block; max-width: 100%;",
         "  max-height: 14em; border-radius: 0.6em; }",
         ".picture.missing .note { opacity: 0.7; font-size: 0.9em; }",
