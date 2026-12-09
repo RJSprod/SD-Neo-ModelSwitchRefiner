@@ -115,8 +115,8 @@ def macros_list() -> tuple:
 def macro_update(macro_id: str, body: dict) -> tuple:
     import mc_plus_macros as macros
 
-    changes = {key: body[key] for key in ("name", "label", "guide", "kind", "prompt", "size", "loras")
-               if key in body}
+    changes = {key: body[key] for key in ("name", "label", "guide", "kind", "prompt", "size", "loras",
+                                          "editable") if key in body}
     try:
         record = macros.update(str(macro_id or ""), changes)
     except macros.Refused as said:
@@ -167,20 +167,26 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
               "kinds": [{"value": value, "label": macros.KIND_LABELS[value]} for value in kinds],
               "kind": kind, "name": macros.suggest_name(family, kind),
               "guides": {value: macros.default_guide(family, value) for value in kinds},
-              "size_modes": kind in macros.NEEDS_PICTURE}
+              "size_modes": kind in macros.NEEDS_PICTURE,
+              "sheet": hold.get("sheet") or [],
+              "editable": macros.default_editable(target, hold.get("sheet") or [])}
     answer.update(shown)
     return answer
 
 
-def snapshot_forge(tab: str, token: str) -> tuple:
+def _forge_hold(tab: str, token: str) -> tuple:
+    """``(hold, shown)``: a Forge tab's settings as its capture handed them over, or
+    :class:`Refused` with a sentence."""
     import mc_plus_forge as forge
+    import mc_plus_macros as macros
 
     if tab not in forge.TABS:
-        return _error("A snapshot is taken of Txt2Img, Img2Img or WanGP.")
+        raise Refused("A snapshot is taken of Txt2Img, Img2Img or WanGP.")
+    named = macros.TARGET_LABELS[tab]
     if not forge.wired(tab):
-        return _error(f"Generate on {tab.capitalize()} was not found when LLM Studio was built, "
+        raise Refused(f"Generate on {named} was not found when LLM Studio was built, "
                       "so it cannot be snapshotted. Restart Forge; if it still says so, another "
-                      "extension has changed Generate.", 409, "unavailable")
+                      "extension has changed Generate, and the log says which.", 409, "unavailable")
     deadline = time.monotonic() + CAPTURE_WAIT
     found = None
     while time.monotonic() < deadline:
@@ -189,65 +195,114 @@ def snapshot_forge(tab: str, token: str) -> tuple:
             break
         time.sleep(0.2)
     if found is None or found.get("tab") != tab:
-        return _error("Forge did not hand over the tab's settings. Try again.", 408, "timeout")
+        raise Refused("Forge did not hand over the tab's settings. Try again.", 408, "timeout")
+    if not forge.covers(tab, found):
+        logger.warning("Model Chain: Conversation+'s capture of %s held %d values, not Generate's own",
+                       tab, len(found.get("values") or []))
+        raise Refused(f"Forge handed over another event's values, not {named} Generate's own. "
+                      "Restart Forge and take it again; the log says what else Generate runs.",
+                      409, "unavailable")
     model = forge.model_now()
     family = FORGE_FAMILY.get(model["family"])
     if family is None:
-        named = model["label"] or "the loaded checkpoint"
-        return _error(f"Macros are made of MOSS-Image or Krea 2, and {named} is neither. Load "
+        loaded = model["label"] or "the loaded checkpoint"
+        raise Refused(f"Macros are made of MOSS-Image or Krea 2, and {loaded} is neither. Load "
                       "one of them and take the snapshot again.", 409, "unsupported")
     read = forge.read(tab, found["values"], found["descriptors"])
-    hold = {"target": tab, "family": family, "stitch": bool(read["stitch"]),
+    options = forge.options_now()
+    sheet = forge.sheet_of(tab, found["values"], checkpoint=model["checkpoint"], modules=model["modules"],
+                           options=options)
+    hold = {"target": tab, "family": family, "stitch": bool(read["stitch"]), "sheet": sheet,
             "settings": {"tab": tab, "checkpoint": model["checkpoint"], "modules": model["modules"],
-                         "frozen": {"values": found["values"], "descriptors": found["descriptors"]}}}
-    preview = _hold(hold)
-    logger.info("Model Chain: Conversation+ snapshot of %s (%s%s)", tab, family,
-                ", ImageStitch" if hold["stitch"] else "")
-    return 200, _shown(hold, preview, {"prompt": read["prompt"], "size": read["size"],
-                                       "loras": read["loras"], "model_label": model["checkpoint"]})
+                         "frozen": {"values": found["values"], "descriptors": found["descriptors"]},
+                         "options": {name: held["value"] for name, held in options.items()}}}
+    logger.info("Model Chain: Conversation+ snapshot of %s (%s%s, %d settings)", tab, family,
+                ", ImageStitch" if hold["stitch"] else "", len(sheet))
+    return hold, {"prompt": read["prompt"], "size": read["size"], "loras": read["loras"],
+                  "model_label": model["checkpoint"]}
 
 
-def snapshot_wangp() -> tuple:
+def _wangp_hold() -> tuple:
+    """``(hold, shown)``: WanGP's settings for the model its page is on, through Mini
+    Paint, or :class:`Refused` with a sentence."""
     import mc_plus_macros as macros
     import mc_wangp
 
     mini = mc_wangp.macros_module()
     if mini is None:
-        return _error("WanGP's macros need Mini Paint NEO with WanGP, updated to its Conversation+ "
+        raise Refused("WanGP's macros need Mini Paint NEO with WanGP, updated to its Conversation+ "
                       "half.", 409, "unavailable")
     try:
         found = mini.snapshot()
     except Exception:
         logger.warning("Model Chain: Mini Paint could not take a WanGP snapshot", exc_info=True)
-        return _error("WanGP's settings could not be read.", 500, "failed")
+        raise Refused("WanGP's settings could not be read.", 500, "failed")
     if not isinstance(found, dict) or not found.get("ok"):
         said = found.get("message") if isinstance(found, dict) else ""
-        return _error(said or "WanGP's settings could not be read.", 409, "unavailable")
+        raise Refused(said or "WanGP's settings could not be read.", 409, "unavailable")
     family = found.get("family")
     if family not in macros.WANGP_FAMILIES:
-        return _error("Macros are made of MiniMax H3, LTX 2.3 or LTX 2.5 in WanGP.", 409,
-                      "unsupported")
-    hold = {"target": macros.WANGP, "family": family, "stitch": False,
+        raise Refused("Macros are made of MiniMax H3, LTX 2.3 or LTX 2.5 in WanGP.", 409, "unsupported")
+    frozen = found.get("snapshot") if isinstance(found.get("snapshot"), dict) else {}
+    sheet = macros.wangp_sheet(frozen.get("settings"))
+    hold = {"target": macros.WANGP, "family": family, "stitch": False, "sheet": sheet,
             "settings": {"target": found.get("target"), "model": found.get("model"),
                          "snapshot": found.get("snapshot")}}
-    preview = _hold(hold)
     # A model the page sends a first frame to (Mini Paint's readiness ``fields``) is
     # offered as a video from a frame first; the form can change it to a new video.
     fields = [str(item) for item in found.get("fields") or []]
     kind = macros.FRAME_VIDEO if "start" in fields else macros.VIDEO
-    logger.info("Model Chain: Conversation+ snapshot of WanGP (%s)", macros.FAMILIES[family])
-    return 200, _shown(hold, preview, {"prompt": str(found.get("prompt") or ""),
-                                       "size": found.get("size"), "loras": found.get("loras") or [],
-                                       "model_label": str(found.get("label") or ""), "kind": kind})
+    logger.info("Model Chain: Conversation+ snapshot of WanGP (%s, %d settings)", macros.FAMILIES[family],
+                len(sheet))
+    return hold, {"prompt": str(found.get("prompt") or ""), "size": found.get("size"),
+                  "loras": found.get("loras") or [], "model_label": str(found.get("label") or ""),
+                  "kind": kind}
+
+
+def snapshot_forge(tab: str, token: str) -> tuple:
+    try:
+        hold, shown = _forge_hold(tab, token)
+    except Refused as said:
+        return _error(str(said), said.status, said.code)
+    return 200, _shown(hold, _hold(hold), shown)
+
+
+def snapshot_wangp() -> tuple:
+    try:
+        hold, shown = _wangp_hold()
+    except Refused as said:
+        return _error(str(said), said.status, said.code)
+    return 200, _shown(hold, _hold(hold), shown)
+
+
+def retake(macro_id: str, source: str, token: str = "") -> tuple:
+    """Take a macro's snapshot again, from its own tab, and put the settings in it."""
+    import mc_plus_macros as macros
+
+    record = macros.get(macro_id)
+    if record is None:
+        return _error("That macro is gone.", 409)
+    try:
+        hold, _ = _wangp_hold() if source == "wangp" else _forge_hold(source, token)
+        changed = macros.retake(record["id"], target=hold["target"], family=hold["family"],
+                                settings=hold["settings"], sheet=hold["sheet"], stitch=hold["stitch"])
+    except Refused as said:
+        return _error(str(said), said.status, said.code)
+    except macros.Refused as said:
+        return _error(str(said), 409)
+    return 200, {"ok": True, "macro": macros.public(changed)}
 
 
 def snapshot(body: dict) -> tuple:
     source = str((body or {}).get("source") or "")
+    macro = str((body or {}).get("macro") or "")
+    token = str((body or {}).get("token") or "")
+    if source != "wangp" and not token:
+        return _error("The tab's settings were not asked for.")
+    if macro:
+        return retake(macro, source, token)
     if source == "wangp":
         return snapshot_wangp()
-    token = str((body or {}).get("token") or "")
-    if not token:
-        return _error("The tab's settings were not asked for.")
     return snapshot_forge(source, token)
 
 
@@ -270,7 +325,8 @@ def macro_save(body: dict) -> tuple:
             prompt=body.get("prompt") if isinstance(body.get("prompt"), dict) else None,
             size=size if isinstance(size, dict) else None,
             loras=body.get("loras") if isinstance(body.get("loras"), list) else None,
-            stitch=hold["stitch"])
+            stitch=hold["stitch"], sheet=hold.get("sheet") or [],
+            editable=body.get("editable") if isinstance(body.get("editable"), list) else None)
     except macros.Refused as said:
         return _error(str(said))
     with _lock:
@@ -519,5 +575,5 @@ def install(_demo=None, app=None) -> bool:
 
 __all__ = ["JOBS_ROUTE", "JOB_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "OUTPUT_ROUTE", "PREFIX",
            "ROUTES", "SNAPSHOT_ROUTE", "THREADS_ROUTE", "THREAD_ROUTE", "install", "job_action",
-           "jobs", "macro_delete", "macro_save", "macro_update", "macros_list", "snapshot",
+           "jobs", "macro_delete", "macro_save", "macro_update", "macros_list", "retake", "snapshot",
            "thread_set", "thread_state", "threads", "where_now"]

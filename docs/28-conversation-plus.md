@@ -111,15 +111,26 @@ These are the four kinds of request the model is told about
 (`mc_plus_macros.KINDS`). A snapshot of any other checkpoint or WanGP model is
 refused in a sentence that names the families a macro can be made of.
 
-**What a macro keeps.**
+**What a macro keeps.** At least what PNG Info would show of a picture it makes
+(asked for on 2026-12-09: "these macro need to have at minimum what infotext would
+have ... Like pnginfo for forge neo and the same content that a video would have
+embedded in it that lets wan2gp extract its settigns"):
 - Forge: every value Generate is bound to on that tab (§7), with the
-  checkpoint and the VAE/TE modules the snapshot was taken with. So a macro
-  runs on its own model, whatever is loaded.
-- WanGP: the settings WanGP records for the page's model (§8).
+  checkpoint and the VAE/TE modules the snapshot was taken with, and every
+  setting the Settings page writes into infotext (Clip skip, RNG, MOSS-Image's
+  Skip Layer Guidance and the rest) as it was then. So a macro runs on its own
+  model, at its own settings, whatever is loaded and whatever the Settings page
+  says later.
+- WanGP: the settings WanGP records for the page's model (§8): the dict WanGP
+  writes into a video, and reads back with Load Settings.
 - Never kept: a picture held in a control. A macro's pictures come from the
   conversation.
 
 All of this is `settings` in the record. It is never shown and never logged.
+What it holds is shown as the macro's `sheet`: one row a setting, named as PNG
+Info names it -- Forge's paste fields: `Steps`, `CFG scale`, `Sampler`, `Clip
+skip` -- or as WanGP's settings name it (`num_inference_steps`), with its value
+and, for a control, its range or its choices.
 
 **What can be changed** (the form, and Macros… → Edit):
 
@@ -135,6 +146,18 @@ All of this is `settings` in the record. It is never shown and never logged.
 - the **LoRAs**: Forge's `<lora:…>` tags, or WanGP's activated LoRAs, with
   weights.
 - **How to prompt it**: the guide (§3).
+- **Settings**: the sheet, each setting with a tick for *the model may change
+  it*, only when you ask in a message ("use 40 steps"; `editable`, §5). A new
+  Forge macro ticks the size, steps, CFG scale, distilled CFG, sampler, schedule
+  type, seed, denoising strength and negative prompt where its sheet has them;
+  a WanGP one the size, seed, steps, guidance, frames and negative prompt. The
+  macro's model and its VAE/TE are its own and never ticked. The Settings page's
+  settings still at their defaults are folded away.
+- **Retake snapshot** (the editor alone): the tab's settings taken again, as the
+  tab is set now, and saved at once. Everything else of the macro is kept, and so
+  are its ticks the new sheet still has. A snapshot of another tab, of a
+  checkpoint of another family, or with ImageStitch set otherwise than the
+  macro's kind needs, is refused in a sentence.
 
 A new macro's guide starts as its family's (`DEFAULT_GUIDES`), plus a line for
 its kind. The guide follows the kind until it is changed by hand.
@@ -168,6 +191,18 @@ next. Compaction's frame carries it too.
 thread pins one, that macro's guide goes after your message's text for that
 request alone (`with_guides`). When the model picks a macro itself, it gets the
 guide in the refine pass (§5). No guide is saved in the thread.
+
+**The settings the model may change.** Each macro's entry in the list says what
+it lets the model set (`@krea.portrait (Krea 2; you may set size, steps,
+sampler, seed)`), and the note says that a macro runs at the settings it was
+saved with and that the model changes one only when the user asks -- said only
+while some macro lets one change, so the cache is not paying for it otherwise.
+The list is drawn from the macros' `editable` as well (`fingerprint`), so a tick
+changed reads the conversation again. A guide that goes with a message carries
+those settings with their values now (`settings_lines`), so the model can answer
+"use 40 steps" or "which sampler is it on?". A Forge macro's seed is said as *a
+new one each run* (§7), as is a WanGP one at -1. The refine pass writes a prompt
+alone, and is told none of it.
 
 **Pictures are numbered.** Every picture that enters the thread gets a number
 in arrival order: yours and those the macros make, `@image.N`. Videos are
@@ -214,6 +249,19 @@ written `<macro name="NAME"/>`. `first=` and `last=` give a video its frames.
 The call stays in the reply, so the model reads its own earlier calls back and
 keeps to the form.
 
+**A call may change a setting** the macro lets the model change, by its key:
+`<macro name="NAME" steps="40" seed="1234">the prompt</macro>`. Every attribute
+but `name`, `prompt`, `picture`, `first` and `last` is one, twelve at most, and
+so is every other argument of a tool call. When the job is made, each is read
+against the macro's sheet (`mc_plus_macros.changes`): as its kind of value,
+within its range, one of its choices, a size of two numbers from 64 to 4096. A
+setting the macro does not let the model change, or a value that is not one,
+runs as the macro has it, and the card says so in a sentence (three at most); a
+word that names no setting of the macro's is passed over. A size asked for is put
+on the model's grid (16 for Forge, 32 for WanGP), over the macro's own. What a
+call changed is on its card (*Changed: steps 40 · sampler DPM++ 2M*), in the line
+the model reads after the call, and kept by Again.
+
 A call is read the ways models write one (`mc_plus.calls`, `settle`), and saved
 in the form above, so the model reads back the form it was asked for:
 - a name in other quotes, or none: `name='x'`, `name=x`, `name=“x”`;
@@ -231,6 +279,7 @@ When a job ends, its reply is written once more: the call's prompt as it ran,
 and a line after the call that the model reads from then on. The line is one of:
 
 - `[@image.7 made by @krea.portrait]`
+- `[@image.8 made by @krea.portrait with steps=40]`: a call that changed a setting
 - `[@video.2 made by @ltx.move]`
 - `[@krea.portrait did not run: …]`
 - `[@krea.portrait was cancelled]`
@@ -374,10 +423,34 @@ controls, ImageStitch's among them.
 
 When LLM Studio is built (after Txt2Img and Img2Img), `mc_plus_forge.wire`
 finds that dependency through the Generate button it saw being made
-(`on_after_component`). It binds a hidden button of LLM Studio's to the same
-inputs, with a token box in front. The button has `outputs=[]`: no other tab's
-component is in any outputs list (Mini Paint NEO's trap: a silent, total
-failure).
+(`on_after_component`: the first a Blocks makes with Generate's id). It binds a
+hidden button of LLM Studio's to the same inputs, with a token box in front. The
+button has `outputs=[]`: no other tab's component is in any outputs list (Mini
+Paint NEO's trap: a silent, total failure).
+
+**Which of Generate's events is Forge's.** A button's click can run several
+events: Forge's own, and any an extension binds to the same button. So `choose`
+takes the one whose function, unwrapped, is `modules.txt2img.txt2img`
+(`modules.img2img.img2img`), as Forge's `wrap_gradio_gpu_call` keeps it; else the
+one laid out as Forge's function reads its inputs (`shaped`: every parameter it
+takes by place, the tab's prompt where it reads the prompt), the most inputs
+first; else none, and the tab has no capture. Forge's start says in the log what
+else Generate runs, and which one a snapshot reads (§10). And `covers` refuses a
+snapshot that does not hold Generate's own values: one taken before this could
+hold another extension's handful (§15). At the snapshot it is refused in a
+sentence; at a run it is never laid out, and the job asks for the snapshot to be
+taken again (`Stale`).
+
+**What PNG Info would show** (`sheet_of`). Generate's values are named through
+Forge's own paste fields -- what Send to txt2img writes into each control: a
+field's key, or the infotext name a reader of Forge's reads (`Sampler`,
+`Schedule type`) -- with Hires. fix's switch by its place, and the prompt, the
+batch size and the styles left out. The size is one row, the model and its
+VAE/TE two fixed rows. The Settings page's settings with an infotext name are
+read as they are now (`options_now`: plain values, up to 120), what Generate's
+own override box held over them. They are kept in the macro (`options`) and, at
+a run, handed to Forge as override settings beneath what the override box held:
+a pasted infotext's way, so they are put back after the run.
 
 Snapshot as macro writes a token and presses the button. The server waits up to
 12 seconds for the values under that token. They are handed over once and kept
@@ -411,7 +484,11 @@ or removed a control.
 - The prompt, the size and the LoRAs (`<lora:name:weight>` tags, one a line at
   the prompt's end) are put in, with the picture: ImageStitch's reference for a
   Txt2Img edit, or the input for an Img2Img one. It makes one picture a run,
-  with a new seed each time.
+  with a new seed each time unless the call names one.
+- The Settings page's settings the snapshot kept go in as override settings, and
+  a call's changes where their controls are now (`laid_out`'s `where`: a
+  control Forge or an extension has moved since is still found), or among the
+  override settings for one of the Settings page's.
 - Everything this extension does for a Generate (the chain's scripts, the
   memory residency, whose turn it is on the card) happens for a macro too,
   because it is a generation.
@@ -437,6 +514,12 @@ five functions are there:
 
 A job is followed every two seconds for up to four hours. A size is laid on
 WanGP's grid of 32 (Forge's is 16).
+
+A call's changes go into WanGP's settings, by WanGP's own keys, on a copy of the
+snapshot handed to `submit` (`mc_plus_jobs.changed_snapshot`); the macro's own is
+never changed, and WanGP's own check of the job judges them as it judges any.
+Nothing in Mini Paint NEO changed for it: `submit` has always taken the snapshot
+as it is given.
 
 Mini Paint NEO's `docs/wangp/CONTRACTS.md` (*Conversation+'s macros*) is the
 other half, and its `tests/test_wangp_macros.py` holds it.
@@ -474,7 +557,18 @@ Every line names macros, states and counts. For example:
 - `Conversation+: the reply did not call @moss.image, which your message named; it
   was called with your words as its draft` (or `which the thread pins`)
 - `Conversation+: the reply wrote a call that could not be read`
-- `Conversation+ snapshot of txt2img (krea2, ImageStitch)`
+- `Conversation+ snapshot of txt2img (krea2, ImageStitch, 54 settings)`, and
+  `Conversation+ snapshot of WanGP (LTX 2.3, 61 settings)`
+- `Conversation+: txt2img's Generate runs 1 other event(s) too (…); a snapshot
+  reads Forge's own, 97 values`, at Forge's start, naming each other event's
+  function by its module and name
+- `Conversation+ found 2 event(s) on txt2img's Generate and none is Forge's own
+  (…); it cannot be snapshotted as a macro`
+- `Conversation+'s capture of txt2img held 6 values, not Generate's own`, a
+  warning
+- `Conversation+ macro @moss.image's snapshot does not hold Generate's own
+  settings; it is to be taken again`
+- `Conversation+ macro @moss.image's snapshot taken again`
 - `N Conversation+ jobs cut short by a restart`
 
 Every Conversation+ reply has one of the first two lines after `LLM run finished`.
@@ -576,6 +670,20 @@ call and in how the call is written (`written(..., fixed)`). The first guard was
 removed. The mutation of the second, whichever way it is written, now fails a
 test.
 
+The round of §15 was checked the same way, with 117 mutations of the server's
+half -- which event is Generate's, `covers`, the paste names, the sheet, the
+Settings page's settings, a run's changes, the jobs, the macros' `sheet`,
+`editable`, `changes` and `retake`, the calls' settings, what the model is told,
+the routes and WanGP's changed snapshot -- and 22 of the page's: the settings
+list, its ticks and what is folded, Retake snapshot and the card's line. Every one
+failed a test. Two guards turned out to change nothing and were removed:
+`prepared` skipping a fixed or an option row before writing a control (neither is
+a control, so neither has a place), and `changes` refusing a fixed row (a fixed
+row is never in `editable`). The live check binds another extension's event to
+Generate before Forge's own, with more inputs than Generate's and the prompt
+among them, so only the function tells them apart: with the first event chosen,
+or Forge's function never recognised, it fails, on both bundles.
+
 ## 12. Not run here, and what to look at first
 
 Nothing here has run on the user's machine, with a real checkpoint, or against a
@@ -596,6 +704,12 @@ real WanGP.
   `response_format`, which the server makes a grammar of. If the check fails,
   the log's warning carries llama-server's words; a schema refused is asked once
   more without it, and the log says *the check was refused with its schema*.
+- **The sheet and the Settings page's settings** (§7) have been read against
+  Forge Neo's own paste fields and `create_override_settings_dict`, never run in
+  Forge. If a macro's Settings list misses a setting PNG Info shows, the
+  setting's control is not in Forge's paste fields for the tab, or the setting
+  is not a plain value; if a run differs from the picture it was snapshotted
+  from, compare the two pictures' PNG Info, line by line.
 
 ## 13. A macro that made nothing (2026-12-09)
 
@@ -691,3 +805,66 @@ only sign.
   makes pictures. The reply says so.
 - `Conversation+ could not ask the model whether …`: the warning says why, in
   llama-server's words, and the reply says so.
+
+## 15. A snapshot of another extension's event (2026-12-09)
+
+> "Getting closer. Almost tried to generate but something failed. Did the snapshot
+> not get taken right? I basically did an into text to load an image in moss, ran a
+> generation, and my expectation is that the LLM is just going to send a new prompt
+> with exact same settings. Essentially, these macro need to have at minimum what
+> infotext would have, send that in to generate unless overwritten by user request
+> (like prompt or input image). Maybe our snapshot did not do its job? Let's confirm
+> and fix."
+
+> "I should have made that clear, the macro needs that info. Like pnginfo for forge
+> neo and the same content that a video would have embedded in it that lets wan2gp
+> extract its settigns. Our macro should indicate what fields can be edited, if so
+> the user ask the LLM to do so. Are we covered?"
+
+**What the log said.** The reply called `@moss.image` and its job failed at once:
+*Its settings could not be laid out for Generate (IndexError).* §14's check and
+§13's reading had done their part; the snapshot was the fault.
+
+**Why.** `generate_inputs` took the first event bound to Generate's click. On the
+user's Forge an extension binds one of its own to the same button before Forge
+binds Generate, with a handful of inputs. So the capture was bound to that
+handful, the snapshot held a few values, and a run laid out Forge's hundred-odd
+parameters from them and indexed past their end. No snapshot taken on that Forge
+could have worked, however the tab was set.
+
+And even with Generate's own values, a macro kept less than PNG Info shows: the
+settings Forge's Settings page writes into infotext (Clip skip, RNG, MOSS-Image's
+Skip Layer Guidance) are not Generate's inputs, so a run read them as the Settings
+page said that day. Nothing said what a macro held, and the model could change
+nothing of it but the prompt.
+
+**What was built.**
+
+- **Generate's own event, by its function** (`choose`, §7), and a snapshot that
+  does not hold Generate's own values refused (`covers`): at the snapshot in a
+  sentence, at a run with *Take it again: Macros…, Edit, Retake snapshot*.
+  Forge's start names in the log every other event Generate runs.
+- **What PNG Info would show** (`sheet_of`, `options_now`): Generate's values by
+  their infotext names, and the Settings page's infotext settings kept and handed
+  to Forge as override settings at every run. WanGP's snapshot was already the
+  settings WanGP writes into a video; its sheet names them by WanGP's keys.
+- **Settings the model may change** (`editable`, §2, §3, §5): ticked on the
+  macro, told to the model with their values, changed by a call's attributes,
+  checked, put where their controls are, and said on the card and in the line the
+  model reads.
+- **Retake snapshot** in a macro's editor (§2), which is what a macro taken before
+  this needs.
+
+**A file instead of a snapshot.** The user offered a picture or a video made with
+the right settings, to start a macro from. It is not needed for this: a snapshot
+now holds what that file's infotext or metadata holds. Making a macro from a PNG
+(Forge's infotext, through its paste fields) or from a WanGP video (its metadata,
+through WanGP's Load Settings) would be a second way in, and was offered, not
+built.
+
+**If it happens again**, look in `model_chain.log` at Forge's start for
+`Generate runs N other event(s) too`, which names them, and at the snapshot for
+`Conversation+ snapshot of txt2img (moss, N settings)`: a handful of settings is a
+capture of the wrong event, and `capture of txt2img held N values, not Generate's
+own` says it was refused.
+

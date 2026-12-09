@@ -737,3 +737,139 @@ class TestYourPicturesWhole:
 
         mc_plus.keep_original("r.jpg", Broken())
         assert not (mc_plus.originals_root()).exists() or not any(mc_plus.originals_root().glob("*.png"))
+
+
+# ------------------------------------------------------------ a call's settings --
+
+
+SHEET = [
+    {"key": "size", "name": "Size", "value": "1024x768", "type": "size"},
+    {"key": "steps", "name": "Steps", "value": 30, "type": "int", "at": 27},
+    {"key": "sampler", "name": "Sampler", "value": "Euler", "type": "choice", "at": 28,
+     "choices": ["Euler", "DPM++ 2M"]},
+    {"key": "seed", "name": "Seed", "value": 1234, "type": "int", "at": 31},
+    {"key": "cfg_scale", "name": "CFG scale", "value": 7.0, "type": "float", "at": 6},
+    {"key": "model", "name": "Model", "value": "krea.safetensors", "type": "fixed"},
+    {"key": "clip_skip", "name": "Clip skip", "value": 2, "type": "int", "option": True, "default": 1},
+]
+
+
+class TestACallsSettings:
+    def test_a_calls_other_attributes_are_the_settings_it_changes(self):
+        (found,) = mc_plus.calls('<macro name="moss.image" steps="40" CFG-Scale=5.5 picture="@image.1" '
+                                 'seed=\u201c12\u201d>a fox</macro>')
+        assert found["settings"] == {"steps": "40", "cfg_scale": "5.5", "seed": "12"}
+        assert found["inputs"] == {"picture": "@image.1"} and found["prompt"] == "a fox"
+        (bare,) = mc_plus.calls('<macro name="moss.image">a fox</macro>')
+        assert bare["settings"] == {}
+
+    def test_at_most_twelve_each_cut_short(self):
+        attrs = " ".join(f's{n}="{n}"' for n in range(15))
+        (found,) = mc_plus.calls(f'<macro name="m" {attrs}>p</macro>')
+        assert list(found["settings"]) == [f"s{n}" for n in range(12)]
+        (cut,) = mc_plus.calls(f'<macro name="m" negative_prompt="{"x" * 300}">p</macro>')
+        assert cut["settings"]["negative_prompt"] == "x" * 200
+
+    def test_a_call_with_settings_as_the_thread_keeps_it(self):
+        settings = {"steps": 40, "negative_prompt": 'say "no" <b>', "Bad Key": 1, "name": "x",
+                    "picture": "@image.9"}
+        assert mc_plus.written("a", "a cat", {"picture": "@image.2"}, settings=settings) == \
+            '<macro name="a" picture="@image.2" steps="40" negative_prompt="say \'no\' \u2039b\u203a">a cat</macro>'
+        assert mc_plus.written("a", "", settings={"seed": 7}) == '<macro name="a" seed="7"/>'
+
+    def test_a_call_written_otherwise_keeps_its_settings_when_written_as_asked(self):
+        macro("moss.image", family="moss")
+        settled, found, _ = mc_plus.settle("Sure <macro name='moss' steps='40'>A fox</macro>")
+        assert settled == 'Sure <macro name="moss.image" steps="40">A fox</macro>'
+        assert found[0]["settings"] == {"steps": "40"}
+
+    @pytest.mark.parametrize("body", [
+        '{"name": "moss.image", "arguments": {"prompt": "A fox", "steps": 40, "cfg-scale": "5"}}',
+        '{"name": "macro", "arguments": {"name": "moss.image", "prompt": "A fox", "steps": "40", '
+        '"cfg_scale": 5, "picture": "", "Odd Key": 1, "list": [1]}}',
+        "<function=moss.image>\n<parameter=prompt>\nA fox\n</parameter>\n<parameter=steps>\n40\n"
+        "</parameter>\n<parameter=cfg-scale>5</parameter>\n</function>",
+    ])
+    def test_a_tool_calls_other_arguments_are_its_settings(self, body):
+        macro("moss.image", family="moss")
+        settled, found, _ = mc_plus.settle(f"<tool_call>{body}</tool_call>")
+        assert settled == '<macro name="moss.image" steps="40" cfg_scale="5">A fox</macro>'
+        assert found[0]["settings"] == {"steps": "40", "cfg_scale": "5"}
+
+    def test_a_tool_calls_settings_are_twelve_besides_its_own_words(self):
+        macro("moss.image", family="moss")
+        settings = ", ".join(f'"S{n}": {n}' for n in range(14))
+        body = ('{"name": "macro", "arguments": {"name": "moss.image", "prompt": "A fox", '
+                f'"picture": "", "Odd Key": 1, "text": "x", {settings}}}}}')
+        _, found, _ = mc_plus.settle(f"<tool_call>{body}</tool_call>")
+        assert found[0]["settings"] == {f"s{n}": str(n) for n in range(12)}
+
+    def test_its_result_keeps_the_settings_it_was_called_with(self):
+        text = "<macro name='a' steps='40'>a cat</macro> after"
+        found = mc_plus.with_result(text, 1, "[@image.3 made by @a with steps=40]", "A ginger cat")
+        assert found.startswith('<macro name="a" steps="40">A ginger cat</macro>\n'
+                                "[@image.3 made by @a with steps=40]")
+        asked = '<macro name="a" steps="40">a cat</macro>'
+        assert mc_plus.with_result(asked, 1, "[@image.3 made by @a]", "A ginger cat").startswith(
+            '<macro name="a" steps="40">A ginger cat</macro>')
+        # Written otherwise, with no prompt run, it is written as asked, its settings kept.
+        assert mc_plus.with_result(text, 1, "[@a was cancelled]") == \
+            '<macro name="a" steps="40">a cat</macro>\n[@a was cancelled]\n after'
+
+    def test_the_result_line_says_what_was_changed(self):
+        job = {"macro": "krea.cat", "state": "done", "outputs": [{"kind": "image", "number": 7}],
+               "changes": {"steps": 40, "sampler": "DPM++ 2M", "negative_prompt": "a ]b["}}
+        line = mc_plus.result_line(job)
+        assert line == "[@image.7 made by @krea.cat with steps=40, sampler=DPM++ 2M, negative_prompt=a )b(]"
+        # Read back whole, after its call, as every result line is.
+        assert mc_plus.RESULT.fullmatch(line)
+        assert mc_plus.result_line(dict(job, changes={})) == "[@image.7 made by @krea.cat]"
+
+
+class TestWhatTheModelIsToldOfTheSettings:
+    def test_the_list_says_what_each_macro_lets_the_model_set(self, plus):
+        macro("krea.cat", sheet=SHEET)
+        macro("krea.dog", sheet=SHEET, editable=[])
+        lines = mc_plus.plus_note(plus).splitlines()
+        assert ("- new image: @krea.cat (Krea 2; you may set size, steps, sampler, seed, cfg_scale), "
+                "@krea.dog (Krea 2)") in lines
+        assert any(line.startswith("A macro runs at the settings it was saved with.") for line in lines)
+
+    def test_a_list_where_nothing_may_be_set_says_nothing_of_settings(self, plus):
+        macro("krea.dog", sheet=SHEET, editable=[])
+        note = mc_plus.plus_note(plus)
+        assert "you may set" not in note and "settings it was saved with" not in note
+
+    def test_a_macros_settings_go_with_its_guide_as_they_are_now(self):
+        record = macro("krea.cat", guide="Describe the cat.", sheet=SHEET)
+        lines = mc_plus.guide_block(record).splitlines()
+        assert lines[2] == ('Settings you may change, as they are now: size="1024x768"; steps=30; '
+                            'sampler="Euler" (one of: Euler, DPM++ 2M); seed=a new one each run; '
+                            'cfg_scale=7.')
+        assert lines[3] == ('Change one only when the user asks for it: put it in the call, as '
+                            '<macro name="krea.cat" size="...">the prompt</macro>.')
+        assert lines[4] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
+        # The refine pass writes the prompt alone: it is told nothing of settings.
+        assert "Settings you may change" not in mc_plus.refine_instruction(record, "a cat")
+        assert "Settings you may change" not in mc_plus.guide_block(macro("krea.dog", sheet=SHEET,
+                                                                          editable=[]))
+
+    def test_a_wangp_macros_settings_are_said_with_wangps_word_for_them(self):
+        sheet = macros.wangp_sheet({"num_inference_steps": 8, "video_length": 121, "seed": -1})
+        record = macros.create(target="wangp", family="ltx23", kind="video", name="ltx.walk",
+                               settings={"snapshot": {}}, sheet=sheet)
+        (said, how) = mc_plus.settings_lines(record)
+        assert said == ("Settings you may change, as they are now: num_inference_steps=8 (steps); "
+                        "video_length=121 (frames); seed=a new one each run.")
+        assert how.endswith('<macro name="ltx.walk" num_inference_steps="...">the prompt</macro>.')
+
+    def test_a_wangp_seed_is_said_as_it_is(self):
+        record = {"target": "wangp", "name": "ltx.walk"}
+        assert mc_plus.setting_value(record, {"key": "seed", "value": -1}) == "a new one each run"
+        assert mc_plus.setting_value(record, {"key": "seed", "value": 42}) == "42"
+        assert mc_plus.setting_value({"target": "txt2img"}, {"key": "seed", "value": 42}) == \
+            "a new one each run"
+        assert mc_plus.setting_value(record, {"key": "x", "value": True}) == "on"
+        assert mc_plus.setting_value(record, {"key": "x", "value": 0.25}) == "0.25"
+        assert mc_plus.setting_value(record, {"key": "x", "value": " two\n lines "}) == '"two lines"'
+

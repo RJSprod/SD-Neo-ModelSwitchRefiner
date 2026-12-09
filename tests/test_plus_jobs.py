@@ -11,6 +11,7 @@ conversation a result is written into is the real store.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 import types
@@ -57,8 +58,8 @@ def macro(name, target="txt2img", family="krea2", kind="image", **fields):
                          **fields)
 
 
-def call(name, prompt="a cat", **inputs):
-    return {"name": name, "prompt": prompt, "inputs": inputs, "fixed": False}
+def call(name, prompt="a cat", settings=None, **inputs):
+    return {"name": name, "prompt": prompt, "inputs": inputs, "fixed": False, "settings": settings or {}}
 
 
 def made(key, calls, *, named=(), ask_first=False, given=""):
@@ -350,7 +351,8 @@ class TestAForgeJob:
         assert forge.prepared == [{"tab": "txt2img", "prompt": "a grey cat",
                                    "size": {"width": 640, "height": 960},
                                    "loras": [{"name": "Fur", "weight": 0.5}], "picture": None,
-                                   "checkpoint": "k.st", "modules": None}]
+                                   "checkpoint": "k.st", "modules": None, "options": None,
+                                   "changes": {}, "sheet": []}]
         assert forge.runs[0][:2] == ("txt2img", "task(plus-1)")
         assert done["outputs"] == [{"kind": "image", "number": 2, "width": 80, "height": 64,
                                     "file": found["id"] + "-1.png"}]
@@ -847,6 +849,15 @@ class TestWritingTheResult:
         with pytest.raises(jobs.Refused, match="has not finished"):
             jobs.again(fresh["id"])
 
+    def test_run_again_runs_at_the_settings_its_call_changed(self, conversation):
+        first, _ = conversation.ids
+        with jobs._lock:
+            job(first)["changes"] = {"steps": 40}
+            job(first)["note"] = "@krea.cat does not let the model change cfg_scale: it ran as the macro has it."
+            jobs._end_locked(job(first), jobs.DONE)
+        fresh = jobs.again(first)
+        assert fresh["changes"] == {"steps": 40} and fresh["note"] == ""
+
     def test_a_deleted_thread_takes_its_jobs_and_their_pictures(self, conversation, monkeypatch, data):
         Forge(monkeypatch)
         first, second = conversation.ids
@@ -874,3 +885,139 @@ class TestServed:
         (clip,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
         jobs._work(jobs._next("wangp"))
         assert jobs.served(clip["id"], 1) == (video, "video/webm")
+
+
+# ------------------------------------------------------- the settings a call changes --
+
+
+SHEET = [
+    {"key": "size", "name": "Size", "value": "1024x768", "type": "size"},
+    {"key": "steps", "name": "Steps", "value": 30, "type": "int", "at": 27, "min": 1, "max": 150},
+    {"key": "sampler", "name": "Sampler", "value": "Euler", "type": "choice", "at": 28,
+     "choices": ["Euler", "DPM++ 2M"]},
+    {"key": "seed", "name": "Seed", "value": 1234, "type": "int", "at": 31},
+    {"key": "model", "name": "Model", "value": "k.st", "type": "fixed"},
+    {"key": "clip_skip", "name": "Clip skip", "value": 2, "type": "int", "option": True, "default": 1},
+]
+
+
+def lines(caplog) -> list:
+    return [record.getMessage().split("]: ", 1)[-1] for record in caplog.records]
+
+
+class TestACallsSettings:
+    def test_the_settings_a_call_changes_are_kept_with_its_job_and_shown(self, key):
+        macro("krea.cat", sheet=SHEET)
+        (found,) = made(key, [call("krea.cat", settings={"steps": "40", "sampler": "dpm++ 2m",
+                                                         "type": "image"})], named=["krea.cat"])
+        assert found["changes"] == {"steps": 40, "sampler": "DPM++ 2M"} and found["note"] == ""
+        assert jobs.get(found["id"])["changes"] == {"steps": 40, "sampler": "DPM++ 2M"}
+
+    def test_what_a_call_may_not_change_runs_as_the_macro_has_it_and_its_card_says_why(self, key):
+        macro("krea.cat", sheet=SHEET, editable=["steps", "seed"])
+        (found,) = made(key, [call("krea.cat", settings={"steps": "x", "sampler": "Euler", "clip_skip": 1,
+                                                         "model": "other.st", "seed": 3})],
+                        named=["krea.cat"])
+        assert found["changes"] == {"seed": 3}
+        assert found["note"] == ('steps is a number, not "x". It ran as the macro has it. '
+                                 "@krea.cat does not let the model change sampler: it ran as the macro "
+                                 "has it. @krea.cat does not let the model change clip_skip: it ran as "
+                                 "the macro has it.")
+
+    def test_a_checked_call_keeps_both_sentences(self, key):
+        macro("krea.cat", sheet=SHEET, editable=[])
+        (found,) = made(key, [dict(call("krea.cat", settings={"steps": 9}), checked=True)])
+        assert found["note"].startswith("The reply called no macro, so the model was asked again")
+        assert found["note"].endswith("@krea.cat does not let the model change steps: it ran as the "
+                                      "macro has it.")
+
+    def test_a_forge_job_runs_at_its_snapshots_settings_with_the_calls_changes(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+        record = macros.create(target="txt2img", family="krea2", kind="image", name="krea.cat",
+                               settings=dict(SETTINGS, options={"Clip skip": 2}), sheet=SHEET,
+                               size={"width": 640, "height": 960})
+        made(key, [call("krea.cat", settings={"steps": 40, "size": "1010x770"})], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        (given,) = forge.prepared
+        assert given["changes"] == {"steps": 40, "size": "1010x770"}
+        assert given["options"] == {"Clip skip": 2} and given["sheet"] == record["sheet"]
+        # The size asked for, on Forge's grid, over the macro's own.
+        assert given["size"] == {"width": 1008, "height": 768}
+
+    def test_a_snapshot_that_is_not_generates_own_asks_for_it_again(self, key, monkeypatch, caplog):
+        import mc_plus_forge
+
+        forge = Forge(monkeypatch)
+
+        def stale(tab, frozen, **given):
+            raise mc_plus_forge.Stale(mc_plus_forge.STALE)
+
+        monkeypatch.setattr(mc_plus_forge, "prepared", stale)
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            jobs._work(jobs._next("forge"))
+        assert job(found["id"])["state"] == "failed" and forge.runs == []
+        assert job(found["id"])["error"] == "@krea.cat: " + mc_plus_forge.STALE
+        assert ("Conversation+ macro @krea.cat's snapshot does not hold Generate's own settings; "
+                "it is to be taken again") in lines(caplog)
+
+    def test_settings_that_cannot_be_laid_out_say_to_take_the_snapshot_again(self, key, monkeypatch):
+        import mc_plus_forge
+
+        Forge(monkeypatch)
+        monkeypatch.setattr(mc_plus_forge, "prepared", lambda tab, frozen, **given: [][1])
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["error"] == ("Its settings could not be laid out for Generate "
+                                             "(IndexError). Take its snapshot again: Macros…, Edit, "
+                                             "Retake snapshot.")
+
+    def test_a_wangp_job_puts_the_changes_into_wangps_settings_by_wangps_keys(self, key, monkeypatch):
+        mini = Mini(monkeypatch, ["done"])
+        snapshot = {"model_type": "ltx2_22B_distilled",
+                    "settings": {"num_inference_steps": 8, "NAG_scale": 1.0, "seed": -1,
+                                 "resolution": "832x480"}}
+        macros.create(target="wangp", family="ltx23", kind="video", name="ltx.walk",
+                      settings={"snapshot": snapshot, "target": "ltx23", "model": {"type": "x"}},
+                      sheet=macros.wangp_sheet(snapshot["settings"]),
+                      editable=["size", "num_inference_steps", "nag_scale"])
+        made(key, [call("ltx.walk", "it walks", settings={"num_inference_steps": "12", "NAG-scale": "1.5",
+                                                          "size": "1010x770", "seed": 5})],
+             named=["ltx.walk"])
+        jobs._work(jobs._next("wangp"))
+        (sent,) = mini.submitted
+        assert sent["macro"]["snapshot"] == {
+            "model_type": "ltx2_22B_distilled",
+            "settings": {"num_inference_steps": 12, "NAG_scale": 1.5, "seed": -1, "resolution": "832x480"}}
+        assert sent["size"] == {"width": 1024, "height": 768}
+        # The macro's own snapshot is as it was.
+        assert macros.get("ltx.walk")["settings"]["snapshot"] == snapshot
+
+    def test_a_snapshot_is_changed_only_by_what_its_sheet_says_may_change(self):
+        record = {"sheet": [{"key": "size", "name": "resolution", "type": "size"},
+                            {"key": "steps", "name": "num_inference_steps", "type": "int"},
+                            {"key": "model", "name": "model_filename", "type": "fixed"}]}
+        snapshot = {"settings": {"num_inference_steps": 8}}
+        assert jobs.changed_snapshot(snapshot, record, {}) is snapshot
+        assert jobs.changed_snapshot(snapshot, record, {"steps": 3}) == {"settings": {"num_inference_steps": 3}}
+        assert snapshot == {"settings": {"num_inference_steps": 8}}
+        assert jobs.changed_snapshot(snapshot, record, {"size": "64x64", "model": "x", "other": 1}) is snapshot
+        assert jobs.changed_snapshot(None, record, {"steps": 2}) is None
+        # A snapshot holding no settings is no job with the changes alone: it goes as it
+        # is, for Mini Paint to refuse.
+        empty = {"target": "wangp"}
+        assert jobs.changed_snapshot(empty, record, {"steps": 2}) is empty
+        assert jobs.changed_snapshot({"settings": None}, record, {"steps": 2}) == {"settings": None}
+
+    def test_a_size_asked_for_is_on_the_models_grid_and_within_the_sides_a_macro_may_have(self):
+        forge = {"size": {"width": 640, "height": 960, "mode": "picture"}, "target": "img2img"}
+        picture = {"picture": types.SimpleNamespace(size=(1600, 900))}
+        assert jobs._size_for(forge, picture, {"size": "1010x770"}) == {"width": 1008, "height": 768}
+        wangp = {"size": None, "target": "wangp"}
+        assert jobs._size_for(wangp, {}, {"size": "1010x770"}) == {"width": 1024, "height": 768}
+        assert jobs._size_for(wangp, {}, {"size": "5000x30"}) == {"width": macros.MAX_SIDE,
+                                                                  "height": macros.MIN_SIDE}
+        assert jobs._size_for(wangp, {}, {"steps": 3}) is None
+

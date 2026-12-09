@@ -5837,6 +5837,11 @@ studio (docs/28 §14). It is drawn again only when it says something else. While
 model is asked whether a reply that called nothing should have, the status line says
 *Checking whether to make something…*, from the server like every status.
 
+**What a run changed.** A card whose call changed one of its macro's settings says
+so in a line under its label (*Changed: steps 40 · sampler DPM++ 2M*), and a change
+that was refused says so in its note: here as in the room and the studio, from the
+same `Cards` (docs/28 §5 and §15).
+
 **⋯ → Chat → Conversation+.** A `menuitemcheckbox` after System prompt…
 (`NS.plus.threadItem`): on or off for the thread the panel is on, saved through
 Conversation+'s `/thread` route, the conversation then read again. It is absent while

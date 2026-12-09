@@ -8,6 +8,8 @@ because the run puts the prompt, the size, the overrides and the picture in by n
 
 from __future__ import annotations
 
+import functools
+import logging
 import sys
 import threading
 import time
@@ -140,8 +142,9 @@ def wire_tab(monkeypatch, tab, inputs, runner=None):
     return runner
 
 
-def txt2img_inputs(stitch=True, extra_script=None):
-    """Forge's own inputs in its order, then the script selector and the scripts'."""
+def txt2img_inputs(stitch=True, extra_script=None, sampler=False):
+    """Forge's own inputs in its order, then the script selector and the scripts'.
+    ``sampler``: Forge's Sampler script (steps, sampler, schedule type) as well."""
     own = [Control("", None, kind="State")]
     for name in TXT2IMG_NAMES[1:]:
         kind = "Slider" if name in ("width", "height", "n_iter", "batch_size") else "Textbox"
@@ -152,6 +155,15 @@ def txt2img_inputs(stitch=True, extra_script=None):
         control = Control("extra_" + extra_script, "extra default", kind="Checkbox")
         scripts.append(Script(extra_script, len(custom), len(custom) + 1))
         custom.append(control)
+    if sampler:
+        steps = Control("txt2img_steps", 20, kind="Slider")
+        steps.minimum, steps.maximum, steps.step = 1, 150, 1
+        name = Control("txt2img_sampling", "Euler", kind="Dropdown")
+        name.choices = [("Euler", "Euler"), ("DPM++ 2M", "DPM++ 2M")]
+        schedule = Control("txt2img_scheduler", "Simple", kind="Dropdown")
+        schedule.choices = ["Automatic", "Simple", "Karras"]
+        scripts.append(Script("Sampler", len(custom), len(custom) + 3))
+        custom += [steps, name, schedule]
     if stitch:
         switch = Control("", False, label="Enable", kind="Checkbox")
         gallery = Control("txt2img_imagestitch_integrated_ref_latent", None, kind="Gallery")
@@ -239,10 +251,12 @@ class TestTheWiring:
     def test_generates_inputs_are_found_through_its_click(self):
         button = Control("txt2img_generate")
         button._id = 7
-        inputs = [Control("a"), Control("b")]
+        inputs = [Control("a"), Control("txt2img_prompt")]
+        # Laid out as Generate's and longer: only that they are not its click leaves them out.
+        longer = [Control("txt2img_prompt"), Control("x"), Control("y")]
         root = types.SimpleNamespace(fns={
-            1: types.SimpleNamespace(targets=[(7, "change")], inputs=[Control("wrong")]),
-            2: types.SimpleNamespace(targets=[(8, "click")], inputs=[Control("other")]),
+            1: types.SimpleNamespace(targets=[(7, "change")], inputs=longer),
+            2: types.SimpleNamespace(targets=[(8, "click")], inputs=longer),
             3: types.SimpleNamespace(targets=[(7, "click")], inputs=inputs)})
         forge._seen["txt2img"] = {"button": button, "root": root}
         assert forge.generate_inputs("txt2img") == inputs
@@ -253,7 +267,7 @@ class TestTheWiring:
 
         button = Control("txt2img_generate")
         button._id = 7
-        inputs = [Control("a"), Control("b")]
+        inputs = [Control("a"), Control("txt2img_prompt")]
         forge._seen["txt2img"] = {"button": button, "root": types.SimpleNamespace(
             fns=[types.SimpleNamespace(targets=[(7, "click")], inputs=inputs)])}
         made = forge.wire(gr)
@@ -551,3 +565,382 @@ class TestLoraTags:
         assert forge.lora_tags([{"name": "a", "weight": 1.0}, {"name": "b", "weight": -0.25}]) == \
             "<lora:a:1>\n<lora:b:-0.25>"
         assert forge.lora_tags([]) == ""
+
+
+# ------------------------------------------- which of Generate's events is Forge's --
+
+
+def forges_own_txt2img(keep_names=True):
+    """Forge's Generate function as its button runs it: ``modules.txt2img.txt2img``
+    inside wrappers. Forge's own (``wrap_gradio_gpu_call``) copy its name with
+    ``functools.wraps``; ``keep_names=False`` is a wrapper that keeps only
+    ``__wrapped__``, so only unwrapping finds whose it is."""
+    def txt2img(id_task, request, *args):
+        return None
+
+    txt2img.__module__ = "modules.txt2img"
+
+    def queued(*args, **kwargs):
+        return txt2img(*args, **kwargs)
+
+    if keep_names:
+        queued = functools.wraps(txt2img)(queued)
+    else:
+        queued.__wrapped__ = txt2img
+    return functools.wraps(queued)(lambda *args, **kwargs: queued(*args, **kwargs)) if keep_names else queued
+
+
+def an_extensions_hook(*args):
+    return None
+
+
+an_extensions_hook.__module__ = "sd_some_extension.hooks"
+
+
+def said(caplog) -> list:
+    """The log's lines, without the logger's prefix and time."""
+    return [record.getMessage().split("]: ", 1)[-1] for record in caplog.records]
+
+
+def event(inputs, fn=None, target=7, kind="click"):
+    return types.SimpleNamespace(targets=[(target, kind)], inputs=inputs, fn=fn)
+
+
+def generate_with(*events):
+    button = Control("txt2img_generate")
+    button._id = 7
+    forge._seen["txt2img"] = {"button": button, "root": types.SimpleNamespace(fns=list(events))}
+
+
+class TestWhichEventIsGenerates:
+    """2026-12-09, on the user's Forge: another extension's event on Generate's click came
+    first, with a handful of inputs; the snapshot took its values for Generate's, and every
+    run failed laying them out (an IndexError)."""
+
+    def test_forges_own_is_taken_though_another_extensions_comes_first(self, host):
+        inputs, _ = txt2img_inputs()
+        theirs = event([Control("txt2img_prompt"), Control("extra")], an_extensions_hook)
+        own = event(inputs, forges_own_txt2img())
+        generate_with(theirs, own)
+        assert forge.choose("txt2img", forge.bound("txt2img")) is own
+        assert forge.generate_inputs("txt2img") == inputs
+
+    def test_forges_own_is_found_by_its_function_inside_whatever_wraps_it(self):
+        # No Forge to read here: only the function says which event is Forge's.
+        theirs = event([Control("txt2img_prompt"), Control("a"), Control("b"), Control("c")],
+                       an_extensions_hook)
+        own = event([Control("txt2img_prompt")], forges_own_txt2img(keep_names=False))
+        generate_with(theirs, own)
+        assert forge.forges_own("txt2img", own) and not forge.forges_own("txt2img", theirs)
+        assert forge.choose("txt2img", forge.bound("txt2img")) is own
+        assert not forge.forges_own("img2img", own)
+        # A function of an extension's called txt2img is not Forge's.
+        named_alike = lambda *args: None
+        named_alike.__module__, named_alike.__name__ = "sd_some_extension.hooks", "txt2img"
+        assert not forge.forges_own("txt2img", event([], named_alike))
+        # Where Forge cannot be read, the tab's prompt among the inputs is what is laid out.
+        assert forge.shaped("txt2img", [Control("x"), Control("txt2img_prompt")])
+        assert not forge.shaped("txt2img", [Control("x"), Control("img2img_prompt")])
+
+    def test_without_forges_function_the_one_laid_out_as_forge_reads_is_taken(self, host):
+        inputs, _ = txt2img_inputs()
+        # The prompt where Forge reads it, and too few values for Forge's function.
+        short = event([Control("task"), Control("txt2img_prompt")], an_extensions_hook)
+        misplaced = event([Control("txt2img_prompt")] + inputs, an_extensions_hook)
+        laid_out = event(inputs, an_extensions_hook)
+        longer = event(inputs + [Control("more")], an_extensions_hook)
+        assert not forge.shaped("txt2img", short.inputs)
+        assert not forge.shaped("txt2img", misplaced.inputs)
+        assert forge.shaped("txt2img", laid_out.inputs)
+        assert forge.choose("txt2img", [short, misplaced, laid_out]) is laid_out
+        assert forge.choose("txt2img", [short, laid_out, longer]) is longer
+
+    def test_an_event_that_is_not_generates_is_never_taken(self, host):
+        inputs, _ = txt2img_inputs()
+        page_only = event([], forges_own_txt2img())
+        generate_with(page_only, event([Control("other"), Control("extra")], an_extensions_hook))
+        assert forge.choose("txt2img", forge.bound("txt2img")) is None
+        assert forge.generate_inputs("txt2img") is None
+
+    def test_wiring_says_what_else_generate_runs(self, host, caplog):
+        import gradio as gr
+
+        inputs, _ = txt2img_inputs()
+        generate_with(event([Control("txt2img_prompt"), Control("extra")], an_extensions_hook),
+                      event(inputs, forges_own_txt2img()))
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            made = forge.wire(gr)
+        (kind, bound), = made["txt2img"]._callbacks
+        assert bound["inputs"][1:] == inputs
+        assert ("Conversation+: txt2img's Generate runs 1 other event(s) too "
+                f"(sd_some_extension.hooks.an_extensions_hook); a snapshot reads Forge's own, "
+                f"{len(inputs)} values") in said(caplog)
+
+    def test_a_generate_with_none_of_forges_is_left_unwired_and_says_whose_it_has(self, caplog):
+        import gradio as gr
+
+        generate_with(event([Control("other")], an_extensions_hook))
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            made = forge.wire(gr)
+        assert "txt2img" not in made and not forge.wired("txt2img")
+        assert ("Conversation+ found 1 event(s) on txt2img's Generate and none is "
+                "Forge's own (sd_some_extension.hooks.an_extensions_hook); it cannot be "
+                "snapshotted as a macro") in said(caplog)
+
+    def test_what_an_event_runs_is_named_without_a_path(self):
+        assert forge._named(event([], None)) == "a page script"
+        named = lambda: None
+        named.__module__, named.__qualname__ = "C:\\ext/odd", "x" * 200
+        assert "/" not in forge._named(event([], named)) and "\\" not in forge._named(event([], named))
+        assert len(forge._named(event([], named))) == 80
+
+    def test_the_first_generate_a_blocks_makes_is_kept_and_a_new_blocks_replaces_it(self, monkeypatch):
+        context = types.SimpleNamespace(root_block=object())
+        monkeypatch.setitem(sys.modules, "gradio.context", types.SimpleNamespace(Context=context))
+        first, later = Control("txt2img_generate"), Control("txt2img_generate")
+        forge.on_after_component(first, elem_id="txt2img_generate")
+        forge.on_after_component(later, elem_id="txt2img_generate")
+        assert forge._seen["txt2img"]["button"] is first
+        context.root_block = object()
+        forge.on_after_component(later, elem_id="txt2img_generate")
+        assert forge._seen["txt2img"]["button"] is later
+
+
+class TestASnapshotOfGeneratesOwnValues:
+    def frozen(self, monkeypatch):
+        inputs, runner = txt2img_inputs()
+        wire_tab(monkeypatch, "txt2img", inputs, runner)
+        values = ["v-" + name for name in TXT2IMG_NAMES] + ["None", True, forge.SKIP, 1234]
+        return {"values": values, "descriptors": forge.describe("txt2img")}
+
+    def the_users(self):
+        """The handful another extension's event was bound to: a prompt among them."""
+        return {"values": ["a cat", 0.5],
+                "descriptors": [{"type": "Textbox", "elem_id": "txt2img_prompt", "label": "", "fixed": 0},
+                                {"type": "Slider", "elem_id": "", "label": "", "fixed": 1}]}
+
+    def test_generates_own_values_are_covered(self, host, monkeypatch):
+        assert forge.covers("txt2img", self.frozen(monkeypatch))
+
+    def test_another_events_handful_is_not(self, host, monkeypatch):
+        self.frozen(monkeypatch)
+        assert not forge.covers("txt2img", self.the_users())
+
+    def test_nor_values_whose_prompt_is_not_where_forge_reads_it(self, host, monkeypatch):
+        frozen = self.frozen(monkeypatch)
+        moved = dict(frozen, descriptors=[dict(item) for item in frozen["descriptors"]])
+        moved["descriptors"][1]["elem_id"] = "txt2img_negative_prompt"
+        assert not forge.covers("txt2img", moved)
+        scripted = dict(frozen, descriptors=[dict(item) for item in frozen["descriptors"]])
+        scripted["descriptors"][1] = {"elem_id": "txt2img_prompt", "script": "Prompt", "arg": 0}
+        assert not forge.covers("txt2img", scripted)
+        assert not forge.covers("txt2img", dict(frozen, values=frozen["values"][:-1]))
+        # The prompt where Forge reads it, and too few values for Forge's function.
+        assert not forge.covers("txt2img", {"values": ["task", "a cat"], "descriptors": [
+            {"fixed": 0}, {"fixed": 1, "elem_id": "txt2img_prompt"}]})
+        assert not forge.covers("txt2img", {"values": [], "descriptors": []})
+        assert not forge.covers("txt2img", None)
+
+    def test_without_forge_to_read_the_tabs_prompt_among_them_is_enough(self):
+        assert forge.covers("txt2img", {"values": ["x"], "descriptors": [{"elem_id": "txt2img_prompt"}]})
+        assert not forge.covers("txt2img", {"values": ["x"], "descriptors": [{"elem_id": "img2img_prompt"}]})
+
+    def test_a_run_of_another_events_values_asks_for_the_snapshot_again(self, host, monkeypatch):
+        self.frozen(monkeypatch)
+        with pytest.raises(forge.Stale) as said:
+            forge.prepared("txt2img", self.the_users(), prompt="a cat", size=None, loras=[])
+        assert str(said.value) == forge.STALE
+        assert "Retake snapshot" in forge.STALE
+
+
+# -------------------------------------------------------- what PNG Info would show --
+
+
+def get_sampler_from_infotext(d):
+    return d.get("Sampler")
+
+
+def get_scheduler_from_infotext(d):
+    return d.get("Schedule type")
+
+
+def sheet_tab(monkeypatch, host):
+    """Txt2Img as Forge Neo wires it, with its paste fields: what Send to txt2img writes."""
+    inputs, runner = txt2img_inputs(sampler=True)
+    at = {name: place(TXT2IMG_NAMES, name) for name in TXT2IMG_NAMES}
+    own = len(TXT2IMG_NAMES)
+    steps, sampler, schedule = inputs[own + 1], inputs[own + 2], inputs[own + 3]
+    seed = inputs[-1]
+    cfg = inputs[at["cfg_scale"]]
+    cfg.minimum, cfg.maximum, cfg.step = 1, 30, 0.5
+    elsewhere = Control("img2img_steps", 20, kind="Slider")
+    fields = [(inputs[at["prompt"]], "Prompt"), (inputs[at["negative_prompt"]], "Negative prompt"),
+              (cfg, "CFG scale"), (inputs[at["width"]], "Size-1"), (inputs[at["height"]], "Size-2"),
+              (inputs[at["batch_size"]], "Batch size"),
+              (inputs[at["prompt_styles"]], lambda d: d.get("Styles array")),
+              (inputs[at["denoising_strength"]], "Denoising strength"),
+              (inputs[at["enable_hr"]], lambda d: "Denoising strength" in d),
+              (steps, "Steps"), (sampler, get_sampler_from_infotext),
+              (schedule, get_scheduler_from_infotext), (seed, "Seed"),
+              (seed, "Variation seed"), (elsewhere, "Steps"), ("not a field",)]
+    monkeypatch.setattr(host.modules.infotext_utils, "paste_fields", {"txt2img": {"fields": fields}},
+                        raising=False)
+    wire_tab(monkeypatch, "txt2img", inputs, runner)
+    values = [None] * len(inputs)
+    values[at["prompt"]] = "a cat"
+    values[at["negative_prompt"]] = "blurry"
+    values[at["cfg_scale"]] = 7
+    values[at["width"]], values[at["height"]] = 1024, 768
+    values[at["batch_size"]] = 4
+    values[at["prompt_styles"]] = []
+    values[at["denoising_strength"]] = 0.7
+    values[at["enable_hr"]] = False
+    values[at["override_settings_texts"]] = ["Clip skip: 3", "Model: old.st", "Eta: 0.5"]
+    values[own + 1:own + 4] = [30, "Euler", "Simple"]
+    values[-1] = 1234
+    frozen = {"values": values, "descriptors": forge.describe("txt2img")}
+    return types.SimpleNamespace(inputs=inputs, at=at, own=own, frozen=frozen)
+
+
+class TestWhatPngInfoWouldShow:
+    def test_generates_inputs_are_named_as_forges_paste_fields_name_them(self, host, monkeypatch):
+        tab = sheet_tab(monkeypatch, host)
+        names = forge.paste_names("txt2img", tab.inputs)
+        at, own = tab.at, tab.own
+        assert names == {at["prompt"]: "Prompt", at["negative_prompt"]: "Negative prompt",
+                         at["cfg_scale"]: "CFG scale", at["width"]: "Size-1", at["height"]: "Size-2",
+                         at["batch_size"]: "Batch size", at["denoising_strength"]: "Denoising strength",
+                         at["enable_hr"]: "Hires. fix", own + 1: "Steps", own + 2: "Sampler",
+                         own + 3: "Schedule type", len(tab.inputs) - 1: "Seed"}
+
+    def test_without_forges_paste_fields_nothing_is_named(self):
+        assert forge.paste_names("txt2img", [Control("txt2img_prompt")]) == {}
+
+    def test_wiring_keeps_the_names(self, host, monkeypatch):
+        import gradio as gr
+
+        tab = sheet_tab(monkeypatch, host)
+        generate_with(event(tab.inputs, forges_own_txt2img()))
+        forge.wire(gr)
+        assert forge._wired["txt2img"]["names"] == forge.paste_names("txt2img", tab.inputs)
+
+    def test_a_snapshots_sheet(self, host, monkeypatch):
+        tab = sheet_tab(monkeypatch, host)
+        options = {"Clip skip": {"value": 2, "default": 1}, "RNG": {"value": "CPU", "default": "GPU"}}
+        sheet = forge.sheet_of("txt2img", tab.frozen["values"], checkpoint="moss.safetensors",
+                               modules=["vae.st", "te.st"], options=options)
+        at, own = tab.at, tab.own
+        assert sheet == [
+            {"key": "size", "name": "Size", "value": "1024x768", "type": "size"},
+            {"key": "negative_prompt", "name": "Negative prompt", "value": "blurry", "type": "text",
+             "at": at["negative_prompt"]},
+            # A whole number on a control that moves in halves is a number with a point.
+            {"key": "cfg_scale", "name": "CFG scale", "value": 7, "type": "float", "at": at["cfg_scale"],
+             "min": 1, "max": 30, "step": 0.5},
+            {"key": "hires_fix", "name": "Hires. fix", "value": False, "type": "bool", "at": at["enable_hr"]},
+            {"key": "denoising_strength", "name": "Denoising strength", "value": 0.7, "type": "float",
+             "at": at["denoising_strength"]},
+            {"key": "steps", "name": "Steps", "value": 30, "type": "int", "at": own + 1,
+             "min": 1, "max": 150, "step": 1},
+            {"key": "sampler", "name": "Sampler", "value": "Euler", "type": "choice", "at": own + 2,
+             "choices": ["Euler", "DPM++ 2M"]},
+            {"key": "schedule_type", "name": "Schedule type", "value": "Simple", "type": "choice",
+             "at": own + 3, "choices": ["Automatic", "Simple", "Karras"]},
+            {"key": "seed", "name": "Seed", "value": 1234, "type": "int", "at": len(tab.inputs) - 1},
+            {"key": "model", "name": "Model", "value": "moss.safetensors", "type": "fixed"},
+            {"key": "vae_te", "name": "VAE/TE", "value": "vae.st, te.st", "type": "fixed"},
+            # What Generate's override box held is what ran, over the Settings page.
+            {"key": "clip_skip", "name": "Clip skip", "value": 3, "type": "int", "option": True, "default": 1},
+            {"key": "rng", "name": "RNG", "value": "CPU", "type": "text", "option": True, "default": "GPU"},
+            {"key": "eta", "name": "Eta", "value": "0.5", "type": "text", "option": True}]
+
+    def test_a_setting_is_one_row_under_the_first_name_it_has(self, host, monkeypatch):
+        tab = sheet_tab(monkeypatch, host)
+        sheet = forge.sheet_of("txt2img", tab.frozen["values"],
+                               options={"Steps": {"value": 9, "default": 9}})
+        assert [row["value"] for row in sheet if row["key"] == "steps"] == [30]
+
+    def test_a_key_never_collides_with_a_calls_own_words(self):
+        assert forge.slug("CFG scale") == "cfg_scale" and forge.slug("Hires. fix") == "hires_fix"
+        assert forge.slug("Prompt") == "setting_prompt" and forge.slug("Picture") == "setting_picture"
+        assert forge.slug("2nd pass") == "s_2nd_pass" and forge.slug("x" * 60) == "x" * 40
+
+    def test_the_settings_pages_infotext_settings_as_they_are_now(self, host, monkeypatch):
+        opts = host.modules.shared.opts
+        labels = {
+            "CLIP_stop_at_last_layers": types.SimpleNamespace(infotext="Clip skip", default=1),
+            "randn_source": types.SimpleNamespace(infotext="RNG", default="GPU"),
+            "sd_model_checkpoint": types.SimpleNamespace(infotext="Model", default=""),
+            "forge_additional_modules": types.SimpleNamespace(infotext="VAE/TE", default="x"),
+            "odd": types.SimpleNamespace(infotext="A: B", default=1),
+            "plain": types.SimpleNamespace(infotext=None, default=1),
+            "listed": types.SimpleNamespace(infotext="Listed", default=[]),
+            "lines": types.SimpleNamespace(infotext="Lines", default="a"),
+            "spaced": types.SimpleNamespace(infotext="  Eta  ", default=0.0),
+            "unset": types.SimpleNamespace(infotext="Unset", default=None),
+        }
+        monkeypatch.setattr(opts, "data_labels", labels, raising=False)
+        monkeypatch.setitem(opts.data, "CLIP_stop_at_last_layers", 2)
+        monkeypatch.setitem(opts.data, "lines", "a\nb")
+        monkeypatch.setitem(opts.data, "spaced", 0.5)
+        assert forge.options_now() == {"Clip skip": {"value": 2, "default": 1},
+                                       "RNG": {"value": "GPU", "default": "GPU"},
+                                       "Eta": {"value": 0.5, "default": 0.0}}
+        monkeypatch.setattr(forge, "MAX_OPTIONS", 1)
+        assert list(forge.options_now()) == ["Clip skip"]
+
+    def test_without_forges_settings_there_are_none(self, monkeypatch):
+        import modules
+
+        monkeypatch.setattr(modules.shared, "opts", types.SimpleNamespace(), raising=False)
+        assert forge.options_now() == {}
+
+
+class TestARunAtTheMacrosSettings:
+    def sheet(self, monkeypatch, host):
+        tab = sheet_tab(monkeypatch, host)
+        options = {"Clip skip": {"value": 2, "default": 1}, "RNG": {"value": "CPU", "default": "GPU"}}
+        tab.sheet = forge.sheet_of("txt2img", tab.frozen["values"], checkpoint="moss.st",
+                                   modules=["vae.st"], options=options)
+        tab.options = {name: held["value"] for name, held in options.items()}
+        return tab
+
+    def test_the_settings_pages_settings_run_as_they_were_and_the_box_over_them(self, host, monkeypatch):
+        tab = self.sheet(monkeypatch, host)
+        args = forge.prepared("txt2img", tab.frozen, prompt="a cat", size=None, loras=[],
+                              checkpoint="moss.st", modules=["vae.st"], options=tab.options, sheet=tab.sheet)
+        assert args[tab.at["override_settings_texts"]] == [
+            "Clip skip: 3", "RNG: CPU", "Eta: 0.5", "Model: moss.st", "VAE/TE: ['vae.st']"]
+
+    def test_a_calls_changes_go_where_their_controls_are(self, host, monkeypatch):
+        tab = self.sheet(monkeypatch, host)
+        changes = {"cfg_scale": 5.0, "steps": 40, "sampler": "DPM++ 2M", "clip_skip": 1, "seed": 99,
+                   "negative_prompt": "", "model": "other.st", "size": "512x512", "unknown": 3}
+        args = forge.prepared("txt2img", tab.frozen, prompt="a cat", size={"width": 640, "height": 960},
+                              loras=[], checkpoint="moss.st", modules=["vae.st"], options=tab.options,
+                              changes=changes, sheet=tab.sheet)
+        own = tab.own
+        assert args[tab.at["cfg_scale"]] == 5.0 and args[tab.at["negative_prompt"]] == ""
+        assert args[own + 1:own + 4] == [40, "DPM++ 2M", "Simple"]
+        assert args[-1] == 99
+        # The size is the run's own; the model is the macro's whatever a call says.
+        assert (args[tab.at["width"]], args[tab.at["height"]]) == (640, 960)
+        assert args[tab.at["override_settings_texts"]] == [
+            "Clip skip: 1", "RNG: CPU", "Eta: 0.5", "Model: moss.st", "VAE/TE: ['vae.st']"]
+
+    def test_a_change_follows_its_control_when_a_script_has_come_before_it(self, host, monkeypatch):
+        tab = self.sheet(monkeypatch, host)
+        inputs, runner = txt2img_inputs(sampler=True, extra_script="Inserted")
+        wire_tab(monkeypatch, "txt2img", inputs, runner)
+        args = forge.prepared("txt2img", tab.frozen, prompt="a cat", size=None, loras=[],
+                              changes={"steps": 40, "sampler": "DPM++ 2M"}, sheet=tab.sheet)
+        own = tab.own
+        assert args[own + 1] == ("pre", "extra default")
+        assert args[own + 2:own + 5] == [40, "DPM++ 2M", "Simple"]
+
+    def test_without_a_change_the_seed_is_new_each_run(self, host, monkeypatch):
+        tab = self.sheet(monkeypatch, host)
+        args = forge.prepared("txt2img", tab.frozen, prompt="a cat", size=None, loras=[], sheet=tab.sheet,
+                              changes={"steps": 41})
+        assert args[-1] == -1 and args[tab.own + 1] == 41
+

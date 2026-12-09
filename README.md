@@ -4944,14 +4944,40 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
    - **Pin:** one macro, used for every message in the thread.
 
 **Macros…** lists every macro. Edit one there (its name, what it is for, its
-prompt, size, LoRAs and guide) or delete it.
+prompt, size, LoRAs, guide and which settings the model may change), take its
+snapshot again, or delete it.
 
-**What a macro is.** It keeps everything a tab would hand Generate. For Forge
-that includes the checkpoint and the VAE/TE modules, so a macro runs on its own
-model whatever is loaded. For WanGP it is the settings WanGP records for the
-page's model. Only the name, a few words about it, its kind, its prompt
-(written by the model, or fixed), its size, its LoRAs and its guide can be
-changed.
+**What a macro is.** At least what PNG Info shows of a picture it makes. For
+Forge it keeps everything the tab would hand Generate -- the checkpoint and the
+VAE/TE modules too, so a macro runs on its own model whatever is loaded -- and
+every setting the Settings page writes into a picture's infotext (Clip skip, RNG,
+MOSS-Image's Skip Layer Guidance and the rest) as it was then, handed to Forge at
+every run the way a pasted infotext's are. For WanGP it is the settings WanGP
+records for the page's model: what WanGP writes into a video, and reads back with
+Load Settings. The editor's **Settings** list shows them, named as PNG Info names
+them (or as WanGP's settings do), with the Settings page's settings still at
+their defaults folded away. Only the name, a few words about it, its kind, its
+prompt (written by the model, or fixed), its size, its LoRAs, its guide and which
+settings the model may change are edited by hand; the rest is the snapshot's.
+
+**Settings the model may change.** Each setting in the list has a tick: the
+model may change it, but only when you ask in a message ("use 40 steps", "try
+DPM++ 2M", "seed 1234"). A new Forge macro ticks its size, steps, CFG scale,
+distilled CFG, sampler, schedule type, seed, denoising strength and negative
+prompt; a WanGP one its size, seed, steps, guidance, frames and negative prompt.
+The model's own checkpoint and its VAE/TE are never ticked. The model puts a
+change in its call (`<macro name="krea.portrait" steps="40">...</macro>`); a
+setting the macro does not let it change, or a value the setting cannot take,
+runs as the macro has it, and the card says so. The card says what a run changed
+(*Changed: steps 40 · sampler DPM++ 2M*), and **Again** keeps it. A Forge macro
+makes a new seed every run unless a seed is asked for.
+
+**Retake snapshot** (in a macro's editor) takes the tab's settings again as the
+tab is now and saves them, keeping everything else of the macro and the ticks it
+still has. A macro saved before its editor had a Settings list needs it once: its
+snapshot may hold another extension's settings rather than Generate's own, and a
+run of it stops with a sentence asking for it
+([docs/28 §15](docs/28-conversation-plus.md)).
 
 There are four kinds, the four kinds of request the model is told about:
 
@@ -5011,8 +5037,12 @@ After every Conversation+ reply, `model_chain.log` has `Conversation+ reply call
 @name (state)` for each macro it runs, or `Conversation+ reply called no macro`
 and what the model said when asked again. A call written in another form (a tool
 call, other quotes, left open) is read and saved in the asked-for form, and the
-log says so. ([docs/28 §13 and §14](docs/28-conversation-plus.md) tell how a
-MOSS-Image macro made nothing twice on 2026-12-09, and what changed.)
+log says so. At Forge's start, `Conversation+: txt2img's Generate runs N other
+event(s) too (...)` names what else an extension has bound to Generate, and a
+snapshot says how many settings it kept (`Conversation+ snapshot of txt2img
+(moss, 54 settings)`). ([docs/28 §13, §14 and §15](docs/28-conversation-plus.md)
+tell how a MOSS-Image macro made nothing twice on 2026-12-09, then failed to lay
+out its settings, and what changed.)
 
 ### The Forge Assistant
 
