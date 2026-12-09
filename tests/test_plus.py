@@ -289,6 +289,32 @@ class TestAReplyAsItIsSaved:
                         '<macro name="ltx.go" first="@image.4">darker</macro>')
         assert [call["inputs"] for call in found] == [{"picture": "@image.4"}, {"first": "@image.4"}]
 
+    def test_the_threads_pin_the_reply_did_not_call_is_called_too(self):
+        # E: the pinned macro is named in every message that names none.
+        macro("moss.image", family="moss")
+        settled, found, notes = mc_plus.settle("A fox, coming up!", pinned="moss.image",
+                                               words="a fox in snow")
+        assert settled == 'A fox, coming up!\n\n<macro name="moss.image">a fox in snow</macro>'
+        assert [(call["name"], call.get("added")) for call in found] == [("moss.image", True)]
+        assert notes == ["the reply did not call @moss.image, which the thread pins; it was "
+                         "called with your words as its draft"]
+        # Called by the reply, it is not called again.
+        text = '<macro name="moss.image">x</macro>'
+        assert mc_plus.settle(text, pinned="moss.image", words="y")[0] == text
+
+    def test_a_named_macro_that_could_not_run_is_said_for_the_page(self):
+        macro("moss.edit", target="img2img", family="moss", kind="edit")
+        said = []
+        text, found, _ = mc_plus.settle("Which picture?", mentioned=["moss.edit"], words="darker",
+                                        said=said)
+        assert (text, found) == ("Which picture?", [])
+        assert said == ["Nothing was made: @moss.edit needs a picture, and your message "
+                        "carries none."]
+        said = []
+        mc_plus.settle("Okay.", mentioned=["moss.edit"], words="darker", picture="@image.2",
+                       said=said)
+        assert said == []
+
     def test_no_more_than_four_calls_a_reply(self):
         macro("moss.image", family="moss")
         text = "".join(f'<macro name="m{n}">p</macro>' for n in range(4))
@@ -444,10 +470,24 @@ class TestTheFiveWays:
         found = mc_plus.decide(plus, [message("user", "@krea.cat a ginger cat", "p.jpg")], "send")
         assert (found["mentioned"], found["words"], found["picture"]) == \
             (["krea.cat"], "a ginger cat", "@image.1")
-        # A pin is the thread's, not a name your message gave.
+        # A pin is the thread's, not a name your message gave: called the same way.
         mc_plus.set_state(plus, pin="krea.cat")
         pinned = mc_plus.decide(plus, [message("user", "darker")], "send")
-        assert (pinned["named"], pinned["mentioned"]) == (["krea.cat"], [])
+        assert (pinned["named"], pinned["mentioned"], pinned["pinned"]) == \
+            (["krea.cat"], [], "krea.cat")
+        named = mc_plus.decide(plus, [message("user", "@krea.cat x")], "send")
+        assert named["pinned"] == ""
+
+    def test_the_model_is_asked_again_only_where_the_choice_was_its_own(self, plus):
+        macro("krea.cat")
+        assert mc_plus.decide(plus, [message("user", "draw a cat")], "send")["check"] is True
+        assert mc_plus.decide(plus, [message("user", "@krea.cat x")], "send")["check"] is False
+        assert mc_plus.decide(plus, [message("user", "x"), message("assistant", "y")],
+                              "continue")["check"] is False
+        mc_plus.set_state(plus, pin="krea.cat")
+        assert mc_plus.decide(plus, [message("user", "draw a cat")], "send")["check"] is False
+        mc_plus.set_state(plus, on=False)
+        assert mc_plus.decide(plus, [message("user", "draw a cat")], "send")["check"] is False
 
     def test_a_reply_written_again_has_its_choice_written_again(self, plus):
         macro("krea.cat")
@@ -504,6 +544,85 @@ class TestARepliesJobs:
         found.messages = []
         mc_plus.keep_jobs(found, "kept", [])
         assert mc_plus.JOBS_KEY not in found.extra
+
+    def test_why_a_reply_made_nothing_is_kept_with_it_and_shown_beside_it(self):
+        found = self.conversation(["made nothing", "chat"])
+        mc_plus.keep_note(found, "made nothing", "Nothing was made:\n no macro  fits.")
+        assert mc_plus.kept_notes(found) == {mc_plus.digest("made nothing"):
+                                             "Nothing was made: no macro fits."}
+        views = [{"role": "user", "text": "made nothing"},
+                 {"role": "assistant", "text": "made nothing"},
+                 {"role": "assistant", "text": "chat"}]
+        mc_plus.with_jobs(views, found)
+        assert "plus_note" not in views[0] and "plus_note" not in views[2]
+        assert views[1]["plus_note"] == "Nothing was made: no macro fits."
+        assert "plus_jobs" not in views[1]
+
+    def test_the_note_of_a_reply_that_is_gone_is_let_go(self):
+        found = self.conversation(["kept"])
+        found.extra[mc_plus.NOTES_KEY] = {mc_plus.digest("gone"): "old"}
+        mc_plus.keep_note(found, "kept", "new")
+        assert mc_plus.kept_notes(found) == {mc_plus.digest("kept"): "new"}
+        found.messages = []
+        mc_plus.keep_note(found, "kept", "")
+        assert mc_plus.NOTES_KEY not in found.extra
+
+
+class TestTheCheck:
+    """2026-12-09: asked in plain words for a picture, the model said twice that it was
+    making one and wrote no call. Its reply is followed by a question of its own."""
+
+    def test_the_question_names_the_three_answers_and_is_marked(self):
+        question = mc_plus.check_question()
+        assert question.startswith(mc_plus.CHECK_MARK + "\n")
+        assert '{"make": false}' in question and '"fits": false' in question
+        assert '"macro": "NAME"' in question
+
+    def test_the_schema_allows_a_macro_by_its_name_and_nothing_else(self):
+        cat, fox = macro("krea.cat"), macro("moss.fox", family="moss")
+        schema = mc_plus.check_schema([cat, fox])
+        nothing, chosen, unfit = schema["anyOf"]
+        assert nothing == {"type": "object", "properties": {"make": {"const": False}},
+                           "required": ["make"], "additionalProperties": False}
+        assert chosen["properties"]["macro"] == {"type": "string",
+                                                 "enum": ["krea.cat", "moss.fox"]}
+        assert chosen["required"] == ["make", "macro"]
+        assert list(chosen["properties"]) == ["make", "macro", "prompt", "picture"]
+        assert unfit["properties"] == {"make": {"const": True}, "fits": {"const": False}}
+        assert unfit["additionalProperties"] is False
+        # No macro: no name to give, and no empty list of them.
+        assert [form["properties"].get("macro") for form in
+                mc_plus.check_schema([])["anyOf"]] == [None, None]
+        assert mc_plus.check_format([cat]) == {"response_format": {
+            "type": "json_schema", "json_schema": {"name": "conversation_plus_check",
+                                                   "schema": mc_plus.check_schema([cat])}}}
+
+    @pytest.mark.parametrize("answer, make, name, prompt, picture", [
+        ('{"make": false}', False, None, "", ""),
+        ('{"make": true, "macro": "moss.fox", "prompt": " a fox in snow "}', True,
+         "moss.fox", "a fox in snow", ""),
+        ('{"make": true, "macro": "moss", "prompt": "a fox"}', True, "moss.fox", "a fox", ""),
+        ('{"make": true, "macro": "@moss.fox", "picture": "@image.3"}', True, "moss.fox", "",
+         "@image.3"),
+        ('{"make": true, "macro": "moss.fox", "picture": "a fox.png"}', True, "moss.fox", "", ""),
+        ('{"make": true, "fits": false}', True, None, "", ""),
+        ('{"make": true, "fits": false, "macro": "moss.fox"}', True, None, "", ""),
+        ('{"make": true, "macro": "nothing"}', True, None, "", ""),
+        ('Sure! {"make": "yes", "macro": "moss.fox", "prompt": "x"} done', True, "moss.fox",
+         "x", ""),
+        ('{"note": 1} {"make": false}', False, None, "", ""),
+        ('<macro name="moss.fox" picture="@image.2">a fox</macro>', True, "moss.fox", "a fox",
+         "@image.2"),
+        ("Yes, I will make a fox for you.", None, None, "", ""),
+        ('{"make": "perhaps"}', None, None, "", ""),
+        ("", None, None, "", ""),
+    ])
+    def test_the_answer_is_read_as_a_server_may_send_it(self, answer, make, name, prompt,
+                                                        picture):
+        fox = macro("moss.fox", family="moss")
+        found = mc_plus.read_check(answer, [fox])
+        assert (found["make"], found["macro"] and found["macro"]["name"], found["prompt"],
+                found["picture"]) == (make, name, prompt, picture)
 
 
 class TestTheResultLine:

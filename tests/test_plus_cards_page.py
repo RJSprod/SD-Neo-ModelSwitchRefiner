@@ -522,3 +522,58 @@ def test_the_studio_draws_the_words_again_when_conversation_plus_turns_on(studio
     studio.evaluate("() => { fake.view.conversation.plus = {on: true, jobs: {}, busy: false}; fake.announce(); }")
     words = studio.evaluate("root().querySelector('.bubble.reply .text').textContent")
     assert "<macro" not in words and "@moss.image" in words
+
+
+MADE_NOTHING = "Nothing was made: none of your macros makes what was asked."
+
+
+def test_a_reply_that_made_nothing_says_why_where_its_cards_would_be(panel):
+    # 2026-12-09: "no image appeared ... i see no image in line, no failures".
+    shown = view({"on": True, "jobs": {}, "busy": False}, text="Here is your video!", ids=())
+    shown["conversation"]["messages"][1]["plus_note"] = MADE_NOTHING
+    panel.evaluate("(v) => draw(v)", shown)
+    panel.wait_for_function("!!reply().querySelector(':scope > .forge-assistant-plus')")
+    found = panel.evaluate("""() => { const host = reply().querySelector(':scope > .forge-assistant-plus');
+        const note = host.shadowRoot.querySelector('.made-nothing');
+        const style = note && getComputedStyle(note);
+        return {text: note && note.textContent, cards: cardsOf(reply()).length,
+                shown: !!note && note.getClientRects().length > 0,
+                rule: style && style.borderLeftStyle,
+                after: host.previousElementSibling.className}; }""")
+    assert found["text"] == MADE_NOTHING and found["cards"] == 0
+    assert found["shown"] is True and found["rule"] == "solid"
+    assert "forge-assistant-text" in found["after"]
+    # Drawn again saying the same, it is the same line: nothing drawn twice.
+    panel.evaluate("""() => { reply().querySelector(':scope > .forge-assistant-plus')
+        .shadowRoot.querySelector('.made-nothing').kept = true; }""")
+    shown["conversation"]["messages"][1]["text"] = "Here is your video!"
+    panel.evaluate("(v) => draw(v)", shown)
+    assert panel.evaluate("""() => reply().querySelector(':scope > .forge-assistant-plus')
+        .shadowRoot.querySelector('.made-nothing').kept === true""")
+
+    # Beside a card, after it; and gone with the reply it was about.
+    both = view({"on": True, "jobs": {"j1": job()}, "busy": False})
+    both["conversation"]["messages"][1]["plus_note"] = MADE_NOTHING
+    both["conversation"]["conversation"]["revision"] = 5
+    panel.evaluate("(v) => draw(v)", both)
+    panel.wait_for_function("cardsOf(reply()).length === 1")
+    order = panel.evaluate("""() => [...reply().querySelector(':scope > .forge-assistant-plus')
+        .shadowRoot.querySelector('.jobs').children].map((node) => node.className)""")
+    assert order == ["job", "made-nothing"]
+    again = view({"on": True, "jobs": {}, "busy": False}, text="Written again.", ids=())
+    again["conversation"]["conversation"]["revision"] = 6
+    panel.evaluate("(v) => draw(v)", again)
+    panel.wait_for_function("!reply().querySelector(':scope > .forge-assistant-plus')")
+
+
+def test_the_studio_says_why_a_reply_made_nothing(studio):
+    studio.evaluate("openStudio()")
+    rows = studio_rows(text="Here is your video!", ids=())
+    rows[1]["plus_note"] = MADE_NOTHING
+    studio.evaluate("([plus, rows]) => setPlus(plus, rows)",
+                    [{"on": True, "jobs": {}, "busy": False}, rows])
+    studio.wait_for_function("!!root().querySelector('.bubble.reply .made-nothing')")
+    found = studio.evaluate("""() => { const reply = root().querySelector('.bubble.reply');
+        return {text: reply.querySelector('.made-nothing').textContent,
+                cards: reply.querySelectorAll('.job').length}; }""")
+    assert found == {"text": MADE_NOTHING, "cards": 0}

@@ -46,7 +46,8 @@ WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
    stops a run and **Again** runs it once more. The cards are in the Forge
-   Assistant's panel and the WanGP studio too.
+   Assistant's panel and the WanGP studio too. A reply that made nothing,
+   though you asked for something, says why where its cards would be.
 5. **Two switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
@@ -190,12 +191,15 @@ not the conversation's smaller copy.
   model reads that it was not run.
 - **C. Plain words.** The model picks from your macros, up to four calls a reply,
   and chains them ("make a picture, then animate it"). The refine pass writes
-  each final prompt with its guide.
+  each final prompt with its guide. A reply that calls none is followed by the
+  check: the model is asked whether your message wanted something made, and the
+  macro it names then runs (§5).
 - **D. A fixed prompt, named.** A message that names only fixed-prompt macros is
   answered without the model: the reply is the calls, and the picture you sent
   with it is given to any of them that needs one.
 - **E. Pin.** The pinned macro is named in every message that names none, and
-  its guide goes with each one.
+  its guide goes with each one. A reply that does not call it calls it with your
+  words, as A does.
 
 The @ list in the composer lists your macros. A name that starts with what you
 typed comes before one that only contains it. After the macros come the
@@ -219,8 +223,9 @@ in the form above, so the model reads back the form it was asked for:
 - a tool call, Hermes's JSON or Qwen's XML, that names a macro.
 
 A tool call that names no macro is left as written. A reply that does not call
-a macro your message named calls it with your words as its draft, refined by its
-guide (§13).
+a macro your message named, or that the thread pins, calls it with your words as
+its draft, refined by its guide (§13). A reply that calls nothing where the choice
+was the model's is followed by the check (below, and §14).
 
 When a job ends, its reply is written once more: the call's prompt as it ran,
 and a line after the call that the model reads from then on. The line is one of:
@@ -269,6 +274,40 @@ slot is never saved over the conversation's. It may take five minutes. If it
 fails or times out, the draft runs as it was written, and the card says why
 (`note`).
 
+**The check.** A reply to a message of yours that calls nothing, where the
+message named no macro and the thread pins none, is followed by one question
+(`mc_llm_conversation_ops._plus_check`, `mc_plus.check_question`): *Your reply
+called no macro, so nothing was made. Read again the message you just answered.
+Does it ask for a picture or a video to be made now?* It goes after the reply, on
+the wire the reply was written from, so llama-server reads only the question. It
+is sent as a prefilled request, so its slot is never saved over the
+conversation's, and it is never part of the thread. Its answer is held to a JSON
+schema (`check_schema`), sent as llama-server's own `response_format`:
+
+- `{"make": false}`: nothing was asked;
+- `{"make": true, "macro": NAME, "prompt": …}`, NAME one of your macros' names,
+  with `"picture": "@image.N"` for a macro that takes a picture;
+- `{"make": true, "fits": false}`: something was asked that no macro makes.
+
+A macro named is called at the end of the reply, as a reply's own call is
+written, with what to make as its draft (your words when the answer gives none).
+It is the model's choice: its prompt is written again with its guide, and under
+Ask first it waits for Run. Its card says *The reply called no macro, so the
+model was asked again and chose it.* While the question is asked, the status
+line says *Checking whether to make something…*. Stop ends it, and it gives up
+after 90 seconds. A server that refuses the schema is asked once more without
+it, and an answer is read wherever its object is in what came back, or as a call
+written as a reply writes one (`read_check`).
+
+**Why a reply made nothing.** When something was asked of a reply and nothing
+could be made, the reply keeps one sentence where its cards would be
+(`plus_note`, kept by the digest of the reply's text in the conversation's
+`extra`, as its jobs are; `keep_note`):
+- none of your macros makes what was asked, and where Snapshot as macro is;
+- a macro your message named, or that the thread pins, needs a picture and your
+  message carries none;
+- the check took too long, the model failed, or its answer could not be read.
+
 **Again** runs a job once more, with the prompt it ran. It makes a new card in
 the same reply, after the others.
 
@@ -310,6 +349,9 @@ while it is on screen.
   asks once as a view comes back. It reads the reply again when a job ends. A
   job the reply names that the server has not made yet reads *Starting…* for
   three asks. Nothing is held open.
+- **Why nothing was made**: a reply that made nothing, though something was
+  asked of it, says why in one line where its cards would be, after any cards
+  it has (`madeNothing`). It is drawn again only when it says something else.
 - **The paperclip** hands the file to the panel's own attachment.
 - **A picture of yours** shows its number on your message (`@image.2`).
 - **Copy** copies the reply's words without the markup. The panel's Send to
@@ -416,16 +458,28 @@ Every line names macros, states and counts. For example:
 
 - `Conversation+ reply called @krea.portrait (queued)`
 - `Conversation+ reply called no macro`
+- `Conversation+: the model is asked whether your message asked for something to
+  be made`
+- `Conversation+: asked again, the model chose @moss.image; its call was added to
+  the reply`
+- `Conversation+: asked again, the model said your message asks for nothing to be
+  made`
+- `Conversation+: asked again, the model said none of your macros makes what your
+  message asks for`
+- `Conversation+ could not ask the model whether your message asked for something
+  to be made (…); nothing was made`, a warning with llama-server's words
 - `Conversation+ on for a thread: its message names @moss.image`
 - `Conversation+ on for a thread: its message was sent from Conversation+`
 - `Conversation+: a tool call of @moss.image was written as a macro call`
 - `Conversation+: the reply did not call @moss.image, which your message named; it
-  was called with your words as its draft`
+  was called with your words as its draft` (or `which the thread pins`)
 - `Conversation+: the reply wrote a call that could not be read`
 - `Conversation+ snapshot of txt2img (krea2, ImageStitch)`
 - `N Conversation+ jobs cut short by a restart`
 
 Every Conversation+ reply has one of the first two lines after `LLM run finished`.
+Where the choice was the model's, `called no macro` is followed by what it said
+when asked again (§14).
 
 No line holds a prompt, a guide, a value or a path. Every refusal the page
 shows goes through `mcShown` or the sheet into `model_chain.log` (the standing
@@ -508,6 +562,20 @@ The round of §13 was checked the same way:
   The panel's own check of whether it is open is caught by the hidden page alone.
   A put-away panel is laid out nowhere, so the layout already says no.
 
+The round of §14 was checked the same way, with 55 mutations:
+- `mc_plus`'s `decide`, `settle`, the question, the schema, `read_check` and
+  the notes;
+- the conversation's `_plus_calls`, `_plus_check`, `_check_request`,
+  `_ask_check` and `_commit`;
+- the jobs' note and a request's own fields in `mc_llm_sessions`;
+- the line on the page that says why.
+
+53 failed a test. The other two each took out one of two guards doing the same
+thing: a fixed macro's call carries no words, both in the prompt handed to the
+call and in how the call is written (`written(..., fixed)`). The first guard was
+removed. The mutation of the second, whichever way it is written, now fails a
+test.
+
 ## 12. Not run here, and what to look at first
 
 Nothing here has run on the user's machine, with a real checkpoint, or against a
@@ -523,6 +591,11 @@ real WanGP.
 - **The WanGP snapshot and submit** have been checked against stand-ins of
   WanGP's queue. If a video macro is refused, Mini Paint's journal says why, in
   WanGP's own words.
+- **The check** (§5) has been run against a stand-in of the model, never against
+  llama-server b13007. Its schema is sent as llama-server's own
+  `response_format`, which the server makes a grammar of. If the check fails,
+  the log's warning carries llama-server's words; a schema refused is asked once
+  more without it, and the log says *the check was refused with its schema*.
 
 ## 13. A macro that made nothing (2026-12-09)
 
@@ -574,8 +647,47 @@ was answered as an ordinary one.
 **If it happens again**, look in `model_chain.log` after `LLM run finished`:
 
 - `Conversation+ reply called no macro`: the model wrote no call. Name the macro
-  in your message, and it runs with your words.
+  in your message, and it runs with your words. Since §14, the lines after it say
+  what the model answered when asked again.
 - `Conversation+: the reply wrote a call that could not be read`: send the
   reply's words, and they say what form to read next.
 - `Conversation+ reply called @x (queued)` with no picture: look at the card, and
   at Forge's console for the run.
+
+## 14. A reply that called nothing, again (2026-12-09)
+
+> "I just tried again, and no image appeared. The LLM things its doing the task,
+> but i see no image in line, no failures."
+
+**What the log said.** §13's code was running: both replies were followed by
+its line, `Conversation+ reply called no macro`. No line said the message named
+a macro the reply did not call, which §13 would have called with your words. So
+the message named no macro with `@`, and the model, asked in plain words, said
+it was making the picture and wrote no call.
+
+**Why.** Under C the call was the model's alone to write. A model that says it is
+doing something and writes no call is common when the call is a form described
+in a system prompt, not one it was trained on, and §13's plainer note did not
+change that. A reply that called nothing showed nothing: the log line was the
+only sign.
+
+**What was built.**
+
+- **The check** (§5): a reply that calls nothing, where the choice was the
+  model's, is followed by one question, answered in a JSON schema. The macro it
+  names is called at the end of the reply, as the model's choice.
+- **A pinned macro the reply does not call runs with your words** (E; `settle`'s
+  `pinned`), as a named one does.
+- **A reply that made nothing says why** where its cards would be (§5, §6).
+
+**If it happens again**, look in `model_chain.log` after
+`Conversation+ reply called no macro`:
+
+- `asked again, the model said your message asks for nothing to be made`: the
+  model did not take the message as a request. Name the macro (`@moss.image …`),
+  and it runs with your words.
+- `asked again, the model said none of your macros makes what your message asks
+  for`: no macro's kind fits what was asked -- a video, say, when every macro
+  makes pictures. The reply says so.
+- `Conversation+ could not ask the model whether …`: the warning says why, in
+  llama-server's words, and the reply says so.

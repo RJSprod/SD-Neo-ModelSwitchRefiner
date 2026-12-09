@@ -470,6 +470,20 @@ class TestTheReplysStream:
         assert client.calls[0]["fields"] == {"reasoning_effort": "off"}
         assert "on_reasoning" not in client.calls[0]
 
+    def test_a_requests_own_fields_go_after_its_thinkings(self, serving):
+        # Conversation+'s check asks for its answer in a schema (mc_plus.check_format).
+        schema = {"response_format": {"type": "json_schema", "json_schema": {"schema": {}}}}
+        client = serving(Thinker())
+        events_of(sessions.ChatRequest(messages=QUESTION, fields=dict(schema)))
+        assert client.calls[0]["fields"] == schema and "on_reasoning" not in client.calls[0]
+        saving = serving(SavingThinker())
+        events_of(sessions.ChatRequest(messages=QUESTION, conversation="Ada/one",
+                                       prefilled=True, thinking={"reasoning_effort": "off",
+                                                                 "response_format": "lost"},
+                                       fields=dict(schema)))
+        assert saving.calls[0]["fields"] == dict({"reasoning_effort": "off"}, **schema)
+        assert saving.calls[0]["save"] is False
+
     def test_a_saved_conversation_is_asked_the_same_way(self, serving):
         client = serving(SavingThinker())
 

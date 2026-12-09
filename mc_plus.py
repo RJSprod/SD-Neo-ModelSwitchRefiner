@@ -51,6 +51,10 @@ FILE_NAME = "plus-threads.json"
 JOBS_KEY = "plus_jobs"
 """Where a reply's jobs are kept in its conversation's ``extra``: by the digest of the
 reply's text, as its thinking is (``mc_llm_thinking``)."""
+NOTES_KEY = "plus_notes"
+"""Where a reply that made nothing, though something was asked of it, keeps why: a
+sentence by the digest of its text, as its jobs are, which the page shows where its
+cards would be (:func:`keep_note`)."""
 
 RESERVED = ("image", "video", "output", "step")
 MENTION = re.compile(r"(?<![\w@.])@([a-z0-9][a-z0-9._-]{0,47})(?![\w-])", re.IGNORECASE)
@@ -473,7 +477,8 @@ def _from_tool(body, every) -> dict | None:
             "fixed": not prompt.strip()}
 
 
-def settle(text, *, mentioned=(), words: str = "", picture: str = "") -> tuple:
+def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
+           said: list | None = None) -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
 
     Added on 2026-12-09, when a reply to a message naming a macro called nothing the
@@ -481,11 +486,13 @@ def settle(text, *, mentioned=(), words: str = "", picture: str = "") -> tuple:
     wherever the model wrote them otherwise (:func:`calls`; a tool call naming a
     macro, in Hermes's JSON or Qwen's XML; a macro's name cut short, :func:`resolve`),
     which keeps one form in the thread for the page to draw and the model to read
-    back; and a macro ``mentioned`` -- named in your message -- that the reply does
+    back; and a macro ``mentioned`` -- named in your message -- or ``pinned`` -- the
+    thread's pin, named in every message that names none (E) -- that the reply does
     not call is called at its end, with ``words`` (:func:`your_words`) as its draft:
     naming a macro runs it. One that needs a picture is called only with ``picture``,
     the ``@image.N`` your message carries; without one, the model's answer -- most
-    likely asking for one -- stands.
+    likely asking for one -- stands, and ``said`` (a list, when given) is handed the
+    sentence the page shows for it.
 
     ``calls``: as :func:`calls` reads the settled text, those added last marked
     ``added``. ``notes``: what was done, in a few words each, for the log -- never
@@ -519,7 +526,10 @@ def settle(text, *, mentioned=(), words: str = "", picture: str = "") -> tuple:
     found = calls(text)
     called = {call["name"] for call in found}
     added = 0
-    for name in mentioned or ():
+    wanted = [(name, "your message named") for name in mentioned or ()]
+    if pinned:
+        wanted.append((pinned, "the thread pins"))
+    for name, why in wanted:
         record = resolve(name, every)
         if record is None or record["name"] in called or len(found) + added >= MAX_CALLS:
             continue
@@ -527,15 +537,17 @@ def settle(text, *, mentioned=(), words: str = "", picture: str = "") -> tuple:
         inputs = {}
         if record["kind"] in mc_plus_macros.NEEDS_PICTURE:
             if not picture:
-                notes.append(f"the reply did not call @{record['name']}, which your message "
-                             "named; it needs a picture and your message carries none, so "
-                             "nothing ran")
+                notes.append(f"the reply did not call @{record['name']}, which {why}; it "
+                             "needs a picture and your message carries none, so nothing ran")
+                if said is not None:
+                    said.append(f"Nothing was made: @{record['name']} needs a picture, and "
+                                "your message carries none.")
                 continue
             inputs["first" if record["kind"] == mc_plus_macros.FRAME_VIDEO else "picture"] = picture
         text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else words, inputs, fixed)
         called.add(record["name"])
         added += 1
-        notes.append(f"the reply did not call @{record['name']}, which your message named; "
+        notes.append(f"the reply did not call @{record['name']}, which {why}; "
                      + ("it was called with its fixed prompt" if fixed
                         else "it was called with your words as its draft"))
     found = calls(text)
@@ -634,6 +646,112 @@ def refine_instruction(record: dict, draft: str) -> str:
             "Reply with the prompt alone: no call, no quotes, nothing before or after it.")
 
 
+# --------------------------------------------------------------- asked again --
+
+CHECK_TOKENS = 400
+"""The most the check's answer may take: a macro's name and what to make, in plain words."""
+
+CHECK_MARK = "[Conversation+ check]"
+
+
+def check_question() -> str:
+    """What the model is asked when a Conversation+ reply to a message of yours called no
+    macro: whether that message asked for something to be made, and by which macro.
+
+    Added on 2026-12-09, after the user's second run: asked in plain words for a picture
+    of MOSS-Image's, the model said twice that it was making one and wrote no call, so
+    nothing was made and nothing said why. A model that skips a call in its reply still
+    answers a question put to it alone, and llama-server holds the answer to
+    :func:`check_schema`. The question goes after the reply, so llama-server reads only
+    it; it is never part of the thread."""
+    return "\n".join([
+        CHECK_MARK,
+        "Your reply called no macro, so nothing was made. Read again the message you just "
+        "answered. Does it ask for a picture or a video to be made now: a new one, a "
+        "picture changed, or a video made from a picture?",
+        "Answer with JSON alone, in one of these forms:",
+        '{"make": false} when it asks for nothing to be made;',
+        '{"make": true, "macro": "NAME", "prompt": "what to make, in plain words"} when one '
+        "of the macros in your instructions makes it, NAME being that macro. A macro that "
+        'changes a picture, or makes a video from one, also takes "picture": "@image.N".',
+        '{"make": true, "fits": false} when it asks for something none of the macros makes.',
+    ])
+
+
+def check_schema(catalog=None) -> dict:
+    """The answers :func:`check_question` allows: nothing asked; a macro, by its name,
+    with what to make; or something asked that no macro makes."""
+    import mc_plus_macros
+
+    every = mc_plus_macros.catalog() if catalog is None else catalog
+    names = [record["name"] for record in every]
+    forms = [{"type": "object", "properties": {"make": {"const": False}},
+              "required": ["make"], "additionalProperties": False}]
+    if names:
+        forms.append({"type": "object",
+                      "properties": {"make": {"const": True},
+                                     "macro": {"type": "string", "enum": names},
+                                     "prompt": {"type": "string"},
+                                     "picture": {"type": "string"}},
+                      "required": ["make", "macro"], "additionalProperties": False})
+    forms.append({"type": "object",
+                  "properties": {"make": {"const": True}, "fits": {"const": False}},
+                  "required": ["make", "fits"], "additionalProperties": False})
+    return {"anyOf": forms}
+
+
+def check_format(catalog=None) -> dict:
+    """The fields that hold the check's answer to :func:`check_schema`: llama-server's
+    ``response_format``, which it makes a grammar of."""
+    return {"response_format": {"type": "json_schema",
+                                "json_schema": {"name": "conversation_plus_check",
+                                                "schema": check_schema(catalog)}}}
+
+
+def read_check(text, catalog=None) -> dict:
+    """The check's answer: ``{"make", "macro", "prompt", "picture"}``.
+
+    ``make`` is True, False, or None for an answer that cannot be read; ``macro`` is the
+    record of the macro chosen, or None -- something asked that no macro makes, or a
+    name that is none of them. Read as a server that ignored the schema may answer too:
+    the first object that says ``make``, wherever it is, or a call written as a reply
+    writes one."""
+    import mc_plus_macros
+
+    every = mc_plus_macros.catalog() if catalog is None else catalog
+    answer = {"make": None, "macro": None, "prompt": "", "picture": ""}
+    text = str(text or "")
+    data = None
+    for opening in re.finditer(r"\{", text):
+        try:
+            found, _ = json.JSONDecoder().raw_decode(text, opening.start())
+        except ValueError:
+            continue
+        if isinstance(found, dict) and "make" in found:
+            data = found
+            break
+    if data is None:
+        for call in calls(text):
+            record = resolve(call["name"], every)
+            if record is not None:
+                inputs = call["inputs"]
+                return {"make": True, "macro": record, "prompt": call["prompt"],
+                        "picture": inputs.get("picture") or inputs.get("first") or ""}
+        return answer
+    make = data.get("make")
+    if isinstance(make, str):
+        make = {"true": True, "yes": True, "false": False, "no": False}.get(make.strip().lower())
+    if not isinstance(make, bool):
+        return answer
+    answer["make"] = make
+    if make and data.get("fits", True) is not False:
+        answer["macro"] = resolve(str(data.get("macro") or ""), every)
+        answer["prompt"] = str(data.get("prompt") or "").strip()[:6000]
+        picture = str(data.get("picture") or "").strip()
+        answer["picture"] = picture if REFERENCE.match(picture) else ""
+    return answer
+
+
 def decide(key, history, target_kind: str) -> dict:
     """What a Conversation+ thread does with the message ``history`` ends on.
 
@@ -642,12 +760,16 @@ def decide(key, history, target_kind: str) -> dict:
     model); ``refine`` and ``propose``: what a call in the reply does (B, C).
     ``mentioned``, ``words`` and ``picture``: the macros the message itself names, its
     words and the ``@image.N`` it carries -- what :func:`settle` calls a named macro
-    the reply did not call with.
+    the reply did not call with; ``pinned``: the thread's pin when the message names
+    none, called the same way. ``check``: the message names no macro and the thread
+    pins none, so the choice is the model's -- and when its reply calls nothing, the
+    model is asked whether the message wanted something made (:func:`check_question`).
     """
     import mc_plus_macros
 
     found = {"plus": False, "named": [], "guides": "", "canned": None, "refine": False,
-             "propose": False, "mentioned": [], "words": "", "picture": ""}
+             "propose": False, "mentioned": [], "pinned": "", "words": "", "picture": "",
+             "check": False}
     if not is_plus(key):
         return found
     settings = state(key)
@@ -664,12 +786,14 @@ def decide(key, history, target_kind: str) -> dict:
     found.update(mentioned=list(named), words=your_words(last.text), picture=picture)
     if not named and settings["pin"] and mc_plus_macros.get(settings["pin"]) is not None:
         named = [settings["pin"]]
+        found["pinned"] = settings["pin"]
     records = [mc_plus_macros.get(name) for name in named]
     records = [record for record in records if record is not None]
     found["named"] = [record["name"] for record in records]
     if not records:
         found["refine"] = True
         found["propose"] = settings["ask_first"]
+        found["check"] = True
         return found
     if all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
@@ -738,11 +862,7 @@ def keep_jobs(conversation, text, job_ids, replace: str = "") -> None:
     ids += [str(item) for item in job_ids or [] if str(item) not in ids]
     if ids:
         found[digest(text)] = ids
-    live = set()
-    for message in getattr(conversation, "messages", None) or ():
-        if getattr(message, "role", "") == "assistant":
-            for version in getattr(message, "versions", None) or ():
-                live.add(digest(version))
+    live = _live(conversation)
     found = {key: value for key, value in found.items() if key in live and value}
     if found:
         extra[JOBS_KEY] = found
@@ -750,17 +870,58 @@ def keep_jobs(conversation, text, job_ids, replace: str = "") -> None:
         extra.pop(JOBS_KEY, None)
 
 
+def _live(conversation) -> set:
+    """The digests of every reply the conversation holds, each version of it."""
+    live = set()
+    for message in getattr(conversation, "messages", None) or ():
+        if getattr(message, "role", "") == "assistant":
+            for version in getattr(message, "versions", None) or ():
+                live.add(digest(version))
+    return live
+
+
+def kept_notes(conversation) -> dict:
+    extra = getattr(conversation, "extra", None)
+    found = extra.get(NOTES_KEY) if isinstance(extra, dict) else None
+    return {key: str(value) for key, value in found.items()
+            if isinstance(key, str) and isinstance(value, str) and value} \
+        if isinstance(found, dict) else {}
+
+
+def keep_note(conversation, text, note: str) -> None:
+    """Keep ``note`` -- why the reply ``text`` made nothing, though something was asked
+    of it -- with the reply, in the write that saves it. Drops what no reply has any
+    more."""
+    extra = getattr(conversation, "extra", None)
+    if not isinstance(extra, dict):
+        return
+    found = kept_notes(conversation)
+    if note:
+        found[digest(text)] = " ".join(str(note).split())[:400]
+    live = _live(conversation)
+    found = {key: value for key, value in found.items() if key in live}
+    if found:
+        extra[NOTES_KEY] = found
+    else:
+        extra.pop(NOTES_KEY, None)
+
+
 def with_jobs(views: list, conversation) -> None:
-    """Each reply's jobs beside it (``plus_jobs``), for the page's cards. Never fails."""
+    """Each reply's jobs beside it (``plus_jobs``), for the page's cards, and why one
+    made nothing when something was asked of it (``plus_note``). Never fails."""
     try:
         found = kept_jobs(conversation)
-        if not found:
+        notes = kept_notes(conversation)
+        if not found and not notes:
             return
         for view in views:
             if view.get("role") == "assistant":
                 ids = found.get(digest(view.get("text")))
                 if ids:
                     view["plus_jobs"] = list(ids)
+                note = notes.get(digest(view.get("text")))
+                if note:
+                    view["plus_note"] = note
     except Exception:
         logger.debug("Model Chain: could not read a conversation's jobs", exc_info=True)
 

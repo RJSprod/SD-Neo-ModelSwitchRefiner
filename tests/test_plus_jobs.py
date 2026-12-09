@@ -114,6 +114,16 @@ class TestMakingJobs:
         assert found["note"] == ("The reply did not call it, so it ran from your message: your "
                                  "words were its draft.")
 
+    def test_a_call_the_check_added_is_the_models_choice_and_says_so(self, key):
+        # mc_plus.check_question: the reply called nothing; asked, the model chose it.
+        macro("krea.cat")
+        (found,) = made(key, [dict(call("krea.cat", "a cat"), checked=True)])
+        assert (found["state"], found["refine"], found["chosen"]) == ("queued", True, True)
+        assert found["note"] == ("The reply called no macro, so the model was asked again and "
+                                 "chose it.")
+        (waiting,) = made(key, [dict(call("krea.cat", "a cat"), checked=True)], ask_first=True)
+        assert waiting["state"] == "proposed"
+
     def test_a_call_by_a_name_cut_short_runs_the_macro_it_means(self, key):
         macro("moss.image", family="moss")
         (found,) = made(key, [call("moss", "a fox")], named=["moss.image"])

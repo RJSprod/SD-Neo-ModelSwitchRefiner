@@ -7879,3 +7879,13 @@ this extension read (docs/28 §13). Since then, in these two files:
   `mc_plus.settle`), and the log says what it called or that it called nothing;
 - the snapshot of a thread with the switch off says `kept_off`, which Conversation+'s
   banner reads.
+
+**A reply that called nothing, again (the same day).** Asked in plain words, the model
+said it was making the picture and wrote no call (docs/28 §14). Since then, in
+`mc_llm_conversation_ops.py`, a Conversation+ reply that calls nothing where the choice
+was the model's is followed by the check (`_plus_check`): one question on the reply's
+own wire, its answer held to a JSON schema sent through a request's own fields
+(`ChatRequest.fields` in `mc_llm_sessions`, laid over its thinking's), with *Checking
+whether to make something…* on the status line while it is asked. A reply that made
+nothing though something was asked keeps why (`plus_note`), which the snapshot carries
+beside its jobs. A thread with the switch off is still built exactly as before.

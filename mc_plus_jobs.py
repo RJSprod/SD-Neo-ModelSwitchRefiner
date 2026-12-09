@@ -345,6 +345,10 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             if call.get("added"):
                 job["note"] = ("The reply did not call it, so it ran from your message"
                                + ("." if job["fixed"] else ": your words were its draft."))
+            elif call.get("checked"):
+                # mc_plus.check_question: the reply called nothing, and the model,
+                # asked whether your message wanted something made, chose this one.
+                job["note"] = "The reply called no macro, so the model was asked again and chose it."
             if ask_first and chosen:
                 # The model chose it: under Ask first nothing it chose runs until you
                 # press Run, a fixed prompt included.
