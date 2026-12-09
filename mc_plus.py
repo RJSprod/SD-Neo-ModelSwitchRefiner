@@ -498,6 +498,22 @@ def _from_tool(body, every) -> dict | None:
             "fixed": not prompt.strip(), "settings": dict(list(settings.items())[:MAX_SETTINGS])}
 
 
+def _settings_kept(record, settings) -> tuple:
+    """A call's ``settings`` as the thread keeps them: ``(kept, dropped)``, by their keys
+    as :func:`calls` reads them (lower case, ``_`` for ``-``: the sheet's own). Kept: the
+    ones ``record`` lets the model change. Dropped: every other -- a setting the macro
+    runs as it has it, or a word that names none of its settings -- left out of the
+    saved reply, so the model never reads back a change that did not run and writes it
+    again. With no macro to read them against, all are kept: the call fails for its name."""
+    if record is None:
+        return dict(settings or {}), {}
+    allowed = set(record.get("editable") or [])
+    kept, dropped = {}, {}
+    for key, value in (settings or {}).items():
+        (kept if key in allowed else dropped)[key] = value
+    return kept, dropped
+
+
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
            said: list | None = None) -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
@@ -515,9 +531,15 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     likely asking for one -- stands, and ``said`` (a list, when given) is handed the
     sentence the page shows for it.
 
+    A call keeps only the settings its macro lets the model change (:func:`_settings_kept`):
+    since 2026-12-09 nothing is, until the user ticks it, and a setting the model writes
+    anyway is left out of the reply and handed to its job as ``refused``, which says on
+    its card that it ran as the macro has it.
+
     ``calls``: as :func:`calls` reads the settled text, those added last marked
-    ``added``. ``notes``: what was done, in a few words each, for the log -- never
-    the reply's text or a prompt."""
+    ``added``, and those that set what their macro does not let them ``refused``.
+    ``notes``: what was done, in a few words each, for the log -- never the reply's
+    text or a prompt."""
     import mc_plus_macros
 
     text = str(text or "")
@@ -534,14 +556,29 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         notes.append(f"a tool call of @{call['name']} was written as a macro call")
     for (start, end), piece in reversed(pieces):
         text = text[:start] + piece + text[end:]
-    for call in reversed(calls(text)):
+    refused = {}
+    read = calls(text)
+    for index in reversed(range(len(read))):
+        call = read[index]
         record = resolve(call["name"], every)
         name = record["name"] if record is not None else call["name"]
-        if call["form"] == "macro" and name == call["name"]:
+        settings, dropped = _settings_kept(record, call.get("settings"))
+        if dropped:
+            refused[index] = dropped
+            named = [key for key in dropped if key in {row["key"] for row in record["sheet"]}]
+            if named:
+                notes.append(f"the call of @{name} set {', '.join(named)}, which the macro does "
+                             "not let the model change: left out, it runs as the macro has it")
+            if len(dropped) > len(named):
+                notes.append(f"the call of @{name} had {len(dropped) - len(named)} word(s) that "
+                             "name no setting of its, left out")
+        if call["form"] == "macro" and name == call["name"] and not dropped:
             continue
         start, end = call["span"]
         text = text[:start] + written(name, call["prompt"], call["inputs"], call["fixed"],
-                                      call.get("settings")) + text[end:]
+                                      settings) + text[end:]
+        if call["form"] == "macro" and name == call["name"]:
+            continue
         reason = {"quotes": "written in other quotes", "prompt": "with its prompt in an attribute",
                   "open": "left open"}.get(call["form"], f"named @{call['name']}")
         notes.append(f"a call of @{name} {reason} was written as asked")
@@ -575,6 +612,9 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     found = calls(text)
     for call in found[len(found) - added:] if added else ():
         call["added"] = True
+    for index, dropped in refused.items():
+        if index < len(found):
+            found[index]["refused"] = dropped
     read = [call["span"] for call in found]
     if any(not any(start <= at.start() < end for start, end in read)
            for at in re.finditer(r"<\s*macro\b", text, re.IGNORECASE)):
@@ -628,12 +668,19 @@ def plus_note(key) -> str:
         lines.append(f'For example: <macro name="{example}">A red fox asleep in fresh snow at '
                      'dawn, soft light.</macro>')
     lines.append('A macro marked fixed prompt runs its own prompt: call it as <macro name="NAME"/>.')
-    if any(record.get("editable") for record in catalog):
+    # Nothing is ticked until the user ticks it (2026-12-09: a call ran at 20 steps where
+    # the snapshot said 12, "I didn't enable that yet"), and an example names a setting
+    # that is ticked: one that is not would only teach the model to write it.
+    ticked = next((record["editable"][0] for record in catalog if record.get("editable")), "")
+    if ticked:
         lines.append(
             "A macro runs at the settings it was saved with. Where its entry says you may set "
             "some, and only when the user asks for a different one, put each in the call: "
-            '<macro name="NAME" steps="40" seed="1234">the prompt</macro>. Never change a setting '
+            f'<macro name="NAME" {ticked}="...">the prompt</macro>. Never change a setting '
             "the user did not ask for.")
+    else:
+        lines.append("A macro runs at the settings it was saved with: a call carries its name, "
+                     "its prompt and its pictures, and nothing else.")
     lines += [
         "When the user names a macro, how to prompt it comes with their message: call that "
         "macro in your reply, with a prompt written that way. When you choose a macro "

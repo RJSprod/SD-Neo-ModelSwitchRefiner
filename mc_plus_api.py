@@ -169,7 +169,8 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
               "guides": {value: macros.default_guide(family, value) for value in kinds},
               "size_modes": kind in macros.NEEDS_PICTURE,
               "sheet": hold.get("sheet") or [],
-              "editable": macros.default_editable(target, hold.get("sheet") or [])}
+              # Nothing ticked: a macro runs at its own settings until you tick one.
+              "editable": []}
     answer.update(shown)
     return answer
 

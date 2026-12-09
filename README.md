@@ -4960,17 +4960,28 @@ their defaults folded away. Only the name, a few words about it, its kind, its
 prompt (written by the model, or fixed), its size, its LoRAs, its guide and which
 settings the model may change are edited by hand; the rest is the snapshot's.
 
-**Settings the model may change.** Each setting in the list has a tick: the
-model may change it, but only when you ask in a message ("use 40 steps", "try
-DPM++ 2M", "seed 1234"). A new Forge macro ticks its size, steps, CFG scale,
-distilled CFG, sampler, schedule type, seed, denoising strength and negative
-prompt; a WanGP one its size, seed, steps, guidance, frames and negative prompt.
-The model's own checkpoint and its VAE/TE are never ticked. The model puts a
-change in its call (`<macro name="krea.portrait" steps="40">...</macro>`); a
-setting the macro does not let it change, or a value the setting cannot take,
-runs as the macro has it, and the card says so. The card says what a run changed
-(*Changed: steps 40 · sampler DPM++ 2M*), and **Again** keeps it. A Forge macro
-makes a new seed every run unless a seed is asked for.
+**Settings the model may change.** None, until you tick one. A macro runs at
+the settings it was saved with: the model writes its prompt and gives it a
+picture, its LoRAs are the ones in its editor, and nothing else changes. Each
+setting in the list has a tick; a ticked one the model may change, but only when
+you ask in a message ("use 40 steps", "try DPM++ 2M", "seed 1234"). A macro's
+checkpoint and its VAE/TE can never be ticked. The model puts a change in its
+call (`<macro name="krea.portrait" steps="40">...</macro>`); a value the setting
+cannot take runs as the macro has it, and the card says so. A setting the model
+writes that is not ticked is left out of the saved reply, so it is not read back
+and written again, and the card says the macro ran as it has it. The card says
+what a run changed (*Changed: steps 40 · sampler DPM++ 2M*), and **Again** keeps
+it while the setting stays ticked. A Forge macro makes a new seed every run,
+whatever seed its snapshot had, unless seed is ticked and you ask for one.
+
+The first build of this list ticked some settings on every new macro by itself
+-- a Forge macro's size, steps, CFG scale, distilled CFG, sampler, schedule
+type, seed, denoising strength and negative prompt; a WanGP one's size, seed,
+steps, guidance, frames and negative prompt -- and a MOSS-Image macro's call ran
+at 20 steps where its snapshot said 12. The first time this build reads your
+macros it clears those ticks from every macro whose ticks are still exactly
+those; ticks you chose are kept. The log says so once: *Conversation+: the
+settings ticked for the model by default were cleared from 1 macro*.
 
 **Retake snapshot** (in a macro's editor) takes the tab's settings again as the
 tab is now and saves them, keeping everything else of the macro and the ticks it

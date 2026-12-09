@@ -595,7 +595,8 @@ SNAPSHOT = {"ok": True, "preview": "p1", "target": "txt2img", "target_label": "T
             "name": "krea2.picture", "guides": {"image": "Krea's guide."}, "size_modes": False,
             "prompt": "a cat", "size": {"width": 1024, "height": 1024},
             "loras": [{"name": "fluffy", "weight": 0.7}], "model_label": "krea2.safetensors",
-            "sheet": SHEET, "editable": ["size", "steps", "sampler", "seed"]}
+            # As the server answers since 2026-12-09: nothing ticked until the user ticks it.
+            "sheet": SHEET, "editable": []}
 
 
 def test_snapshot_presses_the_capture_and_saves_the_form(page):
@@ -629,7 +630,7 @@ def test_snapshot_presses_the_capture_and_saves_the_form(page):
                       "prompt": {"mode": "model", "text": "a cat"},
                       "size": {"width": 1024, "height": 1024, "mode": "fixed"},
                       "loras": [{"name": "fluffy", "weight": 0.7}],
-                      "editable": ["size", "steps", "sampler", "seed"], "guide": "Krea's guide."}]
+                      "editable": [], "guide": "Krea's guide."}]
     assert page.evaluate("document.querySelector('.mc-sheet-plus')") is None
 
 
@@ -653,9 +654,9 @@ def test_a_snapshot_shows_its_settings_and_the_ones_the_model_may_change(page):
     page.evaluate("forgeAssistant.plus.snapshot('txt2img')")
     settle(page, 200)
     found = page.evaluate(SETTINGS_SHOWN)
-    assert found["said"] == "9 settings kept · the model may change size, steps, sampler, seed"
-    assert found["rows"] == [["Size", "1024x1024", True], ["Steps", "30", True],
-                             ["Sampler", "Euler", True], ["Seed", "a new one each run", True],
+    assert found["said"] == "9 settings kept · the model may change none of them"
+    assert found["rows"] == [["Size", "1024x1024", False], ["Steps", "30", False],
+                             ["Sampler", "Euler", False], ["Seed", "a new one each run", False],
                              ["Hires. fix", "off", False], ["Model", "krea2.safetensors", None],
                              ["Clip skip", "2", False]]
     # The Settings page's settings at their defaults are what every picture has: folded.
@@ -669,18 +670,23 @@ def test_a_snapshot_shows_its_settings_and_the_ones_the_model_may_change(page):
     sheet.locator(".mc-plus-settings-said").click()
     assert page.evaluate(SETTINGS_SHOWN)["said"] == found["said"]
     sheet.locator(".mc-plus-settings-list > summary").click()
+    sheet.locator("[data-setting=steps]").click()
     sheet.locator("[data-setting=seed]").click()
     # A press on a setting's words ticks it, as on its box.
     sheet.locator(".mc-plus-setting", has_text="Hires. fix").locator(".mc-plus-setting-name").click()
     sheet.locator(".mc-plus-settings-more > summary").click()
     sheet.locator("[data-setting=rng]").click()
     assert page.evaluate(SETTINGS_SHOWN)["said"] == \
-        "9 settings kept · the model may change size, steps, sampler, hires_fix, rng"
+        "9 settings kept · the model may change steps, seed, hires_fix, rng"
+    # And a second press unticks it.
+    sheet.locator("[data-setting=seed]").click()
+    assert page.evaluate(SETTINGS_SHOWN)["said"] == \
+        "9 settings kept · the model may change steps, hires_fix, rng"
     sheet.locator(".mc-sheet-save").click()
     settle(page, 200)
     saved = page.evaluate("requests('POST', '/plus/macros').filter((c) => c[2] === '/plus/macros')"
                           ".map((c) => c[3].editable)")
-    assert saved == [["size", "steps", "sampler", "hires_fix", "rng"]]
+    assert saved == [["steps", "hires_fix", "rng"]]
 
 
 def test_a_macro_saved_before_its_settings_says_to_take_it_again(page):

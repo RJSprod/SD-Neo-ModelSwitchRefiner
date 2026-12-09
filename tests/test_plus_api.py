@@ -210,7 +210,8 @@ class TestASnapshotOfForge:
             {"key": "model", "name": "Model", "value": "krea2.safetensors", "type": "fixed"},
             {"key": "vae_te", "name": "VAE/TE", "value": "vae.st", "type": "fixed"},
             {"key": "clip_skip", "name": "Clip skip", "value": 2, "type": "int", "option": True, "default": 1}]
-        assert found["editable"] == ["steps"]
+        # Nothing ticked: a macro runs at its own settings until the user ticks one.
+        assert found["editable"] == []
         held, _ = api._previews[found["preview"]]
         assert held["sheet"] == found["sheet"]
         assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
@@ -290,12 +291,13 @@ class TestSavingASnapshot:
         assert found["macro"]["editable"] == ["clip_skip"]
         assert [row["key"] for row in found["macro"]["sheet"]] == ["steps", "model", "vae_te", "clip_skip"]
         assert "settings" not in found["macro"]
-        # Not chosen: what a new macro of its tab lets the model change.
+        # Not chosen: nothing, as for any new macro.
         wangp["module"] = Mini(a_wangp_snapshot(snapshot={"model_type": "x", "settings": {
             "prompt": "a cat walks", "num_inference_steps": 8, "resolution": "832x480"}}))
         preview = api.snapshot({"source": "wangp"})[1]["preview"]
         found = api.macro_save({"preview": preview, "name": "ltx.walk", "kind": "video", "editable": "x"})[1]
-        assert found["macro"]["editable"] == ["size", "num_inference_steps"]
+        assert found["macro"]["editable"] == []
+        assert [row["key"] for row in found["macro"]["sheet"]] == ["size", "num_inference_steps"]
 
     def test_and_changed_afterwards(self, monkeypatch):
         TestASnapshotOfForge().captured(monkeypatch)

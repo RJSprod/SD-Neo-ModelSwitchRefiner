@@ -280,19 +280,18 @@ FORGE_SHEET = [
 
 
 class TestTheSheet:
-    def test_a_new_forge_macro_keeps_its_sheet_and_lets_the_model_change_the_usual_few(self):
+    def test_a_new_forge_macro_keeps_its_sheet_and_lets_the_model_change_nothing(self):
+        # 2026-12-09: "it should not be changing these values ... I didn't enable that yet."
         record = made(sheet=FORGE_SHEET)
         assert record["sheet"] == FORGE_SHEET
-        # In the sheet's order, and only what the sheet has.
-        assert record["editable"] == ["size", "negative_prompt", "cfg_scale", "steps", "sampler", "seed"]
+        assert record["editable"] == []
 
-    def test_a_new_wangp_macro_lets_the_model_change_wangps_few(self):
+    def test_a_new_wangp_macro_lets_the_model_change_nothing(self):
         sheet = macros.wangp_sheet({"resolution": "832x480", "num_inference_steps": 8, "seed": -1,
                                     "guidance_scale": 1.0, "video_length": 121, "flow_shift": 5.0})
         record = macros.create(target="wangp", family="ltx23", kind="video", name="ltx.walk",
                                settings={"snapshot": {}}, sheet=sheet)
-        assert record["editable"] == ["size", "num_inference_steps", "seed", "guidance_scale",
-                                      "video_length"]
+        assert record["editable"] == []
 
     def test_the_settings_chosen_at_saving_are_kept_and_a_fixed_one_is_never_one(self):
         record = made(sheet=FORGE_SHEET, editable=["steps", "model", "clip_skip", "nothing", 3])
@@ -300,8 +299,9 @@ class TestTheSheet:
         assert made(name="krea.none", sheet=FORGE_SHEET, editable=[])["editable"] == []
 
     def test_what_a_page_sees_has_the_sheet_and_what_may_change(self):
-        shown = macros.public(made(sheet=FORGE_SHEET))
-        assert shown["sheet"] == FORGE_SHEET and shown["editable"][:2] == ["size", "negative_prompt"]
+        shown = macros.public(made(sheet=FORGE_SHEET, editable=["steps", "size"]))
+        # In the sheet's order, and only what the sheet has.
+        assert shown["sheet"] == FORGE_SHEET and shown["editable"] == ["size", "steps"]
         assert "settings" not in shown
 
     def test_what_may_change_is_edited_from_the_sheet(self):
@@ -316,6 +316,69 @@ class TestTheSheet:
         before = macros.fingerprint()
         macros.update(record["id"], {"editable": ["steps"]})
         assert macros.fingerprint() != before
+
+    def first_file(self, data, macros_in_it, schema=1):
+        (data / macros.FILE_NAME).write_text(json.dumps({"schema": schema, "macros": macros_in_it}),
+                                             encoding="utf-8")
+
+    def stored(self, name, editable, target="txt2img", sheet=None):
+        family, kind = ("ltx23", "video") if target == "wangp" else ("krea2", "image")
+        return {"name": name, "target": target, "family": family, "kind": kind, "settings": {"x": 1},
+                "sheet": FORGE_SHEET if sheet is None else sheet, "editable": editable}
+
+    def test_the_ticks_the_first_build_gave_are_cleared_once_and_any_other_kept(self, data, caplog):
+        import logging
+
+        wangp = macros.wangp_sheet({"resolution": "832x480", "num_inference_steps": 8, "seed": -1,
+                                    "guidance_scale": 1.0, "video_length": 121})
+        self.first_file(data, [
+            # What the first build ticked on every new macro, in its sheet's order.
+            self.stored("krea.cat", ["size", "negative_prompt", "cfg_scale", "steps", "sampler", "seed"]),
+            self.stored("ltx.walk", ["size", "num_inference_steps", "seed", "guidance_scale",
+                                     "video_length"], target="wangp", sheet=wangp),
+            # Ticks someone chose, and none: kept as they are, and not counted cleared --
+            # a macro from before sheets had nothing to clear.
+            self.stored("krea.dog", ["steps"]),
+            self.stored("krea.fox", []),
+            self.stored("moss.old", [], sheet=[]),
+        ])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            found = {record["name"]: record["editable"] for record in macros.catalog()}
+            again = {record["name"]: record["editable"] for record in macros.catalog()}
+        assert found == again == {"krea.cat": [], "ltx.walk": [], "krea.dog": ["steps"], "krea.fox": [],
+                                  "moss.old": []}
+        written = json.loads((data / macros.FILE_NAME).read_text(encoding="utf-8"))
+        assert written["schema"] == macros.SCHEMA == 2
+        assert {record["name"]: record["editable"] for record in written["macros"]} == found
+        # Once: said once, and a file written since is read as it is.
+        assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
+            "Conversation+: the settings ticked for the model by default were cleared from 2 "
+            "macros; a macro runs at its own settings until you tick one"]
+
+    def test_a_tick_made_since_is_never_cleared(self, data):
+        self.first_file(data, [self.stored("krea.cat", ["size", "negative_prompt", "cfg_scale",
+                                                        "steps", "sampler", "seed"])], schema=2)
+        (found,) = macros.catalog()
+        assert found["editable"] == ["size", "negative_prompt", "cfg_scale", "steps", "sampler", "seed"]
+
+    def test_a_first_file_that_cannot_be_written_again_is_read_cleared(self, data, monkeypatch, caplog):
+        import logging
+
+        monkeypatch.setattr(macros, "_rewrite_failed", False)
+        self.first_file(data, [self.stored("krea.cat", ["size", "negative_prompt", "cfg_scale",
+                                                        "steps", "sampler", "seed"])])
+
+        def refused(_data):
+            raise OSError("read-only")
+
+        monkeypatch.setattr(macros, "_write", refused)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            assert macros.catalog()[0]["editable"] == []
+            assert macros.catalog()[0]["editable"] == []
+        # Tried once a run, and said once.
+        assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
+            "Conversation+'s macros could not be written again in their new form; they are "
+            "read that way until they are saved"]
 
     def test_a_macro_from_before_its_sheet_still_reads_and_lets_nothing_change(self, data):
         (data / macros.FILE_NAME).write_text(json.dumps({"macros": [

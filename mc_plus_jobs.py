@@ -351,8 +351,10 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
                 # asked whether your message wanted something made, chose this one.
                 job["note"] = "The reply called no macro, so the model was asked again and chose it."
             # The settings the call changes: only those the macro lets the model change,
-            # read as their kind of value; the rest run as the macro has them, said why.
-            job["changes"], said = macros.changes(record, call.get("settings"))
+            # read as their kind of value; the rest run as the macro has them, said why --
+            # those mc_plus.settle left out of the reply (``refused``) as well.
+            job["changes"], said = macros.changes(record, {**(call.get("refused") or {}),
+                                                           **(call.get("settings") or {})})
             if said:
                 job["note"] = " ".join(part for part in [job["note"]] + said[:3] if part)
             if ask_first and chosen:
@@ -440,6 +442,15 @@ def cancel(job_id: str) -> dict:
     return describe(job)
 
 
+def _allowed(record: dict, changes) -> dict:
+    """``changes`` less what ``record`` does not let the model change now: a job runs, and
+    its card says, only that. A change kept on a job from before -- Again on a job run
+    while a setting was ticked, a tick taken off while a job waited -- runs as the macro
+    has it (2026-12-09: "it should not be changing these values")."""
+    allowed = set(record.get("editable") or [])
+    return {key: value for key, value in (changes or {}).items() if key in allowed}
+
+
 def again(job_id: str) -> dict:
     """Run a job's call once more: a new job on the same reply, with the prompt the
     last one ran (or its draft, written again, when it never got one)."""
@@ -447,12 +458,16 @@ def again(job_id: str) -> dict:
     from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
 
     import mc_plus
+    import mc_plus_macros as macros
 
     with _lock:
         old = _own(job_id)
         if old["state"] not in OVER:
             raise Refused("That job has not finished.")
         fresh = copy.deepcopy(old)
+    record = macros.get(old.get("macro_id")) or macros.get(old.get("macro"))
+    if record is not None:
+        fresh["changes"] = _allowed(record, fresh.get("changes"))
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "", "note": "",
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1})
@@ -653,6 +668,10 @@ def _work(job: dict) -> None:
     if record is None:
         _end(job, FAILED, error=f"The macro @{job['macro']} is gone.")
         return
+    # A tick taken off while the job waited: what it no longer allows runs as the macro has it.
+    changes = job.get("changes") or {}
+    if _allowed(record, changes) != changes:
+        _set(job, changes=_allowed(record, changes))
     try:
         pictures = _inputs(job, record)
         prompt = job.get("prompt") or ""

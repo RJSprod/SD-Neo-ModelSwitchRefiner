@@ -147,12 +147,11 @@ and, for a control, its range or its choices.
   weights.
 - **How to prompt it**: the guide (§3).
 - **Settings**: the sheet, each setting with a tick for *the model may change
-  it*, only when you ask in a message ("use 40 steps"; `editable`, §5). A new
-  Forge macro ticks the size, steps, CFG scale, distilled CFG, sampler, schedule
-  type, seed, denoising strength and negative prompt where its sheet has them;
-  a WanGP one the size, seed, steps, guidance, frames and negative prompt. The
-  macro's model and its VAE/TE are its own and never ticked. The Settings page's
-  settings still at their defaults are folded away.
+  it*, only when you ask in a message ("use 40 steps"; `editable`, §5). Nothing
+  is ticked until you tick it: a macro runs at its own settings, the model
+  writing its prompt and giving it a picture (§16). The macro's model and its
+  VAE/TE are its own and can never be ticked. The Settings page's settings still
+  at their defaults are folded away.
 - **Retake snapshot** (the editor alone): the tab's settings taken again, as the
   tab is set now, and saved at once. Everything else of the macro is kept, and so
   are its ticks the new sheet still has. A snapshot of another tab, of a
@@ -193,11 +192,13 @@ request alone (`with_guides`). When the model picks a macro itself, it gets the
 guide in the refine pass (§5). No guide is saved in the thread.
 
 **The settings the model may change.** Each macro's entry in the list says what
-it lets the model set (`@krea.portrait (Krea 2; you may set size, steps,
-sampler, seed)`), and the note says that a macro runs at the settings it was
-saved with and that the model changes one only when the user asks -- said only
-while some macro lets one change, so the cache is not paying for it otherwise.
-The list is drawn from the macros' `editable` as well (`fingerprint`), so a tick
+it lets the model set (`@krea.portrait (Krea 2; you may set steps, sampler)`), and
+the note says that a macro runs at the settings it was saved with and that the
+model changes one only when the user asks, with an example call that sets a
+setting some macro has ticked: an example of one that is not would only teach the
+model to write it. While no macro has a setting ticked, the note says instead
+that a macro runs at the settings it was saved with, and that a call carries its
+name, its prompt and its pictures, and nothing else (§16). The list is drawn from the macros' `editable` as well (`fingerprint`), so a tick
 changed reads the conversation again. A guide that goes with a message carries
 those settings with their values now (`settings_lines`), so the model can answer
 "use 40 steps" or "which sampler is it on?". A Forge macro's seed is said as *a
@@ -255,12 +256,17 @@ but `name`, `prompt`, `picture`, `first` and `last` is one, twelve at most, and
 so is every other argument of a tool call. When the job is made, each is read
 against the macro's sheet (`mc_plus_macros.changes`): as its kind of value,
 within its range, one of its choices, a size of two numbers from 64 to 4096. A
-setting the macro does not let the model change, or a value that is not one,
-runs as the macro has it, and the card says so in a sentence (three at most); a
-word that names no setting of the macro's is passed over. A size asked for is put
-on the model's grid (16 for Forge, 32 for WanGP), over the macro's own. What a
-call changed is on its card (*Changed: steps 40 · sampler DPM++ 2M*), in the line
-the model reads after the call, and kept by Again.
+value that is not one runs as the macro has it, and the card says so in a
+sentence (three at most). A setting the macro does not let the model change is
+left out of the reply as it is saved (`settle`, `_settings_kept`), so the model
+never reads back a change that did not run, and is handed to the job as
+`refused`: it runs as the macro has it, and the card says so in the same way. A
+word that names no setting of the macro's is left out too, and passed over. A
+size asked for is put on the model's grid (16 for Forge, 32 for WanGP), over the
+macro's own. What a call changed is on its card (*Changed: steps 40 · sampler
+DPM++ 2M*), in the line the model reads after the call, and kept by Again for as
+long as the setting stays ticked: Again, and a run as it starts, keep only what
+its macro lets the model change then (`mc_plus_jobs._allowed`).
 
 A call is read the ways models write one (`mc_plus.calls`, `settle`), and saved
 in the form above, so the model reads back the form it was asked for:
@@ -557,6 +563,15 @@ Every line names macros, states and counts. For example:
 - `Conversation+: the reply did not call @moss.image, which your message named; it
   was called with your words as its draft` (or `which the thread pins`)
 - `Conversation+: the reply wrote a call that could not be read`
+- `Conversation+: the call of @moss.image set steps, which the macro does not let
+  the model change: left out, it runs as the macro has it`
+- `Conversation+: the call of @moss.image had 1 word(s) that name no setting of
+  its, left out`
+- `Conversation+: the settings ticked for the model by default were cleared from 1
+  macro; a macro runs at its own settings until you tick one`, once, the first
+  time this build reads the macros (§16); and if their file cannot be written
+  again, the warning `Conversation+'s macros could not be written again in their
+  new form; they are read that way until they are saved`
 - `Conversation+ snapshot of txt2img (krea2, ImageStitch, 54 settings)`, and
   `Conversation+ snapshot of WanGP (LTX 2.3, 61 settings)`
 - `Conversation+: txt2img's Generate runs 1 other event(s) too (…); a snapshot
@@ -849,7 +864,8 @@ nothing of it but the prompt.
   to Forge as override settings at every run. WanGP's snapshot was already the
   settings WanGP writes into a video; its sheet names them by WanGP's keys.
 - **Settings the model may change** (`editable`, §2, §3, §5): ticked on the
-  macro, told to the model with their values, changed by a call's attributes,
+  macro (this build also ticked some by itself, undone in §16), told to the model
+  with their values, changed by a call's attributes,
   checked, put where their controls are, and said on the card and in the line the
   model reads.
 - **Retake snapshot** in a macro's editor (§2), which is what a macro taken before
@@ -868,3 +884,59 @@ built.
 capture of the wrong event, and `capture of txt2img held N values, not Generate's
 own` says it was refused.
 
+## 16. A setting nobody ticked (2026-12-09)
+
+After §15 the user's MOSS-Image macro made its picture, and its card said
+*Changed: steps 20* where the snapshot said 12: "it should not be changing these
+values. Only the prompt or the LoRa. If I set different LoRa or an input image
+for editing, but I don't know why I changed the step count. I didn't enable that
+yet."
+
+**Why.** §15's build ticked some settings on every new macro by itself: a Forge
+macro's size, steps, CFG scale, distilled CFG, sampler, schedule type, seed,
+denoising strength and negative prompt; a WanGP one's size, seed, steps,
+guidance, frames and negative prompt. The snapshot's form drew them ticked, so a
+macro saved without opening its Settings list let the model change all of them,
+and the note's example call set `steps="40"`. The model wrote `steps="20"` into
+a call nobody had asked to change, and it ran.
+
+**What was built.**
+
+- **Nothing is ticked until the user ticks it.** A new macro, the snapshot's form
+  and a save that names no ticks all start with none (`create`, the snapshot's
+  answer). A macro runs at its own settings: the model writes its prompt and
+  gives it a picture, its LoRAs are the ones in its editor, and nothing else
+  changes. The user's next wish -- steps up to the Settings page's maximum, a
+  size in Forge's steps -- is for later ("I don't want to do that stuff now").
+- **The ticks the first build gave are cleared, once.** The macros file is of
+  schema 2 now. A file of schema 1 is read with every macro whose ticks are still
+  exactly what that build ticked for its sheet (`FIRST_TICKS`) left with none,
+  ticks someone chose kept, and is written again at once, so this happens once
+  and a tick made later stays (`_untick`). A file that cannot be written is read
+  that way all the same, and the write is tried once a run. The log says how many
+  macros were cleared.
+- **What the model is told** (§3): while nothing is ticked, that a call carries
+  its name, its prompt and its pictures, and nothing else; when something is, an
+  example call that names a ticked setting, never one it may not change.
+- **A setting the model writes anyway** is left out of the reply as it is saved,
+  so the model does not read it back and write it again, and its job's card says
+  *@moss.image does not let the model change steps: it ran as the macro has it*
+  (§5). The log names the setting.
+- **Again and a run keep only what its macro lets the model change now**
+  (`_allowed`): Again on a job from before is queued without what is no longer
+  ticked, its card saying no change from the start, and a tick taken off while a
+  job waited runs as the macro has it.
+
+**The seed** is the one value a Forge macro does not take from its snapshot: it
+makes a new seed every run, as Forge does at -1, unless seed is ticked and a call
+names one (§7). A snapshot taken with a fixed seed would otherwise make the same
+picture from the same prompt every time, and Again would repeat it. This was said
+to the user, with the snapshot's own seed offered instead.
+
+**Checked** with 28 mutations of the change: 27 failed a test, and the 28th took
+out a lowering of a call's setting names that `calls` had already done, so it was
+removed.
+
+**If it happens again**, the card's *Changed:* line says what a run changed,
+`model_chain.log` names every setting a call set that was left out, and the
+macro's editor shows its ticks.
