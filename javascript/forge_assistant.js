@@ -1305,7 +1305,8 @@
         stop.hidden = true;
         const filePicker = element("input");
         filePicker.type = "file";
-        filePicker.accept = "image/png,image/jpeg,image/webp";
+        // Pictures, and a video to cut a clip from (`stageVideo`).
+        filePicker.accept = "image/png,image/jpeg,image/webp,video/*";
         filePicker.hidden = true;
         toolbar.appendChild(attach);
         toolbar.appendChild(dictate);
@@ -2800,7 +2801,7 @@
         this.on(nodes.attach, "click", () => nodes.filePicker.click());
         this.on(nodes.filePicker, "change", () => {
             const file = nodes.filePicker.files && nodes.filePicker.files[0];
-            if (file) this.stageFile(file);
+            if (file) this.picked(file);
             nodes.filePicker.value = "";
         });
         this.on(nodes.dictate, "click", () => this.dictate());
@@ -7428,6 +7429,88 @@
         });
     };
 
+    /** A file from the paperclip: a video to the trimmer (`stageVideo`), a
+     *  picture the picture's way. A video is known by the trimmer's own rule,
+     *  else by its type, so one picked while the trimmer has not loaded is
+     *  said so rather than sent the picture's way to be refused as no picture. */
+    Shell.prototype.picked = function (file) {
+        const trimmer = window.mcVideoTrimmer;
+        const video = trimmer && typeof trimmer.isVideo === "function" ? trimmer.isVideo(file)
+            : /^video\//i.test(String((file && file.type) || ""));
+        if (video) this.stageVideo({file, name: file.name});
+        else this.stageFile(file);
+    };
+
+    /**
+     * A video for the next message: the part of it the model is shown chosen
+     * and cut in the trimmer (mc_video_trimmer.js), and the clip attached as a
+     * picture is, by its token -- the chip shows its contact sheet. `what` is
+     * the trimmer's: `{file}` from the paperclip, `{wangp: {src}}` from the
+     * studio. Resolves with the attachment, or null.
+     */
+    Shell.prototype.stageVideo = function (what, tell) {
+        const say = typeof tell === "function" ? tell : (text, kind) => this.tell(text, kind);
+        const trimmer = window.mcVideoTrimmer;
+        if (!trimmer || typeof trimmer.open !== "function") {
+            say("The video trimmer did not load. Reload the page.", "warn");
+            return Promise.resolve(null);
+        }
+        const draft = this.store.draft();
+        if (draft.attachment && draft.attachment.state !== "failed") {
+            if (!window.confirm("Replace what is already attached to this message?")) {
+                return Promise.resolve(null);
+            }
+        }
+        const view = this.store.snapshot();
+        const key = NS.conversationKey(view.selection.character, view.selection.thread);
+        return trimmer.open(what).then((staged) => {
+            if (!staged) return null;
+            if (staged.refused) {
+                say(staged.refused, "warn");
+                return null;
+            }
+            const attachment = videoAttachment(staged);
+            this.store.setAttachment(attachment, key);
+            return attachment;
+        }, () => {
+            say("The video trimmer could not be opened. Reload the page.", "warn");
+            return null;
+        });
+    };
+
+    /** What the draft of `key` carries, taken off it and given up on the
+     *  server: the chip's ✕, and the studio's. */
+    Shell.prototype.dropAttachment = function (key) {
+        const current = this.store.draft(key).attachment;
+        if (current && current.token) {
+            fetch(NS.route("/attachments/" + encodeURIComponent(current.token)),
+                  {method: "DELETE", credentials: "same-origin",
+                   headers: this.store.headers()}).catch(() => undefined);
+        }
+        this.store.setAttachment(null, key);
+    };
+
+    /** A cut clip as the draft's attachment. */
+    function videoAttachment(staged) {
+        const video = staged.video || {};
+        return {localId: NS.uuid(), state: "ready", token: staged.token, kind: "video",
+                name: staged.name || "Video", preview: video.preview || "",
+                video: {seconds: Number(video.seconds) || 0, frames: Number(video.frames) || 0,
+                        tokens: Number(video.tokens) || 0}};
+    }
+
+    /** "20 s video · about 4,522 tokens". */
+    function videoWords(attachment) {
+        const video = (attachment && attachment.video) || {};
+        const seconds = Number(video.seconds) || 0;
+        const length = seconds >= 10 ? Math.round(seconds) + " s"
+            : (Math.round(seconds * 10) / 10) + " s";
+        const tokens = Number(video.tokens) || 0;
+        return length + " video" + (tokens ? " \u00b7 about " + tokens.toLocaleString()
+            + " tokens" : "");
+    }
+    NS.videoWords = videoWords;
+
     // -- sending --------------------------------------------------------------- //
 
     Shell.prototype.send = function () {
@@ -7923,30 +8006,26 @@
         chip.dataset.localId = attachment.localId;
         chip.dataset.state = attachment.state;
         chip.innerHTML = "";
+        const video = attachment.kind === "video";
+        chip.dataset.kind = video ? "video" : "picture";
         if (attachment.preview) {
             const image = element("img", "forge-assistant-thumb");
             image.src = attachment.preview;
-            image.alt = attachment.name || "Attached image";
+            image.alt = attachment.name || (video ? "Attached video" : "Attached image");
             chip.appendChild(image);
         }
         const states = {uploading: "Uploading…", processing: "Preparing…",
-                        ready: "Ready", failed: attachment.reason || "Failed"};
+                        ready: video ? videoWords(attachment) : "Ready",
+                        failed: attachment.reason || "Failed"};
         const said = states[attachment.state] || attachment.state;
         chip.appendChild(element("span", "forge-assistant-chip-state",
                                  attachment.from ? "From " + attachment.from + " \u00b7 " + said
                                      : said));
         const remove = element("button", "forge-assistant-icon-button", "✕");
         remove.type = "button";
-        remove.setAttribute("aria-label", "Remove the attached image");
-        remove.addEventListener("click", () => {
-            const current = this.store.draft().attachment;
-            if (current && current.token) {
-                fetch(NS.route("/attachments/" + encodeURIComponent(current.token)),
-                      {method: "DELETE", credentials: "same-origin",
-                       headers: this.store.headers()}).catch(() => undefined);
-            }
-            this.store.setAttachment(null);
-        });
+        remove.setAttribute("aria-label", video ? "Remove the attached video"
+            : "Remove the attached image");
+        remove.addEventListener("click", () => this.dropAttachment());
         chip.appendChild(remove);
     };
 

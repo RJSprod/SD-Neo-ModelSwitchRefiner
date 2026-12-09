@@ -434,7 +434,7 @@ class _Gpu:
 
 
 def _client(needs_vision: bool, reserve: int = 0, role: str = "", cancel=None,
-            image_reclaim: bool = True):
+            image_reclaim: bool = True, needs_video: bool = False):
     """A ready client, optionally promising to leave ``reserve`` bytes of VRAM.
 
     Only Krea's Creative Mode passes anything: it is the one caller that knows
@@ -459,6 +459,11 @@ def _client(needs_vision: bool, reserve: int = 0, role: str = "", cancel=None,
     and it is passed on only then -- a runtime that never heard of it, which
     is what a test double is, keeps working for every caller that leaves the
     default alone.
+
+    ``needs_video`` is the same kind of word, passed on only when it is said: a
+    reply whose messages carry a video clip (:mod:`mc_llm_video`), which the
+    runtime refuses in a sentence while there is no ffmpeg and otherwise reads
+    with the one the Setup installed (:mod:`mc_llm_ffmpeg`).
     """
     chosen = _runtime_for(role)
     # The shared server as much as a role's: taking turns has to work in both
@@ -468,10 +473,12 @@ def _client(needs_vision: bool, reserve: int = 0, role: str = "", cancel=None,
         chosen.registry.make_room_for(role, chosen.configuration)
     except Exception:
         logger.debug("Model Chain: could not check the other runtimes", exc_info=True)
+    words = {}
     if not image_reclaim:
-        return chosen.runtime.client(needs_vision, reserve=reserve, cancel=cancel,
-                                     image_reclaim=False)
-    return chosen.runtime.client(needs_vision, reserve=reserve, cancel=cancel)
+        words["image_reclaim"] = False
+    if needs_video:
+        words["needs_video"] = True
+    return chosen.runtime.client(needs_vision, reserve=reserve, cancel=cancel, **words)
 
 
 class _Resolved(NamedTuple):
@@ -702,6 +709,10 @@ class ChatRequest:
 
     messages: list
     needs_vision: bool = False
+    needs_video: bool = False
+    """Whether a message carries a video clip (:mod:`mc_llm_video`): read by the
+    projector, so it needs vision as well, and by ffmpeg beside llama-server.
+    False is the request as it always was."""
     temperature: float = field(default_factory=_vendored("DEFAULT_TEMPERATURE"))
     top_p: float = field(default_factory=_vendored("DEFAULT_TOP_P"))
     max_tokens: int = field(default_factory=_vendored("DEFAULT_MAX_REPLY_TOKENS"))
@@ -891,7 +902,8 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
             return
 
         yield Event(STATUS, _preparing())
-        client = _client(request.needs_vision, cancel=cancel.event)
+        client = _client(request.needs_vision or request.needs_video, cancel=cancel.event,
+                         **({"needs_video": True} if request.needs_video else {}))
         for event in _placement_notes():
             yield event
         yield Event(STATUS, "Replying…")

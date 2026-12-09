@@ -112,14 +112,37 @@ NS.shell = {
         return Promise.resolve(true);
     },
     openInStudio(thread) { calls.push(["open", thread]); return true; },
+    // The panel's trimmer, as the studio hands WanGP's video to it: what it
+    // was given, and what it answers (the trimmer's refusal said through the
+    // studio's own line).
+    stageVideo(what, tell) {
+        calls.push(["stageVideo", what]);
+        if (window.stageRefusal) {
+            tell(window.stageRefusal, "warn");
+            return Promise.resolve(null);
+        }
+        if (window.stageAnswer) {
+            window.fake.view.draft.attachment = window.stageAnswer;
+            window.fake.announce();
+        }
+        return Promise.resolve(window.stageAnswer || null);
+    },
+    dropAttachment(key) {
+        calls.push(["drop", key]);
+        window.fake.view.draft.attachment = null;
+        window.fake.announce();
+    },
 };
 // Every amber or red line the page shows has a line in the log (mc_shown.js).
 window.mcShown = {say(text, kind, where) { calls.push(["logged", text, kind, where]); }};
 window.wangpPrompt = "ohwx, a cat sits";
 window.pictures = [];
+// The video WanGP's gallery shows (bridge 1.21.0), or null.
+window.galleryVideo = null;
 window.minipaintWanGP = {
     studio() { return {open: false, room: null}; },
     studioImages() { return window.pictures; },
+    studioVideo() { return window.galleryVideo; },
     prompt() { return Promise.resolve({ok: true, prompt: window.wangpPrompt}); },
     setPrompt(value) {
         calls.push(["setPrompt", value]);
@@ -556,3 +579,177 @@ def test_send_again_that_could_not_be_says_why(page):
 
     assert page.evaluate("statusLine()") == [
         "A reply is already being written in this conversation.", "warn"]
+
+
+# -- WanGP's video: Video…, the trimmer, and what the next message carries ---------- #
+
+VIDEO = """() => { window.galleryVideo = {src: "/file=outputs/clip.mp4", name: "clip.mp4", seconds: 42.5}; }"""
+
+VIDEO_ATTACHED = """() => { fake.view.draft.attachment = {localId: "l1", state: "ready", token: "clip1",
+    kind: "video", name: "WanGP's video \u00b7 clip.mp4", preview: GIF,
+    video: {seconds: 20, frames: 40, tokens: 4522}}; fake.announce(); }"""
+
+ATTACHED = """() => { const row = root().querySelector('.attached');
+    const drop = row.querySelector('[data-drop]');
+    return {hidden: row.hidden, kind: row.getAttribute('data-kind'),
+            words: row.querySelector('.words') && row.querySelector('.words').textContent,
+            thumb: !!row.querySelector('img.thumb'),
+            label: drop && drop.getAttribute('aria-label'), title: drop && drop.title}; }"""
+
+
+def test_wangps_video_is_offered_with_its_pictures_and_without_them(page):
+    page.evaluate("localStorage.removeItem('forge-assistant:studio-picture'); openStudio()")
+    page.evaluate(VIDEO)
+    page.evaluate("readPictures()")
+    alone = page.evaluate(CHIPS)
+    shown = page.evaluate("!root().querySelector('.pictures').hidden")
+
+    # A video alone is no choice of pictures: no None, only Video….
+    assert shown
+    assert alone == [["\u25b6Video\u2026", None, False]]
+
+    page.evaluate(PICTURES)
+    page.evaluate("readPictures()")
+    both = page.evaluate(CHIPS)
+    assert both == [["None", "true", False], ["First frame", "false", False],
+                    ["Last frame", "false", False], ["Reference 1", "false", False],
+                    ["\u25b6Video\u2026", None, False]]
+
+    # The gallery shows a picture again: Video… goes.
+    page.evaluate("() => { window.galleryVideo = null; readPictures(); }")
+    assert [chip[0] for chip in page.evaluate(CHIPS)] == ["None", "First frame", "Last frame", "Reference 1"]
+
+
+def test_video_opens_the_trimmer_on_wangps_video_and_the_cut_waits_for_the_next_message(page):
+    page.evaluate("""() => { window.stageAnswer = {localId: "l1", state: "ready", token: "clip1", kind: "video",
+        name: "WanGP's video \u00b7 clip.mp4", preview: GIF, video: {seconds: 20, frames: 40, tokens: 4522}};
+        openStudio(); }""")
+    page.evaluate(VIDEO)
+    page.evaluate("readPictures()")
+    frame(page).locator(".chip.video").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'stageVideo')")
+    settle(page)
+
+    assert page.evaluate("calls.filter((c) => c[0] === 'stageVideo')") == [
+        ["stageVideo", {"wangp": {"src": "/file=outputs/clip.mp4", "seconds": 42.5}, "name": "clip.mp4",
+                        "label": "WanGP's video \u00b7 clip.mp4"}]]
+    # The keyboard is back in the message box, and nothing was sent.
+    assert page.evaluate("root().activeElement === root().querySelector('.input')")
+    assert not page.evaluate("calls.some((c) => c[0] === 'submit' || c[0] === 'attach')")
+    assert page.evaluate(ATTACHED)["words"] == "With your next message: 20 s video \u00b7 about 4,522 tokens"
+
+    frame(page).locator(".input").fill("what happens in it?")
+    frame(page).locator(".input").press("Enter")
+    page.wait_for_function("calls.some((c) => c[0] === 'submit')")
+    assert page.evaluate("calls.filter((c) => c[0] === 'submit')") == [["submit", "what happens in it?", "clip1"]]
+
+
+@pytest.mark.parametrize("answer, offered, staged", [
+    # No address: nothing to cut.
+    ('{name: "clip.mp4", seconds: 4}', False, None),
+    ('{src: "", name: "clip.mp4"}', False, None),
+    ('"clip.mp4"', False, None),
+    # No name and a length that is no number: the trimmer measures it, and
+    # its subtitle says only whose video it is.
+    ('{src: "/file=outputs/v.mp4", seconds: "soon"}', True,
+     {"wangp": {"src": "/file=outputs/v.mp4", "seconds": 0}, "name": "WanGP's video", "label": "WanGP's video"}),
+    ('{src: "/file=outputs/v.mp4", name: "v.mp4", seconds: -3}', True,
+     {"wangp": {"src": "/file=outputs/v.mp4", "seconds": 0}, "name": "v.mp4", "label": "WanGP's video \u00b7 v.mp4"}),
+])
+def test_the_tabs_answer_is_kept_to_its_shape(page, answer, offered, staged):
+    page.evaluate("() => { window.galleryVideo = " + answer + "; openStudio(); readPictures(); }")
+    shown = page.evaluate("!!root().querySelector('.chip.video')")
+    if offered:
+        frame(page).locator(".chip.video").click()
+        page.wait_for_function("calls.some((c) => c[0] === 'stageVideo')")
+
+    assert shown is offered
+    assert page.evaluate("(calls.find((c) => c[0] === 'stageVideo') || [null, null])[1]") == staged
+
+
+def test_a_refused_video_is_said_on_the_studios_line(page):
+    page.evaluate("""() => { window.stageRefusal = "Videos need ffmpeg. Install it from LLM Studio's Setup.";
+        openStudio(); }""")
+    page.evaluate(VIDEO)
+    page.evaluate("readPictures()")
+    frame(page).locator(".chip.video").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'stageVideo')")
+    settle(page)
+
+    assert page.evaluate("statusLine()") == ["Videos need ffmpeg. Install it from LLM Studio's Setup.", "warn"]
+    assert page.evaluate("root().querySelector('.attached').hidden")
+
+
+def test_without_the_panels_trimmer_video_says_it_cannot_attach(page):
+    page.evaluate("() => { delete forgeAssistant.shell.stageVideo; openStudio(); }")
+    page.evaluate(VIDEO)
+    page.evaluate("readPictures()")
+    frame(page).locator(".chip.video").click()
+    settle(page)
+
+    assert page.evaluate("statusLine()") == ["WanGP's video could not be attached here.", "warn"]
+    assert page.evaluate("calls.filter((c) => c[0] === 'logged')") == [
+        ["logged", "WanGP's video could not be attached here.", "warn", "the WanGP studio's conversation"]]
+
+
+def test_a_model_that_cannot_see_is_offered_no_video(page):
+    page.evaluate("() => { fake.view.capabilities.vision = false; openStudio(); }")
+    page.evaluate(VIDEO)
+    page.evaluate("readPictures()")
+    chips = page.evaluate(CHIPS)
+    note = page.evaluate("root().querySelector('.pictures .note').textContent")
+    frame(page).locator(".chip.video").click(force=True)
+    # A press that reaches the row all the same opens nothing either.
+    page.evaluate("""() => root().querySelector('.chip.video span:last-child')
+        .dispatchEvent(new MouseEvent('click', {bubbles: true, composed: true}))""")
+    settle(page)
+
+    assert chips == [["\u25b6Video\u2026", None, True]]
+    assert note == "The model running cannot see pictures."
+    assert not page.evaluate("calls.some((c) => c[0] === 'stageVideo')")
+
+
+def test_the_video_attached_is_said_over_the_composer_and_its_cross_takes_it_off(page):
+    page.evaluate("openStudio()")
+    assert page.evaluate("root().querySelector('.attached').hidden")
+    page.evaluate(VIDEO_ATTACHED)
+    row = page.evaluate(ATTACHED)
+    placed = page.evaluate("""() => { const at = (n) => n.getBoundingClientRect();
+        const row = at(root().querySelector('.attached')), composer = at(root().querySelector('.composer')),
+              room = at(window.room());
+        return {above: row.bottom <= composer.top + 0.5, close: composer.top - row.bottom < 16,
+                inside: row.top >= 0 && row.bottom <= room.height + 0.5 && row.width > 0}; }""")
+
+    assert row == {"hidden": False, "kind": "video",
+                   "words": "With your next message: 20 s video \u00b7 about 4,522 tokens", "thumb": True,
+                   "label": "Remove the attached video", "title": "Take the video off this message"}
+    assert placed == {"above": True, "close": True, "inside": True}
+
+    frame(page).locator(".attached [data-drop]").click()
+    settle(page)
+    assert page.evaluate("calls.filter((c) => c[0] === 'drop').map((c) => c[1] === 'Ada\\u0000t1')") == [True]
+    assert page.evaluate("root().querySelector('.attached').hidden")
+
+
+def test_a_picture_attached_in_the_panel_is_said_as_a_picture(page):
+    page.evaluate("""() => { fake.view.draft.attachment = {localId: "l2", state: "ready", token: "pic1",
+        name: "photo.png", preview: GIF}; openStudio(); }""")
+    row = page.evaluate(ATTACHED)
+
+    assert row == {"hidden": False, "kind": "picture", "words": "Attached: photo.png", "thumb": True,
+                   "label": "Remove the attached picture", "title": "Take the picture off this message"}
+
+
+def test_a_picture_chosen_is_not_added_to_a_message_that_carries_a_video(page):
+    page.evaluate("""() => { localStorage.setItem('forge-assistant:studio-picture', 'first:0'); openStudio(); }""")
+    page.evaluate(PICTURES)
+    page.evaluate("readPictures()")
+    page.evaluate(VIDEO_ATTACHED)
+    frame(page).locator(".input").fill("what happens?")
+    frame(page).locator(".input").press("Enter")
+    page.wait_for_function("calls.some((c) => c[0] === 'submit')")
+
+    assert page.evaluate("calls.filter((c) => c[0] === 'attach' || c[0] === 'submit')") == [
+        ["submit", "what happens?", "clip1"]]
+    assert page.evaluate("statusLine()") == [
+        "A video is already attached to this message, so the first frame was not added.", "info"]

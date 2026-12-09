@@ -3349,7 +3349,7 @@ def _launch_flags(configuration: Config, placement: mc_llm_context.Placement,
     special = _with_runtime(configuration, plan.runtime if plan is not None else None)
     flags = (accelerator_flags(special, placement) + _wangp_thread_flags(special, placement)
              + _template_flags(special) + _control_vector_flags(special)
-             + _pool_flags(placement))
+             + _pool_flags(placement) + _video_flags(special))
     flags += _saved_cache_flags(special, flags)
     if plan is None or not plan.flags:
         return flags
@@ -3357,6 +3357,47 @@ def _launch_flags(configuration: Config, placement: mc_llm_context.Placement,
     if FLASH_ATTENTION_FLAG in flags:
         extra = _without_flash_attention(extra)
     return flags + extra
+
+
+def _video_flags(configuration: Config) -> list[str]:
+    """Where llama-server finds ffmpeg for a video, when the Setup installed it.
+
+    See :mod:`mc_llm_ffmpeg`: ``--video-ffmpeg-dir`` on a build whose help
+    lists it, naming the Setup's own folder; nothing for ffmpeg on the PATH,
+    which llama-server finds by itself, and nothing while there is none.
+    """
+    try:
+        import mc_llm_ffmpeg
+
+        return list(mc_llm_ffmpeg.launch_flags(_capability_text(configuration)))
+    except Exception:
+        logger.debug("Model Chain: could not decide where llama-server finds ffmpeg",
+                     exc_info=True)
+        return []
+
+
+def _video_dir_in(flags) -> str | None:
+    """The folder a start's flags name with ``--video-ffmpeg-dir``, else None."""
+    import mc_llm_ffmpeg
+
+    given = [str(flag) for flag in flags or ()]
+    for position, flag in enumerate(given[:-1]):
+        if flag == mc_llm_ffmpeg.VIDEO_DIR_FLAG:
+            return given[position + 1]
+    return None
+
+
+def _require_ffmpeg() -> None:
+    """Refuse a video request in a sentence while llama-server could not read it.
+
+    llama.cpp says nothing more useful than *Failed to load image or audio
+    file* when its ffmpeg is missing, after the server has been asked to read
+    the whole prompt; this says what is missing and where to get it, before.
+    """
+    import mc_llm_ffmpeg
+
+    if not mc_llm_ffmpeg.find().ready:
+        raise RuntimeError(mc_llm_ffmpeg.missing_sentence())
 
 
 def _pool_flags(placement: mc_llm_context.Placement) -> list[str]:
@@ -5697,6 +5738,11 @@ class Runtime:
         may go back to the placement it came from."""
         self._log: tuple | None = None
         """``(path, offset)`` of the running server's slice of the log."""
+        self._video_dir: str | None = None
+        """The ffmpeg folder the running server was started with
+        (``--video-ffmpeg-dir``, :mod:`mc_llm_ffmpeg`), or None for a start
+        without it. A video request finds a server started before ffmpeg was
+        installed by this, and has it started again once (:meth:`_lacks_video`)."""
         self._saved_caches = None
         """What :mod:`mc_llm_slot_cache` knows about the running process, or None.
 
@@ -5916,7 +5962,7 @@ class Runtime:
             self.waiting = ""
 
     def client(self, needs_vision: bool = False, reserve: int = 0, cancel=None,
-               image_reclaim: bool = True):
+               image_reclaim: bool = True, needs_video: bool = False):
         """A client for a ready server, started or restarted as placement requires.
 
         ``reserve`` is VRAM this request promises not to take: room for a
@@ -5980,10 +6026,19 @@ class Runtime:
         process, with the same prompt cache. See :meth:`_wanted_projector` for
         the rule and :meth:`_prepare_vision` for where a missing projector is
         put back before any of this is reached.
+
+        ``needs_video`` is a requirement too, and one more: a video is read by
+        the projector, so it asks for vision, and by ffmpeg beside llama-server
+        (:mod:`mc_llm_ffmpeg`), so a request carrying one is refused in a
+        sentence while there is no ffmpeg, and a warm server started before
+        ffmpeg was installed is started again with it, once (:meth:`_lacks_video`).
         """
         from prompt_master.inference.device_detection import CPU_DEVICE, NO_OFFLOAD
         from prompt_master.inference.service import CPU_READY_TIMEOUT, GPU_READY_TIMEOUT
 
+        if needs_video:
+            needs_vision = True
+            _require_ffmpeg()
         # Before the lock, and that is the whole reason it is a separate step.
         # Resolving a projector can mean a gigabyte over somebody's connection,
         # and section 13 is explicit that a slow transfer must not hold the
@@ -6053,8 +6108,13 @@ class Runtime:
             self._why_outgrown = ""
             grown = (configuration.uses_cuda_compute
                      and self._outgrown(configuration, ours, vision))
+            for_video = self._lacks_video(configuration, needs_video)
+            if for_video:
+                logger.info("Model Chain: %sthis request carries a video; restarting the warm "
+                            "server so it can read one with ffmpeg", self._said_for())
             if (self._running and self._identity == _identity(configuration, projector)
-                    and self._accelerator == chosen.identity and not grown):
+                    and self._accelerator == chosen.identity and not grown
+                    and not for_video):
                 if self._projector is not None and not needs_vision:
                     logger.debug("Model Chain: %sreusing the vision-loaded server for a "
                                  "text-only request", self._said_for())
@@ -6116,7 +6176,7 @@ class Runtime:
             launched = _plan_for(plan, negotiated)
             signature = _signature_of(configuration, projector, placement, launched)
 
-            if self._running and signature == self._signature:
+            if self._running and signature == self._signature and not for_video:
                 self._identity = _identity(configuration, projector)
                 self._accelerator = plan.identity
                 self._touch(configuration, ours)
@@ -6645,6 +6705,7 @@ class Runtime:
         # filtered against what it already carries. See ``_launch_flags``.
         flags = _launch_flags(configuration, placement, plan)
         _arm_flags(flags)
+        self._video_dir = _video_dir_in(flags)
         self._saved_caches = None
         # The card, by the name both enumerations agree on. See
         # ``with_pinned_card``: the index recorded at setup is nvidia-smi's and
@@ -7118,7 +7179,7 @@ class Runtime:
         with self._lock:
             return self._running
 
-    def warm_client(self, needs_vision: bool = False):
+    def warm_client(self, needs_vision: bool = False, needs_video: bool = False):
         """A client for the server already up from the settings in force, or None.
 
         Starts, stops and negotiates nothing, which is what makes it the one a
@@ -7133,11 +7194,28 @@ class Runtime:
             configuration = self.configuration()
             if not configuration.configured:
                 return None
-            if needs_vision and self._projector is None:
+            if (needs_vision or needs_video) and self._projector is None:
                 return None
             if self._identity != _identity(configuration, self._projector):
                 return None
+            # A server that cannot read a video now is none of a background
+            # job's business either: it starts nothing to be able to.
+            if self._lacks_video(configuration, needs_video):
+                return None
             return self._client(configuration)
+
+    def _lacks_video(self, configuration: Config, needs_video: bool) -> bool:
+        """Whether a video request finds the running server started without ffmpeg.
+
+        Only when a start now would name a folder (:func:`_video_flags`) that the
+        running one was not given -- so a build that does not take the flag, or
+        ffmpeg on the PATH, never restarts anything, and a server started with
+        the Setup's ffmpeg is reused for every video after the first.
+        """
+        if not needs_video or not self._running:
+            return False
+        expected = _video_dir_in(_video_flags(configuration))
+        return expected is not None and self._video_dir != expected
 
     def placement(self) -> mc_llm_context.Placement | None:
         """Where the running server was actually placed, or ``None``.
@@ -7876,6 +7954,7 @@ class Runtime:
         self._accelerator = ()
         self._log = None
         self._saved_caches = None
+        self._video_dir = None
         mc_broker.retire(self.residency_key)
         self._forget_placement_plan()
         if process is None:

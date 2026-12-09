@@ -701,10 +701,11 @@ def _reading(key: Key, history, window, counter, tokens, every, emotion, steer) 
     counter.thinking = thinking
     used, exact = counter.prompt(_with_thinking(wire, reasoning))
     # The builder sends a picture only once its bytes are read off disk, which
-    # a reading never does: the stills the window carries are charged here.
-    used += IMAGE_TOKENS * len([index for index in mc_llm_window.stills(history, every,
-                                                                         window.sight)
-                                if index >= plan.front])
+    # a reading never does: the stills the window carries are charged here --
+    # a video's at what its clip costs (mc_llm_video), while it is read as one.
+    carried = [index for index in mc_llm_window.stills(history, every, window.sight)
+               if index >= plan.front]
+    used += sum(_picture_tokens(history[index], IMAGE_TOKENS) for index in carried)
     summary = None
     if window.summary:
         summary = {"tokens": window.summary_tokens, "covers": window.upto,
@@ -713,6 +714,17 @@ def _reading(key: Key, history, window, counter, tokens, every, emotion, steer) 
             "reserve": plan.reserve, "exact": bool(exact), "front": plan.front,
             "sent": len(sent), "messages": len(history),
             "first": mc_llm_window.floor(window), "summary": summary}
+
+
+def _picture_tokens(message, still: int) -> int:
+    """What a carried picture costs a prompt: a still's price, or its clip's."""
+    try:
+        import mc_llm_video
+
+        found = mc_llm_video.message_tokens(message)
+    except Exception:
+        found = None
+    return still if found is None else found
 
 
 def _compaction_progress(key: Key):
@@ -795,7 +807,13 @@ def _plan_send(store, envelope) -> dict:
                                   "That picture is still being prepared.")
     if not text and staged is None:
         raise service.Refused(service.INVALID_INPUT, "Write a message first.")
-    if staged is not None and not _sees():
+    if staged is not None and getattr(staged, "video", None) is not None:
+        # A video is read as one or not sent: a clip the model running cannot
+        # read is refused here, in its sentence, rather than sent as its sheet.
+        said = _video_refusal()
+        if said:
+            raise service.Refused(service.VISION_UNAVAILABLE, said)
+    elif staged is not None and not _sees():
         raise service.Refused(service.VISION_UNAVAILABLE,
                               "The model running has no vision projector, so the attached "
                               "image cannot be sent to it. Choose one in Setup, or remove "
@@ -810,7 +828,12 @@ def _plan_send(store, envelope) -> dict:
         import mc_llm_attachments
 
         kept, name = "", ""
-        if staged is not None:
+        if staged is not None and getattr(staged, "video", None) is not None:
+            import mc_llm_video
+
+            kept = mc_llm_video.keep(staged.video, conversation.character)
+            name = staged.name
+        elif staged is not None:
             kept = mc_llm_attachments.store(staged.image, conversation.character)
             name = staged.name
         conversation.append(USER, text, image_name=name, image_path=kept)
@@ -1033,7 +1056,7 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     wire = build(character, persona, _sent(history, window, every),
                  context_size=context_size, reply_tokens=tokens, instruction=instruction,
                  every_picture=every, system_extra=extra, trim=False)
-    wire = _with_thinking(wire, reasoning)
+    wire = _with_thinking(_video_wire(wire), reasoning)
     _note_pictures(history, window, every, wire)
     # Read from the thread the command names: a Regenerate that lands in a
     # branch spends the start written where it was pressed.
@@ -1054,6 +1077,7 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
         prefilled=bool(prefill),
         start_with=start,
         needs_vision=needs_vision(wire),
+        needs_video=_carries_video(wire),
         temperature=_fraction(settings.get("temperature"), chosen.get("temperature"),
                               DEFAULT_TEMPERATURE),
         top_p=_fraction(settings.get("top_p"), chosen.get("top_p"), DEFAULT_TOP_P),
@@ -1065,7 +1089,7 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
         # (mc_llm_injection): never part of the prompt.
         injection=_injection_odds(key),
     )
-    if request.needs_vision and not _sees():
+    if (request.needs_vision or request.needs_video) and not _sees():
         raise service.Refused(service.VISION_UNAVAILABLE,
                               "The model running has no vision projector, so the attached "
                               "image cannot be sent to it.")
@@ -1106,10 +1130,14 @@ def _note_pictures(history, window, every: bool, wire) -> None:
     meant = [index for index in mc_llm_window.stills(history, every, sight) if index >= front]
     sent = sum(1 for message in wire if isinstance(message.get("content"), list)
                for part in message["content"]
-               if isinstance(part, dict) and part.get("type") == "image_url")
+               if isinstance(part, dict) and part.get("type") in ("image_url", "input_video"))
+    videos = sum(1 for message in wire if isinstance(message.get("content"), list)
+                 for part in message["content"]
+                 if isinstance(part, dict) and part.get("type") == "input_video")
     hidden = sum(1 for index in pictured if index < sight)
     behind = sum(1 for index in pictured if sight <= index < front)
-    where = [f"{hidden} out of view" if hidden else "",
+    where = [f"{videos} as video" if videos else "",
+             f"{hidden} out of view" if hidden else "",
              f"{behind} before the window's front" if behind else "",
              f"{len(meant) - sent} not found in the attachments folder"
              if sent < len(meant) else ""]
@@ -1474,11 +1502,12 @@ def _thread_request(key: Key):
     window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
                                  every=every, emotion=_emotion_of(key),
                                  steer=_emotion_mode(), reasoning=reasoning)
-    wire = build(character, persona, _sent(history, window, every),
-                 context_size=_context_size(), reply_tokens=tokens, every_picture=every,
-                 system_extra=extra, trim=False)
+    wire = _video_wire(build(character, persona, _sent(history, window, every),
+                             context_size=_context_size(), reply_tokens=tokens,
+                             every_picture=every, system_extra=extra, trim=False))
     return sessions.ChatRequest(
         messages=_with_thinking(wire, reasoning), needs_vision=needs_vision(wire),
+        needs_video=_carries_video(wire),
         max_tokens=1, seed=0, temperature=DEFAULT_TEMPERATURE, top_p=DEFAULT_TOP_P,
         conversation=service.conversation_name(key), thinking=thinking)
 
@@ -1736,12 +1765,14 @@ def _cache_request(plan: dict, whole: str, thought: str = ""):
                                  every=every, emotion=plan.get("emotion") or "",
                                  steer=plan.get("emotion_mode") or _SYSTEM, persist=False,
                                  reasoning=reasoning if thinking else None)
-    wire = build(character, persona, _sent(history, window, every),
-                 context_size=plan.get("context_size") or _context_size(),
-                 reply_tokens=tokens, every_picture=every, system_extra=extra, trim=False)
+    wire = _video_wire(build(character, persona, _sent(history, window, every),
+                             context_size=plan.get("context_size") or _context_size(),
+                             reply_tokens=tokens, every_picture=every, system_extra=extra,
+                             trim=False))
     asked = plan["request"]
     return sessions.ChatRequest(messages=_with_thinking(wire, reasoning if thinking else {}),
                                 needs_vision=needs_vision(wire),
+                                needs_video=_carries_video(wire),
                                 temperature=asked.temperature, top_p=asked.top_p,
                                 max_tokens=1, seed=asked.seed,
                                 conversation=service.conversation_name(plan["key"]),
@@ -2101,6 +2132,40 @@ def _persona():
 
         logger.debug("Model Chain: could not read the persona", exc_info=True)
         return Persona()
+
+
+def _video_refusal() -> str:
+    """Why a video cannot be sent to the model as it is set up, or ``""``."""
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.refusal()
+    except Exception:
+        logger.debug("Model Chain: could not ask whether the model reads video", exc_info=True)
+        return "Whether the model running reads video could not be found out."
+
+
+def _video_wire(wire):
+    """The request with each clip in the part llama-server reads video from
+    (:func:`mc_llm_video.as_video_parts`): every prompt a thread builds goes
+    through here, so its replies, its cache updates and its look-ahead send
+    the same."""
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.as_video_parts(wire)
+    except Exception:
+        logger.debug("Model Chain: could not put a clip in its part", exc_info=True)
+        return wire
+
+
+def _carries_video(wire) -> bool:
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.carries_video(wire)
+    except Exception:
+        return False
 
 
 def _sees() -> bool:

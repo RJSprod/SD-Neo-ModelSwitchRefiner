@@ -5706,3 +5706,65 @@ Nothing is held open: each press is one ordinary request.
 Verified in node (`tests/test_llm_studio_follow_js.py`), in Chromium on the real
 store and shell (`tests/test_llm_studio_follow_layout.py`), and on real Gradio
 4.40, both bundles (`tests/live/llm_studio_follow_live.py`).
+
+## 3.71 A video from the panel's paperclip and the studio's Video… (2026-12-09)
+
+"Just enhance conversation mode with the ability to attach video or reasonable
+length (maybe need a quick trimmer option)", and of the studio, "choose the video
+currently selected in gallery as input for the LLM". docs/07 §66 is the whole
+of it -- what llama.cpp reads, ffmpeg from the Setup, the cut, the cost -- and
+this is the page's half. The trimmer is `javascript/mc_video_trimmer.js`, on the
+shared sheet (`mcSheet.open`), and every view opens the same one
+(`window.mcVideoTrimmer.open`).
+
+**The panel.** The paperclip's picker offers videos as well as pictures; a
+paste is still a picture's. A video picked there (`isVideo`: by the file's type,
+else by its name) goes to `Shell.stageVideo(what, tell)`:
+- the draft's attachment, unless it failed, asks before it is replaced, as a
+  picture's does;
+- the trimmer opens on `{file}`, or on `{wangp: {src, seconds}}` from the studio;
+- a refusal is said through `tell`, the caller's own line;
+- a clip cut is the draft's attachment for the conversation it was opened in:
+  `{kind: "video", token, preview, video: {seconds, frames, tokens}}`, sent by
+  its token as a picture's is.
+
+The chip shows the clip's contact sheet and says *20 s video · about 4,522
+tokens* (`NS.videoWords`, kept for the studio), with *Remove the attached video*
+on its ✕. **`Shell.dropAttachment(key)`** takes the attachment of the draft
+`key` names off and gives its staged token up on the server
+(`DELETE …/attachments/<token>`), for the chip's ✕ and the studio's. A video
+picked while the trimmer has not loaded is not handed to the picture's way: the
+panel says to reload the page.
+
+**The studio.** While WanGP's gallery plays a video, Mini Paint NEO's tab
+answers `minipaintWanGP.studioVideo()` with `{src, name, seconds}` (its bridge
+1.21.0), read with the pictures every two seconds (`readPictures`), and kept to
+its shape (`videoFrom`):
+- no address is no video;
+- a length that is no positive number is 0, for the trimmer to measure;
+- a missing name is none, and the trimmer's subtitle is then *WanGP's video*
+  alone.
+
+**Video…** is drawn after the pictures in Show the model, with a play mark. It is
+not one of the choices: alone, with no None, when there are no pictures, and
+greyed for a model that cannot see. A press (`chooseVideo`) hands the trimmer
+`{wangp: {src, seconds}, name, label: "WanGP's video · <name>"}` through the
+panel's `stageVideo`, so the clip is the draft's attachment the panel sends too,
+and gives the keyboard back to the message box. The server finds the file
+itself, through Mini Paint (docs/07 §66.3).
+
+What the next message carries is a row over the composer (`renderAttached`):
+- a clip: its sheet, *With your next message: 20 s video · about 4,522 tokens*,
+  and *Remove the attached video*;
+- a picture attached in the panel: *Attached: photo.png*.
+
+Its ✕ calls `dropAttachment` with the studio's conversation. A picture chosen in
+Show the model is not added to a message that already carries a video, and the
+status line says so (*A video is already attached to this message, so the first
+frame was not added.*).
+
+Verified in node (`tests/test_assistant_video_js.py`) and in Chromium on the
+real studio, renderer and panel scripts (`tests/test_assistant_studio_layout.py`,
+nine checks of the video, some parametrized); the trimmer in node
+(`tests/test_video_trimmer_js.py`) and in Chromium with the real routes'
+handlers answering (`tests/test_video_trimmer_layout.py`).

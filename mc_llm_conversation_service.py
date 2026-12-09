@@ -795,9 +795,26 @@ def _mutate(envelope: Envelope) -> dict:
         return _accepted(envelope, key, committed.revision,
                          extra={"duplicate": True, "receipt": committed.receipt})
     _keep_window(envelope, committed)
+    _used_attachment(envelope)
     return _accepted(envelope, key, committed.revision,
                      extra={"detail": committed.result if isinstance(committed.result, dict)
                             else None})
+
+
+def _used_attachment(envelope: Envelope) -> None:
+    """A staged picture an edit put in, used: a clip's staging folder goes now,
+    rather than a day later (mc_llm_attachment_staging)."""
+    if envelope.action != EDIT_MESSAGE or envelope.payload.get("image_action") != REPLACE:
+        return
+    token = envelope.payload.get("attachment_token") or ""
+    if not token:
+        return
+    try:
+        import mc_llm_attachment_staging as staging
+
+        staging.consume(token)
+    except Exception:
+        logger.debug("Model Chain: could not let go of an edit's staged picture", exc_info=True)
 
 
 def _apply(envelope: Envelope, conversation) -> object:
@@ -898,9 +915,20 @@ def _edit(envelope: Envelope, conversation) -> dict:
         staged = staging.resolve(token)
         if staged is None:
             raise Refused(ATTACHMENT_EXPIRED, "Attach this image again.")
+        clip = getattr(staged, "video", None)
+        if clip is not None:
+            # A clip read as a video or not put in at all, as at Send.
+            import mc_llm_video
+
+            said = mc_llm_video.refusal()
+            if said:
+                raise Refused(VISION_UNAVAILABLE, said)
         try:
-            message.image_path = mc_llm_attachments.store(staged.image,
-                                                          conversation.character)
+            if clip is not None:
+                message.image_path = mc_llm_video.keep(clip, conversation.character)
+            else:
+                message.image_path = mc_llm_attachments.store(staged.image,
+                                                              conversation.character)
         except Exception as exc:
             raise Refused(SAVE_FAILED, f"Could not keep that picture: {exc}")
         message.image = ""
@@ -1584,8 +1612,18 @@ def capabilities() -> dict:
         voice = bool(mc_voice_state.enabled())
     except Exception:
         logger.debug("Model Chain: could not read the voice configuration", exc_info=True)
+    # Whether a video can be attached, and the numbers the trimmer estimates
+    # with (mc_llm_video): read again by the page when a video is picked, since
+    # ffmpeg and the model can change after this was sent.
+    video = {"readable": False, "reason": ""}
+    try:
+        import mc_llm_video
+
+        video = mc_llm_video.capability()
+    except Exception:
+        logger.debug("Model Chain: could not ask whether the model reads video", exc_info=True)
     return {"actions": list(ACTIONS), "vision": vision, "upload": True,
-            "voice": voice, "streaming": True,
+            "voice": voice, "streaming": True, "video": video,
             "protocol_version": PROTOCOL_VERSION, "max_text_bytes": MAX_TEXT_BYTES}
 
 

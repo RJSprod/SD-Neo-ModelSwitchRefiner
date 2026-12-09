@@ -60,5 +60,8 @@ request's reasoning, read by assistant_parts beside the answer; without it the
 stream is read by assistant_chunks exactly as upstream reads it) and on_progress
 (how far llama-server has read the prompt: the body asks with return_progress
 only then, and assistant_parts hands each prompt_progress report over; see
-mc_llm_reading). `git log` on those two files
+mc_llm_reading); and inference/local_only.py's check_messages, which holds a
+video part (input_video, video_url) to the rule it holds an image to --
+embedded, never fetched or opened by llama-server (VIDEO_PARTS,
+_check_video_part; see mc_llm_video). `git log` on those three files
 names each change and why; a re-copy has to carry them forward.

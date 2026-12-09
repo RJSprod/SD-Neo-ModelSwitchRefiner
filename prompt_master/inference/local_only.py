@@ -99,11 +99,29 @@ def check_messages(messages) -> None:
         if not isinstance(content, (list, tuple)):
             continue
         for part in content:
+            if isinstance(part, dict) and part.get("type") in VIDEO_PARTS:
+                _check_video_part(part)
+                continue
             if not isinstance(part, dict) or part.get("type") != "image_url":
                 continue
             url = part.get("image_url")
             url = url.get("url") if isinstance(url, dict) else url
             _check_image_url(url)
+
+
+VIDEO_PARTS = ("input_video", "video_url")
+"""The parts llama.cpp reads a video from. It fetches a remote one, or reads a
+file by path, as it would an image, so the same rule holds: embedded only."""
+
+
+def _check_video_part(part) -> None:
+    held = part.get(part.get("type"))
+    url = (held.get("url") or held.get("data")) if isinstance(held, dict) else held
+    if str(url or "").strip().casefold().startswith(EMBEDDED_PREFIX):
+        return
+    raise NotLocal("Refusing to send a video by reference. Videos for local inference are "
+                   "embedded as data:video/…;base64 content, so llama-server never fetches "
+                   "or opens anything on your behalf.")
 
 
 def _check_image_url(url) -> None:
