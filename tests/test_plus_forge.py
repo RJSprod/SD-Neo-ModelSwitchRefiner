@@ -210,11 +210,19 @@ class TestTheCapture:
         assert forge.captured("0123456789abcdef") is None
 
     def test_only_the_newest_few_are_kept(self, monkeypatch):
+        """Each capture is made older than the next, and every one older than a fresh one.
+
+        The ages count back from the clock rather than being written as numbers. The monotonic
+        clock counts from the machine's start, so an age written as 1000 is newer than a fresh
+        capture on a machine that has been up for less than about seventeen minutes. Then the
+        capture just made is the one dropped: this test failed that way on a container that had
+        been up for fifteen minutes.
+        """
         capture = forge._capture_for("txt2img")
         tokens = ["%016x" % n for n in range(forge.MAX_CAPTURES + 3)]
         for at, token in enumerate(tokens):
             capture(token, "x")
-            forge._captures[token]["at"] = 1000.0 + at
+            forge._captures[token]["at"] = time.monotonic() - 1000.0 + at
         assert sorted(forge._captures) == tokens[3:]
 
 
