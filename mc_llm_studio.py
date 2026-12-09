@@ -72,6 +72,7 @@ OPT_ENABLE = "model_chain_llm_studio"
 MODES = (
     ("Prompt Studio", "prompt"),
     ("Conversation", "chat"),
+    ("Conversation+", "plus"),
     ("MiniMax H3", "minimax"),
     ("Krea 2", "krea"),
     ("Setup", "setup"),
@@ -127,6 +128,7 @@ def _build():
     import mc_llm_minimax_panel
     import mc_llm_prompt_panel
     import mc_llm_setup_panel
+    import mc_plus_panel
 
     initial = _initial_mode()
 
@@ -218,6 +220,9 @@ def _build():
             # silently render an empty column.
             builders = {"prompt": mc_llm_prompt_panel.build,
                         "chat": mc_llm_chat_panel.build,
+                        # Conversation+ (docs/28): the conversation with macros,
+                        # drawn by javascript/forge_assistant_plus.js in its room.
+                        "plus": mc_plus_panel.build,
                         "minimax": mc_llm_minimax_panel.build,
                         "krea": mc_llm_krea_panel.build,
                         "setup": _setup_panel}
@@ -241,6 +246,11 @@ def _build():
                     if value == "minimax":
                         minimax = built
                 views.append(view)
+
+            # Conversation+'s snapshot of Txt2Img and Img2Img: hidden buttons bound
+            # to what each tab's Generate is bound to, outside every workspace so
+            # they are always in the page (mc_plus_forge).
+            mc_plus_panel.wire_capture(gr)
 
         # -- wiring ------------------------------------------------------- #
 

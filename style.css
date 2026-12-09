@@ -15518,6 +15518,173 @@ div.form > div.mc-lv-launch {
 }
 
 /* ==========================================================================
+   Model Chain -- Conversation+ (javascript/forge_assistant_plus.js, docs/28)
+   ==========================================================================
+
+   LLM Studio's workspace is one room the page script draws the conversation in,
+   in a shadow root of its own: its look is the script's. What is here is the
+   room's height -- the one LLM Studio's own fit publishes on it, as it does on
+   the Conversation workspace -- and the macros' form on the pop-over, which is
+   drawn in the page. Colours are the host's variables, nothing of its own. */
+
+#mc-plus-room {
+    display: flex;
+    flex-direction: column;
+    height: var(--mc-llm-available, calc(100vh - 16em));
+    height: var(--mc-llm-available, calc(100dvh - 16em));
+    min-height: 420px;
+    overflow: hidden;
+}
+#mc-plus-holder .prose,
+#mc-plus-holder { overflow: visible; }
+.mc-plus-room-note {
+    margin: 1em 0;
+    color: var(--body-text-color-subdued, inherit);
+}
+
+/* -- the macros on the pop-over ---------------------------------------------- */
+
+.mc-sheet-plus .mc-plus-note {
+    margin: 0.4em 0;
+    color: var(--body-text-color-subdued, inherit);
+    line-height: 1.5;
+}
+.mc-sheet-plus .mc-plus-macros {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-macro {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--background-fill-secondary, transparent);
+}
+.mc-sheet-plus .mc-plus-macro-words {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 16em;
+    min-width: 0;
+}
+.mc-sheet-plus .mc-plus-macro-name { font-size: 1.02em; }
+.mc-sheet-plus .mc-plus-macro-facts,
+.mc-sheet-plus .mc-plus-macro-extras {
+    font-size: 0.85em;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-macro-label { font-size: 0.92em; }
+.mc-sheet-plus .mc-plus-macro-acts,
+.mc-sheet-plus .mc-plus-from {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-from-label {
+    font-size: 0.85em;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-macro-acts button,
+.mc-sheet-plus .mc-plus-form button {
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--button-secondary-text-color, inherit);
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.mc-sheet-plus .mc-plus-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-fact {
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 0.85em;
+    border: 1px solid var(--border-color-primary, currentColor);
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.mc-sheet-plus .mc-plus-field-label { font-weight: 600; }
+.mc-sheet-plus .mc-plus-hint {
+    font-size: 0.82em;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-name {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.mc-sheet-plus .mc-plus-at { font-weight: 600; }
+.mc-sheet-plus .mc-plus-input,
+.mc-sheet-plus .mc-plus-select,
+.mc-sheet-plus .mc-plus-number,
+.mc-sheet-plus .mc-plus-text {
+    box-sizing: border-box;
+    min-height: 34px;
+    padding: 6px 10px;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--input-background-fill, transparent);
+    color: var(--body-text-color, inherit);
+    font: inherit;
+}
+.mc-sheet-plus .mc-plus-name .mc-plus-input { flex: 1 1 auto; min-width: 0; }
+.mc-sheet-plus .mc-plus-number { width: 7em; }
+.mc-sheet-plus .mc-plus-text {
+    width: 100%;
+    line-height: 1.5;
+    resize: vertical;
+}
+.mc-sheet-plus .mc-plus-guide { min-height: 10em; }
+.mc-sheet-plus .mc-plus-modes,
+.mc-sheet-plus .mc-plus-loras,
+.mc-sheet-plus .mc-plus-guide-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-modes .mc-plus-text,
+.mc-sheet-plus .mc-plus-guide-wrap .mc-plus-text { align-self: stretch; }
+.mc-sheet-plus .mc-plus-radio {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+    cursor: pointer;
+}
+.mc-sheet-plus .mc-plus-radio input { accent-color: var(--color-accent, currentColor); }
+.mc-sheet-plus .mc-plus-size,
+.mc-sheet-plus .mc-plus-lora {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+}
+.mc-sheet-plus .mc-plus-lora { align-self: stretch; }
+.mc-sheet-plus .mc-plus-lora .mc-plus-lora-name { flex: 1 1 14em; min-width: 0; }
+.mc-sheet-plus .mc-plus-lora .mc-plus-lora-weight { width: 6em; }
+.mc-sheet-plus .mc-plus-by { color: var(--body-text-color-subdued, inherit); }
+.mc-sheet-plus [hidden] { display: none; }
+
+/* ==========================================================================
    Voice Box
    ==========================================================================
 

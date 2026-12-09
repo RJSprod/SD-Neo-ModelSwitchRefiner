@@ -553,6 +553,11 @@ def begin(envelope, scope: str) -> dict:
                 opening="" if operation.fresh_opening else plan["opening"])
         except Exception:
             logger.debug("Model Chain: could not begin speech for this reply", exc_info=True)
+    if operation.turn is not None and (plan.get("plus") or {}).get("plus"):
+        # A Conversation+ reply's calls are not read aloud (mc_plus.QuietCalls).
+        import mc_plus
+
+        operation.turn = mc_plus.QuietCalls(operation.turn)
     operation.speech_turn_id = getattr(operation.turn, "id", "") or ""
     store_module.claim(store, operation.key, operation.operation_id,
                        {"action": action, "page_id": envelope.page_id})
@@ -836,6 +841,7 @@ def _plan_send(store, envelope) -> dict:
         elif staged is not None:
             kept = mc_llm_attachments.store(staged.image, conversation.character)
             name = staged.name
+            _plus_original(key, kept, staged.image)
         conversation.append(USER, text, image_name=name, image_path=kept)
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
@@ -852,6 +858,18 @@ def _plan_send(store, envelope) -> dict:
     return _capture(envelope, key, captured["target_index"], APPEND, 0, committed.revision,
                     captured["history"], captured["prefix"], persisted=True,
                     result_revision=committed.revision)
+
+
+def _plus_original(key: Key, record: str, picture) -> None:
+    """A Conversation+ thread keeps the picture you sent whole, for its macros."""
+    try:
+        import mc_plus
+
+        if mc_plus.is_plus(key):
+            mc_plus.keep_original(record, picture)
+            mc_plus.number_pictures(key, [record])
+    except Exception:
+        logger.debug("Model Chain: could not keep a Conversation+ picture whole", exc_info=True)
 
 
 def _plan_regenerate(store, envelope) -> dict:
@@ -1053,11 +1071,19 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     window, extra, _ = _windowed(key, list(history), character, persona, reply_limit=tokens,
                                  every=every, emotion=emotion, steer=steer,
                                  instruction=instruction, reasoning=reasoning)
-    wire = build(character, persona, _sent(history, window, every),
+    wire = build(character, persona, _sent(history, window, every, key),
                  context_size=context_size, reply_tokens=tokens, instruction=instruction,
                  every_picture=every, system_extra=extra, trim=False)
     wire = _with_thinking(_video_wire(wire), reasoning)
     _note_pictures(history, window, every, wire)
+    # Conversation+ (mc_plus): the guides of the macros your message names go
+    # with it for this request alone; a message naming only fixed-prompt macros
+    # is answered without the model.
+    plus = _plus_plan(key, history, target_kind)
+    if plus["guides"]:
+        import mc_plus
+
+        wire = mc_plus.with_guides(wire, plus["guides"])
     # Read from the thread the command names: a Regenerate that lands in a
     # branch spends the start written where it was pressed.
     start = _start_for(envelope.conversation, target_kind, wire)
@@ -1104,7 +1130,73 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
             # pictures and system prompt.
             "emotion": emotion, "emotion_mode": steer, "history": list(history), "every_picture": every,
             "context_size": context_size, "reply_tokens": tokens,
-            "thinking": thinking, "reasoning": reasoning}
+            "thinking": thinking, "reasoning": reasoning, "plus": plus}
+
+
+def _plus_plan(key: Key, history, target_kind: str) -> dict:
+    """What a Conversation+ thread does with this request (:func:`mc_plus.decide`);
+    for any other thread, nothing."""
+    try:
+        import mc_plus
+
+        found = mc_plus.decide(key, list(history), target_kind)
+    except Exception:
+        logger.warning("Model Chain: Conversation+ could not read this message's macros; it "
+                       "is answered as an ordinary message", exc_info=True)
+        found = {"plus": False}
+    found.setdefault("guides", "")
+    found.setdefault("canned", None)
+    found.setdefault("named", [])
+    if target_kind == IN_PLACE:
+        # A continuation carries on a reply already written: nothing is answered
+        # without the model.
+        found["canned"] = None
+    return found
+
+
+def plus_request(key: Key, instruction: str, max_tokens: int):
+    """The thread as it stands, and one more message of yours: what Conversation+'s
+    refine pass asks (:mod:`mc_plus_jobs`) -- the final prompt for a macro the model
+    chose, written with its guide. ``None`` for a thread with nothing in it.
+
+    Built as the thread's own next prompt is, under the same window and system
+    prompt, so llama-server reads only the question. Asked as a prefilled request
+    is, which is what keeps its slot from being saved over the conversation's: the
+    question is never part of the thread."""
+    from prompt_master.chat.characters import DEFAULT_TEMPERATURE, DEFAULT_TOP_P
+    from prompt_master.chat.prompt import build, needs_vision
+    from prompt_master.core.models import draw_seed
+
+    import mc_llm_conversation_service as service
+    import mc_llm_sessions as sessions
+
+    conversation, _ = store_module.read(service.chats(), key)
+    if not conversation.messages:
+        return None
+    character = _character(key.character)
+    persona = _persona()
+    every = _every_picture(key)
+    history = list(conversation.messages)
+    state = _thread_state(key)
+    chosen = state.values if state is not None else _generation_of(key)
+    tokens = _reply_tokens(chosen)
+    thinking, reasoning = _thinking_for(state, key)
+    window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
+                                 every=every, emotion=_emotion_of(key),
+                                 steer=_emotion_mode(), reasoning=reasoning, persist=False)
+    wire = _video_wire(build(character, persona, _sent(history, window, every, key),
+                             context_size=_context_size(), reply_tokens=tokens,
+                             every_picture=every, system_extra=extra, trim=False))
+    wire = _with_thinking(wire, reasoning)
+    wire.append({"role": "user", "content": str(instruction or "")})
+    return sessions.ChatRequest(
+        messages=wire, needs_vision=needs_vision(wire), needs_video=_carries_video(wire),
+        max_tokens=_reply_budget(int(max_tokens), thinking, _context_size()),
+        seed=draw_seed(),
+        temperature=_fraction(chosen.get("temperature"), DEFAULT_TEMPERATURE),
+        top_p=_fraction(chosen.get("top_p"), DEFAULT_TOP_P),
+        sampling=_sampling_of(chosen, {}, state), thinking=thinking,
+        conversation=service.conversation_name(key), prefilled=True)
 
 
 def _note_pictures(history, window, every: bool, wire) -> None:
@@ -1147,16 +1239,30 @@ def _note_pictures(history, window, every: bool, wire) -> None:
                 "".join(f"; {part}" for part in where if part))
 
 
-def _window_extra(window, emotion_note: str, injection_note: str = "") -> str:
-    """What the thread adds to its character's system prompt: its summary, its
+def _window_extra(window, emotion_note: str, injection_note: str = "",
+                  plus_note: str = "") -> str:
+    """What the thread adds to its character's system prompt: its summary, the
+    macros it may call when it is a Conversation+ thread (:mod:`mc_plus`), its
     injected words when it tells the model them (:mod:`mc_llm_injection`), then
     its emotion -- the emotion last, being the one said about now. Every prompt
     the thread builds ends the same way, so its front is the same from one
     message to the next."""
     import mc_llm_window
 
-    parts = [mc_llm_window.summary_block(window), injection_note, emotion_note]
+    parts = [mc_llm_window.summary_block(window), plus_note, injection_note, emotion_note]
     return "\n\n".join(part for part in parts if part)
+
+
+def _plus_note(key: Key) -> str:
+    """The list of macros a Conversation+ thread's system prompt ends with, or ``""``."""
+    try:
+        import mc_plus
+
+        return mc_plus.plus_note(key)
+    except Exception:
+        logger.debug("Model Chain: could not read whether this is a Conversation+ thread",
+                     exc_info=True)
+        return ""
 
 
 def _injection_note(key: Key) -> str:
@@ -1200,7 +1306,7 @@ def _windowed(key: Key, history, character, persona, *, reply_limit: int, every:
     kept = mc_llm_window.for_thread(key.character, key.thread_id)
     counter = counter or mc_llm_tokens.for_server(kept.ratio)
     extra = _window_extra(kept, _emotion_note(emotion, character, persona, steer),
-                          _injection_note(key))
+                          _injection_note(key), _plus_note(key))
     fixed = counter.message(system_message(character, persona, extra))
     if instruction:
         fixed += counter.message(instruction)
@@ -1502,7 +1608,7 @@ def _thread_request(key: Key):
     window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
                                  every=every, emotion=_emotion_of(key),
                                  steer=_emotion_mode(), reasoning=reasoning)
-    wire = _video_wire(build(character, persona, _sent(history, window, every),
+    wire = _video_wire(build(character, persona, _sent(history, window, every, key),
                              context_size=_context_size(), reply_tokens=tokens,
                              every_picture=every, system_extra=extra, trim=False))
     return sessions.ChatRequest(
@@ -1536,6 +1642,25 @@ def _execute(operation: Operation, plan: dict) -> None:
             turn.add_text(opening)
         except Exception:
             logger.debug("Model Chain: could not queue speech", exc_info=True)
+
+    canned = (plan.get("plus") or {}).get("canned")
+    if canned:
+        # Conversation+'s D: every macro the message names has a fixed prompt, so
+        # the reply is its calls and the model is not asked.
+        streamed = canned
+        with _guard:
+            operation.text = streamed
+            operation.seq += 1
+            _guard.notify_all()
+        _publish(operation, service.REPLY_PATCH, text=streamed,
+                 target_index=operation.target_index, phase=operation.phase)
+        if turn is not None:
+            try:
+                turn.add_text(streamed)
+            except Exception:
+                logger.debug("Model Chain: could not queue speech", exc_info=True)
+        _finish(operation, plan, streamed, COMPLETED)
+        return
 
     _advance(operation, WAITING)
     try:
@@ -1644,6 +1769,7 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
         return
 
     _advance(operation, SAVING)
+    _plus_calls(plan, whole)
     try:
         revision = _commit(operation, plan, whole)
     except store_module.StaleRevision as refusal:
@@ -1665,6 +1791,7 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
         return
 
     operation.result_revision = revision
+    _plus_jobs(operation, plan)
     # Before the end is announced, so that a page reading the conversation on
     # it already finds the update running and keeps listening for its end.
     _update_cache_after(operation, plan, whole)
@@ -1673,6 +1800,47 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
     _remember(operation, whole, outcome)
     service.publish(service.CONVERSATION_CHANGED, operation.key, revision=revision)
     _forget_checkpoint(operation)
+
+
+def _plus_calls(plan: dict, whole: str) -> None:
+    """The calls a Conversation+ reply makes, and the ids its jobs will have: kept
+    with the reply in the write that saves it, made into jobs once it is saved."""
+    plan["plus_calls"], plan["plus_ids"] = [], []
+    if not (plan.get("plus") or {}).get("plus"):
+        return
+    try:
+        import mc_plus
+        import mc_plus_jobs
+
+        found = mc_plus.calls(whole)
+        plan["plus_calls"] = found
+        plan["plus_ids"] = [mc_plus_jobs.new_id() for _ in found]
+    except Exception:
+        logger.warning("Model Chain: a Conversation+ reply's calls could not be read",
+                       exc_info=True)
+
+
+def _plus_jobs(operation: Operation, plan: dict) -> None:
+    """Make the jobs of a saved Conversation+ reply. Never fails the reply."""
+    if not plan.get("plus_ids"):
+        return
+    try:
+        import mc_plus
+        import mc_plus_jobs
+
+        settings = mc_plus.state(operation.key)
+        given = ""
+        for message in reversed(list(plan.get("history") or [])):
+            if getattr(message, "role", "") == "user" and getattr(message, "image_path", ""):
+                record = message.image_path
+                given = "@image.%d" % mc_plus.number_pictures(operation.key, [record])[record]
+                break
+        mc_plus_jobs.create(operation.key, plan["plus_calls"], plan["plus_ids"],
+                            named=(plan.get("plus") or {}).get("named") or (),
+                            ask_first=settings["ask_first"], given=given)
+    except Exception:
+        logger.warning("Model Chain: a Conversation+ reply's jobs could not be made",
+                       exc_info=True)
 
 
 def _update_cache_after(operation: Operation, plan: dict, whole: str) -> None:
@@ -1765,7 +1933,7 @@ def _cache_request(plan: dict, whole: str, thought: str = ""):
                                  every=every, emotion=plan.get("emotion") or "",
                                  steer=plan.get("emotion_mode") or _SYSTEM, persist=False,
                                  reasoning=reasoning if thinking else None)
-    wire = _video_wire(build(character, persona, _sent(history, window, every),
+    wire = _video_wire(build(character, persona, _sent(history, window, every, plan["key"]),
                              context_size=plan.get("context_size") or _context_size(),
                              reply_tokens=tokens, every_picture=every, system_extra=extra,
                              trim=False))
@@ -1845,6 +2013,10 @@ def _commit(operation: Operation, plan: dict, whole: str) -> int:
             message.active = operation.target_version
             message.text = whole
         _keep_reasoning(conversation, whole, operation.reasoning)
+        if plan.get("plus_ids"):
+            import mc_plus
+
+            mc_plus.keep_jobs(conversation, whole, plan["plus_ids"])
         conversation.retitle()
         return True
 
@@ -2190,11 +2362,21 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
     return mc_llm_chat_panel._with_pictures(messages, every_picture, sight)
 
 
-def _sent(history, window, every: bool):
+def _sent(history, window, every: bool, key: Key | None = None):
     """What a request sends of ``history``: the messages from the window's start
     (``window`` is :class:`mc_llm_window.Plan`), the pictures in view read back
-    off disk and those out of view left out."""
-    return _with_pictures(list(history)[window.front:], every,
+    off disk and those out of view left out. In a Conversation+ thread each of
+    your messages with a picture begins with the picture's number (:mod:`mc_plus`)."""
+    history = list(history)
+    if key is not None:
+        try:
+            import mc_plus
+
+            history = mc_plus.labelled(key, history)
+        except Exception:
+            logger.debug("Model Chain: could not number a Conversation+ thread's pictures",
+                         exc_info=True)
+    return _with_pictures(history[window.front:], every,
                           max(int(getattr(window, "sight", 0) or 0) - window.front, 0))
 
 

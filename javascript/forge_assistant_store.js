@@ -314,6 +314,7 @@
         // the two shows it (`onScreen`).
         this.shown = false;
         this.studioShown = false;
+        this.plusShown = false;
         this._watchTimer = null;
         this._watchFailures = 0;
         this._lookTimer = null;
@@ -1955,9 +1956,16 @@
         this.review();
     };
 
-    /** Whether the conversation is on screen anywhere: the panel or the studio. */
+    /** LLM Studio's Conversation+ workspace is on screen, or no longer is. */
+    Store.prototype.setPlusShown = function (shown) {
+        this.plusShown = !!shown;
+        this.review();
+    };
+
+    /** Whether the conversation is on screen anywhere: the panel, the studio or
+     *  Conversation+. */
     Store.prototype.onScreen = function () {
-        return !!(this.shown || this.studioShown);
+        return !!(this.shown || this.studioShown || this.plusShown);
     };
 
     /** One look, not more often than LOOK_COOLDOWN: the panel opening, the

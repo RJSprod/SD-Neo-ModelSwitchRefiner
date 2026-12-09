@@ -1,0 +1,416 @@
+"""Conversation+ over HTTP: each route's answer, and the routes on a real FastAPI app.
+
+The answers are the module's own functions, asked directly; the gate and the
+registration are checked through a real FastAPI app where there is one (they skip
+without it, as the other route tests here do).
+"""
+
+from __future__ import annotations
+
+import types
+
+import pytest
+
+import mc_llm_conversation_service as service
+import mc_llm_paths
+import mc_plus
+import mc_plus_api as api
+import mc_plus_forge as forge
+import mc_plus_jobs as jobs
+import mc_plus_macros as macros
+from mc_llm_conversation_store import Key
+
+SETTINGS = {"tab": "txt2img", "frozen": {"values": [], "descriptors": []}, "checkpoint": "k"}
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch, host):
+    monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(jobs, "_ensure_threads", lambda: None)
+    monkeypatch.setattr(api, "_previews", {})
+    monkeypatch.setattr(forge, "_wired", {})
+    monkeypatch.setattr(forge, "_captures", {})
+    jobs.reset()
+    yield tmp_path
+    jobs.reset()
+
+
+@pytest.fixture
+def published(monkeypatch):
+    found = []
+    monkeypatch.setattr(service, "publish", lambda kind, key, **extra: found.append((kind, key)))
+    return found
+
+
+def macro(name, target="txt2img", family="krea2", kind="image", **fields):
+    return macros.create(target=target, family=family, kind=kind, name=name,
+                         settings=dict(SETTINGS, tab=target), **fields)
+
+
+class Mini:
+    """Mini Paint NEO's macros module, as its snapshot answers."""
+
+    VERSION = 1
+
+    def __init__(self, answer):
+        self.answer = answer
+
+    def snapshot(self):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    submit = status = output_files = cancel = lambda *args, **kwargs: None
+
+
+@pytest.fixture
+def wangp(monkeypatch):
+    import mc_wangp
+
+    holder = {"module": None}
+    monkeypatch.setattr(mc_wangp, "macros_module", lambda: holder["module"])
+    return holder
+
+
+def a_wangp_snapshot(**changes):
+    found = {"ok": True, "version": 1, "target": "ltx23", "label": "LTX 2.3 Distilled",
+             "family": "ltx23", "model": {"type": "ltx2_22B_distilled", "label": "LTX 2.3"},
+             "fields": ["start", "end"], "snapshot": {"model_type": "ltx2_22B_distilled",
+                                                     "settings": {"prompt": "a cat walks"}},
+             "prompt": "a cat walks", "size": {"width": 832, "height": 480},
+             "loras": [{"name": "Slow", "weight": 1.0}]}
+    found.update(changes)
+    return found
+
+
+class TestTheMacros:
+    def test_every_macro_without_its_settings_and_where_a_snapshot_can_be_taken(self, wangp,
+                                                                                 monkeypatch):
+        macro("krea.cat", label="Cats")
+        forge._wired["img2img"] = {"inputs": ["x"]}
+        status, found = api.macros_list()
+        assert status == 200 and found["ok"] is True
+        (shown,) = found["macros"]
+        assert shown["name"] == "krea.cat" and "settings" not in shown
+        assert found["kinds"] == macros.KIND_LABELS and found["families"] == macros.FAMILIES
+        assert found["can"] == {"txt2img": False, "img2img": True, "wangp": False}
+        wangp["module"] = Mini({})
+        assert api.macros_list()[1]["can"]["wangp"] is True
+
+    def test_a_macros_editable_fields_change_and_its_settings_do_not(self):
+        record = macro("krea.cat")
+        status, found = api.macro_update(record["id"], {"label": "Cats", "settings": {"x": 1},
+                                                        "target": "wangp", "name": "krea.kitten"})
+        assert status == 200 and found["macro"]["label"] == "Cats"
+        assert found["macro"]["name"] == "krea.kitten" and found["macro"]["target"] == "txt2img"
+        assert macros.get(record["id"])["settings"] == SETTINGS
+
+    def test_a_change_refused_and_a_macro_that_is_gone(self):
+        record = macro("krea.cat")
+        macro("krea.dog")
+        status, found = api.macro_update(record["id"], {"name": "krea.dog"})
+        assert status == 400 and found["ok"] is False and found["error"]["code"] == "invalid_input"
+        status, found = api.macro_update("mnothing", {"label": "x"})
+        assert status == 409 and found["error"]["message"] == "That macro is gone."
+
+    def test_delete(self):
+        record = macro("krea.cat")
+        assert api.macro_delete(record["id"]) == (200, {"ok": True})
+        status, found = api.macro_delete(record["id"])
+        assert status == 409 and found["error"]["message"] == "That macro is gone."
+        assert macros.catalog() == []
+
+
+class TestASnapshotOfForge:
+    def captured(self, monkeypatch, *, family="krea2", stitch=False, tab="txt2img"):
+        forge._wired[tab] = {"inputs": ["x"]}
+        monkeypatch.setattr(forge, "captured", lambda token: {
+            "tab": tab, "values": ["v"], "descriptors": [{"fixed": 0}]} if token == "t" * 32 else None)
+        monkeypatch.setattr(forge, "model_now", lambda: {
+            "checkpoint": "krea2.safetensors", "modules": ["vae.st"], "family": family,
+            "label": "SDXL" if family == "sdxl" else "Krea 2"})
+        monkeypatch.setattr(forge, "read", lambda tab_, values, descriptors: {
+            "prompt": "a cat", "size": {"width": 1024, "height": 768},
+            "loras": [{"name": "Fur", "weight": 0.5}], "stitch": stitch})
+
+    def test_what_it_shows_and_the_preview_it_is_saved_by(self, monkeypatch):
+        self.captured(monkeypatch)
+        status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})
+        assert status == 200 and found["ok"] is True
+        assert (found["target"], found["family"], found["stitch"]) == ("txt2img", "krea2", False)
+        assert found["kinds"] == [{"value": "image", "label": "New image"}]
+        assert (found["kind"], found["name"]) == ("image", "krea.image")
+        assert found["prompt"] == "a cat" and found["size"] == {"width": 1024, "height": 768}
+        assert found["loras"] == [{"name": "Fur", "weight": 0.5}]
+        assert found["guides"]["image"] == macros.default_guide("krea2", "image")
+        assert found["size_modes"] is False
+        held, _ = api._previews[found["preview"]]
+        assert held["settings"] == {"tab": "txt2img", "checkpoint": "krea2.safetensors",
+                                    "modules": ["vae.st"],
+                                    "frozen": {"values": ["v"], "descriptors": [{"fixed": 0}]}}
+
+    def test_imagestitch_on_makes_it_an_edit(self, monkeypatch):
+        self.captured(monkeypatch, stitch=True)
+        found = api.snapshot({"source": "txt2img", "token": "t" * 32})[1]
+        assert [kind["value"] for kind in found["kinds"]] == ["edit"]
+        assert (found["kind"], found["name"], found["stitch"]) == ("edit", "krea.edit", True)
+        assert found["size_modes"] is True
+        held, _ = api._previews[found["preview"]]
+        assert held["stitch"] is True
+
+    def test_img2img_is_an_edit_whose_size_can_follow_the_picture(self, monkeypatch):
+        self.captured(monkeypatch, tab="img2img")
+        found = api.snapshot({"source": "img2img", "token": "t" * 32})[1]
+        assert found["kind"] == "edit" and found["size_modes"] is True
+
+    def test_a_checkpoint_that_is_neither_family_is_refused_by_name(self, monkeypatch):
+        self.captured(monkeypatch, family="sdxl")
+        status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})
+        assert status == 409 and found["error"]["code"] == "unsupported"
+        assert "SDXL is neither" in found["error"]["message"]
+
+    def test_a_tab_whose_generate_was_not_found(self):
+        status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})
+        assert status == 409 and found["error"]["code"] == "unavailable"
+
+    def test_values_that_never_arrive(self, monkeypatch):
+        self.captured(monkeypatch)
+        monkeypatch.setattr(api, "CAPTURE_WAIT", 0.3)
+        status, found = api.snapshot({"source": "txt2img", "token": "u" * 32})
+        assert status == 408 and found["error"]["code"] == "timeout"
+
+    def test_values_of_the_other_tab_are_not_this_ones(self, monkeypatch):
+        self.captured(monkeypatch, tab="img2img")
+        forge._wired["txt2img"] = {"inputs": ["x"]}
+        monkeypatch.setattr(api, "CAPTURE_WAIT", 0.3)
+        status, _ = api.snapshot({"source": "txt2img", "token": "t" * 32})
+        assert status == 408
+
+    def test_a_snapshot_not_asked_for_properly(self):
+        assert api.snapshot({"source": "txt2img"})[0] == 400
+        assert api.snapshot({"source": "nothing", "token": "t" * 32})[0] == 400
+
+
+class TestASnapshotOfWanGP:
+    def test_what_mini_paint_answers(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        status, found = api.snapshot({"source": "wangp"})
+        assert status == 200
+        assert (found["target"], found["family"], found["kind"]) == ("wangp", "ltx23", "frame_video")
+        assert [kind["value"] for kind in found["kinds"]] == ["video", "frame_video"]
+        assert found["prompt"] == "a cat walks" and found["model_label"] == "LTX 2.3 Distilled"
+        held, _ = api._previews[found["preview"]]
+        assert held["settings"] == {"target": "ltx23",
+                                    "model": {"type": "ltx2_22B_distilled", "label": "LTX 2.3"},
+                                    "snapshot": a_wangp_snapshot()["snapshot"]}
+
+    def test_a_model_that_takes_no_first_frame_is_offered_as_a_new_video(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot(fields=[]))
+        assert api.snapshot({"source": "wangp"})[1]["kind"] == "video"
+
+    def test_what_wangp_or_mini_paint_refused(self, wangp):
+        status, found = api.snapshot({"source": "wangp"})
+        assert status == 409 and "Mini Paint NEO" in found["error"]["message"]
+        wangp["module"] = Mini({"ok": False, "message": "WanGP is not on a model macros are made of."})
+        status, found = api.snapshot({"source": "wangp"})
+        assert status == 409 and found["error"]["message"] == "WanGP is not on a model macros are made of."
+        wangp["module"] = Mini(a_wangp_snapshot(family="wan22"))
+        assert api.snapshot({"source": "wangp"})[1]["error"]["code"] == "unsupported"
+        wangp["module"] = Mini(RuntimeError("boom"))
+        assert api.snapshot({"source": "wangp"})[0] == 500
+
+
+class TestSavingASnapshot:
+    def test_a_preview_is_saved_once_with_the_settings_it_held(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        preview = api.snapshot({"source": "wangp"})[1]["preview"]
+        status, found = api.macro_save({"preview": preview, "name": "ltx.walk", "kind": "frame_video",
+                                        "label": "Walks", "prompt": {"mode": "model", "text": ""},
+                                        "size": {"width": 832, "height": 480, "mode": "picture"},
+                                        "loras": [{"name": "Slow", "weight": 0.8}], "guide": "Say it."})
+        assert status == 200 and found["macro"]["name"] == "ltx.walk"
+        record = macros.get("ltx.walk")
+        assert record["settings"]["snapshot"] == a_wangp_snapshot()["snapshot"]
+        assert (record["guide"], record["label"], record["size"]["mode"]) == ("Say it.", "Walks", "picture")
+        status, found = api.macro_save({"preview": preview, "name": "ltx.again", "kind": "video"})
+        assert status == 410 and found["error"]["code"] == "expired"
+
+    def test_an_imagestitch_snapshot_is_saved_as_an_edit(self, monkeypatch):
+        TestASnapshotOfForge().captured(monkeypatch, stitch=True)
+        preview = api.snapshot({"source": "txt2img", "token": "t" * 32})[1]["preview"]
+        status, found = api.macro_save({"preview": preview, "name": "krea.fix", "kind": "edit"})
+        assert status == 200 and found["macro"]["stitch"] is True and found["macro"]["kind"] == "edit"
+
+    def test_a_macro_refused_keeps_its_preview_for_another_try(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        preview = api.snapshot({"source": "wangp"})[1]["preview"]
+        status, found = api.macro_save({"preview": preview, "name": "image.1", "kind": "video"})
+        assert status == 400 and found["ok"] is False
+        assert api.macro_save({"preview": preview, "name": "ltx.ok", "kind": "video"})[0] == 200
+
+    def test_previews_are_few(self):
+        names = [api._hold({"n": n}) for n in range(api.MAX_PREVIEWS + 2)]
+        assert set(api._previews) == set(names[2:])
+
+    def test_previews_are_short_lived(self):
+        stale, kept = api._hold({"n": 1}), api._hold({"n": 2})
+        held, at = api._previews[stale]
+        api._previews[stale] = (held, at - api.PREVIEW_TTL - 1)
+        fresh = api._hold({"n": 3})
+        assert set(api._previews) == {kept, fresh}
+
+
+class TestAThreadsSwitches:
+    def test_read_and_changed(self, published):
+        macro("krea.cat")
+        assert api.thread_state({"character": "Ada", "thread": "t1"}) == \
+            (200, {"ok": True, "on": False, "ask_first": False, "pin": ""})
+        status, found = api.thread_set({"character": "Ada", "thread": "t1", "on": True,
+                                        "ask_first": 1, "pin": "@krea.cat"})
+        assert (status, found) == (200, {"ok": True, "on": True, "ask_first": True, "pin": "krea.cat"})
+        # The system prompt ends otherwise now: the page reads the thread again.
+        assert published == [(service.CONVERSATION_CHANGED, Key("Ada", "t1"))]
+        assert api.threads({"character": "Ada"}) == (200, {"ok": True, "threads": ["t1"]})
+
+    def test_only_the_switches_sent_change(self, published):
+        api.thread_set({"character": "Ada", "thread": "t1", "on": True, "ask_first": True})
+        api.thread_set({"character": "Ada", "thread": "t1", "pin": ""})
+        assert mc_plus.state(Key("Ada", "t1"))["ask_first"] is True
+
+    def test_which_conversation_and_a_pin_that_is_no_macro(self, published):
+        assert api.thread_state({"character": "Ada"})[1]["error"]["message"] == "Which conversation?"
+        status, found = api.thread_set({"character": "Ada", "thread": "t1", "pin": "nothing"})
+        assert status == 400 and "no macro" in found["error"]["message"]
+        assert published == []
+
+
+class TestTheJobs:
+    def job(self):
+        macro("krea.cat")
+        key = Key("Ada", "t1")
+        mc_plus.set_state(key, on=True, ask_first=True)
+        (found,) = jobs.create(key, [{"name": "krea.cat", "prompt": "a cat", "inputs": {}}],
+                               [jobs.new_id()], ask_first=True)
+        return key, found
+
+    def test_a_threads_jobs(self):
+        key, found = self.job()
+        status, answer = api.jobs({"character": "Ada", "thread": "t1"})
+        assert status == 200 and [item["id"] for item in answer["jobs"]] == [found["id"]]
+        assert answer["busy"] is False
+        assert api.jobs({"thread": "t1"})[0] == 400
+
+    def test_each_action_a_card_has(self):
+        _, found = self.job()
+        status, answer = api.job_action(found["id"], "run", {"prompt": "a ginger cat"})
+        assert status == 200 and answer["job"]["prompt"] == "a ginger cat"
+        assert answer["job"]["state"] == "queued"
+        status, answer = api.job_action(found["id"], "dismiss", {})
+        assert status == 409 and answer["error"]["code"] == "refused"
+        assert api.job_action(found["id"], "cancel", {})[1]["job"]["state"] == "cancelled"
+        assert api.job_action(found["id"], "nothing", {})[0] == 404
+
+    def test_run_with_a_prompt_that_is_not_words_runs_it_as_proposed(self):
+        _, found = self.job()
+        answer = api.job_action(found["id"], "run", {"prompt": {"not": "words"}})[1]
+        assert answer["job"]["refine"] is True and answer["job"]["prompt"] == ""
+
+    def test_what_a_job_made_for_its_card(self, monkeypatch):
+        monkeypatch.setattr(jobs, "served", lambda job_id, index: ("file", "image/png")
+                            if (job_id, index) == ("j1", 2) else None)
+        assert api.output("j1", "2") == ("file", "image/png")
+        assert api.output("j1", "two") is None and api.output("j1", 3) is None
+
+
+class TestTheRoutes:
+    def test_where_the_other_routes_are(self):
+        from pathlib import Path
+
+        script = (Path(__file__).resolve().parents[1] / "scripts" / "model_chain.py").read_text(
+            encoding="utf-8")
+        assert "script_callbacks.on_app_started(mc_plus_api.install)" in script
+        assert "script_callbacks.on_after_component(mc_plus_forge.on_after_component)" in script
+
+    def test_the_job_lanes_start_with_the_app_whatever_else_happens(self, monkeypatch):
+        started = []
+        monkeypatch.setattr(jobs, "start", lambda: started.append(True))
+        assert api.install(None, None) is False and started == [True]
+        monkeypatch.setattr(api, "Request", None)
+
+        class App:
+            routes: list = []
+
+            def add_api_route(self, *args, **kwargs):
+                raise AssertionError("registered without FastAPI")
+
+        assert api.install(None, App()) is False
+
+    def test_every_route_is_under_the_conversations_prefix(self):
+        assert all(path.startswith("/model-chain/conversation/v2/plus/") for path in api.ROUTES)
+        assert jobs.OUTPUT_ROUTE == api.PREFIX + "/output"
+
+
+class TestTheRoutesOnFastAPI:
+    """The gate and the answers through a real FastAPI app, where there is one."""
+
+    @pytest.fixture
+    def http(self):
+        fastapi = pytest.importorskip("fastapi")
+        testclient = pytest.importorskip("fastapi.testclient")
+        import mc_llm_conversation_api as conversation
+
+        app = fastapi.FastAPI()
+        assert api.install(None, app) is True
+        assert api.install(None, app) is True, "a second install is the first"
+        paths = [getattr(route, "path", "") for route in app.routes]
+        assert all(paths.count(path) == 1 for path in api.ROUTES)
+        return testclient.TestClient(app), {conversation.HEADER: conversation.session_token()}
+
+    def test_without_the_pages_key_every_route_is_refused(self, http):
+        client, _key = http
+        for method, path in (("get", api.MACROS_ROUTE), ("post", api.MACROS_ROUTE),
+                             ("post", api.PREFIX + "/macros/m1"), ("delete", api.PREFIX + "/macros/m1"),
+                             ("post", api.SNAPSHOT_ROUTE), ("get", api.THREAD_ROUTE),
+                             ("post", api.THREAD_ROUTE), ("get", api.THREADS_ROUTE),
+                             ("get", api.JOBS_ROUTE), ("post", api.PREFIX + "/jobs/j1/run"),
+                             ("get", api.PREFIX + "/output/j1/1")):
+            assert getattr(client, method)(path).status_code == 401, path
+
+    def test_with_it_each_answers_and_nothing_is_cached(self, http, published):
+        client, key = http
+        macro("krea.cat")
+        answered = client.get(api.MACROS_ROUTE, headers=key)
+        assert answered.status_code == 200 and answered.headers["cache-control"] == "no-store"
+        assert answered.json()["macros"][0]["name"] == "krea.cat"
+        changed = client.post(api.THREAD_ROUTE, headers=key,
+                              json={"character": "Ada", "thread": "t1", "on": True})
+        assert changed.status_code == 200 and changed.json()["on"] is True
+        read = client.get(api.THREAD_ROUTE, headers=key, params={"character": "Ada", "thread": "t1"})
+        assert read.json()["on"] is True
+        assert client.get(api.THREADS_ROUTE, headers=key,
+                          params={"character": "Ada"}).json()["threads"] == ["t1"]
+        refused = client.post(api.PREFIX + "/jobs/jdeadbeefdeadbeef/cancel", headers=key, json={})
+        assert refused.status_code == 409 and refused.json()["error"]["message"] == "That job is gone."
+        missing = client.get(api.PREFIX + "/output/jdeadbeefdeadbeef/1", headers=key)
+        assert missing.status_code == 404
+
+    def test_a_picture_a_job_made_is_served_as_a_file(self, http, monkeypatch, tmp_path):
+        client, key = http
+        from PIL import Image
+
+        where = tmp_path / "made.png"
+        Image.new("RGB", (4, 4)).save(where)
+        monkeypatch.setattr(jobs, "served", lambda job_id, index: (where, "image/png"))
+        answered = client.get(api.PREFIX + "/output/j0/1", headers=key)
+        assert answered.status_code == 200 and answered.headers["content-type"] == "image/png"
+        assert answered.content == where.read_bytes()
+
+    def test_a_body_too_large_or_not_json_is_an_empty_one(self, http, published):
+        client, key = http
+        body = {"character": "Ada", "thread": "t1", "on": True, "pad": "x" * api.MAX_JSON}
+        answered = client.post(api.THREAD_ROUTE, headers=key, json=body)
+        assert answered.status_code == 400 and answered.json()["error"]["message"] == "Which conversation?"
+        assert mc_plus.state(Key("Ada", "t1"))["on"] is False
+        answered = client.post(api.THREAD_ROUTE, headers={**key, "content-type": "application/json"},
+                               content=b"[1, 2]")
+        assert answered.status_code == 400

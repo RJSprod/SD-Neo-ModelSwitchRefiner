@@ -1,0 +1,406 @@
+"""Conversation+'s threads and its text protocol (docs/28-conversation-plus.md).
+
+A thread's switches (on, Ask first, a pinned macro) and its pictures' numbers;
+what the model is told -- the four kinds of request and the macros for each, at
+the end of the system prompt and never a guide there (its cache); the guides
+that go with a message that names a macro; a call as the model writes it; the
+line a job's result leaves in its reply; and a reply read aloud without its
+calls.
+"""
+
+from __future__ import annotations
+
+import types
+
+import pytest
+
+import mc_llm_paths
+import mc_plus
+import mc_plus_macros as macros
+from mc_llm_conversation_store import Key
+from prompt_master.chat.history import Message
+
+SETTINGS = {"tab": "txt2img", "frozen": {"values": [], "descriptors": []}, "checkpoint": "k"}
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def key():
+    return Key(character="Ada", thread_id="t1")
+
+
+@pytest.fixture
+def plus(key):
+    mc_plus.set_state(key, on=True)
+    return key
+
+
+def macro(name, target="txt2img", family="krea2", kind="image", **fields):
+    return macros.create(target=target, family=family, kind=kind, name=name,
+                         settings=dict(SETTINGS), **fields)
+
+
+def message(role, text, image_path=""):
+    # The thread's own message: its text is a property over its versions, and a
+    # copy that shared them would write the label into the thread.
+    return Message(role=role, versions=[text], image_path=image_path)
+
+
+class TestTheThreadsSwitches:
+    def test_a_thread_starts_off(self, key):
+        assert mc_plus.state(key)["on"] is False
+        assert mc_plus.is_plus(key) is False
+
+    def test_on_ask_first_and_a_pin_are_the_threads_own(self, key):
+        macro("krea.cat")
+        mc_plus.set_state(key, on=True, ask_first=True, pin="@Krea.Cat")
+        found = mc_plus.state(key)
+        assert (found["on"], found["ask_first"], found["pin"]) == (True, True, "krea.cat")
+        other = Key(character="Ada", thread_id="t2")
+        assert mc_plus.state(other)["on"] is False
+        mc_plus.number_pictures(other, ["a.jpg"])
+        mc_plus.set_state(Key(character="Ada", thread_id="t4"), on=True)
+        mc_plus.set_state(Key(character="Ada", thread_id="t4"), on=False)
+        assert mc_plus.threads_of("Ada") == ["t1"]
+        assert mc_plus.threads_of("Bea") == []
+
+    def test_a_pin_names_a_macro_there_is(self, key):
+        with pytest.raises(ValueError, match="no macro"):
+            mc_plus.set_state(key, pin="nothing")
+        mc_plus.set_state(key, on=True, pin="")
+        assert mc_plus.state(key)["pin"] == ""
+
+    def test_a_branch_keeps_its_threads_and_a_deleted_thread_forgets(self, key):
+        mc_plus.set_state(key, on=True)
+        mc_plus.number_pictures(key, ["a.jpg"])
+        branch = Key(character="Ada", thread_id="t3")
+        mc_plus.carry(key, branch)
+        assert mc_plus.state(branch)["on"] is True
+        assert mc_plus.state(branch)["pictures"] == {"a.jpg": 1}
+        mc_plus.forget(key)
+        assert mc_plus.state(key)["on"] is False
+        assert mc_plus.state(branch)["on"] is True
+
+
+class TestPictureNumbers:
+    def test_pictures_are_numbered_in_order_and_keep_their_numbers(self, key):
+        assert mc_plus.number_pictures(key, ["a", "b"]) == {"a": 1, "b": 2}
+        assert mc_plus.number_pictures(key, ["c", "a"]) == {"c": 3, "a": 1}
+        assert mc_plus.picture_record(key, 2) == "b"
+        assert mc_plus.picture_record(key, 9) == ""
+        # Videos count on their own.
+        assert mc_plus.number_videos(key, ["v"]) == {"v": 1}
+
+    def test_the_model_reads_each_picture_of_yours_by_its_number(self, plus):
+        history = [message("user", "look", "a.jpg"), message("assistant", "nice"),
+                   message("user", "and this", "b.jpg"), message("user", "no picture")]
+        shown = mc_plus.labelled(plus, history)
+        assert [item.text for item in shown] == ["[@image.1] look", "nice", "[@image.2] and this",
+                                                 "no picture"]
+        # Copies: the thread's own messages are never changed.
+        assert [item.text for item in history] == ["look", "nice", "and this", "no picture"]
+        assert history[0].versions == ["look"] and shown[0] is not history[0]
+        assert shown[1] is history[1]
+
+    def test_a_plain_thread_is_read_as_it_is(self, key):
+        history = [message("user", "look", "a.jpg")]
+        assert mc_plus.labelled(key, history)[0].text == "look"
+        assert mc_plus.state(key)["pictures"] == {}
+
+
+class TestWhatIsSaid:
+    def test_a_message_names_macros_there_are_once_each(self):
+        macro("krea.cat")
+        macro("krea.dog")
+        text = "@krea.cat then @KREA.dog, again @krea.cat, not @nothing nor me@krea.cat or @image.2"
+        assert mc_plus.mentions(text) == ["krea.cat", "krea.dog"]
+
+    def test_an_address_is_not_a_name(self):
+        macro("krea.cat")
+        assert mc_plus.mentions("write to me@krea.cat or x.@krea.cat") == []
+
+    def test_a_name_at_the_end_of_a_sentence_is_still_the_name(self):
+        macro("krea.cat")
+        assert mc_plus.mentions("Use @krea.cat.") == ["krea.cat"]
+
+    def test_a_call_as_the_model_writes_it(self):
+        text = ('Sure!\n<macro name="@Krea.Cat" picture="@image.3">  A grey cat  </macro>\n'
+                '<macro name="ltx.move" first="@step.1" last="nonsense"/>')
+        found = mc_plus.calls(text)
+        assert [(call["name"], call["prompt"], call["inputs"], call["fixed"]) for call in found] == [
+            ("krea.cat", "A grey cat", {"picture": "@image.3"}, False),
+            ("ltx.move", "", {"first": "@step.1"}, True)]
+        start, end = found[0]["span"]
+        assert text[start:end].startswith("<macro") and text[start:end].endswith("</macro>")
+
+    def test_at_most_four_calls_a_reply(self):
+        text = "".join(f'<macro name="m{n}">p</macro>' for n in range(6))
+        assert [call["name"] for call in mc_plus.calls(text)] == ["m0", "m1", "m2", "m3"]
+
+    def test_a_call_without_a_name_is_no_call(self):
+        assert mc_plus.calls('<macro picture="@image.1">x</macro>') == []
+
+
+class TestTheSystemPromptsNote:
+    def test_a_plain_thread_has_none(self, key):
+        macro("krea.cat")
+        assert mc_plus.plus_note(key) == ""
+
+    def test_the_four_kinds_the_macros_for_each_and_what_to_do_when_none_fits(self, plus):
+        macro("krea.cat", label="Cats in Krea 2")
+        macro("moss.edit", target="img2img", family="moss", kind="edit",
+              prompt={"mode": "fixed", "text": "make it night"})
+        note = mc_plus.plus_note(plus)
+        lines = note.splitlines()
+        assert lines[0] == "[Pictures and videos]"
+        assert "- new image: @krea.cat (Krea 2: Cats in Krea 2)" in lines
+        assert "- image edit (needs a picture): @moss.edit (MOSS-Image; fixed prompt)" in lines
+        assert "- new video: none" in lines
+        assert "- first frame to video (needs a picture): none" in lines
+        assert '<macro name="NAME">the prompt for its model</macro>' in note
+        assert "Snapshot as macro" in note
+        assert "Never invent a macro" in note
+        assert "ask for one" in note
+
+    def test_no_guide_is_ever_in_it_and_editing_one_changes_nothing(self, plus):
+        record = macro("krea.cat", guide="SECRET GUIDE WORDS")
+        before = mc_plus.plus_note(plus)
+        assert "SECRET GUIDE WORDS" not in before
+        macros.update(record["id"], {"guide": "Other words entirely.",
+                                     "size": {"width": 512, "height": 512},
+                                     "loras": [{"name": "x", "weight": 1}]})
+        assert mc_plus.plus_note(plus) == before
+
+    def test_a_guide_goes_with_its_macro_alone(self):
+        record = macro("krea.cat", guide="Describe the cat.")
+        block = mc_plus.guide_block(record)
+        assert block.startswith("[How to prompt @krea.cat (Krea 2, new image)]\nDescribe the cat.")
+        assert block.endswith('Call it as <macro name="krea.cat">the prompt</macro>.')
+        asked = mc_plus.refine_instruction(record, "  a fluffy cat ")
+        assert "Describe the cat." in asked and "a fluffy cat" in asked
+        assert "Call it as" not in asked
+        assert asked.endswith("nothing before or after it.")
+
+
+class TestTheFiveWays:
+    def test_a_plain_thread_decides_nothing(self, key):
+        assert mc_plus.decide(key, [message("user", "@krea.cat x")], "send")["plus"] is False
+
+    def test_a_named_macro_brings_its_guide_once(self, plus):
+        macro("krea.cat", guide="Describe the cat.")
+        found = mc_plus.decide(plus, [message("user", "@krea.cat a cat")], "send")
+        assert found["named"] == ["krea.cat"]
+        assert "Describe the cat." in found["guides"]
+        assert (found["canned"], found["refine"], found["propose"]) == (None, False, False)
+
+    def test_plain_words_leave_the_choice_to_the_model_and_its_prompt_to_the_refine_pass(self, plus):
+        macro("krea.cat")
+        mc_plus.set_state(plus, ask_first=True)
+        found = mc_plus.decide(plus, [message("user", "make me a picture of a cat")], "send")
+        assert found["named"] == [] and found["guides"] == ""
+        assert found["refine"] is True and found["propose"] is True
+
+    def test_a_fixed_prompt_named_needs_no_model(self, plus):
+        macro("moss.night", target="img2img", family="moss", kind="edit",
+              prompt={"mode": "fixed", "text": "make it night"})
+        found = mc_plus.decide(plus, [message("user", "@moss.night", "p.jpg")], "send")
+        assert found["canned"] == '<macro name="moss.night" picture="@image.1"/>'
+        assert found["guides"] == ""
+
+    def test_a_fixed_macro_named_beside_one_that_is_not_asks_the_model_with_one_guide(self, plus):
+        macro("moss.night", target="img2img", family="moss", kind="edit", guide="NIGHT GUIDE",
+              prompt={"mode": "fixed", "text": "make it night"})
+        macro("krea.cat", guide="CAT GUIDE")
+        found = mc_plus.decide(plus, [message("user", "@krea.cat then @moss.night")], "send")
+        assert found["canned"] is None
+        assert found["named"] == ["krea.cat", "moss.night"]
+        assert "CAT GUIDE" in found["guides"] and "NIGHT GUIDE" not in found["guides"]
+
+    def test_a_fixed_first_frame_macro_is_given_the_picture_as_its_first_frame(self, plus):
+        macro("ltx.go", target="wangp", family="ltx23", kind="frame_video",
+              prompt={"mode": "fixed", "text": "it moves"})
+        found = mc_plus.decide(plus, [message("user", "@ltx.go", "p.jpg")], "send")
+        assert found["canned"] == '<macro name="ltx.go" first="@image.1"/>'
+
+    def test_a_pinned_macro_is_used_when_none_is_named(self, plus):
+        macro("krea.cat", guide="Describe the cat.")
+        macro("krea.dog", guide="Describe the dog.")
+        mc_plus.set_state(plus, pin="krea.cat")
+        assert mc_plus.decide(plus, [message("user", "darker")], "send")["named"] == ["krea.cat"]
+        named = mc_plus.decide(plus, [message("user", "@krea.dog now")], "send")
+        assert named["named"] == ["krea.dog"] and "Describe the dog." in named["guides"]
+
+    def test_a_reply_written_again_has_its_choice_written_again(self, plus):
+        macro("krea.cat")
+        found = mc_plus.decide(plus, [message("user", "@krea.cat x"), message("assistant", "y")],
+                               "regenerate")
+        assert found["refine"] is True and found["named"] == []
+
+    def test_the_guides_go_after_your_words_whatever_their_shape(self):
+        wire = [{"role": "system", "content": "s"}, {"role": "user", "content": "first"},
+                {"role": "assistant", "content": "a"}, {"role": "user", "content": "draw"}]
+        assert mc_plus.with_guides(wire, "GUIDE")[3]["content"] == "draw\n\nGUIDE"
+        assert wire[1]["content"] == "first"
+        pictured = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "x"}},
+                                                 {"type": "text", "text": "edit it"}]}]
+        assert mc_plus.with_guides(pictured, "G")[0]["content"] == [
+            {"type": "image_url", "image_url": {"url": "x"}}, {"type": "text", "text": "edit it\n\nG"}]
+        only = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}]
+        assert mc_plus.with_guides(only, "G")[0]["content"][-1] == {"type": "text", "text": "G"}
+        assert mc_plus.with_guides(wire, "") is wire
+
+
+class TestARepliesJobs:
+    def conversation(self, *replies):
+        messages = [types.SimpleNamespace(role="assistant", versions=list(texts))
+                    for texts in replies]
+        return types.SimpleNamespace(extra={}, messages=messages)
+
+    def test_jobs_are_kept_with_the_reply_by_its_words(self):
+        found = self.conversation(["one", "two"])
+        mc_plus.keep_jobs(found, "two", ["j1", "j2"])
+        assert mc_plus.kept_jobs(found) == {mc_plus.digest("two"): ["j1", "j2"]}
+        views = [{"role": "user", "text": "two"}, {"role": "assistant", "text": " two "}]
+        mc_plus.with_jobs(views, found)
+        assert "plus_jobs" not in views[0] and views[1]["plus_jobs"] == ["j1", "j2"]
+
+    def test_a_job_added_to_a_reply_comes_after_those_it_has(self):
+        found = self.conversation(["one"])
+        mc_plus.keep_jobs(found, "one", ["j1", "j2"])
+        mc_plus.keep_jobs(found, "one", ["j3", "j1"])
+        assert mc_plus.kept_jobs(found) == {mc_plus.digest("one"): ["j1", "j2", "j3"]}
+
+    def test_a_reply_written_again_takes_its_jobs_with_it(self):
+        found = self.conversation(["old"])
+        mc_plus.keep_jobs(found, "old", ["j1"])
+        found.messages[0].versions = ["new"]
+        mc_plus.keep_jobs(found, "new", ["j2"], replace="old")
+        assert mc_plus.kept_jobs(found) == {mc_plus.digest("new"): ["j1", "j2"]}
+
+    def test_jobs_of_a_reply_that_is_gone_are_let_go(self):
+        found = self.conversation(["kept"])
+        found.extra[mc_plus.JOBS_KEY] = {mc_plus.digest("gone"): ["j0"]}
+        mc_plus.keep_jobs(found, "kept", ["j1"])
+        assert mc_plus.kept_jobs(found) == {mc_plus.digest("kept"): ["j1"]}
+        found.messages = []
+        mc_plus.keep_jobs(found, "kept", [])
+        assert mc_plus.JOBS_KEY not in found.extra
+
+
+class TestTheResultLine:
+    @pytest.mark.parametrize("job, line", [
+        ({"macro": "krea.cat", "state": "done", "outputs": [{"kind": "image", "number": 7}]},
+         "[@image.7 made by @krea.cat]"),
+        ({"macro": "ltx.go", "state": "done", "outputs": [{"kind": "video", "number": 2},
+                                                          {"kind": "image", "number": 9}]},
+         "[@video.2, @image.9 made by @ltx.go]"),
+        ({"macro": "m", "state": "done", "outputs": []}, "[@m made nothing]"),
+        ({"macro": "m", "state": "failed", "error": "It needs a picture."},
+         "[@m did not run: It needs a picture]"),
+        ({"macro": "m", "state": "failed", "error": "a [bracket] here"},
+         "[@m did not run: a (bracket) here]"),
+        ({"macro": "m", "state": "cancelled"}, "[@m was cancelled]"),
+        ({"macro": "m", "state": "dismissed"}, "[@m was not run]"),
+        ({"macro": "m", "state": "not_started", "error": "step 1 did not make its picture."},
+         "[@m was not started: step 1 did not make its picture]"),
+        ({"macro": "m", "state": "running"}, ""),
+    ])
+    def test_what_each_end_leaves(self, job, line):
+        assert mc_plus.result_line(job) == line
+
+    def test_the_line_goes_after_its_call_and_after_the_lines_before_it(self):
+        text = 'Two.\n<macro name="a">x</macro>\n<macro name="b">y</macro>\nDone?'
+        first = mc_plus.with_result(text, 1, "[@image.1 made by @a]")
+        assert first == 'Two.\n<macro name="a">x</macro>\n[@image.1 made by @a]\n' \
+                        '<macro name="b">y</macro>\nDone?'
+        second = mc_plus.with_result(first, 2, "[@b was cancelled]")
+        assert second.endswith('<macro name="b">y</macro>\n[@b was cancelled]\nDone?')
+        # A second line for the same call goes after the first.
+        again = mc_plus.with_result(second, 1, "[@image.4 made by @a]")
+        assert "[@image.1 made by @a]\n[@image.4 made by @a]\n<macro name=\"b\">" in again
+
+    def test_the_prompt_it_ran_takes_the_drafts_place(self):
+        text = '<macro name="a" picture="@image.2">a cat</macro> after'
+        found = mc_plus.with_result(text, 1, "[@image.3 made by @a]", "A ginger <cat>")
+        assert found == ('<macro name="a" picture="@image.2">A ginger ‹cat›</macro>\n'
+                         '[@image.3 made by @a]\n after')
+        assert mc_plus.calls(found)[0]["prompt"] == "A ginger ‹cat›"
+
+    def test_a_fixed_call_keeps_its_shape(self):
+        text = '<macro name="a"/>'
+        assert mc_plus.with_result(text, 1, "[@a was cancelled]", "never shown") == \
+            '<macro name="a"/>\n[@a was cancelled]'
+
+    def test_a_reply_without_that_call_is_left_alone(self):
+        assert mc_plus.with_result("no calls", 1, "[@a was cancelled]") == "no calls"
+        assert mc_plus.with_result('<macro name="a">x</macro>', 2, "[@b was cancelled]") == \
+            '<macro name="a">x</macro>'
+
+
+class TestWhatIsReadAloud:
+    def test_a_streamed_reply_loses_its_calls_wherever_they_are_cut(self):
+        text = 'Here you go. <macro name="krea.cat">a grey cat</macro> Enjoy! <macro name="b"/> Bye.'
+        for size in (1, 2, 3, 5, 7, 11, len(text)):
+            spoken = mc_plus._Unspoken()
+            said = "".join(spoken.feed(text[at:at + size]) for at in range(0, len(text), size))
+            assert said == "Here you go.  Enjoy!  Bye.", size
+
+    def test_a_less_than_that_is_no_call_is_read(self):
+        spoken = mc_plus._Unspoken()
+        assert spoken.feed("3 < 4 and ") + spoken.feed("more") == "3 < 4 and more"
+
+    def test_the_whole_reply_is_read_without_its_calls_and_results(self):
+        assert mc_plus.unspoken('A <macro name="a">x</macro>\n[@image.2 made by @a] B') == "A \n B"
+
+    def test_the_speech_turn_hears_only_the_words(self):
+        heard = []
+        turn = types.SimpleNamespace(add_text=heard.append,
+                                     complete=lambda whole=None: heard.append(("end", whole)),
+                                     cancel=lambda reason="user": heard.append(("cancel", reason)),
+                                     id="t-1")
+        quiet = mc_plus.QuietCalls(turn)
+        quiet.add_text('Look <macro name="a">x')
+        quiet.add_text("</macro> there")
+        quiet.complete('Look <macro name="a">x</macro> there')
+        quiet.cancel("stopped")
+        assert heard == ["Look ", " there", ("end", "Look  there"), ("cancel", "stopped")]
+        # The reply's speech id is the turn's own (the page asks for its audio by it).
+        assert quiet.id == "t-1"
+
+
+class TestYourPicturesWhole:
+    def test_a_picture_is_kept_at_its_own_size_beside_the_conversations_copy(self, data):
+        from PIL import Image
+
+        picture = Image.new("RGB", (2000, 1500), "red")
+        mc_plus.keep_original("chats/a.jpg", picture)
+        found = mc_plus.picture_file("chats/a.jpg")
+        assert found.parent == data / mc_plus.ORIGINALS_DIRNAME
+        with Image.open(found) as opened:
+            assert opened.size == (2000, 1500)
+        # Kept once.
+        mc_plus.keep_original("chats/a.jpg", Image.new("RGB", (8, 8)))
+        with Image.open(found) as opened:
+            assert opened.size == (2000, 1500)
+
+    def test_without_one_the_conversations_copy_is_read(self, monkeypatch):
+        import mc_llm_attachments
+
+        monkeypatch.setattr(mc_llm_attachments, "locate", lambda record: "copy:" + record)
+        assert mc_plus.picture_file("r.jpg") == "copy:r.jpg"
+        assert mc_plus.picture_file("") is None
+
+    def test_a_picture_that_cannot_be_kept_fails_nothing(self, monkeypatch):
+        class Broken:
+            mode = "RGB"
+
+            def save(self, *args, **kwargs):
+                raise OSError("disk full")
+
+        mc_plus.keep_original("r.jpg", Broken())
+        assert not (mc_plus.originals_root()).exists() or not any(mc_plus.originals_root().glob("*.png"))

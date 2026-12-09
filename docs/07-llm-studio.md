@@ -7844,3 +7844,23 @@ The eleven live checks on real Gradio 4.40 pass, ten of them on both bundles.
 The unpacking was also run on GyanD's own archive, which holds exactly the two
 programs and the two texts. Not run with a real llama.cpp reading a video, on
 Windows, or on the user's machine.
+
+## 67. Conversation+ (9 December 2026)
+
+A sixth mode of LLM Studio, on the same model as Conversation, in which the model
+makes pictures in Forge and videos in WanGP with macros: snapshots of a tab kept under
+a name. **docs/28 is its record**: the tutorial, what a macro keeps, what the model is
+told, the five ways it is used, the jobs, the page, Forge's and WanGP's halves, the
+routes, the log and the checks.
+
+Only these touched LLM Studio's own files:
+
+- `mc_llm_studio.py` builds the mode's workspace (`mc_plus_panel.build`) and, outside
+  every workspace, the hidden capture that Snapshot as macro presses
+  (`mc_plus_panel.wire_capture`, docs/28 §7).
+- `mc_llm_conversation_ops.py` and `mc_llm_conversation_service.py` carry the
+  thread's Conversation+ switch, its hidden instructions, its calls and its result
+  lines. A thread with the switch off is built exactly as before.
+- `javascript/llm_studio.js` tells the store when the workspace is on screen.
+
+Conversation, Prompt Studio, MiniMax, Krea and the Setup are unchanged.

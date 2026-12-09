@@ -1,0 +1,885 @@
+"""Conversation+'s workspace, drawn and pressed, in Chromium (docs/28).
+
+LLM Studio's Conversation+ is one room (``#mc-plus-room``) that
+``javascript/forge_assistant_plus.js`` draws the conversation in, with the WanGP
+studio's own class and what Conversation+ adds: the thread's switches, a card in
+each reply for every macro it called, the @ list, the paperclip, the macros
+manager on the pop-over and Snapshot as macro from the Forge Assistant's menu.
+Here the real scripts -- the renderer, the shell (for the thinking box), the
+studio, the pop-over and Conversation+'s own -- run against a stand-in of the
+store and of the Conversation+ routes, and of the hidden capture box and button
+LLM Studio puts on the page for Txt2Img.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+sync_api = pytest.importorskip("playwright.sync_api")
+
+from test_llm_studio_sheet_taps_js import _launch  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+# In the page's own order: this file before the studio's, as Forge loads them.
+SCRIPTS = [ROOT / "javascript" / name for name in
+           ("forge_assistant_markdown.js", "forge_assistant.js", "forge_assistant_plus.js",
+            "forge_assistant_studio.js", "mc_sheet.js")]
+
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
+body { margin: 0; font: 14px sans-serif; --color-accent: rgb(37, 99, 235);
+       --border-color-primary: rgb(200, 200, 200); --body-text-color: rgb(20, 20, 20); }
+#mc-plus-room { display: flex; flex-direction: column; height: 640px; width: 760px; }
+</style></head><body>
+<div id="mc-plus-holder"><div id="mc-plus-room" class="mc-plus-room"><p>drawn by its script</p></div></div>
+<div id="mc-plus-capture-token" style="display: none"><textarea></textarea></div>
+<div id="mc-plus-capture-txt2img" style="display: none"><button>Snapshot txt2img</button></div>
+</body></html>"""
+
+GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+
+MACROS = [
+    {"id": "m000000000001", "name": "krea.cat", "label": "Cats in Krea 2", "kind": "image",
+     "family": "krea2", "target": "txt2img", "stitch": False, "guide": "Describe the cat.",
+     "prompt": {"mode": "model", "text": ""}, "size": {"width": 1024, "height": 768, "mode": "fixed"},
+     "loras": [{"name": "fluffy", "weight": 0.8}], "kind_label": "New picture",
+     "family_label": "Krea 2", "target_label": "Txt2Img", "needs_picture": False,
+     "makes_video": False, "kinds": ["image"], "default_guides": {"image": "Krea's guide."}},
+    {"id": "m000000000002", "name": "ltx.move", "label": "", "kind": "frame_video",
+     "family": "ltx23", "target": "wangp", "stitch": False, "guide": "Say what moves.",
+     "prompt": {"mode": "model", "text": ""}, "size": None, "loras": [],
+     "kind_label": "Video from a first frame", "family_label": "LTX 2.3",
+     "target_label": "WanGP", "needs_picture": True, "makes_video": True,
+     "kinds": ["video", "frame_video"], "default_guides": {"video": "v", "frame_video": "fv"}},
+]
+
+FAKES = r"""
+window.calls = [];
+window.answers = {};
+const NS = window.forgeAssistant = window.forgeAssistant || {};
+window.MACROS = __MACROS__;
+window.GIF = "__GIF__";
+window.fake = {
+    view: {
+        ready: true, connected: true, everConnected: true, idle: true, waiting: false,
+        writing: false, stalled: false, error: "", capabilities: {vision: true},
+        selection: {character: "Ada", thread: "t1", epoch: "e1"},
+        conversation: {
+            conversation: {character: "Ada", thread_id: "t1", title: "Cats", revision: "r1"},
+            messages: [
+                {index: 0, role: "user", text: "Make a cat."},
+                {index: 1, role: "assistant", text: "Here it is."},
+            ],
+            threads: [{thread_id: "t1", title: "Cats"}, {thread_id: "t2", title: "Dogs"}],
+            plus: {on: false},
+        },
+        characters: ["Ada"], draft: {text: "", attachment: null, draftVersion: 0},
+        operation: null, cacheUpdate: false, cacheReading: null,
+    },
+    listeners: new Set(),
+    snapshot() { return JSON.parse(JSON.stringify(this.view)); },
+    subscribeState(fn) {
+        this.listeners.add(fn);
+        fn(this.snapshot());
+        return () => this.listeners.delete(fn);
+    },
+    announce() { const view = this.snapshot(); this.listeners.forEach((fn) => fn(view)); },
+    setPlusShown(on) { calls.push(["plusShown", on]); },
+    setStudioShown(on) { calls.push(["studioShown", on]); },
+    look() { calls.push(["look"]); return Promise.resolve(null); },
+    refresh() { calls.push(["refresh"]); if (window.onRefresh) window.onRefresh(); this.announce(); return Promise.resolve(null); },
+    setDraftText(text) { this.view.draft.text = text; },
+    draft() { return this.view.draft; },
+    submit() {
+        calls.push(["submit", this.view.draft.text]);
+        this.view.draft = {text: "", attachment: null, draftVersion: 1};
+        this.announce();
+        return Promise.resolve({ok: true});
+    },
+    stop(id) { calls.push(["stop", id]); return Promise.resolve({ok: true}); },
+    select(character, thread) {
+        calls.push(["select", character, thread]);
+        this.view.selection = {character, thread, epoch: "e-" + thread};
+        return Promise.resolve(null);
+    },
+    createThread(character) {
+        calls.push(["create", character]);
+        this.view.selection = {character, thread: "t9", epoch: "e9"};
+        return Promise.resolve({ok: true, resulting_conversation: {character, thread_id: "t9"}});
+    },
+    picture(address) { calls.push(["picture", address]); return Promise.resolve(window.GIF); },
+    request(path, options) {
+        const settings = options || {};
+        const method = settings.method || "GET";
+        const body = settings.body ? JSON.parse(settings.body) : null;
+        calls.push(["request", method, path, body]);
+        const answer = window.serve(method, path, body);
+        if (answer instanceof Error) return Promise.reject(answer);
+        const copy = JSON.parse(JSON.stringify(answer));
+        // An answer held on its way: `window.hold` names the path, `release()` lets it go.
+        if (window.hold && path === window.hold) {
+            return new Promise((resolve) => { window.release = () => resolve(copy); });
+        }
+        return Promise.resolve(copy);
+    },
+};
+window.serve = (method, path, body) => {
+    if (path === "/plus/macros" && method === "GET") {
+        return {ok: true, macros: window.MACROS, can: {txt2img: true, img2img: false, wangp: true},
+                kinds: {image: "New picture", edit: "Picture edit", video: "New video",
+                        frame_video: "Video from a first frame"},
+                families: {krea2: "Krea 2", moss: "MOSS-Image", ltx23: "LTX 2.3"},
+                targets: {txt2img: "Txt2Img", img2img: "Img2Img", wangp: "WanGP"}};
+    }
+    if (path.indexOf("/plus/threads") === 0) return {ok: true, threads: window.plusThreads || []};
+    if (path === "/plus/thread" && method === "POST") {
+        const plus = Object.assign({}, window.fake.view.conversation.plus, body);
+        delete plus.character; delete plus.thread;
+        window.fake.view.conversation.plus = plus;
+        return {ok: true, on: !!plus.on, ask_first: !!plus.ask_first, pin: plus.pin || ""};
+    }
+    if (path.indexOf("/plus/jobs?") === 0) return window.answers.jobs || {ok: true, jobs: [], busy: false};
+    const acted = /^\/plus\/jobs\/([^/]+)\/([a-z]+)$/.exec(path);
+    if (acted) return window.answers.act || {ok: true, job: {id: acted[1], state: "queued", seq: 99, outputs: []}};
+    if (path === "/plus/snapshot") return window.answers.snapshot;
+    if (path === "/plus/macros" && method === "POST") {
+        return window.answers.save || {ok: true, macro: Object.assign({}, window.MACROS[0], {name: body.name})};
+    }
+    if (path.indexOf("/plus/macros/") === 0) return {ok: true, macro: window.MACROS[0]};
+    return new Error("no such route: " + method + " " + path);
+};
+NS.store = () => window.fake;
+NS.shell = {
+    picked(file) { calls.push(["picked", file.name]); },
+    tell(text, kind) { calls.push(["told", text, kind]); },
+    openInStudio(thread) { calls.push(["open", thread]); return true; },
+    dropAttachment() {},
+};
+window.mcShown = {say(text, kind, where) { calls.push(["logged", text, kind, where]); }};
+window.root = () => document.getElementById("mc-plus-room").shadowRoot;
+window.$ = (selector) => window.root().querySelector(selector);
+window.$$ = (selector) => [...window.root().querySelectorAll(selector)];
+window.requests = (method, prefix) => calls.filter((c) => c[0] === "request" && c[1] === method
+                                                      && c[2].indexOf(prefix) === 0);
+window.setPlus = (plus, messages) => {
+    window.fake.view.conversation.plus = plus;
+    if (messages) window.fake.view.conversation.messages = messages;
+    window.fake.view.conversation.conversation.revision = "r" + Math.random();
+    window.fake.announce();
+};
+window.openPlus = () => window.forgeAssistant.plus.look();
+""".replace("__MACROS__", json.dumps(MACROS)).replace("__GIF__", GIF)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_api.sync_playwright() as playwright:
+        found = _launch(playwright)
+        if found is None:
+            pytest.skip("no Chromium to render with")
+        yield found
+        found.close()
+
+
+@pytest.fixture()
+def page(browser):
+    made = browser.new_page(viewport={"width": 1000, "height": 760})
+    made.route("http://plus.test/**", lambda route: route.fulfill(body=PAGE, content_type="text/html"))
+    made.goto("http://plus.test/")
+    for script in SCRIPTS:
+        made.add_script_tag(content=script.read_text(encoding="utf-8"))
+    made.add_script_tag(content=FAKES)
+    yield made
+    made.close()
+
+
+def settle(page, ms=80):
+    page.wait_for_timeout(ms)
+
+
+def job(**fields):
+    shown = {"id": "j1", "macro": "krea.cat", "family": "krea2", "kind": "image", "state": "done",
+             "state_text": "Done", "status": "", "error": "", "seq": 3, "lane": "forge", "task": "",
+             "prompt": "A grey cat on a sill", "draft": "a cat", "fixed": False, "refine": False,
+             "outputs": [], "over": True}
+    shown.update(fields)
+    return shown
+
+
+def reply_with(text, ids, extra=None):
+    rows = [{"index": 0, "role": "user", "text": "Make a cat."},
+            {"index": 1, "role": "assistant", "text": text, "plus_jobs": ids}]
+    if extra:
+        rows.extend(extra)
+    return rows
+
+
+def test_the_room_draws_the_conversation_with_conversation_pluss_controls(page):
+    assert page.evaluate("openPlus()")
+    settle(page)
+    found = page.evaluate("""() => ({
+        who: $(".who").textContent,
+        macros: $(".head .macros").textContent,
+        switches: $$(".plusbar .switch-text").map((n) => n.textContent),
+        banner: $(".banner").hidden ? "" : $(".banner-text").textContent,
+        offers: $$(".banner .banner-act").filter((n) => !n.hidden).map((n) => n.textContent),
+        light: document.getElementById("mc-plus-room").children.length,
+        clip: !!$(".composer .clip"),
+        shown: calls.filter((c) => c[0] === "plusShown"),
+        studio: calls.filter((c) => c[0] === "studioShown")})""")
+
+    assert found["who"] == "Ada"
+    assert found["macros"] == "Macros…"
+    assert found["switches"] == ["Conversation+", "Ask first"]
+    assert "plain conversation" in found["banner"]
+    assert found["offers"] == ["Turn on Conversation+", "New Conversation+ thread"]
+    assert found["clip"]
+    # On screen, said as Conversation+'s and never as the WanGP studio's.
+    assert found["shown"] == [["plusShown", True]]
+    assert found["studio"] == []
+
+
+def test_turning_conversation_plus_on_is_saved_for_the_thread(page):
+    page.evaluate("openPlus()")
+    settle(page)
+    page.evaluate("$('.banner .banner-act').click()")
+    settle(page, 150)
+    found = page.evaluate("""() => ({
+        saved: requests("POST", "/plus/thread").map((c) => c[3]),
+        refreshed: calls.filter((c) => c[0] === "refresh").length,
+        banner: $(".banner").hidden,
+        on: $(".plusbar .switch-input").checked})""")
+
+    assert found["saved"] == [{"character": "Ada", "thread": "t1", "on": True}]
+    assert found["refreshed"] >= 1
+    assert found["on"] is True
+    assert found["banner"] is True
+
+
+def test_a_reply_shows_its_calls_by_name_and_a_card_for_each_job(page):
+    page.evaluate("openPlus()")
+    text = ('Here is your cat.\n\n<macro name="krea.cat">A grey cat on a sill</macro>\n'
+            '[@image.3 made by @krea.cat]\n\nAnything else?')
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "ask_first": False, "pin": "",
+         "jobs": {"j1": job(outputs=[{"kind": "image", "number": 3, "width": 64, "height": 48,
+                                      "url": "/model-chain/conversation/v2/plus/output/j1/1"}])},
+         "busy": False},
+        reply_with(text, ["j1"])])
+    settle(page, 150)
+    found = page.evaluate("""() => { const reply = $(".bubble.reply");
+        const card = reply.querySelector(".job");
+        return {words: reply.querySelector(".text").textContent,
+                html: reply.querySelector(".text").innerHTML,
+                name: card.querySelector(".job-name").textContent,
+                what: card.querySelector(".job-what").textContent,
+                state: card.querySelector(".job-state").textContent,
+                src: card.querySelector(".job-out img").getAttribute("src"),
+                caption: card.querySelector(".job-out figcaption").textContent,
+                acts: [...card.querySelectorAll(".job-act")].map((b) => b.textContent),
+                asked: calls.filter((c) => c[0] === "picture").map((c) => c[1])}; }""")
+
+    assert "<macro" not in found["html"] and "&lt;macro" not in found["html"]
+    assert "@krea.cat" in found["words"]
+    assert "[@image.3" not in found["words"]
+    assert "Anything else?" in found["words"]
+    assert found["name"] == "@krea.cat"
+    assert found["what"] == "Krea 2 · New picture"
+    assert found["state"] == "Done"
+    assert found["src"] == GIF
+    assert found["caption"] == "@image.3"
+    assert found["acts"] == ["Again"]
+    assert found["asked"] == ["/model-chain/conversation/v2/plus/output/j1/1"]
+
+
+def test_a_reply_being_written_never_shows_a_call_still_arriving(page):
+    page.evaluate("openPlus()")
+    found = page.evaluate("""() => { const shown = forgeAssistant.plus.shownText;
+        return [shown('Sure. <macro name="krea.cat">A grey ca', true),
+                shown('Sure. <macro name="kre', true),
+                shown('Sure. <mac', true),
+                shown('Two: <macro name="a.b"/> and <macro name="c.d">x</macro>', false),
+                shown('done\\n[@krea.cat did not run: no picture]\\nbye', false)]; }""")
+
+    assert found[0] == "Sure. `@krea.cat`…"
+    assert found[1] == "Sure. …"
+    assert found[2] == "Sure."
+    assert found[3] == "Two: `@a.b` and `@c.d`"
+    assert found[4] == "done\n\nbye" or found[4] == "done\nbye"
+
+
+def test_ask_first_shows_the_prompt_to_change_and_run(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "ask_first": True, "pin": "",
+         "jobs": {"j2": job(id="j2", state="proposed", state_text="Waiting for Run", prompt="",
+                             draft="a cat by a window", over=False)}, "busy": False},
+        reply_with('<macro name="krea.cat">a cat by a window</macro>', ["j2"])])
+    settle(page, 120)
+    box = page.locator("#mc-plus-room .job-prompt")
+    assert box.input_value() == "a cat by a window"
+    box.fill("a ginger cat by a window, morning light")
+    # The reply drawn again keeps what was typed.
+    page.evaluate("setPlus(fake.view.conversation.plus)")
+    settle(page, 80)
+    assert box.input_value() == "a ginger cat by a window, morning light"
+    page.locator("#mc-plus-room [data-job-act=run]").click()
+    settle(page, 120)
+    found = page.evaluate("""() => ({run: requests("POST", "/plus/jobs/j2/run").map((c) => c[3]),
+        acts: $$(".job-act").map((b) => b.textContent)})""")
+
+    assert found["run"] == [{"prompt": "a ginger cat by a window, morning light"}]
+    # The answer is a queued job: Cancel now.
+    assert found["acts"] == ["Cancel"]
+
+
+def test_run_with_the_draft_untouched_sends_no_prompt_so_the_guide_still_writes_it(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "ask_first": True,
+         "jobs": {"j14": job(id="j14", state="proposed", state_text="Waiting for Run", prompt="",
+                              draft="a cat", refine=True, over=False)}},
+        reply_with('<macro name="krea.cat">a cat</macro>', ["j14"])])
+    settle(page, 120)
+    page.locator("#mc-plus-room [data-job-act=run]").click()
+    settle(page, 120)
+    assert page.evaluate("requests('POST', '/plus/jobs/j14/run').map((c) => c[3])") == [{}]
+
+
+def test_not_now_and_cancel_and_again_are_the_jobs_own(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j3": job(id="j3", state="proposed", state_text="Waiting for Run",
+                                        over=False),
+                              "j4": job(id="j4", state="running", state_text="Running…",
+                                        status="Running in Forge…", over=False),
+                              "j5": job(id="j5", state="failed", state_text="Failed",
+                                        error="It needs a picture.")}},
+        reply_with('<macro name="krea.cat">x</macro> <macro name="krea.cat">y</macro> '
+                   '<macro name="krea.cat">z</macro>', ["j3", "j4", "j5"])])
+    settle(page, 120)
+    states = page.evaluate("$$('.job').map((c) => [c.dataset.state, c.querySelector('.job-state').textContent,"
+                           " [...c.querySelectorAll('.job-act')].map((b) => b.textContent)])")
+    assert states == [["proposed", "Waiting for Run", ["Run", "Not now"]],
+                      ["running", "Running in Forge…", ["Cancel"]],
+                      ["failed", "Failed", ["Again"]]]
+    assert page.evaluate("$$('.job')[2].querySelector('.job-error').textContent") == "It needs a picture."
+    page.locator("#mc-plus-room [data-job=j3][data-job-act=dismiss]").click()
+    page.locator("#mc-plus-room [data-job=j4][data-job-act=cancel]").click()
+    page.locator("#mc-plus-room [data-job=j5][data-job-act=again]").click()
+    settle(page, 150)
+    done = page.evaluate("calls.filter((c) => c[0] === 'request' && c[1] === 'POST').map((c) => c[2])")
+    assert "/plus/jobs/j3/dismiss" in done
+    assert "/plus/jobs/j4/cancel" in done
+    assert "/plus/jobs/j5/again" in done
+
+
+def test_an_active_job_is_asked_after_until_it_ends_and_the_reply_is_read_again(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j6": job(id="j6", state="queued", state_text="Queued", seq=1, over=False)},
+         "busy": True},
+        reply_with('<macro name="krea.cat">x</macro>', ["j6"])])
+    page.evaluate("""() => { answers.jobs = {ok: true, busy: false, jobs: [{id: "j6", macro: "krea.cat",
+        state: "done", state_text: "Done", seq: 5, family: "krea2", kind: "image", over: true,
+        outputs: [{kind: "image", number: 4, url: "/model-chain/conversation/v2/plus/output/j6/1"}]}]};
+        // What the server's snapshot says once the job has ended.
+        window.onRefresh = () => { fake.view.conversation.plus.busy = false;
+            fake.view.conversation.plus.jobs.j6 = answers.jobs.jobs[0]; }; }""")
+    page.wait_for_timeout(2600)
+    first = page.evaluate("""() => ({asked: requests("GET", "/plus/jobs?").map((c) => c[2]),
+        state: $(".job-state").textContent})""")
+    assert first["asked"] == ["/plus/jobs?character=Ada&thread=t1"] or \
+        first["asked"][-1] == "/plus/jobs?character=Ada&thread=t1"
+    assert first["state"] == "Done"
+    page.wait_for_timeout(1500)
+    refreshed = page.evaluate("calls.filter((c) => c[0] === 'refresh').length")
+    assert refreshed >= 1
+    # Over and not busy: nothing more is asked.
+    count = len(page.evaluate("requests('GET', '/plus/jobs?')"))
+    page.wait_for_timeout(2500)
+    assert len(page.evaluate("requests('GET', '/plus/jobs?')")) == count
+
+
+def test_a_job_the_reply_names_before_the_server_has_it_says_starting(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j7": {"id": "j7", "state": "gone", "over": True, "outputs": []}}, "busy": False},
+        reply_with('<macro name="krea.cat">x</macro>', ["j7"])])
+    settle(page, 100)
+    assert page.evaluate("$('.job-state').textContent") == "Starting…"
+    # Nothing to press on a job the server has not made yet.
+    assert page.evaluate("$$('.job-act').length") == 0
+    page.evaluate("""() => { answers.jobs = {ok: true, busy: true, jobs: [{id: "j7", macro: "krea.cat",
+        state: "running", state_text: "Running…", seq: 2, over: false, outputs: []}]}; }""")
+    page.wait_for_timeout(2500)
+    assert page.evaluate("$('.job').dataset.state") == "running"
+
+
+def test_a_running_forge_job_shows_forges_progress_and_live_preview(page):
+    progress = []
+
+    def answer(route):
+        progress.append(json.loads(route.request.post_data))
+        route.fulfill(content_type="application/json", body=json.dumps({
+            "active": True, "queued": False, "completed": False, "progress": 0.5, "eta": 3.2,
+            "live_preview": GIF, "id_live_preview": 7, "textinfo": ""}))
+
+    page.route("**/internal/progress", answer)
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j8": job(id="j8", state="running", state_text="Running…",
+                                        task="task(plus-0123456789abcdef)", over=False)}, "busy": True},
+        reply_with('<macro name="krea.cat">x</macro>', ["j8"])])
+    page.wait_for_timeout(2000)
+    found = page.evaluate("""() => ({state: $(".job-state").textContent,
+        meter: !$(".job-meter").hidden, width: $(".job-fill").style.width,
+        preview: $(".job-preview") && $(".job-preview").getAttribute("src")})""")
+
+    assert progress and progress[0]["id_task"] == "task(plus-0123456789abcdef)"
+    assert progress[0]["live_preview"] is True and progress[0]["id_live_preview"] == -1
+    assert found["state"].startswith("50%") and "about 4 s left" in found["state"]
+    assert found["meter"] and found["width"] == "50%"
+    assert found["preview"] == GIF
+    page.wait_for_timeout(1700)
+    # The next ask names the preview it has, so the same picture is not sent again.
+    assert progress[-1]["id_live_preview"] == 7
+
+
+def test_the_at_list_offers_macros_and_enter_chooses_without_sending(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j9": job(id="j9", outputs=[{"kind": "image", "number": 5, "url": "/x"}])}},
+        reply_with('<macro name="krea.cat">x</macro>', ["j9"])])
+    settle(page, 150)
+    box = page.locator("#mc-plus-room .input")
+    box.click()
+    box.type("make it move @l")
+    settle(page, 100)
+    rows = page.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent)")
+    assert rows == ["@ltx.move"]
+    page.keyboard.press("Enter")
+    settle(page, 80)
+    assert box.input_value() == "make it move @ltx.move "
+    assert page.evaluate("$('.atlist').hidden")
+    assert not page.evaluate("calls.filter((c) => c[0] === 'submit')")
+    box.type("@")
+    settle(page, 80)
+    listed = page.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent)")
+    assert listed[:2] == ["@krea.cat", "@ltx.move"]
+    assert "@image.5" in listed and "@output.last" in listed
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Tab")
+    settle(page, 60)
+    assert box.input_value() == "make it move @ltx.move @ltx.move "
+    box.type("@zzz")
+    settle(page, 60)
+    assert page.evaluate("$('.atlist').hidden")
+    page.keyboard.press("Enter")
+    settle(page, 80)
+    # With no list, Enter is the composer's: it sends.
+    assert page.evaluate("calls.filter((c) => c[0] === 'submit').length") == 1
+
+
+def test_the_switches_and_the_pin_are_the_threads(page):
+    page.evaluate("openPlus()")
+    page.evaluate("setPlus({on: true, ask_first: false, pin: '', jobs: {}})")
+    settle(page, 150)
+    options = page.evaluate("$$('.pinned option').map((o) => [o.value, o.textContent])")
+    assert options == [["", "None"], ["krea.cat", "@krea.cat"], ["ltx.move", "@ltx.move"]]
+    page.evaluate("$$('.plusbar .switch-input')[1].click()")
+    settle(page, 120)
+    page.evaluate("""() => { const select = $('.pinned'); select.value = 'krea.cat';
+        select.dispatchEvent(new Event('change')); }""")
+    settle(page, 120)
+    saved = page.evaluate("requests('POST', '/plus/thread').map((c) => c[3])")
+    assert saved == [{"character": "Ada", "thread": "t1", "ask_first": True},
+                     {"character": "Ada", "thread": "t1", "pin": "krea.cat"}]
+    assert page.evaluate("$('.pinned').value") == "krea.cat"
+
+
+def test_a_refused_switch_says_why_and_goes_back(page):
+    page.evaluate("openPlus()")
+    page.evaluate("setPlus({on: true, ask_first: false, pin: '', jobs: {}})")
+    settle(page, 120)
+    page.evaluate("""() => { const serve = window.serve; window.serve = (m, p, b) =>
+        p === '/plus/thread' ? new Error('There is no macro called @gone.') : serve(m, p, b); }""")
+    page.evaluate("""() => { const select = $('.pinned'); select.value = 'ltx.move';
+        select.dispatchEvent(new Event('change')); }""")
+    settle(page, 150)
+    found = page.evaluate("""() => ({value: $('.pinned').value, line: $('.status .line').textContent,
+        logged: calls.filter((c) => c[0] === 'logged').map((c) => c[1])})""")
+    assert found["value"] == ""
+    assert found["line"] == "There is no macro called @gone."
+    assert found["logged"] == ["There is no macro called @gone."]
+
+
+def test_a_new_thread_here_is_a_conversation_plus_thread(page):
+    page.evaluate("openPlus()")
+    settle(page)
+    page.evaluate("$('.head .new').click()")
+    settle(page, 200)
+    found = page.evaluate("""() => ({made: calls.filter((c) => c[0] === 'create'),
+        saved: requests("POST", "/plus/thread").map((c) => c[3])})""")
+    assert found["made"] == [["create", "Ada"]]
+    assert found["saved"] == [{"character": "Ada", "thread": "t9", "on": True}]
+
+
+def test_the_paperclip_hands_the_file_to_the_panels_own(page):
+    page.evaluate("openPlus()")
+    settle(page)
+    page.locator("#mc-plus-room .file").set_input_files(files=[{
+        "name": "cat.png", "mimeType": "image/png", "buffer": b"\x89PNG\r\n\x1a\n"}])
+    settle(page, 80)
+    assert page.evaluate("calls.filter((c) => c[0] === 'picked')") == [["picked", "cat.png"]]
+
+
+def test_a_picture_of_yours_carries_its_number(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {}},
+        [{"index": 0, "role": "user", "text": "Edit this", "plus_picture": 2},
+         {"index": 1, "role": "assistant", "text": "Done."}]])
+    settle(page, 120)
+    assert page.evaluate("$('.bubble.mine .badge').textContent") == "@image.2"
+
+
+def test_the_reply_offers_copy_alone_and_copies_its_words_without_markup(page):
+    page.evaluate("""() => Object.defineProperty(navigator, "clipboard", {configurable: true, value: {
+        writeText(text) { calls.push(["copied", text]); return Promise.resolve(); }}})""")
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j1": job()}},
+        reply_with('Here.\n<macro name="krea.cat">A cat</macro>\n[@image.3 made by @krea.cat]', ["j1"])])
+    settle(page, 120)
+    assert page.evaluate("$$('.bubble.reply .actions button').map((b) => b.textContent)") == ["Copy"]
+    page.evaluate("$('.bubble.reply .actions .copy').click()")
+    settle(page, 120)
+    copied = page.evaluate("calls.filter((c) => c[0] === 'copied').map((c) => c[1])")
+    assert copied == ["Here.\n`@krea.cat`"]
+
+
+def test_the_menu_offers_snapshot_on_the_three_tabs_and_nowhere_else(page):
+    found = page.evaluate("""() => { const shell = {groupLabel: (t) => { const n = document.createElement('div');
+            n.textContent = t; return n; }, closeMenu() {}};
+        const on = (w) => forgeAssistant.plus.menuItems(shell, w).map((n) => n.textContent);
+        return {t2i: on('tab_txt2img'), i2i: on('tab_img2img'), wangp: on('tab_wangp'),
+                extras: on('tab_extras'), none: on('')}; }""")
+
+    assert found["t2i"][0] == "Macros"
+    assert found["t2i"][1].startswith("Snapshot as macro")
+    assert "Txt2Img" in found["t2i"][1]
+    assert found["i2i"][1].startswith("Snapshot as macro") and "Img2Img" in found["i2i"][1]
+    assert "WanGP" in found["wangp"][1]
+    assert found["extras"] == [] and found["none"] == []
+
+
+SNAPSHOT = {"ok": True, "preview": "p1", "target": "txt2img", "target_label": "Txt2Img",
+            "family": "krea2", "family_label": "Krea 2", "stitch": False,
+            "kinds": [{"value": "image", "label": "New picture"}], "kind": "image",
+            "name": "krea2.picture", "guides": {"image": "Krea's guide."}, "size_modes": False,
+            "prompt": "a cat", "size": {"width": 1024, "height": 1024},
+            "loras": [{"name": "fluffy", "weight": 0.7}], "model_label": "krea2.safetensors"}
+
+
+def test_snapshot_presses_the_capture_and_saves_the_form(page):
+    page.evaluate("""(answer) => { answers.snapshot = answer;
+        const box = document.querySelector('#mc-plus-capture-token textarea');
+        document.querySelector('#mc-plus-capture-txt2img button').addEventListener('click', () =>
+            calls.push(['captured', box.value])); }""", SNAPSHOT)
+    page.evaluate("forgeAssistant.plus.snapshot('txt2img')")
+    settle(page, 200)
+    found = page.evaluate("""() => { const sheet = document.querySelector('.mc-sheet-plus');
+        return {asked: requests('POST', '/plus/snapshot').map((c) => c[3]),
+                captured: calls.filter((c) => c[0] === 'captured').map((c) => c[1]),
+                name: sheet.querySelector('.mc-plus-name input').value,
+                facts: [...sheet.querySelectorAll('.mc-plus-fact')].map((n) => n.textContent),
+                guide: sheet.querySelector('.mc-plus-guide').value,
+                loras: [...sheet.querySelectorAll('.mc-plus-lora-name')].map((n) => n.value)}; }""")
+
+    assert len(found["asked"]) == 1 and found["asked"][0]["source"] == "txt2img"
+    token = found["asked"][0]["token"]
+    assert len(token) == 32 and found["captured"] == [token]
+    assert found["name"] == "krea2.picture"
+    assert found["facts"] == ["krea2.safetensors", "Krea 2", "Txt2Img"]
+    assert found["guide"] == "Krea's guide."
+    assert found["loras"] == ["fluffy"]
+    page.locator(".mc-sheet-plus .mc-plus-name input").fill("krea.portrait")
+    page.locator(".mc-sheet-plus .mc-sheet-save").click()
+    settle(page, 200)
+    saved = page.evaluate("requests('POST', '/plus/macros').filter((c) => c[2] === '/plus/macros')"
+                          ".map((c) => c[3])")
+    assert saved == [{"preview": "p1", "name": "krea.portrait", "label": "", "kind": "image",
+                      "prompt": {"mode": "model", "text": "a cat"},
+                      "size": {"width": 1024, "height": 1024, "mode": "fixed"},
+                      "loras": [{"name": "fluffy", "weight": 0.7}], "guide": "Krea's guide."}]
+    assert page.evaluate("document.querySelector('.mc-sheet-plus')") is None
+
+
+def test_a_refused_snapshot_says_why_on_the_sheet_and_in_the_log(page):
+    page.evaluate("""() => { const serve = window.serve; window.serve = (m, p, b) => p === '/plus/snapshot'
+        ? new Error('Macros are made of MOSS-Image or Krea 2, and the loaded checkpoint is neither.')
+        : serve(m, p, b); }""")
+    page.evaluate("forgeAssistant.plus.snapshot('txt2img')")
+    settle(page, 200)
+    found = page.evaluate("""() => ({said: document.querySelector('.mc-sheet-plus .mc-sheet-message').textContent,
+        logged: calls.filter((c) => c[0] === 'logged').map((c) => c[1])})""")
+    assert found["said"].startswith("Macros are made of MOSS-Image or Krea 2")
+    assert found["logged"] == [found["said"]]
+
+
+def test_a_tab_whose_capture_is_not_on_the_page_is_refused_without_asking(page):
+    # The page carries Txt2Img's capture alone: Img2Img's Generate was not found when
+    # LLM Studio was built, or LLM Studio's tab is not on the page.
+    page.evaluate("() => { forgeAssistant.plus.snapshot('img2img'); }")
+    settle(page, 200)
+    found = page.evaluate("""() => ({said: document.querySelector('.mc-sheet-plus .mc-sheet-message').textContent,
+        asked: requests('POST', '/plus/snapshot').length,
+        logged: calls.filter((c) => c[0] === 'logged').map((c) => c[1])})""")
+    assert found["said"].startswith("Conversation+'s capture of Img2Img is not on this page.")
+    assert "LLM Studio's tab" in found["said"]
+    assert found["asked"] == 0
+    assert found["logged"] == [found["said"]]
+
+
+def test_the_manager_lists_edits_and_deletes_macros(page):
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    found = page.evaluate("""() => { const sheet = document.querySelector('.mc-sheet-plus');
+        return {names: [...sheet.querySelectorAll('.mc-plus-macro-name')].map((n) => n.textContent),
+                facts: [...sheet.querySelectorAll('.mc-plus-macro-facts')].map((n) => n.textContent),
+                from: [...sheet.querySelectorAll('[data-source]')].map((n) => [n.textContent, n.disabled])}; }""")
+    assert found["names"] == ["@krea.cat", "@ltx.move"]
+    assert found["facts"][0] == "Krea 2 · New picture · Txt2Img"
+    assert found["from"] == [["Txt2Img", False], ["Img2Img", True], ["WanGP", False]]
+
+    page.locator(".mc-sheet-plus .mc-plus-edit").first.click()
+    settle(page, 150)
+    editor = page.locator(".mc-sheet-plus").last
+    assert editor.locator(".mc-plus-name input").input_value() == "krea.cat"
+    assert editor.locator(".mc-plus-lora-weight").input_value() == "0.8"
+    editor.locator(".mc-plus-field input.mc-plus-input").nth(1).fill("Cats, any light")
+    editor.locator(".mc-sheet-save").click()
+    settle(page, 200)
+    updated = page.evaluate("requests('POST', '/plus/macros/').map((c) => [c[2], c[3].label, c[3].size])")
+    assert updated == [["/plus/macros/m000000000001", "Cats, any light",
+                        {"width": 1024, "height": 768, "mode": "fixed"}]]
+
+    page.locator(".mc-sheet-plus .mc-plus-delete").first.click()
+    settle(page, 100)
+    page.locator(".mc-sheet-plus .mc-sheet-discard").click()
+    settle(page, 200)
+    assert page.evaluate("requests('DELETE', '/plus/macros/').map((c) => c[2])") == [
+        "/plus/macros/m000000000001"]
+
+
+def test_an_edited_macro_closed_unsaved_is_asked_about(page):
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    page.locator(".mc-sheet-plus .mc-plus-edit").first.click()
+    settle(page, 150)
+    editor = page.locator(".mc-sheet-plus").last
+    editor.locator(".mc-plus-guide").fill("A new guide.")
+    editor.locator(".mc-plus-cancel").click()
+    settle(page, 100)
+    assert page.locator(".mc-sheet-confirm").last.is_visible()
+    page.locator(".mc-sheet-confirm").last.locator(".mc-sheet-discard").click()
+    settle(page, 150)
+    assert page.locator(".mc-sheet-plus").count() == 1
+    assert page.evaluate("requests('POST', '/plus/macros/')") == []
+
+
+def test_leaving_the_screen_stops_saying_it_is_on_screen(page):
+    page.evaluate("openPlus()")
+    settle(page)
+    page.evaluate("document.getElementById('mc-plus-holder').style.display = 'none'")
+    settle(page, 150)
+    assert page.evaluate("calls.filter((c) => c[0] === 'plusShown')") == [["plusShown", True],
+                                                                           ["plusShown", False]]
+
+
+def test_nothing_is_asked_while_the_room_is_off_screen(page):
+    progress = []
+
+    def answer(route):
+        progress.append(1)
+        route.fulfill(content_type="application/json", body=json.dumps({"active": True, "progress": 0.2}))
+
+    page.route("**/internal/progress", answer)
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j13": job(id="j13", state="running", state_text="Running…",
+                                         task="task(plus-0000000000000013)", over=False)}, "busy": True},
+        reply_with('<macro name="krea.cat">x</macro>', ["j13"])])
+    page.evaluate("""() => { answers.jobs = {ok: true, busy: true,
+        jobs: [Object.assign({}, fake.view.conversation.plus.jobs.j13)]}; }""")
+    page.wait_for_timeout(2300)
+    assert page.evaluate("requests('GET', '/plus/jobs?').length") >= 1 and progress
+    page.evaluate("document.getElementById('mc-plus-holder').style.display = 'none'")
+    settle(page, 150)
+    asked, shown = page.evaluate("requests('GET', '/plus/jobs?').length"), len(progress)
+    # Drawn again while away: still nothing is asked.
+    page.evaluate("setPlus(fake.view.conversation.plus)")
+    page.wait_for_timeout(2600)
+    assert page.evaluate("requests('GET', '/plus/jobs?').length") == asked
+    assert len(progress) == shown
+
+
+def test_a_jobs_note_says_why_its_draft_ran_as_written(page):
+    note = "Its draft ran as written: the model did not answer in time."
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j10": job(id="j10", note=note),
+                              "j11": job(id="j11", state="proposed", state_text="Waiting for Run",
+                                         refine=True, over=False, note=note)}},
+        reply_with('<macro name="krea.cat">x</macro> <macro name="krea.cat">y</macro>', ["j10", "j11"])])
+    settle(page, 120)
+    notes = page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-note')].map((n) => n.textContent))")
+
+    assert notes[0] == [note]
+    # Waiting for Run, the card says what Run will do, never what a run did.
+    assert note not in notes[1] and notes[1][0].startswith("A draft: Run writes it out")
+
+
+def test_conversation_plus_threads_are_marked_in_the_thread_list(page):
+    page.evaluate("window.plusThreads = ['t2']")
+    page.evaluate("openPlus()")
+    settle(page, 150)
+    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["Cats", "＋ Dogs"]
+    page.evaluate("setPlus({on: true, jobs: {}})")
+    settle(page, 120)
+    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["＋ Cats", "＋ Dogs"]
+
+
+def test_a_busy_thread_is_asked_after_before_any_job_is_known(page):
+    page.evaluate("openPlus()")
+    page.evaluate("() => { answers.jobs = {ok: true, jobs: [], busy: true}; }")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {}, "busy": True}, reply_with("Making it.", [])])
+    page.wait_for_timeout(4600)
+    # Once as it came on screen, and again every two seconds while the thread is busy.
+    assert page.evaluate("requests('GET', '/plus/jobs?').length") >= 2
+
+
+def test_another_characters_conversation_plus_threads_are_read_when_it_is_chosen(page):
+    page.evaluate("window.plusThreads = ['t2']")
+    page.evaluate("openPlus()")
+    settle(page, 150)
+    page.evaluate("""() => { window.plusThreads = ['t3'];
+        const view = fake.view;
+        view.selection = {character: "Bob", thread: "t4", epoch: "e4"};
+        view.characters = ["Ada", "Bob"];
+        view.conversation = {conversation: {character: "Bob", thread_id: "t4", title: "Fish", revision: "rb"},
+            messages: [], threads: [{thread_id: "t3", title: "Birds"}, {thread_id: "t4", title: "Fish"}],
+            plus: {on: false}};
+        fake.announce(); }""")
+    settle(page, 200)
+    asked = page.evaluate("requests('GET', '/plus/threads').map((c) => c[2])")
+    assert asked[-1] == "/plus/threads?character=Bob"
+    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["＋ Birds", "Fish"]
+
+
+def test_a_switch_shows_what_was_asked_while_its_answer_is_on_its_way(page):
+    page.evaluate("openPlus()")
+    page.evaluate("setPlus({on: true, ask_first: false, pin: '', jobs: {}})")
+    settle(page, 150)
+    page.evaluate("window.hold = '/plus/thread'")
+    page.evaluate("$$('.plusbar .switch-input')[1].click()")
+    settle(page, 150)
+    shown = "(() => { const ask = $$('.plusbar .switch-input')[1]; return [ask.checked, ask.disabled]; })()"
+    # As asked, and not pressable again until the server has answered.
+    assert page.evaluate(shown) == [True, True]
+    page.evaluate("window.hold = ''; window.release()")
+    settle(page, 150)
+    assert page.evaluate(shown) == [True, False]
+
+
+def test_an_answer_older_than_the_card_never_takes_it_back(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j12": job(id="j12", seq=5)}, "busy": True},
+        reply_with('<macro name="krea.cat">x</macro>', ["j12"])])
+    page.evaluate("""() => { answers.jobs = {ok: true, busy: false, jobs: [{id: "j12", macro: "krea.cat",
+        state: "running", state_text: "Running…", seq: 3, over: false, outputs: []}]}; }""")
+    page.wait_for_timeout(2500)
+    assert page.evaluate("requests('GET', '/plus/jobs?').length") >= 1
+    assert page.evaluate("$('.job').dataset.state") == "done"
+
+
+def test_a_pin_to_a_macro_no_longer_kept_still_shows_what_is_pinned(page):
+    page.evaluate("openPlus()")
+    page.evaluate("setPlus({on: true, ask_first: false, pin: 'gone.macro', jobs: {}})")
+    settle(page, 150)
+    found = page.evaluate("({options: $$('.pinned option').map((o) => o.value), value: $('.pinned').value})")
+    assert found["options"] == ["", "krea.cat", "ltx.move", "gone.macro"]
+    assert found["value"] == "gone.macro"
+
+
+def test_with_no_macros_the_banner_says_how_to_make_one(page):
+    page.evaluate("window.MACROS = []")
+    page.evaluate("openPlus()")
+    page.evaluate("setPlus({on: true, jobs: {}})")
+    settle(page, 150)
+    found = page.evaluate("""() => ({text: $(".banner").hidden ? "" : $(".banner-text").textContent,
+        offers: $$(".banner .banner-act").filter((n) => !n.hidden).map((n) => n.textContent)})""")
+    assert found["text"].startswith("No macros yet.")
+    assert found["offers"] == ["Macros…"]
+
+
+EDIT_SNAPSHOT = dict(SNAPSHOT, kinds=[{"value": "edit", "label": "Picture edit"}], kind="edit",
+                     stitch=True, name="krea2.edit")
+
+
+def test_the_form_saves_a_name_as_it_is_called_and_a_pictures_shape(page):
+    page.evaluate("(answer) => { answers.snapshot = answer; }", EDIT_SNAPSHOT)
+    page.evaluate("forgeAssistant.plus.snapshot('txt2img')")
+    settle(page, 200)
+    sheet = page.locator(".mc-sheet-plus")
+    sheet.locator(".mc-plus-name input").fill("@Krea.Portrait ")
+    shape = sheet.locator(".mc-plus-size input[type=checkbox]").nth(1)
+    assert shape.is_enabled()
+    shape.check()
+    sheet.locator(".mc-sheet-save").click()
+    settle(page, 200)
+    saved = page.evaluate("requests('POST', '/plus/macros').filter((c) => c[2] === '/plus/macros')"
+                          ".map((c) => c[3])")
+    assert saved[0]["name"] == "krea.portrait"
+    assert saved[0]["kind"] == "edit"
+    assert saved[0]["size"] == {"width": 1024, "height": 1024, "mode": "picture"}
+
+
+def test_references_are_newest_first_and_a_names_start_comes_first(page):
+    found = page.evaluate("""() => {
+        const plus = forgeAssistant.plus;
+        const view = {conversation: {messages: [
+            {role: "user", plus_picture: 2},
+            {role: "assistant", plus_jobs: ["a", "b"]}]}};
+        const jobs = new Map([["a", {id: "a", macro: "krea.cat", outputs: [{kind: "image", number: 5}]}],
+                              ["b", {id: "b", macro: "ltx.move", outputs: [{kind: "video", number: 6}]}]]);
+        return {refs: plus.referencesOf(view, jobs).map((r) => [r.name, r.detail]),
+                rows: plus.atMatches("m", [{name: "ltx.move"}, {name: "moss.cat"}], []).map((r) => r.name)};
+    }""")
+    assert found["refs"] == [["output.last", "The newest picture"], ["video.6", "Made by @ltx.move"],
+                             ["image.5", "Made by @krea.cat"], ["image.2", "Your picture"]]
+    assert found["rows"] == ["moss.cat", "ltx.move"]
+
+
+def test_a_wangp_snapshot_saves_wangps_form_first(page):
+    answer = dict(SNAPSHOT, target="wangp", target_label="WanGP", family="ltx23", family_label="LTX 2.3",
+                  kinds=[{"value": "video", "label": "New video"},
+                         {"value": "frame_video", "label": "Video from a first frame"}],
+                  kind="frame_video", name="ltx23.video", model_label="LTX 2.3 Distilled", size=None, loras=[])
+    page.evaluate("""(answer) => { answers.snapshot = answer;
+        window.minipaintWanGP = {saveForSend(reason) { calls.push(["saved form", reason]);
+                                                       return Promise.resolve({ok: true}); }}; }""", answer)
+    page.evaluate("forgeAssistant.plus.snapshot('wangp')")
+    settle(page, 200)
+    order = page.evaluate("""() => calls.filter((c) => c[0] === 'saved form' || (c[0] === 'request'
+        && c[2] === '/plus/snapshot')).map((c) => c[0] === 'request' ? ['asked', c[3]] : c)""")
+    assert order == [["saved form", "snapshot as macro"], ["asked", {"source": "wangp"}]]
+    kinds = page.evaluate("[...document.querySelectorAll('.mc-sheet-plus .mc-plus-select option')]"
+                          ".map((o) => o.value)")
+    assert kinds == ["video", "frame_video"]
+    assert page.evaluate("document.querySelector('.mc-sheet-plus .mc-plus-select').value") == "frame_video"
