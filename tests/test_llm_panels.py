@@ -2205,11 +2205,13 @@ class TestTheComposer:
 
     def test_emptying_the_chip_takes_it_out_of_the_layout(self):
         """The component draws its own ✕. What that leaves behind is a slot with
-        nothing in it, which is a slot that should not be there."""
-        chip, note = mc_llm_chat_panel._cleared_attachment()
+        nothing in it, which is a slot that should not be there -- and a clip the
+        chip showed (docs/07 §66.5) is no longer sent either."""
+        chip, note, clip = mc_llm_chat_panel._cleared_attachment()
 
         assert chip.get("visible") is False
         assert "Ready" in note
+        assert clip == ""
 
     def test_the_paperclip_warns_before_a_message_is_written(self, store, monkeypatch):
         """Whether a picture can be sent depends on the model running, and

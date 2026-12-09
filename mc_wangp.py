@@ -154,6 +154,9 @@ TURNS_MODULE = "minipaint_neo.wangp.turns"
 RUNTIME_MODULE = "minipaint_neo.wangp.runtime"
 CONFIG_MODULE = "minipaint_neo.wangp.config"
 CONTROL_MODULE = "minipaint_neo.wangp.control"
+STUDIO_MODULE = "minipaint_neo.wangp.studio"
+"""Mini Paint NEO's answer to which file WanGP's gallery video is (bridge 1.21.0):
+``video_file(src)``, read by name as the presence report is."""
 
 THREADS_FLAG = "--threads"
 THREADS_BATCH_FLAG = "--threads-batch"
@@ -459,6 +462,44 @@ def _turns():
     except Exception:
         logger.debug("Model Chain: Mini Paint offers no card lease (bridge 1.12.0 needed)",
                      exc_info=True)
+        return None
+
+
+_studio_seam: dict = {"module": None}
+"""Test seam: an object standing in for ``minipaint_neo.wangp.studio``."""
+
+
+def use_studio(module) -> None:
+    """Answer the studio's questions from ``module`` instead of Mini Paint. ``None``
+    restores it."""
+    _studio_seam["module"] = module
+
+
+def studio_video_file(src: str):
+    """The file in WanGP's outputs folder its gallery plays at ``src``, or ``None``.
+
+    Mini Paint NEO's to answer (``minipaint_neo.wangp.studio.video_file``, bridge
+    1.21.0): the address only names a video, and only one in WanGP's outputs is
+    ever the answer, so no page can have a file read by naming its path. A Mini
+    Paint without the module -- older than 1.21.0 -- answers nothing.
+    """
+    module = _studio_seam["module"]
+    if module is None:
+        if PACKAGE not in sys.modules:
+            return None
+        try:
+            module = importlib.import_module(STUDIO_MODULE)
+        except Exception:
+            logger.debug("Model Chain: Mini Paint has no studio module (bridge 1.21.0 needed)",
+                         exc_info=True)
+            return None
+    resolve = getattr(module, "video_file", None)
+    if not callable(resolve):
+        return None
+    try:
+        return resolve(str(src or ""))
+    except Exception:
+        logger.debug("Model Chain: Mini Paint could not find WanGP's video", exc_info=True)
         return None
 
 

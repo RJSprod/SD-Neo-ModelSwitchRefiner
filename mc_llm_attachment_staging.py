@@ -102,12 +102,16 @@ class Staged:
     height: int = 0
     kind: str = ""
     image: object = None
+    video: object = None
+    """A cut video clip (:class:`mc_llm_video.Clip`) in place of a picture: what
+    :func:`stage_video` keeps. A message it is sent with keeps the clip's sheet
+    as its picture and the clip beside it (:func:`mc_llm_video.keep`)."""
     created: float = field(default_factory=time.time)
     pinned_by: str = ""
 
     @property
     def ready(self) -> bool:
-        return self.state == READY and self.image is not None
+        return self.state == READY and (self.image is not None or self.video is not None)
 
     def describe(self) -> dict:
         found = {"token": self.token, "name": self.name, "state": self.state,
@@ -115,6 +119,8 @@ class Staged:
                  "created": self.created}
         if self.reason:
             found["reason"] = self.reason
+        if self.video is not None and hasattr(self.video, "describe"):
+            found["video"] = self.video.describe()
         return found
 
 
@@ -162,6 +168,37 @@ def stage(raw: bytes, name: str = "", scope: str = "local") -> Staged:
         _bound_locked(found.scope)
         _staged[found.token] = found
     return found
+
+
+def stage_video(clip, name: str = "", scope: str = "local") -> Staged:
+    """Keep a cut video clip until a message is sent with it. Returns its record.
+
+    The clip is already checked, decoded and written by :mod:`mc_llm_video`;
+    what is staged is its folder, ready, under a token a composer sends as it
+    sends a picture's.
+    """
+    found = Staged(token=secrets.token_urlsafe(18), name=_clean(name), scope=str(scope or ""),
+                   state=READY, kind="VIDEO", video=clip,
+                   width=int(getattr(clip, "width", 0) or 0),
+                   height=int(getattr(clip, "height", 0) or 0))
+    with _guard:
+        _expire_locked()
+        _bound_locked(found.scope)
+        _staged[found.token] = found
+    return found
+
+
+def _let_go(found: Staged | None) -> None:
+    """A staged clip's folder removed, once nothing will send it."""
+    clip = getattr(found, "video", None) if found is not None else None
+    if clip is None:
+        return
+    try:
+        import mc_llm_video
+
+        mc_llm_video.forget_clip(clip)
+    except Exception:
+        logger.debug("Model Chain: could not remove a staged video clip", exc_info=True)
 
 
 def _clean(name: str) -> str:
@@ -285,21 +322,28 @@ def consume(token: str) -> None:
         if found is None:
             return
         found.image = None
+        # A clip is moved into the thread's folder when it is kept
+        # (mc_llm_video.keep); what is left of its staging folder goes.
+        clip, found.video = found.video, None
         found.state = REMOVED
         found.reason = "used"
+    if clip is not None:
+        _let_go(Staged(token="", video=clip))
 
 
 def discard(token: str) -> bool:
     """Remove a staged picture because somebody took it off the message."""
     with _guard:
-        return _staged.pop(str(token or ""), None) is not None
+        found = _staged.pop(str(token or ""), None)
+    _let_go(found)
+    return found is not None
 
 
 def _expire_locked() -> None:
     now = time.time()
     for token in [token for token, found in _staged.items()
                   if not found.pinned_by and now - found.created > STAGING_TTL]:
-        _staged.pop(token, None)
+        _let_go(_staged.pop(token, None))
 
 
 def _bound_locked(scope: str) -> None:
@@ -308,7 +352,7 @@ def _bound_locked(scope: str) -> None:
     if len(mine) <= MAX_PER_SCOPE:
         return
     for token, _ in sorted(mine, key=lambda row: row[1].created)[:len(mine) - MAX_PER_SCOPE]:
-        _staged.pop(token, None)
+        _let_go(_staged.pop(token, None))
 
 
 def expire() -> int:
@@ -322,7 +366,10 @@ def expire() -> int:
 def reset() -> None:
     """Drop everything staged. For the tests, and for a UI reload."""
     with _guard:
+        dropped = list(_staged.values())
         _staged.clear()
+    for found in dropped:
+        _let_go(found)
 
 
 def pending() -> list:

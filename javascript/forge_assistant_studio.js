@@ -33,7 +33,12 @@
 //   the newest reply, and on an older one when it is tapped;
 // * Show the model: None, or one of WanGP's frames and references. One
 //   picture at most goes with a message, the one chosen; None until one is,
-//   and the choice is kept in this browser;
+//   and the choice is kept in this browser. And Video…, while WanGP's gallery
+//   shows a video (Mini Paint's bridge 1.21.0, `minipaintWanGP.studioVideo()`;
+//   asked on 2026-12-09, "choose the video currently selected in gallery as
+//   input for the LLM"): the part of it the model is shown chosen and cut in
+//   the trimmer (mc_video_trimmer.js) and attached to the next message, shown
+//   over the composer with a ✕ until it is sent;
 // * a composer: Enter sends, Shift+Enter is a new line, and Send is Stop
 //   while a reply is on its way.
 //
@@ -182,6 +187,14 @@
         return found;
     }
 
+    /** The gallery's video as the tab answers it, kept to its shape. */
+    function videoFrom(item) {
+        if (!item || typeof item !== "object" || typeof item.src !== "string" || !item.src) return null;
+        const seconds = Number(item.seconds);
+        return {src: item.src, name: String(item.name || "").slice(0, 120),
+                seconds: isFinite(seconds) && seconds > 0 ? seconds : 0};
+    }
+
     /** A name for the picture's file, for the upload: the address's own when
      *  it names an image, else one that says what it was. */
     function pictureName(picture) {
@@ -210,6 +223,8 @@
         this.pressing = false;
         this.pictures = [];
         this.picturesKey = "";
+        // The video WanGP's gallery shows, `{src, name, seconds}`, or null.
+        this.galleryVideo = null;
         this.timer = 0;
         this.choice = stored(CHOICE_KEY, "none");
         // What this view last sent with a message, per conversation: the
@@ -368,6 +383,11 @@
         pictures.setAttribute("aria-label", "The picture the model is shown with your message");
         pictures.hidden = true;
 
+        // What the next message carries -- a clip cut from WanGP's video, or a
+        // picture attached in the panel -- with its ✕.
+        const attached = make(doc, "div", "attached");
+        attached.hidden = true;
+
         const composer = make(doc, "div", "composer");
         const input = make(doc, "textarea", "input");
         input.rows = 1;
@@ -382,11 +402,12 @@
         shell.appendChild(jump);
         shell.appendChild(status);
         shell.appendChild(pictures);
+        shell.appendChild(attached);
         shell.appendChild(composer);
         root.appendChild(shell);
 
         this.nodes = {shell, who, threads, fresh, transcript, jump, status, line, retry, bar,
-                      fill, pictures, input, send};
+                      fill, pictures, attached, input, send};
         this.wire();
     };
 
@@ -423,10 +444,25 @@
             if (store) this.send(store.snapshot());
         });
         this.on(nodes.pictures, "click", (event) => {
-            const chip = event.target && typeof event.target.closest === "function"
-                ? event.target.closest("[data-choice]") : null;
+            const closest = (selector) => event.target && typeof event.target.closest === "function"
+                ? event.target.closest(selector) : null;
+            const video = closest("[data-video]");
+            if (video) {
+                if (!video.disabled) this.chooseVideo();
+                return;
+            }
+            const chip = closest("[data-choice]");
             if (!chip || chip.disabled) return;
             this.choose(chip.getAttribute("data-choice"));
+        });
+        this.on(nodes.attached, "click", (event) => {
+            const drop = event.target && typeof event.target.closest === "function"
+                ? event.target.closest("[data-drop]") : null;
+            if (!drop || !this.view) return;
+            const shell = NS.shell;
+            if (shell && typeof shell.dropAttachment === "function") {
+                shell.dropAttachment(conversationKey(this.view));
+            }
         });
         // The transcript: a tap on a reply shows its actions; a press on an
         // action does it; a scroll is the reader's only under their hand.
@@ -477,6 +513,7 @@
         this.renderHead(view);
         this.renderTranscript(view);
         this.renderStatus(view);
+        this.renderAttached(view);
         this.renderComposer(view);
         this.renderPictures(view);
     };
@@ -1016,7 +1053,8 @@
                     kind: "warn"};
         }
         if (view.draft && view.draft.attachment) {
-            return {note: "A picture is already attached to this message, so the " + label
+            const what = view.draft.attachment.kind === "video" ? "A video" : "A picture";
+            return {note: what + " is already attached to this message, so the " + label
                 + " was not added.", kind: "info"};
         }
         const key = conversationKey(view);
@@ -1243,10 +1281,18 @@
             list = [];
         }
         const found = picturesFrom(list);
-        const key = JSON.stringify(found.map((picture) => [picture.choice, picture.label, picture.src]));
+        let video = null;
+        try {
+            video = videoFrom(api && typeof api.studioVideo === "function" ? api.studioVideo() : null);
+        } catch (error) {
+            video = null;
+        }
+        const key = JSON.stringify([found.map((picture) => [picture.choice, picture.label, picture.src]),
+                                    video ? [video.src, video.seconds] : null]);
         if (key === this.picturesKey) return;
         this.picturesKey = key;
         this.pictures = found;
+        this.galleryVideo = video;
         if (this.view) {
             this.renderPictures(this.view);
             this.paintSend(this.view);
@@ -1281,8 +1327,9 @@
         if (row.dataset.drawn === key) return;
         row.dataset.drawn = key;
         while (row.firstChild) row.removeChild(row.firstChild);
-        row.hidden = !this.pictures.length;
-        if (!this.pictures.length) return;
+        const video = this.galleryVideo;
+        row.hidden = !this.pictures.length && !video;
+        if (row.hidden) return;
         const doc = this.doc;
         row.appendChild(make(doc, "span", "label", "Show the model"));
         const chip = (choice, label, picture) => {
@@ -1302,9 +1349,79 @@
             node.appendChild(make(doc, "span", "", label));
             row.appendChild(node);
         };
-        chip("none", "None", null);
-        this.pictures.forEach((picture) => chip(picture.choice, picture.label, picture));
+        if (this.pictures.length) {
+            chip("none", "None", null);
+            this.pictures.forEach((picture) => chip(picture.choice, picture.label, picture));
+        }
+        if (video) {
+            // Not one of the choices: a press opens the trimmer, and what it
+            // cuts is attached to the next message (`chooseVideo`).
+            const node = button(doc, "chip video", undefined, "Choose a part of the video WanGP's gallery "
+                + "shows, to send with your next message");
+            node.setAttribute("data-video", "1");
+            node.disabled = blind;
+            node.appendChild(make(doc, "span", "play", "\u25b6"));
+            node.appendChild(make(doc, "span", "", "Video\u2026"));
+            row.appendChild(node);
+        }
         if (blind) row.appendChild(make(doc, "span", "note", "The model running cannot see pictures."));
+    };
+
+    /** Video…: the part of WanGP's video the model is shown, chosen and cut in
+     *  the trimmer and attached to the next message (the panel's own
+     *  `stageVideo`, so it is the draft's attachment the panel sends too). */
+    Studio.prototype.chooseVideo = function () {
+        const video = this.galleryVideo;
+        const shell = NS.shell;
+        if (!video) return Promise.resolve(null);
+        if (!shell || typeof shell.stageVideo !== "function") {
+            this.tell("WanGP's video could not be attached here.", "warn");
+            return Promise.resolve(null);
+        }
+        // The trimmer's subtitle: the file's name where the tab gave one.
+        const label = video.name ? "WanGP's video \u00b7 " + video.name : "WanGP's video";
+        return Promise.resolve(shell.stageVideo({wangp: {src: video.src, seconds: video.seconds},
+                                                 name: video.name || "WanGP's video", label},
+                                                (text, kind) => this.tell(text, kind)))
+            .then((attached) => {
+                if (attached && this.nodes.input) {
+                    try { this.nodes.input.focus({preventScroll: true}); } catch (error) { /* fine */ }
+                }
+                return attached;
+            });
+    };
+
+    /** What the next message carries, over the composer: a clip cut from a
+     *  video, or a picture attached in the panel, with a ✕ that takes it off. */
+    Studio.prototype.renderAttached = function (view) {
+        const row = this.nodes.attached;
+        if (!row) return;
+        const attachment = view && view.draft ? view.draft.attachment : null;
+        const key = attachment ? JSON.stringify([attachment.localId || attachment.token || "", attachment.state,
+                                                 attachment.kind || ""]) : "";
+        if (row.dataset.drawn === key) return;
+        row.dataset.drawn = key;
+        while (row.firstChild) row.removeChild(row.firstChild);
+        row.hidden = !attachment;
+        if (!attachment) return;
+        const doc = this.doc;
+        const video = attachment.kind === "video";
+        row.setAttribute("data-kind", video ? "video" : "picture");
+        if (attachment.preview) {
+            const thumb = make(doc, "img", "thumb");
+            thumb.alt = "";
+            thumb.src = attachment.preview;
+            row.appendChild(thumb);
+        }
+        const words = video && typeof NS.videoWords === "function" ? NS.videoWords(attachment)
+            : (attachment.state === "ready" ? (attachment.name || "A picture") : (attachment.state === "failed"
+                ? (attachment.reason || "That picture could not be used.") : "Attaching\u2026"));
+        row.appendChild(make(doc, "span", "words", (video ? "With your next message: " : "Attached: ") + words));
+        const drop = button(doc, "drop", "\u2715", video ? "Take the video off this message"
+            : "Take the picture off this message");
+        drop.setAttribute("aria-label", video ? "Remove the attached video" : "Remove the attached picture");
+        drop.setAttribute("data-drop", "1");
+        row.appendChild(drop);
     };
 
     // -- styles ---------------------------------------------------------------------- //
@@ -1413,6 +1530,14 @@
         "  font-size: 0.85em; }",
         ".chip[aria-checked=\"true\"] { border-color: var(--color-accent, currentColor); font-weight: 600; }",
         ".chip .thumb { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; margin-left: -4px; }",
+        ".chip.video .play { font-size: 0.75em; }",
+        ".attached { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; padding: 3px 6px;",
+        "  border-radius: 8px; border: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.35));",
+        "  font-size: 0.85em; }",
+        ".attached .thumb { height: 28px; width: auto; max-width: 64px; object-fit: cover; border-radius: 4px; }",
+        ".attached .words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+        ".attached .drop { flex: 0 0 auto; cursor: pointer; border: 0; background: transparent; min-width: 28px;",
+        "  min-height: 28px; border-radius: 999px; }",
         ".composer { display: flex; align-items: flex-end; gap: 6px; flex: 0 0 auto; }",
         ".input { flex: 1 1 auto; min-width: 0; resize: none; overflow-y: hidden; line-height: 1.4;",
         "  padding: 8px 12px; border-radius: 14px; outline: none;",

@@ -32,6 +32,7 @@ import mc_infotext
 import mc_literal_report
 import mc_llm_conversation_api
 import mc_llm_instructions_api
+import mc_llm_video_api
 import mc_llm_conversation_startup
 import mc_llm_paths
 import mc_llm_runtime
@@ -4588,6 +4589,9 @@ try:
     # (mcSheet.systemPrompt): LLM Studio's MiniMax workspace, Mini Paint's
     # Clipboard and its Send to WanGP popup (mc_llm_instructions).
     script_callbacks.on_app_started(mc_llm_instructions_api.install)
+    # A video in a conversation: a source sent up, a clip cut from it, beside
+    # the conversation's routes and behind their key (mc_llm_video).
+    script_callbacks.on_app_started(mc_llm_video_api.install)
     script_callbacks.on_app_started(mc_llm_conversation_startup.on_app_started)
     # The theme's palette is the host's theme object, read when the page is
     # built, so it is installed just before that -- and the user's Lobe

@@ -429,6 +429,12 @@ def build() -> dict:
                                      elem_id=ui.ident("chat", "paste-token"))
             paste_now = gr.Button("Attach the pasted picture", visible=False,
                                   elem_id=ui.ident("chat", "paste-now"))
+            # A video's clip, cut in the browser's trimmer (mc_video_trimmer.js)
+            # and handed over through the same bridge: the chip then shows the
+            # clip's contact sheet, and this is what Send sends in its place.
+            # Emptied when the chip is given another picture or emptied by hand;
+            # a token the chip no longer shows is read as nothing at Send.
+            video_token = gr.State("")
             # The presentation settings, as custom properties. A stylesheet
             # variable rather than a class per value: changing the column or the
             # bubble width reloads nothing, resets no scroll and interrupts no
@@ -1572,10 +1578,13 @@ def build() -> dict:
     open_now.click(fn=_open_from_event, inputs=[character, open_at, search],
                    outputs=[threads, thread_state] + view, queue=False)
     paste_now.click(fn=_attach_staged, inputs=[paste_token],
-                    outputs=[attachment, status], queue=False)
+                    outputs=[attachment, status, video_token], queue=False)
 
     attach.click(fn=_offer_attachment, outputs=[attachment, status], queue=False)
-    attachment.clear(fn=_cleared_attachment, outputs=[attachment, status], queue=False)
+    attachment.clear(fn=_cleared_attachment, outputs=[attachment, status, video_token],
+                     queue=False)
+    # A picture chosen in the chip takes the place of a clip it showed.
+    attachment.upload(fn=_picked_picture, outputs=[video_token], queue=False)
     edit_attach.click(fn=lambda: gr.update(visible=True), outputs=[edit_image], queue=False)
     edit_image.clear(fn=lambda: gr.update(visible=False), outputs=[edit_image], queue=False)
 
@@ -1583,7 +1592,7 @@ def build() -> dict:
 
     # No sampling controls among them: a reply is sampled at the thread's own
     # settings, read where its request is built (mc_llm_generation).
-    sent = [character, thread_state, message, attachment, revision_state]
+    sent = [character, thread_state, message, attachment, revision_state, video_token]
     replying = send.click(fn=_send, inputs=sent, outputs=stream, show_progress="minimal")
     # The same pathway from the keyboard. Gradio fires ``submit`` on Enter for
     # a composer that is one line tall, which is what this one starts as.
@@ -4722,8 +4731,14 @@ def _offer_attachment():
 
 
 def _cleared_attachment():
-    """The component's own ✕. The chip goes away with the picture it held."""
-    return gr.update(visible=False), ui.notice("Ready.")
+    """The component's own ✕. The chip goes away with the picture -- or the
+    clip -- it held."""
+    return gr.update(visible=False), ui.notice("Ready."), ""
+
+
+def _picked_picture():
+    """A picture chosen in the chip: whatever clip it showed is no longer sent."""
+    return ""
 
 
 def _presentation_style() -> str:
@@ -4993,12 +5008,57 @@ def _attach_staged(token):
     staged = staging.resolve(token)
     if staged is None:
         return gr.update(), ui.notice("That picture is no longer available. Attach it "
-                                      "again.", "warn")
+                                      "again.", "warn"), gr.update()
     if not staged.ready:
         return gr.update(), ui.notice(staged.reason or "That picture could not be used.",
-                                      "warn")
+                                      "warn"), gr.update()
+    if staged.video is not None:
+        # A clip: the chip shows its contact sheet, and the clip's token is
+        # what Send sends (:func:`_send`).
+        sheet = _sheet_of(staged.video)
+        if sheet is None:
+            return gr.update(), ui.notice("That clip could not be shown. Cut it again.",
+                                          "warn"), gr.update()
+        return (gr.update(value=sheet, visible=True),
+                ui.notice(f"{_clip_words(staged.video)} of {staged.name or 'a video'} is "
+                          "attached to the next message."),
+                staged.token)
     return (gr.update(value=staged.image, visible=True),
-            ui.notice(f"{staged.name or 'Picture'} is attached to the next message."))
+            ui.notice(f"{staged.name or 'Picture'} is attached to the next message."), "")
+
+
+def _sheet_of(clip):
+    """A cut clip's contact sheet as a picture for the chip, or ``None``."""
+    try:
+        from PIL import Image
+
+        with Image.open(clip.sheet) as found:
+            found.load()
+            return found.convert("RGB")
+    except Exception:
+        logger.debug("Model Chain: could not read a clip's contact sheet", exc_info=True)
+        return None
+
+
+def _clip_words(clip) -> str:
+    """``A 20 s clip (40 frames, about 4,522 tokens)``."""
+    seconds = float(getattr(clip, "seconds", 0) or 0)
+    length = f"{seconds:.0f} s" if seconds >= 10 else f"{seconds:.1f} s".replace(".0 s", " s")
+    frames = int(getattr(clip, "frames", 0) or 0)
+    tokens = int(getattr(clip, "tokens", 0) or 0)
+    return f"A {length} clip ({frames} frames, about {tokens:,} tokens)"
+
+
+def _staged_clip(token) -> str:
+    """``token`` when it names a cut clip still waiting to be sent, else ``""``."""
+    if not token:
+        return ""
+    import mc_llm_attachment_staging as staging
+
+    found = staging.resolve(str(token))
+    if found is None or not found.ready or found.video is None:
+        return ""
+    return found.token
 
 
 def _select_character(who, filter_text, typed=""):
@@ -5343,6 +5403,10 @@ def _commit_edit(who, identifier, index, text, picture, revision=None):
     # away" -- which is what ``keep`` says and what it is the default for.
     shown = bool(message.image_path) or not message.image
     payload = {"text": (text or "").strip(), "image_action": service.KEEP}
+    if shown and picture is not None and _shows_its_clip(message, picture):
+        # A video's message, its chip still showing the clip's contact sheet:
+        # the clip stays. Replaced by a picture of its sheet it would be gone.
+        shown = False
     if shown:
         payload["image_action"] = service.REMOVE if picture is None else service.REPLACE
         if picture is not None:
@@ -5358,6 +5422,32 @@ def _commit_edit(who, identifier, index, text, picture, revision=None):
         note, kind = _refused(outcome)
         return _reopen(who, identifier, note, kind, index=index, editing=True)
     return _reopen(who, identifier, "Edited.")
+
+
+def _shows_its_clip(message, picture) -> bool:
+    """Whether ``picture`` -- the edit chip's -- is still the contact sheet of the
+    video ``message`` carries, pixel for pixel: the chip was given the sheet's
+    file as it is, and Gradio hands back what it was given."""
+    try:
+        import mc_llm_video
+
+        if not mc_llm_video.is_video(message):
+            return False
+        from PIL import Image, ImageChops
+
+        found = mc_llm_attachments.locate(getattr(message, "image_path", "") or "")
+        if found is None:
+            return False
+        with Image.open(found) as opened:
+            sheet = opened.convert("RGB")
+        shown = picture.convert("RGB")
+        if sheet.size != shown.size:
+            return False
+        return ImageChops.difference(sheet, shown).getbbox() is None
+    except Exception:
+        logger.debug("Model Chain: could not compare the edit's picture with its clip",
+                     exc_info=True)
+        return False
 
 
 def _stage_picture(picture, name: str = "") -> str:
@@ -5470,7 +5560,7 @@ def _delete_from(who, identifier, index, revision=None):
 # --------------------------------------------------------------------------- #
 
 
-def _send(who, identifier, text, picture, revision=None):
+def _send(who, identifier, text, picture, revision=None, video=""):
     """Add your message to the thread, then follow the reply to it.
 
     Nothing here streams any more, and nothing here saves. The command goes to
@@ -5496,7 +5586,19 @@ def _send(who, identifier, text, picture, revision=None):
     # request is built (mc_llm_generation), so what is sent is what is kept --
     # and a page drawn before they changed cannot send the old ones.
     payload = {"text": text or ""}
-    if picture is not None:
+    # The chip shows a cut clip's contact sheet: the clip is what is sent. Only
+    # while the chip holds a picture -- the clip's -- so a clip already sent,
+    # whose chip Send emptied, is never sent again.
+    clip = _staged_clip(video) if picture is not None else ""
+    if clip:
+        import mc_llm_video
+
+        said = mc_llm_video.refusal()
+        if said:
+            yield _idle(conversation, text, gr.update(), said, "error")
+            return
+        payload["attachment_token"] = clip
+    elif picture is not None:
         if not mc_llm_runtime.config().sees:
             yield _idle(conversation, text, gr.update(),
                         "The model running has no vision projector, so the attached image "
@@ -5861,6 +5963,11 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
     (``mc_llm_window``, the composer's ✕): none is read, and one a message
     carries inline is left out of a copy of it, so the builder sends the words
     alone and the thread keeps its picture.
+
+    A video's picture is its contact sheet, and what is read back for it is the
+    clip (:func:`mc_llm_video.request_url`) while the model running can read
+    one -- asked once a request, and only of a request with a video in it --
+    and the sheet otherwise, as the picture it is.
     """
     import copy
 
@@ -5877,15 +5984,30 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
     pictures = [message for message in messages[sight:]
                 if getattr(message, "image_path", None) or getattr(message, "image", None)]
     allowance = stills_carried(len(pictures), every_picture)
+    readable = None
     for message in reversed(pictures):
         if allowance <= 0:
             break
         if message.image_path and not message.image:
-            message.image = mc_llm_attachments.data_url(message.image_path)
+            readable = _read_back(message, readable)
         elif message.image:
             message.image = fit_data_url(message.image)
         allowance -= 1
     return messages
+
+
+def _read_back(message, readable):
+    """One kept picture read back into ``message``: a video's clip when the model
+    can read it, else the picture. Returns whether video is read, once asked."""
+    import mc_llm_video
+
+    if mc_llm_video.clip_of(message.image_path) is not None:
+        if readable is None:
+            readable = mc_llm_video.readable()
+        message.image = mc_llm_video.request_url(message.image_path, readable)
+        return readable
+    message.image = mc_llm_attachments.data_url(message.image_path)
+    return readable
 
 
 def _idle(conversation, text, attachment, note: str, kind: str = "info") -> tuple:

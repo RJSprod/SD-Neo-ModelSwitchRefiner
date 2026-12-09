@@ -440,13 +440,41 @@ def in_view(history, window: Window, every_picture: bool | None = None) -> list:
 
 def costs(history, counter, every_picture: bool = False, start: int = 0,
           sight: int = 0) -> list:
-    """Every message's tokens, from ``start``; 0 before it, where nothing is sent."""
+    """Every message's tokens, from ``start``; 0 before it, where nothing is sent.
+
+    A video's picture carried as a video costs its clip (:mod:`mc_llm_video`),
+    which is a still's price for every pair of its frames; whether the model
+    running reads video is asked once, and only of a window carrying one.
+    """
     carried = stills(history, every_picture, sight)
     found = [0] * len(history)
+    readable = None
     for index in range(max(start, 0), len(history)):
         message = history[index]
-        found[index] = counter.message(message.text, still=index in carried)
+        media = None
+        if index in carried:
+            media, readable = _video_cost(message, readable)
+        if media is None:
+            found[index] = counter.message(message.text, still=index in carried)
+        else:
+            found[index] = counter.message(message.text, still=True, media=media)
     return found
+
+
+def _video_cost(message, readable):
+    """A carried message's video's tokens, or ``None`` for a picture; and
+    whether the model reads video, once asked."""
+    try:
+        import mc_llm_video
+
+        if not mc_llm_video.is_video(message):
+            return None, readable
+        if readable is None:
+            readable = mc_llm_video.readable()
+        return mc_llm_video.message_tokens(message, readable), readable
+    except Exception:
+        logger.debug("Model Chain: could not price a video in the window", exc_info=True)
+        return None, readable
 
 
 def reserve(history, reply_limit: int, counter) -> int:

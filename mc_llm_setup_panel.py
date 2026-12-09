@@ -2439,6 +2439,71 @@ def on_cancel_download():
     return cancel("download")
 
 
+# -- Video: ffmpeg for llama-server ----------------------------------------- #
+
+
+def video_html() -> str:
+    """The Video section's line: where llama-server finds ffmpeg, if anywhere.
+
+    An info line in every state: a missing ffmpeg is a download not made yet,
+    not something gone wrong, and a warning would be written to the log every
+    time the Setup is drawn (mc_log_shown). A video press says it in amber when
+    it matters (:func:`mc_llm_ffmpeg.missing_sentence`).
+    """
+    import mc_llm_ffmpeg
+
+    said = mc_llm_ffmpeg.status()
+    if said["installing"]:
+        return ui.working("ffmpeg is being installed…")
+    return ui.notice(said["message"])
+
+
+def video_offered() -> bool:
+    """Whether Install ffmpeg is shown: Windows without it, and nothing installing."""
+    import mc_llm_ffmpeg
+
+    said = mc_llm_ffmpeg.status()
+    return bool(said["offer_install"]) and not said["installing"]
+
+
+def install_label() -> str:
+    import mc_llm_ffmpeg
+
+    return f"Install ffmpeg ({mc_llm_ffmpeg.ARCHIVE_BYTES / 1e6:.0f} MB)"
+
+
+def on_install_ffmpeg(progress=gr.Progress()):
+    """Install ffmpeg: the pinned build fetched, checked and put in place.
+
+    One press, as every download here is: Gradio's progress, the line filling
+    to the share that has arrived, and the line saying what happened. The
+    server is not restarted for it: the next request that carries a video
+    starts it again with ffmpeg named (:meth:`mc_llm_runtime.Runtime.client`),
+    and nothing else needs it.
+    """
+    import mc_llm_ffmpeg
+
+    if not video_offered():
+        yield video_html(), gr.update(visible=video_offered())
+        return
+
+    def work(watch, _cancel):
+        return mc_llm_ffmpeg.install(watch.on_status, watch.on_progress)
+
+    watch = None
+    for watch in _watched("ffmpeg", work, progress):
+        yield (ui.working(watch.status or "Installing ffmpeg…", progress=watch.fraction),
+               gr.update(visible=False))
+    if watch is None or watch.error is not None:
+        error = watch.error if watch is not None else RuntimeError(
+            "The ffmpeg download did not start.")
+        yield ui.notice(ui.failure(error), "error"), gr.update(visible=video_offered())
+        return
+    yield (ui.notice(mc_llm_ffmpeg.status()["message"] + " A video in a conversation "
+                     "starts the model again with it, once."),
+           gr.update(visible=False))
+
+
 def on_drive(drive):
     return gr.update(value=suggested_folder(drive))
 
@@ -3000,6 +3065,13 @@ def build() -> dict:
                                  choices=[("Off", "off"), ("On", "on")],
                                  value=_flag_choice(mc_llm_vision.OPT_EVERY_PICTURE, False),
                                  elem_classes=ui.classes("setup-choice"))
+                # ffmpeg, which llama.cpp reads a video with (mc_llm_ffmpeg). Its
+                # release archives carry none, so on Windows it is one download
+                # from here; elsewhere the PATH's.
+                gr.Markdown("##### Video")
+                parts["video"] = gr.HTML(video_html(), elem_id=ui.ident("setup", "video"))
+                video_install = gr.Button(install_label(), size="sm", visible=video_offered(),
+                                          elem_id=ui.ident("setup", "video-install"))
                 with gr.Column(visible=is_gemma(model, group_name),
                                elem_classes=ui.classes("setup-gemma")) as gemma:
                     gr.Markdown("##### Gemma 4")
@@ -3114,6 +3186,8 @@ def build() -> dict:
                                      inputs=where + [parts["target"], make_default],
                                      outputs=full))
     download_cancel.click(fn=on_cancel_download, outputs=[parts["notice"]], queue=False)
+    # Queued, for Gradio's progress, as every download here is.
+    video_install.click(fn=on_install_ffmpeg, outputs=[parts["video"], video_install])
     _picked(parts["drive"])(fn=on_drive, inputs=[parts["drive"]],
                             outputs=[parts["first_folder"]], queue=False)
     use_folder.click(fn=on_first_folder, inputs=where + [parts["first_folder"]],
@@ -3203,6 +3277,7 @@ def build() -> dict:
         "nominee": nominee, "nominate": nominate, "move_panel": move_panel,
         "move_target": move_target, "move_go": move_go, "move_cancel": move_cancel,
         "unload": unload, "weights": weights_, "draft": draft, "projector": projector,
+        "video_install": video_install,
         "every": every, "window": window, "marker": marker, "saved": saved,
         "budget": budget, "processes": processes, "sharing": sharing,
         "priority": priority, "residency_mode": residency_mode, "release": release,

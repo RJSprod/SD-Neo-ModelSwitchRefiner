@@ -230,23 +230,30 @@ class Counter:
                 _pieces.popitem(last=False)
         return list(found)
 
-    def message(self, text: str, still: bool = False) -> int:
+    def message(self, text: str, still: bool = False, media: int | None = None) -> int:
         """One message's cost in a prompt: its text, its turn markers, and a
-        picture it carries as a still."""
+        picture it carries as a still -- or, ``media``, what the picture costs
+        when it is not a still's price: a video clip (:mod:`mc_llm_video`)."""
         from prompt_master.chat.prompt import IMAGE_TOKENS
 
-        return self.text(text) + MESSAGE_OVERHEAD + (IMAGE_TOKENS if still else 0)
+        picture = 0
+        if still:
+            picture = IMAGE_TOKENS if media is None else max(int(media), 0)
+        return self.text(text) + MESSAGE_OVERHEAD + picture
 
     def prompt(self, wire) -> tuple[int, bool]:
         """A whole request's tokens, and whether that is exact.
 
         Rendered by the server's own chat template and tokenized as a chat
         request is, special tokens added. A picture is not text: it is taken
-        out before rendering and charged as the builder charges a still.
+        out before rendering and charged as the builder charges a still. A video
+        clip is charged what llama.cpp makes of it, read off its own header
+        (:func:`mc_llm_video.url_tokens`).
         """
         from prompt_master.chat.prompt import IMAGE_TOKENS
 
         pictures = 0
+        videos = 0
         plain = []
         for message in wire or ():
             if not isinstance(message, dict):
@@ -257,7 +264,10 @@ class Counter:
                 for part in content:
                     if not isinstance(part, dict):
                         continue
-                    if part.get("type") == "image_url":
+                    clip = _video_url(part)
+                    if clip:
+                        videos += _clip_tokens(clip)
+                    elif part.get("type") == "image_url":
                         pictures += 1
                     elif part.get("type") == "text":
                         words.append(str(part.get("text") or ""))
@@ -268,7 +278,7 @@ class Counter:
             if isinstance(message.get("reasoning_content"), str):
                 kept["reasoning_content"] = message["reasoning_content"]
             plain.append(kept)
-        extra = pictures * IMAGE_TOKENS
+        extra = pictures * IMAGE_TOKENS + videos
         if self.client is not None:
             try:
                 rendered = self._post("/apply-template", {
@@ -284,6 +294,25 @@ class Counter:
                     return counted + extra, True
         total = sum(self.message(item["content"]) for item in plain)
         return total + extra, False
+
+
+def _video_url(part) -> str:
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.video_url_of(part)
+    except Exception:
+        return ""
+
+
+def _clip_tokens(url) -> int:
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.url_tokens(url)
+    except Exception:
+        logger.debug("Model Chain: could not price a video clip", exc_info=True)
+        return 0
 
 
 def for_server(ratio: float = 0.0) -> Counter:

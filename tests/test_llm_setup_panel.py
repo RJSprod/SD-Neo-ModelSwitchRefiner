@@ -1562,12 +1562,12 @@ class TestTheWiring:
 
     def test_the_long_presses_are_queued_and_the_rest_are_not(self, built):
         """Gradio draws its progress only for a queued press: the switch, the
-        download and the move are queued, and Cancel is not, or it would wait
-        behind the download it is meant to stop."""
+        download, the move and ffmpeg's install (docs/07 §66.2) are queued, and
+        Cancel is not, or it would wait behind the download it is meant to stop."""
         queued = {kwargs["fn"].__name__ for component in _everything(built)
                   for kwargs in _bindings(component) if kwargs.get("queue", True)}
 
-        assert queued == {"on_go", "on_once", "on_download", "on_move"}
+        assert queued == {"on_go", "on_once", "on_download", "on_move", "on_install_ffmpeg"}
 
     def test_a_refresh_while_another_workspace_shows_changes_nothing(self, machine):
         assert set(map(repr, panel.on_refresh("chat"))) == {repr({})}

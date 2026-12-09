@@ -271,16 +271,27 @@ def _run(key, name: str, build, update: _Update) -> None:
             service.publish(service.CACHE_UPDATE, key, updating=False)
 
 
-def _warm_client(needs_vision: bool):
-    """A client for the server that is running, or None: never a start."""
+def _warm_client(needs_vision: bool, needs_video: bool = False):
+    """A client for the server that is running, or None: never a start.
+
+    ``needs_video``: a server that cannot read the thread's video now -- started
+    before ffmpeg was installed -- is no cache this can keep, and is asked only
+    when the request carries one, so a runtime from before the word is asked
+    exactly as it always was."""
     import mc_llm_sessions as sessions
 
     runtime = sessions._runtime_for("").runtime
     warm = getattr(runtime, "warm_client", None)
-    return warm(needs_vision) if callable(warm) else None
+    if not callable(warm):
+        return None
+    if needs_video:
+        return warm(True, needs_video=True)
+    return warm(needs_vision)
 
 
 def _warm(request):
+    if getattr(request, "needs_video", False):
+        return _warm_client(True, True)
     return _warm_client(request.needs_vision)
 
 

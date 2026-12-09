@@ -7598,3 +7598,249 @@ Forty-nine mutations each fail a test. One survived a first pass: a thread to
 follow given in the moment's first call only, and its test was tightened. Three of
 them -- an open edit ignored, the default trigger mode and the old Cancel -- fail
 the live check on real Gradio too. Not run on the user's machine.
+
+
+## 66. Video in a conversation (9 December 2026)
+
+> "I've heard that qwen4 can accept video input. Something about it sampling the
+> video images at a frame rate that is a fraction of the real, taking those
+> stills and reading them. Can you confirm this? ... Just enhance conversation
+> mode with the ability to attach video or reasonable length (maybe need a quick
+> trimmer option)."
+
+And, once confirmed and costed: "Download ffmpeg from Setup, yes to all, build
+it submit PR and merge" -- ffmpeg downloaded from the Setup; a video one picture
+to the thread's *Pictures the model sees*; the trimmer's first part 20 seconds;
+LLM Studio, the panel and the studio in one pull request, and Mini Paint NEO's
+bridge 1.21.0 in one of its own.
+
+### 66.1 What llama.cpp b13007 does with a video
+
+Read from its source (`tools/mtmd/mtmd.cpp`, `mtmd-image.cpp`, `mtmd-helper.cpp`,
+`tools/server`), not from a model card:
+
+- **The projector decides.** A video is read by Qwen3-VL's projector
+  (`clip.projector_type` `qwen3vl_merger`), which Qwen 3.5's and Qwen4's GGUF
+  projectors are. Every other projector reads pictures only.
+- **ffmpeg reads it, outside llama-server.** The server runs `ffprobe` and
+  `ffmpeg` as processes, found on the `PATH` or in the folder
+  `--video-ffmpeg-dir` names. No release archive carries them.
+- **Two frames a second.** `mtmd_video_config_init`: `n = (int)(frames / fps *
+  2)`, clamped to 4 .. 768, and never more than the video has.
+- **Sized as one block of pixels.** `smart_resize` with the frame count: each
+  side to the nearest multiple of 32, then the whole video (`t_bar * h * w`,
+  `t_bar = nearbyint(n / 2) * 2`, half to even) into 4,096 .. 25,165,824 pixels.
+- **A pair of frames is one group of tokens.** Each pair costs `(W / 32) * (H /
+  32)` tokens and 6 for its timestamp, and the video 2 more around it.
+- **One frame is read at the least size.** A video of one frame has `t_bar = 0`,
+  which the minimum branch answers with the least size a video may have: 96 by
+  64 for 16:9.
+- **The request.** A video travels in an `input_video` part holding a
+  `data:video/...;base64` URL.
+
+So a 16:9 video costs 4,522 tokens for 20 seconds (40 frames at 640 by 352) and
+11,762 for a minute: 120 frames at 640 by 352 is past the ceiling, and llama.cpp
+reads them at 608 by 320.
+
+### 66.2 ffmpeg from the Setup (`mc_llm_ffmpeg.py`)
+
+- **The pin.** GyanD's ffmpeg **8.1.2** essentials build for Windows x64:
+  109,728,040 bytes, SHA-256 `db5800…84a2ec`, fetched by the verified downloader
+  every llama.cpp build is fetched with (size and hash checked, a drop resumed).
+- **What is kept.** `ffmpeg.exe` and `ffprobe.exe` from the archive's `bin`, and
+  its `LICENSE` and `README.txt`; nothing else, and no member's path is trusted
+  (each is written flat by its name). They go into `runtime-ffmpeg` beside the
+  llama.cpp runtimes, through a folder put in place by the runtimes' own rename,
+  with a release marker written first: a folder without the marker is not one
+  this module filled. The archive is removed after.
+- **One install at a time**, refused off Windows x64, where ffmpeg and ffprobe on
+  the `PATH` are used -- both from one folder, or neither.
+- **`find()`**: the Setup's install first, then the `PATH`; `INSTALLED`,
+  `ON_PATH`, `MISSING` (Windows, downloadable) or `UNAVAILABLE`.
+- **The flag.** `launch_flags` gives `--video-ffmpeg-dir <folder>` only on a
+  build whose help lists the flag and only for the Setup's own folder: the
+  `PATH`'s is found without it.
+- **A server started before the install.** The runtime records the folder a
+  server was started with (`_video_dir`). The first request carrying a video that
+  finds a different one starts it again, once (`_lacks_video`), and never for the
+  `PATH`. A background read (`warm_client`) never starts anything for it.
+- **No ffmpeg.** A request carrying a video is refused in a sentence before the
+  server reads anything (`_require_ffmpeg`): llama.cpp would only say *Failed to
+  load image or audio file*, after reading the whole prompt.
+- **Setup → Advanced → Video**: the line (installed, on the `PATH`, not
+  installed with the download's size, not found), and **Install ffmpeg (110 MB)**
+  with Gradio's progress where it is offered. Info lines only: a missing ffmpeg
+  is a download not made yet, and an amber line would be logged at every draw.
+
+### 66.3 A source, the trimmer and the cut (`mc_llm_video.py`, `mc_llm_video_api.py`, `javascript/mc_video_trimmer.js`)
+
+**The routes** are under `/model-chain/conversation/v2/videos`, behind the
+conversation's key:
+
+- `GET /capability`: whether a video can be sent, why not, and the numbers the
+  trimmer estimates with.
+- `POST` the video itself: streamed to disk and counted, refused at the chunk
+  that passes 1 GB, probed when it ends.
+- `POST /wangp {src}`: WanGP's gallery video, by its address.
+- `POST /{source}/cut {start, end, name}`: the clip, staged.
+- `DELETE /{source}`: let go of a source.
+
+Every route is a coroutine that hands its file work to a thread.
+
+**A source** is a video a clip can be cut from:
+
+- **Probed with PyAV**, Forge's own: its length, its rate and its size *as
+  shown*. The rotation is taken in, and so is a non-square pixel, read off the
+  stream (PyAV 17's frames carry no `sample_aspect_ratio`).
+- **WanGP's video** is adopted where it is, never moved, copied or removed. Mini
+  Paint NEO says which file the address names (`mc_wangp.studio_video_file`,
+  its `minipaint_neo.wangp.studio.video_file`): only a video in WanGP's outputs
+  folder is ever the answer, so no page can have a file read by naming its path.
+- **Kept briefly.** Three sources are kept at most, the oldest let go first, and
+  a day's sweep removes any folder a closed page left.
+
+**The trimmer** (on the shared sheet, `mcSheet.open`):
+
+- The video plays from the file picked (an object URL) or WanGP's address. A
+  browser that cannot play it says so, and the part is chosen by its times.
+- The track's handles are sliders: half a second an arrow, five with Shift, and
+  Home and End.
+- The part starts as the first 20 seconds, and is 1 to 60 seconds.
+- The cost line is the server's arithmetic in the page, held to the same table by
+  a test: *20 s · 40 frames · about 4,522 tokens of the conversation*.
+- **Use** waits for the upload, then has the part cut. **Cancel**, or closing,
+  lets go of the source. A clip cut after the trimmer closed is dropped.
+
+**The cut** (`cut`):
+
+- Decoded from the keyframe before the start to a second past the end, and no
+  further.
+- The frame nearest each half second, upright and at its shown shape, sized as
+  llama.cpp will size it. One pass of `smart_resize` settles every clip this
+  makes; that was checked for every side up to 640 and 2 to 120 frames.
+- A part shorter than a second has its one frame twice (§66.1).
+- Written as an MJPEG AVI at two frames a second, `yuvj420p`, quality 3.
+- A **contact sheet** beside it, 640 wide: six frames three across, the columns
+  sharing the whole width, and a bar with a drawn play mark and *20 s · 40 frames
+  · 0:05-0:25 of 1:12*.
+- Staged as a picture is (`mc_llm_attachment_staging.stage_video`, kind
+  `VIDEO`, under a token), and the source let go of. A staged clip's folder goes
+  when it is consumed, discarded or expired.
+
+### 66.4 Sent, kept and counted
+
+- **At Send** a staged clip is refused in a sentence, before anything is
+  written, when the model cannot read video (`mc_llm_video.refusal`): no
+  projector, a projector that reads pictures only, or no ffmpeg.
+- **Kept** with the thread's pictures (`keep`):
+  - the sheet is the message's picture, `<hash>.jpg`;
+  - the clip and its numbers sit beside it as `<hash>.avi` and `<hash>.json`;
+  - the hash is the clip's bytes', so the same clip kept twice is one set of
+    files.
+- **On the wire**, a message's picture whose record has a clip beside it goes as
+  the clip (`request_url`) while the model can read video, and as its sheet
+  otherwise. `as_video_parts` moves each clip into an `input_video` part in every
+  prompt the thread builds: replies, the cache update and the look-ahead.
+  `needs_video` tells the runtime what that needs (vision and ffmpeg), passed
+  only when it is so, so a runtime from before the word is asked as it always
+  was.
+- **The vendored builder is not touched.** It knows pictures only; the one
+  vendored change is `local_only.check_messages`, which holds a video part to the
+  rule a picture's is held to: embedded, never fetched (`prompt_master/VENDORED_FROM.txt`).
+- **One picture to the thread's choice.** A video is one picture for *Pictures
+  the model sees*: the newest picture or video under *The last one*, every one
+  under *Every one*.
+- **Counted at what it costs.** The window and the meter charge a carried video
+  its clip's tokens (`message_tokens`, from its `.json`). The token counter reads
+  a request's clip off the AVI's own header (`url_tokens`).
+- **Edits.** An edit keeps a message's video. An edit that replaces a message's
+  picture with a staged clip is refused the same way when the model cannot read
+  it, and its staging folder goes once used. LLM Studio's edit row offers
+  pictures only.
+- **The log.** One line a cut: *a video clip was cut: 20.0 s, 40 frames at
+  640x352, about 4,522 tokens*. A reply's pictures line says *1 as video*.
+
+### 66.5 Where it is offered
+
+- **LLM Studio** (`javascript/llm_studio.js`, `mc_llm_chat_panel.py`):
+  - The paperclip's input is offered videos as well (`accept`), and only once
+    the trimmer has loaded, said again at every wiring and press.
+  - A video picked there is taken on the window's capture phase before Gradio's
+    picture component hears of it. It is cut, and handed to Python by its token
+    over the paste bridge (`_attach_staged`).
+  - The chip then shows the sheet, and the status line says *A 20 s clip (40
+    frames, about 4,522 tokens) of clip.mp4 is attached to the next message.*
+  - Send sends the clip's token (`video_token`, a `gr.State` written only by the
+    bridge, an upload of a picture and the chip's clear) once and never again.
+  - The edit row's chip takes pictures only.
+- **The panel** (docs/22 §3.71): the paperclip, `Shell.stageVideo`; the chip
+  says *20 s video · about 4,522 tokens*.
+- **The studio** (docs/22 §3.71): **Video…**, on WanGP's gallery video.
+
+### 66.6 Verified
+
+- `tests/test_llm_video.py` (53):
+  - the cost against llama.cpp's own lines (`smart_resize`, the frame count, a
+    pair's tokens), half to even as C's `nearbyint`;
+  - a range kept inside the video and a minute;
+  - whether a video can be sent, and why not;
+  - sources: kept three at most, one in use never swept, a clip waiting to be
+    sent outliving the next video's arrival, a file on this machine never moved;
+  - the cut: two frames a second at the size the model reads, a turned video
+    upright the way ffmpeg's own command line turns it, an anamorphic one at the
+    shape it is shown, the sheet, decoding stopping a second past the part, a
+    part shorter than a second its frame twice;
+  - kept and sent: one set of files for one clip, a clip whose numbers are gone
+    or are not a video's a plain picture, the clip to a model that reads video and
+    the sheet to one that does not.
+- `tests/test_llm_video_api.py` (18): the five routes behind the conversation's
+  key, the 1 GB cap at the chunk that passes it, WanGP's address answered only for
+  a file in its outputs, and a Mini Paint whose studio cannot answer naming none.
+  Six of them run the routes on a real FastAPI app: they skip without FastAPI, and
+  pass under FastAPI 0.112.2 and under Forge Neo's 0.127.1 with Pydantic 2.10.6.
+- `tests/test_llm_ffmpeg.py` (18): the pin; the install against an archive made
+  for the test -- the programs from `bin` and the texts from the top, no member's
+  path trusted, a program anywhere else not taken; one install at a time; `find`
+  and the flag.
+- `tests/test_llm_video_conversation.py` (50): the refusal at Send and at an edit;
+  `input_video` in a reply, the cache update and the look-ahead; one picture to the
+  thread's choice; the window and the meter charging a clip its tokens; the
+  projector asked for only where a video needs it; the restart for ffmpeg, once;
+  the Setup's line and its button, not offered while an install runs.
+- `tests/test_video_trimmer_js.py` (6, under node): the page's estimate the
+  server's for every size and length in the table.
+- `tests/test_video_trimmer_layout.py` (9, Chromium): the trimmer on the pop-over,
+  against the routes' own Python and a real WebM. It covers the upload, the
+  handles by key and by drag, Use and Cancel, a model that cannot read video, a
+  refused upload, and WanGP's video by its address and by the length its gallery
+  said.
+- `tests/test_assistant_video_js.py` (14) and `tests/test_llm_studio_video_js.py`
+  (15), under node, and 13 checks more in `tests/test_assistant_studio_layout.py`
+  (Chromium): the panel's and LLM Studio's paperclips and chips, and the studio's
+  Video….
+
+141 mutations, each a decision undone. Twenty-one survived a first pass:
+
+- Three change nothing. `smart_resize` run once rather than to a fixed point, in
+  Python and in the page: one pass settles every clip this cuts. And LLM Studio's
+  paperclip wired twice: the browser keeps one listener for one function.
+- Eighteen were caught once checks were added.
+
+One of the eighteen was a defect: a clip whose numbers file was gone, or was not
+a video's, was sent as a clip and priced as a still, because two functions read
+the record two ways. One rule decides both now (`_video_of`).
+
+Five checks from before failed on the first whole run and were settled:
+
+- the Setup's queued presses now include ffmpeg's install;
+- the chip's ✕ now also empties the clip's token;
+- the cache update asks a warm server with one word, as it always did, unless the
+  request carries a video (two checks);
+- LLM Studio's paperclip looks for its file input only once a trimmer can use it,
+  so the old check's chip drawn late is still drawn late.
+
+The eleven live checks on real Gradio 4.40 pass, ten of them on both bundles.
+
+The unpacking was also run on GyanD's own archive, which holds exactly the two
+programs and the two texts. Not run with a real llama.cpp reading a video, on
+Windows, or on the user's machine.

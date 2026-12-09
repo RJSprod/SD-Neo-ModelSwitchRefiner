@@ -2300,14 +2300,88 @@
             // yet -- once Python's answer has drawn it.
             const input = pickerInput(pair.picker);
             if (input) {
+                if (pair.picker === VIDEO_PICKER) offerVideo(input);
                 input.click();
                 return;
             }
             window.setTimeout(function () {
                 const late = pickerInput(pair.picker);
-                if (late) late.click();
+                if (!late) return;
+                if (pair.picker === VIDEO_PICKER) offerVideo(late);
+                late.click();
             }, 60);
         });
+    }
+
+    // -- a video from the paperclip ------------------------------------------ //
+
+    // Asked on 2026-12-09: "enhance conversation mode with the ability to
+    // attach video". The composer's chip is Gradio's picture component, which
+    // would refuse a video, so its file input is offered videos as well and a
+    // video picked there is taken before Gradio hears of it (the window's
+    // capture phase), cut in the trimmer (mc_video_trimmer.js) and handed to
+    // Python by its token over the paste bridge (`_attach_staged`): the chip
+    // then shows the clip's contact sheet, and Send sends the clip in its
+    // place. A picture picked there is Gradio's, as it always was. The edit
+    // row's chip is offered pictures only: a message's video is kept through
+    // an edit of its words, never replaced by another.
+    const VIDEO_PICKER = "mc-llm-chat-image";
+    const VIDEO_AT = "mc-llm-chat-paste-token";
+    const VIDEO_NOW = "mc-llm-chat-paste-now";
+    let videoWired = false;
+
+    function videoTrimmer() {
+        const found = window.mcVideoTrimmer;
+        return found && typeof found.open === "function" ? found : null;
+    }
+
+    /** The chip's file input, offered videos as well as pictures. Said again
+     *  at every wiring and press: Gradio draws the input again with its own
+     *  `accept` when the chip changes. */
+    function offerVideo(input) {
+        if (!videoTrimmer()) return;
+        const field = input || pickerInput(VIDEO_PICKER);
+        if (!field) return;
+        const accept = field.getAttribute("accept") || "";
+        if (accept.indexOf("video/") >= 0) return;
+        field.setAttribute("accept", accept ? accept + ",video/*" : "image/*,video/*");
+    }
+
+    function onPickedVideo(event) {
+        const input = event.target;
+        if (!input || input.tagName !== "INPUT" || input.type !== "file") return;
+        const chip = byId(VIDEO_PICKER);
+        if (!chip || !chip.contains(input)) return;
+        const file = input.files && input.files[0];
+        const found = videoTrimmer();
+        if (!file || !found || typeof found.isVideo !== "function" || !found.isVideo(file)) return;
+        // Gradio's picture component never hears of it.
+        event.stopImmediatePropagation();
+        try { input.value = ""; } catch (ignored) { /* a list the browser keeps */ }
+        found.open({file: file, name: file.name}).then(function (staged) {
+            if (!staged) return;
+            if (staged.refused) {
+                sayHeld(staged.refused);
+                return;
+            }
+            const box = fieldOf(VIDEO_AT);
+            if (!box || !staged.token) {
+                sayHeld("The clip was cut, but this page could not attach it. Reload the page "
+                        + "and choose the video again.");
+                return;
+            }
+            writeField(box, staged.token);
+            window.setTimeout(function () { press(VIDEO_NOW); }, 0);
+        }, function () {
+            sayHeld("The video trimmer could not be opened. Reload the page.");
+        });
+    }
+
+    function wireVideo() {
+        offerVideo();
+        if (videoWired) return;
+        videoWired = true;
+        window.addEventListener("change", onPickedVideo, true);
     }
 
     // -- a Send pressed while its picture is still uploading --------------- //
@@ -3356,6 +3430,7 @@
     function wire() {
         attempt("hide the footer", hideFooter);
         attempt("wire the attachment pickers", function () { PICKERS.forEach(wirePicker); });
+        attempt("offer a video from the paperclip", wireVideo);
         attempt("hold a Send while its picture uploads", wireHolds);
         attempt("wire the composers", function () { PANELS.forEach(wireComposer); });
         attempt("give the edit row and Start reply with their keys", function () {

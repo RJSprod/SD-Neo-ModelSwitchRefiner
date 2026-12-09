@@ -3428,9 +3428,10 @@ saved there before carries over. Top to bottom, with two columns beside them:
   with WanGP ([WanGP on the other card](#wangp-on-the-other-card)).
 - **Advanced**, folded -- *Weights on the card* (Automatic, All or do not start,
   Every expert in RAM, None), the cache type for this model, the built-in draft
-  (MTP), Pictures, Gemma 4 (shown for a Gemma model only), and Files: a
-  `llama-server` of your own (**Use your own build**) and the **LLM data
-  folder**.
+  (MTP), Pictures, Gemma 4 (shown for a Gemma model only), Video (where
+  llama-server finds ffmpeg, and **Install ffmpeg** on Windows: [Video in a
+  conversation](#video-in-a-conversation)), and Files: a `llama-server` of your
+  own (**Use your own build**) and the **LLM data folder**.
 - Beside them, **Model folders** ([Model folders](#model-folders)), and
   **Loaded now**: each device and what is on it -- our model, *WanGP, idle* or
   *WanGP, generating*, or nothing -- system RAM, **Unload the LLM**, and the
@@ -3883,6 +3884,85 @@ edits the thread. Replies that came after it stay where they are and now follow 
 that says something else, which is the point — asking "why did you say the sun
 was blue" only works if the earlier question really did change. **Branch from
 here** is one button along when you want the other thing.
+
+### Video in a conversation
+
+A model whose vision projector is Qwen3-VL's — **Qwen 3.5 and Qwen4** — reads
+video, and since 2026-12-09 a conversation can send it one (asked: "enhance
+conversation mode with the ability to attach video or reasonable length (maybe
+need a quick trimmer option)"). The paperclip takes a video as well as a picture,
+in LLM Studio and in the Forge Assistant's panel, and the studio's **Video…**
+takes the one WanGP's gallery is playing (*The conversation in the studio*,
+below). Either way the video opens in a **trimmer** over the page, where you
+choose the part the model is shown:
+
+- the video plays as it does anywhere, and a track under it holds the part
+  chosen between two handles — drag them, or move one with the arrow keys (half
+  a second, five with Shift; Home and End go to the ends);
+- the part starts as the first 20 seconds, or the whole of a shorter video, and
+  is one second at least and a minute at most;
+- a line under the track says what it costs — *20 s · 40 frames · about 4,522
+  tokens of the conversation* — worked out in the page exactly as the server
+  works it out, so it is what the clip will be;
+- **Use 20 s** has the part cut on the server, and **Cancel** puts the video
+  away and lets go of it there.
+
+**What the model reads.** llama.cpp reads a video two frames a second, each pair
+of frames one group of the vision tower's tokens, so a part's price is its length:
+a 16:9 video costs about 4,500 tokens for 20 seconds and about 11,800 for a
+minute, its frames at 640 by 352 and 608 by 320 (a minute is past llama.cpp's
+ceiling for a whole video, so it is read a little smaller). The server cuts the
+part to exactly that — the frame nearest each half second, turned upright as a
+player shows it, a non-square pixel taken in, sized as llama.cpp will size it —
+and writes it as a small MJPEG clip, which is what goes to the model. A clip
+shorter than a second would have a single frame, which llama.cpp reads at its
+least size (96 by 64 for 16:9, nothing to see), so the shortest part is one
+second.
+
+**What the conversation shows.** The message's picture is the clip's **contact
+sheet**: six of its frames three across, with a bar saying it is a video, its
+length, its frames and where in the video it came from (*20 s · 40 frames ·
+0:05-0:25 of 1:12*). Until it is sent, the composer says so — in LLM Studio the
+chip under the box shows the sheet and the status line says *A 20 s clip (40
+frames, about 4,522 tokens) of clip.mp4 is attached to the next message.*; in
+the panel the chip says *20 s video · about 4,522 tokens* — with its ✕. A sent
+clip is kept with the thread's pictures, the sheet as the message's picture and
+the clip and its numbers beside it under the same name, so a thread reopened
+later sends the same clip again. One picture or video goes with a message.
+
+**One picture to the thread's choice.** A video counts as one picture for
+*Pictures the model sees* (*Pictures in a conversation*, above): under *The last
+one* the newest picture or video is what the model is shown, and an older video's
+message goes as text, as an older picture's does; under *Every one*, every video
+in the window is sent as a video. The meter counts a video at what its clip
+costs. A model that cannot read video is never sent one: a video attached to a
+message for it is refused at Send, in a sentence saying why — no projector, a
+projector that reads pictures only, or no ffmpeg — and a thread's earlier video
+reaches it as its contact sheet, a picture like any other. An edit keeps a
+message's video; LLM Studio's edit row offers pictures only.
+
+**ffmpeg.** llama-server reads a video with ffmpeg and ffprobe, which its
+releases do not carry. On Windows, **Setup → Advanced → Video** offers **Install
+ffmpeg (110 MB)**: one download of a pinned build (ffmpeg 8.1.2, the essentials
+build for Windows x64), checked by size and SHA-256 and resumed after a drop as
+every download here is; the two programs and the build's licence and readme are
+kept in the LLM data folder's `runtime-ffmpeg`, and the archive is removed. A
+model already running when it lands is started again once, by the first message
+that carries a video, so that it can read it. Elsewhere, ffmpeg and ffprobe on
+the `PATH` are used as they are, both from one folder, and the Setup says how to
+install them. A video attached while there is no ffmpeg is refused at once,
+saying where to get it, rather than sent to a server that can only answer that
+it failed to load the file.
+
+**Limits and where things wait.** A video picked from the paperclip is sent to
+the server as it is, up to 1 GB, and waits there only while the trimmer is open:
+the server keeps three at most, the oldest going first, and anything a closed page
+left behind goes after a day. A cut clip waits under its token, as a picture does, until it is sent or
+taken off. WanGP's video is read where WanGP wrote it — Mini Paint NEO finds the
+file in WanGP's outputs folder by the address the gallery plays (its bridge
+1.21.0) — and never copied or moved. Each cut writes one line in
+`model_chain.log` with its length, frames, size and tokens, and a reply that
+carried a video says *1 as video* in its pictures line; neither names a file.
 
 ### The context window
 
@@ -5256,7 +5336,14 @@ references, with a thumbnail: one picture at most goes with a message, the one
 you choose, and None until you choose one — the choice is kept in this browser.
 A picture already sent and still the thread's newest is not sent again (the
 model keeps the newest in view); a model that cannot see pictures is sent none;
-each of these is said on the conversation's status line. Enter sends,
+each of these is said on the conversation's status line. While WanGP's gallery
+plays a video, **Video…** stands after the pictures (alone, with no None, when
+there are none): it opens the trimmer on that video (*Video in a conversation*,
+above), and the part you choose goes with your next message, said over the
+message box — *With your next message: 20 s video · about 4,522 tokens* — with a
+✕ that takes it off. A picture chosen in Show the model is not added to a message
+that already carries a video, and says so. Video… needs Mini Paint NEO's bridge
+1.21.0, and is greyed for a model that cannot see. Enter sends,
 Shift+Enter is a new line, and Send is Stop while a reply is on its way.
 
 It is focus, on the WanGP tab. Two presses on the launcher — the one thing
@@ -5726,7 +5813,10 @@ while it was out of view is on screen.
 
 **Pictures** can be pasted into either composer, or chosen with the panel's
 paperclip — or attached for you by **Auto Attach**, above. One per message, and
-a second one asks whether to replace the first. Only the newest picture in a
+a second one asks whether to replace the first. The paperclip takes a **video**
+too: the trimmer opens, and the part chosen waits in the chip — its contact sheet
+and *20 s video · about 4,522 tokens* — for the next message (see *Video in a
+conversation*). Only the newest picture in a
 thread is shown to the model unless the thread chooses every one (**⋯ →
 Pictures ›**, or Setup's **Show the model every picture in the conversation**
 for a thread that has not chosen); the older ones stay in the thread and are
