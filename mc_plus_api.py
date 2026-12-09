@@ -15,8 +15,9 @@ wrote into it), each a request and its answer -- nothing is held open
     POST   {PREFIX}/snapshot                take a snapshot to save: ``{source}`` --
                                             ``txt2img`` or ``img2img`` with the
                                             ``token`` the page's capture button
-                                            carried, or ``wangp``. Answers what it
-                                            shows and a ``preview`` to save it by
+                                            carried, or ``wangp`` with the ``model``
+                                            WanGP's page says it is on. Answers what
+                                            it shows and a ``preview`` to save it by
     GET    {PREFIX}/thread?character&thread a thread's switches
     POST   {PREFIX}/thread                  ``{character, thread, on, ask_first, pin}``
     GET    {PREFIX}/threads?character       a character's Conversation+ threads
@@ -223,9 +224,28 @@ def _forge_hold(tab: str, token: str) -> tuple:
                   "model_label": model["checkpoint"]}
 
 
-def _wangp_hold() -> tuple:
+#: The four short strings a page says WanGP's model in, as Mini Paint's tab hears it.
+MODEL_KEYS = ("type", "label", "family", "architecture")
+
+
+def page_model(raw) -> dict | None:
+    """The model WanGP's page says it is on, as the page sent it: Mini Paint's four
+    strings (``minipaintWanGP.capabilities().model``), or None for no model named."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("type"), str) or not raw["type"].strip():
+        return None
+    return {key: str(raw.get(key) or "").strip()[:120] for key in MODEL_KEYS}
+
+
+def _wangp_hold(model: dict | None = None) -> tuple:
     """``(hold, shown)``: WanGP's settings for the model its page is on, through Mini
-    Paint, or :class:`Refused` with a sentence."""
+    Paint, or :class:`Refused` with a sentence.
+
+    ``model`` is what WanGP's page says it is on (:func:`page_model`), handed to Mini
+    Paint's ``snapshot(model)`` as its Clipboard hands its own: the model on the screen
+    the snapshot was pressed from. Without one Mini Paint asks WanGP itself. Until
+    2026-12-09 none was ever handed over, and an idle WanGP's model went unread: every
+    WanGP snapshot was refused as "WanGP has not said which model it is on yet".
+    """
     import mc_plus_macros as macros
     import mc_wangp
 
@@ -234,12 +254,15 @@ def _wangp_hold() -> tuple:
         raise Refused("WanGP's macros need Mini Paint NEO with WanGP, updated to its Conversation+ "
                       "half.", 409, "unavailable")
     try:
-        found = mini.snapshot()
+        found = mini.snapshot(model)
     except Exception:
         logger.warning("Model Chain: Mini Paint could not take a WanGP snapshot", exc_info=True)
         raise Refused("WanGP's settings could not be read.", 500, "failed")
     if not isinstance(found, dict) or not found.get("ok"):
         said = found.get("message") if isinstance(found, dict) else ""
+        logger.info("Model Chain: Conversation+'s snapshot of WanGP was refused (%s, the page %s)",
+                    str(found.get("code") or "no code")[:40] if isinstance(found, dict) else "no answer",
+                    f"on {model['type']}" if model else "named no model")
         raise Refused(said or "WanGP's settings could not be read.", 409, "unavailable")
     family = found.get("family")
     if family not in macros.WANGP_FAMILIES:
@@ -253,8 +276,8 @@ def _wangp_hold() -> tuple:
     # offered as a video from a frame first; the form can change it to a new video.
     fields = [str(item) for item in found.get("fields") or []]
     kind = macros.FRAME_VIDEO if "start" in fields else macros.VIDEO
-    logger.info("Model Chain: Conversation+ snapshot of WanGP (%s, %d settings)", macros.FAMILIES[family],
-                len(sheet))
+    logger.info("Model Chain: Conversation+ snapshot of WanGP (%s, %s, %d settings)", macros.FAMILIES[family],
+                str((found.get("model") or {}).get("type") or "its model")[:120], len(sheet))
     return hold, {"prompt": str(found.get("prompt") or ""), "size": found.get("size"),
                   "loras": found.get("loras") or [], "model_label": str(found.get("label") or ""),
                   "kind": kind}
@@ -268,15 +291,15 @@ def snapshot_forge(tab: str, token: str) -> tuple:
     return 200, _shown(hold, _hold(hold), shown)
 
 
-def snapshot_wangp() -> tuple:
+def snapshot_wangp(model: dict | None = None) -> tuple:
     try:
-        hold, shown = _wangp_hold()
+        hold, shown = _wangp_hold(model)
     except Refused as said:
         return _error(str(said), said.status, said.code)
     return 200, _shown(hold, _hold(hold), shown)
 
 
-def retake(macro_id: str, source: str, token: str = "") -> tuple:
+def retake(macro_id: str, source: str, token: str = "", model: dict | None = None) -> tuple:
     """Take a macro's snapshot again, from its own tab, and put the settings in it."""
     import mc_plus_macros as macros
 
@@ -284,7 +307,7 @@ def retake(macro_id: str, source: str, token: str = "") -> tuple:
     if record is None:
         return _error("That macro is gone.", 409)
     try:
-        hold, _ = _wangp_hold() if source == "wangp" else _forge_hold(source, token)
+        hold, _ = _wangp_hold(model) if source == "wangp" else _forge_hold(source, token)
         changed = macros.retake(record["id"], target=hold["target"], family=hold["family"],
                                 settings=hold["settings"], sheet=hold["sheet"], stitch=hold["stitch"])
     except Refused as said:
@@ -300,10 +323,11 @@ def snapshot(body: dict) -> tuple:
     token = str((body or {}).get("token") or "")
     if source != "wangp" and not token:
         return _error("The tab's settings were not asked for.")
+    model = page_model((body or {}).get("model")) if source == "wangp" else None
     if macro:
-        return retake(macro, source, token)
+        return retake(macro, source, token, model)
     if source == "wangp":
-        return snapshot_wangp()
+        return snapshot_wangp(model)
     return snapshot_forge(source, token)
 
 

@@ -4953,8 +4953,9 @@ VAE/TE modules too, so a macro runs on its own model whatever is loaded -- and
 every setting the Settings page writes into a picture's infotext (Clip skip, RNG,
 MOSS-Image's Skip Layer Guidance and the rest) as it was then, handed to Forge at
 every run the way a pasted infotext's are. For WanGP it is the settings WanGP
-records for the page's model: what WanGP writes into a video, and reads back with
-Load Settings. The editor's **Settings** list shows them, named as PNG Info names
+records for the model WanGP's page says it is on (asked as the snapshot is taken,
+the way Mini Paint's Clipboard asks before every send): what WanGP writes into a
+video, and reads back with Load Settings. The editor's **Settings** list shows them, named as PNG Info names
 them (or as WanGP's settings do), with the Settings page's settings still at
 their defaults folded away. Only the name, a few words about it, its kind, its
 prompt (written by the model, or fixed), its size, its LoRAs, its guide and which

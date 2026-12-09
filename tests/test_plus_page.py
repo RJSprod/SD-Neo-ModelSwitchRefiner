@@ -1024,6 +1024,99 @@ def test_references_are_newest_first_and_a_names_start_comes_first(page):
     assert found["rows"] == ["moss.cat", "ltx.move"]
 
 
+WANGP_ANSWER = dict(SNAPSHOT, target="wangp", target_label="WanGP", family="ltx23", family_label="LTX 2.3",
+                    kinds=[{"value": "video", "label": "New video"},
+                           {"value": "frame_video", "label": "Video from a first frame"}],
+                    kind="frame_video", name="ltx23.video", model_label="LTX 2.3 Distilled", size=None, loras=[])
+#: What WanGP's page said it was on, on 2026-12-09: the user's LTX 2.3 Distilled, a GGUF build.
+ON_SCREEN = {"type": "ltx2_22B_gguf", "label": "LTX-2 2.3 Distilled GGUF", "family": "ltx2",
+             "architecture": "ltx2_22B"}
+HEARD = {"type": "minimax_h3_fl2va", "label": "MiniMax H3 FL2VA", "family": "minimax", "architecture": ""}
+
+
+def wangp_stand_in(page, capabilities):
+    """Mini Paint's tab: ``saveForSend``, which takes a moment as a save does,
+    ``capabilities`` as the test says (``answer``, ``refused``, ``throws``, ``never``, or
+    None for a tab without it) and ``state``, which holds the model the tab last heard."""
+    page.evaluate("""([answer, capabilities, heard]) => { answers.snapshot = answer;
+        window.minipaintWanGP = {
+            saveForSend(reason) {
+                calls.push(["saved form", reason]);
+                return new Promise((resolve) => setTimeout(() => {
+                    calls.push(["form saved"]); resolve({ok: true}); }, 150)); },
+            state() { return {model: Object.assign({}, heard)}; }};
+        const said = {answer: {ok: true, model: Object.assign({extra: "not one of the four"}, window.ON_SCREEN)},
+                      refused: {ok: false, code: "IFRAME_NOT_READY"}};
+        if (capabilities) window.minipaintWanGP.capabilities = () => {
+            calls.push(["asked the page"]);
+            if (capabilities === "throws") throw new Error("no page");
+            if (capabilities === "never") return new Promise(() => {});
+            return Promise.resolve(said[capabilities]); }; }""", [WANGP_ANSWER, capabilities, HEARD])
+
+
+def wangp_order(page):
+    return page.evaluate("""() => calls.filter((c) => c[0] === 'saved form' || c[0] === 'form saved'
+        || c[0] === 'asked the page' || (c[0] === 'request' && c[2] === '/plus/snapshot'))
+        .map((c) => c[0] === 'request' ? ['asked', c[3]] : c)""")
+
+
+def test_a_wangp_snapshot_is_of_the_model_wangps_page_says_it_is_on(page):
+    page.evaluate("(model) => { window.ON_SCREEN = model; }", ON_SCREEN)
+    wangp_stand_in(page, "answer")
+    page.evaluate("forgeAssistant.plus.snapshot('wangp')")
+    settle(page, 200)
+    # WanGP's form saved first -- the settings read are the ones on screen -- then the page
+    # asked, and the model it named sent: Mini Paint's four strings and nothing else,
+    # whatever the tab last heard.
+    assert wangp_order(page) == [["saved form", "snapshot as macro"], ["form saved"], ["asked the page"],
+                                 ["asked", {"source": "wangp", "model": ON_SCREEN}]]
+
+
+@pytest.mark.parametrize("capabilities", ["refused", "throws", None])
+def test_a_page_that_cannot_say_leaves_the_tabs_last_word(page, capabilities):
+    page.evaluate("(model) => { window.ON_SCREEN = model; }", ON_SCREEN)
+    wangp_stand_in(page, capabilities)
+    page.evaluate("forgeAssistant.plus.snapshot('wangp')")
+    settle(page, 200)
+    assert wangp_order(page)[-1] == ["asked", {"source": "wangp", "model": HEARD}]
+
+
+def test_a_page_that_never_answers_is_waited_for_no_longer_than_its_deadline(page):
+    page.evaluate("(model) => { window.ON_SCREEN = model; }", ON_SCREEN)
+    wangp_stand_in(page, "never")
+    page.evaluate("() => { forgeAssistant.plus.snapshot('wangp'); }")
+    settle(page, 1000)
+    assert wangp_order(page) == [["saved form", "snapshot as macro"], ["form saved"], ["asked the page"]]
+    settle(page, 3600)
+    assert wangp_order(page)[-1] == ["asked", {"source": "wangp", "model": HEARD}]
+
+
+def test_a_tab_that_has_heard_nothing_sends_no_model(page):
+    page.evaluate("""(answer) => { answers.snapshot = answer;
+        window.minipaintWanGP = {saveForSend() { return Promise.resolve({ok: true}); },
+                                 state() { return {model: null}; },
+                                 capabilities() { return Promise.resolve({ok: true, model: {type: ""}}); }}; }""",
+                  WANGP_ANSWER)
+    page.evaluate("forgeAssistant.plus.snapshot('wangp')")
+    settle(page, 200)
+    assert page.evaluate("requests('POST', '/plus/snapshot').map((c) => c[3])") == [{"source": "wangp"}]
+
+
+def test_a_wangp_retake_is_of_the_model_wangps_page_is_on_too(page):
+    page.evaluate("(model) => { window.ON_SCREEN = model; }", ON_SCREEN)
+    wangp_stand_in(page, "answer")
+    page.evaluate("""() => { const serve = window.serve; window.serve = (m, p, b) => p === '/plus/snapshot'
+        ? {ok: true, macro: window.MACROS[1]} : serve(m, p, b); }""")
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    page.locator(".mc-sheet-plus .mc-plus-edit").nth(1).click()
+    settle(page, 150)
+    page.locator(".mc-sheet-plus").last.locator(".mc-plus-retake").click()
+    settle(page, 250)
+    assert page.evaluate("requests('POST', '/plus/snapshot').map((c) => c[3])") == [
+        {"source": "wangp", "macro": "m000000000002", "model": ON_SCREEN}]
+
+
 def test_a_wangp_snapshot_saves_wangps_form_first(page):
     answer = dict(SNAPSHOT, target="wangp", target_label="WanGP", family="ltx23", family_label="LTX 2.3",
                   kinds=[{"value": "video", "label": "New video"},

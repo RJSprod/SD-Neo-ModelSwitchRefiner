@@ -507,10 +507,13 @@ or removed a control.
 reads the presence report. It uses the module only if `VERSION` is 1 and all
 five functions are there:
 
-- `snapshot()`: the model the WanGP page is on, and the settings WanGP records
-  for it now. The model must pass the Clipboard's readiness: WanGP running, the
-  bridge answering, one of the four targets, defined and downloaded. Before it
-  asks, the page has WanGP save its form (`saveForSend`).
+- `snapshot(model)`: the model the WanGP page is on, and the settings WanGP
+  records for it now. The model must pass the Clipboard's readiness: WanGP
+  running, the bridge answering, one of the four targets, defined and downloaded.
+  Before it asks, the page has WanGP save its form (`saveForSend`) and then asks
+  WanGP's page which model it is on (`minipaintWanGP.capabilities()`, within four
+  seconds, else the model Mini Paint's tab last heard), and sends that model
+  (§17).
 - `submit(macro, prompt, images, size, loras)`: one server job at the macro's
   frozen settings. WanGP's own check of the job is asked before the job is
   stored. `images` takes `start` and `end`.
@@ -940,3 +943,54 @@ removed.
 **If it happens again**, the card's *Changed:* line says what a run changed,
 `model_chain.log` names every setting a call set that was left out, and the
 macro's editor shows its ticks.
+
+## 17. A WanGP snapshot that did not see the model (2026-12-09)
+
+The user's WanGP page was on LTX 2.3 Distilled, a video had just been made, and
+Snapshot as macro on the WanGP tab was refused: "our extension failed to detect
+it for the snapshot".
+
+**Why.** Mini Paint's `snapshot(model=None)` takes the model the page is on, as
+its Clipboard hands the page's model to every readiness check, and this side
+never handed one over. With none, Mini Paint's readiness gate falls back to the
+last hello WanGP gave its queue's thread, and only while that hello is less than
+fifteen seconds old: an idle WanGP has none. So every WanGP snapshot was refused
+in the gate's words, "WanGP has not said which model it is on yet. Open the
+WanGP tab and choose ...", with WanGP's page on the user's model
+(`ltx2_22B_gguf`, a GGUF build of LTX 2.3 Distilled). The checks on both sides
+stood in for that gate and so never met it.
+
+**What was built.**
+
+- **The page sends the model WanGP's page is on.** After WanGP saves its form,
+  the page asks WanGP's page through Mini Paint's tab
+  (`minipaintWanGP.capabilities()`, the question the Clipboard asks before every
+  press) and sends its model's four strings -- `type`, `label`, `family`,
+  `architecture` -- with the snapshot and with Retake snapshot (`wangpModel`,
+  `wangpAsked`). A page that does not answer within four seconds, refuses or is
+  not there leaves the model Mini Paint's tab last heard (`state().model`), and a
+  tab that has heard none sends no model.
+- **The server hands it to Mini Paint** (`page_model`, `_wangp_hold(model)`):
+  the four strings held short, anything else in it dropped, nothing for a Forge
+  tab.
+- **Mini Paint asks WanGP itself when no model is named** (its
+  `_model_to_snapshot`): WanGP's own record of the model chosen last, fresh, never
+  the queue's fifteen-second hello. A model the page names wins.
+- **The log says which model.** A snapshot names WanGP's model type
+  (`Conversation+ snapshot of WanGP (LTX 2.3, ltx2_22B_gguf, 23 settings)`), and a
+  refusal names Mini Paint's code and what the page said it was on
+  (`Conversation+'s snapshot of WanGP was refused (TARGET_UNKNOWN, the page on
+  ltx2_22B_gguf)`, or `the page named no model`). Mini Paint's journal has
+  `macros: snapshot refused: <code> (<model type>)`.
+
+**Checked** with Mini Paint's real readiness decision in front of a stand-in
+WanGP whose model is known only to WanGP (the user's GGUF build, LTX 2.3
+Distilled by its architecture and pipeline): before the change, exactly the
+user's sentence. 24 mutations here and 9 in Mini Paint each fail a check; one
+survived a first pass, because the stand-in's form saved at once, and its save
+now takes a moment.
+
+**If it happens again**, `model_chain.log`'s refusal line says what the page sent
+and Mini Paint's code; Mini Paint's journal says what it asked WanGP and why
+WanGP could not say. A WanGP whose bridge is older than 1.17.0 cannot say which
+model it chose last; the page's model still reaches it.
