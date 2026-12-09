@@ -1,0 +1,640 @@
+"""A conversation's pictures and videos, by number: ``@image.N`` and ``@video.N``.
+
+Asked on 2026-12-09: "I need a new tool, something like @media where I can see a
+list of media, that way I can choose to insert media from the current conversation
+as apart of current reply ... Video takes up more space, I never want it to be apart
+of that list of everything or even last... Once a video is generated, the only way
+for the model to see it should be with the @media tool." Then: "I don't plan to have
+any macro by the title of image. So I really wanted to reserve that for this use
+case", "some sort of operation that I could do in line that says reanalyze this",
+and "Yes, submit PRs for all of these and merge them all".
+
+**Numbers.** Every thread numbers its pictures ``@image.N`` and its videos
+``@video.N`` in the order they enter it -- yours, and in a Conversation+ thread what
+its macros make -- and a number is kept for the thread's life (:mod:`mc_plus`'s
+thread state, which a branch carries and a delete forgets). The page lists them on
+``@media`` (both), ``@image`` and ``@video`` (:func:`listing`); picking one puts its
+name in the message.
+
+**A name attaches.** A message that carries no picture of its own and names
+``@image.N`` or ``@video.N`` is sent with that picture or video (:func:`resolve`),
+as if it had been attached again: the first one named, since a message shows the
+model one picture or one video. A video a macro made is cut when it is first named
+(its first twenty seconds, or the whole of a shorter one) and kept with the thread's
+pictures, under the same number.
+
+**A video is seen once.** A video is no part of the thread's *last picture or every
+picture*: the model is shown it with the message it goes with, and that message's
+reply -- regenerated, continued or sent again -- and after that the message carries
+what the character wrote down about it (:mod:`mc_llm_video_descriptions`), or a line
+saying a video was there when nothing was written. How the video went is chosen as
+the message is sent and kept with it (``Message.shown_as``): looked at, because
+nobody had described it; looked at again, because ``@video.N.again`` asked; or its
+description in its place. :func:`as_sent` makes every prompt a thread builds say the
+same, which is what keeps llama-server's cache of it.
+
+Nothing here logs a message's words, a file's name or a description.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+logger = logging.getLogger("model_chain")
+"""Handler is attached once, in mc_memory."""
+
+LOOK = "look"
+AGAIN = "again"
+DESCRIPTION = "description"
+SHOWN_AS = (LOOK, AGAIN, DESCRIPTION)
+
+IMAGE = "image"
+VIDEO = "video"
+
+REFERENCE = re.compile(r"(?<![\w@./-])@(image|video)\.(\d{1,4})(\.again)?(?!\w)", re.IGNORECASE)
+"""A picture or video of the conversation named in a message: ``@image.3``,
+``@video.2``, ``@video.2.again``. Not inside a word or an address."""
+
+LABEL = re.compile(r"^\[@(?:image|video)\.\d{1,4}\]")
+"""The number a Conversation+ thread puts before a message's picture (:mod:`mc_plus`)."""
+
+LIST_WORDS = ("media", IMAGE, VIDEO)
+"""What opens the page's list: ``@media`` for both, ``@image`` and ``@video``."""
+
+MOST_LISTED = 60
+
+
+class MediaRefused(ValueError):
+    """A name that cannot be attached, in a sentence for the page."""
+
+
+# ------------------------------------------------------------------ names --
+
+
+def references(text) -> list:
+    """Every picture and video ``text`` names, in order: ``{kind, number, again, word}``."""
+    found = []
+    for match in REFERENCE.finditer(str(text or "")):
+        kind = match.group(1).lower()
+        found.append({"kind": kind, "number": int(match.group(2)),
+                      "again": kind == VIDEO and bool(match.group(3)),
+                      "word": match.group(0)})
+    return found
+
+
+def named(text) -> dict | None:
+    """The first picture or video ``text`` names -- what a message with no picture of
+    its own is sent with -- or ``None``."""
+    found = references(text)
+    return found[0] if found else None
+
+
+# ---------------------------------------------------------------- numbers --
+
+
+def _state(key) -> dict:
+    import mc_plus
+
+    return mc_plus.state(key)
+
+
+def number_of(key, record: str, video: bool) -> int:
+    """The thread's number for ``record``, given one now if it has none."""
+    import mc_plus
+
+    numbering = mc_plus.number_videos if video else mc_plus.number_pictures
+    return numbering(key, [record])[record]
+
+
+def records_of(key, kind: str, number: int) -> list:
+    """The records that carry ``@kind.number`` in a thread, oldest first."""
+    state = _state(key)
+    numbers = state.get("videos" if kind == VIDEO else "pictures") or {}
+    return [record for record, found in numbers.items() if found == number]
+
+
+def number_history(key, messages) -> None:
+    """Number every picture and video of yours in a thread, in the order they came:
+    what a thread written before this numbering gets the first time it is listed."""
+    import mc_plus
+
+    pictures, videos = [], []
+    for message in messages or ():
+        record = _record(message)
+        if not record:
+            continue
+        (videos if _meta(record) is not None else pictures).append(record)
+    if pictures:
+        mc_plus.number_pictures(key, pictures)
+    if videos:
+        mc_plus.number_videos(key, videos)
+
+
+def _record(message) -> str:
+    if getattr(message, "role", "") != "user":
+        return ""
+    return str(getattr(message, "image_path", "") or "")
+
+
+def _meta(record: str) -> dict | None:
+    if not record:
+        return None
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.meta_of(record)
+    except Exception:
+        logger.debug("Model Chain: could not read whether a picture is a video's", exc_info=True)
+        return None
+
+
+def video_meta(message) -> dict | None:
+    """What a message of yours says about the video it carries, or ``None``."""
+    return _meta(_record(message))
+
+
+def is_video(message) -> bool:
+    return video_meta(message) is not None
+
+
+# --------------------------------------------------------- what is shown --
+
+
+def ends_on_reply(history) -> bool:
+    """Whether ``history`` ends on a reply: the exchange your last message began is
+    over, so the next prompt built from it -- a new message's -- has that message's
+    video as what was written down about it (``as_sent(spent=True)``)."""
+    history = list(history or ())
+    return bool(history) and getattr(history[-1], "role", "") == "assistant"
+
+
+def last_user(history) -> int | None:
+    """The index of the last message of yours in ``history``, or ``None``."""
+    for index in range(len(history) - 1, -1, -1):
+        if getattr(history[index], "role", "") == "user":
+            return index
+    return None
+
+
+def carried(history) -> int | None:
+    """The message whose video a request built from ``history`` carries: your last
+    message, when it has a video and was not sent with its description. ``None``."""
+    index = last_user(history)
+    if index is None:
+        return None
+    message = history[index]
+    if video_meta(message) is None:
+        return None
+    if getattr(message, "shown_as", "") == DESCRIPTION:
+        return None
+    return index
+
+
+def description_for(character: str, message) -> dict | None:
+    """``character``'s description of the video ``message`` carries, or ``None``."""
+    meta = video_meta(message)
+    if meta is None:
+        return None
+    try:
+        import mc_llm_video
+        import mc_llm_video_descriptions as library
+
+        return library.find(mc_llm_video.identity(_record(message), meta), character)
+    except Exception:
+        logger.debug("Model Chain: could not read the video description library", exc_info=True)
+        return None
+
+
+def _span(meta: dict) -> str:
+    import mc_llm_video
+
+    return mc_llm_video.span_words(meta)
+
+
+def _length(meta: dict) -> str:
+    try:
+        seconds = float(meta.get("seconds") or 0.0)
+    except (TypeError, ValueError):
+        seconds = 0.0
+    if seconds <= 0:
+        return ""
+    return f"{seconds:.0f} s" if seconds >= 10 else f"{seconds:.1f} s".replace(".0 s", " s")
+
+
+def _where(meta: dict) -> str:
+    parts = [part for part in (_length(meta), _span(meta)) if part]
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+def header(meta: dict) -> str:
+    """What goes before a video the model is shown: where it is in its video, and,
+    for a clip stamped with its times, where to read them (:func:`mc_llm_video.stamp`)."""
+    clock = (" Each frame shows its time in the video in its top-left corner."
+             if meta.get("clock") else "")
+    return f"[A video{_where(meta)}.{clock}]"
+
+
+def remembered(meta: dict, text: str, again: bool = False) -> str:
+    """A video's place in a later message: what the character wrote down about it.
+    ``again``: a video attached again that the character had watched before, sent
+    as its description."""
+    words = str(text or "").strip()
+    if again:
+        return f"[A video you watched before{_where(meta)}. What you saw then:\n{words}]"
+    return f"[A video was shown here{_where(meta)}. What you saw:\n{words}]"
+
+
+def forgotten(meta: dict) -> str:
+    """A video's place when nothing was written down about it."""
+    return f"[A video was shown here{_where(meta)}. You kept no description of it.]"
+
+
+def _with_words(message, prefix: str, keep_media: bool):
+    """A copy of ``message`` with ``prefix`` before its words -- after the number a
+    Conversation+ thread puts first -- and, unless ``keep_media``, no picture."""
+    made = copy.copy(message)
+    made.versions = list(getattr(message, "versions", None) or [""])
+    text = str(getattr(message, "text", "") or "")
+    label = LABEL.match(text)
+    if label:
+        rest = text[label.end():].lstrip()
+        words = f"{label.group(0)} {prefix}" + (f"\n{rest}" if rest else "")
+    else:
+        words = prefix + (f"\n{text}" if text.strip() else "")
+    made.text = words
+    if not keep_media:
+        made.image_path = ""
+        made.image = ""
+        made.image_name = ""
+    # Already as sent: a history passed through :func:`as_sent` twice -- a reading
+    # that plans its window from one -- is changed once.
+    made.media_shown = True
+    return made
+
+
+def as_sent(key, history, spent: bool = False) -> list:
+    """``history`` as every prompt of the thread sends it: the video your last message
+    carries, with a line saying where it is in its video; every other video as what
+    the character wrote down about it, or a line saying one was there. Copies: the
+    thread's own messages are never changed.
+
+    ``spent`` treats the last message's video as a later message's: the prompt the
+    thread's next message will begin with, read ahead after a description is written
+    (``mc_llm_conversation_ops._describe``).
+    """
+    history = list(history or ())
+    if not history:
+        return history
+    character = str(getattr(key, "character", "") or "")
+    going = None if spent else carried(history)
+    shown = []
+    for index, message in enumerate(history):
+        meta = None if getattr(message, "media_shown", False) else video_meta(message)
+        if meta is None:
+            shown.append(message)
+            continue
+        if index == going:
+            shown.append(_with_words(message, header(meta), keep_media=True))
+            continue
+        found = description_for(character, message)
+        words = (remembered(meta, found["text"],
+                            again=getattr(message, "shown_as", "") == DESCRIPTION)
+                 if found else forgotten(meta))
+        shown.append(_with_words(message, words, keep_media=False))
+    return shown
+
+
+def decide(character: str, meta: dict | None, record: str = "", again: bool = False) -> str:
+    """How a video about to be sent reaches the model (``Message.shown_as``): looked at
+    again when asked (``.again``, the trimmer's Watch it again), its description when
+    ``character`` has one, else looked at. ``""`` for no video."""
+    if meta is None:
+        return ""
+    if again:
+        return AGAIN
+    return DESCRIPTION if described(character, meta, record) is not None else LOOK
+
+
+def described(character: str, meta: dict | None, record: str = "") -> dict | None:
+    """``character``'s description of the clip ``meta`` (kept as ``record``, or not kept
+    yet), or ``None``."""
+    if meta is None:
+        return None
+    try:
+        import mc_llm_video
+        import mc_llm_video_descriptions as library
+
+        return library.find(mc_llm_video.identity(record, meta), character)
+    except Exception:
+        logger.debug("Model Chain: could not read the video description library", exc_info=True)
+        return None
+
+
+def character_of(thread_id: str) -> str:
+    """The character a thread belongs to, found by its id among the chats' folders;
+    ``""`` when no folder has it. For a page that knows the thread and not its
+    character (LLM Studio's trimmer)."""
+    from prompt_master.chat.characters import safe_stem
+
+    import json
+
+    wanted = safe_stem(str(thread_id or ""))
+    if not wanted:
+        return ""
+    try:
+        import mc_llm_conversation_service as service
+
+        root = Path(service.chats().directory)
+        for found in root.glob(f"*/{wanted}.json"):
+            try:
+                data = json.loads(found.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and str(data.get("id") or "") == str(thread_id):
+                return str(data.get("character") or "")
+    except Exception:
+        logger.debug("Model Chain: could not find a thread's character", exc_info=True)
+    return ""
+
+
+def described_for(character: str, record: str) -> dict | None:
+    """``character``'s description of the video kept as ``record``, or ``None``."""
+    meta = _meta(record)
+    if meta is None:
+        return None
+    try:
+        import mc_llm_video
+        import mc_llm_video_descriptions as library
+
+        return library.find(mc_llm_video.identity(record, meta), character)
+    except Exception:
+        return None
+
+
+# -------------------------------------------------------- a name attached --
+
+
+@dataclass
+class Found:
+    """What a message naming a picture or video is sent with."""
+
+    kind: str
+    number: int
+    word: str
+    again: bool = False
+    record: str = ""
+    """A record already kept with the character's pictures, put on the message."""
+    picture: object = None
+    """The bytes of a picture a macro made, kept with the character's pictures as the
+    message is saved."""
+    clip: object = None
+    """A clip cut from a video a macro made, kept as the message is saved."""
+    alias: str = ""
+    """The record the number was first given to (a macro's output), which the kept
+    picture or clip shares its number with."""
+    meta: dict | None = field(default=None)
+
+    @property
+    def video(self) -> bool:
+        return self.kind == VIDEO
+
+
+def resolve(key, character: str, reference: dict) -> Found:
+    """What ``reference`` (:func:`named`) attaches in ``key``'s thread. Raises
+    :class:`MediaRefused` for a number the thread has not given, or one whose file
+    is gone. A video a macro made is cut here, off any lock."""
+    import mc_plus_jobs
+
+    kind, number = reference["kind"], int(reference["number"])
+    word = f"@{kind}.{number}"
+    records = records_of(key, kind, number)
+    if not records:
+        _number_thread(key)
+        records = records_of(key, kind, number)
+    if not records:
+        raise MediaRefused(f"There is no {word} in this conversation. Type @{kind} to "
+                           "choose one.")
+    found = Found(kind=kind, number=number, word=word, again=bool(reference.get("again")))
+    prefix = mc_plus_jobs.OUTPUT_PREFIX
+    if kind == IMAGE:
+        for record in records:
+            if record.startswith(prefix):
+                where = mc_plus_jobs.output_file(record)
+                if where is not None:
+                    found.picture, found.alias = where.read_bytes(), record
+                    return found
+            elif _meta(record) is None and _located(record):
+                found.record = record
+                return found
+        raise MediaRefused(f"{word} is no longer on disk.")
+    for record in records:
+        if not record.startswith(prefix) and _meta(record) is not None:
+            found.record, found.meta = record, _meta(record)
+            return found
+    for record in records:
+        if record.startswith(prefix):
+            clip = _cut_output(record)
+            if clip is not None:
+                found.clip, found.alias, found.meta = clip, record, clip.meta()
+                return found
+    raise MediaRefused(f"{word} is no longer on disk.")
+
+
+def _located(record: str) -> bool:
+    import mc_llm_attachments
+
+    return mc_llm_attachments.locate(record) is not None
+
+
+def _number_thread(key) -> None:
+    try:
+        import mc_llm_conversation_service as service
+        import mc_llm_conversation_store as store_module
+
+        conversation, _ = store_module.read(service.chats(), key)
+        number_history(key, conversation.messages)
+    except Exception:
+        logger.debug("Model Chain: could not number a thread's pictures", exc_info=True)
+
+
+def _cut_output(record: str):
+    """The first twenty seconds -- or all -- of a video a macro made, cut as a clip."""
+    import mc_llm_video
+    import mc_plus_jobs
+
+    match = re.match(r"^plus:(j[0-9a-f]{16}):(\d{1,2})$", record)
+    if not match:
+        return None
+    served = mc_plus_jobs.served(match.group(1), int(match.group(2)))
+    if served is None:
+        return None
+    try:
+        source = mc_llm_video.adopt_file(served[0], "media")
+    except mc_llm_video.VideoError as error:
+        raise MediaRefused(str(error))
+    try:
+        return mc_llm_video.cut(source, 0.0, mc_llm_video.DEFAULT_SECONDS, _factor())
+    except mc_llm_video.VideoError as error:
+        raise MediaRefused(str(error))
+    finally:
+        mc_llm_video.discard_source(source.token)
+
+
+def _factor() -> int:
+    import mc_llm_video
+
+    try:
+        import mc_llm_runtime
+
+        return mc_llm_video.factor_of(mc_llm_runtime.config().mmproj)
+    except Exception:
+        return mc_llm_video.FACTOR
+
+
+def keep(found: Found, key, character: str) -> str:
+    """Keep what ``found`` attaches with ``character``'s pictures, under its number.
+    Returns the record the message carries. Called as the message is saved."""
+    import mc_llm_attachments
+    import mc_llm_video
+    import mc_plus
+
+    record = found.record
+    if found.picture is not None:
+        record = mc_llm_attachments.store(found.picture, character)
+    elif found.clip is not None:
+        record = mc_llm_video.keep(found.clip, character)
+    if found.picture is not None or found.clip is not None:
+        mc_plus.alias(key, VIDEO if found.video else IMAGE, record, found.number)
+    return record
+
+
+def let_go(found: Found | None) -> None:
+    """The clip a name was cut into, removed from the staging folder once kept or
+    once the message was refused."""
+    if found is not None and found.clip is not None:
+        try:
+            import mc_llm_video
+
+            mc_llm_video.forget_clip(found.clip)
+        except Exception:
+            logger.debug("Model Chain: could not remove a cut clip", exc_info=True)
+
+
+# ------------------------------------------------------------- the list --
+
+
+def listing(key) -> list:
+    """The thread's pictures and videos as the page lists them, newest first:
+    ``{name, kind, number, label, thumb, seconds, span, tokens, described, cut}``.
+
+    ``thumb`` is a route the page asks with the conversation's key: a picture of
+    yours or a video's contact sheet (``mc_llm_attachments.serving_url``), a picture
+    a macro made (its card's route). A video a macro made that has not been shown
+    yet has no picture to show and no cost yet: it is cut when it is first sent."""
+    import mc_llm_attachments
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
+    import mc_plus
+    import mc_plus_jobs
+
+    conversation, _ = store_module.read(service.chats(), key)
+    messages = list(conversation.messages)
+    number_history(key, messages)
+    state = mc_plus.state(key)
+    pictures, videos = state.get("pictures") or {}, state.get("videos") or {}
+    character = conversation.character
+    items: dict = {}
+
+    def put(kind, number, order, **shown):
+        name = f"{kind}.{number}"
+        held = items.get(name)
+        if held is None:
+            held = {"name": name, "kind": kind, "number": number, "label": "", "thumb": "",
+                    "seconds": 0.0, "span": "", "tokens": 0, "described": None, "cut": False,
+                    "order": order}
+            items[name] = held
+        held["order"] = max(held["order"], order)
+        for field_name, value in shown.items():
+            if value and not held.get(field_name):
+                held[field_name] = value
+
+    for index, message in enumerate(messages):
+        record = _record(message)
+        if not record:
+            continue
+        meta = _meta(record)
+        if meta is not None:
+            number = videos.get(record)
+            if not number:
+                continue
+            found = described_for(character, record)
+            put(VIDEO, number, index, label="Your video",
+                thumb=mc_llm_attachments.serving_url(record), seconds=meta.get("seconds"),
+                span=_span(meta), tokens=int(meta.get("tokens") or 0), cut=True,
+                described=_described_view(found))
+        else:
+            number = pictures.get(record)
+            if not number:
+                continue
+            put(IMAGE, number, index, label="Your picture",
+                thumb=mc_llm_attachments.serving_url(record))
+    replies = _replies_of(conversation)
+    for job in mc_plus_jobs.for_thread(key):
+        order = replies.get(str(job.get("id") or ""), len(messages))
+        for output in job.get("outputs") or []:
+            number = int(output.get("number") or 0)
+            if not number:
+                continue
+            kind = IMAGE if output.get("kind") == "image" else VIDEO
+            put(kind, number, order, thumb=(output.get("url") or "") if kind == IMAGE else "")
+            # What a macro made says so, though a message of yours sent it again.
+            items[f"{kind}.{number}"]["label"] = "Made by @" + str(job.get("macro") or "a macro")
+    shown = sorted(items.values(), key=lambda item: (-item["order"], -item["number"]))
+    for item in shown:
+        item.pop("order", None)
+        if not item["label"]:
+            item["label"] = "Your video" if item["kind"] == VIDEO else "Your picture"
+    return shown[:MOST_LISTED]
+
+
+def _replies_of(conversation) -> dict:
+    """``{job id: index of the reply that keeps it}``: where in the thread what a macro
+    made came in, for the list's order."""
+    try:
+        import mc_plus
+
+        kept = mc_plus.kept_jobs(conversation)
+    except Exception:
+        return {}
+    if not kept:
+        return {}
+    import mc_plus
+
+    found = {}
+    for index, message in enumerate(getattr(conversation, "messages", None) or ()):
+        if getattr(message, "role", "") != "assistant":
+            continue
+        for version in getattr(message, "versions", None) or ():
+            for job_id in kept.get(mc_plus.digest(version)) or ():
+                found.setdefault(job_id, index)
+    return found
+
+
+def _described_view(found: dict | None) -> dict | None:
+    if not found:
+        return None
+    return {"id": found.get("id"), "character": found.get("character"),
+            "written": found.get("written"), "edited": bool(found.get("edited")),
+            "words": found.get("words")}
+
+
+__all__ = ["AGAIN", "DESCRIPTION", "LOOK", "MediaRefused", "Found", "as_sent", "carried",
+           "character_of", "decide", "described", "described_for", "description_for",
+           "ends_on_reply", "forgotten", "header", "is_video", "keep", "last_user", "let_go",
+           "listing",
+           "named", "number_history", "number_of", "records_of", "references", "remembered",
+           "resolve", "video_meta"]

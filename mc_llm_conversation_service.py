@@ -1393,9 +1393,12 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
             return {"on": False, "kept_off": settings["kept_off"]}
         mc_plus.with_jobs(views, conversation)
         numbers = settings["pictures"]
+        videos = settings.get("videos") or {}
         for view, message in zip(views, conversation.messages):
             record = getattr(message, "image_path", "") if message.role == "user" else ""
-            if record and record in numbers:
+            if record and record in videos:
+                view["plus_video"] = videos[record]
+            elif record and record in numbers:
                 view["plus_picture"] = numbers[record]
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
         return {"on": True, "ask_first": settings["ask_first"], "pin": settings["pin"],
@@ -1476,6 +1479,7 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
     found["messages"] = [_message_view(index, message)
                          for index, message in enumerate(conversation.messages)]
     _with_thinking(found["messages"], conversation)
+    _with_saw(found["messages"], conversation)
     found["plus"] = _plus_of(key, found["messages"], conversation)
 
     found["threads"] = threads(character)
@@ -1643,6 +1647,43 @@ def _with_thinking(views: list, conversation) -> None:
                     if kept else ""
     except Exception:
         logger.debug("Model Chain: could not read the replies' thinking", exc_info=True)
+
+
+def _with_saw(views: list, conversation) -> None:
+    """Under each reply to a message of yours with a video, what the character wrote
+    down about it (``saw``, :mod:`mc_llm_video_descriptions`): the box a page draws
+    folded under the reply, with Edit and Delete. Never fails a snapshot."""
+    try:
+        for view, message in zip(views, conversation.messages):
+            if view.get("role") != "assistant":
+                continue
+            found = saw_of(conversation, view.get("index", -1))
+            if found is not None:
+                view["saw"] = found
+    except Exception:
+        logger.debug("Model Chain: could not read what was seen in a thread's videos",
+                     exc_info=True)
+
+
+def saw_of(conversation, index: int) -> dict | None:
+    """What the character wrote down about the video of the message the reply at
+    ``index`` answers, or ``None``: ``{id, character, span, text, written, edited,
+    words, model, shown_as}``."""
+    import mc_llm_media
+
+    messages = list(getattr(conversation, "messages", None) or ())
+    if not 0 < index < len(messages) or getattr(messages[index], "role", "") != "assistant":
+        return None
+    asked = messages[index - 1]
+    if getattr(asked, "role", "") != "user":
+        return None
+    found = mc_llm_media.description_for(conversation.character, asked)
+    if found is None:
+        return None
+    shown = {key: found.get(key) for key in ("id", "character", "span", "text", "written",
+                                              "changed", "edited", "words", "model")}
+    shown["shown_as"] = str(getattr(asked, "shown_as", "") or mc_llm_media.LOOK)
+    return shown
 
 
 def capabilities() -> dict:

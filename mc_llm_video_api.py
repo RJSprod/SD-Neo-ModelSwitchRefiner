@@ -1,6 +1,6 @@
 """Videos for a conversation over HTTP: a source sent up, a clip cut from it.
 
-Five routes beside the conversation's own, behind the same gate
+Six routes beside the conversation's own, behind the same gate
 (:func:`mc_llm_conversation_api.checked`: the page's own origin and the key
 Python wrote into it), each a request and its answer -- nothing is held open:
 
@@ -16,11 +16,15 @@ Python wrote into it), each a request and its answer -- nothing is held open:
         ``{"src": ...}``: the video WanGP's gallery shows, as a source -- found
         in WanGP's outputs folder by Mini Paint NEO, never read from a path a
         page names (:func:`wangp_file`)
+    POST   {PREFIX}/videos/{source}/described
+        ``{"start", "end", "character" | "thread"}``: whether the character has
+        written down what it saw in that part of that video already -- its
+        description would be sent in the video's place (:mod:`mc_llm_media`)
     POST   {PREFIX}/videos/{source}/cut
-        ``{"start", "end", "name"}``: the clip cut, staged as a message's
+        ``{"start", "end", "name", "look"}``: the clip cut, staged as a message's
         attachment (:func:`mc_llm_attachment_staging.stage_video`) and answered
         as a staged picture is, with the clip's numbers and its contact sheet.
-        The source is let go
+        ``look``: watched again, over a description there is. The source is let go
     DELETE {PREFIX}/videos/{source}
         the source given up: the trimmer closed without a clip
 
@@ -54,8 +58,10 @@ CAPABILITY_ROUTE = f"{PREFIX}/capability"
 UPLOAD_ROUTE = PREFIX
 WANGP_ROUTE = f"{PREFIX}/wangp"
 CUT_ROUTE = f"{PREFIX}/{{source}}/cut"
+DESCRIBED_ROUTE = f"{PREFIX}/{{source}}/described"
 SOURCE_ROUTE = f"{PREFIX}/{{source}}"
-ROUTES = (CAPABILITY_ROUTE, UPLOAD_ROUTE, WANGP_ROUTE, CUT_ROUTE, SOURCE_ROUTE)
+ROUTES = (CAPABILITY_ROUTE, UPLOAD_ROUTE, WANGP_ROUTE, CUT_ROUTE, DESCRIBED_ROUTE,
+          SOURCE_ROUTE)
 
 NAME_HEADER = "x-mc-video-name"
 """Where an upload's file name travels, URL-encoded. A label for the composer's
@@ -147,7 +153,8 @@ def cut(token: str, body: dict) -> tuple:
         clip = mc_llm_video.cut(source, body.get("start"), body.get("end"), factor)
     except mc_llm_video.VideoError as error:
         return _refused(str(error), 422)
-    staged = staging.stage_video(clip, str(body.get("name") or "Video"), SCOPE)
+    staged = staging.stage_video(clip, str(body.get("name") or "Video"), SCOPE,
+                                 look=bool(body.get("look")))
     # A source is a whole video: let go of it as soon as its clip is cut.
     mc_llm_video.discard_source(token)
     logger.info("Model Chain: LLM conversation — a video clip was cut: %.1f s, %d frames at "
@@ -156,6 +163,37 @@ def cut(token: str, body: dict) -> tuple:
     found = staged.describe()
     found["ok"] = True
     return 200, found
+
+
+def described(token: str, body: dict) -> tuple:
+    """Whether the character has a description of the part of a source the trimmer
+    has chosen. ``(status, payload)``: ``described`` is the description's entry
+    without its words, or ``None``."""
+    import mc_llm_media
+    import mc_llm_video
+    import mc_llm_video_descriptions as library
+
+    source = mc_llm_video.source(token)
+    if source is None:
+        return _refused("That video is no longer here. Choose it again.", 404, "expired")
+    body = body if isinstance(body, dict) else {}
+    character = str(body.get("character") or "").strip()
+    if not character and body.get("thread"):
+        character = mc_llm_media.character_of(str(body.get("thread")))
+    if not character and not body.get("thread"):
+        # LLM Studio's tab in a thread with nothing in it yet: the character it
+        # was last left on, which is the tab's (mc_llm_state).
+        import mc_llm_conversation_service as service
+
+        character = service.remembered_selection().get("character") or ""
+    if not character:
+        return 200, {"ok": True, "described": None}
+    video = mc_llm_video.planned_identity(source, body.get("start"), body.get("end"))
+    found = library.find(video, character) if video else None
+    if found is not None:
+        found = {key: found.get(key) for key in ("id", "character", "written", "changed",
+                                                  "edited", "words", "span", "model")}
+    return 200, {"ok": True, "described": found}
 
 
 def _offload(call, *args):
@@ -266,6 +304,20 @@ def install(_demo=None, app=None) -> bool:
             status, payload = _refused("That clip could not be cut.", 500, "failed")
         return _answer(payload, status)
 
+    async def described_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        try:
+            status, payload = await _offload(described, request.path_params.get("source", ""),
+                                             body)
+        except Exception:
+            logger.warning("Model Chain: the video description library could not be asked",
+                           exc_info=True)
+            status, payload = 200, {"ok": True, "described": None}
+        return _answer(payload, status)
+
     async def source_route(request: Request):  # type: ignore[valid-type]
         import mc_llm_video
 
@@ -280,6 +332,7 @@ def install(_demo=None, app=None) -> bool:
                                        (UPLOAD_ROUTE, upload_route, ["POST"]),
                                        (WANGP_ROUTE, wangp_route, ["POST"]),
                                        (CUT_ROUTE, cut_route, ["POST"]),
+                                       (DESCRIBED_ROUTE, described_route, ["POST"]),
                                        (SOURCE_ROUTE, source_route, ["DELETE"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
@@ -300,6 +353,6 @@ def _label(raw) -> str:
     return text.strip()[:120]
 
 
-__all__ = ["CAPABILITY_ROUTE", "CUT_ROUTE", "NAME_HEADER", "ROUTES", "SOURCE_ROUTE",
-           "UPLOAD_ROUTE", "WANGP_ROUTE", "adopt_wangp", "capability", "cut", "install",
-           "wangp_file"]
+__all__ = ["CAPABILITY_ROUTE", "CUT_ROUTE", "DESCRIBED_ROUTE", "NAME_HEADER", "ROUTES",
+           "SOURCE_ROUTE", "UPLOAD_ROUTE", "WANGP_ROUTE", "adopt_wangp", "capability", "cut",
+           "described", "install", "wangp_file"]

@@ -763,7 +763,7 @@ def conversation(data):
     found.append(ASSISTANT, text)
     key = Key(character="Ada", thread_id=found.identifier)
     mc_plus.set_state(key, on=True)
-    macro("krea.cat")
+    macro("krea.cat", sheet=SHEET)
     macro("krea.fix", kind="edit")
     ids = [jobs.new_id(), jobs.new_id()]
     mc_plus.keep_jobs(found, text, ids)
@@ -851,12 +851,28 @@ class TestWritingTheResult:
 
     def test_run_again_runs_at_the_settings_its_call_changed(self, conversation):
         first, _ = conversation.ids
+        macros.update(macros.get("krea.cat")["id"], {"editable": ["steps"]})
         with jobs._lock:
             job(first)["changes"] = {"steps": 40}
             job(first)["note"] = "@krea.cat does not let the model change cfg_scale: it ran as the macro has it."
             jobs._end_locked(job(first), jobs.DONE)
         fresh = jobs.again(first)
         assert fresh["changes"] == {"steps": 40} and fresh["note"] == ""
+
+    def test_run_again_runs_only_what_its_macro_still_lets_the_model_change(self, conversation):
+        # A job run while a setting was ticked: Again, once it is not, runs as the macro
+        # has it, and its card says no change from the moment it is queued.
+        first, second = conversation.ids
+        macros.update(macros.get("krea.cat")["id"], {"editable": ["seed"]})
+        with jobs._lock:
+            job(first)["changes"] = {"steps": 40, "seed": 3}
+            job(second)["changes"] = {"steps": 40}
+            jobs._end_locked(job(first), jobs.DONE)
+            jobs._end_locked(job(second), jobs.DONE)
+        assert jobs.again(first)["changes"] == {"seed": 3}
+        # A macro that is gone keeps what the job had: its run fails for the macro.
+        macros.delete(macros.get("krea.fix")["id"])
+        assert jobs.again(second)["changes"] == {"steps": 40}
 
     def test_a_deleted_thread_takes_its_jobs_and_their_pictures(self, conversation, monkeypatch, data):
         Forge(monkeypatch)
@@ -907,7 +923,7 @@ def lines(caplog) -> list:
 
 class TestACallsSettings:
     def test_the_settings_a_call_changes_are_kept_with_its_job_and_shown(self, key):
-        macro("krea.cat", sheet=SHEET)
+        macro("krea.cat", sheet=SHEET, editable=["steps", "sampler"])
         (found,) = made(key, [call("krea.cat", settings={"steps": "40", "sampler": "dpm++ 2m",
                                                          "type": "image"})], named=["krea.cat"])
         assert found["changes"] == {"steps": 40, "sampler": "DPM++ 2M"} and found["note"] == ""
@@ -924,6 +940,28 @@ class TestACallsSettings:
                                  "has it. @krea.cat does not let the model change clip_skip: it ran as "
                                  "the macro has it.")
 
+    def test_what_the_reply_was_left_without_is_said_on_its_card(self, key):
+        # mc_plus.settle leaves a setting the macro does not let the model change out of
+        # the reply and hands it over as ``refused``: the card says it ran as the macro has it.
+        macro("krea.cat", sheet=SHEET)
+        (found,) = made(key, [dict(call("krea.cat"), refused={"steps": "20", "type": "image"})],
+                        named=["krea.cat"])
+        assert found["changes"] == {}
+        assert found["note"] == "@krea.cat does not let the model change steps: it ran as the macro has it."
+
+    def test_a_run_changes_only_what_its_macro_lets_the_model_change_as_it_runs(self, key, monkeypatch):
+        # A change kept on a job from before -- Again on an older job, a tick taken off
+        # while it waited -- runs as the macro has it.
+        forge = Forge(monkeypatch)
+        record = macro("krea.cat", sheet=SHEET, editable=["steps", "seed"])
+        (found,) = made(key, [call("krea.cat", settings={"steps": 20, "seed": 7})], named=["krea.cat"])
+        assert found["changes"] == {"steps": 20, "seed": 7}
+        macros.update(record["id"], {"editable": ["seed"]})
+        jobs._work(jobs._next("forge"))
+        (given,) = forge.prepared
+        assert given["changes"] == {"seed": 7}
+        assert job(found["id"])["changes"] == {"seed": 7}
+
     def test_a_checked_call_keeps_both_sentences(self, key):
         macro("krea.cat", sheet=SHEET, editable=[])
         (found,) = made(key, [dict(call("krea.cat", settings={"steps": 9}), checked=True)])
@@ -935,7 +973,7 @@ class TestACallsSettings:
         forge = Forge(monkeypatch)
         record = macros.create(target="txt2img", family="krea2", kind="image", name="krea.cat",
                                settings=dict(SETTINGS, options={"Clip skip": 2}), sheet=SHEET,
-                               size={"width": 640, "height": 960})
+                               size={"width": 640, "height": 960}, editable=["steps", "size"])
         made(key, [call("krea.cat", settings={"steps": 40, "size": "1010x770"})], named=["krea.cat"])
         jobs._work(jobs._next("forge"))
         (given,) = forge.prepared

@@ -414,10 +414,18 @@ def pictured(message) -> bool:
     return bool(getattr(message, "image_path", "") or getattr(message, "image", ""))
 
 
-def stills(history, every_picture: bool = False, sight: int = 0) -> set:
+def stills(history, every_picture: bool = False, sight: int = 0, carry: bool = True) -> set:
     """Which messages are sent with their picture: the newest picture, or every
     one (``prompt_master.chat.prompt.stills_carried``) -- of those in view, from
-    ``sight`` on.
+    ``sight`` on -- and the video your last message carries, if it does.
+
+    A video is no part of *last picture or every picture* (2026-12-09: "Video
+    takes up more space, I never want it to be apart of that list of everything
+    or even last"): the model is shown one only with the message it goes with
+    and that message's reply (:func:`mc_llm_media.carried`), and every other is
+    sent as what the character wrote down about it (:func:`mc_llm_media.as_sent`).
+    ``carry`` off leaves that video out too: what a *new* message of yours carries
+    (:func:`in_view`), which is never a video of an earlier one.
 
     Asked of a message's picture whether it is on disk or inline. It asked of
     the inline copy alone, which a message whose picture is on disk never holds
@@ -425,17 +433,26 @@ def stills(history, every_picture: bool = False, sight: int = 0) -> set:
     """
     from prompt_master.chat.prompt import stills_carried
 
+    import mc_llm_media
+
+    sight = max(int(sight), 0)
     found = [index for index, message in enumerate(history)
-             if index >= max(int(sight), 0) and pictured(message)]
-    return set(found[len(found) - stills_carried(len(found), every_picture):])
+             if index >= sight and pictured(message) and not mc_llm_media.is_video(message)]
+    chosen = set(found[len(found) - stills_carried(len(found), every_picture):])
+    going = mc_llm_media.carried(history) if carry else None
+    if going is not None and going >= sight:
+        chosen.add(going)
+    return chosen
 
 
 def in_view(history, window: Window, every_picture: bool | None = None) -> list:
     """The messages whose pictures the next request carries, oldest first: the
-    stills in view that are in the window."""
+    stills in view that are in the window. Never a video: a new message of yours
+    is sent with no earlier video (:mod:`mc_llm_media`)."""
     every = sees_every(window) if every_picture is None else bool(every_picture)
     first = start_of(window, history)
-    return sorted(index for index in stills(history, every, window.sight) if index >= first)
+    return sorted(index for index in stills(history, every, window.sight, carry=False)
+                  if index >= first)
 
 
 def costs(history, counter, every_picture: bool = False, start: int = 0,

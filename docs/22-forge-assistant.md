@@ -5859,3 +5859,78 @@ with unchanged words, and a reply that made nothing saying why -- alone, after a
 card, kept across a redraw and gone with the reply it was about. Every mutation of
 the panel's half fails one of these (docs/28 §11): eleven of the page's thirty-four,
 and the four of the line that says why.
+
+## 3.74 @media in the composer, and what the character saw under its reply (2026-12-09)
+
+> "I need a new tool, something like @media where I can see a list of media, that
+> way I can choose to insert media from the current conversation as apart of
+> current reply"
+
+docs/07 §68 is the server's half: the numbers, a name that attaches, a video seen
+once, and the description library. This is the page's.
+
+**`javascript/mc_media.js`** (`window.mcMedia`), loaded by Forge on every page like
+the other scripts here:
+
+- `attach(box, {whose, holder, fixed})` wires one text box. Typing `@media`,
+  `@image` or `@video` -- after a space, a bracket or a quote, or at the start --
+  opens a list of the thread's pictures and videos, newest first, each with its
+  picture (fetched behind the conversation's key and shown as a blob address),
+  its name and a line saying what it is. A number begun after the dot narrows it.
+  The list is asked for when it opens and kept four seconds; every request has a
+  deadline.
+- **Its keys come before the box's.** Its `keydown` listener is the capture
+  phase's on the box itself, which runs before the box's own listeners at the
+  target, and it stops the event there (`stopImmediatePropagation`) and cancels it,
+  which also keeps Gradio's `keypress` from sending (docs/07 §60's trap). ↑ ↓ move,
+  Enter and Tab choose, Escape closes; with the list shut, nothing is taken.
+- **A choice** puts the name in place of the word with a space after it, the caret
+  past that space so the list does not open again, and dispatches `input` as a key
+  would. A press in the list keeps the keyboard in the box. A described video's row
+  has Watch again, which puts in `@video.N.again`; the list's foot opens the
+  library.
+- `sawFold(doc, saw, {prefix, changed, failed})` draws *What Ada saw* folded, with
+  Edit (on `mcSheet.prompt`) and Delete (two presses); a press inside it is the
+  box's alone. `library({character})` is the library on the pop-over. Every
+  refusal it shows goes to the log through `mcShown`.
+
+**The panel.** The composer is wired at build (`withMedia`, or at its first focus
+or key when Forge loaded this file before `mc_media.js`); its list is drawn in the
+composer's row. A reply's box is drawn after its words (`Shell.sawFold`) and kept
+as it was while its description is the same (`keepSaw`, its mark the description's
+id and when it changed): the thread drawn again for anything else leaves the same
+box, open and with a Delete still waiting for its second press. It is not drawn
+under a reply being written again -- a Regenerate or a Continue writes into the row
+that carries it -- and comes back with the reply saved. Two things a test found:
+
+- the transcript's fingerprint did not hold the box, and a description comes
+  after its reply is saved -- the same revision, the same words -- so it was
+  never drawn until something else changed; and an edit or a delete never showed.
+  The fingerprint has the mark now (`sawMark`), in the panel and the studio;
+- a box opened by the reader shut again when the thread moved on, because a new
+  revision makes every bubble again. A box keeps the reader's choice while the
+  page lives (`keepSawOpen`, the set of opened ids on the panel), as a reply's
+  thinking does (§3.67). A `<details>`'s `toggle` fires a task after `open`
+  changes, so a check of it waits for the set, not for the attribute.
+
+The trimmer opened from the paperclip is told the panel's character, so the part
+of a video that character has described says so, with Watch it again.
+
+**The studio** draws the same box under its replies, keeps it the same way, and
+wires its room's composer through `NS.withMedia`, the list drawn in the room's
+shadow root.
+
+**Conversation+'s room** keeps its own @ list for the macros and `@output.last`,
+and stands aside for `@media`, `@image` and `@video` (`updateAt`, asking
+`mcMedia.query`); with `mc_media.js` on the page it no longer lists the pictures
+itself (`referencesOf`).
+
+Verified in Chromium (`tests/test_media_list_page.py`,
+`tests/test_media_in_the_views_page.py`): against the routes' own Python behind the
+conversation's key, the list's order, details, filters and number; its keys --
+Enter choosing without sending in LLM Studio, the panel, the studio and the room;
+a press keeping the keyboard; Watch again; the caret; a word inside a word; an
+empty thread; the fixed list over Gradio's clipped block; the list's deadline; the
+library's edit and two-press delete; and the box in all three views -- drawn on the
+same revision, kept open across a new one, changed by an edit and gone with a
+delete.

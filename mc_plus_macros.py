@@ -34,10 +34,15 @@ A macro is a record in ``plus-macros.json`` beside the threads:
               row a setting (``{key, name, value, type, ...}``): what the macro shows,
               and the names the model may change them by.
 ``editable``  the keys of the rows the model may change in a call, when the user asks
-              (``<macro name="NAME" steps="40">``): chosen on the macro, from
-              :data:`EDITABLE_FORGE` or :data:`EDITABLE_WANGP` at first. Asked for on
-              2026-12-09: "Our macro should indicate what fields can be edited, if so the
-              user ask the LLM to do so."
+              (``<macro name="NAME" steps="40">``): ticked on the macro by the user, and
+              none until they are. Asked for on 2026-12-09: "Our macro should indicate
+              what fields can be edited, if so the user ask the LLM to do so." The first
+              build ticked a few on every new macro (:data:`FIRST_TICKS`), and a MOSS
+              macro's call ran at 20 steps where its snapshot said 12: "it should not be
+              changing these values. Only the prompt or the LoRa ... I didn't enable that
+              yet." So a macro runs at its own settings: the model writes its prompt and
+              gives it a picture, the LoRAs are the macro's own (set in its editor), and
+              nothing else changes until a setting is ticked.
 
 Nothing here logs a prompt, a guide or a path: names of macros are the user's choices
 from a list and are named, as presets are.
@@ -59,7 +64,9 @@ from pathlib import Path
 logger = logging.getLogger("model_chain")
 
 FILE_NAME = "plus-macros.json"
-SCHEMA = 1
+SCHEMA = 2
+"""The macros file's form. 2 since 2026-12-09: no setting is ticked for the model unless the
+user ticks it. A file of 1 is read with :data:`FIRST_TICKS` cleared from it, once."""
 
 IMAGE = "image"
 EDIT = "edit"
@@ -109,11 +116,15 @@ ROW_TYPES = ("int", "float", "bool", "text", "choice", "size", "fixed")
 """A sheet row's kind: what a change to it is read as; ``fixed`` rows never change."""
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 MAX_ROWS = 260
-EDITABLE_FORGE = ("size", "steps", "cfg_scale", "distilled_cfg_scale", "sampler", "schedule_type",
-                  "seed", "denoising_strength", "negative_prompt")
-EDITABLE_WANGP = ("size", "seed", "num_inference_steps", "guidance_scale", "video_length",
-                  "negative_prompt")
-"""The settings the model may change in a new macro, where its sheet has them."""
+FIRST_TICKS = {
+    "forge": ("size", "steps", "cfg_scale", "distilled_cfg_scale", "sampler", "schedule_type",
+              "seed", "denoising_strength", "negative_prompt"),
+    "wangp": ("size", "seed", "num_inference_steps", "guidance_scale", "video_length",
+              "negative_prompt"),
+}
+"""What the first build ticked for the model to change on every new macro, where its sheet
+had them: Forge's tabs, and WanGP. Never the user's choice, and no longer anyone's: a macro
+whose ticks in a file of schema 1 are still exactly these is read with none (:func:`_read`)."""
 WANGP_LEFT_OUT = ("prompt", "activated_loras", "loras_multipliers", "model_type", "base_model_type",
                   "model_filename", "type", "settings_version", "state", "mode", "lset_name",
                   "client_id", "resolution")
@@ -124,8 +135,10 @@ WANGP_NAMES = {"num_inference_steps": "steps", "video_length": "frames", "guidan
 """A word for the model beside some of WanGP's keys."""
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
-RESERVED = ("image", "video", "output", "step")
-"""First parts a name may not have: they are how the conversation names its pictures."""
+RESERVED = ("image", "video", "output", "step", "media")
+"""First parts a name may not have, being the conversation's own words: ``@image.N``,
+``@video.N``, ``@output.last``, ``@step.K``, and ``@media``, the list of the thread's
+pictures and videos (:mod:`mc_llm_media`)."""
 MAX_LABEL = 120
 MAX_GUIDE = 6000
 MAX_FIXED = 6000
@@ -178,6 +191,9 @@ DEFAULT_GUIDES = {
 DEFAULT_GUIDES[LTX25] = DEFAULT_GUIDES[LTX23]
 
 _lock = threading.RLock()
+_rewrite_failed = False
+"""Set when a file of schema 1 could not be written again (:func:`_untick`): it is read in
+its new form from then on, and the write is not tried at every read of this run."""
 
 
 class Refused(ValueError):
@@ -230,7 +246,36 @@ def _read() -> dict:
         record = _normalized(raw)
         if record is not None:
             found.append(record)
+    if data.get("schema") == 1:
+        _untick(found)
     return {"schema": SCHEMA, "macros": found}
+
+
+def _untick(found: list) -> None:
+    """A file of schema 1 read for the first time: each macro whose ticks are still the
+    ones the first build gave it (:data:`FIRST_TICKS`) left with none, and the file
+    written again as it now reads, so this happens once and a tick made later stays."""
+    global _rewrite_failed
+    cleared = 0
+    for record in found:
+        first = FIRST_TICKS["wangp" if record["target"] == WANGP else "forge"]
+        if record["editable"] and record["editable"] == _clean_editable(first, record["sheet"]):
+            record["editable"] = []
+            cleared += 1
+    if _rewrite_failed:
+        return
+    with _lock:
+        try:
+            _write({"macros": found})
+        except Exception:
+            _rewrite_failed = True
+            logger.warning("Model Chain: Conversation+'s macros could not be written again in "
+                           "their new form; they are read that way until they are saved")
+            return
+    if cleared:
+        logger.info("Model Chain: Conversation+: the settings ticked for the model by default "
+                    "were cleared from %d macro%s; a macro runs at its own settings until you "
+                    "tick one", cleared, "" if cleared == 1 else "s")
 
 
 def _write(data: dict) -> None:
@@ -330,13 +375,6 @@ def _clean_editable(raw, sheet: list) -> list:
     """The keys of ``sheet`` the model may change: rows that can change, in the sheet's order."""
     wanted = {str(item) for item in raw or [] if isinstance(item, str)} if isinstance(raw, (list, tuple)) else set()
     return [row["key"] for row in sheet if row["key"] in wanted and row["type"] != "fixed"]
-
-
-def default_editable(target: str, sheet: list) -> list:
-    """What the model may change in a new macro: :data:`EDITABLE_FORGE` or
-    :data:`EDITABLE_WANGP`, where its sheet has them."""
-    wanted = EDITABLE_WANGP if target == WANGP else EDITABLE_FORGE
-    return _clean_editable(wanted, sheet)
 
 
 def wangp_sheet(settings) -> list:
@@ -625,7 +663,8 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
            loras: list | None = None, stitch: bool = False, sheet: list | None = None,
            editable: list | None = None) -> dict:
     """Save a new macro from a snapshot. Raises :class:`Refused` with a sentence.
-    ``editable`` None lets the model change what a new macro of its target does."""
+    ``editable`` None lets the model change none of its settings: a new macro runs at its
+    own until the user ticks one."""
     if target not in TARGETS:
         raise Refused("A macro is made on Txt2Img, Img2Img or WanGP.")
     if family not in FAMILIES:
@@ -662,8 +701,7 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
             "created": now,
             "updated": now,
         }
-        record["editable"] = (default_editable(target, record["sheet"]) if editable is None
-                              else _clean_editable(editable, record["sheet"]))
+        record["editable"] = _clean_editable(editable, record["sheet"])
         record["name"] = _check_name(name, data["macros"])
         changes = {"label": label}
         if guide is not None:

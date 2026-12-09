@@ -49,6 +49,8 @@
     const PROGRESS_MS = 4000;
     const SNAPSHOT_MS = 30000;
     const SAVE_FORM_MS = 4000;
+    //: How long WanGP's page is given to say which model it is on, before a snapshot.
+    const MODEL_MS = 4000;
     const AFTER_JOB_MS = [1200, 4000];
     const CATALOG_FRESH_MS = 15000;
     const AT_MOST = 8;
@@ -288,8 +290,17 @@
         return rows.slice(0, AT_MOST);
     }
 
-    /** The conversation's pictures and videos by number, newest first. */
+    /** The conversation's pictures and videos by number, newest first. With the
+     *  conversation's own list on the page (mc_media.js, @media), only
+     *  @output.last: a picture or video is chosen there, with its picture. */
     function referencesOf(view, jobs) {
+        const found = allReferences(view, jobs);
+        const media = window.mcMedia;
+        return media && typeof media.attach === "function"
+            ? found.filter((reference) => reference.name === "output.last") : found;
+    }
+
+    function allReferences(view, jobs) {
         const found = [];
         const seen = new Set();
         const add = (name, detail) => {
@@ -301,6 +312,7 @@
         const pictures = [];
         messages.forEach((row) => {
             if (row.plus_picture) pictures.push({number: Number(row.plus_picture), detail: "Your picture"});
+            if (row.plus_video) pictures.push({number: Number(row.plus_video), video: true, detail: "Your video"});
             (row.plus_jobs || []).forEach((id) => {
                 const job = jobs.get(id);
                 ((job && job.outputs) || []).forEach((output) => {
@@ -724,12 +736,15 @@
         return true;
     };
 
+    /** Your picture's or video's name, as a message names it: @image.N, or @video.N
+     *  for a video, counted on its own (mc_llm_media). */
     Cards.prototype.paintBadge = function (node, row, doc) {
-        const number = Number(row.plus_picture) || 0;
+        const video = Number(row.plus_video) || 0;
+        const number = video || Number(row.plus_picture) || 0;
         if (!number) return this.unhold(node);
         const place = this.ask("holder", node, true);
         if (!place || !place.box) return false;
-        const text = "@image." + number;
+        const text = (video ? "@video." : "@image.") + number;
         let badge = place.box.querySelector(".badge");
         let moved = false;
         if (!badge) {
@@ -739,7 +754,7 @@
         }
         if (badge.textContent !== text) {
             badge.textContent = text;
-            badge.title = "Name this picture in a message as " + text;
+            badge.title = "Name this " + (video ? "video" : "picture") + " in a message as " + text;
         }
         return moved;
     };
@@ -1438,8 +1453,16 @@
         Plus.prototype.updateAt = function () {
             const input = this.nodes.input;
             if (!input) return;
-            const found = atQuery(input.value, input.selectionStart === undefined || input.selectionStart === null
-                ? input.value.length : input.selectionStart);
+            const caret = input.selectionStart === undefined || input.selectionStart === null
+                ? input.value.length : input.selectionStart;
+            // @media, @image and @video are the conversation's own list, with
+            // its pictures (mc_media.js): this list stands aside for them.
+            const media = window.mcMedia;
+            if (media && typeof media.query === "function" && media.query(input.value, caret)) {
+                this.closeAt();
+                return;
+            }
+            const found = atQuery(input.value, caret);
             if (!found) {
                 this.closeAt();
                 return;
@@ -2074,6 +2097,49 @@
             + "the log says why.");
     }
 
+    /** WanGP's model, in Mini Paint's four strings, or null. The server holds each short. */
+    function modelOf(raw) {
+        if (!raw || typeof raw !== "object" || typeof raw.type !== "string" || !raw.type) return null;
+        const model = {};
+        for (const key of ["type", "label", "family", "architecture"]) model[key] = String(raw[key] || "");
+        return model;
+    }
+
+    /** The model WanGP's page is on, as a WanGP snapshot is asked for it: Mini Paint's
+     *  tab asks the page (its ``capabilities()``, one bounded question, the one its
+     *  Clipboard asks before every press), else what the tab last heard, else null --
+     *  and the server then asks WanGP itself. Until 2026-12-09 no model was sent, and
+     *  a WanGP sitting idle on LTX 2.3 Distilled was refused as "WanGP has not said
+     *  which model it is on yet". Never rejects. */
+    function wangpModel(wangp) {
+        const heard = () => {
+            try {
+                const state = wangp && typeof wangp.state === "function" ? wangp.state() : null;
+                return modelOf(state && state.model);
+            } catch (error) {
+                return null;
+            }
+        };
+        if (!wangp || typeof wangp.capabilities !== "function") return Promise.resolve(heard());
+        let asked;
+        try {
+            asked = wangp.capabilities();
+        } catch (error) {
+            return Promise.resolve(heard());
+        }
+        return within(asked, MODEL_MS, null).then((answer) => (answer && modelOf(answer.model)) || heard());
+    }
+
+    /** What a WanGP snapshot sends: WanGP's form saved first, so the settings read are
+     *  the ones on screen, then the model its page is on. */
+    function wangpAsked(extra) {
+        const wangp = window.minipaintWanGP;
+        const saved = wangp && typeof wangp.saveForSend === "function"
+            ? within(wangp.saveForSend("snapshot as macro"), SAVE_FORM_MS, null) : Promise.resolve(null);
+        return saved.then(() => wangpModel(wangp)).then((model) => api("/snapshot", {
+            json: Object.assign({source: "wangp"}, extra || {}, model ? {model} : {}), deadline: SNAPSHOT_MS}));
+    }
+
     /** Take a macro's snapshot again, from its own tab as it is set now: its settings
      *  and their sheet are replaced, the rest of it kept. Answers the macro. */
     function retakeSnapshot(macro) {
@@ -2082,10 +2148,7 @@
         if (!label) return Promise.reject(new Error("That macro's tab is not one a snapshot is taken of."));
         let asked;
         if (source === "wangp") {
-            const wangp = window.minipaintWanGP;
-            const saved = wangp && typeof wangp.saveForSend === "function"
-                ? within(wangp.saveForSend("snapshot as macro"), SAVE_FORM_MS, null) : Promise.resolve(null);
-            asked = saved.then(() => api("/snapshot", {json: {source, macro: macro.id}, deadline: SNAPSHOT_MS}));
+            asked = wangpAsked({macro: macro.id});
         } else {
             const token = captureForge(source);
             asked = token ? api("/snapshot", {json: {source, token, macro: macro.id}, deadline: SNAPSHOT_MS})
@@ -2266,10 +2329,7 @@
         sheet.start.appendChild(cancel);
         let asked;
         if (source === "wangp") {
-            const wangp = window.minipaintWanGP;
-            const saved = wangp && typeof wangp.saveForSend === "function"
-                ? within(wangp.saveForSend("snapshot as macro"), SAVE_FORM_MS, null) : Promise.resolve(null);
-            asked = saved.then(() => api("/snapshot", {json: {source}, deadline: SNAPSHOT_MS}));
+            asked = wangpAsked();
         } else {
             const token = captureForge(source);
             asked = token ? api("/snapshot", {json: {source, token}, deadline: SNAPSHOT_MS})

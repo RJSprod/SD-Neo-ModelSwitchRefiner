@@ -3928,19 +3928,36 @@ chip under the box shows the sheet and the status line says *A 20 s clip (40
 frames, about 4,522 tokens) of clip.mp4 is attached to the next message.*; in
 the panel the chip says *20 s video · about 4,522 tokens* — with its ✕. A sent
 clip is kept with the thread's pictures, the sheet as the message's picture and
-the clip and its numbers beside it under the same name, so a thread reopened
-later sends the same clip again. One picture or video goes with a message.
+the clip and its numbers beside it under the same name, so a regenerate of its
+reply, or a message that names it later, sends the same clip again. One picture
+or video goes with a message.
 
-**One picture to the thread's choice.** A video counts as one picture for
-*Pictures the model sees* (*Pictures in a conversation*, above): under *The last
-one* the newest picture or video is what the model is shown, and an older video's
-message goes as text, as an older picture's does; under *Every one*, every video
-in the window is sent as a video. The meter counts a video at what its clip
-costs. A model that cannot read video is never sent one: a video attached to a
-message for it is refused at Send, in a sentence saying why — no projector, a
-projector that reads pictures only, or no ffmpeg — and a thread's earlier video
-reaches it as its contact sheet, a picture like any other. An edit keeps a
-message's video; LLM Studio's edit row offers pictures only.
+**The clock on every frame.** Every frame of a clip cut since 2026-12-09 carries
+its time in the video in its top-left corner, white on a dark box, like a
+camcorder's clock. llama.cpp tells the model each frame's time from the clip's
+start, which is not the video's time for a part cut from the middle of it, and
+the character writes down what it saw as a timeline in the video's own times
+(*What the character saw*, below). The frames are sized first and stamped at the
+size the model reads them.
+
+**A video is seen once.** A video is no part of *Pictures the model sees*
+(*Pictures in a conversation*, above), under either choice (2026-12-09: "Video
+takes up more space, I never want it to be apart of that list of everything or
+even last... Once a video is generated, the only way for the model to see it
+should be with the @media tool"). The model is shown a clip with the message it
+is attached to and with that message's reply — written, regenerated, continued or
+sent again — and after that only when a message names it (*@media, @image and
+@video*, below). From the next message on, the message carries what the
+character wrote down about the video when it watched it, or a line saying a video
+was there when nothing was written; the clip stays on disk with the thread. So a
+thread with a few videos costs its context a few hundred words for each rather
+than four thousand tokens, and every prompt the thread builds says the same about
+them, which keeps llama-server's cache. The meter counts the clip while it waits
+for its reply and the words after. A model that cannot read video is never sent
+one: a video attached for it is refused at Send, in a sentence saying why — no
+projector, a projector that reads pictures only, or no ffmpeg — but a video its
+character has already described goes as the description, which any model reads.
+An edit keeps a message's video; LLM Studio's edit row offers pictures only.
 
 **ffmpeg.** llama-server reads a video with ffmpeg and ffprobe, which its
 releases do not carry. On Windows, **Setup → Advanced → Video** offers **Install
@@ -3962,8 +3979,87 @@ left behind goes after a day. A cut clip waits under its token, as a picture doe
 taken off. WanGP's video is read where WanGP wrote it — Mini Paint NEO finds the
 file in WanGP's outputs folder by the address the gallery plays (its bridge
 1.21.0) — and never copied or moved. Each cut writes one line in
-`model_chain.log` with its length, frames, size and tokens, and a reply that
-carried a video says *1 as video* in its pictures line; neither names a file.
+`model_chain.log` with its length, frames, size and tokens, and a reply's
+pictures line says how its videos went — *the video your message carries as its
+clip*, *2 earlier videos as what was written down about them*; neither names a
+file.
+
+### @media, @image and @video
+
+Every picture and video in a thread has a number, in the order it came in:
+`@image.1`, `@image.2`, … and, counted on their own, `@video.1`, `@video.2`, … —
+yours, and in a Conversation+ thread what its macros made. A number is kept for
+the thread's life, and a branch keeps its thread's numbers.
+
+Type **@media** in a conversation's message box — LLM Studio's, the Forge
+Assistant's panel's, the WanGP studio's or Conversation+'s room — and a list opens
+over the box with the thread's pictures and videos, newest first, each with its
+picture, its name and what it is: *Your picture*, *Your video · 20 s, 0:00–0:20 ·
+described*, *Made by @krea.cat* (2026-12-09: "something like @media where I can
+see a list of media, that way I can choose to insert media from the current
+conversation as apart of current reply"). **@image** lists the pictures alone and
+**@video** the videos alone, and a number begun after the dot narrows the list.
+↑ and ↓ move through it, Enter or Tab puts the chosen name in the message and
+Escape closes it; a press on a row does the same, and an Enter taken by the list
+never sends the message. A described video's row has **Watch again**, which puts
+in `@video.N.again`. The list is asked for when it opens and kept for four
+seconds; nothing is held open.
+
+A message with no picture or video of its own that names one is sent **with it**,
+as though it were attached again: the first one it names, since a message shows
+the model one picture or one video. `@image.3` is that picture. `@video.2` is that
+video — shown to the model, or what the character wrote down about it when it
+has — and `@video.2.again` has it **watched again**, and written down again, over
+what was written (2026-12-09: "some sort of operation that I could do in line
+that says reanalyze this rather than using the existing description"). A video a
+macro made is cut when it is first named, its first 20 seconds or the whole of a
+shorter one, and kept with the thread's pictures under the same number. A name
+the thread has not given is refused at Send: *There is no @video.7 in this
+conversation. Type @video to choose one.* `@media` is the conversation's word,
+as `@image` and `@video` are, so no macro may be called `media`, and a macro saved
+under that name before is never what `@media` names.
+
+### What the character saw
+
+After a reply that watched a video, the character is asked, in the same
+conversation and under its own system prompt, to write down what it saw: a
+timeline, a line for each moment that matters, starting with its time in the
+video — *0:21 the dog drops the ball* — and saying who and what is there, what
+moves, what the camera does, the colours and any words on screen, from two frames
+a second and no sound. It is the character's account, in its words (2026-12-09:
+"if I have a character and I make that character really stupid ... I would expect
+that description to be just as stupid as that character"). The question goes
+after the reply on the reply's own wire, so llama-server reads only the question —
+the video is already in its cache — and the status line says *Describing the
+video…* while it is written; Stop ends it, and it gives up after three minutes.
+Then the conversation is read again in the background as the next message will
+begin it, with the description in the video's place, so that message does not
+wait for the read.
+
+What is written down is kept in a **library** in the LLM data folder,
+`video-descriptions`: one text file a description, named for the character, the
+video and an id, which can be read and changed outside Forge; its clip's contact
+sheet beside it; and an index of who wrote what, when, with which model and of
+which part. A description belongs to **a part of a video and a character**. The
+video is known by its bytes, so the same file uploaded again, found in WanGP's
+folder or attached in another thread is the same video, and another part of it
+is another. Another character shown it watches it and writes its own. A video
+attached again whose part its character has described is sent as the description;
+the trimmer says so — *Already described by Ada: what was written down is sent in
+the video's place.* — with a **Watch it again** switch that has it watched and
+written down again instead.
+
+Under the reply, **What Ada saw · 0:00–0:20** is drawn folded shut, in LLM Studio,
+the Forge Assistant's panel and the studio alike, and opens on the timeline with
+**Edit**, on the pop-over, after which it is marked *edited*, and **Delete**,
+which takes two presses. Deleted, the video is watched again the next time it is
+attached or named. **More → Video descriptions** in the Conversation pop-up, and
+**Video descriptions…** at the foot of the @media list, open the whole library on
+the pop-over: every description with its picture, its character, its part, when
+and with which model it was written, the start of its words, Edit and Delete, and
+a choice of character. Nothing in the log carries a description's words or a
+video's name: a line says one was kept, written again, edited or deleted, and how
+many words it has.
 
 ### The context window
 
@@ -4288,7 +4384,7 @@ The top screen, in order:
 | **System prompt** | Which prompt is in force (the character's override, or the default built from its Context and your persona), how it begins, and what this thread adds to it, such as an emotion or injected words. **Edit…** opens the full-window system prompt editor (below). |
 | **Talking to** | The character, with a step in to every character. **Edit <name>** and **+ New character** open the character editor. |
 | **Generation** | This thread's Thinking (Qwen4 only), Temperature, Top-p, Top-k, Min-p and Reply length, with **More settings ›** and **Defaults…**. See *Generation settings*, below. |
-| **More ›** | Emotion, Start reply with, Context window, Injection, Voice and You. Each row says what is in force and steps in to its section, which works as it did before. |
+| **More ›** | Emotion, Start reply with, Context window, Injection, Voice and You. Each row says what is in force and steps in to its section, which works as it did before. Last, **Video descriptions**, which opens what each character wrote down about the videos it was shown (*What the character saw*, above). |
 
 **All threads** has the search box, then **Favourites** (every character's
 starred threads, shown once one is starred), then the character's threads with
@@ -4314,8 +4410,9 @@ pop-over, the boxes are typed into where they are.
 
 Every screen is drawn again from what is saved each time it is shown. The
 pop-up stays where you scrolled it while you use what is in it (a slider, a
-box, a switch, an emotion, a star) and while the answer is drawn. Only a step
-in or back moves it.
+box, a switch, an emotion, a star), while the answer is on its way, however
+slow the connection, and while the answer is drawn. Only a step in or back
+moves it.
 
 ### Characters
 
@@ -4953,24 +5050,36 @@ VAE/TE modules too, so a macro runs on its own model whatever is loaded -- and
 every setting the Settings page writes into a picture's infotext (Clip skip, RNG,
 MOSS-Image's Skip Layer Guidance and the rest) as it was then, handed to Forge at
 every run the way a pasted infotext's are. For WanGP it is the settings WanGP
-records for the page's model: what WanGP writes into a video, and reads back with
-Load Settings. The editor's **Settings** list shows them, named as PNG Info names
+records for the model WanGP's page says it is on (asked as the snapshot is taken,
+the way Mini Paint's Clipboard asks before every send): what WanGP writes into a
+video, and reads back with Load Settings. The editor's **Settings** list shows them, named as PNG Info names
 them (or as WanGP's settings do), with the Settings page's settings still at
 their defaults folded away. Only the name, a few words about it, its kind, its
 prompt (written by the model, or fixed), its size, its LoRAs, its guide and which
 settings the model may change are edited by hand; the rest is the snapshot's.
 
-**Settings the model may change.** Each setting in the list has a tick: the
-model may change it, but only when you ask in a message ("use 40 steps", "try
-DPM++ 2M", "seed 1234"). A new Forge macro ticks its size, steps, CFG scale,
-distilled CFG, sampler, schedule type, seed, denoising strength and negative
-prompt; a WanGP one its size, seed, steps, guidance, frames and negative prompt.
-The model's own checkpoint and its VAE/TE are never ticked. The model puts a
-change in its call (`<macro name="krea.portrait" steps="40">...</macro>`); a
-setting the macro does not let it change, or a value the setting cannot take,
-runs as the macro has it, and the card says so. The card says what a run changed
-(*Changed: steps 40 · sampler DPM++ 2M*), and **Again** keeps it. A Forge macro
-makes a new seed every run unless a seed is asked for.
+**Settings the model may change.** None, until you tick one. A macro runs at
+the settings it was saved with: the model writes its prompt and gives it a
+picture, its LoRAs are the ones in its editor, and nothing else changes. Each
+setting in the list has a tick; a ticked one the model may change, but only when
+you ask in a message ("use 40 steps", "try DPM++ 2M", "seed 1234"). A macro's
+checkpoint and its VAE/TE can never be ticked. The model puts a change in its
+call (`<macro name="krea.portrait" steps="40">...</macro>`); a value the setting
+cannot take runs as the macro has it, and the card says so. A setting the model
+writes that is not ticked is left out of the saved reply, so it is not read back
+and written again, and the card says the macro ran as it has it. The card says
+what a run changed (*Changed: steps 40 · sampler DPM++ 2M*), and **Again** keeps
+it while the setting stays ticked. A Forge macro makes a new seed every run,
+whatever seed its snapshot had, unless seed is ticked and you ask for one.
+
+The first build of this list ticked some settings on every new macro by itself
+-- a Forge macro's size, steps, CFG scale, distilled CFG, sampler, schedule
+type, seed, denoising strength and negative prompt; a WanGP one's size, seed,
+steps, guidance, frames and negative prompt -- and a MOSS-Image macro's call ran
+at 20 steps where its snapshot said 12. The first time this build reads your
+macros it clears those ticks from every macro whose ticks are still exactly
+those; ticks you chose are kept. The log says so once: *Conversation+: the
+settings ticked for the model by default were cleared from 1 macro*.
 
 **Retake snapshot** (in a macro's editor) takes the tab's settings again as the
 tab is now and saves them, keeping everything else of the macro and the ticks it
@@ -5015,7 +5124,12 @@ picture never waits behind a video. The calls of one reply run in order, so
 
 **What it keeps.** A picture is numbered in its thread (`@image.N`) and kept
 whole beside the threads. Forge also saves it where your settings have
-Generate save. A video (`@video.N`) stays where WanGP put it.
+Generate save. A video (`@video.N`) stays where WanGP put it. Pictures and videos
+are counted apart, yours and the macros' alike, and a video is never a picture a
+macro is given: the model reads a message of yours with a video as `[@video.2]`,
+never as an `@image.N`, and the badge on that message says `@video.2`. In the room, **@media**, **@image** and **@video** are the
+conversation's own list (*@media, @image and @video*, above), and the room's @
+list offers the macros and `@output.last`.
 
 **The switch belongs to the thread.** A Conversation+ thread is Conversation+
 wherever a message is sent from. A message that names one of your macros turns

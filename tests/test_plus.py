@@ -164,6 +164,22 @@ class TestWhatANameMeans:
         assert mc_plus.mentions("@moss a fox") == []
         assert mc_plus.resolve("@image.2") is None and mc_plus.resolve("") is None
 
+    def test_the_conversations_own_words_name_no_macro_saved_before_they_were_its(
+            self, data):
+        """``media`` was reserved on 2026-12-09, when ``@media`` came to list the
+        thread's pictures and videos: a macro already saved under it names nothing."""
+        import json
+
+        record = macro("medias.mix", family="moss")
+        stored = json.loads(macros.path().read_text(encoding="utf-8"))
+        stored["macros"][0]["name"] = "media.mix"
+        macros.path().write_text(json.dumps(stored), encoding="utf-8")
+        assert macros.get(record["id"])["name"] == "media.mix"
+
+        assert mc_plus.resolve("media") is None and mc_plus.resolve("@media.mix") is None
+        assert mc_plus.mentions("what is in @media and @media.mix?") == []
+        assert mc_plus.your_words("@media.mix a fox") == "@media.mix a fox"
+
     def test_your_words_without_the_macros_and_your_pictures_number(self):
         macro("moss.image", family="moss")
         assert mc_plus.your_words("[@image.3] @moss.image, a fox by @image.2 and @nobody") == \
@@ -778,7 +794,7 @@ class TestACallsSettings:
         assert mc_plus.written("a", "", settings={"seed": 7}) == '<macro name="a" seed="7"/>'
 
     def test_a_call_written_otherwise_keeps_its_settings_when_written_as_asked(self):
-        macro("moss.image", family="moss")
+        macro("moss.image", family="moss", sheet=SHEET, editable=["steps"])
         settled, found, _ = mc_plus.settle("Sure <macro name='moss' steps='40'>A fox</macro>")
         assert settled == 'Sure <macro name="moss.image" steps="40">A fox</macro>'
         assert found[0]["settings"] == {"steps": "40"}
@@ -791,18 +807,55 @@ class TestACallsSettings:
         "</parameter>\n<parameter=cfg-scale>5</parameter>\n</function>",
     ])
     def test_a_tool_calls_other_arguments_are_its_settings(self, body):
-        macro("moss.image", family="moss")
+        macro("moss.image", family="moss", sheet=SHEET, editable=["steps", "cfg_scale"])
         settled, found, _ = mc_plus.settle(f"<tool_call>{body}</tool_call>")
         assert settled == '<macro name="moss.image" steps="40" cfg_scale="5">A fox</macro>'
         assert found[0]["settings"] == {"steps": "40", "cfg_scale": "5"}
 
     def test_a_tool_calls_settings_are_twelve_besides_its_own_words(self):
-        macro("moss.image", family="moss")
+        sheet = [{"key": f"s{n}", "name": f"S{n}", "value": 0, "type": "int"} for n in range(14)]
+        macro("moss.image", family="moss", sheet=sheet, editable=[row["key"] for row in sheet])
         settings = ", ".join(f'"S{n}": {n}' for n in range(14))
         body = ('{"name": "macro", "arguments": {"name": "moss.image", "prompt": "A fox", '
                 f'"picture": "", "Odd Key": 1, "text": "x", {settings}}}}}')
         _, found, _ = mc_plus.settle(f"<tool_call>{body}</tool_call>")
         assert found[0]["settings"] == {f"s{n}": str(n) for n in range(12)}
+
+    def test_a_setting_its_macro_does_not_let_the_model_change_is_left_out_of_the_reply(self):
+        # 2026-12-09: a MOSS macro's call ran at 20 steps where its snapshot said 12, and
+        # the user had ticked nothing. What is not ticked is left out of the saved reply,
+        # so the model never reads back a change that did not run, and is handed to the
+        # job as refused, for its card to say it ran as the macro has it.
+        macro("krea.cat", sheet=SHEET, editable=["seed"])
+        settled, found, notes = mc_plus.settle(
+            'Here: <macro name="krea.cat" steps="20" Seed="5" type="image">A fox</macro>')
+        assert settled == 'Here: <macro name="krea.cat" seed="5">A fox</macro>'
+        assert found[0]["settings"] == {"seed": "5"}
+        assert found[0]["refused"] == {"steps": "20", "type": "image"}
+        assert notes == ["the call of @krea.cat set steps, which the macro does not let the model "
+                         "change: left out, it runs as the macro has it",
+                         "the call of @krea.cat had 1 word(s) that name no setting of its, left out"]
+
+    def test_a_call_that_sets_only_what_it_may_is_left_as_written(self):
+        macro("krea.cat", sheet=SHEET, editable=["seed"])
+        text = 'Here:  <macro  name="krea.cat"  seed="5">A fox</macro>'
+        settled, found, notes = mc_plus.settle(text)
+        assert settled == text and notes == []
+        assert found[0]["settings"] == {"seed": "5"} and "refused" not in found[0]
+        # A call of no macro keeps what it says: it fails for its name.
+        settled, found, _ = mc_plus.settle('<macro name="nope" steps="3">A fox</macro>')
+        assert settled == '<macro name="nope" steps="3">A fox</macro>'
+        assert found[0]["settings"] == {"steps": "3"} and "refused" not in found[0]
+
+    def test_a_macro_with_nothing_ticked_keeps_no_setting_in_any_call(self):
+        macro("moss.image", family="moss", sheet=SHEET)
+        settled, found, _ = mc_plus.settle(
+            '<tool_call>{"name": "moss.image", "arguments": {"prompt": "A fox", "steps": 20}}</tool_call>'
+            "\n\n<macro name='moss' cfg_scale='9'>A hare</macro>")
+        assert settled == ('<macro name="moss.image">A fox</macro>\n\n'
+                           '<macro name="moss.image">A hare</macro>')
+        assert [call["settings"] for call in found] == [{}, {}]
+        assert [call["refused"] for call in found] == [{"steps": "20"}, {"cfg_scale": "9"}]
 
     def test_its_result_keeps_the_settings_it_was_called_with(self):
         text = "<macro name='a' steps='40'>a cat</macro> after"
@@ -828,20 +881,32 @@ class TestACallsSettings:
 
 class TestWhatTheModelIsToldOfTheSettings:
     def test_the_list_says_what_each_macro_lets_the_model_set(self, plus):
-        macro("krea.cat", sheet=SHEET)
+        macro("krea.cat", sheet=SHEET, editable=["size", "steps", "sampler", "seed", "cfg_scale"])
         macro("krea.dog", sheet=SHEET, editable=[])
         lines = mc_plus.plus_note(plus).splitlines()
         assert ("- new image: @krea.cat (Krea 2; you may set size, steps, sampler, seed, cfg_scale), "
                 "@krea.dog (Krea 2)") in lines
-        assert any(line.startswith("A macro runs at the settings it was saved with.") for line in lines)
+        (said,) = [line for line in lines if line.startswith("A macro runs at the settings it was saved with.")]
+        assert '<macro name="NAME" size="...">the prompt</macro>' in said
 
-    def test_a_list_where_nothing_may_be_set_says_nothing_of_settings(self, plus):
-        macro("krea.dog", sheet=SHEET, editable=[])
+    def test_its_example_names_a_setting_that_is_ticked(self, plus):
+        # An example that named an unticked setting would only teach the model to write it.
+        macro("krea.dog", sheet=SHEET, editable=["sampler"])
         note = mc_plus.plus_note(plus)
-        assert "you may set" not in note and "settings it was saved with" not in note
+        assert '<macro name="NAME" sampler="...">the prompt</macro>' in note
+        assert "steps=" not in note and "seed=" not in note
+
+    def test_a_list_where_nothing_may_be_set_says_a_call_carries_nothing_else(self, plus):
+        macro("krea.dog", sheet=SHEET)
+        macro("krea.cat", sheet=SHEET, editable=[])
+        note = mc_plus.plus_note(plus)
+        assert "you may set" not in note and "steps=" not in note and "seed=" not in note
+        assert ("A macro runs at the settings it was saved with: a call carries its name, its "
+                "prompt and its pictures, and nothing else.") in note.splitlines()
 
     def test_a_macros_settings_go_with_its_guide_as_they_are_now(self):
-        record = macro("krea.cat", guide="Describe the cat.", sheet=SHEET)
+        record = macro("krea.cat", guide="Describe the cat.", sheet=SHEET,
+                       editable=["size", "steps", "sampler", "seed", "cfg_scale"])
         lines = mc_plus.guide_block(record).splitlines()
         assert lines[2] == ('Settings you may change, as they are now: size="1024x768"; steps=30; '
                             'sampler="Euler" (one of: Euler, DPM++ 2M); seed=a new one each run; '
@@ -857,7 +922,8 @@ class TestWhatTheModelIsToldOfTheSettings:
     def test_a_wangp_macros_settings_are_said_with_wangps_word_for_them(self):
         sheet = macros.wangp_sheet({"num_inference_steps": 8, "video_length": 121, "seed": -1})
         record = macros.create(target="wangp", family="ltx23", kind="video", name="ltx.walk",
-                               settings={"snapshot": {}}, sheet=sheet)
+                               settings={"snapshot": {}}, sheet=sheet,
+                               editable=["num_inference_steps", "video_length", "seed"])
         (said, how) = mc_plus.settings_lines(record)
         assert said == ("Settings you may change, as they are now: num_inference_steps=8 (steps); "
                         "video_length=121 (frames); seed=a new one each run.")

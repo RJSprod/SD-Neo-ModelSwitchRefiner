@@ -53,7 +53,11 @@ class TestThePaperclip:
             shell.picked({name: "photo.png", type: "image/png"});
             Promise.resolve().then(() => console.log(JSON.stringify(calls)));
         """)
-        assert found[0] == ["open", {"file": {"name": "beach.mp4", "type": "video/mp4"}, "name": "beach.mp4"}]
+        # The trimmer is told whose conversation it is, to say whether that character has
+        # written down what it saw in the part chosen (mc_llm_media).
+        assert found[0] == ["open", {"character": "Ada",
+                                     "file": {"name": "beach.mp4", "type": "video/mp4"},
+                                     "name": "beach.mp4"}]
         assert ["stageFile", "photo.png"] in found
         assert not any(call == ["stageFile", "beach.mp4"] for call in found)
 
@@ -81,7 +85,8 @@ class TestStagingAVideo:
             "state": "ready", "token": "clip-1", "kind": "video", "name": "beach.mp4",
             "preview": "data:image/jpeg;base64,AA"}
         assert attached["video"] == {"seconds": 20, "frames": 40, "tokens": 4522}
-        assert found["calls"][0] == ["open", {"file": {"name": "beach.mp4"}, "name": "beach.mp4"}]
+        assert found["calls"][0] == ["open", {"character": "Ada", "file": {"name": "beach.mp4"},
+                                              "name": "beach.mp4"}]
         assert found["calls"][-1] == ["set", attached, found["KEY"]]
 
     def test_a_refusal_is_said_and_nothing_is_attached(self):

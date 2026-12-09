@@ -108,6 +108,9 @@ class Staged:
     as its picture and the clip beside it (:func:`mc_llm_video.keep`)."""
     created: float = field(default_factory=time.time)
     pinned_by: str = ""
+    look: bool = False
+    """For a video clip: watch it again, though the character has a description of it
+    (the trimmer's Watch it again; ``mc_llm_media.AGAIN``)."""
 
     @property
     def ready(self) -> bool:
@@ -170,17 +173,17 @@ def stage(raw: bytes, name: str = "", scope: str = "local") -> Staged:
     return found
 
 
-def stage_video(clip, name: str = "", scope: str = "local") -> Staged:
+def stage_video(clip, name: str = "", scope: str = "local", look: bool = False) -> Staged:
     """Keep a cut video clip until a message is sent with it. Returns its record.
 
     The clip is already checked, decoded and written by :mod:`mc_llm_video`;
     what is staged is its folder, ready, under a token a composer sends as it
-    sends a picture's.
+    sends a picture's. ``look``: watch it again, over a description there is.
     """
     found = Staged(token=secrets.token_urlsafe(18), name=_clean(name), scope=str(scope or ""),
                    state=READY, kind="VIDEO", video=clip,
                    width=int(getattr(clip, "width", 0) or 0),
-                   height=int(getattr(clip, "height", 0) or 0))
+                   height=int(getattr(clip, "height", 0) or 0), look=bool(look))
     with _guard:
         _expire_locked()
         _bound_locked(found.scope)

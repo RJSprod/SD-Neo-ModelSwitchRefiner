@@ -641,7 +641,8 @@ def context_reading(key: Key) -> dict | None:
     counter = mc_llm_tokens.for_server(window.ratio)
     memo = (key.character, key.thread_id, str(store_module.token_of(conversation, raw)),
             repr(window.to_dict()), emotion, steer, _injection_note(key), tokens, every,
-            _context_size(), counter.server, counter.exact, _thinking_memo(key))
+            _context_size(), counter.server, counter.exact, _thinking_memo(key),
+            _descriptions_revision())
     with _readings_lock:
         found = _readings.get(memo)
     if found is None:
@@ -673,7 +674,7 @@ def _pictures_view(history, window, every: bool) -> dict:
             else mc_llm_window.LAST,
             "in_view": mc_llm_window.in_view(history, window, every),
             "out_of_view": sum(1 for message in history[:sight]
-                               if mc_llm_window.pictured(message)),
+                               if mc_llm_window.pictured(message) and not _is_video(message)),
             "sight": sight}
 
 
@@ -694,6 +695,10 @@ def _reading(key: Key, history, window, counter, tokens, every, emotion, steer) 
 
     character = _character(key.character)
     persona = _persona()
+    # Each video as the thread's next prompt will send it: what the character wrote
+    # down about it -- but for the one your last message carries while it has no
+    # reply yet, which Send again would send with it (mc_llm_media).
+    history = _as_sent(key, history, spent=_ends_on_reply(history))
     # Counted as the thread's next reply would be sent: its thinking's line at
     # the prompt's front, and its earlier thinking while it keeps it.
     thinking, reasoning = _thinking_for(_thread_state(key), key)
@@ -812,19 +817,32 @@ def _plan_send(store, envelope) -> dict:
                                   "That picture is still being prepared.")
     if not text and staged is None:
         raise service.Refused(service.INVALID_INPUT, "Write a message first.")
-    if staged is not None and getattr(staged, "video", None) is not None:
+    key = envelope.conversation
+    # A message with no picture of its own that names one of the thread's -- @image.N,
+    # @video.N, @video.N.again -- is sent with it (mc_llm_media): the first one named.
+    found = _named_media(key, text) if staged is None else None
+    video = getattr(staged, "video", None) if staged is not None else None
+    meta = video.meta() if video is not None else (found.meta if found is not None else None)
+    # How a video goes, chosen now and kept with the message: looked at, or the
+    # character's description of it in its place (mc_llm_media.decide).
+    shown_as = _decided(key.character, meta, found.record if found is not None else "",
+                        again=bool(getattr(staged, "look", False)) if staged is not None
+                        else bool(found is not None and found.again))
+    if meta is not None:
         # A video is read as one or not sent: a clip the model running cannot
         # read is refused here, in its sentence, rather than sent as its sheet.
-        said = _video_refusal()
+        # Its description is words, which any model reads.
+        said = "" if shown_as == "description" else _video_refusal()
         if said:
+            _let_go(found)
             raise service.Refused(service.VISION_UNAVAILABLE, said)
-    elif staged is not None and not _sees():
+    elif (staged is not None or found is not None) and not _sees():
+        _let_go(found)
         raise service.Refused(service.VISION_UNAVAILABLE,
                               "The model running has no vision projector, so the attached "
                               "image cannot be sent to it. Choose one in Setup, or remove "
                               "the image.")
 
-    key = envelope.conversation
     captured: dict = {}
     receipt = Receipt(operation_id=envelope.operation_id, action=envelope.action,
                       issued_at=envelope.issued_at, payload_digest=envelope.digest())
@@ -836,23 +854,33 @@ def _plan_send(store, envelope) -> dict:
         import mc_llm_attachments
 
         kept, name = "", ""
-        if staged is not None and getattr(staged, "video", None) is not None:
+        if video is not None:
             import mc_llm_video
 
-            kept = mc_llm_video.keep(staged.video, conversation.character)
+            kept = mc_llm_video.keep(video, conversation.character)
             name = staged.name
         elif staged is not None:
             kept = mc_llm_attachments.store(staged.image, conversation.character)
             name = staged.name
             _plus_original(key, kept, staged.image)
-        conversation.append(USER, text, image_name=name, image_path=kept)
+        elif found is not None:
+            import mc_llm_media
+
+            kept = mc_llm_media.keep(found, key, conversation.character)
+            name = found.word
+        if kept:
+            _number_media(key, kept, meta is not None)
+        conversation.append(USER, text, image_name=name, image_path=kept, shown_as=shown_as)
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
         captured["prefix"] = conversation.response_prefix
         return True
 
-    committed = store_module.transaction(store, key, envelope.expected_revision, change,
-                                         receipt=receipt)
+    try:
+        committed = store_module.transaction(store, key, envelope.expected_revision, change,
+                                             receipt=receipt)
+    finally:
+        _let_go(found)
     if token:
         import mc_llm_attachment_staging as staging
 
@@ -861,6 +889,60 @@ def _plan_send(store, envelope) -> dict:
     return _capture(envelope, key, captured["target_index"], APPEND, 0, committed.revision,
                     captured["history"], captured["prefix"], persisted=True,
                     result_revision=committed.revision)
+
+
+def _named_media(key: Key, text: str):
+    """The picture or video a message names (:func:`mc_llm_media.resolve`), or
+    ``None`` when it names none. Refused in the page's words for a name the thread
+    has not given."""
+    import mc_llm_conversation_service as service
+
+    try:
+        import mc_llm_media
+    except Exception:
+        logger.debug("Model Chain: the conversation's media could not be read", exc_info=True)
+        return None
+    reference = mc_llm_media.named(text)
+    if reference is None:
+        return None
+    try:
+        found = mc_llm_media.resolve(key, key.character, reference)
+    except mc_llm_media.MediaRefused as refusal:
+        raise service.Refused(service.INVALID_INPUT, str(refusal))
+    logger.info("Model Chain: LLM conversation — a message is sent with @%s.%d, which it "
+                "names", found.kind, found.number)
+    return found
+
+
+def _decided(character: str, meta, record: str, again: bool) -> str:
+    try:
+        import mc_llm_media
+
+        return mc_llm_media.decide(character, meta, record, again)
+    except Exception:
+        logger.debug("Model Chain: could not decide how a video is shown", exc_info=True)
+        return "look" if meta is not None else ""
+
+
+def _number_media(key: Key, record: str, video: bool) -> None:
+    """Give a picture or video just kept with a message its number in the thread."""
+    try:
+        import mc_llm_media
+
+        mc_llm_media.number_of(key, record, video)
+    except Exception:
+        logger.debug("Model Chain: could not number a picture", exc_info=True)
+
+
+def _let_go(found) -> None:
+    if found is None:
+        return
+    try:
+        import mc_llm_media
+
+        mc_llm_media.let_go(found)
+    except Exception:
+        logger.debug("Model Chain: could not let go of a cut clip", exc_info=True)
 
 
 def _plus_adopt(envelope, key: Key, history, text=None) -> None:
@@ -1232,31 +1314,43 @@ def _note_pictures(history, window, every: bool, wire) -> None:
     was sent one (2026-12-07: "the model says it only sees the last image
     still"). A thread with no picture adds no line.
     """
+    import mc_llm_media
     import mc_llm_window
 
     history = list(history)
     pictured = [index for index, message in enumerate(history)
-                if mc_llm_window.pictured(message)]
-    if not pictured:
+                if mc_llm_window.pictured(message) and not mc_llm_media.is_video(message)]
+    videos = [index for index, message in enumerate(history) if mc_llm_media.is_video(message)]
+    if not pictured and not videos:
         return
     front = max(int(getattr(window, "front", 0) or 0), 0)
     sight = max(int(getattr(window, "sight", 0) or 0), 0)
-    meant = [index for index in mc_llm_window.stills(history, every, sight) if index >= front]
+    meant = [index for index in mc_llm_window.stills(history, every, sight)
+             if index >= front and index in pictured]
     sent = sum(1 for message in wire if isinstance(message.get("content"), list)
                for part in message["content"]
-               if isinstance(part, dict) and part.get("type") in ("image_url", "input_video"))
-    videos = sum(1 for message in wire if isinstance(message.get("content"), list)
-                 for part in message["content"]
-                 if isinstance(part, dict) and part.get("type") == "input_video")
+               if isinstance(part, dict) and part.get("type") == "image_url")
+    shown = sum(1 for message in wire if isinstance(message.get("content"), list)
+                for part in message["content"]
+                if isinstance(part, dict) and part.get("type") == "input_video")
+    going = mc_llm_media.carried(history)
     hidden = sum(1 for index in pictured if index < sight)
     behind = sum(1 for index in pictured if sight <= index < front)
-    where = [f"{videos} as video" if videos else "",
-             f"{hidden} out of view" if hidden else "",
+    # A video goes with its own message alone: a sheet sent in its place (a model
+    # that cannot read video) is a picture in the wire, not one of the thread's.
+    sheets = 1 if going is not None and going >= front and not shown else 0
+    where = [f"{hidden} out of view" if hidden else "",
              f"{behind} before the window's front" if behind else "",
-             f"{len(meant) - sent} not found in the attachments folder"
-             if sent < len(meant) else ""]
+             f"{len(meant) - (sent - sheets)} not found in the attachments folder"
+             if sent - sheets < len(meant) else "",
+             f"the video your message carries {'as its clip' if shown else 'as its sheet'}"
+             if going is not None and going >= front else "",
+             f"{len(videos) - (1 if going is not None else 0)} earlier video"
+             f"{'' if len(videos) - (1 if going is not None else 0) == 1 else 's'} as "
+             "what was written down about them"
+             if len(videos) - (1 if going is not None else 0) > 0 else ""]
     logger.info("Model Chain: LLM conversation reply — %d of the thread's %d picture%s sent "
-                "(%s)%s", sent, len(pictured), "" if len(pictured) == 1 else "s",
+                "(%s)%s", sent - sheets, len(pictured), "" if len(pictured) == 1 else "s",
                 "every one" if every else "the last one",
                 "".join(f"; {part}" for part in where if part))
 
@@ -1311,7 +1405,8 @@ def _injection_odds(key: Key) -> tuple:
 
 def _windowed(key: Key, history, character, persona, *, reply_limit: int, every: bool,
               emotion: str, steer: str, instruction=None, persist: bool = True,
-              ahead: bool = False, counter=None, reasoning: dict | None = None):
+              ahead: bool = False, counter=None, reasoning: dict | None = None,
+              spent: bool | None = None):
     """``(plan, system_extra, counter)``: where this thread's window starts for
     ``history``, and the summary and emotion its system prompt ends with.
 
@@ -1319,6 +1414,8 @@ def _windowed(key: Key, history, character, persona, *, reply_limit: int, every:
     fits, counted in the model's own tokens when a server is running
     (:mod:`mc_llm_tokens`); a move is kept unless ``persist`` is off. ``ahead``
     keeps room for the next message of yours -- the check after a reply.
+    ``spent``: your last message's video counted as what was written down about it
+    (:func:`_sent`); by default so when looking ahead after a reply.
     """
     from prompt_master.chat.prompt import system_message
 
@@ -1327,6 +1424,11 @@ def _windowed(key: Key, history, character, persona, *, reply_limit: int, every:
 
     kept = mc_llm_window.for_thread(key.character, key.thread_id)
     counter = counter or mc_llm_tokens.for_server(kept.ratio)
+    # Looking ahead after a reply, the next message is sent with what was written
+    # down about the video the reply watched (mc_llm_media).
+    if spent is None:
+        spent = bool(ahead) and _ends_on_reply(history)
+    history = _as_sent(key, history, spent=spent)
     extra = _window_extra(kept, _emotion_note(emotion, character, persona, steer),
                           _injection_note(key), _plus_note(key))
     fixed = counter.message(system_message(character, persona, extra))
@@ -1602,11 +1704,23 @@ def rewarm(key: Key) -> bool:
         return False
 
 
+def _descriptions_revision() -> int:
+    """What a context reading depends on of the video description library."""
+    try:
+        import mc_llm_video_descriptions
+
+        return mc_llm_video_descriptions.revision()
+    except Exception:
+        return 0
+
+
 def _thread_request(key: Key):
     """The thread as it stands, as its next prompt will begin: what the cache
     update after a change of emotion reads. ``None`` for a thread with nothing in
     it yet. Built when the update's turn comes, so a reply that was being
-    written meanwhile is in it."""
+    written meanwhile is in it. A thread that ends on a reply begins its next
+    prompt with your next message, so the video the reply watched is what the
+    character wrote down about it (:func:`_describe`, :mod:`mc_llm_media`)."""
     from prompt_master.chat.characters import DEFAULT_TEMPERATURE, DEFAULT_TOP_P
     from prompt_master.chat.prompt import build, needs_vision
 
@@ -1620,6 +1734,7 @@ def _thread_request(key: Key):
     persona = _persona()
     every = _every_picture(key)
     history = list(conversation.messages)
+    spent = _ends_on_reply(history)
     state = _thread_state(key)
     tokens = _reply_tokens(state.values if state is not None else _generation_of(key))
     # Its thinking as its next reply will carry it: a change of it is a new
@@ -1629,8 +1744,8 @@ def _thread_request(key: Key):
     # a move made for your next message, a trim, a summary or a change of emotion.
     window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
                                  every=every, emotion=_emotion_of(key),
-                                 steer=_emotion_mode(), reasoning=reasoning)
-    wire = _video_wire(build(character, persona, _sent(history, window, every, key),
+                                 steer=_emotion_mode(), reasoning=reasoning, spent=spent)
+    wire = _video_wire(build(character, persona, _sent(history, window, every, key, spent),
                              context_size=_context_size(), reply_tokens=tokens,
                              every_picture=every, system_extra=extra, trim=False))
     return sessions.ChatRequest(
@@ -1819,14 +1934,177 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
 
     operation.result_revision = revision
     _plus_jobs(operation, plan)
+    # A reply that watched a video: the character writes down what it saw, which
+    # is what it has of the video from the next message on (mc_llm_media).
+    described = _describe(operation, plan, whole) if outcome == COMPLETED else False
     # Before the end is announced, so that a page reading the conversation on
     # it already finds the update running and keeps listening for its end.
     _update_cache_after(operation, plan, whole)
+    if described:
+        _read_ahead(operation.key)
     _release(operation)
     _advance(operation, outcome, error=error)
     _remember(operation, whole, outcome)
     service.publish(service.CONVERSATION_CHANGED, operation.key, revision=revision)
     _forget_checkpoint(operation)
+
+
+DESCRIBING_TEXT = "Describing the video…"
+"""The status while the character writes down what it saw in the video the reply
+watched (:func:`_describe`)."""
+
+DESCRIBE_LIMIT_SECONDS = 180.0
+DESCRIBE_TOKENS = 900
+DESCRIBE_TEMPERATURE = 0.5
+DESCRIBE_TOP_P = 0.9
+
+
+def describe_instruction(meta: dict) -> str:
+    """What the character is asked after a reply that watched a video: what it saw,
+    in its own words, as a timeline in the video's own times. Asked inside the
+    conversation, under its system prompt, so the description is the character's
+    (2026-12-09: "it should be on the lens of the character")."""
+    import mc_llm_video
+
+    span = mc_llm_video.span_words(meta)
+    where = f" It was {span} of the video." if span else ""
+    try:
+        start = float(meta.get("start") or 0.0)
+    except (TypeError, ValueError):
+        start = 0.0
+    if meta.get("clock"):
+        times = ("The time printed in the top-left corner of each frame is its time in the "
+                 "video: use those times.")
+    elif start > 0.25:
+        times = (f"The times you were given count from where the clip starts, which is "
+                 f"{mc_llm_video._clock(start)} in the video: add that to them.")
+    else:
+        times = "Use the times you were given."
+    return ("Write down what you saw in the video you were just shown, as you saw it and "
+            f"in your own words.{where} {times} Write it as a timeline: a line for each "
+            "moment that matters, starting with its time -- such as 0:21 -- and then what "
+            "happens. Say who and what is there, where it is, what moves and how, what the "
+            "camera does, the colours, and any words on screen. You saw two frames a second "
+            "and heard nothing. This is all you will keep of the video, so put in what you "
+            "would want to remember. Write only the timeline.")
+
+
+def _describe(operation: Operation, plan: dict, whole: str) -> bool:
+    """Ask the character, after a reply that watched a video, to write down what it
+    saw, and keep it in the video description library: whether one was kept.
+
+    Only for a reply whose request carried the clip, to a message whose video has no
+    description of this character's -- or asks to look again (``.again``, which
+    writes over the old one). The question goes after the reply on the wire the reply
+    was written from, as Conversation+'s check does, so llama-server reads only the
+    question: the video is already in its cache. Never fails the reply, and Stop
+    ends it."""
+    request = getattr(operation, "request", None)
+    if request is None or not getattr(request, "needs_video", False):
+        return False
+    try:
+        import mc_llm_media
+        import mc_llm_video
+        import mc_llm_video_descriptions as library
+
+        history = list(plan.get("history") or [])
+        index = mc_llm_media.last_user(history)
+        message = history[index] if index is not None else None
+        meta = mc_llm_media.video_meta(message) if message is not None else None
+        if meta is None:
+            return False
+        character = operation.key.character
+        record = message.image_path
+        again = getattr(message, "shown_as", "") == mc_llm_media.AGAIN
+        if not again and mc_llm_media.described(character, meta, record) is not None:
+            return False
+        video = mc_llm_video.identity(record, meta)
+    except Exception:
+        logger.warning("Model Chain: could not tell whether a video needs describing",
+                       exc_info=True)
+        return False
+    logger.info("Model Chain: LLM conversation — the character is asked to write down what "
+                "it saw in the video%s", " again" if again else "")
+    _advance(operation, SAVING, status=DESCRIBING_TEXT)
+    started = time.monotonic()
+    answer, failure, why = _ask_check(operation, _describe_request(operation, whole, meta),
+                                      started + DESCRIBE_LIMIT_SECONDS)
+    if failure:
+        if failure == "stopped":
+            logger.info("Model Chain: LLM conversation — describing the video was stopped; "
+                        "nothing was kept")
+        else:
+            logger.warning("Model Chain: LLM conversation — what was seen in a video could not "
+                           "be written down (%s); the next time it is attached it is watched "
+                           "again", "it took too long" if failure == "slow" else _short(why))
+        return False
+    try:
+        import mc_llm_attachments
+
+        library.save(video, character, answer, name=getattr(message, "image_name", "") or "",
+                     meta=meta, model=_model_label(), sheet=mc_llm_attachments.locate(record))
+    except library.DescriptionError:
+        logger.warning("Model Chain: LLM conversation — the model wrote nothing down about "
+                       "the video; the next time it is attached it is watched again")
+        return False
+    except Exception:
+        logger.warning("Model Chain: a video description could not be kept", exc_info=True)
+        return False
+    logger.info("Model Chain: LLM conversation — what was seen in the video was written down "
+                "in %.1f s", time.monotonic() - started)
+    return True
+
+
+def _describe_request(operation: Operation, whole: str, meta: dict):
+    """The question after a reply that watched a video: the wire the reply was written
+    from, the reply, and the question -- prefilled, so its slot is not saved over the
+    conversation's.
+
+    Thinking as the reply's own: Qwen4's template writes the effort into the first
+    line of every prompt (:mod:`mc_llm_thinking`), so a question asked with thinking
+    off after a reply that thought would be read from its first token -- the video
+    with it -- where with the reply's own effort llama-server reads only the reply
+    and the question. A model that thinks first has its thinking's room as well."""
+    import mc_llm_sessions as sessions
+    from prompt_master.core.models import draw_seed
+
+    request = operation.request
+    wire = [dict(message) for message in request.messages]
+    if wire and wire[-1].get("role") == "assistant":
+        # A reply begun on the wire (Start reply with, an emotion's line): the
+        # reply itself, whole, takes its place.
+        wire.pop()
+    wire.append({"role": "assistant", "content": str(whole or "")})
+    wire.append({"role": "user", "content": describe_instruction(meta)})
+    thinking = dict(getattr(request, "thinking", None) or {})
+    return sessions.ChatRequest(
+        messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
+        max_tokens=_reply_budget(DESCRIBE_TOKENS, thinking, _context_size()),
+        seed=draw_seed(), temperature=DESCRIBE_TEMPERATURE, top_p=DESCRIBE_TOP_P,
+        conversation=request.conversation, prefilled=True, thinking=thinking)
+
+
+def _model_label() -> str:
+    try:
+        import mc_llm_setup_panel
+
+        return mc_llm_setup_panel.model_label()
+    except Exception:
+        return ""
+
+
+def _read_ahead(key: Key) -> None:
+    """Once a video is described, read the conversation again in the background as the
+    next message will begin it -- with the description in the video's place -- so the
+    next message is not kept waiting for that read (mc_llm_cache_update)."""
+    try:
+        import mc_llm_cache_update
+
+        if mc_llm_cache_update.warm():
+            mc_llm_cache_update.schedule(key, lambda: _thread_request(key))
+    except Exception:
+        logger.debug("Model Chain: could not read ahead after a video was described",
+                     exc_info=True)
 
 
 CHECKING_TEXT = "Checking whether to make something…"
@@ -2036,7 +2314,9 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
         for message in reversed(list(plan.get("history") or [])):
             if getattr(message, "role", "") == "user" and getattr(message, "image_path", ""):
                 record = message.image_path
-                given = "@image.%d" % mc_plus.number_pictures(operation.key, [record])[record]
+                # A video is not a picture a macro can be given (mc_llm_media).
+                if not mc_plus._is_video_record(record):
+                    given = "@image.%d" % mc_plus.number_pictures(operation.key, [record])[record]
                 break
         mc_plus_jobs.create(operation.key, plan["plus_calls"], plan["plus_ids"],
                             named=(plan.get("plus") or {}).get("named") or (),
@@ -2569,11 +2849,14 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
     return mc_llm_chat_panel._with_pictures(messages, every_picture, sight)
 
 
-def _sent(history, window, every: bool, key: Key | None = None):
+def _sent(history, window, every: bool, key: Key | None = None, spent: bool = False):
     """What a request sends of ``history``: the messages from the window's start
     (``window`` is :class:`mc_llm_window.Plan`), the pictures in view read back
     off disk and those out of view left out. In a Conversation+ thread each of
-    your messages with a picture begins with the picture's number (:mod:`mc_plus`)."""
+    your messages with a picture begins with the picture's number (:mod:`mc_plus`).
+    A video goes with your last message alone; every other is what the character
+    wrote down about it (:func:`_as_sent`) -- and so is that one when ``spent``,
+    for the prompt your next message will begin with."""
     history = list(history)
     if key is not None:
         try:
@@ -2583,8 +2866,39 @@ def _sent(history, window, every: bool, key: Key | None = None):
         except Exception:
             logger.debug("Model Chain: could not number a Conversation+ thread's pictures",
                          exc_info=True)
+        history = _as_sent(key, history, spent=spent)
     return _with_pictures(history[window.front:], every,
                           max(int(getattr(window, "sight", 0) or 0) - window.front, 0))
+
+
+def _as_sent(key: Key, history, spent: bool = False):
+    """``history`` with each video as the thread's prompts send it
+    (:func:`mc_llm_media.as_sent`): every prompt the thread builds goes through here
+    -- its replies, its window, its cache updates, its meter -- so they all begin the
+    same, and llama-server's cache of one serves the next. Never raises."""
+    try:
+        import mc_llm_media
+
+        return mc_llm_media.as_sent(key, history, spent=spent)
+    except Exception:
+        logger.debug("Model Chain: could not put a video's description in its place",
+                     exc_info=True)
+        return list(history)
+
+
+def _ends_on_reply(history) -> bool:
+    """Whether ``history`` ends on a reply (:func:`mc_llm_media.ends_on_reply`)."""
+    history = list(history or ())
+    return bool(history) and getattr(history[-1], "role", "") == "assistant"
+
+
+def _is_video(message) -> bool:
+    try:
+        import mc_llm_media
+
+        return mc_llm_media.is_video(message)
+    except Exception:
+        return False
 
 
 def _every_picture(key=None) -> bool:

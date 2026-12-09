@@ -56,7 +56,10 @@ NOTES_KEY = "plus_notes"
 sentence by the digest of its text, as its jobs are, which the page shows where its
 cards would be (:func:`keep_note`)."""
 
-RESERVED = ("image", "video", "output", "step")
+RESERVED = ("image", "video", "output", "step", "media")
+"""First parts that name no macro, being the conversation's own words: as
+:data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
+macro saved before one was reserved is never what ``@media`` names."""
 MENTION = re.compile(r"(?<![\w@.])@([a-z0-9][a-z0-9._-]{0,47})(?![\w-])", re.IGNORECASE)
 CALL = re.compile(r"<macro\b(?P<attrs>[^<>]*?)(?:/>|>(?P<body>(?:(?!<macro\b).)*?)</macro\s*>)",
                   re.IGNORECASE | re.DOTALL)
@@ -76,6 +79,7 @@ GENERIC_TOOLS = ("macro", "run_macro", "call_macro", "use_macro", "macros")
 PROMPT_KEYS = ("prompt", "text", "description", "input")
 REFERENCE = re.compile(r"^@(?:(image)\.(\d{1,4})|(output)\.last|(step)\.(\d{1,2}))$", re.IGNORECASE)
 PICTURE_LABEL = "[@image.{n}]"
+VIDEO_LABEL = "[@video.{n}]"
 INPUTS = ("picture", "first", "last")
 CALL_WORDS = ("name", "prompt") + INPUTS
 """A call's own attributes; every other is a setting it changes (``steps="40"``)."""
@@ -272,6 +276,36 @@ def number_videos(key, records) -> dict:
     return _number(key, "videos", "next_video", records)
 
 
+def alias(key, kind: str, record: str, number: int) -> None:
+    """Give ``record`` the thread's number ``number`` when it has none: a picture or
+    video a macro made, kept again with your pictures as a message names it
+    (:mod:`mc_llm_media`), is still ``@image.N`` or ``@video.N``."""
+    field_name = "videos" if kind == "video" else "pictures"
+    record = str(record or "")
+    if not record or number < 1:
+        return
+    with _lock:
+        data = _read()
+        name = thread_key(key.character, key.thread_id)
+        found = data["threads"].get(name) or _blank()
+        numbers = dict(found.get(field_name) or {})
+        if record in numbers:
+            return
+        numbers[record] = int(number)
+        found[field_name] = numbers
+        data["threads"][name] = found
+        _write(data)
+
+
+def _is_video_record(record: str) -> bool:
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.meta_of(record) is not None
+    except Exception:
+        return False
+
+
 def picture_record(key, number: int) -> str:
     """The record of picture ``@image.number`` in a thread, or ``""``."""
     for record, found in state(key)["pictures"].items():
@@ -282,20 +316,29 @@ def picture_record(key, number: int) -> str:
 
 def labelled(key, history) -> list:
     """``history`` as the model reads it in a Conversation+ thread: each of your
-    messages that holds a picture begins with its number, ``[@image.N]``. Copies: the
-    thread's own messages are never changed."""
+    messages that holds a picture begins with its number, ``[@image.N]``, and one that
+    holds a video with the video's, ``[@video.N]`` (2026-12-09: a video is a video,
+    numbered as one, never a picture). Copies: the thread's own messages are never
+    changed."""
     if not is_plus(key):
         return list(history)
-    pictured = [message.image_path for message in history
-                if getattr(message, "role", "") == "user" and getattr(message, "image_path", "")]
-    numbers = number_pictures(key, pictured) if pictured else {}
+    records = [message.image_path for message in history
+               if getattr(message, "role", "") == "user" and getattr(message, "image_path", "")]
+    videos = [record for record in records if _is_video_record(record)]
+    pictures = [record for record in records if record not in videos]
+    numbers = number_pictures(key, pictures) if pictures else {}
+    video_numbers = number_videos(key, videos) if videos else {}
     shown = []
     for message in history:
         record = getattr(message, "image_path", "") if getattr(message, "role", "") == "user" else ""
-        if record and record in numbers:
+        label = ""
+        if record and record in video_numbers:
+            label = VIDEO_LABEL.format(n=video_numbers[record])
+        elif record and record in numbers:
+            label = PICTURE_LABEL.format(n=numbers[record])
+        if label:
             copied = copy.copy(message)
             copied.versions = list(message.versions)
-            label = PICTURE_LABEL.format(n=numbers[record])
             copied.text = (label + " " + str(message.text or "")).strip()
             shown.append(copied)
         else:
@@ -498,6 +541,22 @@ def _from_tool(body, every) -> dict | None:
             "fixed": not prompt.strip(), "settings": dict(list(settings.items())[:MAX_SETTINGS])}
 
 
+def _settings_kept(record, settings) -> tuple:
+    """A call's ``settings`` as the thread keeps them: ``(kept, dropped)``, by their keys
+    as :func:`calls` reads them (lower case, ``_`` for ``-``: the sheet's own). Kept: the
+    ones ``record`` lets the model change. Dropped: every other -- a setting the macro
+    runs as it has it, or a word that names none of its settings -- left out of the
+    saved reply, so the model never reads back a change that did not run and writes it
+    again. With no macro to read them against, all are kept: the call fails for its name."""
+    if record is None:
+        return dict(settings or {}), {}
+    allowed = set(record.get("editable") or [])
+    kept, dropped = {}, {}
+    for key, value in (settings or {}).items():
+        (kept if key in allowed else dropped)[key] = value
+    return kept, dropped
+
+
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
            said: list | None = None) -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
@@ -515,9 +574,15 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     likely asking for one -- stands, and ``said`` (a list, when given) is handed the
     sentence the page shows for it.
 
+    A call keeps only the settings its macro lets the model change (:func:`_settings_kept`):
+    since 2026-12-09 nothing is, until the user ticks it, and a setting the model writes
+    anyway is left out of the reply and handed to its job as ``refused``, which says on
+    its card that it ran as the macro has it.
+
     ``calls``: as :func:`calls` reads the settled text, those added last marked
-    ``added``. ``notes``: what was done, in a few words each, for the log -- never
-    the reply's text or a prompt."""
+    ``added``, and those that set what their macro does not let them ``refused``.
+    ``notes``: what was done, in a few words each, for the log -- never the reply's
+    text or a prompt."""
     import mc_plus_macros
 
     text = str(text or "")
@@ -534,14 +599,29 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         notes.append(f"a tool call of @{call['name']} was written as a macro call")
     for (start, end), piece in reversed(pieces):
         text = text[:start] + piece + text[end:]
-    for call in reversed(calls(text)):
+    refused = {}
+    read = calls(text)
+    for index in reversed(range(len(read))):
+        call = read[index]
         record = resolve(call["name"], every)
         name = record["name"] if record is not None else call["name"]
-        if call["form"] == "macro" and name == call["name"]:
+        settings, dropped = _settings_kept(record, call.get("settings"))
+        if dropped:
+            refused[index] = dropped
+            named = [key for key in dropped if key in {row["key"] for row in record["sheet"]}]
+            if named:
+                notes.append(f"the call of @{name} set {', '.join(named)}, which the macro does "
+                             "not let the model change: left out, it runs as the macro has it")
+            if len(dropped) > len(named):
+                notes.append(f"the call of @{name} had {len(dropped) - len(named)} word(s) that "
+                             "name no setting of its, left out")
+        if call["form"] == "macro" and name == call["name"] and not dropped:
             continue
         start, end = call["span"]
         text = text[:start] + written(name, call["prompt"], call["inputs"], call["fixed"],
-                                      call.get("settings")) + text[end:]
+                                      settings) + text[end:]
+        if call["form"] == "macro" and name == call["name"]:
+            continue
         reason = {"quotes": "written in other quotes", "prompt": "with its prompt in an attribute",
                   "open": "left open"}.get(call["form"], f"named @{call['name']}")
         notes.append(f"a call of @{name} {reason} was written as asked")
@@ -575,6 +655,9 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     found = calls(text)
     for call in found[len(found) - added:] if added else ():
         call["added"] = True
+    for index, dropped in refused.items():
+        if index < len(found):
+            found[index]["refused"] = dropped
     read = [call["span"] for call in found]
     if any(not any(start <= at.start() < end for start, end in read)
            for at in re.finditer(r"<\s*macro\b", text, re.IGNORECASE)):
@@ -628,12 +711,19 @@ def plus_note(key) -> str:
         lines.append(f'For example: <macro name="{example}">A red fox asleep in fresh snow at '
                      'dawn, soft light.</macro>')
     lines.append('A macro marked fixed prompt runs its own prompt: call it as <macro name="NAME"/>.')
-    if any(record.get("editable") for record in catalog):
+    # Nothing is ticked until the user ticks it (2026-12-09: a call ran at 20 steps where
+    # the snapshot said 12, "I didn't enable that yet"), and an example names a setting
+    # that is ticked: one that is not would only teach the model to write it.
+    ticked = next((record["editable"][0] for record in catalog if record.get("editable")), "")
+    if ticked:
         lines.append(
             "A macro runs at the settings it was saved with. Where its entry says you may set "
             "some, and only when the user asks for a different one, put each in the call: "
-            '<macro name="NAME" steps="40" seed="1234">the prompt</macro>. Never change a setting '
+            f'<macro name="NAME" {ticked}="...">the prompt</macro>. Never change a setting '
             "the user did not ask for.")
+    else:
+        lines.append("A macro runs at the settings it was saved with: a call carries its name, "
+                     "its prompt and its pictures, and nothing else.")
     lines += [
         "When the user names a macro, how to prompt it comes with their message: call that "
         "macro in your reply, with a prompt written that way. When you choose a macro "
@@ -853,7 +943,7 @@ def decide(key, history, target_kind: str) -> dict:
         return found
     named = mentions(last.text)
     picture = ""
-    if getattr(last, "image_path", ""):
+    if getattr(last, "image_path", "") and not _is_video_record(last.image_path):
         picture = "@image.%d" % number_pictures(key, [last.image_path])[last.image_path]
     found.update(mentioned=list(named), words=your_words(last.text), picture=picture)
     if not named and settings["pin"] and mc_plus_macros.get(settings["pin"]) is not None:

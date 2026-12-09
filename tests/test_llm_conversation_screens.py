@@ -403,3 +403,21 @@ class TestAValueTypedIsTheValueKept:
 
         assert len(keeping) == 2 * len(chat.GENERATION_CHOSEN)
         assert {mode for modes in keeping.values() for mode in modes} == {"always_last"}
+
+
+class TestAnEmotionPressedShowsNoSpinner:
+    def test_choosing_or_adding_an_emotion_draws_no_progress_of_gradios(self, monkeypatch):
+        """The emotion's status is one line, and the stylesheet keeps it that
+        height while a press's answer is on its way (Gradio would make it 96 px:
+        docs/07 §49). Gradio's spinner over it would stand out over the rows
+        for the round trip, so the choice and the additions draw none, as the
+        update after them does not."""
+        built = _built(monkeypatch)
+        shown = {}
+        for one in built:
+            for dependency in getattr(one, "_dependencies", []):
+                name = getattr(dependency.kwargs.get("fn"), "__name__", "")
+                if name in ("_emotion_pressed", "_emotion_added"):
+                    shown.setdefault(name, []).append(dependency.kwargs.get("show_progress"))
+
+        assert shown == {"_emotion_pressed": ["hidden"], "_emotion_added": ["hidden", "hidden"]}

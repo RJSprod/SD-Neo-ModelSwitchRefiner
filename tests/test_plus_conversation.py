@@ -408,6 +408,33 @@ class TestANamedMacroRunsAnywhere:
             '<macro name="krea.cat">a cat</macro>'
         assert snapshot(plus)["messages"][-1]["plus_jobs"]
 
+    def test_a_setting_the_model_sets_on_its_own_runs_as_the_macro_has_it(self, plus, monkeypatch,
+                                                                         chats, caplog):
+        # 2026-12-09: a MOSS macro's call ran at 20 steps where its snapshot said 12, and
+        # the user had ticked nothing: "it should not be changing these values".
+        import logging
+
+        macro("moss.image", family="moss",
+              sheet=[{"key": "steps", "name": "Steps", "value": 12, "type": "int", "at": 2}])
+        model = Model(monkeypatch, reply='Here.\n<macro name="moss.image" steps="20">a fox</macro>')
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(plus, "@moss.image a fox in the snow")
+        # Told nothing of settings, the model is told a call carries nothing else.
+        assert "steps=" not in model.system and "a call carries its name, its prompt and its " \
+            "pictures, and nothing else" in model.system
+        # The reply is kept without it, so the model never reads back a change that did not run.
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            'Here.\n<macro name="moss.image">a fox</macro>'
+        found = snapshot(plus)
+        (job_id,) = found["messages"][-1]["plus_jobs"]
+        job = found["plus"]["jobs"][job_id]
+        assert job["changes"] == {}
+        assert job["note"] == "@moss.image does not let the model change steps: it ran as the macro has it."
+        assert self.lines(caplog)[-2:] == [
+            "Conversation+: the call of @moss.image set steps, which the macro does not let the "
+            "model change: left out, it runs as the macro has it",
+            "Conversation+ reply called @moss.image (queued)"]
+
     def test_a_reply_that_calls_nothing_says_so_in_the_log(self, plus, monkeypatch, caplog):
         import logging
 

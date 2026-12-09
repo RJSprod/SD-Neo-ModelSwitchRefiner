@@ -48,14 +48,17 @@ def macro(name, target="txt2img", family="krea2", kind="image", **fields):
 
 
 class Mini:
-    """Mini Paint NEO's macros module, as its snapshot answers."""
+    """Mini Paint NEO's macros module, as its snapshot answers: ``snapshot(model=None)``,
+    its real signature, with the model it was handed kept."""
 
     VERSION = 1
 
     def __init__(self, answer):
         self.answer = answer
+        self.asked = []
 
-    def snapshot(self):
+    def snapshot(self, model=None):
+        self.asked.append(model)
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -210,7 +213,8 @@ class TestASnapshotOfForge:
             {"key": "model", "name": "Model", "value": "krea2.safetensors", "type": "fixed"},
             {"key": "vae_te", "name": "VAE/TE", "value": "vae.st", "type": "fixed"},
             {"key": "clip_skip", "name": "Clip skip", "value": 2, "type": "int", "option": True, "default": 1}]
-        assert found["editable"] == ["steps"]
+        # Nothing ticked: a macro runs at its own settings until the user ticks one.
+        assert found["editable"] == []
         held, _ = api._previews[found["preview"]]
         assert held["sheet"] == found["sheet"]
         assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
@@ -261,6 +265,73 @@ class TestASnapshotOfWanGP:
         assert api.snapshot({"source": "wangp"})[0] == 500
 
 
+#: What WanGP's page said it was on, on 2026-12-09: the user's LTX 2.3 Distilled, a GGUF
+#: build, in Mini Paint's four strings (``minipaintWanGP.capabilities().model``).
+PAGE_MODEL = {"type": "ltx2_22B_gguf", "label": "LTX-2 2.3 Distilled GGUF", "family": "ltx2",
+              "architecture": "ltx2_22B"}
+
+
+class TestTheModelWanGPsPageIsOn:
+    """A WanGP snapshot is of the model WanGP's page is on. Until 2026-12-09 no model was
+    handed to Mini Paint, whose fallback reads WanGP only while its queue is busy, so an
+    idle WanGP on LTX 2.3 Distilled was refused as "WanGP has not said which model it is
+    on yet"."""
+
+    def test_the_model_the_page_names_is_handed_to_mini_paint(self, wangp):
+        wangp["module"] = mini = Mini(a_wangp_snapshot())
+        status, _ = api.snapshot({"source": "wangp", "model": dict(PAGE_MODEL, label="  LTX-2 2.3 Distilled GGUF ",
+                                                                   extra="not one of the four")})
+        assert status == 200
+        assert mini.asked == [PAGE_MODEL]
+
+    def test_no_model_or_one_that_names_no_type_hands_over_none(self, wangp):
+        wangp["module"] = mini = Mini(a_wangp_snapshot())
+        for model in (None, "ltx2_22B_gguf", ["ltx2_22B_gguf"], {"label": "LTX 2.3"}, {"type": "  "}, {"type": 7}):
+            assert api.snapshot({"source": "wangp", "model": model})[0] == 200
+        assert api.snapshot({"source": "wangp"})[0] == 200
+        assert mini.asked == [None] * 7
+
+    def test_each_string_is_held_to_a_short_one(self):
+        found = api.page_model({"type": "t" * 500, "label": "l" * 500, "family": None})
+        assert found == {"type": "t" * 120, "label": "l" * 120, "family": "", "architecture": ""}
+
+    def test_a_retake_hands_it_over_too(self, wangp):
+        wangp["module"] = mini = Mini(a_wangp_snapshot())
+        preview = api.snapshot({"source": "wangp"})[1]["preview"]
+        saved = api.macro_save({"preview": preview, "name": "ltx.walk", "kind": "video"})[1]["macro"]
+        status, _ = api.snapshot({"source": "wangp", "macro": saved["id"], "model": PAGE_MODEL})
+        assert status == 200 and mini.asked == [None, PAGE_MODEL]
+
+    def test_a_forge_snapshot_takes_no_model_of_wangps(self, wangp, monkeypatch):
+        wangp["module"] = mini = Mini(a_wangp_snapshot())
+        asked = []
+        monkeypatch.setattr(api, "retake", lambda *args: asked.append(args) or (200, {}))
+        monkeypatch.setattr(api, "snapshot_forge", lambda *args: asked.append(args) or (200, {}))
+        api.snapshot({"source": "txt2img", "token": "t" * 32, "model": PAGE_MODEL})
+        api.snapshot({"source": "txt2img", "token": "t" * 32, "macro": "m1", "model": PAGE_MODEL})
+        assert asked == [("txt2img", "t" * 32), ("m1", "txt2img", "t" * 32, None)] and mini.asked == []
+
+    def test_the_log_says_which_model_a_snapshot_was_of_or_was_refused_for(self, wangp, caplog):
+        import logging
+
+        wangp["module"] = Mini(a_wangp_snapshot())
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            api.snapshot({"source": "wangp", "model": PAGE_MODEL})
+        wangp["module"] = Mini({"ok": False, "code": "TARGET_UNKNOWN",
+                                "message": "WanGP has not said which model it is on yet."})
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            assert api.snapshot({"source": "wangp", "model": PAGE_MODEL})[0] == 409
+            assert api.snapshot({"source": "wangp"})[0] == 409
+        wangp["module"] = Mini("not an answer")
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            assert api.snapshot({"source": "wangp"})[0] == 409
+        assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
+            "Conversation+ snapshot of WanGP (LTX 2.3, ltx2_22B_distilled, 0 settings)",
+            "Conversation+'s snapshot of WanGP was refused (TARGET_UNKNOWN, the page on ltx2_22B_gguf)",
+            "Conversation+'s snapshot of WanGP was refused (TARGET_UNKNOWN, the page named no model)",
+            "Conversation+'s snapshot of WanGP was refused (no answer, the page named no model)"]
+
+
 class TestSavingASnapshot:
     def test_a_preview_is_saved_once_with_the_settings_it_held(self, wangp):
         wangp["module"] = Mini(a_wangp_snapshot())
@@ -290,12 +361,13 @@ class TestSavingASnapshot:
         assert found["macro"]["editable"] == ["clip_skip"]
         assert [row["key"] for row in found["macro"]["sheet"]] == ["steps", "model", "vae_te", "clip_skip"]
         assert "settings" not in found["macro"]
-        # Not chosen: what a new macro of its tab lets the model change.
+        # Not chosen: nothing, as for any new macro.
         wangp["module"] = Mini(a_wangp_snapshot(snapshot={"model_type": "x", "settings": {
             "prompt": "a cat walks", "num_inference_steps": 8, "resolution": "832x480"}}))
         preview = api.snapshot({"source": "wangp"})[1]["preview"]
         found = api.macro_save({"preview": preview, "name": "ltx.walk", "kind": "video", "editable": "x"})[1]
-        assert found["macro"]["editable"] == ["size", "num_inference_steps"]
+        assert found["macro"]["editable"] == []
+        assert [row["key"] for row in found["macro"]["sheet"]] == ["size", "num_inference_steps"]
 
     def test_and_changed_afterwards(self, monkeypatch):
         TestASnapshotOfForge().captured(monkeypatch)

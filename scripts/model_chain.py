@@ -32,6 +32,7 @@ import mc_infotext
 import mc_literal_report
 import mc_llm_conversation_api
 import mc_llm_instructions_api
+import mc_llm_media_api
 import mc_llm_video_api
 import mc_plus_api
 import mc_plus_forge
@@ -4594,6 +4595,9 @@ try:
     # A video in a conversation: a source sent up, a clip cut from it, beside
     # the conversation's routes and behind their key (mc_llm_video).
     script_callbacks.on_app_started(mc_llm_video_api.install)
+    # The thread's pictures and videos for @media, and the video description
+    # library (mc_llm_media_api).
+    script_callbacks.on_app_started(mc_llm_media_api.install)
     # Conversation+: macros, snapshots, a thread's switches and its jobs, behind
     # the same key, and the jobs' lanes started (mc_plus_api, mc_plus_jobs).
     script_callbacks.on_app_started(mc_plus_api.install)

@@ -1202,13 +1202,18 @@ def build() -> dict:
     # conversation is read again under it in the background at once
     # (mc_llm_cache_update): the status line says so quietly until it is done,
     # as it does after a run.
+    # No progress of Gradio's own while the answer is on its way: its spinner
+    # would stand out of the one-line status over the rows, now that style.css
+    # keeps that status its own height while it waits.
     chosen = emotion_now.click(fn=_emotion_pressed, inputs=[character, thread_state, emotion_at],
-                               outputs=emotions_drawn + [status], queue=False)
+                               outputs=emotions_drawn + [status], queue=False,
+                               show_progress="hidden")
     chosen.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
                 show_progress="hidden")
     for event in (emotion_add.click, emotion_new.submit):
         added = event(fn=_emotion_added, inputs=[character, thread_state, emotion_new],
-                      outputs=emotions_drawn + [status, emotion_new], queue=False)
+                      outputs=emotions_drawn + [status, emotion_new], queue=False,
+                      show_progress="hidden")
         added.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
                    show_progress="hidden")
     # -- the start of the next reply --------------------------------------- #
@@ -2144,7 +2149,8 @@ def _view(conversation, live: dict | None = None) -> tuple[list[list[str | None]
     kept = _kept_thinking(conversation)
     for index, message in enumerate(conversation.messages):
         thinking, live_now = _thinking_of(message, index, kept, live)
-        body = _body(message, _meta(conversation, message), thinking, live_now)
+        saw = None if live and index in live else _saw_of(conversation, index)
+        body = _body(message, _meta(conversation, message), thinking, live_now, saw)
         if message.role == USER:
             rows.append([body, None])
             positions.append([len(rows) - 1, 0, index])
@@ -2196,7 +2202,8 @@ def _meta(conversation, message) -> str:
             f'data-mc-key="{ui.escape(thread)}:{digest}" hidden></span>')
 
 
-def _body(message, meta: str = "", thinking: str = "", live: bool = False) -> str:
+def _body(message, meta: str = "", thinking: str = "", live: bool = False,
+          saw: dict | None = None) -> str:
     """One message as the transcript draws it: the marker, the picture, then the words.
 
     The picture itself rather than its name. A conversation about a photograph
@@ -2225,7 +2232,58 @@ def _body(message, meta: str = "", thinking: str = "", live: bool = False) -> st
     folded = _folded_thinking(thinking, live)
     if folded:
         body = f"{folded}\n\n{body}" if body else folded
+    seen = _folded_saw(saw)
+    if seen:
+        body = f"{body}\n\n{seen}" if body else seen
     return f"{meta}\n\n{body}" if meta and body else (meta or body)
+
+
+SAW_CLASS = "mc-llm-saw"
+"""The class of the box under a reply that watched a video: what the character
+wrote down about it (:mod:`mc_llm_media`), which ``llm_studio.js`` opens, edits
+and deletes through the library's routes (``mc_media.js``)."""
+
+
+def _saw_of(conversation, index: int) -> dict | None:
+    """What the character wrote down about the video of the message the reply at
+    ``index`` answers, or ``None`` -- the transcript is drawn either way."""
+    try:
+        import mc_llm_conversation_service as service
+
+        return service.saw_of(conversation, index)
+    except Exception:
+        logger.debug("Model Chain: could not read what was seen in a video", exc_info=True)
+        return None
+
+
+def _folded_saw(saw: dict | None) -> str:
+    """"What <character> saw" under a reply, folded shut: the description of the
+    video the message it answers carried, with Edit and Delete.
+
+    One line of HTML, every line break a ``<br>``, escaped and never Markdown, the
+    Chatbot's math delimiters taken out -- the thinking box's rules
+    (:func:`_folded_thinking`). The two actions are spans with a button's role,
+    not buttons: a Chatbot message is itself a button, and a press on one inside it
+    would be its select."""
+    if not saw or not saw.get("id") or not str(saw.get("text") or "").strip():
+        return ""
+    text = str(saw.get("text") or "").strip()
+    for mark in set("".join(mc_llm_format.INLINE_MATH + mc_llm_format.DISPLAY_MATH)):
+        text = text.replace(mark, "")
+    shown = ui.escape(text).replace("\r\n", "\n").replace("\n", "<br>")
+    who = ui.escape(str(saw.get("character") or "the character"))
+    where = " · ".join(part for part in (ui.escape(str(saw.get("span") or "")),
+                                         "edited" if saw.get("edited") else "") if part)
+    name = SAW_CLASS
+    action = (f'<span class="{name}-action" role="button" tabindex="0" '
+              'data-mc-saw-action="{0}">{1}</span>')
+    return (f'<details class="{name}" data-mc-saw="{ui.escape(str(saw["id"]))}">'
+            f'<summary class="{name}-head"><span class="{name}-mark" aria-hidden="true"></span>'
+            f'<span class="{name}-label">What {who} saw</span>'
+            f'<span class="{name}-span">{where}</span></summary>'
+            f'<div class="{name}-text">{shown}</div>'
+            f'<div class="{name}-actions">{action.format("edit", "Edit")}'
+            f'{action.format("delete", "Delete")}</div></details>')
 
 
 THINKING_SUMMARY, THINKING_LIVE = "Thinking", "Thinking\u2026"
@@ -2996,7 +3054,29 @@ def _more_rows(who, identifier) -> str:
             ("you", "You", "Your name, picture and about you", False)]
     return (f'<div class="{ui.PREFIX}-more-list">'
             + "".join(_go_row(where, label, status, on) for where, label, status, on in rows)
+            + _descriptions_row(who)
             + "</div>")
+
+
+def _descriptions_row(who) -> str:
+    """Video descriptions as a row of More: what the character wrote down about the
+    videos it was shown (mc_llm_video_descriptions), opened on the pop-over by
+    ``llm_studio.js`` (``mcMedia.library``) -- read, edited or deleted there."""
+    prefix = ui.PREFIX
+    count = 0
+    try:
+        import mc_llm_video_descriptions
+
+        count = len(mc_llm_video_descriptions.listing(str(who or "")))
+    except Exception:
+        logger.debug("Model Chain: could not count the video descriptions", exc_info=True)
+    status = (f"{count} by {who}" if count and who else "What each character saw in its videos")
+    return (f'<button type="button" class="{prefix}-go-row {prefix}-library-row" '
+            f'aria-haspopup="dialog" data-mc-library="video-descriptions" '
+            f'data-mc-library-character="{ui.escape(str(who or ""))}">'
+            f'<span class="{prefix}-go-text"><span class="{prefix}-go-label">Video descriptions</span>'
+            f'<span class="{prefix}-go-status" data-on="false">{ui.escape(status)}</span></span>'
+            f'{CHEVRON}</button>')
 
 
 def _words_row(words) -> str:
@@ -5981,8 +6061,15 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
             unseen = copy.copy(messages[at])
             unseen.image = ""
             messages[at] = unseen
-    pictures = [message for message in messages[sight:]
-                if getattr(message, "image_path", None) or getattr(message, "image", None)]
+    import mc_llm_media
+
+    # A video is no part of the newest-picture or every-picture choice: the one
+    # your last message carries is read back whatever the choice keeps, and the
+    # others are what the character wrote down about them (mc_llm_media.as_sent).
+    going = mc_llm_media.carried(messages)
+    pictures = [message for at, message in enumerate(messages[sight:], start=sight)
+                if (getattr(message, "image_path", None) or getattr(message, "image", None))
+                and not mc_llm_media.is_video(message)]
     allowance = stills_carried(len(pictures), every_picture)
     readable = None
     for message in reversed(pictures):
@@ -5993,6 +6080,8 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
         elif message.image:
             message.image = fit_data_url(message.image)
         allowance -= 1
+    if going is not None and going >= sight and not messages[going].image:
+        readable = _read_back(messages[going], readable)
     return messages
 
 

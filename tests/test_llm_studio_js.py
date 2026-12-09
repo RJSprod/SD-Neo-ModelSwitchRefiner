@@ -1474,6 +1474,27 @@ class TestCopyAndTheVoiceBox:
         assert found["clipboard"] == ["Hello there."]
         assert found["onScreen"] == 1
 
+    def test_copy_leaves_what_the_character_saw_out(self):
+        """The box under a reply that watched a video (mc_media.js) is the library's,
+        not the reply's words: Copy and the Voice Box take the reply alone."""
+        found = row([("assistant", "placeholder")], setup=r"""
+            const words = bubbles[0].querySelector("p");
+            words.textContent = "It slides.";
+            const saw = new El("details"); saw.className = "mc-llm-saw";
+            const head = new El("summary"); head.textContent = "What Ada saw";
+            const said = new El("div"); said.className = "mc-llm-saw-text";
+            said.textContent = "0:00 a grey field";
+            saw.appendChild(head); saw.appendChild(said);
+            words.parentNode.appendChild(saw);
+        """, rehearsal="""
+            pressAction(bubbles[0], "copy");
+            await settle();
+            out.onScreen = bubbles[0].querySelectorAll(".mc-llm-saw").length;
+        """)
+
+        assert found["clipboard"] == ["It slides."]
+        assert found["onScreen"] == 1
+
     def test_send_renders_the_words_with_the_pages_voice_box_under_the_messages_key(self):
         found = row([("assistant", "Hello there.", {"key": "thread-1:abc123"})], """
             pressAction(bubbles[0], "vibe");
