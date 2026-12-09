@@ -271,6 +271,11 @@
         this.unread = new Map();         // conversationKey -> count
         this.pictures = new Map();       // picture address -> Promise of a blob URL
         this.listeners = new Set();
+        // Who follows a thread this page wrote to -- LLM Studio's tab, pressed
+        // by the shell (`onThreadMoved`) -- and the operations this page sent
+        // that have not been heard to end (`endedHere`).
+        this.threadListeners = new Set();
+        this._mine = new Set();
         this.speech = {playing: false, owner: "", operation: ""};
         // Whether this page's speaker is reading a reply aloud, as Voice Chat
         // says (`hearSpeaker`), and the unsubscribe it handed back.
@@ -1015,6 +1020,7 @@
         if (terminal && this._pending && this._pending.operationId === event.operation_id) {
             this._pending = null;
         }
+        if (terminal) this.endedHere(event.operation_id, key);
     };
 
     Store.prototype.mark = function (key, by) {
@@ -1363,8 +1369,54 @@
                 targetIndex: outcome.target && outcome.target.index,
                 since: Date.now(),
             });
+            // Followed until it ends, when the thread is said to have moved
+            // again: the reply written into it, or none (`endedHere`).
+            this._mine.add(String(outcome.operation_id));
         }
+        // Accepted: the thread holds it now -- your message, an edit, a
+        // delete -- and whoever follows the thread is told (`threadMoved`).
+        this.threadMoved(key);
         this.refresh();
+    };
+
+    /** Follow the threads this page writes to: `listener(thread, character)`
+     *  once a command of this page's is accepted, and again once a reply it
+     *  asked for has ended. LLM Studio's tab is the one listening, through the
+     *  shell, because it hears nothing on its own and nothing is held open to
+     *  tell it (2026-12-08: "I expect to see content reflected in both LLM
+     *  studio, flyout, and the super focus mode to be in sync. I don't want
+     *  live connection though"). Returns the unsubscribe. */
+    Store.prototype.onThreadMoved = function (listener) {
+        if (typeof listener !== "function") return () => false;
+        this.threadListeners.add(listener);
+        return () => this.threadListeners.delete(listener);
+    };
+
+    /** Tell whoever follows threads that `key`'s thread moved. A listener that
+     *  throws is said on the console and never stops the others. */
+    Store.prototype.threadMoved = function (key) {
+        const parts = String(key || "").split("\u0000");
+        const character = parts[0] || "";
+        const thread = parts.slice(1).join("\u0000");
+        if (!thread) return;
+        this.threadListeners.forEach((listener) => {
+            try {
+                listener(thread, character);
+            } catch (error) {
+                console.warn("Forge Assistant: a thread's follower failed", error);
+            }
+        });
+    };
+
+    /** An operation this page sent has been heard to end, however it was heard:
+     *  the feed, an answer to a question about it, a snapshot that no longer
+     *  holds it running, or a server with no record of it. Its thread moved --
+     *  a reply written, or a failure leaving your message with no answer -- and
+     *  is said to have once. Anyone else's ending says nothing here: LLM
+     *  Studio's own follower draws its own replies. */
+    Store.prototype.endedHere = function (id, key) {
+        if (!id || !this._mine.delete(String(id))) return;
+        this.threadMoved(key);
     };
 
     // The one submission that has to be idempotent under a shaking hand: Send.
@@ -1809,6 +1861,7 @@
             } else if (!found.latched) {
                 found.terminal = true;
                 found.provisional = false;
+                this.endedHere(found.id, found.key);
             }
             if (found.latched && this._pending && this._pending.operationId === found.id) {
                 // The server has it: the send arrived, whatever happened to its
@@ -1831,6 +1884,7 @@
                 } else {
                     found.terminal = true;
                     found.provisional = false;
+                    this.endedHere(found.id, found.key);
                 }
                 this.announce();
                 return this.refresh().finally(() => this.review());
@@ -1880,6 +1934,7 @@
         if (known.terminal && this._pending && this._pending.operationId === id) {
             this._pending = null;
         }
+        if (known.terminal) this.endedHere(id, known.key);
         return known;
     };
 
@@ -1955,6 +2010,7 @@
                 && !(this._pending && this._pending.operationId === operation.id)) {
                 operation.terminal = true;
                 operation.provisional = false;
+                this.endedHere(operation.id, key);
             }
         });
     };
@@ -2078,6 +2134,8 @@
         }
         this._speaker = null;
         this.listeners.clear();
+        this.threadListeners.clear();
+        this._mine.clear();
     };
 
     NS.Store = Store;

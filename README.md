@@ -5624,13 +5624,38 @@ written a second time and no copy of the thread is made.
 **A reply that failed says why.** A reply that fails — the model would not
 start, the server it needed was stopped, a context that will not fit — says so
 on the status line in amber, in the failure's own words: *The reply failed: …*.
-The panel and the studio say it, LLM Studio says it for a reply it sent, and the
-log has it. While the thread ends with a message of yours that nothing is
+The panel and the studio say it, LLM Studio says it — for a reply it sent, and
+for one the panel or the studio sent once it draws the thread again (below) —
+and the log has it. While the thread ends with a message of yours that nothing is
 answering, **Send again** stands at the end of the line and sends that message
 again, in the same thread. It stands beside the failure, or beside *Your last
 message has no reply.* after a reload or a reply stopped before its first word.
 The failure is said until the thread moves on: a reply that comes, an edit or a
 delete takes it away (2026-12-08: "I submitted a prompt and nothing happened").
+
+**LLM Studio follows what the panel and the studio write.** The panel, the
+conversation in WanGP's studio and LLM Studio's Conversation tab are one
+conversation, with nothing held open between them (2026-12-08: "I expect to see
+content reflected in both LLM studio, flyout, and the super focus mode to be in
+sync. I don't want live connection though"). When the panel or the studio sends a
+message, LLM Studio's tab draws the thread again once the message is in it and
+again once its reply has ended, whether or not the tab is on screen; and it looks
+again whenever you come back to it — choosing it, or coming back to the window or
+the page with it showing. Each of these is one ordinary request, answered at once.
+While the panel or the studio is writing a reply, the tab shows your message and
+says *A reply is being written in the Forge Assistant.*; the reply is drawn once
+it has ended, a reply that failed is said in amber, and a message nothing answers
+says *Your last message has no reply.* The Threads list is drawn again with the
+thread, which moves up it.
+
+The first time LLM Studio's tab is shown after the page loads, it moves onto the
+thread the panel is on: until then it is on the thread it was given when Forge
+built the page, which a reload brings back. Nothing the tab is doing is
+disturbed. A reply the tab is writing itself is left to it; and with a message
+open for editing, the editor, your words and the thread on screen stay as they
+are, and the status line says *This thread changed elsewhere: cancel the edit to
+see it.* **Cancel** draws the thread as it is now — a **Save** would be refused,
+because the thread moved under the edit.
 
 **Edit** opens the message editor — a small dialog over the panel, the one
 LLM Studio's Edit opened until 2026-12-07, when LLM Studio's moved into its send

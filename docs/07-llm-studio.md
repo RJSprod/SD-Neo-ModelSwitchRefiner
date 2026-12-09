@@ -7448,3 +7448,153 @@ panel said *Ready.* and the studio said nothing.
   it away, a refusal said.
 
 Thirty-eight mutations each fail a test. Not run on the user's machine.
+
+## 65. LLM Studio follows the thread the Forge Assistant writes to (8 December 2026)
+
+> "I go over to LLM studio conversation view and the message is not there ... I
+> expect to see content reflected in both LLM studio, flyout, and the super
+> focus mode to be in sync. I don't want live connection though because that
+> risk disconnect problems we used to have, i need a good solution."
+
+The panel and the conversation in WanGP's studio draw from the page's store
+(docs/22), so they agree with each other. This tab is Gradio, and it heard
+nothing of what they wrote.
+
+### 65.1 Why the tab did not have it
+
+- **Nothing pressed its refresh bridge.** The tab had one -- a hidden box naming
+  a thread and a hidden button, `refresh-at` and `refresh-now`, whose handler
+  reads the thread again -- and nothing on the page pressed it.
+- **Its thread is the one the page was built with.** The tab's thread, its
+  transcript and its revision are values Gradio gives every page from when Forge
+  built the UI, so a browser reload brought the build's thread back, possibly a
+  different one from the panel's, which starts on the thread last chosen.
+- **The handler was never written for a press from elsewhere.** With no thread
+  it drew a blank transcript. It redrew the editor and the selection, so it would
+  have put away an edit somebody was in the middle of. It would also have drawn a
+  reply the tab was writing itself from a file that does not hold it until it
+  ends.
+
+### 65.2 What the page presses, and when
+
+Nothing is held open: each press is one Gradio event (`queue=False`), one
+request answered at once.
+
+- **The store** (`javascript/forge_assistant_store.js`) tells `onThreadMoved`'s
+  listeners which thread moved, `(thread, character)`. It does so when a command
+  of this page's is accepted (`after`, the thread it landed in), and when an
+  operation this page sent is heard to end (`endedHere`), however that is heard:
+  - the feed's terminal event (`phase`);
+  - the answer to asking after it (`noteProgress`);
+  - a snapshot that no longer holds it running (`noteOperation`);
+  - a server with no record of it (`pollOperation`: no operation in the answer,
+    or a 404).
+
+  Each operation's end is said once (`_mine`). Another page's operations say
+  nothing: LLM Studio's own follower draws its own replies. A follower that
+  throws is said on the console and stops no other.
+- **The shell** (`javascript/forge_assistant.js`):
+  - `followInStudio(thread, follow)` gathers one moment's presses (250 ms) into
+    one. Two threads become `""`, the thread the tab shows whatever it is, and a
+    thread to follow is kept.
+  - `pressStudioRefresh` writes `refresh-at` and `follow-at` as typing (Forge's
+    `updateInput`, else an input event), the follow box every time so a thread
+    left in it cannot move the tab again, then presses `refresh-now`.
+  - `studioShown` presses on three moments: when LLM Studio's tab is chosen
+    (`navigated`, a move into it and not a stay), when the window is focused, and
+    when the page becomes visible with the tab showing. The first showing in a
+    page carries the conversation's thread as `follow`. Before the conversation
+    is ready, `noteReady` gives it the thread once it is, which also covers a
+    page loaded straight onto the tab.
+
+### 65.3 What a press draws
+
+`_follow_from_event` answers `[threads, thread_state] + view`.
+
+**The refresh** (`_refresh_from_event`, through `_drawn_now`) draws according
+to what it finds:
+
+- **Nothing at all** for a press about another thread (`wanted`), a tab on no
+  thread, or a thread that cannot be read.
+- **Nothing** while a reply the tab is writing itself runs: an operation with no
+  `page_id`. Its follower draws it a piece at a time.
+- **An open edit** (`edit_open`) keeps the editor, its words, the transcript and
+  the revision the edit began on. If the thread moved, the status says *This
+  thread changed elsewhere: cancel the edit to see it.* in amber. A Save would
+  be refused: it is checked against the thread the edit began on.
+- **Otherwise**, the rows, the positions, the header and the revision are drawn
+  when the file has moved past the revision the tab drew. The status line
+  (`_thread_said`) is drawn then, and whenever the thread has something to say:
+  - *A reply is being written in the Forge Assistant.* for a running operation
+    with a `page_id`;
+  - the tab's own running reply's status;
+  - the failure (`ops.last_failure`, §64), in amber, which changes no file;
+  - *Your last message has no reply.*
+
+  Otherwise the status is left to what the tab last said there.
+
+The refresh never answers the editor, the selection or the composer, and never
+writes. The Threads list is drawn again whenever the transcript is: a thread
+written to moves up it, and its first message names it.
+
+**The follow.** On the first showing, `follow` is the panel's thread. The tab
+opens it as the open bridge does: `_selected`, the list, the transcript, and the
+status as `_thread_said` says. It is one call, the refresh's own, so no redraw
+of the old thread can land after it. It only follows when the thread is not the
+tab's, no edit is open, no reply of the tab's own runs, and the character has
+the thread; otherwise it is the refresh alone. A thread of another character is
+not followed.
+
+**`edit_open`** is a fifth entry of `SELECTION_ORDER`: a `gr.State` that
+`_selection_updates` writes with the edit row's visibility, in every answer that
+writes the row. `selected` cannot say it: paging a reply's versions and a
+refused command keep a message selected with the editor shut, which the first
+draft read as an edit.
+
+**Cancel** (`_cancel_edit`) draws the thread as it is now: the editor away, the
+composer back, and the row's words untouched. An edit keeps the revision it began
+on, so this is where the thread catches up.
+
+**`trigger_mode="always_last"`**: a message accepted and its reply ended can be
+two presses close together, and Gradio 4.40's default drops the second while the
+first is on its way.
+
+### 65.4 Verified
+
+- `tests/test_llm_studio_follow.py` (35): the thread's state in words; a message
+  and reply from the panel drawn, the editor, selection and composer untouched; a
+  thread that has not moved left whole; a failure said with no file moved; the
+  message drawn while the panel writes, and the tab's own reply left alone;
+  another thread's press, no thread and an unreadable thread drawing nothing;
+  never a write; an open edit kept, and a selected message with the editor shut
+  not an edit; every answer saying whether the editor is open; Cancel's three
+  cases; the follow and its five refusals; the wiring (the State the press reads
+  is the one Edit writes, `always_last`, Cancel's outputs, the ids the page
+  presses).
+- `tests/test_llm_studio_follow_js.py` (28, under node): the store's accept, the
+  four ways an end is heard, once each, never another page's, a throwing
+  follower, unsubscribe and dispose; the shell's gathering, both boxes as typing,
+  the follow box emptied, no bridge, dispose, the first showing's follow once,
+  ready later, a page loaded onto the tab, and a stay that presses nothing.
+- `tests/test_llm_studio_follow_layout.py` (1, Chromium): the real store and
+  shell on a Forge-shaped page with the tab and its bridge. It covers a send
+  accepted and its reply ended while the tab is hidden; the tab chosen; the
+  window focused, the page made visible, and both in one moment; and nothing for
+  another tab.
+- `tests/live/llm_studio_follow_live.py` on real Gradio 4.40, stock and Forge's
+  bundle (9 checks, 10 on Forge's). It runs the panel itself, the commands sent
+  through the service from a page of their own, and the bridge pressed as the
+  shell presses it:
+  - drawn after a reply, and while one is written;
+  - another thread drawing nothing;
+  - a second press made during a slow first one sent once the first answers;
+  - an open edit kept, and Cancel drawing the thread;
+  - the first showing's follow;
+  - no press opening a stream.
+- Cancel's test in `tests/test_llm_studio_edit_in_place.py` translated: called
+  with no thread, it still writes only the composer, the row and the row's chip.
+
+Forty-nine mutations each fail a test. One survived a first pass: a thread to
+follow given in the moment's first call only, and its test was tightened. Three of
+them -- an open edit ignored, the default trigger mode and the old Cancel -- fail
+the live check on real Gradio too. Not run on the user's machine.

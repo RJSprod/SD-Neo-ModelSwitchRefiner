@@ -70,14 +70,21 @@ class TestWhatWasInTheSendBoxIsThereAfter:
 
     def test_cancel_gives_the_composer_back_and_empties_only_the_row_s_chip(self,
                                                                            monkeypatch):
+        """Since 2026-12-08 Cancel also draws the thread as it is now -- an edit
+        keeps the revision it began on while the Forge Assistant writes to the
+        thread (``tests/test_llm_studio_follow.py``) -- so it answers the whole
+        view; with no thread to draw, what it writes is still the composer, the
+        row and the row's chip, and never the row's words."""
         built = _built(monkeypatch)
         cancel = binding(_by_id(built, "edit-cancel"), "click")
         names = [component.elem_id for component in cancel["outputs"]]
 
-        drawn = dict(zip(names, cancel["fn"]()))
+        answered = cancel["fn"]("", "")
+        drawn = {name: value for name, value in zip(names, answered) if name}
 
         assert drawn["mc-llm-chat-composer"].get("visible") is True
         assert drawn["mc-llm-chat-edit"].get("visible") is False
         assert drawn["mc-llm-chat-edit-image"].get("value", "kept") is None
-        assert sorted(drawn) == ["mc-llm-chat-composer", "mc-llm-chat-edit",
-                                 "mc-llm-chat-edit-image"]
+        assert drawn["mc-llm-chat-editor"] == {}
+        assert sorted(name for name, value in drawn.items() if value != {}) == [
+            "mc-llm-chat-composer", "mc-llm-chat-edit", "mc-llm-chat-edit-image"]
