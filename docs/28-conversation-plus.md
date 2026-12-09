@@ -34,7 +34,9 @@ WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8).
    - Img2Img, or Txt2Img with ImageStitch on, makes an **edit** macro.
    - WanGP on MiniMax H3, LTX 2.3 or LTX 2.5 makes a **video** macro.
 2. **Open Conversation+.** In LLM Studio, press **☰** and choose **Conversation+**.
-   Then press **Turn on Conversation+**, or **New Conversation+ thread**.
+   Your first message there turns Conversation+ on for the thread. In any other
+   view, naming one of your macros does the same, and the ⋯ menu's
+   **Conversation+** turns it on or off.
 3. **Ask for what you want.** For example, "a fox asleep in the snow, then make
    it wake up". The model picks your macros and runs them in order.
    - To pick the macro yourself, type `@` and choose one:
@@ -43,7 +45,8 @@ WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8).
      paperclip, or name one the conversation already has (`@image.3`).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
-   stops a run and **Again** runs it once more.
+   stops a run and **Again** runs it once more. The cards are in the Forge
+   Assistant's panel and the WanGP studio too.
 5. **Two switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
@@ -71,14 +74,25 @@ and is kept in `plus-threads.json` beside the threads (`mc_plus.state`,
 carries all three with it (`carry`), and a deleted thread forgets them
 (`forget`).
 
+The switch turns itself on (`mc_plus.adopt`, §13):
+
+- by a message that names one of your macros, sent from anywhere;
+- by a message sent from Conversation+'s own room, unless the switch was last
+  turned off by hand (`kept_off`).
+
+Where it is set:
+
 - A plain thread opened in Conversation+ says so in a banner, with **Turn on
   Conversation+** and **New Conversation+ thread**.
+- The Forge Assistant's ⋯ menu has **Conversation+** in its Chat group: on or
+  off for the thread the panel is on (`threadItem`).
 - In the thread list, a Conversation+ thread's name starts with **＋**.
 
 The switch belongs to the thread, not to the view. A Conversation+ thread's
-message sent from Conversation or from the panel is a Conversation+ message
-too, and its calls run. Only Conversation+ draws their cards, though. The other
-views show the reply as the model wrote it.
+message sent from Conversation, the panel or the WanGP studio is a Conversation+
+message too, and its calls run. Conversation+, the panel and the WanGP studio
+draw their cards. Conversation (LLM Studio's own Chatbot) shows the reply as the
+model wrote it.
 
 ## 2. Macros
 
@@ -193,8 +207,20 @@ Enter or Tab and Escape work the list, and Enter chooses without sending.
 **The protocol is text.** A call is written
 `<macro name="NAME" picture="@image.3">the prompt</macro>`. A fixed prompt is
 written `<macro name="NAME"/>`. `first=` and `last=` give a video its frames.
-The call stays in the reply as the model wrote it, so the model reads its own
-earlier calls back and keeps to the form.
+The call stays in the reply, so the model reads its own earlier calls back and
+keeps to the form.
+
+A call is read the ways models write one (`mc_plus.calls`, `settle`), and saved
+in the form above, so the model reads back the form it was asked for:
+- a name in other quotes, or none: `name='x'`, `name=x`, `name=“x”`;
+- the prompt in an attribute: `<macro name="x" prompt="…"/>`;
+- a call left open: it ends at its paragraph's end or at the next call;
+- a name cut short to its first parts, when only one macro starts so (`resolve`);
+- a tool call, Hermes's JSON or Qwen's XML, that names a macro.
+
+A tool call that names no macro is left as written. A reply that does not call
+a macro your message named calls it with your words as its draft, refined by its
+guide (§13).
 
 When a job ends, its reply is written once more: the call's prompt as it ran,
 and a line after the call that the model reads from then on. The line is one of:
@@ -260,19 +286,38 @@ Mini Paint NEO, which answers only with files in WanGP's outputs folder.
 
 ## 6. The page
 
+The cards are `Cards`, one for each view that draws the conversation: the room,
+the Forge Assistant's panel and the WanGP studio. The view says where a bubble's
+cards go (`holder`). The room and the studio draw them in the shadow root they
+draw everything in. The panel draws them in a shadow root of each bubble's own,
+so neither the page's rules nor the panel's reach them. Each view knows the
+thread's jobs from the snapshots it is drawn from, and asks after them only
+while it is on screen.
+
 - **Each reply's cards**: the macro, its family and kind, its state, its prompt,
   what it made, and the one or two presses that apply now (Run and Not now,
-  Cancel, or Again).
+  Cancel, or Again). Ctrl+Enter in a prompt waiting for Run is Run, and never
+  Forge's Generate behind the conversation.
+- **A card is made again only when its job changed**, so a picture already shown
+  stays as it is when the thread moves on. What a macro is (its family and kind)
+  comes with the macros' list and is written into the card in place.
 - **A running Forge job** shows Forge's own progress and live preview. They come
   from `/internal/progress`, the route Generate's progress bar asks, with the
   job's own task id.
 - **The page asks after a thread's jobs** every two seconds, but only while one
-  is active or the thread is busy, and only while Conversation+ is on screen. It
-  reads the reply again when a job ends. A job the reply names that the server
-  has not made yet reads *Starting…* for three asks. Nothing is held open.
+  is active or the thread is busy, and only while the view is on screen (the
+  room in the window, the panel open on its conversation, the studio shown). It
+  asks once as a view comes back. It reads the reply again when a job ends. A
+  job the reply names that the server has not made yet reads *Starting…* for
+  three asks. Nothing is held open.
 - **The paperclip** hands the file to the panel's own attachment.
 - **A picture of yours** shows its number on your message (`@image.2`).
-- **Copy** copies the reply's words without the markup.
+- **Copy** copies the reply's words without the markup. The panel's Send to
+  prompt and Send to Generate, and the studio's Use, hand over the reply's words
+  without its calls or its result lines.
+- **A call shows by name** in a Conversation+ thread, and in any reply that ran
+  a macro. Anywhere else a call is only words the model wrote, and is shown as
+  written.
 - **Macros…** opens the manager on the pop-over: every macro with Edit and
   Delete, and **New from** Txt2Img, Img2Img or WanGP. A source that cannot be
   snapshotted now is greyed, with the reason in its title. Closing an edited
@@ -370,8 +415,17 @@ request and answer, and its blocking work runs off the event loop
 Every line names macros, states and counts. For example:
 
 - `Conversation+ reply called @krea.portrait (queued)`
+- `Conversation+ reply called no macro`
+- `Conversation+ on for a thread: its message names @moss.image`
+- `Conversation+ on for a thread: its message was sent from Conversation+`
+- `Conversation+: a tool call of @moss.image was written as a macro call`
+- `Conversation+: the reply did not call @moss.image, which your message named; it
+  was called with your words as its draft`
+- `Conversation+: the reply wrote a call that could not be read`
 - `Conversation+ snapshot of txt2img (krea2, ImageStitch)`
 - `N Conversation+ jobs cut short by a restart`
+
+Every Conversation+ reply has one of the first two lines after `LLM run finished`.
 
 No line holds a prompt, a guide, a value or a path. Every refusal the page
 shows goes through `mcShown` or the sheet into `model_chain.log` (the standing
@@ -382,7 +436,8 @@ convention).
 `tests/test_plus.py`, `test_plus_macros.py`, `test_plus_jobs.py`,
 `test_plus_forge.py`, `test_plus_api.py`, `test_plus_conversation.py`,
 `test_plus_mini_paint.py`, `test_plus_panel_js.py` (node), `test_plus_page.py`
-(Chromium) and `test_plus_capture_live.py` (opt-in, real Gradio 4.40).
+and `test_plus_cards_page.py` (Chromium), and `test_plus_capture_live.py`
+(opt-in, real Gradio 4.40).
 
 - `test_plus_conversation.py` runs the real conversation service end to end.
 - `test_plus_forge.py`'s fakes carry Forge Neo's real `txt2img_create_processing`
@@ -390,6 +445,11 @@ convention).
 - `test_plus_page.py` runs the real page scripts (the renderer, the shell, the
   studio, the pop-over and Conversation+'s own) against a stand-in of the store
   and of the routes.
+- `test_plus_cards_page.py` runs the cards where the room is not: in the Forge
+  Assistant's panel, on the Forge-shaped page `tests/test_assistant_layout.py`
+  builds with every `forge_assistant*.js` script and the stylesheet, and in the
+  WanGP studio, on `tests/test_assistant_studio_layout.py`'s frame. Each view's
+  store answers its requests in the test (§13).
 - `test_plus_panel_js.py` runs the Forge Assistant's real shell and store in node
   for what Conversation+ changed in them (docs/22 §3.72).
 - `test_plus_capture_live.py` runs `tests/live/plus_capture_live.py` on a real
@@ -432,6 +492,22 @@ equivalent on both bundles: Gradio 4.40 reads a press's values after an
 `await`, when the token is already in the box. The wait is kept for a Gradio
 build that binds a value later.
 
+The round of §13 was checked the same way:
+- **The server's half**, 48 mutations: `mc_plus`'s `adopt`, `resolve`, `calls`,
+  `settle` and note, the conversation's `_plus_adopt` and `_plus_calls`, the
+  service's `plus` word and `kept_off`, and the jobs' `added`. 47 failed a test,
+  one of them once its test was added. The 48th took out a guard that a
+  continuation does not turn its thread on. A continuation's history ends on
+  the reply it carries on, so it never does anyway, and the guard was removed.
+- **The page's half**, 34 mutations: the cards' controller, the words and the
+  room in `forge_assistant_plus.js`, and what the panel and the studio give it.
+  Every one failed a test, two of them only once a test hid the cards while the
+  server was still answering: the panel put away, and the page hidden with the
+  panel open
+  (`test_an_answer_on_its_way_when_the_cards_leave_the_screen_is_the_last_asked`).
+  The panel's own check of whether it is open is caught by the hidden page alone.
+  A put-away panel is laid out nowhere, so the layout already says no.
+
 ## 12. Not run here, and what to look at first
 
 Nothing here has run on the user's machine, with a real checkpoint, or against a
@@ -447,3 +523,59 @@ real WanGP.
 - **The WanGP snapshot and submit** have been checked against stand-ins of
   WanGP's queue. If a video macro is refused, Mini Paint's journal says why, in
   WanGP's own words.
+
+## 13. A macro that made nothing (2026-12-09)
+
+> "I just created a macro and tried to create an image with moss, the model but it
+> did not generate an image or return one inline"
+
+> "Where would this failure have been seen in logs? I tried restarting forge neo
+> completely and it still fails."
+
+**What the log said.** In `model_chain.log`, the macro was saved
+(`Conversation+ macro @moss.image saved (MOSS-Image, new image)`) and the thread
+was a Conversation+ thread. Four replies were written in it
+(`LLM run finished — a conversation reply`), and none of them was followed by
+`Conversation+ reply called @…`. No job was made, so nothing ran in Forge and no
+card had anything to show. Nothing in the log said why. `llama-server.log` holds
+no reply's words, and WanGP's and the send log had nothing to do with it.
+
+**Why.** The model never wrote a call this extension could read, and three
+things let that pass in silence:
+
+- **The note was easy to misread.** "Call it with a plain description" read as
+  "describe the picture in words". A model that did that, or that wrote the call
+  as a tool call, in other quotes or left it open, made nothing.
+- **A named macro ran only if the model called it.** Naming `@moss.image` gave
+  the model its guide, and nothing else made the call.
+- **The panel and the studio drew no cards.** They drew a call as markup. The
+  cards, and a picture made, showed only in Conversation+'s own room.
+
+A macro named in a thread whose switch was off also made nothing: that message
+was answered as an ordinary one.
+
+**What was built.**
+
+- **The note says it plainly**: nothing is made unless the reply calls a macro,
+  with an example call to the first image macro that takes a prompt (§3).
+- **Calls are read as models write them**, and saved in the form asked for (§5).
+- **A named macro the reply did not call runs anyway**, with your words as its
+  draft, refined by its guide (`settle`, the job's `added`). Its card says so: *The
+  reply did not call it, so it ran from your message: your words were its draft.*
+  A macro that needs a picture gets one only when your message carries one.
+  Otherwise nothing runs, and the log says why.
+- **Naming a macro turns its thread on**, and so does a message sent from the
+  room, unless the switch was turned off by hand (§1).
+- **The cards are in the panel and the WanGP studio too** (§6), and the panel's ⋯
+  menu has the thread's Conversation+ switch.
+- **The log says what happened to every Conversation+ reply** (§10): the calls it
+  made, a call written for it, or that it called nothing.
+
+**If it happens again**, look in `model_chain.log` after `LLM run finished`:
+
+- `Conversation+ reply called no macro`: the model wrote no call. Name the macro
+  in your message, and it runs with your words.
+- `Conversation+: the reply wrote a call that could not be read`: send the
+  reply's words, and they say what form to read next.
+- `Conversation+ reply called @x (queued)` with no picture: look at the card, and
+  at Forge's console for the run.

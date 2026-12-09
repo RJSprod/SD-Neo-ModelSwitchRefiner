@@ -883,3 +883,111 @@ def test_a_wangp_snapshot_saves_wangps_form_first(page):
                           ".map((o) => o.value)")
     assert kinds == ["video", "frame_video"]
     assert page.evaluate("document.querySelector('.mc-sheet-plus .mc-plus-select').value") == "frame_video"
+
+
+# -- 2026-12-09: a MOSS macro "did not generate an image or return one inline" ---- #
+
+
+def test_a_message_sent_from_the_room_says_it_was_sent_from_conversation_plus(page):
+    """The server turns its thread on for it, unless its switch was turned off
+    by hand (mc_plus.adopt)."""
+    page.evaluate("""() => { const submit = fake.submit.bind(fake);
+        fake.submit = (extra) => { calls.push(["extra", extra === undefined ? null : extra]); return submit(); }; }""")
+    page.evaluate("openPlus()")
+    settle(page)
+    box = page.locator("#mc-plus-room .input")
+    box.click()
+    box.type("draw me a fox")
+    page.keyboard.press("Enter")
+    settle(page, 120)
+    assert page.evaluate("calls.filter((c) => c[0] === 'extra')") == [["extra", {"payload": {"plus": True}}]]
+
+
+def test_a_thread_turned_off_by_hand_says_naming_a_macro_turns_it_on_again(page):
+    page.evaluate("openPlus()")
+    page.evaluate("setPlus({on: false, kept_off: true})")
+    settle(page, 150)
+    found = page.evaluate("""() => ({text: $(".banner").hidden ? "" : $(".banner-text").textContent,
+        offers: $$(".banner .banner-act").filter((n) => !n.hidden).map((n) => n.textContent)})""")
+    assert found["text"].startswith("Conversation+ is off for this thread")
+    assert "Naming one of your macros turns it on again" in found["text"]
+    assert found["offers"] == ["Turn on Conversation+", "New Conversation+ thread"]
+    page.evaluate("setPlus({on: false, kept_off: false})")
+    settle(page, 120)
+    assert page.evaluate("$('.banner-text').textContent").startswith(
+        "This thread is a plain conversation until you send a message here")
+
+
+def test_a_card_whose_job_did_not_change_is_kept_as_it_was(page):
+    """A reply drawn again -- a new revision makes every bubble again -- keeps
+    each card whose job did not change, and its picture with it."""
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j1": job(outputs=[{"kind": "image", "number": 3, "url": "/out/1"}]),
+                              "j2": job(id="j2", state="running", state_text="Running…", over=False)},
+         "busy": False},
+        reply_with('<macro name="krea.cat">a</macro> <macro name="krea.cat">b</macro>', ["j1", "j2"])])
+    settle(page, 150)
+    page.evaluate("$$('.job').forEach((card) => { card.kept = card.dataset.job; })")
+    page.evaluate("""() => { const plus = fake.view.conversation.plus;
+        plus.jobs.j2 = Object.assign({}, plus.jobs.j2, {state: "done", state_text: "Done", seq: 9, over: true});
+        setPlus(plus); }""")
+    settle(page, 150)
+    found = page.evaluate("""() => ({kept: $$('.job').map((card) => card.kept || ''),
+        states: $$('.job').map((card) => card.dataset.state),
+        pictures: calls.filter((c) => c[0] === 'picture').length})""")
+    assert found["kept"] == ["j1", ""]
+    assert found["states"] == ["done", "done"]
+    assert found["pictures"] == 1
+
+
+QUOTED = [
+    ["A: <macro name='krea.cat'>x</macro>", False],
+    ["B: <macro name=krea.cat>x</macro>", False],
+    ["C: <macro name=“krea.cat”/>", False],
+    ["D: <macro name=krea.c", True],
+    ['E: <tool_call>{"name": "krea.cat"', True],
+    ["F: <tool_c", True],
+    ['G: <macro name="a.b"> and <macro name="c.d">y</macro>', False],
+]
+
+
+def test_calls_are_read_however_a_model_quotes_them(page):
+    page.evaluate("openPlus()")
+    found = page.evaluate("(cases) => cases.map(([text, open]) => forgeAssistant.plus.shownText(text, open))",
+                          QUOTED)
+
+    assert found[0] == "A: `@krea.cat`"
+    assert found[1] == "B: `@krea.cat`"
+    assert found[2] == "C: `@krea.cat`"
+    # A name with no quotes may still be arriving: not taken until its tag ends.
+    assert found[3] == "D: …"
+    # A tool call is the server's to write as a call once the reply is saved.
+    assert found[4] == "E: …"
+    assert found[5] == "F:"
+    # A call left open shows its name and its words; it never swallows the next.
+    assert found[6] == "G: `@a.b` and `@c.d`"
+    names = page.evaluate("""(text) => forgeAssistant.plus.callNames(text)""",
+                          "<macro name='krea.cat'>x</macro><macro name=LTX.move/>")
+    assert names == ["krea.cat", "ltx.move"]
+    words = page.evaluate("(text) => forgeAssistant.plus.promptText(text)",
+                          'Here.\n\n<macro name="krea.cat">A cat</macro>\n[@image.3 made by @krea.cat]')
+    assert words == "Here."
+    # A reply that ran a macro shows its call by name in any thread; a call in a
+    # plain thread is only words the model wrote.
+    shown = page.evaluate("""() => { const p = forgeAssistant.plus; const off = {conversation: {plus: {on: false}}};
+        return [p.wordsOf(off, {text: '<macro name="a.b">x</macro>', plus_jobs: ["j1"]}),
+                p.wordsOf(off, {text: '<macro name="a.b">x</macro>', plus_jobs: []}),
+                p.promptOf(off, {text: 'Yes. <macro name="a.b">x</macro>', plus_jobs: ["j1"]})]; }""")
+    assert shown == ["`@a.b`", '<macro name="a.b">x</macro>', "Yes."]
+
+
+def test_a_reply_in_a_plain_thread_is_shown_as_written_in_the_room(page):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": False, "kept_off": True},
+        [{"index": 0, "role": "user", "text": "hi"},
+         {"index": 1, "role": "assistant", "text": 'I would write <macro name="krea.cat">x</macro>.'}]])
+    settle(page, 120)
+    assert '<macro name="krea.cat">' in page.evaluate("$('.bubble.reply .text').textContent")
+    assert page.evaluate("$$('.job').length") == 0

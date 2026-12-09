@@ -285,7 +285,10 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     prompts final (A, D, E); any other the model chose itself, so its prompt is written
     again with its guide (C), and waits for Run when the thread asks first (B).
     ``given``: the picture a call that needs one and names none is given -- the newest
-    of yours when the reply was written."""
+    of yours when the reply was written. A call marked ``added`` is one the reply did
+    not make for a macro your message named (:func:`mc_plus.settle`): your words are
+    its draft, written into its prompt with its guide, and its card says so."""
+    import mc_plus
     import mc_plus_macros as macros
 
     _load()
@@ -293,8 +296,8 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     made = []
     named = {str(name).lower() for name in named or ()}
     for step, (call, job_id) in enumerate(zip(calls, ids), start=1):
-        record = macros.get(call["name"])
-        chosen = call["name"] not in named
+        record = macros.get(call["name"]) or mc_plus.resolve(call["name"])
+        chosen = (record["name"] if record else call["name"]) not in named
         job = {
             "id": job_id,
             "character": key.character,
@@ -302,7 +305,7 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             "step": step,
             "steps": len(ids),
             "siblings": list(ids),
-            "macro": call["name"],
+            "macro": record["name"] if record else call["name"],
             "macro_id": record["id"] if record else "",
             "label": record["label"] if record else "",
             "target": record["target"] if record else "",
@@ -338,7 +341,10 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
                 job["prompt"] = record["prompt"]["text"]
                 job["fixed"] = True
             else:
-                job["refine"] = chosen or not job["draft"].strip()
+                job["refine"] = chosen or bool(call.get("added")) or not job["draft"].strip()
+            if call.get("added"):
+                job["note"] = ("The reply did not call it, so it ran from your message"
+                               + ("." if job["fixed"] else ": your words were its draft."))
             if ask_first and chosen:
                 # The model chose it: under Ask first nothing it chose runs until you
                 # press Run, a fixed prompt included.
@@ -645,8 +651,9 @@ def _work(job: dict) -> None:
             prompt, note = _refine(job, record, held.get("model"))
             if stop is not None and stop.is_set():
                 raise _Cancelled()
+            said = f"Its draft ran as written: {note}." if note else ""
             _set(job, prompt=prompt, refine=False,
-                 note=f"Its draft ran as written: {note}." if note else "")
+                 note=" ".join(part for part in (job.get("note") or "", said) if part))
         elif not prompt:
             prompt = job.get("draft") or ""
         if record["prompt"]["mode"] != macros.FIXED and not prompt.strip():

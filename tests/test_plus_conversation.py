@@ -117,10 +117,10 @@ def png(colour=(200, 30, 30), size=(320, 200)) -> bytes:
     return buffer.getvalue()
 
 
-def send(conversation, text, operation_id="op-1", attachment: bytes = b""):
+def send(conversation, text, operation_id="op-1", attachment: bytes = b"", **extra):
     from test_conversation_service import envelope
 
-    payload = {"text": text}
+    payload = dict({"text": text}, **extra)
     if attachment:
         staged = staging.stage(attachment, "photo.png")
         assert staged.ready, staged.reason
@@ -140,10 +140,10 @@ class TestWhatTheModelIsTold:
     def test_a_plain_thread_is_not_told_about_macros(self, thread, monkeypatch):
         model = Model(monkeypatch)
         macro("krea.cat")
-        send(thread, "@krea.cat a cat")
+        send(thread, "draw me a cat")
         assert "[Pictures and videos]" not in model.system
         assert "How to prompt" not in model.last_user()
-        assert snapshot(thread)["plus"] == {"on": False}
+        assert snapshot(thread)["plus"] == {"on": False, "kept_off": False}
 
     def test_a_conversation_plus_thread_ends_its_system_prompt_with_the_macros(self, plus,
                                                                               monkeypatch):
@@ -280,6 +280,125 @@ class TestWhatAReplyLeaves:
                                 thread_id=outcome["resulting_conversation"]["thread_id"])
         assert mc_plus.state(made)["on"] is True
         assert mc_plus.state(made)["pictures"] == {"a.jpg": 1}
+
+
+class TestANamedMacroRunsAnywhere:
+    """2026-12-09: a macro named in a thread whose switch was off made nothing, and a
+    reply that did not call the macro its message named made nothing, and neither
+    said so anywhere."""
+
+    @staticmethod
+    def lines(caplog) -> list:
+        """What the conversation said about the reply: not a macro's saving."""
+        return [line for line in (record.getMessage().split("]: ", 1)[-1]
+                                  for record in caplog.records)
+                if line.startswith(("Conversation+ on", "Conversation+:", "Conversation+ reply"))]
+
+    def test_naming_a_macro_makes_a_plain_thread_conversation_plus(self, thread, monkeypatch):
+        model = Model(monkeypatch, reply='Here.\n<macro name="krea.cat">a grey cat</macro>')
+        macro("krea.cat", guide="Describe the fur.")
+        send(thread, "@krea.cat a grey cat")
+        assert "[Pictures and videos]" in model.system
+        assert "Describe the fur." in model.last_user()
+        found = snapshot(thread)
+        assert found["plus"]["on"] is True
+        (job_id,) = found["messages"][-1]["plus_jobs"]
+        assert found["plus"]["jobs"][job_id]["state"] == "queued"
+
+    def test_a_message_sent_from_conversation_plus_turns_its_thread_on(self, thread, monkeypatch):
+        model = Model(monkeypatch)
+        macro("krea.cat")
+        send(thread, "draw me a cat", plus=True)
+        assert "[Pictures and videos]" in model.system
+        assert snapshot(thread)["plus"]["on"] is True
+
+    def test_but_not_one_turned_off_by_hand(self, thread, monkeypatch):
+        model = Model(monkeypatch)
+        mc_plus.set_state(key_of(thread), on=False)
+        send(thread, "draw me a cat", plus=True)
+        assert "[Pictures and videos]" not in model.system
+        assert snapshot(thread)["plus"] == {"on": False, "kept_off": True}
+
+    def test_a_reply_written_again_to_a_message_naming_a_macro(self, chats, monkeypatch):
+        # A message sent before its macro was made: Regenerate makes the macro run.
+        from prompt_master.chat.history import ASSISTANT, USER
+        from test_conversation_service import envelope
+
+        older = chats.new("Ada")
+        older.append(USER, "@krea.cat a cat")
+        older.append(ASSISTANT, "I cannot draw.")
+        chats.save(older)
+        macro("krea.cat")
+        model = Model(monkeypatch, reply='<macro name="krea.cat">a cat</macro>')
+        outcome = service.submit(envelope("regenerate", current(older), index=1))
+        assert outcome["ok"], outcome
+        assert ops.drain(timeout=10)
+        assert "[Pictures and videos]" in model.system
+        assert snapshot(older)["plus"]["on"] is True
+
+    def test_a_picture_sent_with_it_is_kept_whole_for_the_macro(self, thread, monkeypatch):
+        Model(monkeypatch, reply='<macro name="moss.edit" picture="@image.1">darker</macro>')
+        macro("moss.edit", target="img2img", family="moss", kind="edit")
+        send(thread, "@moss.edit darker", attachment=png(size=(1600, 1000)))
+        record = current(thread).messages[-2].image_path
+        assert mc_plus.state(key_of(thread))["pictures"] == {record: 1}
+        from PIL import Image
+
+        with Image.open(mc_plus.picture_file(record)) as whole:
+            assert whole.size == (1600, 1000)
+
+    def test_the_rooms_word_is_true_or_false(self, thread):
+        from test_conversation_service import envelope
+
+        outcome = service.submit(envelope("send", current(thread),
+                                          payload={"text": "x", "plus": "yes"}))
+        assert outcome["ok"] is False and "plus must be true or false" in str(outcome)
+
+    def test_a_reply_that_does_not_call_the_named_macro_calls_it_with_your_words(
+            self, thread, monkeypatch, chats, caplog):
+        import logging
+
+        macro("krea.cat")
+        Model(monkeypatch, reply="Here is a lovely cat for you!")
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(thread, "@krea.cat a ginger cat on a mat")
+        kept = chats.load("Ada", thread.identifier)
+        assert kept.messages[-1].text == ('Here is a lovely cat for you!\n\n'
+                                          '<macro name="krea.cat">a ginger cat on a mat</macro>')
+        found = snapshot(thread)
+        (job_id,) = found["messages"][-1]["plus_jobs"]
+        job = found["plus"]["jobs"][job_id]
+        assert (job["state"], job["refine"], job["draft"]) == ("queued", True,
+                                                                "a ginger cat on a mat")
+        assert job["note"].startswith("The reply did not call it")
+        assert self.lines(caplog) == [
+            "Conversation+ on for a thread: its message names @krea.cat",
+            "Conversation+: the reply did not call @krea.cat, which your message named; it was "
+            "called with your words as its draft",
+            "Conversation+ reply called @krea.cat (queued)"]
+
+    def test_a_call_written_as_a_tool_call_is_saved_as_asked(self, plus, monkeypatch, chats):
+        macro("krea.cat")
+        Model(monkeypatch, reply='<tool_call>{"name": "krea.cat", "arguments": '
+                                 '{"prompt": "a cat"}}</tool_call>')
+        send(plus, "draw a cat")
+        assert chats.load("Ada", plus.identifier).messages[-1].text == \
+            '<macro name="krea.cat">a cat</macro>'
+        assert snapshot(plus)["messages"][-1]["plus_jobs"]
+
+    def test_a_reply_that_calls_nothing_says_so_in_the_log(self, plus, monkeypatch, caplog):
+        import logging
+
+        Model(monkeypatch, reply="Hello!")
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            send(plus, "hi")
+        assert self.lines(caplog) == ["Conversation+ reply called no macro"]
+
+    def test_an_ordinary_reply_is_saved_as_it_was_written(self, thread, monkeypatch, chats):
+        Model(monkeypatch, reply="<macro name='x'>y")
+        send(thread, "hi")
+        assert chats.load("Ada", thread.identifier).messages[-1].text == "<macro name='x'>y"
+        assert mc_plus.state(key_of(thread))["on"] is False
 
 
 class TestTheRefineRequest:

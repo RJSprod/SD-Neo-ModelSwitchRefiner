@@ -828,6 +828,9 @@ def _plan_send(store, envelope) -> dict:
     captured: dict = {}
     receipt = Receipt(operation_id=envelope.operation_id, action=envelope.action,
                       issued_at=envelope.issued_at, payload_digest=envelope.digest())
+    # Before the message is kept: a thread it makes Conversation+ keeps its
+    # picture whole for its macros (_plus_original).
+    _plus_adopt(envelope, key, (), text=text)
 
     def change(conversation):
         import mc_llm_attachments
@@ -858,6 +861,22 @@ def _plan_send(store, envelope) -> dict:
     return _capture(envelope, key, captured["target_index"], APPEND, 0, committed.revision,
                     captured["history"], captured["prefix"], persisted=True,
                     result_revision=committed.revision)
+
+
+def _plus_adopt(envelope, key: Key, history, text=None) -> None:
+    """A message naming one of your macros, or sent from Conversation+'s room, makes
+    its thread Conversation+ (:func:`mc_plus.adopt`): the message a reply answers,
+    which a continuation's history -- ending on the reply it carries on -- has none of."""
+    if text is None:
+        last = history[-1] if history else None
+        text = last.text if last is not None and getattr(last, "role", "") == "user" else ""
+    try:
+        import mc_plus
+
+        mc_plus.adopt(key, text, asked=(envelope.payload or {}).get("plus") is True)
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message makes a Conversation+ "
+                     "thread", exc_info=True)
 
 
 def _plus_original(key: Key, record: str, picture) -> None:
@@ -1065,6 +1084,9 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     # one message to the next; or as the start of a new reply, Oobabooga's way.
     emotion = _emotion_of(key)
     steer = _emotion_mode()
+    # A message naming one of your macros, or sent from Conversation+'s room, makes
+    # its thread Conversation+ before its system prompt is built (mc_plus.adopt).
+    _plus_adopt(envelope, key, history)
     # The window the thread keeps (mc_llm_window), counted in the model's own
     # tokens: it starts where it started last time, so the prompt begins the
     # way the cached one did, and moves only when it no longer fits.
@@ -1769,7 +1791,10 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
         return
 
     _advance(operation, SAVING)
-    _plus_calls(plan, whole)
+    # A Conversation+ reply is saved with its calls as asked, and a call for a
+    # macro your message named that it did not call (mc_plus.settle).
+    whole = _plus_calls(plan, whole)
+    operation.text = whole
     try:
         revision = _commit(operation, plan, whole)
     except store_module.StaleRevision as refusal:
@@ -1802,22 +1827,34 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
     _forget_checkpoint(operation)
 
 
-def _plus_calls(plan: dict, whole: str) -> None:
-    """The calls a Conversation+ reply makes, and the ids its jobs will have: kept
-    with the reply in the write that saves it, made into jobs once it is saved."""
+def _plus_calls(plan: dict, whole: str) -> str:
+    """The text a Conversation+ reply is saved as, its calls, and the ids its jobs will
+    have: kept with the reply in the write that saves it, made into jobs once it is
+    saved. Every Conversation+ reply says in the log what it called, or that it called
+    nothing, and why when that is known (2026-12-09: a reply that called nothing left
+    no line at all). Any other reply is saved as it was written."""
     plan["plus_calls"], plan["plus_ids"] = [], []
-    if not (plan.get("plus") or {}).get("plus"):
-        return
+    plus = plan.get("plus") or {}
+    if not plus.get("plus"):
+        return whole
     try:
         import mc_plus
         import mc_plus_jobs
 
-        found = mc_plus.calls(whole)
+        settled, found, notes = mc_plus.settle(whole, mentioned=plus.get("mentioned") or (),
+                                               words=plus.get("words") or "",
+                                               picture=plus.get("picture") or "")
         plan["plus_calls"] = found
         plan["plus_ids"] = [mc_plus_jobs.new_id() for _ in found]
+        for note in notes:
+            logger.info("Model Chain: Conversation+: %s", note)
+        if not found:
+            logger.info("Model Chain: Conversation+ reply called no macro")
+        return settled
     except Exception:
         logger.warning("Model Chain: a Conversation+ reply's calls could not be read",
                        exc_info=True)
+        return whole
 
 
 def _plus_jobs(operation: Operation, plan: dict) -> None:

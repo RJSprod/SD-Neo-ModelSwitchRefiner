@@ -454,7 +454,9 @@ def _payload(raw, action: str) -> dict:
         found["start_with"] = _text(raw.get("start_with"), "start_with", 16 * 1024)
     if "words" in raw:
         found["words"] = _text(raw.get("words"), "words", 16 * 1024)
-    for name in ("odds", "prompt"):
+    # ``plus``: the message was sent from Conversation+'s room, which makes its thread
+    # Conversation+ unless it was turned off by hand (mc_plus.adopt).
+    for name in ("odds", "prompt", "plus"):
         if name in raw:
             if not isinstance(raw.get(name), bool):
                 raise Refused(INVALID_INPUT, f"{name} must be true or false.")
@@ -1388,7 +1390,7 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
 
         settings = mc_plus.state(key)
         if not settings["on"]:
-            return {"on": False}
+            return {"on": False, "kept_off": settings["kept_off"]}
         mc_plus.with_jobs(views, conversation)
         numbers = settings["pictures"]
         for view, message in zip(views, conversation.messages):

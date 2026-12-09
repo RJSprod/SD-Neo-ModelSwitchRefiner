@@ -5794,3 +5794,54 @@ group's place, a menu without Conversation+, an entry that throws, the third fla
 the panel standing aside), and in Chromium on Conversation+'s own script
 (`tests/test_plus_page.py`: the entry on the three tabs and none on Extras). Seven
 mutations of the shell and the store each fail a test.
+
+## 3.73 Conversation+'s cards in the panel, and its switch in the ⋯ menu (2026-12-09)
+
+> "I just created a macro and tried to create an image with moss, the model but it
+> did not generate an image or return one inline"
+
+The panel showed a Conversation+ reply as the model wrote it: a call as markup, and
+nothing of what the macro made, which only Conversation+'s own room drew. It draws
+the cards now, from the same `Cards` the room and the WanGP studio use
+(`NS.plus.Cards`, `javascript/forge_assistant_plus.js`; docs/28 §6 and §13).
+
+**Where they go.** Each bubble that has any holds a `div.forge-assistant-plus` after
+its words and before its actions (`cardHolder`), with a shadow root of its own: the
+cards' style (`NS.plus.CARD_STYLE`) and a box. Neither the page's rules nor the
+panel's reach them, so a theme's rule about every button or picture takes nothing
+from a card. A tap on a card is the card's: `tapBubble` leaves it alone, and the
+card's buttons act on their own listeners. Ctrl+Enter in a prompt waiting for Run is
+Run, stopped before Forge's Generate hears it.
+
+**What they are drawn from.** `renderTranscript` keeps the view it drew
+(`transcriptView`). `renderPlus` hands it to the cards at every exit: also when the
+words did not change, because a snapshot can bring a job's new state with every
+message as it was. Whether the thread is a Conversation+ thread is part of the
+transcript's fingerprint: turning it on moves no revision of the thread, and the
+calls must show by name at once.
+
+**The words.** In a Conversation+ thread, and in any reply that ran a macro, a call
+shows as `` `@name` `` and the result lines are left to the cards (`wordsOf`). Send to
+prompt and Send to Generate hand over the reply's words without its calls or result
+lines (`promptWords`).
+
+**Asked after only while shown.** `cardsShown` is the panel open, the page showing and
+the transcript laid out (not under a menu). `showOpen` wakes the cards, which ask
+once for a Conversation+ thread, and puts them to sleep. A running job is asked after
+every two seconds while that holds, as in the room. Nothing is held open.
+
+**⋯ → Chat → Conversation+.** A `menuitemcheckbox` after System prompt…
+(`NS.plus.threadItem`): on or off for the thread the panel is on, saved through
+Conversation+'s `/thread` route, the conversation then read again. It is absent while
+the panel is on no thread, and on a page without Conversation+'s script. Naming a
+macro turns a thread on by itself (docs/28 §1); this is how it is turned off.
+
+Verified in Chromium on the Forge-shaped page with every script
+(`tests/test_plus_cards_page.py`): the card, its picture and its label in place, the
+order in the bubble, a hostile page rule, a plain thread drawn as written, a tap on a
+card, the ask while open and none while put away -- nor after an answer that was on
+its way when the panel was put away -- the ask on return, Ask first's typed prompt
+kept and Ctrl+Enter, Send to prompt and Send to Generate, the menu's switch, a
+picture's number, a job's new state with unchanged words, and the switch turned on
+with unchanged words. Every mutation of the panel's half fails one of these
+(docs/28 §11): eleven of the page's thirty-four.

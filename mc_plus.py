@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import logging
 import re
 import threading
@@ -53,9 +54,22 @@ reply's text, as its thinking is (``mc_llm_thinking``)."""
 
 RESERVED = ("image", "video", "output", "step")
 MENTION = re.compile(r"(?<![\w@.])@([a-z0-9][a-z0-9._-]{0,47})(?![\w-])", re.IGNORECASE)
-CALL = re.compile(r"<macro\b(?P<attrs>[^<>]*?)(?:/>|>(?P<body>.*?)</macro\s*>)",
+CALL = re.compile(r"<macro\b(?P<attrs>[^<>]*?)(?:/>|>(?P<body>(?:(?!<macro\b).)*?)</macro\s*>)",
                   re.IGNORECASE | re.DOTALL)
-ATTR = re.compile(r"([a-z]+)\s*=\s*\"([^\"]*)\"", re.IGNORECASE)
+TAG = re.compile(r"<macro\b(?P<attrs>[^<>]*?)(?P<closing>/)?>", re.IGNORECASE)
+CLOSE = re.compile(r"</macro\s*>", re.IGNORECASE)
+ATTR = re.compile(r"""([a-z]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|[\u201c\u201d]([^\u201c\u201d]*)[\u201c\u201d]"""
+                  r"""|[\u2018\u2019]([^\u2018\u2019]*)[\u2018\u2019]|([^\s"'\u201c\u201d\u2018\u2019<>/]+))""",
+                  re.IGNORECASE)
+PARAGRAPH_END = re.compile(r"\n[ \t]*\n")
+TOOL_CALL = re.compile(r"<tool_call>(?P<body>.*?)(?:</tool_call>|\Z)", re.IGNORECASE | re.DOTALL)
+FUNCTION = re.compile(r"<function\s*=\s*[\"']?(?P<name>[^\s\"'<>]+?)[\"']?\s*>(?P<body>.*?)(?:</function>|\Z)",
+                      re.IGNORECASE | re.DOTALL)
+PARAMETER = re.compile(r"<parameter\s*=\s*[\"']?(?P<name>[^\s\"'<>]+?)[\"']?\s*>(?P<value>.*?)"
+                       r"(?:</parameter>|(?=<parameter\b)|(?=</function>)|\Z)", re.IGNORECASE | re.DOTALL)
+GENERIC_TOOLS = ("macro", "run_macro", "call_macro", "use_macro", "macros")
+"""Names a tool call may give itself while naming the macro in its arguments."""
+PROMPT_KEYS = ("prompt", "text", "description", "input")
 REFERENCE = re.compile(r"^@(?:(image)\.(\d{1,4})|(output)\.last|(step)\.(\d{1,2}))$", re.IGNORECASE)
 PICTURE_LABEL = "[@image.{n}]"
 INPUTS = ("picture", "first", "last")
@@ -100,11 +114,13 @@ def _write(data: dict) -> None:
 
 def _blank() -> dict:
     return {"on": False, "ask_first": False, "pin": "", "pictures": {}, "next": 1, "videos": {},
-            "next_video": 1}
+            "next_video": 1, "kept_off": False}
 
 
 def state(key) -> dict:
-    """``{on, ask_first, pin}`` for a thread, and its pictures' numbers."""
+    """``{on, ask_first, pin}`` for a thread, and its pictures' numbers. ``kept_off``:
+    its switch was last turned off by hand, which a message sent from Conversation+'s
+    room respects (:func:`adopt`)."""
     with _lock:
         found = _read()["threads"].get(thread_key(key.character, key.thread_id))
     shown = _blank()
@@ -114,7 +130,8 @@ def state(key) -> dict:
                       "pictures": dict(found.get("pictures") or {}),
                       "next": int(found.get("next") or 1),
                       "videos": dict(found.get("videos") or {}),
-                      "next_video": int(found.get("next_video") or 1)})
+                      "next_video": int(found.get("next_video") or 1),
+                      "kept_off": bool(found.get("kept_off"))})
     return shown
 
 
@@ -148,6 +165,7 @@ def set_state(key, *, on=None, ask_first=None, pin=None) -> dict:
         found = data["threads"].get(name) or _blank()
         if on is not None:
             found["on"] = bool(on)
+            found["kept_off"] = not bool(on)
         if ask_first is not None:
             found["ask_first"] = bool(ask_first)
         if pin is not None:
@@ -155,6 +173,43 @@ def set_state(key, *, on=None, ask_first=None, pin=None) -> dict:
         data["threads"][name] = found
         _write(data)
     return state(key)
+
+
+def adopt(key, text, *, asked: bool = False) -> bool:
+    """Make a thread Conversation+ when its message asks for it; whether it is one now.
+
+    Added on 2026-12-09, after a macro named in a thread whose switch was off made
+    nothing and said nothing: such a message is answered as an ordinary one, with
+    no list in its system prompt and no call read from its reply. So
+
+    - a message that names one of your macros turns its thread on, wherever it is
+      sent from -- naming a macro is how it is run (way A);
+    - a message sent from Conversation+'s own room (``asked``) turns it on, unless
+      its switch was last turned off by hand (``kept_off``).
+
+    Never fails a message: a thread that cannot be turned on is answered as it is.
+    """
+    try:
+        if key is None or not key.valid:
+            return False
+        settings = state(key)
+        if settings["on"]:
+            return True
+        named = mentions(text)
+        if named:
+            set_state(key, on=True)
+            logger.info("Model Chain: Conversation+ on for a thread: its message names @%s",
+                        named[0])
+            return True
+        if asked and not settings["kept_off"]:
+            set_state(key, on=True)
+            logger.info("Model Chain: Conversation+ on for a thread: its message was sent from "
+                        "Conversation+")
+            return True
+    except Exception:
+        logger.warning("Model Chain: a thread could not be made a Conversation+ thread; its "
+                       "message is answered as an ordinary one", exc_info=True)
+    return False
 
 
 def forget(key) -> None:
@@ -244,36 +299,253 @@ def labelled(key, history) -> list:
 # ------------------------------------------------------------- what is said --
 
 
+def resolve(name, catalog=None) -> dict | None:
+    """The macro ``name`` means: the one of that name (or id), else the one macro whose
+    name starts with it and a dot -- ``@moss`` when ``moss.image`` is the only MOSS
+    macro there is. ``None`` for a name that means none, or more than one."""
+    import mc_plus_macros
+
+    wanted = str(name or "").strip().lstrip("@").rstrip(".").lower()
+    if not wanted or wanted.split(".", 1)[0] in RESERVED:
+        return None
+    every = mc_plus_macros.catalog() if catalog is None else catalog
+    for record in every:
+        if record["name"] == wanted or record["id"] == wanted:
+            return record
+    started = [record for record in every if record["name"].startswith(wanted + ".")]
+    return started[0] if len(started) == 1 else None
+
+
 def mentions(text) -> list:
-    """The macros a message names, in order, each once: names that are macros."""
+    """The macros a message names, in order, each once: names that are macros
+    (:func:`resolve`)."""
     import mc_plus_macros
 
     found = []
+    every = None
     for match in MENTION.finditer(str(text or "")):
         name = match.group(1).lower().rstrip(".")
         if name.split(".", 1)[0] in RESERVED:
             continue
-        record = mc_plus_macros.get(name)
+        if every is None:
+            every = mc_plus_macros.catalog()
+        record = resolve(name, every)
         if record is not None and record["name"] not in found:
             found.append(record["name"])
     return found
 
 
+def your_words(text) -> str:
+    """A message of yours as a macro's draft: its words with the macros it names and
+    its picture's number taken out."""
+    words = re.sub(r"^\[@image\.\d+\]\s*", "", str(text or "").strip())
+
+    def named(match):
+        name = match.group(1).lower().rstrip(".")
+        if name.split(".", 1)[0] in RESERVED or resolve(name) is None:
+            return match.group(0)
+        return ""
+
+    words = MENTION.sub(named, words)
+    words = re.sub(r"[ \t]{2,}", " ", words)
+    return re.sub(r"^[\s,:;.\-–—]+", "", words).strip()[:6000]
+
+
+def _attributes(text) -> tuple:
+    """``(attributes, quoted)``: a call's attributes by lower-case name, and whether
+    every one was in double quotes, as asked."""
+    found, quoted = {}, True
+    for match in ATTR.finditer(str(text or "")):
+        groups = match.groups()[1:]
+        value = next((group for group in groups if group is not None), "")
+        quoted = quoted and groups[0] is not None
+        found.setdefault(match.group(1).lower(), value.strip())
+    return found, quoted
+
+
+def _call(attrs_text, body, span, closed: bool = True) -> dict | None:
+    attrs, quoted = _attributes(attrs_text)
+    name = attrs.get("name", "").lstrip("@").lower()
+    if not name:
+        return None
+    inputs = {slot: attrs[slot] for slot in INPUTS if REFERENCE.match(attrs.get(slot, ""))}
+    form = "macro"
+    if attrs.get("prompt") and not (body or "").strip():
+        body, form = attrs["prompt"], "prompt"
+    elif not closed:
+        form = "open"
+    elif not quoted:
+        form = "quotes"
+    return {"name": name[:48], "prompt": (body or "").strip()[:6000], "inputs": inputs,
+            "fixed": body is None, "span": span, "form": form}
+
+
 def calls(text) -> list:
-    """The calls a reply makes: ``[{name, prompt, inputs, fixed}]``, at most four."""
+    """The calls a reply makes: ``[{name, prompt, inputs, fixed, span, form}]``, at most four.
+
+    As asked -- ``<macro name="NAME">the prompt</macro>``, or ``<macro name="NAME"/>`` --
+    and as models write them otherwise: in other quotes or none (``form`` "quotes"),
+    with the prompt in a ``prompt`` attribute ("prompt"), and the last call left open
+    to the end of its paragraph ("open"). :func:`settle` writes those again as asked
+    before a reply is saved."""
+    text = str(text or "")
     found = []
-    for match in CALL.finditer(str(text or "")):
-        attrs = {key.lower(): value.strip() for key, value in ATTR.findall(match.group("attrs") or "")}
-        name = attrs.get("name", "").lstrip("@").lower()
-        if not name:
-            continue
-        inputs = {slot: attrs[slot] for slot in INPUTS if REFERENCE.match(attrs.get(slot, ""))}
-        body = match.group("body")
-        found.append({"name": name[:48], "prompt": (body or "").strip()[:6000], "inputs": inputs,
-                      "fixed": body is None, "span": match.span()})
-        if len(found) >= MAX_CALLS:
+    at = 0
+    while len(found) < MAX_CALLS:
+        tag = TAG.search(text, at)
+        if tag is None:
             break
+        if tag.group("closing"):
+            call = _call(tag.group("attrs"), None, tag.span())
+            at = tag.end()
+        else:
+            # A call's words end at its close; one left open ends at its paragraph's
+            # end, or where the next call starts.
+            following = TAG.search(text, tag.end())
+            limit = following.start() if following else len(text)
+            close = CLOSE.search(text, tag.end(), limit)
+            if close is not None:
+                call = _call(tag.group("attrs"), text[tag.end():close.start()],
+                             (tag.start(), close.end()))
+                at = close.end()
+            else:
+                stop = PARAGRAPH_END.search(text, tag.end(), limit)
+                end = stop.start() if stop else limit
+                words = text[tag.end():end].rstrip()
+                call = _call(tag.group("attrs"), words, (tag.start(), tag.end() + len(words)),
+                             closed=False)
+                at = max(end, tag.end())
+        if call is not None:
+            found.append(call)
     return found
+
+
+def written(name, prompt="", inputs=None, fixed: bool = False) -> str:
+    """A call as it is asked for, and as the thread keeps it."""
+    attrs = f' name="{name}"' + "".join(f' {slot}="{(inputs or {})[slot]}"' for slot in INPUTS
+                                         if (inputs or {}).get(slot))
+    words = _safe_prompt(prompt)
+    if fixed or not words:
+        return f"<macro{attrs}/>"
+    return f"<macro{attrs}>{words}</macro>"
+
+
+def _tool_call(body) -> tuple:
+    """``(name, arguments)`` from a tool call's body -- JSON, as Hermes and Qwen write
+    it, or Qwen's XML (``<function=NAME><parameter=prompt>``) -- or ``("", {})``."""
+    body = str(body or "").strip()
+    if body.startswith("{"):
+        try:
+            data, _ = json.JSONDecoder().raw_decode(body)
+        except ValueError:
+            return "", {}
+        if not isinstance(data, dict):
+            return "", {}
+        name = data.get("name") or data.get("function") or data.get("macro") or ""
+        arguments = data.get("arguments", data.get("parameters", {}))
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                arguments = {"prompt": arguments}
+        return str(name or ""), arguments if isinstance(arguments, dict) else {}
+    function = FUNCTION.search(body)
+    if function is None:
+        return "", {}
+    arguments = {match.group("name").lower(): match.group("value").strip()
+                 for match in PARAMETER.finditer(function.group("body"))}
+    return function.group("name"), arguments
+
+
+def _from_tool(body, every) -> dict | None:
+    """The macro call a tool call makes, or ``None`` for a tool call naming none."""
+    name, arguments = _tool_call(body)
+    arguments = {str(key).lower(): value for key, value in arguments.items()}
+    record = resolve(name, every)
+    if record is None and str(name).lower() in GENERIC_TOOLS:
+        record = resolve(arguments.get("name") or arguments.get("macro") or "", every)
+    if record is None:
+        return None
+    prompt = next((str(arguments[key]) for key in PROMPT_KEYS if arguments.get(key)), "")
+    inputs = {slot: str(arguments[slot]).strip() for slot in INPUTS
+              if REFERENCE.match(str(arguments.get(slot) or "").strip())}
+    return {"name": record["name"], "prompt": prompt.strip()[:6000], "inputs": inputs,
+            "fixed": not prompt.strip()}
+
+
+def settle(text, *, mentioned=(), words: str = "", picture: str = "") -> tuple:
+    """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
+
+    Added on 2026-12-09, when a reply to a message naming a macro called nothing the
+    server could read and nothing said so. So the reply's calls are written as asked
+    wherever the model wrote them otherwise (:func:`calls`; a tool call naming a
+    macro, in Hermes's JSON or Qwen's XML; a macro's name cut short, :func:`resolve`),
+    which keeps one form in the thread for the page to draw and the model to read
+    back; and a macro ``mentioned`` -- named in your message -- that the reply does
+    not call is called at its end, with ``words`` (:func:`your_words`) as its draft:
+    naming a macro runs it. One that needs a picture is called only with ``picture``,
+    the ``@image.N`` your message carries; without one, the model's answer -- most
+    likely asking for one -- stands.
+
+    ``calls``: as :func:`calls` reads the settled text, those added last marked
+    ``added``. ``notes``: what was done, in a few words each, for the log -- never
+    the reply's text or a prompt."""
+    import mc_plus_macros
+
+    text = str(text or "")
+    notes = []
+    every = mc_plus_macros.catalog()
+    pieces = []
+    for match in TOOL_CALL.finditer(text):
+        call = _from_tool(match.group("body"), every)
+        if call is None:
+            notes.append("a tool call that names no macro was left as written")
+            continue
+        pieces.append((match.span(), written(call["name"], call["prompt"], call["inputs"],
+                                             call["fixed"])))
+        notes.append(f"a tool call of @{call['name']} was written as a macro call")
+    for (start, end), piece in reversed(pieces):
+        text = text[:start] + piece + text[end:]
+    for call in reversed(calls(text)):
+        record = resolve(call["name"], every)
+        name = record["name"] if record is not None else call["name"]
+        if call["form"] == "macro" and name == call["name"]:
+            continue
+        start, end = call["span"]
+        text = text[:start] + written(name, call["prompt"], call["inputs"], call["fixed"]) + text[end:]
+        reason = {"quotes": "written in other quotes", "prompt": "with its prompt in an attribute",
+                  "open": "left open"}.get(call["form"], f"named @{call['name']}")
+        notes.append(f"a call of @{name} {reason} was written as asked")
+    found = calls(text)
+    called = {call["name"] for call in found}
+    added = 0
+    for name in mentioned or ():
+        record = resolve(name, every)
+        if record is None or record["name"] in called or len(found) + added >= MAX_CALLS:
+            continue
+        fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
+        inputs = {}
+        if record["kind"] in mc_plus_macros.NEEDS_PICTURE:
+            if not picture:
+                notes.append(f"the reply did not call @{record['name']}, which your message "
+                             "named; it needs a picture and your message carries none, so "
+                             "nothing ran")
+                continue
+            inputs["first" if record["kind"] == mc_plus_macros.FRAME_VIDEO else "picture"] = picture
+        text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else words, inputs, fixed)
+        called.add(record["name"])
+        added += 1
+        notes.append(f"the reply did not call @{record['name']}, which your message named; "
+                     + ("it was called with its fixed prompt" if fixed
+                        else "it was called with your words as its draft"))
+    found = calls(text)
+    for call in found[len(found) - added:] if added else ():
+        call["added"] = True
+    read = [call["span"] for call in found]
+    if any(not any(start <= at.start() < end for start, end in read)
+           for at in re.finditer(r"<\s*macro\b", text, re.IGNORECASE)):
+        notes.append("the reply wrote a call that could not be read")
+    return text, found, notes
 
 
 def kind_line(kind: str, records: list) -> str:
@@ -305,15 +577,26 @@ def plus_note(key) -> str:
     import mc_plus_macros
 
     catalog = mc_plus_macros.catalog()
+    # Said plainly (2026-12-09): "write a plain description" alone read as "describe
+    # the picture in words", and four replies on the user's machine called nothing.
+    example = next((record["name"] for record in catalog if record["kind"] == mc_plus_macros.IMAGE
+                    and record["prompt"]["mode"] != mc_plus_macros.FIXED), "")
     lines = [
         "[Pictures and videos]",
         "In this conversation you can make pictures and videos with the user's macros. "
-        "A macro runs when your reply calls it:",
+        "Nothing is made unless your reply calls a macro: describing a picture in words "
+        "makes nothing. A call is written exactly like this, in your reply:",
         '<macro name="NAME">the prompt for its model</macro>',
+    ]
+    if example:
+        lines.append(f'For example: <macro name="{example}">A red fox asleep in fresh snow at '
+                     'dawn, soft light.</macro>')
+    lines += [
         'A macro marked fixed prompt runs its own prompt: call it as <macro name="NAME"/>.',
-        "When the user names a macro, how to prompt it comes with their message; when you "
-        "choose one yourself, write a plain description and you will be asked for the "
-        "final prompt with its guide.",
+        "When the user names a macro, how to prompt it comes with their message: call that "
+        "macro in your reply, with a prompt written that way. When you choose a macro "
+        "yourself, call it with a plain description of what to make as its prompt; you are "
+        "then asked for its final prompt, with its guide.",
         "Pictures in this conversation are marked [@image.N]; @output.last is the newest "
         "picture a macro made. A macro that changes a picture takes it as "
         'picture="@image.N"; a video starts from first="@image.N" (and may end at '
@@ -340,7 +623,7 @@ def guide_block(record: dict) -> str:
     family = mc_plus_macros.FAMILIES[record["family"]]
     return (f"[How to prompt @{record['name']} ({family}, {kind})]\n"
             f"{record['guide'].strip()}\n"
-            f'Call it as <macro name="{record["name"]}">the prompt</macro>.')
+            f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
 
 
 def refine_instruction(record: dict, draft: str) -> str:
@@ -357,11 +640,14 @@ def decide(key, history, target_kind: str) -> dict:
     ``named``: the macros it names, or the pinned one; ``guides``: their guides, for the
     request; ``canned``: the reply when every macro named has a fixed prompt (D, no
     model); ``refine`` and ``propose``: what a call in the reply does (B, C).
+    ``mentioned``, ``words`` and ``picture``: the macros the message itself names, its
+    words and the ``@image.N`` it carries -- what :func:`settle` calls a named macro
+    the reply did not call with.
     """
     import mc_plus_macros
 
     found = {"plus": False, "named": [], "guides": "", "canned": None, "refine": False,
-             "propose": False}
+             "propose": False, "mentioned": [], "words": "", "picture": ""}
     if not is_plus(key):
         return found
     settings = state(key)
@@ -372,6 +658,10 @@ def decide(key, history, target_kind: str) -> dict:
         found["propose"] = settings["ask_first"]
         return found
     named = mentions(last.text)
+    picture = ""
+    if getattr(last, "image_path", ""):
+        picture = "@image.%d" % number_pictures(key, [last.image_path])[last.image_path]
+    found.update(mentioned=list(named), words=your_words(last.text), picture=picture)
     if not named and settings["pin"] and mc_plus_macros.get(settings["pin"]) is not None:
         named = [settings["pin"]]
     records = [mc_plus_macros.get(name) for name in named]
@@ -382,9 +672,6 @@ def decide(key, history, target_kind: str) -> dict:
         found["propose"] = settings["ask_first"]
         return found
     if all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
-        picture = ""
-        if getattr(last, "image_path", ""):
-            picture = "@image.%d" % number_pictures(key, [last.image_path])[last.image_path]
         lines = []
         for record in records:
             slot = "first" if record["kind"] == mc_plus_macros.FRAME_VIDEO else "picture"
@@ -579,9 +866,14 @@ def with_result(text: str, step: int, line: str, prompt: str = "") -> str:
     start, end = call["span"]
     piece = text[start:end]
     if prompt and not call["fixed"]:
-        match = CALL.match(piece)
-        attrs = match.group("attrs") if match else ' name="%s"' % call["name"]
-        piece = f"<macro{attrs.rstrip()}>{_safe_prompt(prompt)}</macro>"
+        tag = TAG.match(piece)
+        if call["form"] == "macro" and tag is not None:
+            piece = f"<macro{tag.group('attrs').rstrip()}>{_safe_prompt(prompt)}</macro>"
+        else:
+            piece = written(call["name"], prompt, call["inputs"])
+    elif call["form"] != "macro":
+        # A call written otherwise is written as asked, so the line after it is read.
+        piece = written(call["name"], call["prompt"], call["inputs"], call["fixed"])
     rest = text[end:]
     taken = 0
     while True:
