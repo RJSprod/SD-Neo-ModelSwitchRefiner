@@ -286,6 +286,11 @@ WHERE = """(selector) => { const sheet = document.querySelector('#mc-llm-chat-co
                                                  - sheet.getBoundingClientRect().top)}; }"""
 SCROLLS = """() => { const sheet = document.querySelector('#mc-llm-chat-conversation');
     return sheet.scrollHeight > sheet.clientHeight + 20; }"""
+SIZE = """() => { const sheet = document.querySelector('#mc-llm-chat-conversation');
+    return {client: sheet.clientHeight, height: sheet.scrollHeight}; }"""
+# Gradio 4.40's address for an event that skips the queue: a press of the
+# pop-up's is answered there.
+ANSWERED = lambda url: "/run/predict" in url or "/api/predict" in url  # noqa: E731
 # Marks the `n`th shown match of `selector` (from the end when negative) so
 # it can be named; a row a redraw replaces is named by its screen instead. A
 # match that is drawn nowhere (XTC's threshold while XTC is off) is skipped.
@@ -723,10 +728,27 @@ def main() -> int:  # noqa: C901 -- one walk through the pop-up, in order
             page.evaluate(PUT, [choice, 0.85])
             screen_box = "#mc-llm-chat-screen-emotion"
             before = page.evaluate(WHERE, screen_box)
+            size_before = page.evaluate(SIZE)
+            # Its answer held half a second, as a remote connection holds it:
+            # Gradio makes a block waiting for its answer 96 px tall, which grew
+            # the pop-up and left it a few pixels off once the answer came.
+            answers = []
+
+            def holding(route):
+                answers.append(route)
+
+            page.route(ANSWERED, holding)
             page.click(choice)
+            page.wait_for_timeout(500)
+            waiting = {"where": page.evaluate(WHERE, screen_box), "size": page.evaluate(SIZE),
+                       "held": len(answers)}
+            for route in answers:
+                route.continue_()
+            page.unroute(ANSWERED, holding)
             page.wait_for_timeout(900)
             emotion["held"] = {"scrolls": page.evaluate(SCROLLS), "before": before,
                                "after": page.evaluate(WHERE, screen_box)}
+            emotion["waiting"] = dict(waiting, before={"where": before, "size": size_before})
             emotion["chosen last"] = page.evaluate(SECTION, "mc-llm-chat-emotion")
             found["emotion"] = emotion
             page.set_viewport_size({"width": 1200, "height": 900})
@@ -969,6 +991,12 @@ def main() -> int:  # noqa: C901 -- one walk through the pop-up, in order
             (emotion.get("held") or {}).get("scrolls") is True
             and _same(emotion.get("held"))
             and (emotion.get("chosen last") or {}).get("on") == "true"),
+        "the pop-up keeps its size and place while the answer is on its way": (
+            (emotion.get("waiting") or {}).get("held", 0) >= 1
+            and (emotion.get("waiting") or {}).get("where")
+            == ((emotion.get("waiting") or {}).get("before") or {}).get("where")
+            and (emotion.get("waiting") or {}).get("size")
+            == ((emotion.get("waiting") or {}).get("before") or {}).get("size")),
         "the context meter is at the end of the status line": (
             bool(re.fullmatch(r"≈?[\d,]+ / [\d,]+", context.get("meter") or ""))
             and context.get("inside the line") is True),

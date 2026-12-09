@@ -2893,6 +2893,19 @@
     display: none;
 }
 
+/* A block waiting for its answer keeps its own height. Gradio 4.40 gives an
+   HTML or Markdown block a minimum of 96 px (`.min`, its --size-24) from the
+   press until the answer lands, whatever the event's show_progress says: on a
+   remote connection a press made the bar's heading or a one-line status 96 px
+   tall for the round trip, moved the transcript and the composer with it,
+   grew this pop-up and left it a few pixels from where it was when the
+   answer came (docs/07 §49). The Conversation's own blocks only: elsewhere
+   Gradio draws its progress in that room (Setup's downloads). Two ids and two
+   classes outweigh Gradio's two classes. */
+#mc-llm-studio #mc-llm-chat .prose.min {
+    min-height: 0;
+}
+
 /* What the page reads and presses, never shown: the channel a handler moves
    the pop-up through, and who you are talking to as Gradio keeps it (the
    Characters screen's rows choose through it). The long texts' boxes too:

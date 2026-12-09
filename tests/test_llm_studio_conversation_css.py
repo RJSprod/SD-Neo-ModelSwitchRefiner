@@ -194,3 +194,45 @@ def test_a_control_scrolled_under_the_pop_ups_head_stays_under_it(browser):
         tab.close()
 
     assert found == {"under": True, "head": True}
+
+
+# Gradio 4.40's own rules for an HTML block (its Index.svelte, as its bundle
+# ships them): `.min` while the block's answer is on its way, whatever the
+# event's show_progress says, and the room that gives Gradio's progress.
+GRADIO_PENDING = """:root { --size-24: 96px; }
+.min.svelte-1ybaih5 { min-height: var(--size-24); }
+.pending.svelte-1ed2p3z { opacity: .2; }"""
+
+
+def test_a_block_waiting_for_its_answer_keeps_its_own_height(browser):
+    """While a press's answer is on its way, Gradio makes every HTML block it
+    redraws at least 96 px tall. On a remote connection that is the whole round
+    trip: the bar's heading and the emotion's one-line status grew to 96 px,
+    moved the transcript and the composer, grew the Conversation pop-up and
+    left it a few pixels off once the answer came (docs/07 §49). The
+    Conversation's blocks keep their own height; a block of LLM Studio's
+    elsewhere -- Setup's, where Gradio draws a download's progress -- keeps
+    Gradio's room."""
+    html = f"""<!doctype html><html><head><meta charset="utf-8">
+<style>{GRADIO_PENDING}
+body {{ margin: 0; font: 14px/18px sans-serif; }}</style>
+<style>{(ROOT / "style.css").read_text(encoding="utf-8")}</style></head><body>
+<div id="mc-llm-studio"><div id="mc-llm-chat">
+  <div id="mc-llm-chat-title" class="block mc-llm-chat-title"><div class="svelte-1ed2p3z pending">
+    <div class="prose mc-llm-chat-title svelte-1ybaih5 min">Ada</div></div></div>
+  <div class="mc-llm-conversation-sheet"><div id="mc-llm-chat-emotion" class="block">
+    <div class="svelte-1ed2p3z pending"><div class="prose svelte-1ybaih5 min">Off</div></div></div></div>
+</div>
+<div id="mc-llm-setup-notice" class="block"><div class="svelte-1ed2p3z pending">
+  <div class="prose svelte-1ybaih5 min">Downloading</div></div></div>
+</div></body></html>"""
+    tab = browser.new_page(viewport={"width": 800, "height": 600})
+    try:
+        tab.set_content(html)
+        found = tab.evaluate("""() => Object.fromEntries(['mc-llm-chat-title', 'mc-llm-chat-emotion',
+            'mc-llm-setup-notice'].map((id) => [id, Math.round(document.getElementById(id)
+            .querySelector('.prose').getBoundingClientRect().height)]))""")
+    finally:
+        tab.close()
+
+    assert found == {"mc-llm-chat-title": 18, "mc-llm-chat-emotion": 18, "mc-llm-setup-notice": 96}

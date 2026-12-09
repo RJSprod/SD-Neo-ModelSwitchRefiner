@@ -5357,6 +5357,32 @@ the first build put back, an emotion chosen in a short window holds through
 its list's redraw, and Generation's heading still brings it into view. Five
 mutations each fail a test. Not run on the user's machine or in a Gecko build.
 
+**While the answer is on its way (9 December 2026).** The live check above
+failed in a full run with its live checks on, under four workers' load: the
+pop-up, held through an emotion chosen near its foot, ended 4 px from where it
+was. Gradio 4.40's HTML and Markdown blocks take a minimum height of 96 px
+(`.min`, `--size-24`) from a press until its answer lands, whatever the
+event's `show_progress` says (its HTML `Index.svelte`: `min_height` is
+`loading_status.status !== "complete"`). On the local page the answer usually
+lands before the next frame; on a remote connection -- the user's -- it never
+does. With the answer held half a second, as such a connection holds it, the
+bar's heading (`#mc-llm-chat-title`, redrawn with every emotion) and the
+emotion's one-line status each became 96 px tall, the workspace and the
+pop-up grew 60 px, its scroll jumped, and once the answer came scroll
+anchoring put it back 4 px short -- on the code before this round too. The
+status line had always kept its height, by a minimum of its own that outweighs
+Gradio's. Now every HTML and Markdown block of the Conversation's keeps its
+own height while it waits (`#mc-llm-studio #mc-llm-chat .prose.min` in
+`style.css`); LLM Studio's blocks elsewhere keep Gradio's room, where Setup's
+downloads draw their progress. The emotion's choice and its additions draw no
+progress of Gradio's (`show_progress="hidden"`), whose spinner would otherwise
+stand out of that one-line status over the rows. The live check now holds the
+press's answer half a second and asks that the pop-up keep its size and its
+place while it waits, as well as after; a check in Chromium puts Gradio's own
+rule on the page beside the stylesheet (`tests/test_llm_studio_conversation_css.py`);
+seven mutations each fail one, and the pop-up held through three runs of the
+live check beside six busy processes.
+
 ## 50. The context window: kept, counted, read ahead; Trim and Compact (9 November 2026)
 
 > "i get a lot of delay still between reply. see my very last for example. why

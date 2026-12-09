@@ -4410,8 +4410,9 @@ pop-over, the boxes are typed into where they are.
 
 Every screen is drawn again from what is saved each time it is shown. The
 pop-up stays where you scrolled it while you use what is in it (a slider, a
-box, a switch, an emotion, a star) and while the answer is drawn. Only a step
-in or back moves it.
+box, a switch, an emotion, a star), while the answer is on its way, however
+slow the connection, and while the answer is drawn. Only a step in or back
+moves it.
 
 ### Characters
 

@@ -1202,13 +1202,18 @@ def build() -> dict:
     # conversation is read again under it in the background at once
     # (mc_llm_cache_update): the status line says so quietly until it is done,
     # as it does after a run.
+    # No progress of Gradio's own while the answer is on its way: its spinner
+    # would stand out of the one-line status over the rows, now that style.css
+    # keeps that status its own height while it waits.
     chosen = emotion_now.click(fn=_emotion_pressed, inputs=[character, thread_state, emotion_at],
-                               outputs=emotions_drawn + [status], queue=False)
+                               outputs=emotions_drawn + [status], queue=False,
+                               show_progress="hidden")
     chosen.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
                 show_progress="hidden")
     for event in (emotion_add.click, emotion_new.submit):
         added = event(fn=_emotion_added, inputs=[character, thread_state, emotion_new],
-                      outputs=emotions_drawn + [status, emotion_new], queue=False)
+                      outputs=emotions_drawn + [status, emotion_new], queue=False,
+                      show_progress="hidden")
         added.then(fn=_cache_status, inputs=[character, thread_state], outputs=[status],
                    show_progress="hidden")
     # -- the start of the next reply --------------------------------------- #
