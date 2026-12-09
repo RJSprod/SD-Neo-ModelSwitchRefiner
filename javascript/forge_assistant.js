@@ -5054,6 +5054,15 @@
         items.push(this.moreItem());
         items.push(this.groupLabel("Composer"), this.autoAttachItem(), this.picturesItem(),
                    this.sendToGenerateItem());
+        // Conversation+'s Snapshot as macro, on Txt2Img, Img2Img and WanGP
+        // (javascript/forge_assistant_plus.js; docs/28).
+        if (NS.plus && typeof NS.plus.menuItems === "function") {
+            try {
+                items.push(...NS.plus.menuItems(this, this.currentWorkspace()));
+            } catch (error) {
+                console.warn("Forge Assistant: Conversation+'s menu entry could not be drawn", error);
+            }
+        }
         items.push(this.groupLabel("Panel"), this.textSizeItem(), this.floatItem("launcher"),
                    this.floatItem("panel"), this.focusBarItem(),
                    this.tapToCloseItem(), this.transposeItem());
@@ -7942,7 +7951,9 @@
     Shell.prototype.applySuppression = function () {
         const view = this.store.snapshot();
         const studio = inLlmStudio(this.activeWorkspace);
-        const suppress = studio && view.mode === "chat" && !this.state.showAnyway;
+        // Conversation and Conversation+ both draw the panel's conversation.
+        const suppress = studio && (view.mode === "chat" || view.mode === "plus")
+            && !this.state.showAnyway;
         this.nodes.suppressed.hidden = !suppress;
         if (suppress && !this.nodes.suppressed.firstChild) {
             this.nodes.suppressed.appendChild(

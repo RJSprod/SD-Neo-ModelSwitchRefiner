@@ -1035,6 +1035,7 @@ def _delete_thread(envelope: Envelope) -> dict:
 
     mc_llm_injection.forget(key.character, key.thread_id)
     mc_llm_window.forget(key.character, key.thread_id)
+    _forget_plus(key)
     publish(THREAD_DELETED, key)
     return _accepted(envelope, key, 0)
 
@@ -1355,7 +1356,52 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     import mc_llm_window
 
     mc_llm_window.carry(key.character, key.thread_id, committed.conversation.identifier, index)
+    # A Conversation+ thread's branch is one too, with its pictures' numbers.
+    try:
+        import mc_plus
+
+        mc_plus.carry(key, made)
+    except Exception:
+        logger.debug("Model Chain: could not carry a Conversation+ thread's state into its "
+                     "branch", exc_info=True)
     return committed
+
+
+def _forget_plus(key: Key) -> None:
+    """A deleted thread's Conversation+ switches, jobs and what they made go with it."""
+    try:
+        import mc_plus
+        import mc_plus_jobs
+
+        mc_plus.forget(key)
+        mc_plus_jobs.forget(key)
+    except Exception:
+        logger.debug("Model Chain: could not forget a Conversation+ thread", exc_info=True)
+
+
+def _plus_of(key: Key, views: list, conversation) -> dict:
+    """A thread's Conversation+ switches, and each reply's jobs beside it: ``{on}``
+    alone for any other thread. Never fails the snapshot."""
+    try:
+        import mc_plus
+        import mc_plus_jobs
+
+        settings = mc_plus.state(key)
+        if not settings["on"]:
+            return {"on": False}
+        mc_plus.with_jobs(views, conversation)
+        numbers = settings["pictures"]
+        for view, message in zip(views, conversation.messages):
+            record = getattr(message, "image_path", "") if message.role == "user" else ""
+            if record and record in numbers:
+                view["plus_picture"] = numbers[record]
+        ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
+        return {"on": True, "ask_first": settings["ask_first"], "pin": settings["pin"],
+                "jobs": {job["id"]: job for job in mc_plus_jobs.for_ids(ids)},
+                "busy": mc_plus_jobs.busy(key)}
+    except Exception:
+        logger.debug("Model Chain: could not read a thread's Conversation+ state", exc_info=True)
+        return {"on": False}
 
 
 def _stop(envelope: Envelope) -> dict:
@@ -1428,6 +1474,7 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
     found["messages"] = [_message_view(index, message)
                          for index, message in enumerate(conversation.messages)]
     _with_thinking(found["messages"], conversation)
+    found["plus"] = _plus_of(key, found["messages"], conversation)
 
     found["threads"] = threads(character)
     found["characters"] = character_names()

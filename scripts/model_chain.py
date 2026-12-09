@@ -33,6 +33,8 @@ import mc_literal_report
 import mc_llm_conversation_api
 import mc_llm_instructions_api
 import mc_llm_video_api
+import mc_plus_api
+import mc_plus_forge
 import mc_llm_conversation_startup
 import mc_llm_paths
 import mc_llm_runtime
@@ -4592,6 +4594,13 @@ try:
     # A video in a conversation: a source sent up, a clip cut from it, beside
     # the conversation's routes and behind their key (mc_llm_video).
     script_callbacks.on_app_started(mc_llm_video_api.install)
+    # Conversation+: macros, snapshots, a thread's switches and its jobs, behind
+    # the same key, and the jobs' lanes started (mc_plus_api, mc_plus_jobs).
+    script_callbacks.on_app_started(mc_plus_api.install)
+    # Its snapshot of Txt2Img and Img2Img reads what Generate is bound to: the
+    # Generate buttons are remembered as Forge makes them (mc_plus_forge).
+    if hasattr(script_callbacks, "on_after_component"):
+        script_callbacks.on_after_component(mc_plus_forge.on_after_component)
     script_callbacks.on_app_started(mc_llm_conversation_startup.on_app_started)
     # The theme's palette is the host's theme object, read when the page is
     # built, so it is installed just before that -- and the user's Lobe

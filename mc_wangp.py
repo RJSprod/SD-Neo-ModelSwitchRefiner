@@ -157,6 +157,10 @@ CONTROL_MODULE = "minipaint_neo.wangp.control"
 STUDIO_MODULE = "minipaint_neo.wangp.studio"
 """Mini Paint NEO's answer to which file WanGP's gallery video is (bridge 1.21.0):
 ``video_file(src)``, read by name as the presence report is."""
+MACROS_MODULE = "minipaint_neo.wangp.macros"
+"""Mini Paint NEO's side of Conversation+'s WanGP macros: ``snapshot``, ``submit``,
+``status``, ``output_files`` and ``cancel``, read by name (``VERSION`` 1)."""
+MACROS_VERSION = 1
 
 THREADS_FLAG = "--threads"
 THREADS_BATCH_FLAG = "--threads-batch"
@@ -501,6 +505,38 @@ def studio_video_file(src: str):
     except Exception:
         logger.debug("Model Chain: Mini Paint could not find WanGP's video", exc_info=True)
         return None
+
+
+_macros_seam: dict = {"module": None}
+"""Test seam: an object standing in for ``minipaint_neo.wangp.macros``."""
+
+
+def use_macros(module) -> None:
+    """Answer Conversation+'s WanGP calls from ``module`` instead of Mini Paint. ``None``
+    restores it."""
+    _macros_seam["module"] = module
+
+
+def macros_module():
+    """Mini Paint NEO's macros module (``snapshot``, ``submit``, ``status``,
+    ``output_files``, ``cancel``), or ``None``: Mini Paint not loaded, older than its
+    Conversation+ half, or answering in a shape this does not read."""
+    module = _macros_seam["module"]
+    if module is None:
+        if PACKAGE not in sys.modules:
+            return None
+        try:
+            module = importlib.import_module(MACROS_MODULE)
+        except Exception:
+            logger.debug("Model Chain: Mini Paint has no macros module (Conversation+ needs it)",
+                         exc_info=True)
+            return None
+    if getattr(module, "VERSION", None) != MACROS_VERSION:
+        return None
+    for name in ("snapshot", "submit", "status", "output_files", "cancel"):
+        if not callable(getattr(module, name, None)):
+            return None
+    return module
 
 
 def _lease_call(name: str, *args, **kwargs) -> dict | None:

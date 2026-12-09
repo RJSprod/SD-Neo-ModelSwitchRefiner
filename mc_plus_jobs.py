@@ -1,0 +1,1120 @@
+"""Conversation+'s jobs: the calls a reply makes, run in Forge and WanGP, and what they made.
+
+A reply of a Conversation+ thread (:mod:`mc_plus`) that calls macros has one job a call,
+made when the reply is saved and kept with it (``plus_jobs`` in the conversation's
+``extra``, by the digest of the reply's text). A job is:
+
+``proposed``     the model chose the macro itself and the thread asks first (B): a card
+                 waits for Run, where its prompt can be changed, or Dismiss;
+``queued``       waiting for its lane, or for an earlier call of the same reply;
+``writing``      the refine pass (C): the model, given the macro's guide now, writes the
+                 final prompt from its draft -- the guide never stays in the thread;
+``running``      in Forge (Txt2Img, Img2Img) or in WanGP, through Mini Paint NEO;
+``done``, ``failed``, ``cancelled``, ``dismissed``, ``not_started`` -- over. A job whose
+input was another call's picture that was never made is ``not_started``.
+
+**Two lanes.** Forge's jobs run one at a time, as Generate does (its own queue lock is
+taken for each), and so do WanGP's; a picture is never held up behind a four-minute
+video. The calls of one reply run in the order they were written: a later call waits
+until every earlier one is over, so "make a picture, then animate it" animates the
+picture that was made.
+
+**What a job made** is written into its reply once it is over: its call's prompt as it
+ran, and a line after the call saying what came of it -- ``[@image.7 made by
+@krea.portrait]`` -- which is what the model reads back from then on. The write waits
+while a reply is being written into the thread, and is made once (a receipt per job).
+A picture a job made is kept whole in ``plus-outputs`` and numbered in its thread like a
+picture of yours, ``@image.N``; a video is numbered ``@video.N`` and stays where WanGP
+put it, read back through Mini Paint NEO for its card (``output_files``), which answers
+only files in WanGP's outputs.
+
+Nothing here logs a prompt, a path or a picture: lines name macros, which are the
+user's choices from a list, states and counts.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import math
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+logger = logging.getLogger("model_chain")
+
+FILE_NAME = "plus-jobs.json"
+OUTPUTS_DIRNAME = "plus-outputs"
+MAX_KEPT = 2000
+"""Job records kept. What a job made outlives its record: a picture is found by name."""
+
+PROPOSED = "proposed"
+QUEUED = "queued"
+WRITING = "writing"
+RUNNING = "running"
+DONE = "done"
+FAILED = "failed"
+CANCELLED = "cancelled"
+DISMISSED = "dismissed"
+NOT_STARTED = "not_started"
+STATES = (PROPOSED, QUEUED, WRITING, RUNNING, DONE, FAILED, CANCELLED, DISMISSED, NOT_STARTED)
+OVER = (DONE, FAILED, CANCELLED, DISMISSED, NOT_STARTED)
+ACTIVE = (QUEUED, WRITING, RUNNING)
+STATE_TEXT = {
+    PROPOSED: "Waiting for Run",
+    QUEUED: "Queued",
+    WRITING: "Writing its prompt…",
+    RUNNING: "Running…",
+    DONE: "Done",
+    FAILED: "Failed",
+    CANCELLED: "Cancelled",
+    DISMISSED: "Not run",
+    NOT_STARTED: "Not started",
+}
+
+FORGE = "forge"
+WANGP = "wangp"
+LANES = (FORGE, WANGP)
+
+WANGP_POLL_SECONDS = 2.0
+WANGP_LIMIT_SECONDS = 4 * 3600.0
+"""How long a WanGP job is followed before it is called failed."""
+REFINE_LIMIT_SECONDS = 300.0
+"""How long the refine pass may take before the draft is run as it was."""
+REFINE_TOKENS = 700
+RESULT_RETRY_SECONDS = 2.0
+RESULT_LIMIT_SECONDS = 3600.0
+"""How long a result waits for its thread to be free before it is given up."""
+FORGE_ALIGN = 16
+WANGP_ALIGN = 32
+MAX_PROMPT = 6000
+OUTPUT_PREFIX = "plus:"
+VIDEO_SUFFIXES = (".mp4", ".webm", ".mkv", ".mov", ".avi", ".gif")
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+
+_lock = threading.RLock()
+_lanes = threading.Condition(_lock)
+_writes = threading.Condition(_lock)
+_jobs: dict = {}
+_loaded = {"done": False}
+_threads: dict = {}
+_cancels: dict = {}
+
+
+class Refused(ValueError):
+    """A job that cannot be run or changed, in a sentence for the screen."""
+
+
+class _Cancelled(Exception):
+    pass
+
+
+# ------------------------------------------------------------------- storage --
+
+
+def path() -> Path:
+    import mc_llm_paths
+
+    return mc_llm_paths.data_root() / FILE_NAME
+
+
+def outputs_root() -> Path:
+    import mc_llm_paths
+
+    return mc_llm_paths.data_root() / OUTPUTS_DIRNAME
+
+
+def new_id() -> str:
+    return "j" + secrets.token_hex(8)
+
+
+def _load() -> None:
+    """Read the jobs once. A job that was queued, writing or running when Forge
+    stopped is over: Forge's run and WanGP's child went with it."""
+    with _lock:
+        if _loaded["done"]:
+            return
+        _loaded["done"] = True
+        where = path()
+        found = []
+        if where.is_file():
+            try:
+                from prompt_master.core.config import read_json
+
+                found = list(read_json(where).get("jobs") or [])
+            except Exception:
+                logger.warning("Model Chain: Conversation+'s jobs could not be read; earlier "
+                               "jobs are not shown")
+                found = []
+        cut = 0
+        for raw in found:
+            if not isinstance(raw, dict) or not re.match(r"^j[0-9a-f]{16}$", str(raw.get("id") or "")):
+                continue
+            job = dict(raw)
+            if job.get("state") not in STATES:
+                continue
+            if job["state"] in ACTIVE:
+                job["state"] = FAILED
+                job["error"] = "Forge was restarted before it finished."
+                job["finished"] = time.time()
+                cut += 1
+            _jobs[job["id"]] = job
+        if cut:
+            logger.info("Model Chain: %d Conversation+ job%s cut short by a restart", cut,
+                        "" if cut == 1 else "s")
+            _save_locked()
+
+
+def reset() -> None:
+    """Forget the jobs held in memory, to be read from the file again (the tests')."""
+    with _lock:
+        _jobs.clear()
+        _cancels.clear()
+        _loaded["done"] = False
+
+
+def _save_locked() -> None:
+    from prompt_master.core.config import atomic_write_json
+
+    ordered = sorted(_jobs.values(), key=lambda job: (job.get("created") or 0.0, job.get("step") or 0))
+    if len(ordered) > MAX_KEPT:
+        spare = [job for job in ordered if job["state"] in OVER and job.get("written")]
+        for job in spare[:len(ordered) - MAX_KEPT]:
+            _jobs.pop(job["id"], None)
+        ordered = [job for job in ordered if job["id"] in _jobs]
+    try:
+        atomic_write_json(path(), {"jobs": ordered})
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s jobs could not be saved")
+
+
+def _save() -> None:
+    with _lock:
+        _save_locked()
+
+
+def _key(job: dict):
+    from mc_llm_conversation_store import Key
+
+    return Key(job.get("character") or "", job.get("thread_id") or "")
+
+
+# ------------------------------------------------------------------- reading --
+
+
+OUTPUT_ROUTE = "/model-chain/conversation/v2/plus/output"
+"""Where a job's card asks for what it made, with the conversation's key (mc_plus_api)."""
+
+
+def output_url(job_id: str, index: int) -> str:
+    return f"{OUTPUT_ROUTE}/{job_id}/{int(index)}"
+
+
+def describe(job: dict) -> dict:
+    """A job as a page may see it: no file, no path, no WanGP job id."""
+    shown = {key: copy.deepcopy(value) for key, value in job.items()
+             if key not in ("wangp_job", "character", "thread_id")}
+    shown["state_text"] = STATE_TEXT.get(job.get("state"), "")
+    shown["over"] = job.get("state") in OVER
+    shown["lane"] = _lane_of(job)
+    started = float(job.get("started") or 0.0)
+    ended = float(job.get("finished") or 0.0)
+    shown["elapsed"] = round(max((ended or time.time()) - started, 0.0), 1) if started else 0.0
+    outputs = []
+    for index, output in enumerate(job.get("outputs") or [], start=1):
+        made = {key: value for key, value in output.items() if key != "file"}
+        made["url"] = output_url(job["id"], index)
+        outputs.append(made)
+    shown["outputs"] = outputs
+    if job.get("state") != RUNNING or _lane_of(job) != FORGE:
+        shown["task"] = ""
+    return shown
+
+
+def get(job_id: str) -> dict | None:
+    _load()
+    with _lock:
+        job = _jobs.get(str(job_id or ""))
+        return describe(job) if job is not None else None
+
+
+def for_ids(ids) -> list:
+    """The jobs named, in the order named; one that is gone is ``{id, state: "gone"}``."""
+    _load()
+    shown = []
+    with _lock:
+        for job_id in list(ids or [])[:64]:
+            job = _jobs.get(str(job_id))
+            shown.append(describe(job) if job is not None else {"id": str(job_id), "state": "gone",
+                                                                 "over": True, "outputs": []})
+    return shown
+
+
+def for_thread(key) -> list:
+    """Every job of a thread, oldest first."""
+    _load()
+    with _lock:
+        found = [job for job in _jobs.values()
+                 if job.get("character") == key.character and job.get("thread_id") == key.thread_id]
+        return [describe(job) for job in sorted(found, key=lambda job: (job["created"], job["step"]))]
+
+
+def busy(key=None) -> bool:
+    """Whether a job (of ``key``'s thread) is queued, writing or running."""
+    _load()
+    with _lock:
+        return any(job["state"] in ACTIVE and (key is None or (
+            job.get("character") == key.character and job.get("thread_id") == key.thread_id))
+            for job in _jobs.values())
+
+
+def _lane_of(job: dict) -> str:
+    return WANGP if job.get("target") == "wangp" else FORGE
+
+
+# ------------------------------------------------------------------ creation --
+
+
+def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
+           given: str = "") -> list:
+    """Jobs for the calls a saved reply makes; ``ids`` are the ones kept with it.
+
+    ``named``: the macros the message named or the thread pins -- run at once, their
+    prompts final (A, D, E); any other the model chose itself, so its prompt is written
+    again with its guide (C), and waits for Run when the thread asks first (B).
+    ``given``: the picture a call that needs one and names none is given -- the newest
+    of yours when the reply was written."""
+    import mc_plus_macros as macros
+
+    _load()
+    now = time.time()
+    made = []
+    named = {str(name).lower() for name in named or ()}
+    for step, (call, job_id) in enumerate(zip(calls, ids), start=1):
+        record = macros.get(call["name"])
+        chosen = call["name"] not in named
+        job = {
+            "id": job_id,
+            "character": key.character,
+            "thread_id": key.thread_id,
+            "step": step,
+            "steps": len(ids),
+            "siblings": list(ids),
+            "macro": call["name"],
+            "macro_id": record["id"] if record else "",
+            "label": record["label"] if record else "",
+            "target": record["target"] if record else "",
+            "kind": record["kind"] if record else "",
+            "family": record["family"] if record else "",
+            "draft": str(call.get("prompt") or "")[:MAX_PROMPT],
+            "prompt": "",
+            "inputs": dict(call.get("inputs") or {}),
+            "given": given,
+            "refine": False,
+            "fixed": False,
+            "chosen": chosen,
+            "state": QUEUED,
+            "status": "",
+            "error": "",
+            "created": now,
+            "started": 0.0,
+            "finished": 0.0,
+            "task": "",
+            "wangp_job": "",
+            "outputs": [],
+            "size": None,
+            "note": "",
+            "written": False,
+            "seq": 1,
+        }
+        if record is None:
+            job["state"] = FAILED
+            job["error"] = f"There is no macro called @{call['name']}."
+            job["finished"] = now
+        else:
+            if record["prompt"]["mode"] == macros.FIXED:
+                job["prompt"] = record["prompt"]["text"]
+                job["fixed"] = True
+            else:
+                job["refine"] = chosen or not job["draft"].strip()
+            if ask_first and chosen:
+                # The model chose it: under Ask first nothing it chose runs until you
+                # press Run, a fixed prompt included.
+                job["state"] = PROPOSED
+        made.append(job)
+    with _lock:
+        for job in made:
+            _jobs[job["id"]] = job
+        _save_locked()
+    for job in made:
+        logger.info("Model Chain: Conversation+ reply called @%s (%s)", job["macro"],
+                    STATE_TEXT[job["state"]].lower())
+    _wake()
+    return [describe(job) for job in made]
+
+
+# ------------------------------------------------------------- what a page does --
+
+
+def _own(job_id: str) -> dict:
+    _load()
+    job = _jobs.get(str(job_id or ""))
+    if job is None:
+        raise Refused("That job is gone.")
+    return job
+
+
+def run(job_id: str, prompt: str | None = None) -> dict:
+    """Run a proposed job (B), with its prompt as changed on its card when it was."""
+    with _lock:
+        job = _own(job_id)
+        if job["state"] != PROPOSED:
+            raise Refused("That job is not waiting for Run.")
+        if prompt is not None and not job.get("fixed"):
+            text = str(prompt).strip()[:MAX_PROMPT]
+            if text:
+                job["prompt"] = text
+                job["refine"] = False
+        job["state"] = QUEUED
+        job["status"] = ""
+        _touch(job)
+        _save_locked()
+    logger.info("Model Chain: Conversation+ job for @%s run", job["macro"])
+    _wake()
+    return describe(job)
+
+
+def dismiss(job_id: str) -> dict:
+    """Do not run a proposed job; its reply says so."""
+    with _lock:
+        job = _own(job_id)
+        if job["state"] != PROPOSED:
+            raise Refused("That job is not waiting for Run.")
+        _end_locked(job, DISMISSED)
+    _wake()
+    return describe(job)
+
+
+def cancel(job_id: str) -> dict:
+    """Stop a job: one waiting is not run, one writing its prompt or running is stopped
+    where it is -- Forge's run interrupted, WanGP's job cancelled in its queue (a job WanGP
+    has begun runs on in WanGP, which is the user's queue too)."""
+    import mc_plus_forge as forge
+
+    with _lock:
+        job = _own(job_id)
+        if job["state"] in OVER:
+            return describe(job)
+        if job["state"] in (PROPOSED, QUEUED):
+            _end_locked(job, CANCELLED)
+            _wake()
+            return describe(job)
+        held = _cancels.get(job["id"])
+        task = job.get("task") or ""
+        job["status"] = "Stopping…"
+        _touch(job)
+    if held is not None:
+        for token in held.values():
+            token.cancel()
+    if task and _lane_of(job) == FORGE:
+        forge.interrupt(task)
+    _wake()
+    return describe(job)
+
+
+def again(job_id: str) -> dict:
+    """Run a job's call once more: a new job on the same reply, with the prompt the
+    last one ran (or its draft, written again, when it never got one)."""
+    import mc_llm_conversation_service as service
+    from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
+
+    import mc_plus
+
+    with _lock:
+        old = _own(job_id)
+        if old["state"] not in OVER:
+            raise Refused("That job has not finished.")
+        fresh = copy.deepcopy(old)
+    fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "", "note": "",
+                  "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
+                  "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1})
+    # A job that ran has its prompt and no refine left; one that never got a prompt
+    # keeps its own: written again when the model chose it.
+    key = _key(old)
+
+    def change(conversation):
+        found = _locate(conversation, old["id"])
+        if found is None:
+            raise Refused("The reply that made it is gone.")
+        _, _, text = found
+        mc_plus.keep_jobs(conversation, text, [fresh["id"]])
+        return True
+
+    try:
+        committed = transaction(service.chats(), key, _unchecked(), change,
+                                receipt=Receipt(operation_id=f"plus-{fresh['id']}-again",
+                                                action="plus_again"))
+    except ThreadBusy:
+        raise Refused("A reply is being written in this conversation. Press again when it is done.")
+    except StoreRefusal as refusal:
+        raise Refused(str(refusal) or "The conversation could not be changed.")
+    with _lock:
+        _jobs[fresh["id"]] = fresh
+        _save_locked()
+    service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
+    logger.info("Model Chain: Conversation+ job for @%s run again", fresh["macro"])
+    _wake()
+    return describe(fresh)
+
+
+def forget(key) -> None:
+    """A thread deleted: its jobs stop and go, and what they made with them."""
+    _load()
+    with _lock:
+        gone = [job for job in _jobs.values()
+                if job.get("character") == key.character and job.get("thread_id") == key.thread_id]
+    for job in gone:
+        if job["state"] not in OVER:
+            try:
+                cancel(job["id"])
+            except Refused:
+                pass
+    with _lock:
+        for job in gone:
+            job["written"] = True
+            _jobs.pop(job["id"], None)
+            for index, output in enumerate(job.get("outputs") or [], start=1):
+                if output.get("file"):
+                    try:
+                        (outputs_root() / output["file"]).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        if gone:
+            _save_locked()
+
+
+# ------------------------------------------------------------------- the lanes --
+
+
+def start() -> None:
+    """Start the lanes and the writer, and write what earlier jobs left unwritten."""
+    _load()
+    _ensure_threads()
+
+
+def _wake() -> None:
+    _ensure_threads()
+    with _lock:
+        _lanes.notify_all()
+        _writes.notify_all()
+
+
+def _ensure_threads() -> None:
+    with _lock:
+        for name, target, args in ((FORGE, _lane, (FORGE,)), (WANGP, _lane, (WANGP,)),
+                                   ("writer", _writer, ())):
+            thread = _threads.get(name)
+            if thread is not None and thread.is_alive():
+                continue
+            thread = threading.Thread(target=target, args=args, name=f"mc-plus-{name}",
+                                      daemon=True)
+            _threads[name] = thread
+            thread.start()
+
+
+def _lane(lane: str) -> None:
+    while True:
+        try:
+            job = _next(lane)
+        except Exception:
+            logger.warning("Model Chain: Conversation+'s %s lane could not choose a job", lane,
+                           exc_info=True)
+            job = None
+        if job is None:
+            with _lock:
+                _lanes.wait(timeout=1.0)
+            continue
+        try:
+            _work(job)
+        except Exception as exc:
+            logger.warning("Model Chain: a Conversation+ job for @%s failed", job.get("macro"),
+                           exc_info=True)
+            with _lock:
+                if job["state"] not in OVER:
+                    _end_locked(job, FAILED, error=f"{type(exc).__name__}: {exc}")
+        finally:
+            with _lock:
+                _cancels.pop(job["id"], None)
+
+
+def _next(lane: str) -> dict | None:
+    """The next job this lane may take, marked as taken: the oldest queued whose
+    earlier calls are all over. A job whose input was never made ends here."""
+    import mc_llm_sessions as sessions
+
+    with _lock:
+        _load()
+        queued = sorted((job for job in _jobs.values()
+                         if job["state"] == QUEUED and _lane_of(job) == lane),
+                        key=lambda job: (job["created"], job["step"]))
+        for job in queued:
+            earlier = [_jobs.get(sibling) for sibling in job["siblings"][:max(job["step"] - 1, 0)]]
+            if any(sibling is not None and sibling["state"] not in OVER for sibling in earlier):
+                continue
+            blocked = _blocked_by(job)
+            if blocked:
+                _end_locked(job, NOT_STARTED, error=blocked)
+                continue
+            job["state"] = WRITING if job["refine"] else RUNNING
+            job["status"] = ""
+            job["started"] = time.time()
+            _touch(job)
+            _cancels[job["id"]] = {"job": sessions.Cancellation(), "model": sessions.Cancellation()}
+            _save_locked()
+            return job
+    return None
+
+
+def _blocked_by(job: dict) -> str:
+    """Why an input of ``job`` from an earlier call cannot be had, or ``""``."""
+    import mc_plus
+
+    for ref in (job.get("inputs") or {}).values():
+        match = mc_plus.REFERENCE.match(str(ref))
+        if match and match.group(4):
+            number = int(match.group(5))
+            siblings = job.get("siblings") or []
+            sibling = _jobs.get(siblings[number - 1]) if 1 <= number <= len(siblings) else None
+            if sibling is None or number >= job["step"]:
+                return f"{ref} names no earlier call of this reply."
+            if sibling["state"] != DONE or not any(item.get("kind") == "image"
+                                                     for item in sibling.get("outputs") or []):
+                return f"step {number} did not make its picture."
+    return ""
+
+
+def _touch(job: dict) -> None:
+    """A job changed: what a page compares two readings of it by."""
+    job["seq"] = int(job.get("seq") or 0) + 1
+
+
+def _set(job: dict, state: str = "", **changes) -> None:
+    with _lock:
+        if state:
+            job["state"] = state
+        job.update(changes)
+        _touch(job)
+        _save_locked()
+
+
+def _end_locked(job: dict, state: str, error: str = "") -> None:
+    _touch(job)
+    job["state"] = state
+    job["error"] = str(error or "")[:400]
+    job["status"] = ""
+    job["finished"] = time.time()
+    job["task"] = ""
+    _save_locked()
+    _writes.notify_all()
+    _lanes.notify_all()
+    logger.info("Model Chain: Conversation+ job for @%s %s", job.get("macro"),
+                STATE_TEXT.get(state, state).lower())
+
+
+def _end(job: dict, state: str, error: str = "") -> None:
+    with _lock:
+        _end_locked(job, state, error)
+
+
+def _work(job: dict) -> None:
+    import mc_plus_macros as macros
+
+    held = _cancels.get(job["id"]) or {}
+    stop = held.get("job")
+    record = macros.get(job.get("macro_id")) or macros.get(job.get("macro"))
+    if record is None:
+        _end(job, FAILED, error=f"The macro @{job['macro']} is gone.")
+        return
+    try:
+        pictures = _inputs(job, record)
+        prompt = job.get("prompt") or ""
+        if job.get("refine"):
+            _set(job, WRITING, status="Writing its prompt…")
+            prompt, note = _refine(job, record, held.get("model"))
+            if stop is not None and stop.is_set():
+                raise _Cancelled()
+            _set(job, prompt=prompt, refine=False,
+                 note=f"Its draft ran as written: {note}." if note else "")
+        elif not prompt:
+            prompt = job.get("draft") or ""
+        if record["prompt"]["mode"] != macros.FIXED and not prompt.strip():
+            raise Refused("No prompt was written for it.")
+        size = _size_for(record, pictures)
+        _set(job, RUNNING, prompt=prompt, size=size)
+        if stop is not None and stop.is_set():
+            raise _Cancelled()
+        if record["target"] == macros.WANGP:
+            outputs = _run_wangp(job, record, prompt, pictures, size, stop)
+        else:
+            outputs = _run_forge(job, record, prompt, pictures, size, stop)
+    except _Cancelled:
+        _end(job, CANCELLED)
+        return
+    except Refused as said:
+        _end(job, FAILED, error=str(said))
+        return
+    with _lock:
+        job["outputs"] = outputs
+        _end_locked(job, DONE)
+
+
+# ------------------------------------------------------------------- the inputs --
+
+
+def _inputs(job: dict, record: dict) -> dict:
+    """The pictures a job is given, loaded: ``picture`` for an edit, ``first`` (and
+    ``last``) for a video from a frame."""
+    import mc_plus_macros as macros
+
+    kind = record["kind"]
+    refs = dict(job.get("inputs") or {})
+    wanted = {macros.EDIT: ("picture",), macros.FRAME_VIDEO: ("first", "last")}.get(kind, ())
+    if kind == macros.FRAME_VIDEO and "first" not in refs and refs.get("picture"):
+        refs["first"] = refs["picture"]
+    if kind == macros.EDIT and "picture" not in refs and refs.get("first"):
+        refs["picture"] = refs["first"]
+    needed = wanted[0] if wanted else ""
+    if needed and needed not in refs and job.get("given"):
+        refs[needed] = job["given"]
+    if needed and needed not in refs:
+        raise Refused(f"@{record['name']} needs a picture, and none was given or named.")
+    loaded = {}
+    for slot in wanted:
+        if refs.get(slot):
+            loaded[slot] = _picture(job, refs[slot])
+    return loaded
+
+
+def _picture(job: dict, ref: str):
+    """The picture ``ref`` names in ``job``'s thread, loaded."""
+    import mc_plus
+
+    match = mc_plus.REFERENCE.match(str(ref or ""))
+    if not match:
+        raise Refused(f"{ref} is not a picture of this conversation.")
+    found = None
+    if match.group(1):
+        number = int(match.group(2))
+        record = mc_plus.picture_record(_key(job), number)
+        if not record:
+            raise Refused(f"There is no @image.{number} in this conversation.")
+        found = output_file(record) if record.startswith(OUTPUT_PREFIX) else mc_plus.picture_file(record)
+    elif match.group(3):
+        found = _newest_output(job)
+        if found is None:
+            raise Refused("No macro has made a picture in this conversation yet.")
+    else:
+        number = int(match.group(5))
+        siblings = job.get("siblings") or []
+        sibling = _jobs.get(siblings[number - 1]) if 1 <= number <= len(siblings) else None
+        images = [index for index, item in enumerate((sibling or {}).get("outputs") or [], start=1)
+                  if item.get("kind") == "image"]
+        if sibling is None or not images:
+            raise Refused(f"step {number} did not make its picture.")
+        found = output_file(f"{OUTPUT_PREFIX}{sibling['id']}:{images[0]}")
+    if found is None:
+        raise Refused(f"{ref} is no longer on disk.")
+    try:
+        from PIL import Image
+
+        with Image.open(found) as opened:
+            opened.load()
+            picture = opened.convert("RGBA" if "A" in opened.getbands() else "RGB")
+    except Exception:
+        raise Refused(f"{ref} could not be read.")
+    return picture
+
+
+def _newest_output(job: dict):
+    with _lock:
+        mine = [other for other in _jobs.values()
+                if other.get("character") == job.get("character")
+                and other.get("thread_id") == job.get("thread_id")
+                and other["state"] == DONE and other["id"] != job["id"]]
+    for other in sorted(mine, key=lambda item: item.get("finished") or 0.0, reverse=True):
+        for index, item in enumerate(other.get("outputs") or [], start=1):
+            if item.get("kind") == "image":
+                found = output_file(f"{OUTPUT_PREFIX}{other['id']}:{index}")
+                if found is not None:
+                    return found
+    return None
+
+
+def output_file(record: str):
+    """The picture a job made, by its record ``plus:<job>:<n>``, or None."""
+    match = re.match(r"^plus:(j[0-9a-f]{16}):(\d{1,2})$", str(record or ""))
+    if not match:
+        return None
+    found = outputs_root() / f"{match.group(1)}-{int(match.group(2))}.png"
+    return found if found.is_file() else None
+
+
+def _size_for(record: dict, pictures: dict):
+    """The size a run makes: the macro's, or for one sized by its picture, the
+    picture's shape at the macro's area, on the model's grid."""
+    import mc_plus_macros as macros
+
+    size = record.get("size")
+    if not size:
+        return None
+    width, height = int(size["width"]), int(size["height"])
+    source = pictures.get("picture") or pictures.get("first")
+    if size.get("mode") == macros.SIZE_PICTURE and source is not None:
+        align = WANGP_ALIGN if record["target"] == macros.WANGP else FORGE_ALIGN
+        area = float(width * height)
+        aspect = source.size[0] / float(max(source.size[1], 1))
+        width = int(round(math.sqrt(area * aspect) / align)) * align
+        height = int(round(math.sqrt(area / aspect) / align)) * align
+        width = min(max(width, macros.MIN_SIDE), macros.MAX_SIDE)
+        height = min(max(height, macros.MIN_SIDE), macros.MAX_SIDE)
+    return {"width": width, "height": height}
+
+
+# ----------------------------------------------------------- the refine pass --
+
+
+def clean_prompt(text: str, one_line: bool) -> str:
+    """What the model wrote as a prompt, without what it put round it."""
+    import mc_plus
+
+    written = str(text or "").strip()
+    found = mc_plus.calls(written)
+    if found and found[0]["prompt"]:
+        written = found[0]["prompt"]
+    written = re.sub(r"^(?:final\s+)?prompt\s*:\s*", "", written, flags=re.IGNORECASE).strip()
+    for left, right in (("```", "```"), ('"', '"'), ("“", "”"), ("'", "'")):
+        if len(written) > len(left) + len(right) and written.startswith(left) and written.endswith(right):
+            written = written[len(left):len(written) - len(right)].strip()
+    if one_line:
+        written = " ".join(written.split())
+    return written[:MAX_PROMPT]
+
+
+def _refine(job: dict, record: dict, token):
+    """``(prompt, note)``: the final prompt the model writes from its draft with the
+    macro's guide, or the draft and why it ran as written."""
+    import mc_plus
+    import mc_plus_macros as macros
+    import mc_llm_conversation_ops as ops
+    import mc_llm_sessions as sessions
+
+    draft = job.get("draft") or ""
+    token = token or sessions.Cancellation()
+    try:
+        request = ops.plus_request(_key(job), mc_plus.refine_instruction(record, draft),
+                                   REFINE_TOKENS)
+    except Exception as exc:
+        logger.debug("Model Chain: Conversation+'s refine pass could not be built", exc_info=True)
+        return draft, str(exc) or "the conversation could not be read"
+    if request is None:
+        return draft, "the conversation could not be read"
+    timer = threading.Timer(REFINE_LIMIT_SECONDS, token.cancel)
+    timer.daemon = True
+    timer.start()
+    written, failure = "", ""
+    try:
+        for event in sessions.conversation(request, token):
+            if event.kind == sessions.DONE:
+                written = event.text or ""
+            elif event.kind == sessions.FAILED:
+                failure = event.text or "the model failed"
+            elif event.kind == sessions.CANCELLED:
+                failure = "the model took too long"
+    finally:
+        timer.cancel()
+    final = clean_prompt(written, record["kind"] in macros.MAKES_VIDEO)
+    if final:
+        return final, ""
+    return draft, failure or "the model wrote nothing"
+
+
+# -------------------------------------------------------------------- Forge --
+
+
+def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop) -> list:
+    import mc_plus_forge as forge
+
+    tab = record["target"]
+    if not forge.wired(tab):
+        raise Refused(f"Generate on {tab.capitalize()} was not found when LLM Studio was "
+                      "built, so a macro cannot run there. Restart Forge.")
+    settings = record.get("settings") or {}
+    try:
+        args = forge.prepared(tab, settings.get("frozen") or {}, prompt=prompt, size=size,
+                              loras=record.get("loras") or [], picture=pictures.get("picture"),
+                              checkpoint=str(settings.get("checkpoint") or ""),
+                              modules=settings.get("modules"))
+    except Exception as exc:
+        logger.warning("Model Chain: a Conversation+ macro's settings could not be laid out "
+                       "for Generate", exc_info=True)
+        raise Refused(f"Its settings could not be laid out for Generate ({type(exc).__name__}).")
+    task = forge.task_id()
+    _set(job, task=task, status="Running in Forge…")
+    try:
+        images = forge.run(tab, args, task, stop)
+    except Exception as exc:
+        if stop is not None and stop.is_set():
+            raise _Cancelled()
+        raise Refused(str(exc) or "Forge did not finish the picture.")
+    if stop is not None and stop.is_set():
+        raise _Cancelled()
+    return [_keep_output(job, index, image) for index, image in enumerate(images, start=1)]
+
+
+def _keep_output(job: dict, index: int, image) -> dict:
+    import mc_plus
+
+    root = outputs_root()
+    root.mkdir(parents=True, exist_ok=True)
+    name = f"{job['id']}-{index}.png"
+    partial = root / (name + ".part")
+    info = None
+    try:
+        from PIL import PngImagePlugin
+
+        said = (getattr(image, "info", None) or {}).get("parameters")
+        if said:
+            info = PngImagePlugin.PngInfo()
+            info.add_text("parameters", str(said))
+    except Exception:
+        info = None
+    image.save(partial, "PNG", pnginfo=info) if info is not None else image.save(partial, "PNG")
+    partial.replace(root / name)
+    record = f"{OUTPUT_PREFIX}{job['id']}:{index}"
+    number = mc_plus.number_pictures(_key(job), [record])[record]
+    return {"kind": "image", "number": number, "width": int(image.size[0]),
+            "height": int(image.size[1]), "file": name}
+
+
+# -------------------------------------------------------------------- WanGP --
+
+
+def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop) -> list:
+    import mc_plus
+    import mc_wangp
+
+    mini = mc_wangp.macros_module()
+    if mini is None:
+        raise Refused("Mini Paint NEO's WanGP is not here, or is older than Conversation+ "
+                      "needs. Update Mini Paint NEO and start WanGP.")
+    settings = record.get("settings") or {}
+    images = {}
+    if pictures.get("first") is not None:
+        images["start"] = pictures["first"]
+    if pictures.get("last") is not None:
+        images["end"] = pictures["last"]
+    answer = mini.submit({"snapshot": settings.get("snapshot"), "target": settings.get("target"),
+                          "model": settings.get("model")}, prompt, images=images or None,
+                         size=size, loras=record.get("loras") or [])
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        said = (answer or {}).get("message") if isinstance(answer, dict) else ""
+        raise Refused(said or "WanGP did not take the job.")
+    wangp_job = str(answer.get("job_id") or "")
+    _set(job, wangp_job=wangp_job, status="In WanGP's queue")
+    deadline = time.monotonic() + WANGP_LIMIT_SECONDS
+    while True:
+        if stop is not None and stop.is_set():
+            said = mini.cancel(wangp_job)
+            if isinstance(said, dict) and not said.get("ok"):
+                logger.info("Model Chain: WanGP had begun a Conversation+ job for @%s; it runs "
+                            "on in WanGP's queue", job.get("macro"))
+            raise _Cancelled()
+        found = mini.status(wangp_job) or {}
+        phase = found.get("phase")
+        if phase == "done":
+            break
+        if phase == "failed":
+            error = found.get("error") or {}
+            raise Refused(str(error.get("message") or "WanGP did not make the video."))
+        if phase == "cancelled":
+            raise _Cancelled()
+        if not found.get("found"):
+            raise Refused("WanGP's queue no longer has the job.")
+        stage = " ".join(str(found.get("stage") or "").split())[:160]
+        status = stage or ("WanGP is making it…" if phase == "running" else "In WanGP's queue")
+        if status != job.get("status"):
+            _set(job, status=status)
+        if time.monotonic() > deadline:
+            raise Refused("WanGP had not finished after four hours.")
+        if stop is not None:
+            stop.event.wait(WANGP_POLL_SECONDS)
+        else:
+            time.sleep(WANGP_POLL_SECONDS)
+    files = list(mini.output_files(wangp_job) or [])[:4]
+    if not files:
+        raise Refused("WanGP finished without a file.")
+    outputs = []
+    for index, file in enumerate(files, start=1):
+        record_name = f"{OUTPUT_PREFIX}{job['id']}:{index}"
+        suffix = Path(str(file)).suffix.lower()
+        if suffix in IMAGE_SUFFIXES:
+            try:
+                from PIL import Image
+
+                with Image.open(file) as opened:
+                    opened.load()
+                    outputs.append(_keep_output(job, index, opened.convert("RGB")))
+                continue
+            except Exception:
+                logger.debug("Model Chain: a picture WanGP made could not be kept", exc_info=True)
+        number = mc_plus.number_videos(_key(job), [record_name])[record_name]
+        outputs.append({"kind": "video", "number": number,
+                        "width": int((size or {}).get("width") or 0),
+                        "height": int((size or {}).get("height") or 0),
+                        "type": suffix.lstrip(".") or "mp4"})
+    return outputs
+
+
+def served(job_id: str, index: int):
+    """``(path, media type)`` of what a job made, for its card, or None. A video is read
+    back from Mini Paint NEO, which answers only files in WanGP's outputs."""
+    _load()
+    with _lock:
+        job = _jobs.get(str(job_id or ""))
+        if job is None or not 1 <= int(index) <= len(job.get("outputs") or []):
+            return None
+        output = dict(job["outputs"][int(index) - 1])
+        wangp_job = job.get("wangp_job") or ""
+    if output.get("kind") == "image":
+        found = output_file(f"{OUTPUT_PREFIX}{job_id}:{int(index)}")
+        return (found, "image/png") if found is not None else None
+    import mc_wangp
+
+    mini = mc_wangp.macros_module()
+    if mini is None or not wangp_job:
+        return None
+    files = list(mini.output_files(wangp_job) or [])
+    if not 1 <= int(index) <= len(files):
+        return None
+    found = Path(str(files[int(index) - 1]))
+    if not found.is_file():
+        return None
+    kind = {".webm": "video/webm", ".mkv": "video/x-matroska", ".mov": "video/quicktime",
+            ".gif": "image/gif", ".avi": "video/x-msvideo"}.get(found.suffix.lower(), "video/mp4")
+    return found, kind
+
+
+# ------------------------------------------------------- writing the result --
+
+
+def _unchecked():
+    from mc_llm_conversation_store import UNCHECKED
+
+    return UNCHECKED
+
+
+def _locate(conversation, job_id: str):
+    """``(message, version, text)`` of the reply that keeps ``job_id``, or None."""
+    import mc_plus
+
+    found = mc_plus.kept_jobs(conversation)
+    wanted = [key for key, ids in found.items() if job_id in ids]
+    if not wanted:
+        return None
+    for message in getattr(conversation, "messages", None) or ():
+        if getattr(message, "role", "") != "assistant":
+            continue
+        for at, version in enumerate(getattr(message, "versions", None) or ()):
+            if mc_plus.digest(version) in wanted:
+                return message, at, version
+    return None
+
+
+def _shown_prompt(job: dict) -> str:
+    """The words a call is given in its reply when it ran: the prompt written for it
+    (the refine pass, or a change on its card) where that is not what the model
+    first wrote. A fixed prompt is never written into the reply."""
+    prompt = str(job.get("prompt") or "").strip()
+    if job.get("fixed") or not prompt or prompt == str(job.get("draft") or "").strip():
+        return ""
+    return prompt
+
+
+def _write_result(job: dict) -> str:
+    """Write what ``job`` did into its reply: ``written``, ``busy`` (try again) or
+    ``gone`` (no reply keeps it any more)."""
+    import mc_llm_conversation_service as service
+    import mc_llm_thinking
+    from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
+
+    import mc_plus
+
+    line = mc_plus.result_line(job)
+    key = _key(job)
+    answer = {"outcome": "gone"}
+
+    def change(conversation):
+        found = _locate(conversation, job["id"])
+        if found is None:
+            return False
+        message, at, text = found
+        changed = mc_plus.with_result(text, int(job.get("step") or 1), line, _shown_prompt(job))
+        if changed == text:
+            return False
+        reasoning = mc_llm_thinking.reasoning_for(conversation, text)
+        message.versions[at] = changed
+        mc_plus.keep_jobs(conversation, changed, [], replace=text)
+        if reasoning:
+            mc_llm_thinking.keep(conversation, changed, reasoning)
+        answer["outcome"] = "written"
+        return True
+
+    try:
+        committed = transaction(service.chats(), key, _unchecked(), change,
+                                receipt=Receipt(operation_id=f"plus-{job['id']}-result",
+                                                action="plus_result"))
+    except ThreadBusy:
+        return "busy"
+    except StoreRefusal:
+        logger.info("Model Chain: what a Conversation+ job for @%s did could not be written "
+                    "into its reply", job.get("macro"))
+        return "gone"
+    except Exception:
+        logger.warning("Model Chain: what a Conversation+ job did could not be written into "
+                       "its reply", exc_info=True)
+        return "gone"
+    if committed.written:
+        service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
+    return answer["outcome"]
+
+
+def write_pending() -> bool:
+    """Write every result that is waiting, in the order the jobs ended. True when one
+    has to wait for its thread to be free (a reply being written into it), which is
+    tried again in a moment; a result is given up after an hour of that."""
+    with _lock:
+        pending = [job for job in _jobs.values() if job["state"] in OVER and not job.get("written")]
+    waited = False
+    for job in sorted(pending, key=lambda item: (item.get("finished") or 0.0, item.get("step") or 0)):
+        try:
+            outcome = _write_result(job)
+        except Exception:
+            logger.warning("Model Chain: Conversation+'s writer stumbled", exc_info=True)
+            outcome = "gone"
+        with _lock:
+            if outcome == "busy" and time.time() - float(job.get("finished") or 0.0) \
+                    < RESULT_LIMIT_SECONDS:
+                waited = True
+                continue
+            job["written"] = True
+            _save_locked()
+    return waited
+
+
+def _writer() -> None:
+    while True:
+        waited = write_pending()
+        with _lock:
+            _writes.wait(timeout=RESULT_RETRY_SECONDS if waited else 30.0)

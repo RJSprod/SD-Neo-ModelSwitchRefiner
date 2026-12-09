@@ -1,0 +1,523 @@
+"""Conversation+ over HTTP: macros, snapshots, a thread's switches and its jobs.
+
+Routes beside the conversation's own, behind the same gate
+(:func:`mc_llm_conversation_api.checked`: the page's own origin and the key Python
+wrote into it), each a request and its answer -- nothing is held open
+(docs/28-conversation-plus.md):
+
+    GET    {PREFIX}/macros                  every macro, without its settings, and
+                                            where a snapshot can be taken now
+    POST   {PREFIX}/macros                  save a snapshot as a macro: ``{preview,
+                                            name, label, kind, guide, prompt, size,
+                                            loras}``
+    POST   {PREFIX}/macros/{id}             change a macro's editable fields
+    DELETE {PREFIX}/macros/{id}             forget a macro
+    POST   {PREFIX}/snapshot                take a snapshot to save: ``{source}`` --
+                                            ``txt2img`` or ``img2img`` with the
+                                            ``token`` the page's capture button
+                                            carried, or ``wangp``. Answers what it
+                                            shows and a ``preview`` to save it by
+    GET    {PREFIX}/thread?character&thread a thread's switches
+    POST   {PREFIX}/thread                  ``{character, thread, on, ask_first, pin}``
+    GET    {PREFIX}/threads?character       a character's Conversation+ threads
+    GET    {PREFIX}/jobs?character&thread   a thread's jobs
+    POST   {PREFIX}/jobs/{id}/{action}      ``run`` (with ``{prompt}``), ``dismiss``,
+                                            ``cancel`` or ``again``
+    GET    {PREFIX}/output/{id}/{n}         what a job made, for its card
+
+What blocks -- a file read, a snapshot that waits for its values -- runs off the event
+loop. Nothing here logs a prompt, a value or a path.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import threading
+import time
+
+logger = logging.getLogger("model_chain")
+
+# Module globals, not imported inside :func:`install` (the Gallery Quadrant's HTTP 422).
+try:                                                 # pragma: no cover - host only
+    from fastapi import Request  # type: ignore
+    from fastapi.responses import FileResponse, JSONResponse  # type: ignore
+except Exception:                                    # pragma: no cover - tests
+    Request = None  # type: ignore
+    FileResponse = None  # type: ignore
+    JSONResponse = None  # type: ignore
+
+PREFIX = "/model-chain/conversation/v2/plus"
+MACROS_ROUTE = f"{PREFIX}/macros"
+MACRO_ROUTE = f"{PREFIX}/macros/{{macro}}"
+SNAPSHOT_ROUTE = f"{PREFIX}/snapshot"
+THREAD_ROUTE = f"{PREFIX}/thread"
+THREADS_ROUTE = f"{PREFIX}/threads"
+JOBS_ROUTE = f"{PREFIX}/jobs"
+JOB_ROUTE = f"{PREFIX}/jobs/{{job}}/{{action}}"
+OUTPUT_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}"
+ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
+          JOB_ROUTE, OUTPUT_ROUTE)
+
+MAX_JSON = 64 * 1024
+CAPTURE_WAIT = 12.0
+"""How long a snapshot waits for the values its page's capture button sends."""
+PREVIEW_TTL = 1800.0
+MAX_PREVIEWS = 8
+JOB_ACTIONS = ("run", "dismiss", "cancel", "again")
+
+_previews: dict = {}
+_lock = threading.Lock()
+
+
+class Refused(ValueError):
+    def __init__(self, message: str, status: int = 400, code: str = "invalid_input"):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def _error(message: str, status: int = 400, code: str = "invalid_input") -> tuple:
+    return status, {"ok": False, "error": {"code": code, "message": message,
+                                           "retryable": status >= 500}}
+
+
+def _key(character, thread):
+    from mc_llm_conversation_store import Key
+
+    key = Key(character=str(character or ""), thread_id=str(thread or ""))
+    if not key.valid:
+        raise Refused("Which conversation?")
+    return key
+
+
+# ------------------------------------------------------------------- macros --
+
+
+def where_now() -> dict:
+    """Where a snapshot can be taken now."""
+    import mc_plus_forge as forge
+    import mc_wangp
+
+    return {"txt2img": forge.wired("txt2img"), "img2img": forge.wired("img2img"),
+            "wangp": mc_wangp.macros_module() is not None}
+
+
+def macros_list() -> tuple:
+    import mc_plus_macros as macros
+
+    return 200, {"ok": True, "macros": [macros.public(record) for record in macros.catalog()],
+                 "kinds": macros.KIND_LABELS, "families": macros.FAMILIES,
+                 "targets": macros.TARGET_LABELS, "can": where_now()}
+
+
+def macro_update(macro_id: str, body: dict) -> tuple:
+    import mc_plus_macros as macros
+
+    changes = {key: body[key] for key in ("name", "label", "guide", "kind", "prompt", "size", "loras")
+               if key in body}
+    try:
+        record = macros.update(str(macro_id or ""), changes)
+    except macros.Refused as said:
+        return _error(str(said), 409 if "gone" in str(said) else 400)
+    return 200, {"ok": True, "macro": macros.public(record)}
+
+
+def macro_delete(macro_id: str) -> tuple:
+    import mc_plus_macros as macros
+
+    try:
+        gone = macros.delete(str(macro_id or ""))
+    except macros.Refused as said:
+        return _error(str(said), 409)
+    if not gone:
+        return _error("That macro is gone.", 409)
+    return 200, {"ok": True}
+
+
+# ----------------------------------------------------------------- snapshots --
+
+
+FORGE_FAMILY = {"krea2": "krea2", "moss": "moss"}
+"""``mc_arch``'s key for a Forge architecture, as a macro's family."""
+
+
+def _hold(found: dict) -> str:
+    preview = secrets.token_hex(12)
+    now = time.monotonic()
+    with _lock:
+        for stale in [name for name, (_, at) in _previews.items() if now - at > PREVIEW_TTL]:
+            _previews.pop(stale, None)
+        _previews[preview] = (found, now)
+        for stale in sorted(_previews, key=lambda name: _previews[name][1])[:-MAX_PREVIEWS]:
+            _previews.pop(stale, None)
+    return preview
+
+
+def _shown(hold: dict, preview: str, shown: dict) -> dict:
+    import mc_plus_macros as macros
+
+    family, target, stitch = hold["family"], hold["target"], hold["stitch"]
+    kinds = list(macros.kinds_for(target, stitch))
+    kind = shown.pop("kind", None) or kinds[0]
+    answer = {"ok": True, "preview": preview, "target": target,
+              "target_label": macros.TARGET_LABELS[target], "family": family,
+              "family_label": macros.FAMILIES[family], "stitch": stitch,
+              "kinds": [{"value": value, "label": macros.KIND_LABELS[value]} for value in kinds],
+              "kind": kind, "name": macros.suggest_name(family, kind),
+              "guides": {value: macros.default_guide(family, value) for value in kinds},
+              "size_modes": kind in macros.NEEDS_PICTURE}
+    answer.update(shown)
+    return answer
+
+
+def snapshot_forge(tab: str, token: str) -> tuple:
+    import mc_plus_forge as forge
+
+    if tab not in forge.TABS:
+        return _error("A snapshot is taken of Txt2Img, Img2Img or WanGP.")
+    if not forge.wired(tab):
+        return _error(f"Generate on {tab.capitalize()} was not found when LLM Studio was built, "
+                      "so it cannot be snapshotted. Restart Forge; if it still says so, another "
+                      "extension has changed Generate.", 409, "unavailable")
+    deadline = time.monotonic() + CAPTURE_WAIT
+    found = None
+    while time.monotonic() < deadline:
+        found = forge.captured(token)
+        if found is not None:
+            break
+        time.sleep(0.2)
+    if found is None or found.get("tab") != tab:
+        return _error("Forge did not hand over the tab's settings. Try again.", 408, "timeout")
+    model = forge.model_now()
+    family = FORGE_FAMILY.get(model["family"])
+    if family is None:
+        named = model["label"] or "the loaded checkpoint"
+        return _error(f"Macros are made of MOSS-Image or Krea 2, and {named} is neither. Load "
+                      "one of them and take the snapshot again.", 409, "unsupported")
+    read = forge.read(tab, found["values"], found["descriptors"])
+    hold = {"target": tab, "family": family, "stitch": bool(read["stitch"]),
+            "settings": {"tab": tab, "checkpoint": model["checkpoint"], "modules": model["modules"],
+                         "frozen": {"values": found["values"], "descriptors": found["descriptors"]}}}
+    preview = _hold(hold)
+    logger.info("Model Chain: Conversation+ snapshot of %s (%s%s)", tab, family,
+                ", ImageStitch" if hold["stitch"] else "")
+    return 200, _shown(hold, preview, {"prompt": read["prompt"], "size": read["size"],
+                                       "loras": read["loras"], "model_label": model["checkpoint"]})
+
+
+def snapshot_wangp() -> tuple:
+    import mc_plus_macros as macros
+    import mc_wangp
+
+    mini = mc_wangp.macros_module()
+    if mini is None:
+        return _error("WanGP's macros need Mini Paint NEO with WanGP, updated to its Conversation+ "
+                      "half.", 409, "unavailable")
+    try:
+        found = mini.snapshot()
+    except Exception:
+        logger.warning("Model Chain: Mini Paint could not take a WanGP snapshot", exc_info=True)
+        return _error("WanGP's settings could not be read.", 500, "failed")
+    if not isinstance(found, dict) or not found.get("ok"):
+        said = found.get("message") if isinstance(found, dict) else ""
+        return _error(said or "WanGP's settings could not be read.", 409, "unavailable")
+    family = found.get("family")
+    if family not in macros.WANGP_FAMILIES:
+        return _error("Macros are made of MiniMax H3, LTX 2.3 or LTX 2.5 in WanGP.", 409,
+                      "unsupported")
+    hold = {"target": macros.WANGP, "family": family, "stitch": False,
+            "settings": {"target": found.get("target"), "model": found.get("model"),
+                         "snapshot": found.get("snapshot")}}
+    preview = _hold(hold)
+    # A model the page sends a first frame to (Mini Paint's readiness ``fields``) is
+    # offered as a video from a frame first; the form can change it to a new video.
+    fields = [str(item) for item in found.get("fields") or []]
+    kind = macros.FRAME_VIDEO if "start" in fields else macros.VIDEO
+    logger.info("Model Chain: Conversation+ snapshot of WanGP (%s)", macros.FAMILIES[family])
+    return 200, _shown(hold, preview, {"prompt": str(found.get("prompt") or ""),
+                                       "size": found.get("size"), "loras": found.get("loras") or [],
+                                       "model_label": str(found.get("label") or ""), "kind": kind})
+
+
+def snapshot(body: dict) -> tuple:
+    source = str((body or {}).get("source") or "")
+    if source == "wangp":
+        return snapshot_wangp()
+    token = str((body or {}).get("token") or "")
+    if not token:
+        return _error("The tab's settings were not asked for.")
+    return snapshot_forge(source, token)
+
+
+def macro_save(body: dict) -> tuple:
+    import mc_plus_macros as macros
+
+    preview = str((body or {}).get("preview") or "")
+    with _lock:
+        held = _previews.get(preview)
+    if held is None:
+        return _error("That snapshot is no longer held. Take it again.", 410, "expired")
+    hold = held[0]
+    size = body.get("size")
+    try:
+        record = macros.create(
+            target=hold["target"], family=hold["family"], kind=str(body.get("kind") or ""),
+            name=str(body.get("name") or ""), settings=hold["settings"],
+            label=str(body.get("label") or ""),
+            guide=body.get("guide") if isinstance(body.get("guide"), str) else None,
+            prompt=body.get("prompt") if isinstance(body.get("prompt"), dict) else None,
+            size=size if isinstance(size, dict) else None,
+            loras=body.get("loras") if isinstance(body.get("loras"), list) else None,
+            stitch=hold["stitch"])
+    except macros.Refused as said:
+        return _error(str(said))
+    with _lock:
+        _previews.pop(preview, None)
+    return 200, {"ok": True, "macro": macros.public(record)}
+
+
+# -------------------------------------------------------------- the threads --
+
+
+def thread_state(query: dict) -> tuple:
+    import mc_plus
+
+    try:
+        key = _key(query.get("character"), query.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    found = mc_plus.state(key)
+    return 200, {"ok": True, "on": found["on"], "ask_first": found["ask_first"], "pin": found["pin"]}
+
+
+def thread_set(body: dict) -> tuple:
+    import mc_llm_conversation_service as service
+    import mc_plus
+
+    try:
+        key = _key(body.get("character"), body.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    changes = {}
+    for name in ("on", "ask_first"):
+        if name in body:
+            changes[name] = bool(body.get(name))
+    if "pin" in body:
+        changes["pin"] = str(body.get("pin") or "")
+    try:
+        found = mc_plus.set_state(key, **changes)
+    except ValueError as said:
+        return _error(str(said))
+    # Its system prompt ends otherwise now: the next message reads it again.
+    service.publish(service.CONVERSATION_CHANGED, key)
+    logger.info("Model Chain: Conversation+ %s for a thread%s%s",
+                "on" if found["on"] else "off", ", asking first" if found["ask_first"] else "",
+                f", @{found['pin']} pinned" if found["pin"] else "")
+    return 200, {"ok": True, "on": found["on"], "ask_first": found["ask_first"], "pin": found["pin"]}
+
+
+def threads(query: dict) -> tuple:
+    import mc_plus
+
+    return 200, {"ok": True, "threads": mc_plus.threads_of(query.get("character"))}
+
+
+# ------------------------------------------------------------------ the jobs --
+
+
+def jobs(query: dict) -> tuple:
+    import mc_plus_jobs
+
+    try:
+        key = _key(query.get("character"), query.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    return 200, {"ok": True, "jobs": mc_plus_jobs.for_thread(key), "busy": mc_plus_jobs.busy(key)}
+
+
+def job_action(job_id: str, action: str, body: dict) -> tuple:
+    import mc_plus_jobs
+
+    if action not in JOB_ACTIONS:
+        return _error("A job is run, dismissed, cancelled or run again.", 404, "not_found")
+    try:
+        if action == "run":
+            prompt = body.get("prompt") if isinstance(body.get("prompt"), str) else None
+            found = mc_plus_jobs.run(job_id, prompt)
+        elif action == "dismiss":
+            found = mc_plus_jobs.dismiss(job_id)
+        elif action == "cancel":
+            found = mc_plus_jobs.cancel(job_id)
+        else:
+            found = mc_plus_jobs.again(job_id)
+    except mc_plus_jobs.Refused as said:
+        return _error(str(said), 409, "refused")
+    return 200, {"ok": True, "job": found}
+
+
+def output(job_id: str, index) -> tuple | None:
+    import mc_plus_jobs
+
+    try:
+        return mc_plus_jobs.served(str(job_id or ""), int(index))
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- the routes --
+
+
+def _offload(call, *args):
+    try:
+        from starlette.concurrency import run_in_threadpool
+
+        return run_in_threadpool(call, *args)
+    except ImportError:                              # pragma: no cover - tests
+        async def here():
+            return call(*args)
+
+        return here()
+
+
+async def _json_body(request) -> dict:
+    raw = await request.body()
+    if len(raw) > MAX_JSON:
+        return {}
+    try:
+        found = json.loads(raw.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _answer(payload: dict, status: int = 200):
+    return JSONResponse(payload, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+def install(_demo=None, app=None) -> bool:
+    """Register :data:`ROUTES` on the WebUI's FastAPI app, and start the job lanes.
+    Idempotent, never fatal."""
+    try:
+        import mc_plus_jobs
+
+        mc_plus_jobs.start()
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s jobs could not start", exc_info=True)
+    if app is None or not hasattr(app, "add_api_route"):
+        return False
+    existing = {getattr(route, "path", None) for route in getattr(app, "routes", [])}
+    if all(path in existing for path in ROUTES):
+        return True
+    if Request is None or JSONResponse is None:
+        logger.debug("Model Chain: no FastAPI to register Conversation+'s routes on")
+        return False
+
+    import mc_llm_conversation_api as conversation
+
+    def gate(request):
+        try:
+            conversation.checked(request)
+        except conversation.Refused as refusal:
+            return _answer({"ok": False, "error": {
+                "code": "forbidden" if refusal.status == 403 else "auth_required",
+                "message": refusal.reason, "retryable": False}}, refusal.status)
+        return None
+
+    def answered(found):
+        status, payload = found
+        return _answer(payload, status)
+
+    async def macros_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        if request.method == "POST":
+            body = await _json_body(request)
+            return answered(await _offload(macro_save, body))
+        return answered(await _offload(macros_list))
+
+    async def macro_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        macro_id = request.path_params.get("macro", "")
+        if request.method == "DELETE":
+            return answered(await _offload(macro_delete, macro_id))
+        body = await _json_body(request)
+        return answered(await _offload(macro_update, macro_id, body))
+
+    async def snapshot_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        try:
+            return answered(await _offload(snapshot, body))
+        except Exception:
+            logger.warning("Model Chain: a Conversation+ snapshot failed", exc_info=True)
+            return answered(_error("The snapshot could not be taken.", 500, "failed"))
+
+    async def thread_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        if request.method == "POST":
+            body = await _json_body(request)
+            return answered(await _offload(thread_set, body))
+        return answered(await _offload(thread_state, dict(request.query_params)))
+
+    async def threads_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(threads, dict(request.query_params)))
+
+    async def jobs_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(jobs, dict(request.query_params)))
+
+    async def job_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        return answered(await _offload(job_action, request.path_params.get("job", ""),
+                                       request.path_params.get("action", ""), body))
+
+    async def output_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        found = await _offload(output, request.path_params.get("job", ""),
+                               request.path_params.get("index", ""))
+        if found is None or FileResponse is None:
+            return answered(_error("That is no longer here.", 404, "not_found"))
+        path, media = found
+        return FileResponse(str(path), media_type=media,
+                            headers={"Cache-Control": "private, max-age=3600"})
+
+    try:
+        for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
+                                       (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
+                                       (SNAPSHOT_ROUTE, snapshot_route, ["POST"]),
+                                       (THREAD_ROUTE, thread_route, ["GET", "POST"]),
+                                       (THREADS_ROUTE, threads_route, ["GET"]),
+                                       (JOBS_ROUTE, jobs_route, ["GET"]),
+                                       (JOB_ROUTE, job_route, ["POST"]),
+                                       (OUTPUT_ROUTE, output_route, ["GET"])):
+            if path not in existing:
+                app.add_api_route(path, handler, methods=methods)
+    except Exception:
+        logger.debug("Model Chain: could not register Conversation+'s routes", exc_info=True)
+        return False
+    return True
+
+
+__all__ = ["JOBS_ROUTE", "JOB_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "OUTPUT_ROUTE", "PREFIX",
+           "ROUTES", "SNAPSHOT_ROUTE", "THREADS_ROUTE", "THREAD_ROUTE", "install", "job_action",
+           "jobs", "macro_delete", "macro_save", "macro_update", "macros_list", "snapshot",
+           "thread_set", "thread_state", "threads", "where_now"]

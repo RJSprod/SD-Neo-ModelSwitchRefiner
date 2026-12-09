@@ -5768,3 +5768,29 @@ real studio, renderer and panel scripts (`tests/test_assistant_studio_layout.py`
 nine checks of the video, some parametrized); the trimmer in node
 (`tests/test_video_trimmer_js.py`) and in Chromium with the real routes'
 handlers answering (`tests/test_video_trimmer_layout.py`).
+
+## 3.72 Conversation+ beside the panel: Snapshot as macro, and one conversation on screen (2026-12-09)
+
+Conversation+ is a mode of LLM Studio in which the model makes pictures and videos
+with macros. docs/28 is its record; this section is only what it changed in the panel
+and the store.
+
+**⋯ → Macros → Snapshot as macro.** On Txt2Img, Img2Img and WanGP a group follows
+Composer in the ⋯ menu, drawn by `forgeAssistant.plus.menuItems(shell, workspace)`
+(`javascript/forge_assistant_plus.js`). Its one entry keeps the tab's settings as a
+macro (docs/28 §2 and §7). Any other workspace has no Macros group. A page without
+Conversation+'s script draws the menu as before, and one whose entry throws keeps the
+rest of the menu (`console.warn`, nothing else).
+
+**One conversation on screen.** Conversation+'s workspace draws the conversation the
+panel is on, as the WanGP studio does (§3.68). The store keeps a third flag beside
+`shown` and `studioShown`: `setPlusShown(shown)` sets `plusShown`, and `onScreen()`
+answers true while any of the three is shown. So the idle look goes on while only
+Conversation+ is on screen. The panel stands down over LLM Studio while Conversation+
+is the tab's mode, as it does for Conversation (`applySuppression`).
+
+Verified in node on the real shell and store (`tests/test_plus_panel_js.py`: the
+group's place, a menu without Conversation+, an entry that throws, the third flag and
+the panel standing aside), and in Chromium on Conversation+'s own script
+(`tests/test_plus_page.py`: the entry on the three tabs and none on Extras). Seven
+mutations of the shell and the store each fail a test.

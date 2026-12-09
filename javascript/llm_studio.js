@@ -2604,7 +2604,9 @@
     // status line sit above it, and measuring from the top of the tab gave the
     // workspace their height as well -- which is exactly how far below the fold
     // the composer ended up.
-    const FITTED = ["mc-llm-chat"];
+    // Conversation+'s room (docs/28) is fitted the same way: the conversation
+    // forge_assistant_plus.js draws in it takes the height it is given.
+    const FITTED = ["mc-llm-chat", "mc-plus-room"];
 
     function documentTop(element) {
         // The distance from the top of the *document*, not of the viewport.

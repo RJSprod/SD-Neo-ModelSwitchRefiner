@@ -1,0 +1,1994 @@
+/*
+ * Conversation+ (docs/28-conversation-plus.md): LLM Studio's conversation with macros.
+ *
+ * The workspace is one element, #mc-plus-room (mc_plus_panel.py), and this draws the
+ * conversation in a shadow root of it: the conversation the Forge Assistant's panel
+ * and LLM Studio's Conversation are on, from the same store, drawn by the WanGP
+ * studio's own class (NS.studio.Studio) with what Conversation+ adds --
+ *
+ *   - the thread's switches: Conversation+ on or off, Ask first, and a pinned macro;
+ *   - a card in each reply for every macro it called: what it is doing, its prompt
+ *     (to read, or to change and Run when the thread asks first), the picture or
+ *     video it made, Cancel while it runs and Again once it is over -- a Forge
+ *     run's progress and live preview from Forge's own progress route;
+ *   - an @ list in the composer: the macros by name, and the conversation's
+ *     pictures and videos by number;
+ *   - a paperclip, which hands the file to the panel's own (a picture, or a video
+ *     to the trimmer);
+ *   - Macros…, the manager: every macro's name, label, kind, prompt, size, LoRAs
+ *     and guide, edited or deleted, and a new one taken from Txt2Img, Img2Img or
+ *     WanGP as they are now.
+ *
+ * And outside the room: the Forge Assistant's ⋯ menu on Txt2Img, Img2Img and WanGP
+ * offers Snapshot as macro (`menuItems`), which reads the tab's settings -- Forge's
+ * through a hidden button of LLM Studio's bound to what Generate is bound to
+ * (mc_plus_forge), WanGP's through Mini Paint NEO -- and opens the same form to
+ * name and save them.
+ *
+ * Nothing is held open (the user's "No live connections!"): every request has a
+ * deadline, and a job's card is asked after every two seconds only while a job of
+ * the thread on screen runs and the room is on screen. Every amber line has a line
+ * in the log (window.mcShown).
+ */
+(function () {
+    "use strict";
+
+    const NS = (window.forgeAssistant = window.forgeAssistant || {});
+
+    const ROOM_ID = "mc-plus-room";
+    const API = "/plus";
+    const JOBS_EVERY_MS = 2000;
+    const PROGRESS_EVERY_MS = 1500;
+    const REQUEST_MS = 10000;
+    const PROGRESS_MS = 4000;
+    const SNAPSHOT_MS = 30000;
+    const SAVE_FORM_MS = 4000;
+    const AFTER_JOB_MS = [1200, 4000];
+    const CATALOG_FRESH_MS = 15000;
+    const AT_MOST = 8;
+    const GONE_TRIES = 3;
+    const WHERE = "Conversation+";
+    const WORKSPACES = {tab_txt2img: "txt2img", tab_img2img: "img2img", tab_wangp: "wangp"};
+    const SOURCE_LABELS = {txt2img: "Txt2Img", img2img: "Img2Img", wangp: "WanGP"};
+    const OVER = ["done", "failed", "cancelled", "dismissed", "not_started", "gone"];
+    const ACTIVE = ["queued", "writing", "running"];
+    const PLUS_MARK = "＋ ";
+    const CALL = /<macro\b([^<>]*?)(?:\/>|>([\s\S]*?)<\/macro\s*>)/gi;
+    const NAME_ATTR = /\bname\s*=\s*"([^"]*)"/i;
+    const RESULT_LINE = /^[ \t]*\[(?:@image\.\d+|@video\.\d+|@[a-z0-9][a-z0-9._-]*)\b[^\]\n]{0,400}\][ \t]*$/gim;
+    const AT_QUERY = /(^|[\s(["'“])@([a-z0-9._-]{0,48})$/i;
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const CLIP_PATH = "M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9";
+
+    // -- small helpers ---------------------------------------------------------- //
+
+    function make(doc, tag, className, text) {
+        const node = doc.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+    }
+
+    function button(doc, className, text, title) {
+        const node = make(doc, "button", className, text);
+        node.type = "button";
+        if (title) node.title = title;
+        return node;
+    }
+
+    function clipIcon(doc) {
+        const svg = doc.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", "18");
+        svg.setAttribute("height", "18");
+        svg.setAttribute("aria-hidden", "true");
+        const path = doc.createElementNS(SVG_NS, "path");
+        path.setAttribute("d", CLIP_PATH);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", "currentColor");
+        path.setAttribute("stroke-width", "2");
+        path.setAttribute("stroke-linecap", "round");
+        path.setAttribute("stroke-linejoin", "round");
+        svg.appendChild(path);
+        return svg;
+    }
+
+    function basePath() {
+        const path = (window.location && window.location.pathname) || "/";
+        const marker = path.indexOf("/model-chain/");
+        if (marker > 0) return path.slice(0, marker);
+        const trimmed = path.replace(/\/[^/]*$/, "");
+        return trimmed === "/" ? "" : trimmed;
+    }
+
+    function theStore() {
+        return typeof NS.store === "function" ? NS.store() : null;
+    }
+
+    /** Every amber or red line the page shows has a line in the log. */
+    function logged(text, kind, where) {
+        if (!text || (kind !== "warn" && kind !== "error")) return;
+        if (window.mcShown && typeof window.mcShown.say === "function") {
+            try {
+                window.mcShown.say(String(text), kind, where || WHERE);
+            } catch (error) { /* the log is never a second failure */ }
+        }
+    }
+
+    function hex(bytes) {
+        const values = new Uint8Array(bytes);
+        if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+            window.crypto.getRandomValues(values);
+        } else {
+            for (let at = 0; at < values.length; at += 1) values[at] = Math.floor(Math.random() * 256);
+        }
+        return Array.prototype.map.call(values, (value) => (value < 16 ? "0" : "") + value.toString(16)).join("");
+    }
+
+    function sleep(ms) {
+        return new Promise((resolve) => window.setTimeout(resolve, ms));
+    }
+
+    /** `promise`, or `fallback` once `ms` have passed. */
+    function within(promise, ms, fallback) {
+        return Promise.race([Promise.resolve(promise).catch(() => fallback), sleep(ms).then(() => fallback)]);
+    }
+
+    function isOver(job) {
+        return !!job && OVER.indexOf(job.state) !== -1;
+    }
+
+    function isActive(job) {
+        return !!job && ACTIVE.indexOf(job.state) !== -1;
+    }
+
+    function keyOf(character, thread) {
+        return String(character || "") + "\u0000" + String(thread || "");
+    }
+
+    function viewKey(view) {
+        const selection = (view && view.selection) || {};
+        return keyOf(selection.character, selection.thread);
+    }
+
+    /** What a reply says, as it is shown: each call as the macro's name, and the
+     *  result lines left to the cards. A reply being written loses a call still
+     *  arriving, so markup never flickers through. */
+    function shownText(text, provisional) {
+        let shown = String(text || "").replace(CALL, (whole, attrs) => {
+            const named = NAME_ATTR.exec(attrs || "");
+            return named ? "`@" + named[1].replace(/^@/, "") + "`" : "";
+        });
+        shown = shown.replace(RESULT_LINE, "");
+        const open = shown.search(/<macro\b/i);
+        if (open !== -1) {
+            const named = NAME_ATTR.exec(shown.slice(open));
+            shown = shown.slice(0, open) + (named ? "`@" + named[1].replace(/^@/, "") + "`…" : "…");
+        } else if (provisional) {
+            const tail = /<(?:m(?:a(?:c(?:r(?:o)?)?)?)?)?$/i.exec(shown);
+            if (tail) shown = shown.slice(0, tail.index);
+        }
+        return shown.replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trim();
+    }
+
+    /** The macros a reply calls, in order: what the cards are drawn for. */
+    function callNames(text) {
+        const names = [];
+        String(text || "").replace(CALL, (whole, attrs) => {
+            const named = NAME_ATTR.exec(attrs || "");
+            if (named) names.push(named[1].replace(/^@/, "").toLowerCase());
+            return whole;
+        });
+        return names;
+    }
+
+    /** The @ word being typed before the caret: `{query, start}`, or null. */
+    function atQuery(value, caret) {
+        const before = String(value || "").slice(0, Math.max(0, caret));
+        const found = AT_QUERY.exec(before);
+        if (!found) return null;
+        return {query: found[2].toLowerCase(), start: before.length - found[2].length - 1};
+    }
+
+    /** The @ list's rows for `query`: macros first (a name that starts with it before
+     *  one that only holds it), then the conversation's pictures and videos. */
+    function atMatches(query, macros, references) {
+        const wanted = String(query || "").toLowerCase();
+        const starts = [];
+        const holds = [];
+        (macros || []).forEach((macro) => {
+            const name = String(macro.name || "");
+            if (!wanted || name.indexOf(wanted) === 0) starts.push(macro);
+            else if (name.indexOf(wanted) !== -1 || String(macro.label || "").toLowerCase().indexOf(wanted) !== -1) {
+                holds.push(macro);
+            }
+        });
+        const rows = starts.concat(holds).map((macro) => ({
+            name: macro.name,
+            kind: "macro",
+            detail: [macro.label, [macro.family_label, macro.kind_label].filter(Boolean).join(" · ")]
+                .filter(Boolean).join(" — "),
+        }));
+        (references || []).forEach((reference) => {
+            if (!wanted || reference.name.indexOf(wanted) === 0) rows.push(reference);
+        });
+        return rows.slice(0, AT_MOST);
+    }
+
+    /** The conversation's pictures and videos by number, newest first. */
+    function referencesOf(view, jobs) {
+        const found = [];
+        const seen = new Set();
+        const add = (name, detail) => {
+            if (seen.has(name)) return;
+            seen.add(name);
+            found.push({name, kind: "reference", detail});
+        };
+        const messages = (view && view.conversation && view.conversation.messages) || [];
+        const pictures = [];
+        messages.forEach((row) => {
+            if (row.plus_picture) pictures.push({number: Number(row.plus_picture), detail: "Your picture"});
+            (row.plus_jobs || []).forEach((id) => {
+                const job = jobs.get(id);
+                ((job && job.outputs) || []).forEach((output) => {
+                    pictures.push({number: Number(output.number), video: output.kind === "video",
+                                   detail: "Made by @" + job.macro});
+                });
+            });
+        });
+        let last = null;
+        pictures.sort((a, b) => b.number - a.number || (a.video ? 1 : -1));
+        pictures.forEach((item) => {
+            if (!item.number) return;
+            if (!last && !item.video) last = item;
+            add((item.video ? "video." : "image.") + item.number, item.detail);
+        });
+        if (last) found.unshift({name: "output.last", kind: "reference", detail: "The newest picture"});
+        return found.slice(0, 12);
+    }
+
+    // -- the server ---------------------------------------------------------------- //
+
+    function api(path, options) {
+        const store = theStore();
+        if (!store || typeof store.request !== "function") {
+            return Promise.reject(new Error("The conversation is not connected yet."));
+        }
+        const settings = Object.assign({deadline: REQUEST_MS}, options || {});
+        if (settings.json !== undefined) {
+            settings.method = settings.method || "POST";
+            settings.headers = Object.assign({"Content-Type": "application/json"}, settings.headers || {});
+            settings.body = JSON.stringify(settings.json);
+            delete settings.json;
+        }
+        return store.request(API + path, settings);
+    }
+
+    function failure(error, fallback) {
+        return (error && error.message) || fallback || "That did not work.";
+    }
+
+    // -- the macros, shared by the @ list, the labels and the manager --------------- //
+
+    const catalog = {macros: [], kinds: {}, families: {}, targets: {}, can: {}, at: 0, loading: null,
+                     listeners: new Set()};
+
+    function loadCatalog(force) {
+        if (catalog.loading) return catalog.loading;
+        if (!force && catalog.at && Date.now() - catalog.at < CATALOG_FRESH_MS) {
+            return Promise.resolve(catalog);
+        }
+        catalog.loading = api("/macros").then((found) => {
+            catalog.macros = Array.isArray(found.macros) ? found.macros : [];
+            catalog.kinds = found.kinds || {};
+            catalog.families = found.families || {};
+            catalog.targets = found.targets || {};
+            catalog.can = found.can || {};
+            catalog.at = Date.now();
+            catalog.listeners.forEach((listener) => {
+                try {
+                    listener(catalog);
+                } catch (error) { /* a listener's own trouble */ }
+            });
+            return catalog;
+        }).finally(() => {
+            catalog.loading = null;
+        });
+        return catalog.loading;
+    }
+
+    function macroNamed(name) {
+        const wanted = String(name || "").replace(/^@/, "").toLowerCase();
+        for (let at = 0; at < catalog.macros.length; at += 1) {
+            if (catalog.macros[at].name === wanted) return catalog.macros[at];
+        }
+        return null;
+    }
+
+    // -- the room's view --------------------------------------------------------------- //
+
+    let PlusClass = null;
+
+    /** The WanGP studio's class, with what Conversation+ adds. Made when first
+     *  wanted: this file is loaded before forge_assistant_studio.js. */
+    function plusClass() {
+        if (PlusClass) return PlusClass;
+        const Base = NS.studio && NS.studio.Studio;
+        if (typeof Base !== "function") return null;
+        const base = Base.prototype;
+
+        function Plus(source) {
+            Base.call(this, source);
+            this.jobs = new Map();
+            this.idsByKey = new Map();
+            this.busyByKey = new Map();
+            this.live = new Map();
+            this.edits = new Map();
+            this.seenActive = new Set();
+            this.goneTries = new Map();
+            this.plusThreads = new Set();
+            this.plusCharacter = null;
+            this.pending = null;
+            this.shown = false;
+            this.pollTimer = 0;
+            this.progressTimer = 0;
+            this.polling = false;
+            this.progressing = false;
+            this.refreshTimers = [];
+            this.at = null;
+            this.atRows = [];
+            this.atIndex = 0;
+            this.catalogListener = null;
+        }
+        Plus.prototype = Object.create(base);
+        Plus.prototype.constructor = Plus;
+
+        /** Draw Conversation+ in the room, once. Unlike the studio it says it is on
+         *  screen only while the room is (LLM Studio's mode, the tab, the page). */
+        Plus.prototype.open = function (room) {
+            if (!room || room.nodeType !== 1) return false;
+            if (this.room === room && this.root && room.isConnected !== false) return true;
+            this.close();
+            const store = this.store();
+            if (!store || typeof store.subscribeState !== "function") return false;
+            let root = null;
+            try {
+                root = room.shadowRoot || room.attachShadow({mode: "open"});
+            } catch (error) {
+                console.warn("Conversation+: its room took no conversation", error);
+                return false;
+            }
+            this.room = room;
+            this.doc = room.ownerDocument;
+            this.root = root;
+            this.shownEpoch = "";
+            this.lastRendered = "";
+            this.headKey = "";
+            this.draftKey = null;
+            this.following = true;
+            this.build();
+            this.catalogListener = () => {
+                if (this.view) this.render(this.view);
+            };
+            catalog.listeners.add(this.catalogListener);
+            this.unsubscribe = store.subscribeState((view) => this.render(view));
+            this.watchShown();
+            loadCatalog(false).catch(() => null);
+            return true;
+        };
+
+        Plus.prototype.close = function () {
+            this.stopTimers();
+            if (this.catalogListener) catalog.listeners.delete(this.catalogListener);
+            this.catalogListener = null;
+            if (this.unsubscribe) {
+                try {
+                    this.unsubscribe();
+                } catch (error) { /* already gone */ }
+            }
+            this.unsubscribe = null;
+            this.observers.forEach((observer) => {
+                try {
+                    observer.disconnect();
+                } catch (error) { /* its document is gone */ }
+            });
+            this.observers = [];
+            this.listeners.forEach((undo) => {
+                try {
+                    undo();
+                } catch (error) { /* its document is gone */ }
+            });
+            this.listeners = [];
+            const wasOpen = !!this.room;
+            if (this.root) {
+                try {
+                    while (this.root.firstChild) this.root.removeChild(this.root.firstChild);
+                } catch (error) { /* its document is gone */ }
+            }
+            if (this.shown) this.setShown(false);
+            this.room = null;
+            this.doc = null;
+            this.root = null;
+            this.nodes = {};
+            this.view = null;
+            return wasOpen;
+        };
+
+        Plus.prototype.stopTimers = function () {
+            if (this.pollTimer) window.clearTimeout(this.pollTimer);
+            if (this.progressTimer) window.clearTimeout(this.progressTimer);
+            this.pollTimer = 0;
+            this.progressTimer = 0;
+            this.refreshTimers.forEach((timer) => window.clearTimeout(timer));
+            this.refreshTimers = [];
+        };
+
+        /** On screen: the room laid out in the window, the page showing. */
+        Plus.prototype.watchShown = function () {
+            const room = this.room;
+            const win = (this.doc && this.doc.defaultView) || window;
+            let inView = false;
+            const decide = () => {
+                const hidden = this.doc && this.doc.visibilityState === "hidden";
+                this.setShown(inView && !hidden);
+            };
+            const Watch = win.IntersectionObserver || window.IntersectionObserver;
+            if (typeof Watch === "function") {
+                const seen = new Watch((entries) => {
+                    entries.forEach((entry) => {
+                        inView = !!entry.isIntersecting;
+                    });
+                    decide();
+                });
+                seen.observe(room);
+                this.observers.push(seen);
+            } else {
+                inView = true;
+            }
+            this.on(this.doc, "visibilitychange", decide);
+            decide();
+        };
+
+        Plus.prototype.setShown = function (shown) {
+            const now = !!shown;
+            if (now === this.shown) return;
+            this.shown = now;
+            const store = this.store();
+            if (store && typeof store.setPlusShown === "function") store.setPlusShown(now);
+            if (!now) {
+                if (this.pollTimer) window.clearTimeout(this.pollTimer);
+                if (this.progressTimer) window.clearTimeout(this.progressTimer);
+                this.pollTimer = 0;
+                this.progressTimer = 0;
+                return;
+            }
+            if (store && typeof store.look === "function") {
+                try {
+                    const looked = store.look();
+                    if (looked && typeof looked.catch === "function") looked.catch(() => null);
+                } catch (error) { /* the next reply brings it */ }
+            }
+            loadCatalog(false).catch(() => null);
+            this.loadPlusThreads(true);
+            this.poll();
+        };
+
+        // -- building -------------------------------------------------------------- //
+
+        Plus.prototype.build = function () {
+            base.build.call(this);
+            const doc = this.doc;
+            const nodes = this.nodes;
+            const style = make(doc, "style");
+            style.textContent = PLUS_STYLE;
+            this.root.appendChild(style);
+            nodes.shell.setAttribute("aria-label", "Conversation+");
+            nodes.shell.classList.add("plus");
+
+            const head = nodes.who.parentNode;
+            const macros = button(doc, "new macros", "Macros…", "Your macros: edit, delete or make one");
+            head.appendChild(macros);
+
+            const plusbar = make(doc, "div", "plusbar");
+            const on = switchNode(doc, "Conversation+", "Let the model make pictures and videos in this "
+                + "thread with your macros");
+            const ask = switchNode(doc, "Ask first", "Show what a macro will do, and run it only when you "
+                + "press Run");
+            const pinLabel = make(doc, "label", "pin");
+            pinLabel.appendChild(make(doc, "span", "", "Pin"));
+            const pin = make(doc, "select", "pinned");
+            pin.setAttribute("aria-label", "A macro every request in this thread goes to");
+            pin.title = "A macro every request in this thread goes to, unless you name another";
+            pinLabel.appendChild(pin);
+            plusbar.appendChild(on.node);
+            plusbar.appendChild(ask.node);
+            plusbar.appendChild(pinLabel);
+
+            const banner = make(doc, "div", "banner");
+            banner.hidden = true;
+            const bannerText = make(doc, "span", "banner-text");
+            const turnOn = button(doc, "banner-act", "Turn on Conversation+");
+            const freshPlus = button(doc, "banner-act", "New Conversation+ thread");
+            const openMacros = button(doc, "banner-act", "Macros…");
+            banner.appendChild(bannerText);
+            banner.appendChild(turnOn);
+            banner.appendChild(freshPlus);
+            banner.appendChild(openMacros);
+
+            head.parentNode.insertBefore(plusbar, head.nextSibling);
+            head.parentNode.insertBefore(banner, plusbar.nextSibling);
+
+            const list = make(doc, "div", "atlist");
+            list.setAttribute("role", "listbox");
+            list.setAttribute("aria-label", "Macros, pictures and videos");
+            list.hidden = true;
+            const composer = nodes.input.parentNode;
+            composer.parentNode.insertBefore(list, composer);
+
+            const clip = button(doc, "clip", undefined, "Attach a picture, or a video to cut a part of");
+            clip.setAttribute("aria-label", "Attach a picture or a video");
+            clip.appendChild(clipIcon(doc));
+            const file = make(doc, "input", "file");
+            file.type = "file";
+            file.accept = "image/*,video/*";
+            file.hidden = true;
+            composer.insertBefore(clip, nodes.input);
+            composer.appendChild(file);
+            nodes.input.placeholder = "Message…  @ for a macro";
+
+            Object.assign(nodes, {head, macros, plusbar, on: on.input, onNode: on.node, ask: ask.input, askNode: ask.node,
+                                  pin, banner, bannerText, turnOn, freshPlus, openMacros, list, composer,
+                                  clip, file});
+            this.wirePlus();
+        };
+
+        Plus.prototype.wirePlus = function () {
+            const nodes = this.nodes;
+            this.on(nodes.macros, "click", () => openManager());
+            this.on(nodes.openMacros, "click", () => openManager());
+            this.on(nodes.on, "change", () => this.setThread({on: nodes.on.checked}));
+            this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
+            this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
+            this.on(nodes.turnOn, "click", () => this.setThread({on: true}));
+            this.on(nodes.freshPlus, "click", () => this.newThread());
+            this.on(nodes.clip, "click", () => {
+                nodes.file.value = "";
+                nodes.file.click();
+            });
+            this.on(nodes.file, "change", () => {
+                const picked = nodes.file.files && nodes.file.files[0];
+                nodes.file.value = "";
+                if (!picked) return;
+                const shell = NS.shell;
+                if (!shell || typeof shell.picked !== "function") {
+                    this.tell("The Forge Assistant did not load, so nothing can be attached here.", "warn");
+                    return;
+                }
+                shell.picked(picked);
+            });
+            // The @ list: read on every key and every move of the caret, and its
+            // keys taken before the composer's Enter, which would send.
+            const input = nodes.input;
+            this.on(input, "input", () => this.updateAt());
+            this.on(input, "click", () => this.updateAt());
+            this.on(input, "keyup", (event) => {
+                if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(event.key) !== -1) this.updateAt();
+            });
+            this.on(input, "blur", () => {
+                window.setTimeout(() => {
+                    if (this.root && this.root.activeElement !== input) this.closeAt();
+                }, 150);
+            });
+            this.on(nodes.composer, "keydown", (event) => this.atKey(event), true);
+            this.on(nodes.list, "mousedown", (event) => event.preventDefault());
+            this.on(nodes.list, "click", (event) => {
+                const row = event.target && typeof event.target.closest === "function"
+                    ? event.target.closest("[data-at]") : null;
+                if (row) this.chooseAt(Number(row.getAttribute("data-at")));
+            });
+            this.on(nodes.transcript, "input", (event) => {
+                const box = event.target;
+                if (box && box.getAttribute && box.getAttribute("data-job-prompt")) {
+                    this.edits.set(box.getAttribute("data-job-prompt"), box.value);
+                }
+            });
+        };
+
+        function switchNode(doc, text, title) {
+            const node = make(doc, "label", "switch");
+            node.title = title;
+            const input = make(doc, "input", "switch-input");
+            input.type = "checkbox";
+            input.setAttribute("role", "switch");
+            const track = make(doc, "span", "switch-track");
+            track.setAttribute("aria-hidden", "true");
+            node.appendChild(input);
+            node.appendChild(track);
+            node.appendChild(make(doc, "span", "switch-text", text));
+            return {node, input};
+        }
+
+        // -- rendering --------------------------------------------------------------- //
+
+        Plus.prototype.render = function (view) {
+            if (!this.root || !view) return;
+            this.mergeView(view);
+            base.render.call(this, view);
+            this.renderPlus(view);
+        };
+
+        /** Pictures from WanGP's page are the studio's, not Conversation+'s. */
+        Plus.prototype.readPictures = function () {};
+
+        Plus.prototype.renderHead = function (view) {
+            base.renderHead.call(this, view);
+            const character = String((view.selection && view.selection.character) || "");
+            if (character !== this.plusCharacter) this.loadPlusThreads(false);
+            const select = this.nodes.threads;
+            const current = String((view.selection && view.selection.thread) || "");
+            const plus = this.plusOf(view);
+            Array.prototype.forEach.call(select.options, (option) => {
+                const marked = this.plusThreads.has(option.value) || (option.value === current && plus.on);
+                const text = option.textContent.indexOf(PLUS_MARK) === 0
+                    ? option.textContent.slice(PLUS_MARK.length) : option.textContent;
+                const wanted = marked ? PLUS_MARK + text : text;
+                if (option.textContent !== wanted) option.textContent = wanted;
+            });
+        };
+
+        Plus.prototype.plusOf = function (view) {
+            const conversation = view && view.conversation;
+            const plus = (conversation && conversation.plus) || {};
+            const pending = this.pending && this.pending.key === viewKey(view) ? this.pending.changes : {};
+            return Object.assign({on: false, ask_first: false, pin: "", jobs: {}, busy: false}, plus, pending);
+        };
+
+        Plus.prototype.renderPlus = function (view) {
+            const nodes = this.nodes;
+            const plus = this.plusOf(view);
+            const thread = !!(view.selection && view.selection.thread && view.conversation);
+            const busy = !!this.pending;
+            if (nodes.on.checked !== !!plus.on) nodes.on.checked = !!plus.on;
+            nodes.on.setAttribute("aria-checked", String(!!plus.on));
+            nodes.on.disabled = !thread || busy;
+            if (nodes.ask.checked !== !!plus.ask_first) nodes.ask.checked = !!plus.ask_first;
+            nodes.ask.setAttribute("aria-checked", String(!!plus.ask_first));
+            nodes.ask.disabled = !thread || busy || !plus.on;
+            nodes.askNode.classList.toggle("off", !plus.on);
+            this.renderPin(plus, thread && !busy && plus.on);
+            this.renderBanner(view, plus, thread);
+            this.renderCards(view);
+            this.schedule();
+        };
+
+        Plus.prototype.renderPin = function (plus, enabled) {
+            const select = this.nodes.pin;
+            const names = catalog.macros.map((macro) => macro.name);
+            const pinned = String(plus.pin || "");
+            if (pinned && names.indexOf(pinned) === -1) names.push(pinned);
+            const key = JSON.stringify([names, pinned]);
+            if (select.dataset.drawn !== key) {
+                select.dataset.drawn = key;
+                while (select.firstChild) select.removeChild(select.firstChild);
+                const none = make(this.doc, "option", "", "None");
+                none.value = "";
+                select.appendChild(none);
+                names.forEach((name) => {
+                    const option = make(this.doc, "option", "", "@" + name);
+                    option.value = name;
+                    select.appendChild(option);
+                });
+            }
+            if (select.value !== pinned) select.value = pinned;
+            select.disabled = !enabled;
+        };
+
+        Plus.prototype.renderBanner = function (view, plus, thread) {
+            const nodes = this.nodes;
+            let text = "";
+            let offer = [];
+            if (thread && !plus.on) {
+                text = "This thread is a plain conversation. Turn Conversation+ on and the model can make "
+                    + "pictures and videos here with your macros.";
+                offer = ["turnOn", "freshPlus"];
+            } else if (thread && catalog.at && !catalog.macros.length) {
+                text = "No macros yet. On Txt2Img, Img2Img or WanGP, open the Forge Assistant's ⋯ menu "
+                    + "and choose Snapshot as macro, or make one from Macros…";
+                offer = ["openMacros"];
+            }
+            nodes.banner.hidden = !text;
+            if (nodes.bannerText.textContent !== text) nodes.bannerText.textContent = text;
+            ["turnOn", "freshPlus", "openMacros"].forEach((name) => {
+                nodes[name].hidden = offer.indexOf(name) === -1;
+                nodes[name].disabled = !!this.pending || !view.ready;
+            });
+        };
+
+        // -- the jobs ------------------------------------------------------------------ //
+
+        Plus.prototype.mergeJob = function (job) {
+            if (!job || !job.id) return false;
+            const had = this.jobs.get(job.id);
+            if (had && job.state !== "gone" && (Number(had.seq) || 0) > (Number(job.seq) || 0)) return false;
+            if (had && JSON.stringify(had) === JSON.stringify(job)) return false;
+            this.jobs.set(job.id, job);
+            if (isActive(job) || job.state === "proposed") this.seenActive.add(job.id);
+            else if (isOver(job) && this.seenActive.has(job.id)) {
+                this.seenActive.delete(job.id);
+                this.live.delete(job.id);
+                this.afterJob();
+            }
+            return true;
+        };
+
+        Plus.prototype.mergeView = function (view) {
+            const plus = view.conversation && view.conversation.plus;
+            const key = viewKey(view);
+            const ids = new Set(this.idsByKey.get(key) || []);
+            ((view.conversation && view.conversation.messages) || []).forEach((row) => {
+                (row.plus_jobs || []).forEach((id) => ids.add(id));
+            });
+            this.idsByKey.set(key, Array.from(ids));
+            if (plus && plus.jobs) {
+                Object.keys(plus.jobs).forEach((id) => this.mergeJob(plus.jobs[id]));
+            }
+            if (plus && plus.busy !== undefined) this.busyByKey.set(key, !!plus.busy);
+        };
+
+        /** A job has just ended: the reply its result line went into is read again
+         *  -- now, and a little later, as the writer may have had to wait. */
+        Plus.prototype.afterJob = function () {
+            const store = this.store();
+            if (!store || typeof store.refresh !== "function") return;
+            this.refreshTimers.forEach((timer) => window.clearTimeout(timer));
+            this.refreshTimers = AFTER_JOB_MS.map((ms) => window.setTimeout(() => {
+                try {
+                    const done = store.refresh();
+                    if (done && typeof done.catch === "function") done.catch(() => null);
+                } catch (error) { /* the next look brings it */ }
+            }, ms));
+        };
+
+        Plus.prototype.needsPoll = function () {
+            if (!this.view) return false;
+            const key = viewKey(this.view);
+            if (this.busyByKey.get(key)) return true;
+            return (this.idsByKey.get(key) || []).some((id) => isActive(this.jobs.get(id)) || this.starting(id));
+        };
+
+        /** A job a reply names that the server did not have when it was asked: one the
+         *  reply's end has not made yet, asked after GONE_TRIES times before it is
+         *  taken for one no longer kept. */
+        Plus.prototype.starting = function (id) {
+            const job = this.jobs.get(id);
+            if (job && job.state !== "gone") return false;
+            return (this.goneTries.get(id) || 0) < GONE_TRIES;
+        };
+
+        Plus.prototype.schedule = function () {
+            if (!this.root || !this.shown) return;
+            if (!this.pollTimer && !this.polling && this.needsPoll()) {
+                this.pollTimer = window.setTimeout(() => {
+                    this.pollTimer = 0;
+                    this.poll();
+                }, JOBS_EVERY_MS);
+            }
+            if (!this.progressTimer && !this.progressing && this.forgeRunning().length) {
+                this.progressTimer = window.setTimeout(() => {
+                    this.progressTimer = 0;
+                    this.progress();
+                }, PROGRESS_EVERY_MS);
+            }
+        };
+
+        /** Ask after the thread's jobs once: what each is doing now. */
+        Plus.prototype.poll = function () {
+            const view = this.view;
+            const selection = (view && view.selection) || {};
+            if (!this.root || !this.shown || this.polling || !selection.character || !selection.thread) {
+                return Promise.resolve(false);
+            }
+            const key = viewKey(view);
+            this.polling = true;
+            const path = "/jobs?character=" + encodeURIComponent(selection.character)
+                + "&thread=" + encodeURIComponent(selection.thread);
+            return api(path, {deadline: REQUEST_MS}).then((found) => {
+                const ids = new Set(this.idsByKey.get(key) || []);
+                let changed = false;
+                (found.jobs || []).forEach((job) => {
+                    ids.add(job.id);
+                    if (this.mergeJob(job)) changed = true;
+                });
+                ids.forEach((id) => {
+                    const job = this.jobs.get(id);
+                    if (!job || job.state === "gone") {
+                        this.goneTries.set(id, (this.goneTries.get(id) || 0) + 1);
+                        if (!this.starting(id)) changed = true;
+                    }
+                });
+                this.idsByKey.set(key, Array.from(ids));
+                this.busyByKey.set(key, !!found.busy);
+                if (changed && this.view) this.renderCards(this.view);
+                return true;
+            }).catch(() => false).then((done) => {
+                this.polling = false;
+                this.schedule();
+                return done;
+            });
+        };
+
+        Plus.prototype.forgeRunning = function () {
+            if (!this.view) return [];
+            const key = viewKey(this.view);
+            return (this.idsByKey.get(key) || []).map((id) => this.jobs.get(id))
+                .filter((job) => job && job.state === "running" && job.lane === "forge" && job.task);
+        };
+
+        /** Forge's own progress for a macro's run: how far, how long, and its live
+         *  preview, from the route Forge's progress bar asks. */
+        Plus.prototype.progress = function () {
+            const running = this.forgeRunning();
+            if (!this.root || !this.shown || this.progressing || !running.length) return Promise.resolve(false);
+            this.progressing = true;
+            const asked = running.map((job) => {
+                const live = this.live.get(job.id) || {};
+                const controller = typeof AbortController === "function" ? new AbortController() : null;
+                const timer = window.setTimeout(() => {
+                    if (controller) controller.abort();
+                }, PROGRESS_MS);
+                return fetch(basePath() + "/internal/progress", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({id_task: job.task, id_live_preview: live.idPreview === undefined
+                        ? -1 : live.idPreview, live_preview: true}),
+                    signal: controller ? controller.signal : undefined,
+                }).then((response) => (response.ok ? response.json() : null)).then((found) => {
+                    if (!found) return;
+                    const now = Object.assign({}, live, {
+                        share: typeof found.progress === "number" ? found.progress : live.share,
+                        eta: typeof found.eta === "number" ? found.eta : null,
+                        text: found.queued ? String(found.textinfo || "Waiting for Forge…") : "",
+                    });
+                    if (found.live_preview) {
+                        now.preview = found.live_preview;
+                        now.idPreview = found.id_live_preview;
+                    } else if (typeof found.id_live_preview === "number" && found.id_live_preview >= 0) {
+                        now.idPreview = found.id_live_preview;
+                    }
+                    this.live.set(job.id, now);
+                    this.paintLive(job.id);
+                }).catch(() => null).then(() => window.clearTimeout(timer));
+            });
+            return Promise.all(asked).then(() => {
+                this.progressing = false;
+                this.schedule();
+                return true;
+            });
+        };
+
+        // -- the cards ------------------------------------------------------------------- //
+
+        /** A card in every reply for each macro it called, and the number a picture of
+         *  yours goes by on your message. */
+        Plus.prototype.renderCards = function (view) {
+            const transcript = this.nodes.transcript;
+            if (!transcript || !view) return;
+            Array.prototype.forEach.call(transcript.children, (bubble) => {
+                const index = Number(bubble.dataset.index);
+                const row = this.rowAt(index);
+                if (!row || bubble.classList.contains("provisional")) return;
+                if (row.role === "user") {
+                    this.paintBadge(bubble, row);
+                    return;
+                }
+                const ids = row.plus_jobs || [];
+                let holder = bubble.querySelector(":scope > .jobs");
+                if (!ids.length) {
+                    if (holder) holder.parentNode.removeChild(holder);
+                    return;
+                }
+                if (!holder) {
+                    holder = make(this.doc, "div", "jobs");
+                    const actions = bubble.querySelector(":scope > .actions");
+                    bubble.insertBefore(holder, actions || null);
+                }
+                const wanted = [];
+                ids.forEach((id) => {
+                    const known = this.jobs.get(id) || {id, state: "gone", outputs: []};
+                    const job = known.state === "gone" && this.starting(id)
+                        ? Object.assign({}, known, {starting: true}) : known;
+                    let card = holder.querySelector(":scope > [data-job=\"" + cssId(id) + "\"]");
+                    const drawn = cardKey(job);
+                    if (!card || card.dataset.drawn !== drawn) {
+                        const made = this.card(job);
+                        made.dataset.drawn = drawn;
+                        if (card) holder.replaceChild(made, card);
+                        card = made;
+                    }
+                    wanted.push(card);
+                });
+                Array.prototype.slice.call(holder.children).forEach((node) => {
+                    if (wanted.indexOf(node) === -1) holder.removeChild(node);
+                });
+                wanted.forEach((node, at) => {
+                    if (holder.children[at] !== node) holder.insertBefore(node, holder.children[at] || null);
+                });
+                wanted.forEach((node) => this.paintLive(node.dataset.job));
+            });
+            if (this.following) this.pin();
+        };
+
+        function cssId(id) {
+            return String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
+        }
+
+        function cardKey(job) {
+            return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.status || "", job.error || "", job.prompt || "",
+                                   (job.outputs || []).map((output) => output.url || "")]);
+        }
+
+        Plus.prototype.paintBadge = function (bubble, row) {
+            let badge = bubble.querySelector(":scope > .badge");
+            const number = Number(row.plus_picture) || 0;
+            if (!number) {
+                if (badge) badge.parentNode.removeChild(badge);
+                return;
+            }
+            const text = "@image." + number;
+            if (!badge) {
+                badge = make(this.doc, "span", "badge");
+                badge.title = "Name this picture in a message as " + text;
+                bubble.appendChild(badge);
+            }
+            if (badge.textContent !== text) badge.textContent = text;
+        };
+
+        Plus.prototype.label = function (job) {
+            const family = catalog.families[job.family] || "";
+            const kind = catalog.kinds[job.kind] || "";
+            return [family, kind].filter(Boolean).join(" · ");
+        };
+
+        Plus.prototype.card = function (job) {
+            const doc = this.doc;
+            const card = make(doc, "div", "job");
+            card.dataset.job = cssId(job.id);
+            card.dataset.state = job.state || "";
+            const head = make(doc, "div", "job-head");
+            head.appendChild(make(doc, "span", "job-name", job.macro ? "@" + job.macro : "A macro"));
+            const what = this.label(job);
+            if (what) head.appendChild(make(doc, "span", "job-what", what));
+            const state = make(doc, "span", "job-state", job.state === "gone"
+                ? (job.starting ? "Starting…" : "No longer kept")
+                : (job.status && !isOver(job) ? job.status : job.state_text || job.state));
+            head.appendChild(state);
+            card.appendChild(head);
+
+            const prompt = String(job.prompt || job.draft || "");
+            if (job.state === "proposed") {
+                const box = make(doc, "textarea", "job-prompt");
+                box.rows = 3;
+                box.setAttribute("data-job-prompt", job.id);
+                box.setAttribute("aria-label", "The prompt @" + job.macro + " will run");
+                box.value = this.edits.has(job.id) ? this.edits.get(job.id) : prompt;
+                box.disabled = !!job.fixed;
+                if (job.refine && !this.edits.has(job.id)) {
+                    box.placeholder = "The model writes its prompt from this draft when you press Run";
+                }
+                card.appendChild(box);
+                if (job.fixed) card.appendChild(make(doc, "div", "job-note", "A fixed prompt: it runs as it is."));
+                else if (job.refine) {
+                    card.appendChild(make(doc, "div", "job-note", "A draft: Run writes it out by the macro's "
+                        + "guide first. Change it and Run runs your words as they are."));
+                }
+            } else if (prompt) {
+                const words = make(doc, "details", "job-words");
+                words.appendChild(make(doc, "summary", "", job.fixed ? "Its fixed prompt" : "Its prompt"));
+                words.appendChild(make(doc, "div", "job-words-text", prompt));
+                card.appendChild(words);
+            }
+
+            const media = make(doc, "div", "job-media");
+            (job.outputs || []).forEach((output) => media.appendChild(this.output(output)));
+            card.appendChild(media);
+            const meter = make(doc, "div", "job-meter");
+            meter.appendChild(make(doc, "span", "job-fill"));
+            meter.hidden = true;
+            card.appendChild(meter);
+            if (job.error && (job.state === "failed" || job.state === "not_started")) {
+                card.appendChild(make(doc, "div", "job-error", job.error));
+            }
+            // Why its draft ran as the model first wrote it, when the macro's guide
+            // could not be applied (mc_plus_jobs._work).
+            if (job.note && job.state !== "proposed") card.appendChild(make(doc, "div", "job-note", job.note));
+
+            const acts = make(doc, "div", "job-acts");
+            const act = (name, text, title, primary) => {
+                const node = button(doc, "job-act" + (primary ? " primary" : ""), text, title);
+                node.setAttribute("data-job-act", name);
+                node.setAttribute("data-job", job.id);
+                acts.appendChild(node);
+            };
+            if (job.state === "proposed") {
+                act("run", "Run", "Run @" + job.macro + " with this prompt", true);
+                act("dismiss", "Not now", "Leave it unrun; the model is told so");
+            } else if (isActive(job)) {
+                act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
+            } else if (isOver(job) && job.state !== "gone" && !job.starting) {
+                act("again", "Again", "Run it once more, with the prompt it ran");
+            }
+            if (acts.firstChild) card.appendChild(acts);
+            return card;
+        };
+
+        /** What a job made: a picture, or a video to play here. */
+        Plus.prototype.output = function (output) {
+            const doc = this.doc;
+            const video = output.kind === "video";
+            const figure = make(doc, "figure", "job-out" + (video ? " video" : ""));
+            const caption = make(doc, "figcaption", "", "@" + (video ? "video." : "image.") + (output.number || "?"));
+            const missing = () => {
+                if (figure.classList.contains("missing")) return;
+                figure.classList.add("missing");
+                while (figure.firstChild) figure.removeChild(figure.firstChild);
+                figure.appendChild(make(doc, "span", "note", video ? "Video unavailable" : "Picture unavailable"));
+                figure.appendChild(caption);
+            };
+            const store = this.store();
+            if (!output.url || !store || typeof store.picture !== "function") {
+                missing();
+                return figure;
+            }
+            const shown = make(doc, video ? "video" : "img");
+            if (video) {
+                shown.controls = true;
+                shown.preload = "metadata";
+                shown.playsInline = true;
+                shown.loop = true;
+            } else {
+                shown.alt = "@image." + (output.number || "");
+            }
+            if (output.width && output.height) {
+                shown.setAttribute("width", String(output.width));
+                shown.setAttribute("height", String(output.height));
+            }
+            shown.addEventListener("error", missing);
+            figure.appendChild(shown);
+            figure.appendChild(caption);
+            store.picture(output.url).then((made) => {
+                if (shown.parentNode) shown.src = made;
+            }, missing);
+            return figure;
+        };
+
+        /** A Forge run's progress and live preview, painted into its card in place. */
+        Plus.prototype.paintLive = function (id) {
+            const live = this.live.get(id);
+            const transcript = this.nodes.transcript;
+            if (!transcript || !id) return;
+            const card = transcript.querySelector("[data-job=\"" + cssId(id) + "\"]");
+            if (!card) return;
+            const job = this.jobs.get(id);
+            const running = !!job && job.state === "running";
+            const meter = card.querySelector(".job-meter");
+            const media = card.querySelector(".job-media");
+            let preview = media && media.querySelector(".job-preview");
+            if (!live || !running) {
+                if (meter) meter.hidden = true;
+                if (preview) preview.parentNode.removeChild(preview);
+                return;
+            }
+            if (meter && typeof live.share === "number") {
+                meter.hidden = false;
+                meter.firstChild.style.width = Math.round(Math.min(Math.max(live.share, 0), 1) * 1000) / 10 + "%";
+            }
+            const state = card.querySelector(".job-state");
+            if (state) {
+                let text = live.text || "";
+                if (!text && typeof live.share === "number") {
+                    text = Math.round(live.share * 100) + "%";
+                    if (typeof live.eta === "number" && live.eta > 0) text += " · about " + Math.ceil(live.eta) + " s left";
+                }
+                if (text && state.textContent !== text) state.textContent = text;
+            }
+            if (live.preview && media && !(job.outputs || []).length) {
+                if (!preview) {
+                    preview = make(this.doc, "img", "job-preview");
+                    preview.alt = "Forge's live preview";
+                    media.appendChild(preview);
+                }
+                if (preview.getAttribute("src") !== live.preview) preview.setAttribute("src", live.preview);
+            }
+        };
+
+        /** Run, Not now, Cancel or Again, pressed on a card. */
+        Plus.prototype.jobAct = function (id, action) {
+            const job = this.jobs.get(id);
+            if (!job || !action) return Promise.resolve(false);
+            const body = {};
+            if (action === "run") {
+                const box = this.nodes.transcript.querySelector("[data-job-prompt=\"" + cssId(id) + "\"]");
+                const typed = box ? box.value : this.edits.get(id);
+                const draft = String(job.prompt || job.draft || "");
+                if (typeof typed === "string" && typed.trim() && typed !== draft) body.prompt = typed;
+            }
+            const acts = this.nodes.transcript.querySelectorAll("[data-job=\"" + cssId(id) + "\"][data-job-act]");
+            Array.prototype.forEach.call(acts, (node) => { node.disabled = true; });
+            return api("/jobs/" + encodeURIComponent(id) + "/" + action, {json: body}).then((found) => {
+                if (action === "run") this.edits.delete(id);
+                if (found && found.job) this.mergeJob(found.job);
+                if (action === "again" || action === "dismiss") this.afterJob();
+                if (this.view) this.renderCards(this.view);
+                if (action === "again" || action === "run") {
+                    this.busyByKey.set(viewKey(this.view), true);
+                    this.schedule();
+                }
+                return true;
+            }).catch((error) => {
+                this.tell(failure(error, "That could not be done."), "warn");
+                Array.prototype.forEach.call(acts, (node) => { node.disabled = false; });
+                return false;
+            });
+        };
+
+        // -- a reply's words and its one action ------------------------------------------- //
+
+        Plus.prototype.bubble = function (row, acts) {
+            return base.bubble.call(this, Object.assign({}, row, {text: shownText(row.text, row.provisional)}), acts);
+        };
+
+        Plus.prototype.updateBubble = function (node, row) {
+            return base.updateBubble.call(this, node,
+                                          Object.assign({}, row, {text: shownText(row.text, row.provisional)}));
+        };
+
+        Plus.prototype.actions = function (row) {
+            const doc = this.doc;
+            const bar = make(doc, "div", "actions");
+            const copy = button(doc, "act copy", "Copy", "Copy the reply");
+            copy.dataset.act = "copy";
+            copy.dataset.index = String(row.index);
+            bar.appendChild(copy);
+            return bar;
+        };
+
+        Plus.prototype.copy = function (row) {
+            return base.copy.call(this, Object.assign({}, row, {text: shownText(row && row.text)}));
+        };
+
+        Plus.prototype.use = function () {
+            return Promise.resolve(false);
+        };
+
+        Plus.prototype.tapTranscript = function (event) {
+            const target = event.target;
+            if (target && typeof target.closest === "function") {
+                const act = target.closest("[data-job-act]");
+                if (act) {
+                    if (!act.disabled) this.jobAct(act.getAttribute("data-job"), act.getAttribute("data-job-act"));
+                    return;
+                }
+                if (target.closest(".jobs, .badge")) return;
+            }
+            base.tapTranscript.call(this, event);
+        };
+
+        // -- the thread's switches --------------------------------------------------------- //
+
+        /** Conversation+ on or off, Ask first, the pin: the thread's own, saved by the
+         *  server, and drawn as asked while the answer is on its way. */
+        Plus.prototype.setThread = function (changes, chosen) {
+            const view = this.view;
+            const selection = chosen || (view && view.selection) || {};
+            if (!selection.character || !selection.thread || this.pending) return Promise.resolve(false);
+            const key = keyOf(selection.character, selection.thread);
+            this.pending = {key, changes};
+            if (view) this.render(view);
+            const body = Object.assign({character: selection.character, thread: selection.thread}, changes);
+            return api("/thread", {json: body}).then((found) => {
+                if (found && found.on) this.plusThreads.add(String(selection.thread));
+                else if (found && found.on === false) this.plusThreads.delete(String(selection.thread));
+                this.pending = null;
+                const store = this.store();
+                return Promise.resolve(store && typeof store.refresh === "function" ? store.refresh() : null)
+                    .catch(() => null).then(() => {
+                        if (this.view) this.render(this.view);
+                        if (changes.on === true) this.tell("Conversation+ is on for this thread.", "info");
+                        return true;
+                    });
+            }).catch((error) => {
+                this.pending = null;
+                this.tell(failure(error, "That could not be changed."), "warn");
+                if (this.view) this.render(this.view);
+                return false;
+            });
+        };
+
+        /** The character's Conversation+ threads, for the ＋ beside them. */
+        Plus.prototype.loadPlusThreads = function (force) {
+            const view = this.view;
+            const character = String((view && view.selection && view.selection.character) || "");
+            if (!character || (!force && character === this.plusCharacter)) return Promise.resolve(false);
+            this.plusCharacter = character;
+            return api("/threads?character=" + encodeURIComponent(character)).then((found) => {
+                if (this.plusCharacter !== character) return false;
+                this.plusThreads = new Set((found.threads || []).map(String));
+                this.headKey = "";
+                if (this.view) this.renderHead(this.view);
+                return true;
+            }).catch(() => false);
+        };
+
+        /** New thread, with Conversation+ on: what a new thread in this workspace is for. */
+        Plus.prototype.newThread = function () {
+            return Promise.resolve(base.newThread.call(this)).then((made) => {
+                if (!made) return false;
+                const store = this.store();
+                const view = store ? store.snapshot() : null;
+                if (!view || !view.selection || !view.selection.thread) return false;
+                return this.setThread({on: true}, view.selection);
+            });
+        };
+
+        // -- the @ list -------------------------------------------------------------------- //
+
+        Plus.prototype.updateAt = function () {
+            const input = this.nodes.input;
+            if (!input) return;
+            const found = atQuery(input.value, input.selectionStart === undefined || input.selectionStart === null
+                ? input.value.length : input.selectionStart);
+            if (!found) {
+                this.closeAt();
+                return;
+            }
+            if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
+            const rows = atMatches(found.query, catalog.macros, referencesOf(this.view, this.jobs));
+            if (!rows.length) {
+                this.closeAt();
+                return;
+            }
+            this.at = found;
+            this.atRows = rows;
+            this.atIndex = Math.min(this.atIndex, rows.length - 1);
+            this.drawAt();
+        };
+
+        Plus.prototype.drawAt = function () {
+            const list = this.nodes.list;
+            const doc = this.doc;
+            while (list.firstChild) list.removeChild(list.firstChild);
+            this.atRows.forEach((row, at) => {
+                const node = make(doc, "div", "at-row" + (row.kind === "reference" ? " reference" : ""));
+                node.setAttribute("role", "option");
+                node.setAttribute("data-at", String(at));
+                node.setAttribute("aria-selected", String(at === this.atIndex));
+                node.appendChild(make(doc, "span", "at-name", "@" + row.name));
+                if (row.detail) node.appendChild(make(doc, "span", "at-detail", row.detail));
+                list.appendChild(node);
+            });
+            list.hidden = false;
+            const chosen = list.children[this.atIndex];
+            if (chosen && typeof chosen.scrollIntoView === "function") {
+                try {
+                    chosen.scrollIntoView({block: "nearest"});
+                } catch (error) { /* fine */ }
+            }
+        };
+
+        Plus.prototype.closeAt = function () {
+            this.at = null;
+            this.atRows = [];
+            this.atIndex = 0;
+            const list = this.nodes.list;
+            if (list && !list.hidden) {
+                list.hidden = true;
+                while (list.firstChild) list.removeChild(list.firstChild);
+            }
+        };
+
+        /** The list's keys, on the composer's capture phase so they come before its
+         *  Enter, which sends. */
+        Plus.prototype.atKey = function (event) {
+            if (!this.at || !this.atRows.length || event.isComposing) return;
+            const take = () => {
+                event.preventDefault();
+                event.stopPropagation();
+            };
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                take();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                this.atIndex = (this.atIndex + step + this.atRows.length) % this.atRows.length;
+                this.drawAt();
+            } else if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+                take();
+                this.chooseAt(this.atIndex);
+            } else if (event.key === "Escape") {
+                take();
+                this.closeAt();
+            }
+        };
+
+        Plus.prototype.chooseAt = function (index) {
+            const row = this.atRows[index];
+            const found = this.at;
+            const input = this.nodes.input;
+            if (!row || !found || !input) return;
+            const caret = input.selectionStart === undefined || input.selectionStart === null
+                ? input.value.length : input.selectionStart;
+            const after = input.value.slice(caret);
+            const word = "@" + row.name + (after.charAt(0) === " " ? "" : " ");
+            input.value = input.value.slice(0, found.start) + word + after;
+            const at = found.start + word.length;
+            try {
+                input.setSelectionRange(at, at);
+            } catch (error) { /* fine */ }
+            this.closeAt();
+            input.dispatchEvent(new Event("input", {bubbles: true}));
+            try {
+                input.focus({preventScroll: true});
+            } catch (error) { /* fine */ }
+        };
+
+        PlusClass = Plus;
+        return Plus;
+    }
+
+    // -- the room's own style (in its shadow root, after the studio's) ------------------------ //
+
+    const PLUS_STYLE = [
+        ".studio.plus { gap: 6px; }",
+        ".head .macros { height: 32px; }",
+        ".plusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 0 0 auto;",
+        "  font-size: 0.9em; }",
+        ".switch { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; cursor: pointer;",
+        "  user-select: none; }",
+        ".switch.off { opacity: 0.55; }",
+        ".switch-input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }",
+        ".switch-track { position: relative; flex: 0 0 auto; width: 32px; height: 18px; border-radius: 999px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--background-fill-secondary, transparent); transition: background 0.15s ease; }",
+        ".switch-track::after { content: \"\"; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;",
+        "  border-radius: 999px; background: var(--body-text-color-subdued, currentColor);",
+        "  transition: transform 0.15s ease; }",
+        ".switch-input:checked + .switch-track { background: var(--color-accent, currentColor);",
+        "  border-color: var(--color-accent, currentColor); }",
+        ".switch-input:checked + .switch-track::after { transform: translateX(14px);",
+        "  background: var(--background-fill-primary, Canvas); }",
+        ".switch-input:focus-visible + .switch-track { outline: 2px solid var(--color-accent, currentColor);",
+        "  outline-offset: 2px; }",
+        ".switch-input:disabled + .switch-track { opacity: 0.5; }",
+        "@media (prefers-reduced-motion: reduce) { .switch-track, .switch-track::after { transition: none; } }",
+        ".pin { display: inline-flex; align-items: center; gap: 6px; }",
+        ".pinned { height: 30px; max-width: 14em; padding: 0 8px; border-radius: 8px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--input-background-fill, transparent); }",
+        ".banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 0 0 auto;",
+        "  padding: 8px 10px; border-radius: 10px; font-size: 0.9em;",
+        "  border: 1px dashed var(--border-color-primary, currentColor); }",
+        ".banner-text { flex: 1 1 18em; min-width: 0; }",
+        ".banner-act, .job-act, .clip { cursor: pointer; border-radius: 999px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".banner-act { min-height: 30px; padding: 2px 12px; }",
+        ".clip { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;",
+        "  width: 38px; height: 38px; padding: 0; }",
+        ".atlist { flex: 0 0 auto; max-height: min(18em, 40vh); overflow-y: auto; border-radius: 10px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--background-fill-primary, Canvas); }",
+        ".at-row { display: flex; align-items: baseline; gap: 8px; min-height: 34px; padding: 6px 10px;",
+        "  cursor: pointer; }",
+        ".at-row[aria-selected=\"true\"] { background: var(--background-fill-secondary, transparent);",
+        "  box-shadow: inset 3px 0 0 var(--color-accent, currentColor); }",
+        ".at-name { font-weight: 600; white-space: nowrap; }",
+        ".at-row.reference .at-name { font-weight: 500; }",
+        ".at-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+        "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
+        ".badge { display: inline-block; margin-top: 0.4em; padding: 1px 8px; border-radius: 999px;",
+        "  font-size: 0.8em; border: 1px solid var(--border-color-primary, currentColor);",
+        "  color: var(--body-text-color-subdued, inherit); }",
+        ".jobs { display: flex; flex-direction: column; gap: 8px; margin-top: 0.6em; }",
+        ".job { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 12px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--background-fill-primary, transparent); }",
+        ".job[data-state=\"failed\"], .job[data-state=\"not_started\"] {",
+        "  border-color: var(--color-orange-600, currentColor); }",
+        ".job-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }",
+        ".job-name { font-weight: 600; }",
+        ".job-what { font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-state { margin-left: auto; font-size: 0.85em; color: var(--body-text-color-subdued, inherit);",
+        "  font-variant-numeric: tabular-nums; }",
+        ".job[data-state=\"running\"] .job-state, .job[data-state=\"writing\"] .job-state {",
+        "  color: var(--body-text-color, inherit); }",
+        ".job-prompt { width: 100%; min-height: 4.5em; resize: vertical; padding: 6px 8px; line-height: 1.4;",
+        "  border-radius: 8px; border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--input-background-fill, transparent); }",
+        ".job-prompt:focus { outline: none; border-color: var(--color-accent, currentColor); }",
+        ".job-note { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-words summary { cursor: pointer; font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-words-text { margin-top: 4px; white-space: pre-wrap; font-size: 0.9em; max-height: 12em;",
+        "  overflow-y: auto; }",
+        ".job-media { display: flex; flex-wrap: wrap; gap: 8px; }",
+        ".job-media:empty { display: none; }",
+        ".job-out { margin: 0; display: flex; flex-direction: column; gap: 2px; max-width: 100%; }",
+        ".job-out img, .job-out video, .job-preview { display: block; max-width: 100%; height: auto;",
+        "  max-height: 22em; border-radius: 8px; object-fit: contain; }",
+        ".job-out figcaption { font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-out.missing .note { opacity: 0.7; font-size: 0.9em; }",
+        ".job-preview { max-height: 14em; opacity: 0.9; }",
+        ".job-meter { position: relative; height: 3px; border-radius: 3px; overflow: hidden;",
+        "  background: var(--border-color-primary, transparent); }",
+        ".job-fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",
+        ".job-error { font-size: 0.88em; color: var(--color-orange-600, inherit); }",
+        ".job-acts { display: flex; flex-wrap: wrap; gap: 6px; }",
+        ".job-act { min-height: 30px; padding: 2px 14px; font-size: 0.9em; }",
+        ".job-act.primary { font-weight: 600; border-color: var(--color-accent, currentColor); }",
+    ].join("\n");
+
+    // -- the macros manager ---------------------------------------------------------------- //
+
+    function sheetApi() {
+        const sheets = window.mcSheet;
+        return sheets && typeof sheets.open === "function" ? sheets : null;
+    }
+
+    function docMake(tag, className, text) {
+        return make(document, tag, className, text);
+    }
+
+    function docButton(className, text, title) {
+        return button(document, className, text, title);
+    }
+
+    let manager = null;
+
+    /** Macros…: every macro, Edit and Delete, and a new one from a tab as it is now. */
+    function openManager() {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so the macros cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (manager && !manager.closed) return manager;
+        const sheet = sheets.open({name: "plus-macros", title: "Macros", subtitle: "Conversation+", kind: "plus",
+                                   closed: () => { manager = null; }});
+        manager = sheet;
+        const list = docMake("div", "mc-plus-macros");
+        list.appendChild(docMake("p", "mc-plus-note", "Loading your macros…"));
+        sheet.body.appendChild(list);
+        const makeFrom = docMake("div", "mc-plus-from");
+        makeFrom.appendChild(docMake("span", "mc-plus-from-label", "New from"));
+        Object.keys(SOURCE_LABELS).forEach((source) => {
+            const node = docButton("mc-plus-from-" + source, SOURCE_LABELS[source],
+                                   "Take " + SOURCE_LABELS[source] + "'s settings as they are now, and name them");
+            node.setAttribute("data-source", source);
+            node.addEventListener("click", () => snapshot(source));
+            makeFrom.appendChild(node);
+        });
+        sheet.start.appendChild(makeFrom);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+        const draw = () => drawManager(sheet, list, makeFrom);
+        sheet.redraw = draw;
+        loadCatalog(true).then(draw, (error) => {
+            list.textContent = "";
+            sheet.say(failure(error, "Your macros could not be read."), "warn");
+        });
+        return sheet;
+    }
+
+    function drawManager(sheet, list, makeFrom) {
+        if (sheet.closed) return;
+        while (list.firstChild) list.removeChild(list.firstChild);
+        Array.prototype.forEach.call(makeFrom.querySelectorAll("[data-source]"), (node) => {
+            const can = catalog.can[node.getAttribute("data-source")];
+            node.disabled = can === false;
+            if (can === false) {
+                node.title = node.getAttribute("data-source") === "wangp"
+                    ? "WanGP's macros need Mini Paint NEO with WanGP, updated for Conversation+"
+                    : "Forge's Generate on this tab was not found when LLM Studio was built";
+            }
+        });
+        if (!catalog.macros.length) {
+            list.appendChild(docMake("p", "mc-plus-note", "No macros yet. A macro is a tab's settings -- the "
+                + "model, sampler, steps, everything -- kept under a name the model calls with @name. Make one "
+                + "with New from, or with Snapshot as macro in the Forge Assistant's ⋯ menu on the tab."));
+            return;
+        }
+        catalog.macros.forEach((macro) => {
+            const row = docMake("div", "mc-plus-macro");
+            const words = docMake("div", "mc-plus-macro-words");
+            words.appendChild(docMake("b", "mc-plus-macro-name", "@" + macro.name));
+            const facts = [macro.family_label, macro.kind_label, macro.target_label].filter(Boolean).join(" · ");
+            words.appendChild(docMake("span", "mc-plus-macro-facts", facts));
+            if (macro.label) words.appendChild(docMake("span", "mc-plus-macro-label", macro.label));
+            const extras = [];
+            if (macro.prompt && macro.prompt.mode === "fixed") extras.push("Fixed prompt");
+            if (macro.size) {
+                extras.push(macro.size.mode === "picture" ? "Its picture's shape at " + macro.size.width
+                    + "×" + macro.size.height + "'s area" : macro.size.width + "×" + macro.size.height);
+            }
+            if (macro.loras && macro.loras.length) extras.push(macro.loras.length + " LoRA" + (macro.loras.length === 1 ? "" : "s"));
+            if (extras.length) words.appendChild(docMake("span", "mc-plus-macro-extras", extras.join(" · ")));
+            row.appendChild(words);
+            const acts = docMake("div", "mc-plus-macro-acts");
+            const edit = docButton("mc-plus-edit", "Edit", "Change @" + macro.name);
+            edit.addEventListener("click", () => editMacro(macro, () => drawManager(sheet, list, makeFrom)));
+            const remove = docButton("mc-plus-delete", "Delete", "Forget @" + macro.name);
+            remove.addEventListener("click", () => {
+                sheet.ask("Delete @" + macro.name + "? Replies that called it keep what it made.",
+                          {keep: "Keep it", discard: "Delete", save: ""}).then((answer) => {
+                    if (answer !== "discard") return;
+                    api("/macros/" + encodeURIComponent(macro.id), {method: "DELETE"}).then(() => {
+                        sheet.say("@" + macro.name + " is deleted.");
+                        return loadCatalog(true);
+                    }).then(() => drawManager(sheet, list, makeFrom)).catch((error) => {
+                        sheet.say(failure(error, "It could not be deleted."), "warn");
+                    });
+                });
+            });
+            acts.appendChild(edit);
+            acts.appendChild(remove);
+            row.appendChild(acts);
+            list.appendChild(row);
+        });
+    }
+
+    /** One macro's form: name, label, kind, prompt, size, LoRAs and guide. `model` is
+     *  a macro, or a snapshot's answer. Answers `{node, read(), dirty()}`. */
+    function macroForm(model, facts) {
+        const form = docMake("div", "mc-plus-form");
+        let changed = false;
+        const touched = () => { changed = true; };
+        form.addEventListener("input", touched);
+        form.addEventListener("change", touched);
+
+        if (facts && facts.length) {
+            const about = docMake("div", "mc-plus-facts");
+            facts.forEach((fact) => about.appendChild(docMake("span", "mc-plus-fact", fact)));
+            form.appendChild(about);
+        }
+
+        const field = (labelText, control, hint) => {
+            const row = docMake("label", "mc-plus-field");
+            row.appendChild(docMake("span", "mc-plus-field-label", labelText));
+            row.appendChild(control);
+            if (hint) row.appendChild(docMake("span", "mc-plus-hint", hint));
+            form.appendChild(row);
+            return row;
+        };
+
+        const nameWrap = docMake("span", "mc-plus-name");
+        nameWrap.appendChild(docMake("span", "mc-plus-at", "@"));
+        const name = docMake("input", "mc-plus-input");
+        name.type = "text";
+        name.maxLength = 48;
+        name.autocomplete = "off";
+        name.spellcheck = false;
+        name.value = String(model.name || "");
+        nameWrap.appendChild(name);
+        field("Name", nameWrap, "What the model and you call it with: lower-case letters, digits, dots, dashes.");
+
+        const label = docMake("input", "mc-plus-input");
+        label.type = "text";
+        label.maxLength = 120;
+        label.value = String(model.label || "");
+        label.placeholder = "What it is for, in a few words (the model reads this)";
+        field("About", label);
+
+        const kinds = (model.kinds || []).map((item) => (typeof item === "string"
+            ? {value: item, label: catalog.kinds[item] || item} : item));
+        const kind = docMake("select", "mc-plus-select");
+        kinds.forEach((item) => {
+            const option = docMake("option", "", item.label);
+            option.value = item.value;
+            kind.appendChild(option);
+        });
+        kind.value = String(model.kind || (kinds[0] && kinds[0].value) || "");
+        kind.disabled = kinds.length < 2;
+        field("Makes", kind);
+
+        const prompt = model.prompt && typeof model.prompt === "object" ? model.prompt
+            : {mode: "model", text: String(model.prompt || "")};
+        const modes = docMake("div", "mc-plus-modes");
+        const group = "mc-plus-mode-" + hex(4);
+        const radio = (value, text) => {
+            const wrap = docMake("label", "mc-plus-radio");
+            const input = docMake("input");
+            input.type = "radio";
+            input.name = group;
+            input.value = value;
+            wrap.appendChild(input);
+            wrap.appendChild(docMake("span", "", text));
+            modes.appendChild(wrap);
+            return input;
+        };
+        const writes = radio("model", "The model writes it, by the guide");
+        const fixed = radio("fixed", "Always this prompt");
+        const fixedText = docMake("textarea", "mc-plus-text");
+        fixedText.rows = 3;
+        fixedText.value = String(prompt.text || "");
+        fixedText.placeholder = "The words it always runs; nothing the model writes is used";
+        modes.appendChild(fixedText);
+        (prompt.mode === "fixed" ? fixed : writes).checked = true;
+        const showFixed = () => { fixedText.hidden = !fixed.checked; };
+        writes.addEventListener("change", showFixed);
+        fixed.addEventListener("change", showFixed);
+        showFixed();
+        field("Prompt", modes);
+
+        const size = model.size || null;
+        const sizes = docMake("div", "mc-plus-size");
+        const keep = docMake("label", "mc-plus-radio");
+        const sized = docMake("input");
+        sized.type = "checkbox";
+        sized.checked = !!size;
+        keep.appendChild(sized);
+        keep.appendChild(docMake("span", "", "Set a size"));
+        const width = docMake("input", "mc-plus-number");
+        width.type = "number";
+        width.min = "64";
+        width.max = "4096";
+        width.step = "16";
+        width.value = size ? String(size.width) : "1024";
+        width.setAttribute("aria-label", "Width");
+        const height = docMake("input", "mc-plus-number");
+        height.type = "number";
+        height.min = "64";
+        height.max = "4096";
+        height.step = "16";
+        height.value = size ? String(size.height) : "1024";
+        height.setAttribute("aria-label", "Height");
+        const shape = docMake("label", "mc-plus-radio");
+        const byPicture = docMake("input");
+        byPicture.type = "checkbox";
+        byPicture.checked = !!(size && size.mode === "picture");
+        shape.appendChild(byPicture);
+        shape.appendChild(docMake("span", "", "Take the picture's shape, at this area"));
+        sizes.appendChild(keep);
+        sizes.appendChild(width);
+        sizes.appendChild(docMake("span", "mc-plus-by", "×"));
+        sizes.appendChild(height);
+        sizes.appendChild(shape);
+        const showSize = () => {
+            const picture = ["edit", "frame_video"].indexOf(kind.value) !== -1;
+            width.disabled = !sized.checked;
+            height.disabled = !sized.checked;
+            shape.hidden = !picture;
+            byPicture.disabled = !sized.checked || !picture;
+        };
+        sized.addEventListener("change", showSize);
+        kind.addEventListener("change", showSize);
+        showSize();
+        field("Size", sizes, "Unset, it runs at the size the snapshot was taken with.");
+
+        const loras = docMake("div", "mc-plus-loras");
+        const addRow = (item) => {
+            const row = docMake("div", "mc-plus-lora");
+            const loraName = docMake("input", "mc-plus-input mc-plus-lora-name");
+            loraName.type = "text";
+            loraName.value = String((item && item.name) || "");
+            loraName.placeholder = "LoRA name, as its tag writes it";
+            loraName.setAttribute("aria-label", "LoRA name");
+            const weight = docMake("input", "mc-plus-number mc-plus-lora-weight");
+            weight.type = "number";
+            weight.step = "0.05";
+            weight.min = "-10";
+            weight.max = "10";
+            weight.value = String(item && item.weight !== undefined ? item.weight : 1);
+            weight.setAttribute("aria-label", "Weight");
+            const drop = docButton("mc-plus-lora-drop", "Remove", "Take this LoRA out");
+            drop.addEventListener("click", () => {
+                row.parentNode.removeChild(row);
+                touched();
+            });
+            row.appendChild(loraName);
+            row.appendChild(weight);
+            row.appendChild(drop);
+            loras.insertBefore(row, addLora);
+        };
+        const addLora = docButton("mc-plus-lora-add", "Add a LoRA");
+        loras.appendChild(addLora);
+        addLora.addEventListener("click", () => {
+            addRow(null);
+            touched();
+        });
+        (model.loras || []).forEach((item) => addRow(item));
+        field("LoRAs", loras);
+
+        const guides = model.guides || model.default_guides || {};
+        const guide = docMake("textarea", "mc-plus-text mc-plus-guide");
+        guide.rows = 8;
+        guide.value = String(model.guide !== undefined && model.guide !== null ? model.guide
+            : guides[kind.value] || "");
+        const reset = docButton("mc-plus-guide-reset", "Default guide",
+                                "Put back the guide a macro of this model and kind starts with");
+        reset.addEventListener("click", () => {
+            guide.value = guides[kind.value] || "";
+            touched();
+        });
+        const guideWrap = docMake("div", "mc-plus-guide-wrap");
+        guideWrap.appendChild(guide);
+        guideWrap.appendChild(reset);
+        // A new macro's guide follows its kind until it is changed by hand.
+        let guideTouched = model.guide !== undefined && model.guide !== null;
+        guide.addEventListener("input", () => { guideTouched = true; });
+        kind.addEventListener("change", () => {
+            if (!guideTouched && guides[kind.value]) guide.value = guides[kind.value];
+        });
+        field("How to prompt it", guideWrap, "Sent to the model only with a request that uses this macro.");
+
+        const read = () => {
+            const items = [];
+            Array.prototype.forEach.call(loras.querySelectorAll(".mc-plus-lora"), (row) => {
+                const loraName = row.querySelector(".mc-plus-lora-name").value.trim();
+                const weight = Number(row.querySelector(".mc-plus-lora-weight").value);
+                if (loraName) items.push({name: loraName, weight: isFinite(weight) ? weight : 1});
+            });
+            return {
+                name: name.value.trim().replace(/^@/, "").toLowerCase(),
+                label: label.value.trim(),
+                kind: kind.value,
+                prompt: {mode: fixed.checked ? "fixed" : "model", text: fixedText.value},
+                size: sized.checked ? {width: Number(width.value), height: Number(height.value),
+                                       mode: byPicture.checked && !byPicture.disabled ? "picture" : "fixed"} : null,
+                loras: items,
+                guide: guide.value,
+            };
+        };
+        return {node: form, read, dirty: () => changed, focus: () => name.focus()};
+    }
+
+    /** Edit one macro, on a sheet over the list. */
+    function editMacro(macro, after) {
+        const sheets = sheetApi();
+        if (!sheets) return null;
+        const form = macroForm(macro, [macro.family_label, macro.target_label + (macro.stitch ? " with ImageStitch" : "")]
+            .filter(Boolean));
+        let saving = false;
+        const save = () => {
+            if (saving) return Promise.resolve(false);
+            saving = true;
+            const body = form.read();
+            return api("/macros/" + encodeURIComponent(macro.id), {json: body}).then(() => {
+                saving = false;
+                sheet.close("done");
+                return loadCatalog(true).then(() => {
+                    if (typeof after === "function") after();
+                    return true;
+                });
+            }).catch((error) => {
+                saving = false;
+                sheet.say(failure(error, "It could not be saved."), "warn");
+                return false;
+            });
+        };
+        const sheet = sheets.open({
+            name: "plus-macro", title: "@" + macro.name, subtitle: "Edit the macro", kind: "plus",
+            submit: save,
+            request: (reason) => {
+                if (!form.dirty()) return sheet.close(reason);
+                sheet.ask("Save your changes to @" + macro.name + "?").then((answer) => {
+                    if (answer === "save") save();
+                    else if (answer === "discard") sheet.close(reason);
+                });
+                return false;
+            },
+        });
+        sheet.body.appendChild(form.node);
+        const cancel = docButton("mc-plus-cancel", "Cancel");
+        cancel.addEventListener("click", () => sheet.request("cancel"));
+        const saveButton = docButton("mc-sheet-save", "Save");
+        saveButton.addEventListener("click", save);
+        sheet.start.appendChild(cancel);
+        sheet.end.appendChild(saveButton);
+        return sheet;
+    }
+
+    // -- Snapshot as macro ------------------------------------------------------------------- //
+
+    /** The ⋯ menu's entry on Txt2Img, Img2Img and WanGP. */
+    function menuItems(shell, workspace) {
+        const source = WORKSPACES[String(workspace || "")];
+        if (!source || !shell) return [];
+        const item = docButton("forge-assistant-menu-item", "Snapshot as macro");
+        item.setAttribute("role", "menuitem");
+        item.title = "Keep " + SOURCE_LABELS[source] + "'s settings as a macro Conversation+ can run";
+        item.appendChild(docMake("span", "forge-assistant-menu-sub", "Conversation+ · "
+            + SOURCE_LABELS[source] + " as it is now"));
+        item.addEventListener("click", () => {
+            if (typeof shell.closeMenu === "function") shell.closeMenu();
+            snapshot(source);
+        });
+        const items = [];
+        if (typeof shell.groupLabel === "function") items.push(shell.groupLabel("Macros"));
+        items.push(item);
+        return items;
+    }
+
+    function fieldOf(id) {
+        const app = typeof gradioApp === "function" ? gradioApp() : document;
+        const holder = (app && typeof app.querySelector === "function" ? app : document).querySelector("#" + id)
+            || document.getElementById(id);
+        if (!holder) return null;
+        if (holder.tagName === "TEXTAREA" || holder.tagName === "INPUT") return holder;
+        return holder.querySelector("textarea, input");
+    }
+
+    function pressable(id) {
+        const app = typeof gradioApp === "function" ? gradioApp() : document;
+        const holder = (app && typeof app.querySelector === "function" ? app : document).querySelector("#" + id)
+            || document.getElementById(id);
+        if (!holder) return null;
+        return holder.tagName === "BUTTON" ? holder : holder.querySelector("button");
+    }
+
+    /** Forge's tab, as Generate would be handed it: a token written into the hidden
+     *  box and the tab's capture button pressed, which sends the token and every
+     *  value Generate is bound to; the server waits for them under the token. */
+    function captureForge(tab) {
+        const box = fieldOf("mc-plus-capture-token");
+        const press = pressable("mc-plus-capture-" + tab);
+        if (!box || !press) return null;
+        const token = hex(16);
+        box.value = token;
+        if (typeof updateInput === "function") updateInput(box);
+        else box.dispatchEvent(new Event("input", {bubbles: true}));
+        window.setTimeout(() => press.click(), 30);
+        return token;
+    }
+
+    /** Take a tab's settings and open the form to name and save them. */
+    function snapshot(source) {
+        const sheets = sheetApi();
+        const label = SOURCE_LABELS[source];
+        if (!label) return Promise.resolve(null);
+        if (!sheets) {
+            logged("The pop-over did not load, so no snapshot could be taken. Reload the page.", "warn");
+            return Promise.resolve(null);
+        }
+        const sheet = sheets.open({name: "plus-snapshot", title: "Snapshot as macro", subtitle: label, kind: "plus"});
+        const waiting = docMake("p", "mc-plus-note", "Reading " + label + "'s settings…");
+        sheet.body.appendChild(waiting);
+        const cancel = docButton("mc-plus-cancel", "Cancel");
+        cancel.addEventListener("click", () => sheet.request("cancel"));
+        sheet.start.appendChild(cancel);
+        let asked;
+        if (source === "wangp") {
+            const wangp = window.minipaintWanGP;
+            const saved = wangp && typeof wangp.saveForSend === "function"
+                ? within(wangp.saveForSend("snapshot as macro"), SAVE_FORM_MS, null) : Promise.resolve(null);
+            asked = saved.then(() => api("/snapshot", {json: {source}, deadline: SNAPSHOT_MS}));
+        } else {
+            const token = captureForge(source);
+            asked = token ? api("/snapshot", {json: {source, token}, deadline: SNAPSHOT_MS})
+                : Promise.reject(new Error("Conversation+'s capture of " + label + " is not on this page. "
+                    + "It comes with LLM Studio's tab, which has to be shown; if it is, restart Forge. "
+                    + "If it still says so, the log says why."));
+        }
+        return asked.then((found) => {
+            if (sheet.closed) return null;
+            if (sheet.body.contains(waiting)) sheet.body.removeChild(waiting);
+            return saveSnapshot(sheet, found);
+        }).catch((error) => {
+            if (sheet.closed) return null;
+            waiting.textContent = "";
+            sheet.say(failure(error, "The snapshot could not be taken."), "warn");
+            return null;
+        });
+    }
+
+    function saveSnapshot(sheet, found) {
+        const facts = [found.model_label, found.family_label,
+                       found.target_label + (found.stitch ? " with ImageStitch: an edit" : "")].filter(Boolean);
+        const form = macroForm({name: found.name, label: "", kinds: found.kinds, kind: found.kind,
+                                prompt: {mode: "model", text: found.prompt || ""}, size: found.size
+                                    ? {width: found.size.width, height: found.size.height, mode: "fixed"} : null,
+                                loras: found.loras || [], guides: found.guides || {}}, facts);
+        sheet.body.appendChild(form.node);
+        let saving = false;
+        const save = () => {
+            if (saving) return Promise.resolve(false);
+            saving = true;
+            const body = Object.assign({preview: found.preview}, form.read());
+            return api("/macros", {json: body}).then((answer) => {
+                saving = false;
+                const made = answer && answer.macro;
+                sheet.close("done");
+                return loadCatalog(true).then(() => {
+                    if (manager && !manager.closed && typeof manager.redraw === "function") manager.redraw();
+                    const shell = NS.shell;
+                    if (made && shell && typeof shell.tell === "function") {
+                        shell.tell("@" + made.name + " is saved. Name it in Conversation+, or let the model "
+                            + "choose it.", "info");
+                    }
+                    return made;
+                });
+            }).catch((error) => {
+                saving = false;
+                sheet.say(failure(error, "It could not be saved."), "warn");
+                return null;
+            });
+        };
+        sheet.spec.submit = save;
+        sheet.spec.request = (reason) => {
+            if (reason === "done") return sheet.close(reason);
+            sheet.ask("Leave without saving this snapshot?", {keep: "Keep editing", discard: "Leave",
+                                                              save: "Save"}).then((answer) => {
+                if (answer === "save") save();
+                else if (answer === "discard") sheet.close(reason);
+            });
+            return false;
+        };
+        const saveButton = docButton("mc-sheet-save", "Save macro");
+        saveButton.addEventListener("click", save);
+        sheet.end.appendChild(saveButton);
+        window.setTimeout(() => {
+            try {
+                form.focus();
+            } catch (error) { /* fine */ }
+        }, 0);
+        return found;
+    }
+
+    // -- the room, wherever LLM Studio drew it ------------------------------------------------- //
+
+    let plus = null;
+
+    function current() {
+        return plus;
+    }
+
+    /** Open the room once it is on the page, and again if Gradio drew it anew. */
+    function look() {
+        const room = document.getElementById(ROOM_ID)
+            || (typeof gradioApp === "function" && gradioApp() && typeof gradioApp().querySelector === "function"
+                ? gradioApp().querySelector("#" + ROOM_ID) : null);
+        if (!room) {
+            if (plus && plus.room && plus.room.isConnected === false) plus.close();
+            return false;
+        }
+        if (plus && plus.room === room && plus.root) return true;
+        const Plus = plusClass();
+        if (!Plus) return false;
+        if (!plus) plus = new Plus(null);
+        try {
+            return plus.open(room);
+        } catch (error) {
+            console.error("Conversation+: its conversation could not be drawn", error);
+            return false;
+        }
+    }
+
+    function boot() {
+        look();
+    }
+
+    if (typeof onUiLoaded === "function") onUiLoaded(boot);
+    else if (document.readyState !== "loading") window.setTimeout(boot, 0);
+    else document.addEventListener("DOMContentLoaded", boot);
+    if (typeof onAfterUiUpdate === "function") {
+        onAfterUiUpdate(() => {
+            const room = document.getElementById(ROOM_ID);
+            if (room && (!plus || plus.room !== room)) look();
+        });
+    }
+
+    NS.plus = {
+        menuItems,
+        snapshot,
+        openManager,
+        current,
+        look,
+        shownText,
+        callNames,
+        atQuery,
+        atMatches,
+        referencesOf,
+        catalog,
+        loadCatalog,
+        macroNamed,
+        ROOM_ID,
+    };
+})();

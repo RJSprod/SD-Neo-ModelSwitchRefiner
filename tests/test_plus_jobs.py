@@ -1,0 +1,843 @@
+"""Conversation+'s jobs: made from a saved reply's calls, run in two lanes, written back.
+
+The lanes' and the writer's threads are never started here: each test takes the
+next job itself (``_next``), runs it (``_work``) and writes its result
+(``_write_result``, ``write_pending``), so what happens and in which order is the
+test's to say. Forge's run and Mini Paint NEO's WanGP are stand-ins with the shapes
+:mod:`mc_plus_forge` and ``minipaint_neo.wangp.macros`` answer with; the
+conversation a result is written into is the real store.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import types
+
+import pytest
+
+import mc_llm_conversation_service as service
+import mc_llm_conversation_store as store_module
+import mc_llm_paths
+import mc_llm_sessions as sessions
+import mc_plus
+import mc_plus_jobs as jobs
+import mc_plus_macros as macros
+from mc_llm_conversation_store import Key
+
+SETTINGS = {"tab": "txt2img", "frozen": {"values": [], "descriptors": []}, "checkpoint": "k.st"}
+WANGP_SETTINGS = {"snapshot": {"model_type": "ltx23"}, "target": {"model": "ltx23"}, "model": "ltx23"}
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch, host):
+    monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(jobs, "_ensure_threads", lambda: None)
+    service.reset()
+    store_module.registry.reset()
+    jobs.reset()
+    yield tmp_path
+    jobs.reset()
+    service.reset()
+    store_module.registry.reset()
+
+
+@pytest.fixture
+def key():
+    found = Key(character="Ada", thread_id="t1")
+    mc_plus.set_state(found, on=True)
+    return found
+
+
+def macro(name, target="txt2img", family="krea2", kind="image", **fields):
+    settings = WANGP_SETTINGS if target == "wangp" else dict(SETTINGS, tab=target)
+    return macros.create(target=target, family=family, kind=kind, name=name,
+                         settings=dict(settings), stitch=kind == "edit" and target == "txt2img",
+                         **fields)
+
+
+def call(name, prompt="a cat", **inputs):
+    return {"name": name, "prompt": prompt, "inputs": inputs, "fixed": False}
+
+
+def made(key, calls, *, named=(), ask_first=False, given=""):
+    ids = [jobs.new_id() for _ in calls]
+    return jobs.create(key, calls, ids, named=named, ask_first=ask_first, given=given)
+
+
+def job(job_id):
+    return jobs._jobs[job_id]
+
+
+def picture(tmp_path, name, size=(64, 48), colour="red"):
+    from PIL import Image
+
+    where = tmp_path / name
+    Image.new("RGB", size, colour).save(where)
+    return where
+
+
+class TestMakingJobs:
+    def test_a_macro_you_named_runs_at_once_with_the_prompt_the_model_wrote(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "a grey cat")], named=["krea.cat"])
+        assert (found["state"], found["refine"], found["chosen"]) == ("queued", False, False)
+        assert found["draft"] == "a grey cat" and found["kind"] == "image" and found["lane"] == "forge"
+
+    def test_a_macro_the_model_chose_has_its_prompt_written_again(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")])
+        assert (found["state"], found["refine"], found["chosen"]) == ("queued", True, True)
+
+    def test_under_ask_first_what_the_model_chose_waits_for_run(self, key):
+        macro("krea.cat")
+        macro("moss.night", target="img2img", family="moss", kind="edit",
+              prompt={"mode": "fixed", "text": "night"})
+        first, second = made(key, [call("krea.cat"), call("moss.night", "")], ask_first=True)
+        assert first["state"] == second["state"] == "proposed"
+        assert second["fixed"] is True and second["prompt"] == "night"
+        # What you named is yours to have asked for: it runs.
+        (named,) = made(key, [call("krea.cat")], named=["krea.cat"], ask_first=True)
+        assert named["state"] == "queued"
+
+    def test_a_named_macro_called_without_words_has_them_written(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "  ")], named=["krea.cat"])
+        assert found["refine"] is True
+
+    def test_a_call_to_no_macro_has_failed(self, key):
+        (found,) = made(key, [call("nothing")])
+        assert found["state"] == "failed" and found["error"] == "There is no macro called @nothing."
+
+    def test_a_replys_calls_know_each_other_and_the_picture_they_are_given(self, key):
+        macro("krea.cat")
+        macro("ltx.go", target="wangp", family="ltx23", kind="frame_video")
+        first, second = made(key, [call("krea.cat"), call("ltx.go", first="@step.1")],
+                             given="@image.2")
+        assert (first["step"], second["step"], second["steps"]) == (1, 2, 2)
+        assert second["siblings"] == [first["id"], second["id"]]
+        assert second["given"] == "@image.2" and second["lane"] == "wangp"
+        assert second["inputs"] == {"first": "@step.1"}
+
+    def test_jobs_are_kept_on_disk_and_a_restart_ends_those_it_cut_short(self, key, data):
+        macro("krea.cat")
+        first, second, third = made(key, [call("krea.cat")] * 3, named=["krea.cat"])
+        jobs._next("forge")
+        jobs.dismiss  # noqa: B018 -- a page's action, below
+        with jobs._lock:
+            jobs._end_locked(job(third["id"]), jobs.DONE)
+        jobs.reset()
+        found = {item["id"]: item for item in jobs.for_thread(key)}
+        assert found[first["id"]]["state"] == "failed"
+        assert found[first["id"]]["error"] == "Forge was restarted before it finished."
+        assert found[second["id"]]["state"] == "failed"
+        assert found[third["id"]]["state"] == "done"
+        assert job(first["id"])["written"] is False
+
+    def test_a_file_that_cannot_be_read_is_no_jobs(self, data):
+        (data / jobs.FILE_NAME).write_text("{not json", encoding="utf-8")
+        assert jobs.for_ids(["j0123456789abcdef"])[0]["state"] == "gone"
+
+    def test_a_record_that_is_not_a_job_is_left_out(self, data, key):
+        own = {"created": 1, "step": 1, "character": "Ada", "thread_id": "t1"}
+        (data / jobs.FILE_NAME).write_text(json.dumps({"jobs": [
+            dict(own, id="../x", state="done"), dict(own, id="j0123456789abcdef", state="lost"),
+            dict(own, id="j00000000000000ff", state="done"), "not a job"]}), encoding="utf-8")
+        assert [item["id"] for item in jobs.for_thread(key)] == ["j00000000000000ff"]
+
+
+class TestWhatAPageSees:
+    def test_no_file_no_path_and_no_wangp_job_id(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        record = job(found["id"])
+        record.update({"outputs": [{"kind": "image", "number": 3, "file": "secret.png"}],
+                       "wangp_job": "w1", "task": "task(plus-1)", "state": "done"})
+        shown = jobs.get(found["id"])
+        assert "wangp_job" not in shown and "character" not in shown and "thread_id" not in shown
+        assert shown["outputs"] == [{"kind": "image", "number": 3,
+                                     "url": jobs.OUTPUT_ROUTE + "/" + found["id"] + "/1"}]
+        assert shown["task"] == "" and shown["over"] is True and shown["state_text"] == "Done"
+        record["state"] = "running"
+        assert jobs.get(found["id"])["task"] == "task(plus-1)"
+
+    def test_jobs_by_id_in_the_order_asked_and_those_that_are_gone(self, key):
+        macro("krea.cat")
+        first, second = made(key, [call("krea.cat")] * 2, named=["krea.cat"])
+        found = jobs.for_ids([second["id"], "jdeadbeefdeadbeef", first["id"]])
+        assert [item["id"] for item in found] == [second["id"], "jdeadbeefdeadbeef", first["id"]]
+        assert found[1] == {"id": "jdeadbeefdeadbeef", "state": "gone", "over": True, "outputs": []}
+
+    def test_busy_means_a_job_of_the_thread_is_queued_writing_or_running(self, key):
+        macro("krea.cat")
+        other = Key(character="Ada", thread_id="t2")
+        assert jobs.busy() is False
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        assert jobs.busy(key) and jobs.busy() and not jobs.busy(other)
+        jobs.cancel(found["id"])
+        assert jobs.busy() is False
+
+
+class TestAPagesActions:
+    def test_run_takes_the_prompt_as_changed_on_its_card(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], ask_first=True)
+        before = job(found["id"])["seq"]
+        shown = jobs.run(found["id"], "  a ginger cat ")
+        assert (shown["state"], shown["prompt"], shown["refine"]) == ("queued", "a ginger cat", False)
+        assert shown["seq"] > before
+        with pytest.raises(jobs.Refused, match="not waiting for Run"):
+            jobs.run(found["id"])
+
+    def test_run_as_proposed_leaves_its_prompt_to_be_written(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], ask_first=True)
+        shown = jobs.run(found["id"])
+        assert shown["refine"] is True and shown["prompt"] == ""
+
+    def test_a_fixed_prompt_stays_fixed(self, key):
+        macro("moss.night", target="img2img", family="moss", kind="edit",
+              prompt={"mode": "fixed", "text": "night"})
+        (found,) = made(key, [call("moss.night", "")], ask_first=True)
+        assert jobs.run(found["id"], "day instead")["prompt"] == "night"
+
+    def test_dismiss_and_cancel_of_a_job_that_waits(self, key):
+        macro("krea.cat")
+        first, second = made(key, [call("krea.cat")] * 2, ask_first=True)
+        assert jobs.dismiss(first["id"])["state"] == "dismissed"
+        with pytest.raises(jobs.Refused):
+            jobs.dismiss(first["id"])
+        assert jobs.cancel(second["id"])["state"] == "cancelled"
+        seq = job(second["id"])["seq"]
+        again = jobs.cancel(second["id"])
+        assert (again["state"], again["status"], job(second["id"])["seq"]) == ("cancelled", "", seq)
+        with pytest.raises(jobs.Refused, match="gone"):
+            jobs.cancel("jdeadbeefdeadbeef")
+
+    def test_cancel_stops_a_running_forge_job_and_only_its_own_run(self, key, monkeypatch):
+        import mc_plus_forge
+
+        interrupted = []
+        monkeypatch.setattr(mc_plus_forge, "interrupt", lambda task: interrupted.append(task))
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        taken = jobs._next("forge")
+        taken["task"] = "task(plus-77)"
+        tokens = jobs._cancels[found["id"]]
+        shown = jobs.cancel(found["id"])
+        assert shown["status"] == "Stopping…" and shown["state"] == "running"
+        assert tokens["job"].is_set() and tokens["model"].is_set()
+        assert interrupted == ["task(plus-77)"]
+
+    def test_cancel_of_a_wangp_job_interrupts_no_forge_run(self, key, monkeypatch):
+        import mc_plus_forge
+
+        interrupted = []
+        monkeypatch.setattr(mc_plus_forge, "interrupt", lambda task: interrupted.append(task))
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        (found,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._next("wangp")["task"] = "task(plus-78)"
+        jobs.cancel(found["id"])
+        assert interrupted == [] and jobs._cancels[found["id"]]["job"].is_set()
+
+
+class TestTheLanes:
+    def test_each_lane_takes_its_own_oldest_job(self, key):
+        macro("krea.cat")
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        first, = made(key, [call("krea.cat")], named=["krea.cat"])
+        video, = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        second, = made(key, [call("krea.cat")])
+        taken = jobs._next("forge")
+        assert taken["id"] == first["id"] and taken["state"] == "running" and taken["started"]
+        assert jobs._next("wangp")["id"] == video["id"]
+        written = jobs._next("forge")
+        assert written["id"] == second["id"] and written["state"] == "writing"
+        assert jobs._next("forge") is None
+
+    def test_a_later_call_waits_for_every_earlier_one(self, key):
+        macro("krea.cat")
+        macro("ltx.go", target="wangp", family="ltx23", kind="frame_video")
+        first, second = made(key, [call("krea.cat"), call("ltx.go", first="@image.1")],
+                             named=["krea.cat", "ltx.go"])
+        assert jobs._next("wangp") is None
+        assert jobs._next("forge")["id"] == first["id"]
+        assert jobs._next("wangp") is None
+        jobs._end(job(first["id"]), jobs.FAILED, "x")
+        assert jobs._next("wangp")["id"] == second["id"]
+
+    def test_a_call_whose_picture_was_never_made_is_not_started(self, key):
+        macro("krea.cat")
+        macro("ltx.go", target="wangp", family="ltx23", kind="frame_video")
+        first, second = made(key, [call("krea.cat"), call("ltx.go", first="@step.1")],
+                             named=["krea.cat", "ltx.go"])
+        jobs._next("forge")
+        jobs._end(job(first["id"]), jobs.DONE)
+        assert jobs._next("wangp") is None
+        assert job(second["id"])["state"] == "not_started"
+        assert job(second["id"])["error"] == "step 1 did not make its picture."
+
+    def test_a_step_that_names_no_earlier_call(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", picture="@step.1")], named=["krea.cat"])
+        assert jobs._next("forge") is None
+        assert job(found["id"])["error"] == "@step.1 names no earlier call of this reply."
+
+
+class Forge:
+    """mc_plus_forge as the job runner asks it."""
+
+    def __init__(self, monkeypatch, pictures=None, fail=None):
+        import mc_plus_forge
+
+        self.runs, self.prepared = [], []
+        self.pictures = pictures
+        self.fail = fail
+        monkeypatch.setattr(mc_plus_forge, "wired", lambda tab: True)
+        monkeypatch.setattr(mc_plus_forge, "prepared", self.prepare)
+        monkeypatch.setattr(mc_plus_forge, "task_id", lambda: "task(plus-1)")
+        monkeypatch.setattr(mc_plus_forge, "run", self.run)
+
+    def prepare(self, tab, frozen, **given):
+        self.prepared.append(dict(given, tab=tab))
+        return ["args"]
+
+    def run(self, tab, args, task, stop):
+        self.runs.append((tab, task, stop))
+        if self.fail:
+            raise self.fail
+        from PIL import Image
+
+        image = Image.new("RGB", (80, 64), "blue")
+        image.info["parameters"] = "a cat\nSteps: 8"
+        return [image] if self.pictures is None else self.pictures
+
+
+class TestAForgeJob:
+    def test_it_runs_on_its_macros_model_and_keeps_what_it_made(self, key, monkeypatch, data):
+        forge = Forge(monkeypatch)
+        record = macro("krea.cat", size={"width": 640, "height": 960},
+                       loras=[{"name": "Fur", "weight": 0.5}])
+        (found,) = made(key, [call("krea.cat", "a grey cat")], named=["krea.cat"])
+        mc_plus.number_pictures(key, ["you.jpg"])
+        jobs._work(jobs._next("forge"))
+        done = job(found["id"])
+        assert done["state"] == "done" and done["task"] == "" and done["prompt"] == "a grey cat"
+        assert forge.prepared == [{"tab": "txt2img", "prompt": "a grey cat",
+                                   "size": {"width": 640, "height": 960},
+                                   "loras": [{"name": "Fur", "weight": 0.5}], "picture": None,
+                                   "checkpoint": "k.st", "modules": None}]
+        assert forge.runs[0][:2] == ("txt2img", "task(plus-1)")
+        assert done["outputs"] == [{"kind": "image", "number": 2, "width": 80, "height": 64,
+                                    "file": found["id"] + "-1.png"}]
+        kept = data / jobs.OUTPUTS_DIRNAME / (found["id"] + "-1.png")
+        from PIL import Image
+
+        with Image.open(kept) as opened:
+            assert opened.size == (80, 64) and opened.info.get("parameters") == "a cat\nSteps: 8"
+        assert mc_plus.picture_record(key, 2) == "plus:" + found["id"] + ":1"
+        assert record["name"] == "krea.cat"
+
+    def test_an_edit_is_handed_your_picture_whole(self, key, monkeypatch, data):
+        forge = Forge(monkeypatch)
+        from PIL import Image
+
+        macro("krea.fix", kind="edit")
+        mc_plus.keep_original("you.jpg", Image.new("RGB", (300, 200), "green"))
+        mc_plus.number_pictures(key, ["you.jpg"])
+        made(key, [call("krea.fix", "add a hat")], named=["krea.fix"], given="@image.1")
+        jobs._work(jobs._next("forge"))
+        handed = forge.prepared[0]["picture"]
+        assert handed.size == (300, 200) and handed.getpixel((0, 0)) == (0, 128, 0)
+
+    def test_an_edit_takes_the_picture_a_call_names_over_the_one_it_is_given(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+        from PIL import Image
+
+        macro("krea.fix", kind="edit")
+        mc_plus.keep_original("a.jpg", Image.new("RGB", (10, 10), "red"))
+        mc_plus.keep_original("b.jpg", Image.new("RGB", (20, 20), "red"))
+        mc_plus.number_pictures(key, ["a.jpg", "b.jpg"])
+        made(key, [call("krea.fix", "x", picture="@image.1")], named=["krea.fix"], given="@image.2")
+        jobs._work(jobs._next("forge"))
+        assert forge.prepared[0]["picture"].size == (10, 10)
+
+    def test_an_edit_with_no_picture_fails_in_a_sentence(self, key, monkeypatch):
+        Forge(monkeypatch)
+        macro("krea.fix", kind="edit")
+        (found,) = made(key, [call("krea.fix")], named=["krea.fix"])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["state"] == "failed"
+        assert job(found["id"])["error"] == "@krea.fix needs a picture, and none was given or named."
+
+    def test_a_picture_that_is_not_there(self, key, monkeypatch):
+        Forge(monkeypatch)
+        macro("krea.fix", kind="edit")
+        (found,) = made(key, [call("krea.fix", picture="@image.9")], named=["krea.fix"])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["error"] == "There is no @image.9 in this conversation."
+
+    def test_the_newest_picture_a_macro_made_is_output_last(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+        macro("krea.cat")
+        macro("krea.fix", kind="edit")
+        from PIL import Image
+
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        forge.pictures = [Image.new("RGB", (48, 40), "white")]
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        made(key, [call("krea.fix", "x", picture="@output.last")], named=["krea.fix"])
+        jobs._work(jobs._next("forge"))
+        assert forge.prepared[2]["picture"].size == (48, 40)
+        nothing = Key(character="Ada", thread_id="t2")
+        mc_plus.set_state(nothing, on=True)
+        (found,) = made(nothing, [call("krea.fix", "x", picture="@output.last")], named=["krea.fix"])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["error"] == "No macro has made a picture in this conversation yet."
+
+    def test_a_later_call_is_handed_an_earlier_ones_picture(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+        macro("krea.cat")
+        macro("krea.fix", kind="edit")
+        made(key, [call("krea.cat"), call("krea.fix", "x", picture="@step.1")],
+             named=["krea.cat", "krea.fix"])
+        jobs._work(jobs._next("forge"))
+        jobs._work(jobs._next("forge"))
+        assert forge.prepared[1]["picture"].size == (80, 64)
+
+    def test_a_job_forge_could_not_finish_fails_with_forges_words(self, key, monkeypatch):
+        Forge(monkeypatch, fail=RuntimeError("OOM"))
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        assert (job(found["id"])["state"], job(found["id"])["error"]) == ("failed", "OOM")
+
+    def test_a_job_stopped_while_forge_ran_it_is_cancelled(self, key, monkeypatch):
+        import mc_plus_forge
+
+        forge = Forge(monkeypatch)
+
+        def run(tab, args, task, stop):
+            stop.cancel()
+            raise mc_plus_forge.Stopped("Stopped before Forge began it.")
+
+        forge.run = run
+        monkeypatch.setattr(mc_plus_forge, "run", run)
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["state"] == "cancelled" and job(found["id"])["outputs"] == []
+
+    def test_a_tab_whose_generate_was_not_found(self, key, monkeypatch):
+        import mc_plus_forge
+
+        Forge(monkeypatch)
+        monkeypatch.setattr(mc_plus_forge, "wired", lambda tab: False)
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        assert "Restart Forge" in job(found["id"])["error"]
+
+    def test_a_macro_deleted_before_its_turn(self, key, monkeypatch):
+        Forge(monkeypatch)
+        record = macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        macros.delete(record["id"])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["error"] == "The macro @krea.cat is gone."
+
+
+class TestThePromptWrittenAgain:
+    def test_the_model_writes_it_with_the_guide_and_the_job_runs_that(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+        asked = []
+        monkeypatch.setattr(jobs, "_refine", lambda job, record, token: (asked.append(job["draft"])
+                                                                          or ("A ginger cat, 85mm", "")))
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "ginger cat")])
+        jobs._work(jobs._next("forge"))
+        assert asked == ["ginger cat"]
+        assert job(found["id"])["prompt"] == "A ginger cat, 85mm" and job(found["id"])["refine"] is False
+        assert forge.prepared[0]["prompt"] == "A ginger cat, 85mm"
+
+    def test_a_draft_that_ran_as_written_says_why(self, key, monkeypatch):
+        Forge(monkeypatch)
+        monkeypatch.setattr(jobs, "_refine", lambda job, record, token: (job["draft"], "the model failed"))
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "ginger cat")])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["prompt"] == "ginger cat"
+        assert job(found["id"])["note"] == "Its draft ran as written: the model failed."
+        assert jobs.get(found["id"])["note"] == "Its draft ran as written: the model failed."
+
+    def test_stopped_while_the_model_wrote(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+
+        def refine(job, record, token):
+            jobs._cancels[job["id"]]["job"].cancel()
+            return "x", ""
+
+        monkeypatch.setattr(jobs, "_refine", refine)
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["state"] == "cancelled" and forge.runs == []
+
+    def test_stopped_while_the_model_wrote_nothing_is_cancelled_not_failed(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+
+        def refine(job, record, token):
+            jobs._cancels[job["id"]]["job"].cancel()
+            return "", "the model took too long"
+
+        monkeypatch.setattr(jobs, "_refine", refine)
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "")])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["state"] == "cancelled" and forge.runs == []
+
+    def test_a_job_stopped_before_its_turn_came_is_never_run(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        taken = jobs._next("forge")
+        jobs._cancels[found["id"]]["job"].cancel()
+        jobs._work(taken)
+        assert job(found["id"])["state"] == "cancelled" and forge.runs == []
+
+    def test_no_words_at_all_is_no_run(self, key, monkeypatch):
+        forge = Forge(monkeypatch)
+        monkeypatch.setattr(jobs, "_refine", lambda job, record, token: ("", "the model wrote nothing"))
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "")])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["error"] == "No prompt was written for it." and forge.runs == []
+
+    def test_what_the_model_puts_round_a_prompt_is_taken_off(self):
+        assert jobs.clean_prompt('Prompt: "a cat on a mat"', False) == "a cat on a mat"
+        assert jobs.clean_prompt('<macro name="x">  a dog </macro>', False) == "a dog"
+        assert jobs.clean_prompt("```\nline one\nline two\n```", False) == "line one\nline two"
+        assert jobs.clean_prompt("Final prompt: one\n\ntwo", True) == "one two"
+        assert jobs.clean_prompt("“curly”", False) == "curly"
+        assert len(jobs.clean_prompt("x" * 9000, False)) == jobs.MAX_PROMPT
+
+
+class TestTheRefinePass:
+    def ask(self, monkeypatch, events=None, request=object(), slow=False):
+        import mc_llm_conversation_ops as ops
+
+        seen = {}
+        monkeypatch.setattr(ops, "plus_request", lambda key, instruction, tokens: (
+            seen.update(instruction=instruction, tokens=tokens) or request))
+
+        def conversation(request, token):
+            seen["token"] = token
+            if slow:
+                token.event.wait(5)
+                yield sessions.Event(sessions.CANCELLED, "")
+                return
+            yield from events
+
+        monkeypatch.setattr(sessions, "conversation", conversation)
+        return seen
+
+    def test_the_final_prompt_from_the_draft_and_the_guide(self, key, monkeypatch):
+        record = macro("krea.cat", guide="Describe the fur.")
+        seen = self.ask(monkeypatch, [sessions.Event(sessions.CHUNK, "A"),
+                                      sessions.Event(sessions.DONE, '"A tabby cat"')])
+        (found,) = made(key, [call("krea.cat", "tabby")])
+        assert jobs._refine(job(found["id"]), record, None) == ("A tabby cat", "")
+        assert "Describe the fur." in seen["instruction"] and "tabby" in seen["instruction"]
+        assert seen["tokens"] == jobs.REFINE_TOKENS
+
+    def test_a_video_prompt_is_one_line(self, key, monkeypatch):
+        record = macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        self.ask(monkeypatch, [sessions.Event(sessions.DONE, "a cat\nwalks")])
+        (found,) = made(key, [call("ltx.cat")])
+        assert jobs._refine(job(found["id"]), record, None) == ("a cat walks", "")
+
+    def test_a_model_that_fails_or_cannot_be_asked_leaves_the_draft(self, key, monkeypatch):
+        record = macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "tabby")])
+        self.ask(monkeypatch, [sessions.Event(sessions.FAILED, "no server")])
+        assert jobs._refine(job(found["id"]), record, None) == ("tabby", "no server")
+        self.ask(monkeypatch, request=None)
+        assert jobs._refine(job(found["id"]), record, None) == ("tabby", "the conversation could not be read")
+
+    def test_a_model_that_takes_too_long_is_stopped(self, key, monkeypatch):
+        record = macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "tabby")])
+        monkeypatch.setattr(jobs, "REFINE_LIMIT_SECONDS", 0.05)
+        seen = self.ask(monkeypatch, slow=True)
+        started = time.monotonic()
+        assert jobs._refine(job(found["id"]), record, None) == ("tabby", "the model took too long")
+        assert time.monotonic() - started < 3 and seen["token"].is_set()
+
+
+class TestTheSize:
+    def test_the_macros_own_size(self):
+        record = {"size": {"width": 640, "height": 960, "mode": "fixed"}, "target": "txt2img"}
+        assert jobs._size_for(record, {}) == {"width": 640, "height": 960}
+        assert jobs._size_for({"size": None, "target": "txt2img"}, {}) is None
+
+    def test_the_pictures_shape_at_the_macros_area_on_the_models_grid(self):
+        source = types.SimpleNamespace(size=(1600, 900))
+        forge = {"size": {"width": 1024, "height": 1024, "mode": "picture"}, "target": "img2img"}
+        width, height = jobs._size_for(forge, {"picture": source}).values()
+        assert width % 16 == 0 and height % 16 == 0
+        assert abs(width / height - 16 / 9) < 0.05 and abs(width * height - 1024 * 1024) < 40000
+        wangp = {"size": {"width": 832, "height": 480, "mode": "picture"}, "target": "wangp"}
+        width, height = jobs._size_for(wangp, {"first": types.SimpleNamespace(size=(480, 832))}).values()
+        assert width % 32 == 0 and height % 32 == 0 and height > width
+        # WanGP's grid is coarser than Forge's: a shape Forge would take at 752 by 528 is 768 by 544 there.
+        width, height = jobs._size_for(wangp, {"first": types.SimpleNamespace(size=(1000, 700))}).values()
+        assert (width, height) == (768, 544)
+
+    def test_a_shape_too_thin_is_held_to_the_sides_a_macro_may_have(self):
+        record = {"size": {"width": 512, "height": 512, "mode": "picture"}, "target": "txt2img"}
+        width, height = jobs._size_for(record, {"picture": types.SimpleNamespace(size=(10000, 10))}).values()
+        assert (width, height) == (macros.MAX_SIDE, macros.MIN_SIDE)
+
+
+class Mini:
+    """minipaint_neo.wangp.macros as Conversation+ reads it."""
+
+    def __init__(self, monkeypatch, phases, files=(), answer=None):
+        import mc_wangp
+
+        self.phases = list(phases)
+        self.files = list(files)
+        self.submitted, self.cancelled = [], []
+        self.answer = answer or {"ok": True, "job_id": "w-1"}
+        monkeypatch.setattr(mc_wangp, "macros_module", lambda: self)
+        monkeypatch.setattr(jobs, "WANGP_POLL_SECONDS", 0.01)
+
+    def submit(self, macro, prompt, images=None, size=None, loras=None):
+        self.submitted.append({"macro": macro, "prompt": prompt, "images": images, "size": size,
+                               "loras": loras})
+        return self.answer
+
+    def status(self, job_id):
+        phase = self.phases.pop(0) if len(self.phases) > 1 else self.phases[0]
+        return phase if isinstance(phase, dict) else {"found": True, "phase": phase}
+
+    def output_files(self, job_id):
+        return self.files
+
+    def cancel(self, job_id):
+        self.cancelled.append(job_id)
+        return {"ok": False}
+
+
+class TestAWanGPJob:
+    def test_a_video_from_a_first_frame(self, key, monkeypatch, tmp_path):
+        from PIL import Image
+
+        video = tmp_path / "clip.mp4"
+        video.write_bytes(b"not really a video")
+        mini = Mini(monkeypatch, [{"found": True, "phase": "queued"},
+                                  {"found": True, "phase": "running", "stage": "Step 3 / 8"},
+                                  "done"], [video])
+        macro("ltx.go", target="wangp", family="ltx23", kind="frame_video",
+              size={"width": 832, "height": 480}, loras=[{"name": "Slow", "weight": 1}])
+        mc_plus.keep_original("you.jpg", Image.new("RGB", (64, 64), "red"))
+        mc_plus.number_pictures(key, ["you.jpg"])
+        (found,) = made(key, [call("ltx.go", "it walks", first="@image.1")], named=["ltx.go"])
+        jobs._work(jobs._next("wangp"))
+        done = job(found["id"])
+        assert done["state"] == "done" and done["wangp_job"] == "w-1"
+        (sent,) = mini.submitted
+        assert sent["macro"] == {"snapshot": {"model_type": "ltx23"}, "target": {"model": "ltx23"},
+                                 "model": "ltx23"}
+        assert sent["prompt"] == "it walks" and sent["size"] == {"width": 832, "height": 480}
+        assert sent["images"]["start"].size == (64, 64) and "end" not in sent["images"]
+        assert sent["loras"] == [{"name": "Slow", "weight": 1.0}]
+        assert done["outputs"] == [{"kind": "video", "number": 1, "width": 832, "height": 480,
+                                    "type": "mp4"}]
+        assert mc_plus.state(key)["videos"] == {"plus:" + found["id"] + ":1": 1}
+
+    def test_a_picture_wangp_made_is_kept_as_a_picture_of_the_conversation(self, key, monkeypatch,
+                                                                         tmp_path):
+        frame = picture(tmp_path, "frame.png", (40, 30))
+        Mini(monkeypatch, ["done"], [frame])
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        (found,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        assert job(found["id"])["outputs"][0]["kind"] == "image"
+        assert job(found["id"])["outputs"][0]["number"] == 1
+
+    def test_what_wangp_refused_is_said_in_its_words(self, key, monkeypatch):
+        Mini(monkeypatch, ["done"], answer={"ok": False, "message": "WanGP is not running."})
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        (found,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        assert job(found["id"])["error"] == "WanGP is not running."
+
+    def test_a_job_wangp_failed_or_lost(self, key, monkeypatch):
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        Mini(monkeypatch, [{"found": True, "phase": "failed", "error": {"message": "Out of VRAM"}}])
+        (first,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        assert job(first["id"])["error"] == "Out of VRAM"
+        Mini(monkeypatch, [{"found": False}])
+        (second,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        assert job(second["id"])["error"] == "WanGP's queue no longer has the job."
+        Mini(monkeypatch, ["done"], [])
+        (third,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        assert job(third["id"])["error"] == "WanGP finished without a file."
+
+    def test_a_stopped_job_is_taken_out_of_wangps_queue(self, key, monkeypatch):
+        mini = Mini(monkeypatch, [{"found": True, "phase": "queued"}])
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        (found,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        taken = jobs._next("wangp")
+        worker = threading.Thread(target=jobs._work, args=(taken,))
+        worker.start()
+        for _ in range(200):
+            if job(found["id"])["wangp_job"]:
+                break
+            time.sleep(0.01)
+        jobs.cancel(found["id"])
+        worker.join(5)
+        assert job(found["id"])["state"] == "cancelled" and mini.cancelled == ["w-1"]
+
+    def test_without_mini_paints_half(self, key, monkeypatch):
+        import mc_wangp
+
+        monkeypatch.setattr(mc_wangp, "macros_module", lambda: None)
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        (found,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        assert "Update Mini Paint NEO" in job(found["id"])["error"]
+
+
+@pytest.fixture
+def conversation(data):
+    """A Conversation+ thread whose last reply calls two macros, saved as a reply is."""
+    from prompt_master.chat.history import ASSISTANT, USER, ChatStore
+
+    chats = ChatStore(data / "chats")
+    found = chats.new("Ada")
+    found.append(USER, "a cat, then make it night")
+    text = 'Here.\n<macro name="krea.cat">a cat</macro>\n<macro name="krea.fix" picture="@step.1">night</macro>\nDone?'
+    found.append(ASSISTANT, text)
+    key = Key(character="Ada", thread_id=found.identifier)
+    mc_plus.set_state(key, on=True)
+    macro("krea.cat")
+    macro("krea.fix", kind="edit")
+    ids = [jobs.new_id(), jobs.new_id()]
+    mc_plus.keep_jobs(found, text, ids)
+    chats.save(found)
+    jobs.create(key, mc_plus.calls(text), ids, named=["krea.cat", "krea.fix"])
+    return types.SimpleNamespace(chats=chats, key=key, ids=ids, text=text, thread=found)
+
+
+def reread(conversation):
+    return conversation.chats.load("Ada", conversation.thread.identifier)
+
+
+class TestWritingTheResult:
+    def test_each_result_goes_after_its_call_and_the_reply_keeps_its_jobs(self, conversation):
+        first, second = conversation.ids
+        with jobs._lock:
+            job(first)["outputs"] = [{"kind": "image", "number": 4}]
+            job(first)["prompt"] = "a tabby cat, 85mm"
+            jobs._end_locked(job(first), jobs.DONE)
+        assert jobs._write_result(job(first)) == "written"
+        text = reread(conversation).messages[-1].text
+        assert text == ('Here.\n<macro name="krea.cat">a tabby cat, 85mm</macro>\n'
+                        '[@image.4 made by @krea.cat]\n'
+                        '<macro name="krea.fix" picture="@step.1">night</macro>\nDone?')
+        with jobs._lock:
+            jobs._end_locked(job(second), jobs.CANCELLED)
+        assert jobs._write_result(job(second)) == "written"
+        thread = reread(conversation)
+        assert thread.messages[-1].text.endswith('night</macro>\n[@krea.fix was cancelled]\nDone?')
+        assert mc_plus.kept_jobs(thread) == {mc_plus.digest(thread.messages[-1].text): [first, second]}
+
+    def test_a_result_waits_while_a_reply_is_being_written_into_the_thread(self, conversation):
+        first, _ = conversation.ids
+        with jobs._lock:
+            jobs._end_locked(job(first), jobs.FAILED, "OOM")
+        chats = service.chats()
+        store_module.claim(chats, conversation.key, "op-busy", {"action": "send", "page_id": "p"})
+        try:
+            assert jobs._write_result(job(first)) == "busy"
+            assert jobs.write_pending() is True and job(first)["written"] is False
+        finally:
+            store_module.release(chats, conversation.key, "op-busy")
+        assert jobs.write_pending() is False and job(first)["written"] is True
+        assert "[@krea.cat did not run: OOM]" in reread(conversation).messages[-1].text
+
+    def test_a_result_given_up_after_an_hour_of_waiting(self, conversation, monkeypatch):
+        first, _ = conversation.ids
+        with jobs._lock:
+            jobs._end_locked(job(first), jobs.FAILED, "OOM")
+            job(first)["finished"] = time.time() - jobs.RESULT_LIMIT_SECONDS - 1
+        monkeypatch.setattr(jobs, "_write_result", lambda job: "busy")
+        assert jobs.write_pending() is False and job(first)["written"] is True
+
+    def test_a_reply_that_is_gone_takes_nothing(self, conversation):
+        first, _ = conversation.ids
+        thread = reread(conversation)
+        thread.messages[-1].versions = ["something else"]
+        conversation.chats.save(thread)
+        with jobs._lock:
+            jobs._end_locked(job(first), jobs.DONE)
+        assert jobs._write_result(job(first)) == "gone"
+        assert reread(conversation).messages[-1].text == "something else"
+
+    def test_a_result_is_written_once(self, conversation):
+        first, _ = conversation.ids
+        with jobs._lock:
+            jobs._end_locked(job(first), jobs.DISMISSED)
+        assert jobs.write_pending() is False
+        jobs.write_pending()
+        assert reread(conversation).messages[-1].text.count("[@krea.cat was not run]") == 1
+
+    def test_run_again_is_a_new_job_on_the_same_reply(self, conversation):
+        first, _ = conversation.ids
+        with jobs._lock:
+            job(first)["prompt"] = "a tabby cat"
+            jobs._end_locked(job(first), jobs.FAILED, "OOM")
+        fresh = jobs.again(first)
+        assert fresh["id"] != first and fresh["state"] == "queued" and fresh["refine"] is False
+        assert fresh["prompt"] == "a tabby cat" and fresh["step"] == 1
+        thread = reread(conversation)
+        assert mc_plus.kept_jobs(thread)[mc_plus.digest(conversation.text)] == \
+            conversation.ids + [fresh["id"]]
+        with pytest.raises(jobs.Refused, match="has not finished"):
+            jobs.again(fresh["id"])
+
+    def test_a_deleted_thread_takes_its_jobs_and_their_pictures(self, conversation, monkeypatch, data):
+        Forge(monkeypatch)
+        first, second = conversation.ids
+        jobs._work(jobs._next("forge"))
+        kept = data / jobs.OUTPUTS_DIRNAME / (first + "-1.png")
+        assert kept.is_file() and job(second)["state"] == "queued"
+        jobs.forget(conversation.key)
+        assert not kept.exists() and first not in jobs._jobs and second not in jobs._jobs
+        assert jobs.for_thread(conversation.key) == []
+
+
+class TestServed:
+    def test_a_picture_from_its_file_and_a_video_from_wangps(self, key, monkeypatch, tmp_path):
+        Forge(monkeypatch)
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        where, kind = jobs.served(found["id"], 1)
+        assert kind == "image/png" and where.name == found["id"] + "-1.png"
+        assert jobs.served(found["id"], 2) is None and jobs.served("jdeadbeefdeadbeef", 1) is None
+        video = tmp_path / "clip.webm"
+        video.write_bytes(b"x")
+        Mini(monkeypatch, ["done"], [video])
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        (clip,) = made(key, [call("ltx.cat")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        assert jobs.served(clip["id"], 1) == (video, "video/webm")

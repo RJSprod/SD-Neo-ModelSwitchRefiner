@@ -3353,12 +3353,13 @@ extensions independently unloading things from the same GPU is how you get a
 checkpoint evicted for an LLM that then evicts itself for the checkpoint. Model
 Chain already owns image residency, so it owns the LLM's too.
 
-### Five modes
+### Six modes
 
 | Mode | What it is |
 | --- | --- |
 | **Prompt Studio** | LTX video-prompt generation. Text-to-video and image-to-video, a positive and a negative prompt as two separate outputs, the smart-negative second pass, and the full control set — style, motion, camera, transition, POV, wardrobe, accent and strength, dialogue budget, extra speech, music, duration, FPS, dimensions, output format, lexicon, extra negative terms and seed. |
 | **Conversation** | Threaded chat with persistent histories, and per-message actions. Characters are files in a `characters/` folder in the layout oobabooga uses, so cards import and export; chats are documents filed per character. |
+| **Conversation+** | A conversation in which the model makes pictures in Forge and videos in WanGP by calling your **macros** -- a tab's settings kept under a name by Snapshot as macro -- and brings them back into the thread ([Conversation+](#conversation)). |
 | **MiniMax H3** | The prompt enhancer, as its own workflow. FL2VA and REF2VA variants, an optional reference frame that is captioned first and shown to you, and its own history. **System prompt**, under the variant, opens the writers' instructions in the editor every door shares (*The writers' instructions are kept here*, below): what is saved there is what this workspace writes under. |
 | **Krea 2** | Krea 2 image prompts, written by the local model from Krea's own prompt expansion instruction. Text alone, or text plus up to four reference images numbered by the slot they sit in — each one described first, in order, so that "the woman from image 2" survives the trip into the finished prompt. [Creative Mode](#krea-creative-mode) and its ten art-direction axes, shared with txt2img. Writes prompts; generates no images. Its own history. |
 | **Setup** | Every LLM choice there is ([The Setup](#the-setup)): the device it runs on, priced before anything running stops; the model, from the [managed backbone catalogue](#managed-backbones) or a file of your own, and the file each device runs; the required context and the caches; the prompt writers; sharing the cards with image generation and WanGP; the model folders, downloads and moves; and what is loaded now. The WebUI's Settings page keeps only whether this tab is shown. |
@@ -4908,6 +4909,86 @@ says the same and draws the same bar along its foot. Asking for the reports
 costs the reading nothing: they come in the stream the reply already uses, one
 after each batch llama-server reads.
 
+### Conversation+
+
+Conversation+ (2026-12-09) is a conversation in which the model makes pictures
+in Forge and videos in WanGP with your **macros**, and brings them back into the
+thread. It runs on the same local model, and Conversation works as it always
+did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
+
+**A very short tutorial**
+
+1. **Make a macro.** Load Krea 2 or MOSS-Image on **Txt2Img** and set the tab
+   up the way you like it. Then open the Forge Assistant's **⋯** menu and
+   choose **Snapshot as macro**. Give it a short name, like `krea.portrait`,
+   look over its guide, and press **Save macro**.
+   - Img2Img, or Txt2Img with ImageStitch on, makes an **edit** macro.
+   - WanGP on MiniMax H3, LTX 2.3 or LTX 2.5 makes a **video** macro.
+2. **Open Conversation+.** In LLM Studio, press **☰** and choose **Conversation+**.
+   Then press **Turn on Conversation+**, or **New Conversation+ thread**.
+3. **Ask for what you want.** For example, "a fox asleep in the snow, then make
+   it wake up". The model picks your macros and runs them in order.
+   - To pick the macro yourself, type `@` and choose one:
+     `@krea.portrait a fox asleep in the snow`.
+   - For an edit, or a video from a picture, attach the picture with the
+     paperclip, or name one the conversation already has (`@image.3`).
+4. **Watch the cards.** Each macro the reply runs is a card under it, with
+   Forge's progress and live preview, then the picture or the video. **Cancel**
+   stops a run and **Again** runs it once more.
+5. **Two switches over the conversation.**
+   - **Ask first:** a macro the model picks waits for **Run**, and you can
+     change its prompt first.
+   - **Pin:** one macro, used for every message in the thread.
+
+**Macros…** lists every macro. Edit one there (its name, what it is for, its
+prompt, size, LoRAs and guide) or delete it.
+
+**What a macro is.** It keeps everything a tab would hand Generate. For Forge
+that includes the checkpoint and the VAE/TE modules, so a macro runs on its own
+model whatever is loaded. For WanGP it is the settings WanGP records for the
+page's model. Only the name, a few words about it, its kind, its prompt
+(written by the model, or fixed), its size, its LoRAs and its guide can be
+changed.
+
+There are four kinds, the four kinds of request the model is told about:
+
+| Kind | Made from |
+|---|---|
+| a new image | Txt2Img |
+| an image edit | Img2Img, or Txt2Img with ImageStitch |
+| a new video | WanGP |
+| first frame to video | WanGP |
+
+**What the model is told.** A Conversation+ thread's system prompt ends with the
+list of your macros by kind, and how to call one. When nothing fits, the model
+says so and suggests Snapshot as macro; it never makes up a macro, and it asks
+for a picture a macro needs. A macro's **guide** (how its model wants to be
+prompted) is never in the system prompt, so editing a guide never breaks the
+cache. The guide goes with a message that names the macro or pins it, or
+reaches the model in a second, short question once it has picked the macro
+itself.
+
+**Five ways, all at once:**
+- name a macro with `@`, and it runs;
+- **Ask first**;
+- plain words, where the model picks and chains up to four calls a reply;
+- a fixed-prompt macro named alone, which is run without asking the model;
+- a pinned macro.
+
+**Where things run.** Forge's macros run as Generate runs, one at a time, on
+Forge's own queue and progress. WanGP's go into WanGP's queue through Mini Paint
+NEO, which must be updated to its Conversation+ half, with WanGP running. A
+picture never waits behind a video. The calls of one reply run in order, so
+"make a picture, then animate it" animates the picture that was made.
+
+**What it keeps.** A picture is numbered in its thread (`@image.N`) and kept
+whole beside the threads. Forge also saves it where your settings have
+Generate save. A video (`@video.N`) stays where WanGP put it.
+
+**The switch belongs to the thread.** A Conversation+ thread is Conversation+
+wherever a message is sent from. Only Conversation+ draws the cards; elsewhere
+the reply shows as the model wrote it.
+
 ### The Forge Assistant
 
 A floating panel, available from every workspace in Forge, that carries the
@@ -5422,7 +5503,9 @@ too, and a switch that fails says so in the status line instead of highlighting
 a workspace you are not in. The panel stays open across the switch.
 
 **The utility menu** — the **⋯** — is four groups, each headed by what its
-entries act on, and a **Cancel**:
+entries act on, and a **Cancel**. On Txt2Img, Img2Img and WanGP a fifth group
+follows Composer, **Macros**, with **Snapshot as macro**: it keeps the tab's settings as a
+macro for [Conversation+](#conversation).
 
 | Group | Entries |
 | --- | --- |
