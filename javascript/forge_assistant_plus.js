@@ -23,7 +23,13 @@
  * offers Snapshot as macro (`menuItems`), which reads the tab's settings -- Forge's
  * through a hidden button of LLM Studio's bound to what Generate is bound to
  * (mc_plus_forge), WanGP's through Mini Paint NEO -- and opens the same form to
- * name and save them.
+ * name and save them; and its Chat group, Conversation+ on or off for the thread
+ * (`threadItem`).
+ *
+ * The cards are not the room's alone (2026-12-09: a MOSS macro "did not generate an
+ * image or return one inline"): the panel and the WanGP studio draw a reply's calls
+ * by name and its cards too, each with a `Cards` of its own -- what it knows of the
+ * thread's jobs, asked after only while it is on screen.
  *
  * Nothing is held open (the user's "No live connections!"): every request has a
  * deadline, and a job's card is asked after every two seconds only while a job of
@@ -53,8 +59,13 @@
     const OVER = ["done", "failed", "cancelled", "dismissed", "not_started", "gone"];
     const ACTIVE = ["queued", "writing", "running"];
     const PLUS_MARK = "＋ ";
-    const CALL = /<macro\b([^<>]*?)(?:\/>|>([\s\S]*?)<\/macro\s*>)/gi;
-    const NAME_ATTR = /\bname\s*=\s*"([^"]*)"/i;
+    // A call as the server saves it (mc_plus.settle writes every call it reads this
+    // way): a body never runs over another call's opening, and a name may be
+    // quoted any way a model quotes it, or not at all, while a reply is written.
+    const CALL = /<macro\b([^<>]*?)(?:\/>|>((?:(?!<macro\b)[\s\S])*?)<\/macro\s*>)/gi;
+    const NAME_ATTR = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|[\u201c\u201d]([^\u201c\u201d]*)[\u201c\u201d]|[\u2018\u2019]([^\u2018\u2019]*)[\u2018\u2019]|([^\s"'\u201c\u201d\u2018\u2019<>\/]+))/i;
+    const TOOL_OPEN = /<tool_call>/i;
+    const OPEN_TAG = /<macro\b([^<>]*?)\/?>/gi;
     const RESULT_LINE = /^[ \t]*\[(?:@image\.\d+|@video\.\d+|@[a-z0-9][a-z0-9._-]*)\b[^\]\n]{0,400}\][ \t]*$/gim;
     const AT_QUERY = /(^|[\s(["'“])@([a-z0-9._-]{0,48})$/i;
     const SVG_NS = "http://www.w3.org/2000/svg";
@@ -151,35 +162,97 @@
         return keyOf(selection.character, selection.thread);
     }
 
+    /** The name a call's attributes give, however it is quoted; "" when none.
+     *  `open`: the tag has not ended yet, so a name with no quotes may still be
+     *  arriving and is not taken. */
+    function nameIn(attrs, open) {
+        const found = NAME_ATTR.exec(String(attrs || ""));
+        if (!found) return "";
+        for (let at = 1; at < found.length; at += 1) {
+            if (found[at] === undefined) continue;
+            if (open && at === found.length - 1) return "";
+            return found[at].trim().replace(/^@/, "");
+        }
+        return "";
+    }
+
     /** What a reply says, as it is shown: each call as the macro's name, and the
-     *  result lines left to the cards. A reply being written loses a call still
-     *  arriving, so markup never flickers through. */
+     *  result lines left to the cards. A call left open shows its name and its
+     *  words as they are -- the server closes it there once the reply is saved
+     *  (mc_plus.settle) -- and while a reply is being written the last call, or
+     *  tool call, is one still arriving, shown by its name alone, so markup never
+     *  flickers through. */
     function shownText(text, provisional) {
         let shown = String(text || "").replace(CALL, (whole, attrs) => {
-            const named = NAME_ATTR.exec(attrs || "");
-            return named ? "`@" + named[1].replace(/^@/, "") + "`" : "";
+            const named = nameIn(attrs);
+            return named ? "`@" + named + "`" : "";
         });
         shown = shown.replace(RESULT_LINE, "");
-        const open = shown.search(/<macro\b/i);
-        if (open !== -1) {
-            const named = NAME_ATTR.exec(shown.slice(open));
-            shown = shown.slice(0, open) + (named ? "`@" + named[1].replace(/^@/, "") + "`…" : "…");
-        } else if (provisional) {
-            const tail = /<(?:m(?:a(?:c(?:r(?:o)?)?)?)?)?$/i.exec(shown);
-            if (tail) shown = shown.slice(0, tail.index);
+        if (provisional) {
+            let open = -1;
+            const found = /<macro\b/gi;
+            for (let seen = found.exec(shown); seen; seen = found.exec(shown)) open = seen.index;
+            const tool = shown.search(TOOL_OPEN);
+            if (open !== -1 && open > tool) {
+                const ends = shown.indexOf(">", open);
+                const named = nameIn(ends === -1 ? shown.slice(open) : shown.slice(open, ends), ends === -1);
+                shown = shown.slice(0, open) + (named ? "`@" + named + "`…" : "…");
+            } else if (tool !== -1) {
+                shown = shown.slice(0, tool) + "…";
+            } else {
+                const tail = /<(?:m(?:a(?:c(?:r(?:o)?)?)?)?|t(?:o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?)?$/i.exec(shown);
+                if (tail) shown = shown.slice(0, tail.index);
+            }
         }
+        shown = shown.replace(OPEN_TAG, (whole, attrs) => {
+            const named = nameIn(attrs);
+            return named ? "`@" + named + "`" : "";
+        }).replace(/<macro\b[^<>]*$/i, "");
         return shown.replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trim();
+    }
+
+    /** A reply's words with neither its calls nor its result lines: what a prompt
+     *  box is handed from it (the panel's Send to prompt, the studio's Use). */
+    function promptText(text) {
+        return String(text || "").replace(CALL, "").replace(OPEN_TAG, "").replace(RESULT_LINE, "")
+            .replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trim();
     }
 
     /** The macros a reply calls, in order: what the cards are drawn for. */
     function callNames(text) {
         const names = [];
         String(text || "").replace(CALL, (whole, attrs) => {
-            const named = NAME_ATTR.exec(attrs || "");
-            if (named) names.push(named[1].replace(/^@/, "").toLowerCase());
+            const named = nameIn(attrs);
+            if (named) names.push(named.toLowerCase());
             return whole;
         });
         return names;
+    }
+
+    /** Whether the thread on screen is a Conversation+ thread. */
+    function plusOn(view) {
+        const conversation = view && view.conversation;
+        return !!(conversation && conversation.plus && conversation.plus.on);
+    }
+
+    /** Whether a message is shown with its calls by name: in a Conversation+
+     *  thread, and any reply that ran a macro. Anywhere else a call is only
+     *  words the model wrote, and shown as written. */
+    function showsMacros(view, row) {
+        if (plusOn(view)) return true;
+        return !!(row && Array.isArray(row.plus_jobs) && row.plus_jobs.length);
+    }
+
+    /** A message's words as a view of the conversation shows them. */
+    function wordsOf(view, row) {
+        const text = String((row && row.text) || "");
+        return showsMacros(view, row) ? shownText(text, !!(row && row.provisional)) : text;
+    }
+
+    /** A message's words as a prompt box takes them. */
+    function promptOf(view, row) {
+        const text = String((row && row.text) || "");
+        return showsMacros(view, row) ? promptText(text) : text;
     }
 
     /** The @ word being typed before the caret: `{query, start}`, or null. */
@@ -305,6 +378,588 @@
         return null;
     }
 
+    // -- a reply's cards, wherever the conversation is drawn ------------------------------- //
+    //
+    // The room, the Forge Assistant's panel and the WanGP studio each keep one of these for
+    // the conversation they draw: a card in every reply for each macro it called -- what it
+    // is doing, its prompt (to change and Run when the thread asks first), what it made,
+    // Cancel while it runs and Again once it is over, a Forge run's progress and live
+    // preview -- and the number a picture of yours goes by on your message. What each knows
+    // of the thread's jobs is its own, asked after only while it is on screen and one of
+    // them runs. Its place tells it the rest:
+    //
+    //   doc()               the document its nodes are made in
+    //   store()             the conversation's store
+    //   shown()             whether the place is on screen now
+    //   bubbles()           every message drawn: [{node, row}], `row` null while it is written
+    //   holder(node, make)  {box, host}: where a bubble's cards, or a picture's number, go,
+    //                       made when `make`; `host` is what is taken out when nothing goes
+    //   tell(text, kind)    the place's status line
+    //   drawn()             the cards changed a bubble's size
+
+    function Cards(owner) {
+        this.owner = owner || {};
+        this.jobs = new Map();
+        this.idsByKey = new Map();
+        this.busyByKey = new Map();
+        this.live = new Map();
+        this.edits = new Map();
+        this.seenActive = new Set();
+        this.goneTries = new Map();
+        this.drawnCards = new Map();
+        this.view = null;
+        this.pollTimer = 0;
+        this.progressTimer = 0;
+        this.polling = false;
+        this.progressing = false;
+        this.refreshTimers = [];
+        this.catalogAsked = false;
+    }
+
+    Cards.prototype.ask = function (name) {
+        const hook = this.owner[name];
+        if (typeof hook !== "function") return undefined;
+        const rest = Array.prototype.slice.call(arguments, 1);
+        try {
+            return hook.apply(this.owner, rest);
+        } catch (error) {
+            console.warn("Conversation+: a view's " + name + " failed", error);
+            return undefined;
+        }
+    };
+
+    Cards.prototype.shown = function () {
+        return !!this.ask("shown");
+    };
+
+    Cards.prototype.store = function () {
+        return this.ask("store") || theStore();
+    };
+
+    Cards.prototype.tell = function (text, kind) {
+        if (typeof this.owner.tell === "function") this.ask("tell", text, kind);
+        else logged(text, kind);
+    };
+
+    /** The view the place drew: its jobs taken in, its cards drawn, and asked after
+     *  while one of them runs. */
+    Cards.prototype.draw = function (view) {
+        if (!view) return;
+        this.view = view;
+        this.merge(view);
+        this.paint();
+        this.schedule();
+    };
+
+    /** On screen again: asked after once, for a Conversation+ thread or one whose
+     *  replies ran macros, and then while a job runs. */
+    Cards.prototype.wake = function () {
+        const view = this.view;
+        if (!view) return;
+        if (plusOn(view) || this.idsOf().length) this.poll();
+        else this.schedule();
+    };
+
+    /** Off screen: nothing is asked until it is back. */
+    Cards.prototype.sleep = function () {
+        if (this.pollTimer) window.clearTimeout(this.pollTimer);
+        if (this.progressTimer) window.clearTimeout(this.progressTimer);
+        this.pollTimer = 0;
+        this.progressTimer = 0;
+    };
+
+    /** The place is gone: its cards with it. What is known of the jobs is kept. */
+    Cards.prototype.reset = function () {
+        this.sleep();
+        this.refreshTimers.forEach((timer) => window.clearTimeout(timer));
+        this.refreshTimers = [];
+        this.drawnCards = new Map();
+        this.live = new Map();
+        this.view = null;
+    };
+
+    Cards.prototype.idsOf = function () {
+        return this.view ? (this.idsByKey.get(viewKey(this.view)) || []) : [];
+    };
+
+    Cards.prototype.mergeJob = function (job) {
+        if (!job || !job.id) return false;
+        const had = this.jobs.get(job.id);
+        if (had && job.state !== "gone" && (Number(had.seq) || 0) > (Number(job.seq) || 0)) return false;
+        if (had && JSON.stringify(had) === JSON.stringify(job)) return false;
+        this.jobs.set(job.id, job);
+        if (isActive(job) || job.state === "proposed") this.seenActive.add(job.id);
+        else if (isOver(job) && this.seenActive.has(job.id)) {
+            this.seenActive.delete(job.id);
+            this.live.delete(job.id);
+            this.afterJob();
+        }
+        return true;
+    };
+
+    Cards.prototype.merge = function (view) {
+        const plus = view.conversation && view.conversation.plus;
+        const key = viewKey(view);
+        const ids = new Set(this.idsByKey.get(key) || []);
+        ((view.conversation && view.conversation.messages) || []).forEach((row) => {
+            (row.plus_jobs || []).forEach((id) => ids.add(id));
+        });
+        this.idsByKey.set(key, Array.from(ids));
+        if (plus && plus.jobs) {
+            Object.keys(plus.jobs).forEach((id) => this.mergeJob(plus.jobs[id]));
+        }
+        if (plus && plus.busy !== undefined) this.busyByKey.set(key, !!plus.busy);
+        // What a card says a macro is, from the macros' list: read once, and the
+        // cards drawn again when it comes.
+        if (ids.size && !catalog.at && !this.catalogAsked) {
+            this.catalogAsked = true;
+            loadCatalog(false).then(() => {
+                if (this.view) this.paint();
+            }).catch(() => {
+                this.catalogAsked = false;
+            });
+        }
+    };
+
+    /** A job has just ended: the reply its result line went into is read again
+     *  -- now, and a little later, as the writer may have had to wait. */
+    Cards.prototype.afterJob = function () {
+        const store = this.store();
+        if (!store || typeof store.refresh !== "function") return;
+        this.refreshTimers.forEach((timer) => window.clearTimeout(timer));
+        this.refreshTimers = AFTER_JOB_MS.map((ms) => window.setTimeout(() => {
+            try {
+                const done = store.refresh();
+                if (done && typeof done.catch === "function") done.catch(() => null);
+            } catch (error) { /* the next look brings it */ }
+        }, ms));
+    };
+
+    Cards.prototype.needsPoll = function () {
+        if (!this.view) return false;
+        if (this.busyByKey.get(viewKey(this.view))) return true;
+        return this.idsOf().some((id) => isActive(this.jobs.get(id)) || this.starting(id));
+    };
+
+    /** A job a reply names that the server did not have when it was asked: one the
+     *  reply's end has not made yet, asked after GONE_TRIES times before it is
+     *  taken for one no longer kept. */
+    Cards.prototype.starting = function (id) {
+        const job = this.jobs.get(id);
+        if (job && job.state !== "gone") return false;
+        return (this.goneTries.get(id) || 0) < GONE_TRIES;
+    };
+
+    Cards.prototype.schedule = function () {
+        if (!this.shown()) return;
+        if (!this.pollTimer && !this.polling && this.needsPoll()) {
+            this.pollTimer = window.setTimeout(() => {
+                this.pollTimer = 0;
+                this.poll();
+            }, JOBS_EVERY_MS);
+        }
+        if (!this.progressTimer && !this.progressing && this.forgeRunning().length) {
+            this.progressTimer = window.setTimeout(() => {
+                this.progressTimer = 0;
+                this.progress();
+            }, PROGRESS_EVERY_MS);
+        }
+    };
+
+    /** Ask after the thread's jobs once: what each is doing now. */
+    Cards.prototype.poll = function () {
+        const view = this.view;
+        const selection = (view && view.selection) || {};
+        if (!this.shown() || this.polling || !selection.character || !selection.thread) {
+            return Promise.resolve(false);
+        }
+        const key = viewKey(view);
+        this.polling = true;
+        const path = "/jobs?character=" + encodeURIComponent(selection.character)
+            + "&thread=" + encodeURIComponent(selection.thread);
+        return api(path, {deadline: REQUEST_MS}).then((found) => {
+            const ids = new Set(this.idsByKey.get(key) || []);
+            let changed = false;
+            (found.jobs || []).forEach((job) => {
+                ids.add(job.id);
+                if (this.mergeJob(job)) changed = true;
+            });
+            ids.forEach((id) => {
+                const job = this.jobs.get(id);
+                if (!job || job.state === "gone") {
+                    this.goneTries.set(id, (this.goneTries.get(id) || 0) + 1);
+                    if (!this.starting(id)) changed = true;
+                }
+            });
+            this.idsByKey.set(key, Array.from(ids));
+            this.busyByKey.set(key, !!found.busy);
+            if (changed && this.view) this.paint();
+            return true;
+        }).catch(() => false).then((done) => {
+            this.polling = false;
+            this.schedule();
+            return done;
+        });
+    };
+
+    Cards.prototype.forgeRunning = function () {
+        return this.idsOf().map((id) => this.jobs.get(id))
+            .filter((job) => job && job.state === "running" && job.lane === "forge" && job.task);
+    };
+
+    /** Forge's own progress for a macro's run: how far, how long, and its live
+     *  preview, from the route Forge's progress bar asks. */
+    Cards.prototype.progress = function () {
+        const running = this.forgeRunning();
+        if (!this.shown() || this.progressing || !running.length) return Promise.resolve(false);
+        this.progressing = true;
+        const asked = running.map((job) => {
+            const live = this.live.get(job.id) || {};
+            const controller = typeof AbortController === "function" ? new AbortController() : null;
+            const timer = window.setTimeout(() => {
+                if (controller) controller.abort();
+            }, PROGRESS_MS);
+            return fetch(basePath() + "/internal/progress", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({id_task: job.task, id_live_preview: live.idPreview === undefined
+                    ? -1 : live.idPreview, live_preview: true}),
+                signal: controller ? controller.signal : undefined,
+            }).then((response) => (response.ok ? response.json() : null)).then((found) => {
+                if (!found) return;
+                const now = Object.assign({}, live, {
+                    share: typeof found.progress === "number" ? found.progress : live.share,
+                    eta: typeof found.eta === "number" ? found.eta : null,
+                    text: found.queued ? String(found.textinfo || "Waiting for Forge…") : "",
+                });
+                if (found.live_preview) {
+                    now.preview = found.live_preview;
+                    now.idPreview = found.id_live_preview;
+                } else if (typeof found.id_live_preview === "number" && found.id_live_preview >= 0) {
+                    now.idPreview = found.id_live_preview;
+                }
+                this.live.set(job.id, now);
+                this.paintLive(job.id);
+            }).catch(() => null).then(() => window.clearTimeout(timer));
+        });
+        return Promise.all(asked).then(() => {
+            this.progressing = false;
+            this.schedule();
+            return true;
+        });
+    };
+
+    /** A card in every reply for each macro it called, and the number a picture of
+     *  yours goes by on your message. A card is made again only when its job
+     *  changed: a picture already shown stays as it is. */
+    Cards.prototype.paint = function () {
+        const view = this.view;
+        const doc = this.ask("doc");
+        if (!view || !doc) return;
+        const bubbles = this.ask("bubbles") || [];
+        const drawn = new Map();
+        let moved = false;
+        bubbles.forEach((entry) => {
+            const node = entry && entry.node;
+            const row = entry && entry.row;
+            if (!node || !row) return;
+            if (row.role === "user") {
+                if (this.paintBadge(node, row, doc)) moved = true;
+                return;
+            }
+            const ids = Array.isArray(row.plus_jobs) ? row.plus_jobs : [];
+            if (!ids.length) {
+                if (this.unhold(node)) moved = true;
+                return;
+            }
+            const place = this.ask("holder", node, true);
+            if (!place || !place.box) return;
+            const box = place.box;
+            const wanted = ids.map((id) => {
+                const known = this.jobs.get(id) || {id, state: "gone", outputs: []};
+                const job = known.state === "gone" && this.starting(id)
+                    ? Object.assign({}, known, {starting: true}) : known;
+                const key = cardKey(job);
+                const kept = this.drawnCards.get(id);
+                const card = kept && kept.key === key && kept.node.ownerDocument === doc
+                    ? kept.node : this.card(job, doc);
+                this.paintLabel(card, job, doc);
+                drawn.set(id, {node: card, key});
+                return card;
+            });
+            Array.prototype.slice.call(box.children).forEach((child) => {
+                if (wanted.indexOf(child) !== -1) return;
+                box.removeChild(child);
+                moved = true;
+            });
+            wanted.forEach((card, at) => {
+                if (box.children[at] === card) return;
+                box.insertBefore(card, box.children[at] || null);
+                moved = true;
+            });
+        });
+        this.drawnCards = drawn;
+        drawn.forEach((entry, id) => this.paintLive(id));
+        if (moved) this.ask("drawn");
+    };
+
+    /** Nothing of Conversation+'s in this bubble. */
+    Cards.prototype.unhold = function (node) {
+        const place = this.ask("holder", node, false);
+        const host = place && place.host;
+        if (!host || !host.parentNode) return false;
+        host.parentNode.removeChild(host);
+        return true;
+    };
+
+    Cards.prototype.paintBadge = function (node, row, doc) {
+        const number = Number(row.plus_picture) || 0;
+        if (!number) return this.unhold(node);
+        const place = this.ask("holder", node, true);
+        if (!place || !place.box) return false;
+        const text = "@image." + number;
+        let badge = place.box.querySelector(".badge");
+        let moved = false;
+        if (!badge) {
+            badge = make(doc, "span", "badge");
+            place.box.appendChild(badge);
+            moved = true;
+        }
+        if (badge.textContent !== text) {
+            badge.textContent = text;
+            badge.title = "Name this picture in a message as " + text;
+        }
+        return moved;
+    };
+
+    Cards.prototype.card = function (job, doc) {
+        const card = make(doc, "div", "job");
+        card.dataset.job = cssId(job.id);
+        card.dataset.state = job.state || "";
+        const head = make(doc, "div", "job-head");
+        head.appendChild(make(doc, "span", "job-name", job.macro ? "@" + job.macro : "A macro"));
+        const state = make(doc, "span", "job-state", job.state === "gone"
+            ? (job.starting ? "Starting…" : "No longer kept")
+            : (job.status && !isOver(job) ? job.status : job.state_text || job.state));
+        head.appendChild(state);
+        card.appendChild(head);
+
+        const prompt = String(job.prompt || job.draft || "");
+        if (job.state === "proposed") {
+            const box = make(doc, "textarea", "job-prompt");
+            box.rows = 3;
+            box.setAttribute("data-job-prompt", job.id);
+            box.setAttribute("aria-label", "The prompt @" + job.macro + " will run");
+            box.value = this.edits.has(job.id) ? this.edits.get(job.id) : prompt;
+            box.disabled = !!job.fixed;
+            if (job.refine && !this.edits.has(job.id)) {
+                box.placeholder = "The model writes its prompt from this draft when you press Run";
+            }
+            box.addEventListener("input", () => this.edits.set(job.id, box.value));
+            // Ctrl+Enter is Run here, and never Forge's Generate behind the
+            // conversation (Forge's script.js presses it from the document).
+            box.addEventListener("keydown", (event) => {
+                if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
+                event.preventDefault();
+                event.stopPropagation();
+                this.act(job.id, "run");
+            });
+            card.appendChild(box);
+            if (job.fixed) card.appendChild(make(doc, "div", "job-note", "A fixed prompt: it runs as it is."));
+            else if (job.refine) {
+                card.appendChild(make(doc, "div", "job-note", "A draft: Run writes it out by the macro's "
+                    + "guide first. Change it and Run runs your words as they are."));
+            }
+        } else if (prompt) {
+            const words = make(doc, "details", "job-words");
+            words.appendChild(make(doc, "summary", "", job.fixed ? "Its fixed prompt" : "Its prompt"));
+            words.appendChild(make(doc, "div", "job-words-text", prompt));
+            card.appendChild(words);
+        }
+
+        const media = make(doc, "div", "job-media");
+        (job.outputs || []).forEach((output) => media.appendChild(this.output(output, doc)));
+        card.appendChild(media);
+        const meter = make(doc, "div", "job-meter");
+        meter.appendChild(make(doc, "span", "job-fill"));
+        meter.hidden = true;
+        card.appendChild(meter);
+        if (job.error && (job.state === "failed" || job.state === "not_started")) {
+            card.appendChild(make(doc, "div", "job-error", job.error));
+        }
+        // Why it ran as it did: a call the reply did not make, run from your
+        // message, or a draft run as written when the macro's guide could not
+        // be applied (mc_plus_jobs).
+        if (job.note && job.state !== "proposed") card.appendChild(make(doc, "div", "job-note", job.note));
+
+        const acts = make(doc, "div", "job-acts");
+        const act = (name, text, title, primary) => {
+            const node = button(doc, "job-act" + (primary ? " primary" : ""), text, title);
+            node.setAttribute("data-job-act", name);
+            node.setAttribute("data-job", job.id);
+            node.addEventListener("click", () => {
+                if (!node.disabled) this.act(job.id, name);
+            });
+            acts.appendChild(node);
+        };
+        if (job.state === "proposed") {
+            act("run", "Run", "Run @" + job.macro + " with this prompt (Ctrl+Enter)", true);
+            act("dismiss", "Not now", "Leave it unrun; the model is told so");
+        } else if (isActive(job)) {
+            act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
+        } else if (isOver(job) && job.state !== "gone" && !job.starting) {
+            act("again", "Again", "Run it once more, with the prompt it ran");
+        }
+        if (acts.firstChild) card.appendChild(acts);
+        return card;
+    };
+
+    /** What the macro is -- its model and its kind, from the macros' list --
+     *  written into its card in place: the list may come after the card. */
+    Cards.prototype.paintLabel = function (card, job, doc) {
+        const what = jobLabel(job);
+        let node = card.querySelector(".job-what");
+        if (!what) {
+            if (node) node.parentNode.removeChild(node);
+            return;
+        }
+        if (!node) {
+            const name = card.querySelector(".job-name");
+            if (!name) return;
+            node = make(doc, "span", "job-what");
+            name.parentNode.insertBefore(node, name.nextSibling);
+        }
+        if (node.textContent !== what) node.textContent = what;
+    };
+
+    /** What a job made: a picture, or a video to play here. */
+    Cards.prototype.output = function (output, doc) {
+        const video = output.kind === "video";
+        const figure = make(doc, "figure", "job-out" + (video ? " video" : ""));
+        const caption = make(doc, "figcaption", "", "@" + (video ? "video." : "image.") + (output.number || "?"));
+        const missing = () => {
+            if (figure.classList.contains("missing")) return;
+            figure.classList.add("missing");
+            while (figure.firstChild) figure.removeChild(figure.firstChild);
+            figure.appendChild(make(doc, "span", "note", video ? "Video unavailable" : "Picture unavailable"));
+            figure.appendChild(caption);
+        };
+        const store = this.store();
+        if (!output.url || !store || typeof store.picture !== "function") {
+            missing();
+            return figure;
+        }
+        const shown = make(doc, video ? "video" : "img");
+        if (video) {
+            shown.controls = true;
+            shown.preload = "metadata";
+            shown.playsInline = true;
+            shown.loop = true;
+        } else {
+            shown.alt = "@image." + (output.number || "");
+        }
+        if (output.width && output.height) {
+            shown.setAttribute("width", String(output.width));
+            shown.setAttribute("height", String(output.height));
+        }
+        shown.addEventListener("error", missing);
+        figure.appendChild(shown);
+        figure.appendChild(caption);
+        store.picture(output.url).then((made) => {
+            if (shown.parentNode) shown.src = made;
+        }, missing);
+        return figure;
+    };
+
+    /** A Forge run's progress and live preview, painted into its card in place. */
+    Cards.prototype.paintLive = function (id) {
+        const entry = this.drawnCards.get(id);
+        const card = entry && entry.node;
+        if (!card) return;
+        const live = this.live.get(id);
+        const job = this.jobs.get(id);
+        const running = !!job && job.state === "running";
+        const meter = card.querySelector(".job-meter");
+        const media = card.querySelector(".job-media");
+        let preview = media && media.querySelector(".job-preview");
+        if (!live || !running) {
+            if (meter) meter.hidden = true;
+            if (preview) preview.parentNode.removeChild(preview);
+            return;
+        }
+        if (meter && typeof live.share === "number") {
+            meter.hidden = false;
+            meter.firstChild.style.width = Math.round(Math.min(Math.max(live.share, 0), 1) * 1000) / 10 + "%";
+        }
+        const state = card.querySelector(".job-state");
+        if (state) {
+            let text = live.text || "";
+            if (!text && typeof live.share === "number") {
+                text = Math.round(live.share * 100) + "%";
+                if (typeof live.eta === "number" && live.eta > 0) text += " · about " + Math.ceil(live.eta) + " s left";
+            }
+            if (text && state.textContent !== text) state.textContent = text;
+        }
+        if (live.preview && media && !(job.outputs || []).length) {
+            if (!preview) {
+                preview = make(card.ownerDocument, "img", "job-preview");
+                preview.alt = "Forge's live preview";
+                media.appendChild(preview);
+            }
+            if (preview.getAttribute("src") !== live.preview) preview.setAttribute("src", live.preview);
+        }
+    };
+
+    /** Run, Not now, Cancel or Again, pressed on a card. */
+    Cards.prototype.act = function (id, action) {
+        const job = this.jobs.get(id);
+        if (!job || !action) return Promise.resolve(false);
+        const entry = this.drawnCards.get(id);
+        const card = entry && entry.node;
+        const body = {};
+        if (action === "run") {
+            const box = card && card.querySelector(".job-prompt");
+            const typed = box ? box.value : this.edits.get(id);
+            const draft = String(job.prompt || job.draft || "");
+            if (typeof typed === "string" && typed.trim() && typed !== draft) body.prompt = typed;
+        }
+        const acts = card ? Array.prototype.slice.call(card.querySelectorAll("[data-job-act]")) : [];
+        acts.forEach((node) => { node.disabled = true; });
+        return api("/jobs/" + encodeURIComponent(id) + "/" + action, {json: body}).then((found) => {
+            if (action === "run") this.edits.delete(id);
+            if (found && found.job) this.mergeJob(found.job);
+            if (action === "again" || action === "dismiss") this.afterJob();
+            this.paint();
+            if ((action === "again" || action === "run") && this.view) {
+                this.busyByKey.set(viewKey(this.view), true);
+                this.schedule();
+            }
+            return true;
+        }).catch((error) => {
+            this.tell(failure(error, "That could not be done."), "warn");
+            acts.forEach((node) => { node.disabled = false; });
+            return false;
+        });
+    };
+
+    function cssId(id) {
+        return String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
+    }
+
+    /** What a card was drawn from: a card is made again when this changes. */
+    function cardKey(job) {
+        return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.status || "", job.error || "",
+                               job.prompt || "", job.note || "",
+                               (job.outputs || []).map((output) => output.url || "")]);
+    }
+
+    function jobLabel(job) {
+        const family = catalog.families[job.family] || "";
+        const kind = catalog.kinds[job.kind] || "";
+        return [family, kind].filter(Boolean).join(" · ");
+    }
+
     // -- the room's view --------------------------------------------------------------- //
 
     let PlusClass = null;
@@ -319,22 +974,10 @@
 
         function Plus(source) {
             Base.call(this, source);
-            this.jobs = new Map();
-            this.idsByKey = new Map();
-            this.busyByKey = new Map();
-            this.live = new Map();
-            this.edits = new Map();
-            this.seenActive = new Set();
-            this.goneTries = new Map();
             this.plusThreads = new Set();
             this.plusCharacter = null;
             this.pending = null;
             this.shown = false;
-            this.pollTimer = 0;
-            this.progressTimer = 0;
-            this.polling = false;
-            this.progressing = false;
-            this.refreshTimers = [];
             this.at = null;
             this.atRows = [];
             this.atIndex = 0;
@@ -378,7 +1021,7 @@
         };
 
         Plus.prototype.close = function () {
-            this.stopTimers();
+            if (this.cards) this.cards.reset();
             if (this.catalogListener) catalog.listeners.delete(this.catalogListener);
             this.catalogListener = null;
             if (this.unsubscribe) {
@@ -414,15 +1057,6 @@
             return wasOpen;
         };
 
-        Plus.prototype.stopTimers = function () {
-            if (this.pollTimer) window.clearTimeout(this.pollTimer);
-            if (this.progressTimer) window.clearTimeout(this.progressTimer);
-            this.pollTimer = 0;
-            this.progressTimer = 0;
-            this.refreshTimers.forEach((timer) => window.clearTimeout(timer));
-            this.refreshTimers = [];
-        };
-
         /** On screen: the room laid out in the window, the page showing. */
         Plus.prototype.watchShown = function () {
             const room = this.room;
@@ -455,11 +1089,9 @@
             this.shown = now;
             const store = this.store();
             if (store && typeof store.setPlusShown === "function") store.setPlusShown(now);
+            const cards = this.plusCards();
             if (!now) {
-                if (this.pollTimer) window.clearTimeout(this.pollTimer);
-                if (this.progressTimer) window.clearTimeout(this.progressTimer);
-                this.pollTimer = 0;
-                this.progressTimer = 0;
+                if (cards) cards.sleep();
                 return;
             }
             if (store && typeof store.look === "function") {
@@ -470,7 +1102,18 @@
             }
             loadCatalog(false).catch(() => null);
             this.loadPlusThreads(true);
-            this.poll();
+            if (cards) cards.wake();
+        };
+
+        /** The cards' word for on screen: the room's own. */
+        Plus.prototype.cardsShown = function () {
+            return !!this.shown;
+        };
+
+        /** A message sent from the room turns its thread into a Conversation+
+         *  thread, unless its switch was turned off by hand (mc_plus.adopt). */
+        Plus.prototype.submitExtra = function () {
+            return {payload: {plus: true}};
         };
 
         // -- building -------------------------------------------------------------- //
@@ -480,7 +1123,7 @@
             const doc = this.doc;
             const nodes = this.nodes;
             const style = make(doc, "style");
-            style.textContent = PLUS_STYLE;
+            style.textContent = ROOM_STYLE;
             this.root.appendChild(style);
             nodes.shell.setAttribute("aria-label", "Conversation+");
             nodes.shell.classList.add("plus");
@@ -586,12 +1229,6 @@
                     ? event.target.closest("[data-at]") : null;
                 if (row) this.chooseAt(Number(row.getAttribute("data-at")));
             });
-            this.on(nodes.transcript, "input", (event) => {
-                const box = event.target;
-                if (box && box.getAttribute && box.getAttribute("data-job-prompt")) {
-                    this.edits.set(box.getAttribute("data-job-prompt"), box.value);
-                }
-            });
         };
 
         function switchNode(doc, text, title) {
@@ -612,7 +1249,6 @@
 
         Plus.prototype.render = function (view) {
             if (!this.root || !view) return;
-            this.mergeView(view);
             base.render.call(this, view);
             this.renderPlus(view);
         };
@@ -657,8 +1293,6 @@
             nodes.askNode.classList.toggle("off", !plus.on);
             this.renderPin(plus, thread && !busy && plus.on);
             this.renderBanner(view, plus, thread);
-            this.renderCards(view);
-            this.schedule();
         };
 
         Plus.prototype.renderPin = function (plus, enabled) {
@@ -687,9 +1321,13 @@
             const nodes = this.nodes;
             let text = "";
             let offer = [];
-            if (thread && !plus.on) {
-                text = "This thread is a plain conversation. Turn Conversation+ on and the model can make "
-                    + "pictures and videos here with your macros.";
+            if (thread && !plus.on && plus.kept_off) {
+                text = "Conversation+ is off for this thread, so a message sent here is answered as an "
+                    + "ordinary one. Naming one of your macros turns it on again.";
+                offer = ["turnOn", "freshPlus"];
+            } else if (thread && !plus.on) {
+                text = "This thread is a plain conversation until you send a message here: Conversation+ "
+                    + "turns on for it then, and the model can make pictures and videos with your macros.";
                 offer = ["turnOn", "freshPlus"];
             } else if (thread && catalog.at && !catalog.macros.length) {
                 text = "No macros yet. On Txt2Img, Img2Img or WanGP, open the Forge Assistant's ⋯ menu "
@@ -704,444 +1342,7 @@
             });
         };
 
-        // -- the jobs ------------------------------------------------------------------ //
-
-        Plus.prototype.mergeJob = function (job) {
-            if (!job || !job.id) return false;
-            const had = this.jobs.get(job.id);
-            if (had && job.state !== "gone" && (Number(had.seq) || 0) > (Number(job.seq) || 0)) return false;
-            if (had && JSON.stringify(had) === JSON.stringify(job)) return false;
-            this.jobs.set(job.id, job);
-            if (isActive(job) || job.state === "proposed") this.seenActive.add(job.id);
-            else if (isOver(job) && this.seenActive.has(job.id)) {
-                this.seenActive.delete(job.id);
-                this.live.delete(job.id);
-                this.afterJob();
-            }
-            return true;
-        };
-
-        Plus.prototype.mergeView = function (view) {
-            const plus = view.conversation && view.conversation.plus;
-            const key = viewKey(view);
-            const ids = new Set(this.idsByKey.get(key) || []);
-            ((view.conversation && view.conversation.messages) || []).forEach((row) => {
-                (row.plus_jobs || []).forEach((id) => ids.add(id));
-            });
-            this.idsByKey.set(key, Array.from(ids));
-            if (plus && plus.jobs) {
-                Object.keys(plus.jobs).forEach((id) => this.mergeJob(plus.jobs[id]));
-            }
-            if (plus && plus.busy !== undefined) this.busyByKey.set(key, !!plus.busy);
-        };
-
-        /** A job has just ended: the reply its result line went into is read again
-         *  -- now, and a little later, as the writer may have had to wait. */
-        Plus.prototype.afterJob = function () {
-            const store = this.store();
-            if (!store || typeof store.refresh !== "function") return;
-            this.refreshTimers.forEach((timer) => window.clearTimeout(timer));
-            this.refreshTimers = AFTER_JOB_MS.map((ms) => window.setTimeout(() => {
-                try {
-                    const done = store.refresh();
-                    if (done && typeof done.catch === "function") done.catch(() => null);
-                } catch (error) { /* the next look brings it */ }
-            }, ms));
-        };
-
-        Plus.prototype.needsPoll = function () {
-            if (!this.view) return false;
-            const key = viewKey(this.view);
-            if (this.busyByKey.get(key)) return true;
-            return (this.idsByKey.get(key) || []).some((id) => isActive(this.jobs.get(id)) || this.starting(id));
-        };
-
-        /** A job a reply names that the server did not have when it was asked: one the
-         *  reply's end has not made yet, asked after GONE_TRIES times before it is
-         *  taken for one no longer kept. */
-        Plus.prototype.starting = function (id) {
-            const job = this.jobs.get(id);
-            if (job && job.state !== "gone") return false;
-            return (this.goneTries.get(id) || 0) < GONE_TRIES;
-        };
-
-        Plus.prototype.schedule = function () {
-            if (!this.root || !this.shown) return;
-            if (!this.pollTimer && !this.polling && this.needsPoll()) {
-                this.pollTimer = window.setTimeout(() => {
-                    this.pollTimer = 0;
-                    this.poll();
-                }, JOBS_EVERY_MS);
-            }
-            if (!this.progressTimer && !this.progressing && this.forgeRunning().length) {
-                this.progressTimer = window.setTimeout(() => {
-                    this.progressTimer = 0;
-                    this.progress();
-                }, PROGRESS_EVERY_MS);
-            }
-        };
-
-        /** Ask after the thread's jobs once: what each is doing now. */
-        Plus.prototype.poll = function () {
-            const view = this.view;
-            const selection = (view && view.selection) || {};
-            if (!this.root || !this.shown || this.polling || !selection.character || !selection.thread) {
-                return Promise.resolve(false);
-            }
-            const key = viewKey(view);
-            this.polling = true;
-            const path = "/jobs?character=" + encodeURIComponent(selection.character)
-                + "&thread=" + encodeURIComponent(selection.thread);
-            return api(path, {deadline: REQUEST_MS}).then((found) => {
-                const ids = new Set(this.idsByKey.get(key) || []);
-                let changed = false;
-                (found.jobs || []).forEach((job) => {
-                    ids.add(job.id);
-                    if (this.mergeJob(job)) changed = true;
-                });
-                ids.forEach((id) => {
-                    const job = this.jobs.get(id);
-                    if (!job || job.state === "gone") {
-                        this.goneTries.set(id, (this.goneTries.get(id) || 0) + 1);
-                        if (!this.starting(id)) changed = true;
-                    }
-                });
-                this.idsByKey.set(key, Array.from(ids));
-                this.busyByKey.set(key, !!found.busy);
-                if (changed && this.view) this.renderCards(this.view);
-                return true;
-            }).catch(() => false).then((done) => {
-                this.polling = false;
-                this.schedule();
-                return done;
-            });
-        };
-
-        Plus.prototype.forgeRunning = function () {
-            if (!this.view) return [];
-            const key = viewKey(this.view);
-            return (this.idsByKey.get(key) || []).map((id) => this.jobs.get(id))
-                .filter((job) => job && job.state === "running" && job.lane === "forge" && job.task);
-        };
-
-        /** Forge's own progress for a macro's run: how far, how long, and its live
-         *  preview, from the route Forge's progress bar asks. */
-        Plus.prototype.progress = function () {
-            const running = this.forgeRunning();
-            if (!this.root || !this.shown || this.progressing || !running.length) return Promise.resolve(false);
-            this.progressing = true;
-            const asked = running.map((job) => {
-                const live = this.live.get(job.id) || {};
-                const controller = typeof AbortController === "function" ? new AbortController() : null;
-                const timer = window.setTimeout(() => {
-                    if (controller) controller.abort();
-                }, PROGRESS_MS);
-                return fetch(basePath() + "/internal/progress", {
-                    method: "POST",
-                    credentials: "same-origin",
-                    headers: {"Content-Type": "application/json"},
-                    body: JSON.stringify({id_task: job.task, id_live_preview: live.idPreview === undefined
-                        ? -1 : live.idPreview, live_preview: true}),
-                    signal: controller ? controller.signal : undefined,
-                }).then((response) => (response.ok ? response.json() : null)).then((found) => {
-                    if (!found) return;
-                    const now = Object.assign({}, live, {
-                        share: typeof found.progress === "number" ? found.progress : live.share,
-                        eta: typeof found.eta === "number" ? found.eta : null,
-                        text: found.queued ? String(found.textinfo || "Waiting for Forge…") : "",
-                    });
-                    if (found.live_preview) {
-                        now.preview = found.live_preview;
-                        now.idPreview = found.id_live_preview;
-                    } else if (typeof found.id_live_preview === "number" && found.id_live_preview >= 0) {
-                        now.idPreview = found.id_live_preview;
-                    }
-                    this.live.set(job.id, now);
-                    this.paintLive(job.id);
-                }).catch(() => null).then(() => window.clearTimeout(timer));
-            });
-            return Promise.all(asked).then(() => {
-                this.progressing = false;
-                this.schedule();
-                return true;
-            });
-        };
-
-        // -- the cards ------------------------------------------------------------------- //
-
-        /** A card in every reply for each macro it called, and the number a picture of
-         *  yours goes by on your message. */
-        Plus.prototype.renderCards = function (view) {
-            const transcript = this.nodes.transcript;
-            if (!transcript || !view) return;
-            Array.prototype.forEach.call(transcript.children, (bubble) => {
-                const index = Number(bubble.dataset.index);
-                const row = this.rowAt(index);
-                if (!row || bubble.classList.contains("provisional")) return;
-                if (row.role === "user") {
-                    this.paintBadge(bubble, row);
-                    return;
-                }
-                const ids = row.plus_jobs || [];
-                let holder = bubble.querySelector(":scope > .jobs");
-                if (!ids.length) {
-                    if (holder) holder.parentNode.removeChild(holder);
-                    return;
-                }
-                if (!holder) {
-                    holder = make(this.doc, "div", "jobs");
-                    const actions = bubble.querySelector(":scope > .actions");
-                    bubble.insertBefore(holder, actions || null);
-                }
-                const wanted = [];
-                ids.forEach((id) => {
-                    const known = this.jobs.get(id) || {id, state: "gone", outputs: []};
-                    const job = known.state === "gone" && this.starting(id)
-                        ? Object.assign({}, known, {starting: true}) : known;
-                    let card = holder.querySelector(":scope > [data-job=\"" + cssId(id) + "\"]");
-                    const drawn = cardKey(job);
-                    if (!card || card.dataset.drawn !== drawn) {
-                        const made = this.card(job);
-                        made.dataset.drawn = drawn;
-                        if (card) holder.replaceChild(made, card);
-                        card = made;
-                    }
-                    wanted.push(card);
-                });
-                Array.prototype.slice.call(holder.children).forEach((node) => {
-                    if (wanted.indexOf(node) === -1) holder.removeChild(node);
-                });
-                wanted.forEach((node, at) => {
-                    if (holder.children[at] !== node) holder.insertBefore(node, holder.children[at] || null);
-                });
-                wanted.forEach((node) => this.paintLive(node.dataset.job));
-            });
-            if (this.following) this.pin();
-        };
-
-        function cssId(id) {
-            return String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
-        }
-
-        function cardKey(job) {
-            return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.status || "", job.error || "", job.prompt || "",
-                                   (job.outputs || []).map((output) => output.url || "")]);
-        }
-
-        Plus.prototype.paintBadge = function (bubble, row) {
-            let badge = bubble.querySelector(":scope > .badge");
-            const number = Number(row.plus_picture) || 0;
-            if (!number) {
-                if (badge) badge.parentNode.removeChild(badge);
-                return;
-            }
-            const text = "@image." + number;
-            if (!badge) {
-                badge = make(this.doc, "span", "badge");
-                badge.title = "Name this picture in a message as " + text;
-                bubble.appendChild(badge);
-            }
-            if (badge.textContent !== text) badge.textContent = text;
-        };
-
-        Plus.prototype.label = function (job) {
-            const family = catalog.families[job.family] || "";
-            const kind = catalog.kinds[job.kind] || "";
-            return [family, kind].filter(Boolean).join(" · ");
-        };
-
-        Plus.prototype.card = function (job) {
-            const doc = this.doc;
-            const card = make(doc, "div", "job");
-            card.dataset.job = cssId(job.id);
-            card.dataset.state = job.state || "";
-            const head = make(doc, "div", "job-head");
-            head.appendChild(make(doc, "span", "job-name", job.macro ? "@" + job.macro : "A macro"));
-            const what = this.label(job);
-            if (what) head.appendChild(make(doc, "span", "job-what", what));
-            const state = make(doc, "span", "job-state", job.state === "gone"
-                ? (job.starting ? "Starting…" : "No longer kept")
-                : (job.status && !isOver(job) ? job.status : job.state_text || job.state));
-            head.appendChild(state);
-            card.appendChild(head);
-
-            const prompt = String(job.prompt || job.draft || "");
-            if (job.state === "proposed") {
-                const box = make(doc, "textarea", "job-prompt");
-                box.rows = 3;
-                box.setAttribute("data-job-prompt", job.id);
-                box.setAttribute("aria-label", "The prompt @" + job.macro + " will run");
-                box.value = this.edits.has(job.id) ? this.edits.get(job.id) : prompt;
-                box.disabled = !!job.fixed;
-                if (job.refine && !this.edits.has(job.id)) {
-                    box.placeholder = "The model writes its prompt from this draft when you press Run";
-                }
-                card.appendChild(box);
-                if (job.fixed) card.appendChild(make(doc, "div", "job-note", "A fixed prompt: it runs as it is."));
-                else if (job.refine) {
-                    card.appendChild(make(doc, "div", "job-note", "A draft: Run writes it out by the macro's "
-                        + "guide first. Change it and Run runs your words as they are."));
-                }
-            } else if (prompt) {
-                const words = make(doc, "details", "job-words");
-                words.appendChild(make(doc, "summary", "", job.fixed ? "Its fixed prompt" : "Its prompt"));
-                words.appendChild(make(doc, "div", "job-words-text", prompt));
-                card.appendChild(words);
-            }
-
-            const media = make(doc, "div", "job-media");
-            (job.outputs || []).forEach((output) => media.appendChild(this.output(output)));
-            card.appendChild(media);
-            const meter = make(doc, "div", "job-meter");
-            meter.appendChild(make(doc, "span", "job-fill"));
-            meter.hidden = true;
-            card.appendChild(meter);
-            if (job.error && (job.state === "failed" || job.state === "not_started")) {
-                card.appendChild(make(doc, "div", "job-error", job.error));
-            }
-            // Why its draft ran as the model first wrote it, when the macro's guide
-            // could not be applied (mc_plus_jobs._work).
-            if (job.note && job.state !== "proposed") card.appendChild(make(doc, "div", "job-note", job.note));
-
-            const acts = make(doc, "div", "job-acts");
-            const act = (name, text, title, primary) => {
-                const node = button(doc, "job-act" + (primary ? " primary" : ""), text, title);
-                node.setAttribute("data-job-act", name);
-                node.setAttribute("data-job", job.id);
-                acts.appendChild(node);
-            };
-            if (job.state === "proposed") {
-                act("run", "Run", "Run @" + job.macro + " with this prompt", true);
-                act("dismiss", "Not now", "Leave it unrun; the model is told so");
-            } else if (isActive(job)) {
-                act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
-            } else if (isOver(job) && job.state !== "gone" && !job.starting) {
-                act("again", "Again", "Run it once more, with the prompt it ran");
-            }
-            if (acts.firstChild) card.appendChild(acts);
-            return card;
-        };
-
-        /** What a job made: a picture, or a video to play here. */
-        Plus.prototype.output = function (output) {
-            const doc = this.doc;
-            const video = output.kind === "video";
-            const figure = make(doc, "figure", "job-out" + (video ? " video" : ""));
-            const caption = make(doc, "figcaption", "", "@" + (video ? "video." : "image.") + (output.number || "?"));
-            const missing = () => {
-                if (figure.classList.contains("missing")) return;
-                figure.classList.add("missing");
-                while (figure.firstChild) figure.removeChild(figure.firstChild);
-                figure.appendChild(make(doc, "span", "note", video ? "Video unavailable" : "Picture unavailable"));
-                figure.appendChild(caption);
-            };
-            const store = this.store();
-            if (!output.url || !store || typeof store.picture !== "function") {
-                missing();
-                return figure;
-            }
-            const shown = make(doc, video ? "video" : "img");
-            if (video) {
-                shown.controls = true;
-                shown.preload = "metadata";
-                shown.playsInline = true;
-                shown.loop = true;
-            } else {
-                shown.alt = "@image." + (output.number || "");
-            }
-            if (output.width && output.height) {
-                shown.setAttribute("width", String(output.width));
-                shown.setAttribute("height", String(output.height));
-            }
-            shown.addEventListener("error", missing);
-            figure.appendChild(shown);
-            figure.appendChild(caption);
-            store.picture(output.url).then((made) => {
-                if (shown.parentNode) shown.src = made;
-            }, missing);
-            return figure;
-        };
-
-        /** A Forge run's progress and live preview, painted into its card in place. */
-        Plus.prototype.paintLive = function (id) {
-            const live = this.live.get(id);
-            const transcript = this.nodes.transcript;
-            if (!transcript || !id) return;
-            const card = transcript.querySelector("[data-job=\"" + cssId(id) + "\"]");
-            if (!card) return;
-            const job = this.jobs.get(id);
-            const running = !!job && job.state === "running";
-            const meter = card.querySelector(".job-meter");
-            const media = card.querySelector(".job-media");
-            let preview = media && media.querySelector(".job-preview");
-            if (!live || !running) {
-                if (meter) meter.hidden = true;
-                if (preview) preview.parentNode.removeChild(preview);
-                return;
-            }
-            if (meter && typeof live.share === "number") {
-                meter.hidden = false;
-                meter.firstChild.style.width = Math.round(Math.min(Math.max(live.share, 0), 1) * 1000) / 10 + "%";
-            }
-            const state = card.querySelector(".job-state");
-            if (state) {
-                let text = live.text || "";
-                if (!text && typeof live.share === "number") {
-                    text = Math.round(live.share * 100) + "%";
-                    if (typeof live.eta === "number" && live.eta > 0) text += " · about " + Math.ceil(live.eta) + " s left";
-                }
-                if (text && state.textContent !== text) state.textContent = text;
-            }
-            if (live.preview && media && !(job.outputs || []).length) {
-                if (!preview) {
-                    preview = make(this.doc, "img", "job-preview");
-                    preview.alt = "Forge's live preview";
-                    media.appendChild(preview);
-                }
-                if (preview.getAttribute("src") !== live.preview) preview.setAttribute("src", live.preview);
-            }
-        };
-
-        /** Run, Not now, Cancel or Again, pressed on a card. */
-        Plus.prototype.jobAct = function (id, action) {
-            const job = this.jobs.get(id);
-            if (!job || !action) return Promise.resolve(false);
-            const body = {};
-            if (action === "run") {
-                const box = this.nodes.transcript.querySelector("[data-job-prompt=\"" + cssId(id) + "\"]");
-                const typed = box ? box.value : this.edits.get(id);
-                const draft = String(job.prompt || job.draft || "");
-                if (typeof typed === "string" && typed.trim() && typed !== draft) body.prompt = typed;
-            }
-            const acts = this.nodes.transcript.querySelectorAll("[data-job=\"" + cssId(id) + "\"][data-job-act]");
-            Array.prototype.forEach.call(acts, (node) => { node.disabled = true; });
-            return api("/jobs/" + encodeURIComponent(id) + "/" + action, {json: body}).then((found) => {
-                if (action === "run") this.edits.delete(id);
-                if (found && found.job) this.mergeJob(found.job);
-                if (action === "again" || action === "dismiss") this.afterJob();
-                if (this.view) this.renderCards(this.view);
-                if (action === "again" || action === "run") {
-                    this.busyByKey.set(viewKey(this.view), true);
-                    this.schedule();
-                }
-                return true;
-            }).catch((error) => {
-                this.tell(failure(error, "That could not be done."), "warn");
-                Array.prototype.forEach.call(acts, (node) => { node.disabled = false; });
-                return false;
-            });
-        };
-
         // -- a reply's words and its one action ------------------------------------------- //
-
-        Plus.prototype.bubble = function (row, acts) {
-            return base.bubble.call(this, Object.assign({}, row, {text: shownText(row.text, row.provisional)}), acts);
-        };
-
-        Plus.prototype.updateBubble = function (node, row) {
-            return base.updateBubble.call(this, node,
-                                          Object.assign({}, row, {text: shownText(row.text, row.provisional)}));
-        };
 
         Plus.prototype.actions = function (row) {
             const doc = this.doc;
@@ -1153,25 +1354,8 @@
             return bar;
         };
 
-        Plus.prototype.copy = function (row) {
-            return base.copy.call(this, Object.assign({}, row, {text: shownText(row && row.text)}));
-        };
-
         Plus.prototype.use = function () {
             return Promise.resolve(false);
-        };
-
-        Plus.prototype.tapTranscript = function (event) {
-            const target = event.target;
-            if (target && typeof target.closest === "function") {
-                const act = target.closest("[data-job-act]");
-                if (act) {
-                    if (!act.disabled) this.jobAct(act.getAttribute("data-job"), act.getAttribute("data-job-act"));
-                    return;
-                }
-                if (target.closest(".jobs, .badge")) return;
-            }
-            base.tapTranscript.call(this, event);
         };
 
         // -- the thread's switches --------------------------------------------------------- //
@@ -1243,7 +1427,8 @@
                 return;
             }
             if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
-            const rows = atMatches(found.query, catalog.macros, referencesOf(this.view, this.jobs));
+            const rows = atMatches(found.query, catalog.macros,
+                                   referencesOf(this.view, this.cards ? this.cards.jobs : new Map()));
             if (!rows.length) {
                 this.closeAt();
                 return;
@@ -1334,9 +1519,9 @@
         return Plus;
     }
 
-    // -- the room's own style (in its shadow root, after the studio's) ------------------------ //
+    // -- the room's own style (in its shadow root, after the studio's and the cards') ------------- //
 
-    const PLUS_STYLE = [
+    const ROOM_STYLE = [
         ".studio.plus { gap: 6px; }",
         ".head .macros { height: 32px; }",
         ".plusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 0 0 auto;",
@@ -1367,7 +1552,7 @@
         "  padding: 8px 10px; border-radius: 10px; font-size: 0.9em;",
         "  border: 1px dashed var(--border-color-primary, currentColor); }",
         ".banner-text { flex: 1 1 18em; min-width: 0; }",
-        ".banner-act, .job-act, .clip { cursor: pointer; border-radius: 999px;",
+        ".banner-act, .clip { cursor: pointer; border-radius: 999px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--button-secondary-background-fill, transparent); }",
         ".banner-act { min-height: 30px; padding: 2px 12px; }",
@@ -1384,13 +1569,21 @@
         ".at-row.reference .at-name { font-weight: 500; }",
         ".at-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
         "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
-        ".badge { display: inline-block; margin-top: 0.4em; padding: 1px 8px; border-radius: 999px;",
+    ].join("\n");
+
+    // -- the cards' style: in the room's shadow root, the studio's, and one of each
+    //    panel bubble's own, so it says everything a card needs and nothing else ------------ //
+
+    const CARD_STYLE = [
+        ".jobs { display: flex; flex-direction: column; gap: 8px; margin-top: 0.6em; }",
+        ".jobs, .jobs * { box-sizing: border-box; }",
+        ".jobs[hidden], .jobs [hidden] { display: none !important; }",
+        ".badge { align-self: flex-start; display: inline-block; padding: 1px 8px; border-radius: 999px;",
         "  font-size: 0.8em; border: 1px solid var(--border-color-primary, currentColor);",
         "  color: var(--body-text-color-subdued, inherit); }",
-        ".jobs { display: flex; flex-direction: column; gap: 8px; margin-top: 0.6em; }",
         ".job { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 12px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
-        "  background: var(--background-fill-primary, transparent); }",
+        "  background: var(--background-fill-primary, transparent); line-height: 1.4; }",
         ".job[data-state=\"failed\"], .job[data-state=\"not_started\"] {",
         "  border-color: var(--color-orange-600, currentColor); }",
         ".job-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }",
@@ -1402,7 +1595,7 @@
         "  color: var(--body-text-color, inherit); }",
         ".job-prompt { width: 100%; min-height: 4.5em; resize: vertical; padding: 6px 8px; line-height: 1.4;",
         "  border-radius: 8px; border: 1px solid var(--border-color-primary, currentColor);",
-        "  background: var(--input-background-fill, transparent); }",
+        "  background: var(--input-background-fill, transparent); font: inherit; color: inherit; }",
         ".job-prompt:focus { outline: none; border-color: var(--color-accent, currentColor); }",
         ".job-note { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
         ".job-words summary { cursor: pointer; font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
@@ -1421,8 +1614,11 @@
         ".job-fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",
         ".job-error { font-size: 0.88em; color: var(--color-orange-600, inherit); }",
         ".job-acts { display: flex; flex-wrap: wrap; gap: 6px; }",
-        ".job-act { min-height: 30px; padding: 2px 14px; font-size: 0.9em; }",
+        ".job-act { min-height: 30px; padding: 2px 14px; font: inherit; font-size: 0.9em; color: inherit;",
+        "  cursor: pointer; border-radius: 999px; border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); }",
         ".job-act.primary { font-weight: 600; border-color: var(--color-accent, currentColor); }",
+        ".job-act:disabled { cursor: default; opacity: 0.5; }",
     ].join("\n");
 
     // -- the macros manager ---------------------------------------------------------------- //
@@ -1807,6 +2003,49 @@
         return items;
     }
 
+    /** The ⋯ menu's Chat group: Conversation+ on or off for the thread the panel is
+     *  on -- naming a macro turns it on by itself, and this is how it is turned
+     *  off again. Null while the panel is on no thread. */
+    function threadItem(shell) {
+        const store = theStore();
+        const view = store && typeof store.snapshot === "function" ? store.snapshot() : null;
+        const selection = (view && view.selection) || {};
+        if (!shell || !view || !view.conversation || !selection.character || !selection.thread) return null;
+        const on = plusOn(view);
+        const item = docButton("forge-assistant-menu-item forge-assistant-plus-switch", "Conversation+");
+        item.setAttribute("role", "menuitemcheckbox");
+        item.setAttribute("aria-checked", String(on));
+        item.title = on ? "Stop the model making pictures and videos in this thread"
+            : "Let the model make pictures and videos in this thread with your macros";
+        item.addEventListener("click", () => {
+            if (typeof shell.closeMenu === "function") shell.closeMenu();
+            setThreadPlus({character: selection.character, thread: selection.thread}, !on, shell);
+        });
+        return item;
+    }
+
+    /** A thread's switch, set from outside the room: saved, the conversation read
+     *  again, and said on the panel's line. */
+    function setThreadPlus(selection, on, shell) {
+        const say = (words, kind) => {
+            if (shell && typeof shell.tell === "function") shell.tell(words, kind);
+            else logged(words, kind);
+        };
+        return api("/thread", {json: {character: selection.character, thread: selection.thread, on: !!on}})
+            .then(() => {
+                const store = theStore();
+                return Promise.resolve(store && typeof store.refresh === "function" ? store.refresh() : null)
+                    .catch(() => null).then(() => {
+                        say(on ? "Conversation+ is on for this thread." : "Conversation+ is off for this thread.",
+                            "info");
+                        return true;
+                    });
+            }).catch((error) => {
+                say(failure(error, "That could not be changed."), "warn");
+                return false;
+            });
+    }
+
     function fieldOf(id) {
         const app = typeof gradioApp === "function" ? gradioApp() : document;
         const holder = (app && typeof app.querySelector === "function" ? app : document).querySelector("#" + id)
@@ -1900,8 +2139,8 @@
                     if (manager && !manager.closed && typeof manager.redraw === "function") manager.redraw();
                     const shell = NS.shell;
                     if (made && shell && typeof shell.tell === "function") {
-                        shell.tell("@" + made.name + " is saved. Name it in Conversation+, or let the model "
-                            + "choose it.", "info");
+                        shell.tell("@" + made.name + " is saved. Name it in a message and it runs; in a "
+                            + "Conversation+ thread the model may choose it too.", "info");
                     }
                     return made;
                 });
@@ -1977,11 +2216,19 @@
 
     NS.plus = {
         menuItems,
+        threadItem,
         snapshot,
         openManager,
         current,
         look,
+        Cards,
+        CARD_STYLE,
         shownText,
+        promptText,
+        wordsOf,
+        promptOf,
+        plusOn,
+        showsMacros,
         callNames,
         atQuery,
         atMatches,

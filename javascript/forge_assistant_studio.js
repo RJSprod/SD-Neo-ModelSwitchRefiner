@@ -240,6 +240,9 @@
         this.sending = false;
         this.observers = [];
         this.listeners = [];
+        // Conversation+'s cards (forge_assistant_plus.js, `NS.plus.Cards`): made
+        // when first wanted, since that file may be missing.
+        this.cards = null;
     }
 
     Studio.prototype.store = function () {
@@ -294,6 +297,7 @@
     Studio.prototype.close = function () {
         if (this.timer) window.clearInterval(this.timer);
         this.timer = 0;
+        if (this.cards) this.cards.reset();
         if (this.unsubscribe) {
             try {
                 this.unsubscribe();
@@ -342,6 +346,12 @@
         const style = make(doc, "style");
         style.textContent = STYLE;
         root.appendChild(style);
+        // A reply's macro cards, as Conversation+ draws them (`renderCards`).
+        if (NS.plus && typeof NS.plus.CARD_STYLE === "string") {
+            const cards = make(doc, "style");
+            cards.textContent = NS.plus.CARD_STYLE;
+            root.appendChild(cards);
+        }
 
         const shell = make(doc, "section", "studio");
         shell.setAttribute("aria-label", "Conversation");
@@ -512,6 +522,7 @@
         this.view = view;
         this.renderHead(view);
         this.renderTranscript(view);
+        this.renderCards(view);
         this.renderStatus(view);
         this.renderAttached(view);
         this.renderComposer(view);
@@ -592,9 +603,11 @@
             if (row.role === "assistant" && !row.provisional) newest = row.index;
         });
         const revision = conversation.conversation && conversation.conversation.revision;
-        const fingerprint = JSON.stringify([revision, newest, this.opened,
+        // Whether a reply's calls show by name (Conversation+) is part of what was drawn.
+        const macros = !!(NS.plus && typeof NS.plus.plusOn === "function" && NS.plus.plusOn(view));
+        const fingerprint = JSON.stringify([revision, newest, this.opened, macros,
             rows.map((row) => [row.index, row.role, row.text, row.active, !!row.provisional,
-                               row.thinking || "", !!row.attachment])]);
+                               row.thinking || "", !!row.attachment, (row.plus_jobs || []).join(",")])]);
         if (fingerprint !== this.lastRendered) {
             this.lastRendered = fingerprint;
             const stamp = epoch + ":" + revision + ":";
@@ -638,7 +651,7 @@
         const fold = typeof NS.thinkingFold === "function" ? NS.thinkingFold(row) : null;
         if (fold) node.appendChild(fold);
         const text = make(doc, "div", "forge-assistant-text text");
-        text.innerHTML = drawWords(row.text);
+        text.innerHTML = drawWords(this.wordsOf(row));
         node.appendChild(text);
         if (row.provisional) node.classList.add("provisional");
         if (row.attachment) node.appendChild(this.figure(row.attachment));
@@ -667,8 +680,84 @@
             const made = NS.thinkingFold(row);
             if (made) node.insertBefore(made, text || node.firstChild);
         }
-        if (text) text.innerHTML = drawWords(row.text);
+        if (text) text.innerHTML = drawWords(this.wordsOf(row));
         node.classList.toggle("provisional", !!row.provisional);
+    };
+
+    /** A message's words as they are shown: in a Conversation+ thread, and in a
+     *  reply that ran a macro, its calls by name and its result lines left to
+     *  the cards (forge_assistant_plus.js); anywhere else as written. */
+    Studio.prototype.wordsOf = function (row) {
+        const plus = NS.plus;
+        if (plus && typeof plus.wordsOf === "function") return plus.wordsOf(this.view, row);
+        return String((row && row.text) || "");
+    };
+
+    /** A message's words as WanGP's prompt takes them: no call, no result line. */
+    Studio.prototype.promptWords = function (row) {
+        const plus = NS.plus;
+        if (plus && typeof plus.promptOf === "function") return plus.promptOf(this.view, row);
+        return String((row && row.text) || "");
+    };
+
+    // -- Conversation+'s cards ------------------------------------------------- //
+    //
+    // A reply that ran a macro shows a card for it here as Conversation+'s own
+    // room does (2026-12-09: a MOSS macro "did not generate an image or return
+    // one inline"): what the macro is doing, what it made, Cancel and Again.
+    // The cards are forge_assistant_plus.js's; this says where they go.
+
+    Studio.prototype.plusCards = function () {
+        if (this.cards) return this.cards;
+        const plus = NS.plus;
+        if (!plus || typeof plus.Cards !== "function") return null;
+        this.cards = new plus.Cards({
+            doc: () => this.doc,
+            store: () => this.store(),
+            shown: () => this.cardsShown(),
+            bubbles: () => this.cardBubbles(),
+            holder: (node, wanted) => this.cardHolder(node, wanted),
+            tell: (text, kind) => this.tell(text, kind),
+            drawn: () => {
+                if (this.following) this.pin();
+            },
+        });
+        return this.cards;
+    };
+
+    Studio.prototype.renderCards = function (view) {
+        const cards = this.plusCards();
+        if (!cards) return;
+        try {
+            cards.draw(view);
+        } catch (error) {
+            console.warn("Forge Assistant: Conversation+'s cards could not be drawn", error);
+        }
+    };
+
+    /** On screen: the studio shows, and so does the page. */
+    Studio.prototype.cardsShown = function () {
+        return !!(this.root && this.doc && this.doc.visibilityState !== "hidden");
+    };
+
+    Studio.prototype.cardBubbles = function () {
+        const transcript = this.nodes.transcript;
+        if (!transcript) return [];
+        return Array.prototype.map.call(transcript.children, (node) => ({
+            node,
+            row: node.classList.contains("provisional") ? null : this.rowAt(Number(node.dataset.index)),
+        }));
+    };
+
+    /** A bubble's box for its cards, after its words and before its actions. */
+    Studio.prototype.cardHolder = function (node, wanted) {
+        let box = Array.prototype.find.call(node.children, (child) => child.classList.contains("jobs")) || null;
+        if (!box && wanted) {
+            box = make(this.doc, "div", "jobs");
+            const actions = Array.prototype.find.call(node.children, (child) => child.classList.contains("actions"));
+            node.insertBefore(box, actions || null);
+        }
+        return box ? {box, host: box} : null;
     };
 
     /** A message's picture, fetched by the store with the page's key; a
@@ -728,7 +817,7 @@
             else this.use(row, act.dataset.act === "go");
             return;
         }
-        if (target.closest("summary, a, button, img, figure")) return;
+        if (target.closest("summary, a, button, img, figure, .jobs")) return;
         const bubble = target.closest(".bubble.reply");
         if (!bubble) return;
         const index = Number(bubble.dataset.index);
@@ -1105,7 +1194,7 @@
                 return false;
             }
             if (plan.note) this.tell(plan.note, plan.kind);
-            return Promise.resolve(store.submit()).then((outcome) => {
+            return Promise.resolve(store.submit(this.submitExtra(view))).then((outcome) => {
                 if (outcome && outcome.ok) {
                     if (plan.picture) this.sent.set(key, {src: plan.picture.src, pictured: plan.pictured + 1});
                     if (this.nodes.input && !(store.draft && store.draft(key).text)) {
@@ -1139,6 +1228,12 @@
             if (this.view) this.paintSend(this.store().snapshot());
             return done;
         });
+    };
+
+    /** What a message sent from here says besides its words: nothing here;
+     *  Conversation+'s room says it was sent from there. */
+    Studio.prototype.submitExtra = function () {
+        return undefined;
     };
 
     // -- threads -------------------------------------------------------------------- //
@@ -1189,7 +1284,7 @@
             this.tell("WanGP's page is not ready to take a prompt.", "warn");
             return Promise.resolve(false);
         }
-        const prompt = promptOf(row && row.text);
+        const prompt = promptOf(this.promptWords(row));
         if (!prompt) {
             this.tell("That reply has no words to use.", "warn");
             return Promise.resolve(false);
@@ -1236,7 +1331,7 @@
     /** A reply's answer -- never its thinking -- on the clipboard, by the
      *  frame's own navigator, whose document the press focused. */
     Studio.prototype.copy = function (row) {
-        const text = String((row && row.text) || "");
+        const text = this.wordsOf(row);
         const win = (this.doc && this.doc.defaultView) || window;
         const done = () => {
             this.tell("Copied.", "info");

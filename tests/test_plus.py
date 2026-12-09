@@ -146,6 +146,200 @@ class TestWhatIsSaid:
         assert mc_plus.calls('<macro picture="@image.1">x</macro>') == []
 
 
+class TestWhatANameMeans:
+    def test_a_name_its_id_or_the_name_cut_at_a_dot(self):
+        record = macro("moss.image", family="moss")
+        assert mc_plus.resolve("@Moss.Image")["id"] == record["id"]
+        assert mc_plus.resolve(record["id"])["name"] == "moss.image"
+        assert mc_plus.resolve("moss")["name"] == "moss.image"
+        assert mc_plus.resolve("moss.")["name"] == "moss.image"
+        # Cut anywhere but at a dot is another name.
+        assert mc_plus.resolve("mos") is None
+        assert mc_plus.mentions("make @moss a fox") == ["moss.image"]
+
+    def test_a_short_name_two_macros_share_means_neither(self):
+        macro("moss.image", family="moss")
+        macro("moss.edit", target="img2img", family="moss", kind="edit")
+        assert mc_plus.resolve("moss") is None
+        assert mc_plus.mentions("@moss a fox") == []
+        assert mc_plus.resolve("@image.2") is None and mc_plus.resolve("") is None
+
+    def test_your_words_without_the_macros_and_your_pictures_number(self):
+        macro("moss.image", family="moss")
+        assert mc_plus.your_words("[@image.3] @moss.image, a fox by @image.2 and @nobody") == \
+            "a fox by @image.2 and @nobody"
+        assert mc_plus.your_words("@moss.image") == ""
+        assert mc_plus.your_words("a fox, by @moss") == "a fox, by"
+
+
+class TestCallsAsModelsWriteThem:
+    @pytest.mark.parametrize("attrs", ["name='krea.cat' picture='@image.1'",
+                                       "name=\u201ckrea.cat\u201d picture=\u201c@image.1\u201d",
+                                       "name=\u2018krea.cat\u2019 picture=\u2018@image.1\u2019",
+                                       "name=krea.cat picture=@image.1"])
+    def test_in_other_quotes_or_none(self, attrs):
+        (found,) = mc_plus.calls(f"<macro {attrs}>a cat</macro>")
+        assert (found["name"], found["prompt"], found["form"]) == ("krea.cat", "a cat", "quotes")
+        assert found["inputs"] == {"picture": "@image.1"}
+
+    def test_as_asked_is_its_own_form(self):
+        (found,) = mc_plus.calls('<macro name="krea.cat" picture="@image.1">a cat</macro>')
+        assert found["form"] == "macro"
+        (fixed,) = mc_plus.calls("<macro name=krea.cat/>")
+        assert (fixed["name"], fixed["fixed"], fixed["form"]) == ("krea.cat", True, "quotes")
+
+    def test_with_its_prompt_in_an_attribute(self):
+        (found,) = mc_plus.calls('<macro name="krea.cat" prompt="a cat"/>')
+        assert (found["prompt"], found["fixed"], found["form"]) == ("a cat", False, "prompt")
+
+    def test_the_last_call_left_open_ends_with_its_paragraph(self):
+        text = 'Here: <macro name="krea.cat">a grey cat  \n\nEnjoy!'
+        (found,) = mc_plus.calls(text)
+        assert (found["prompt"], found["fixed"], found["form"]) == ("a grey cat", False, "open")
+        assert text[slice(*found["span"])] == '<macro name="krea.cat">a grey cat'
+
+    def test_a_call_left_open_ends_where_the_next_begins(self):
+        first, second = mc_plus.calls('<macro name="a">x then <macro name="b">y</macro>')
+        assert [(call["prompt"], call["form"]) for call in (first, second)] == \
+            [("x then", "open"), ("y", "macro")]
+
+    def test_a_tag_without_a_name_takes_nothing_from_the_next_call(self):
+        (found,) = mc_plus.calls('<macro what>\n\n<macro name="b">y</macro>')
+        assert (found["name"], found["prompt"]) == ("b", "y")
+
+    def test_a_call_as_the_thread_keeps_it(self):
+        assert mc_plus.written("a", "a <cat>", {"picture": "@image.2", "first": ""}) == \
+            '<macro name="a" picture="@image.2">a \u2039cat\u203a</macro>'
+        assert mc_plus.written("a", "  ") == '<macro name="a"/>'
+        assert mc_plus.written("a", "words", fixed=True) == '<macro name="a"/>'
+
+
+class TestAReplyAsItIsSaved:
+    def test_calls_written_as_asked_are_left_as_they_are(self):
+        macro("krea.cat")
+        text = 'Sure.\n<macro name="@krea.cat">  a grey cat  </macro>\nEnjoy.'
+        assert mc_plus.settle(text, mentioned=["krea.cat"]) == (text, mc_plus.calls(text), [])
+
+    @pytest.mark.parametrize("text, wanted, said", [
+        ("Sure! <macro name='moss.image'>A fox</macro> enjoy",
+         'Sure! <macro name="moss.image">A fox</macro> enjoy', "written in other quotes"),
+        ('Sure <macro name="moss">A fox</macro>', 'Sure <macro name="moss.image">A fox</macro>',
+         "named @moss"),
+        ('Here: <macro name="moss.image">A fox\n\nI hope you like it!',
+         'Here: <macro name="moss.image">A fox</macro>\n\nI hope you like it!', "left open"),
+        ('Here: <macro name="moss.image" prompt="A fox"/>',
+         'Here: <macro name="moss.image">A fox</macro>', "with its prompt in an attribute"),
+    ])
+    def test_a_call_written_otherwise_is_written_as_asked(self, text, wanted, said):
+        macro("moss.image", family="moss")
+        settled, found, notes = mc_plus.settle(text)
+        assert settled == wanted
+        assert [(call["name"], call["prompt"]) for call in found] == [("moss.image", "A fox")]
+        assert notes == [f"a call of @moss.image {said} was written as asked"]
+
+    @pytest.mark.parametrize("body", [
+        '{"name": "moss.image", "arguments": {"prompt": "A fox in snow"}}',
+        '{"name": "moss.image", "arguments": "{\\"prompt\\": \\"A fox in snow\\"}"}',
+        '{"name": "macro", "arguments": {"name": "moss.image", "prompt": "A fox in snow"}}',
+        "\n<function=moss.image>\n<parameter=prompt>\nA fox in snow\n</parameter>\n</function>\n",
+    ])
+    def test_a_tool_call_naming_a_macro_is_written_as_a_macro_call(self, body):
+        macro("moss.image", family="moss")
+        settled, found, notes = mc_plus.settle(f"Here.\n<tool_call>{body}</tool_call>\nDone.")
+        assert settled == 'Here.\n<macro name="moss.image">A fox in snow</macro>\nDone.'
+        assert [(call["name"], call["prompt"]) for call in found] == [("moss.image", "A fox in snow")]
+        assert notes == ["a tool call of @moss.image was written as a macro call"]
+
+    def test_a_tool_call_naming_no_macro_is_left_as_it_is(self):
+        text = '<tool_call>{"name": "search", "arguments": {"q": "x"}}</tool_call>'
+        assert mc_plus.settle(text) == (text, [], ["a tool call that names no macro was left as "
+                                                   "written"])
+
+    def test_a_named_macro_the_reply_did_not_call_is_called_with_your_words(self):
+        macro("moss.image", family="moss")
+        settled, found, notes = mc_plus.settle("Sure! Here is a fox.  ", mentioned=["moss.image"],
+                                               words="a fox in snow")
+        assert settled == 'Sure! Here is a fox.\n\n<macro name="moss.image">a fox in snow</macro>'
+        assert [(call["name"], call.get("added")) for call in found] == [("moss.image", True)]
+        assert notes == ["the reply did not call @moss.image, which your message named; it was "
+                         "called with your words as its draft"]
+        # Called by the reply, it is not called again.
+        text = '<macro name="moss.image">x</macro>'
+        assert mc_plus.settle(text, mentioned=["moss.image"], words="y")[0] == text
+
+    def test_a_fixed_one_is_called_with_its_own_prompt(self):
+        macro("moss.night", target="img2img", family="moss", kind="edit",
+              prompt={"mode": "fixed", "text": "make it night"})
+        settled, found, _ = mc_plus.settle("Okay.", mentioned=["moss.night"], words="ignored",
+                                           picture="@image.1")
+        assert settled == 'Okay.\n\n<macro name="moss.night" picture="@image.1"/>'
+        assert found[0]["fixed"] is True and found[0]["added"] is True
+
+    def test_one_that_needs_a_picture_is_called_only_with_yours(self):
+        macro("moss.edit", target="img2img", family="moss", kind="edit")
+        macro("ltx.go", target="wangp", family="ltx23", kind="frame_video")
+        text, found, notes = mc_plus.settle("Which picture?", mentioned=["moss.edit"],
+                                            words="darker")
+        assert (text, found) == ("Which picture?", [])
+        assert notes == ["the reply did not call @moss.edit, which your message named; it needs "
+                         "a picture and your message carries none, so nothing ran"]
+        text, found, _ = mc_plus.settle("Okay.", mentioned=["moss.edit", "ltx.go"], words="darker",
+                                        picture="@image.4")
+        assert text == ('Okay.\n\n<macro name="moss.edit" picture="@image.4">darker</macro>\n\n'
+                        '<macro name="ltx.go" first="@image.4">darker</macro>')
+        assert [call["inputs"] for call in found] == [{"picture": "@image.4"}, {"first": "@image.4"}]
+
+    def test_no_more_than_four_calls_a_reply(self):
+        macro("moss.image", family="moss")
+        text = "".join(f'<macro name="m{n}">p</macro>' for n in range(4))
+        assert mc_plus.settle(text, mentioned=["moss.image"], words="w")[0] == text
+
+    def test_a_call_that_could_not_be_read_is_said_without_its_words(self):
+        text, found, notes = mc_plus.settle("Here <macro SECRET WORDS> more SECRET")
+        assert found == [] and notes == ["the reply wrote a call that could not be read"]
+
+    def test_a_call_left_open_is_closed_before_its_result(self):
+        found = mc_plus.with_result('Here <macro name="a">open words', 1, "[@image.1 made by @a]")
+        assert found == 'Here <macro name="a">open words</macro>\n[@image.1 made by @a]'
+        assert mc_plus.calls(found)[0]["form"] == "macro"
+        again = mc_plus.with_result("<macro name='a'>x</macro>", 1, "[@a was cancelled]")
+        assert again == '<macro name="a">x</macro>\n[@a was cancelled]'
+
+
+class TestAThreadMadeConversationPlus:
+    @staticmethod
+    def lines(caplog) -> list:
+        return [line for line in (record.getMessage().split("]: ", 1)[-1]
+                                  for record in caplog.records)
+                if line.startswith("Conversation+ on")]
+
+    def test_a_message_naming_a_macro_turns_its_thread_on(self, key, caplog):
+        import logging
+
+        macro("moss.image", family="moss")
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            assert mc_plus.adopt(key, "hello there") is False
+            assert mc_plus.state(key)["on"] is False
+            assert mc_plus.adopt(key, "@moss a fox") is True
+        assert mc_plus.state(key)["on"] is True
+        assert self.lines(caplog) == ["Conversation+ on for a thread: its message names @moss.image"]
+
+    def test_a_message_from_the_room_turns_it_on_unless_it_was_turned_off_by_hand(self, key):
+        assert mc_plus.adopt(key, "hello", asked=True) is True
+        mc_plus.set_state(key, on=False)
+        assert mc_plus.state(key)["kept_off"] is True
+        assert mc_plus.adopt(key, "hello", asked=True) is False
+        assert mc_plus.state(key)["on"] is False
+        # Naming a macro is asking for it, whatever the switch said.
+        macro("moss.image", family="moss")
+        assert mc_plus.adopt(key, "@moss.image a fox", asked=True) is True
+        assert (mc_plus.state(key)["on"], mc_plus.state(key)["kept_off"]) == (True, False)
+
+    def test_no_thread_is_none_and_one_already_on_stays_on(self, plus):
+        assert mc_plus.adopt(Key(character="", thread_id=""), "x", asked=True) is False
+        assert mc_plus.adopt(plus, "hi") is True
+
+
 class TestTheSystemPromptsNote:
     def test_a_plain_thread_has_none(self, key):
         macro("krea.cat")
@@ -167,6 +361,16 @@ class TestTheSystemPromptsNote:
         assert "Never invent a macro" in note
         assert "ask for one" in note
 
+    def test_a_call_is_asked_for_plainly_with_an_example(self, plus):
+        macro("moss.night", target="img2img", family="moss", kind="edit",
+              prompt={"mode": "fixed", "text": "night"})
+        bare = mc_plus.plus_note(plus)
+        assert "Nothing is made unless your reply calls a macro" in bare
+        assert "For example" not in bare
+        assert "write a plain description and you will be asked" not in bare
+        macro("moss.image", family="moss")
+        assert 'For example: <macro name="moss.image">A red fox' in mc_plus.plus_note(plus)
+
     def test_no_guide_is_ever_in_it_and_editing_one_changes_nothing(self, plus):
         record = macro("krea.cat", guide="SECRET GUIDE WORDS")
         before = mc_plus.plus_note(plus)
@@ -180,10 +384,10 @@ class TestTheSystemPromptsNote:
         record = macro("krea.cat", guide="Describe the cat.")
         block = mc_plus.guide_block(record)
         assert block.startswith("[How to prompt @krea.cat (Krea 2, new image)]\nDescribe the cat.")
-        assert block.endswith('Call it as <macro name="krea.cat">the prompt</macro>.')
+        assert block.endswith('Call it in your reply as <macro name="krea.cat">the prompt</macro>.')
         asked = mc_plus.refine_instruction(record, "  a fluffy cat ")
         assert "Describe the cat." in asked and "a fluffy cat" in asked
-        assert "Call it as" not in asked
+        assert "Call it" not in asked
         assert asked.endswith("nothing before or after it.")
 
 
@@ -234,6 +438,16 @@ class TestTheFiveWays:
         assert mc_plus.decide(plus, [message("user", "darker")], "send")["named"] == ["krea.cat"]
         named = mc_plus.decide(plus, [message("user", "@krea.dog now")], "send")
         assert named["named"] == ["krea.dog"] and "Describe the dog." in named["guides"]
+
+    def test_what_a_named_macro_the_reply_does_not_call_is_called_with(self, plus):
+        macro("krea.cat")
+        found = mc_plus.decide(plus, [message("user", "@krea.cat a ginger cat", "p.jpg")], "send")
+        assert (found["mentioned"], found["words"], found["picture"]) == \
+            (["krea.cat"], "a ginger cat", "@image.1")
+        # A pin is the thread's, not a name your message gave.
+        mc_plus.set_state(plus, pin="krea.cat")
+        pinned = mc_plus.decide(plus, [message("user", "darker")], "send")
+        assert (pinned["named"], pinned["mentioned"]) == (["krea.cat"], [])
 
     def test_a_reply_written_again_has_its_choice_written_again(self, plus):
         macro("krea.cat")

@@ -4925,7 +4925,9 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
    - Img2Img, or Txt2Img with ImageStitch on, makes an **edit** macro.
    - WanGP on MiniMax H3, LTX 2.3 or LTX 2.5 makes a **video** macro.
 2. **Open Conversation+.** In LLM Studio, press **☰** and choose **Conversation+**.
-   Then press **Turn on Conversation+**, or **New Conversation+ thread**.
+   Your first message there turns Conversation+ on for the thread. In any other
+   view, naming one of your macros does the same, and the Forge Assistant's ⋯
+   menu has **Conversation+** to turn it on or off.
 3. **Ask for what you want.** For example, "a fox asleep in the snow, then make
    it wake up". The model picks your macros and runs them in order.
    - To pick the macro yourself, type `@` and choose one:
@@ -4934,7 +4936,8 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
      paperclip, or name one the conversation already has (`@image.3`).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
-   stops a run and **Again** runs it once more.
+   stops a run and **Again** runs it once more. The cards are in the Forge
+   Assistant's panel and the WanGP studio too.
 5. **Two switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
@@ -4969,7 +4972,8 @@ reaches the model in a second, short question once it has picked the macro
 itself.
 
 **Five ways, all at once:**
-- name a macro with `@`, and it runs;
+- name a macro with `@`, and it runs -- with your words as its draft if the
+  model's reply does not call it;
 - **Ask first**;
 - plain words, where the model picks and chains up to four calls a reply;
 - a fixed-prompt macro named alone, which is run without asking the model;
@@ -4986,8 +4990,18 @@ whole beside the threads. Forge also saves it where your settings have
 Generate save. A video (`@video.N`) stays where WanGP put it.
 
 **The switch belongs to the thread.** A Conversation+ thread is Conversation+
-wherever a message is sent from. Only Conversation+ draws the cards; elsewhere
-the reply shows as the model wrote it.
+wherever a message is sent from. A message that names one of your macros turns
+its thread on, from anywhere. So does a message sent from Conversation+, unless
+you turned the switch off by hand. Conversation+, the Forge Assistant's panel
+and the WanGP studio draw the cards. LLM Studio's Conversation shows the reply as
+the model wrote it.
+
+**When nothing is made, the log says why.** After every Conversation+ reply,
+`model_chain.log` has `Conversation+ reply called @name (state)` for each macro
+it runs, or `Conversation+ reply called no macro`. A call written in another form
+(a tool call, other quotes, left open) is read and saved in the asked-for form,
+and the log says so. ([docs/28 §13](docs/28-conversation-plus.md) tells how a
+MOSS-Image macro made nothing on 2026-12-09, and what changed.)
 
 ### The Forge Assistant
 

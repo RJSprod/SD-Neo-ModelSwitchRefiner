@@ -7864,3 +7864,18 @@ Only these touched LLM Studio's own files:
 - `javascript/llm_studio.js` tells the store when the workspace is on screen.
 
 Conversation, Prompt Studio, MiniMax, Krea and the Setup are unchanged.
+
+**A macro that made nothing (the same day).** A MOSS-Image macro named in a
+Conversation+ thread made no picture, and nothing said why: the model wrote no call
+this extension read (docs/28 §13). Since then, in these two files:
+
+- a message turns its thread into a Conversation+ thread when it names one of your
+  macros, or when it is sent from Conversation+'s room (`plus: true` in the send's
+  payload, a boolean or refused) unless the switch was turned off by hand
+  (`_plus_adopt`, `mc_plus.adopt`). Regenerate and Send again read the message they
+  answer the same way. The picture a message carries is kept whole first;
+- a Conversation+ reply is saved with its calls in the asked-for form, a named macro it
+  did not call called with your words, before the reply is committed (`_plus_calls`,
+  `mc_plus.settle`), and the log says what it called or that it called nothing;
+- the snapshot of a thread with the switch off says `kept_off`, which Conversation+'s
+  banner reads.

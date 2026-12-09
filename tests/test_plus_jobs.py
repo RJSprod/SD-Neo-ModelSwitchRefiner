@@ -106,6 +106,19 @@ class TestMakingJobs:
         (found,) = made(key, [call("krea.cat", "  ")], named=["krea.cat"])
         assert found["refine"] is True
 
+    def test_a_call_the_reply_did_not_make_has_your_words_written_out(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [dict(call("krea.cat", "a ginger cat"), added=True)],
+                        named=["krea.cat"])
+        assert (found["state"], found["refine"], found["chosen"]) == ("queued", True, False)
+        assert found["note"] == ("The reply did not call it, so it ran from your message: your "
+                                 "words were its draft.")
+
+    def test_a_call_by_a_name_cut_short_runs_the_macro_it_means(self, key):
+        macro("moss.image", family="moss")
+        (found,) = made(key, [call("moss", "a fox")], named=["moss.image"])
+        assert (found["macro"], found["state"], found["chosen"]) == ("moss.image", "queued", False)
+
     def test_a_call_to_no_macro_has_failed(self, key):
         (found,) = made(key, [call("nothing")])
         assert found["state"] == "failed" and found["error"] == "There is no macro called @nothing."
@@ -472,6 +485,16 @@ class TestThePromptWrittenAgain:
         assert job(found["id"])["prompt"] == "ginger cat"
         assert job(found["id"])["note"] == "Its draft ran as written: the model failed."
         assert jobs.get(found["id"])["note"] == "Its draft ran as written: the model failed."
+
+    def test_a_note_the_job_was_made_with_is_kept(self, key, monkeypatch):
+        Forge(monkeypatch)
+        monkeypatch.setattr(jobs, "_refine", lambda job, record, token: (job["draft"], "the model failed"))
+        macro("krea.cat")
+        (found,) = made(key, [dict(call("krea.cat", "ginger cat"), added=True)], named=["krea.cat"])
+        jobs._work(jobs._next("forge"))
+        assert job(found["id"])["note"] == ("The reply did not call it, so it ran from your "
+                                            "message: your words were its draft. Its draft ran "
+                                            "as written: the model failed.")
 
     def test_stopped_while_the_model_wrote(self, key, monkeypatch):
         forge = Forge(monkeypatch)

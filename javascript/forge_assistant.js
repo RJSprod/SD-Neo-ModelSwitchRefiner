@@ -3096,6 +3096,11 @@
         if (this.store && typeof this.store.setShown === "function") {
             this.store.setShown(!!open);
         }
+        // Conversation+'s cards ask after a running job only while they show.
+        if (this.cards) {
+            if (open) this.cards.wake();
+            else this.cards.sleep();
+        }
         // Called again by every repair (`heal`), so it starts the reading only
         // when nothing is already asking or waiting to.
         if (open) this.applyGenerate();
@@ -5051,6 +5056,15 @@
         const items = [this.groupLabel(character ? "Chat \u00b7 " + character : "Chat"),
                        this.newChatItem(), this.threadsItem()];
         if (NS.systemEditor) items.push(this.systemPromptItem());
+        // Conversation+ on or off for the thread (javascript/forge_assistant_plus.js).
+        if (NS.plus && typeof NS.plus.threadItem === "function") {
+            try {
+                const plus = NS.plus.threadItem(this);
+                if (plus) items.push(plus);
+            } catch (error) {
+                console.warn("Forge Assistant: Conversation+'s switch could not be drawn", error);
+            }
+        }
         items.push(this.moreItem());
         items.push(this.groupLabel("Composer"), this.autoAttachItem(), this.picturesItem(),
                    this.sendToGenerateItem());
@@ -8058,10 +8072,14 @@
             this.lastRendered = "";
             this.settled = false;
         }
+        // What the words of a message are shown as (`wordsOf`) and the cards drawn
+        // after it (`renderPlus`) are read from.
+        this.transcriptView = view;
         if (!conversation || !conversation.messages) {
             transcript.innerHTML = "";
             this.lastRendered = "";
             this.nodes.jump.hidden = true;
+            this.renderPlus(view);
             return;
         }
         // The reader's place, captured before anything moves. Restoring a pixel
@@ -8099,11 +8117,14 @@
         // conversation clears `lastRendered` above, so there is nothing for a
         // second thread's fingerprint to collide with.
         const revision = conversation.conversation && conversation.conversation.revision;
-        const fingerprint = JSON.stringify([revision,
+        // Whether a reply's calls show by name (Conversation+) is part of what was drawn.
+        const macros = !!(NS.plus && typeof NS.plus.plusOn === "function" && NS.plus.plusOn(view));
+        const fingerprint = JSON.stringify([revision, macros,
             rows.map((row) => [row.index, row.role, row.text, row.active,
                                (row.versions || []).length, !!row.provisional,
-                               row.thinking || ""])]);
+                               row.thinking || "", (row.plus_jobs || []).join(",")])]);
         if (fingerprint === this.lastRendered) {
+            this.renderPlus(view);
             this.pin(wasFollowing);
             return;
         }
@@ -8142,6 +8163,7 @@
         // and when the thread moves on.
         this.keepFolds(transcript);
         this.lastRendered = fingerprint;
+        this.renderPlus(view);
         this.observeRows();
         if (this.revealed) this.reveal(this.revealed);
         this.markEditTarget();
@@ -8500,7 +8522,7 @@
         const thinking = thinkingFold(row);
         if (thinking) node.appendChild(thinking);
         const text = element("div", "forge-assistant-text");
-        text.innerHTML = drawWords(row.text);
+        text.innerHTML = drawWords(this.wordsOf(row));
         node.appendChild(text);
         if (row.provisional) node.classList.add("forge-assistant-provisional");
         if (row.attachment) node.appendChild(this.figure(row.attachment));
@@ -8582,8 +8604,110 @@
             const made = thinkingFold(row);
             if (made) node.insertBefore(made, text || node.firstChild);
         }
-        if (text) text.innerHTML = drawWords(row.text);
+        if (text) text.innerHTML = drawWords(this.wordsOf(row));
         node.classList.toggle("forge-assistant-provisional", !!row.provisional);
+    };
+
+    // -- Conversation+'s cards ---------------------------------------------------- //
+    //
+    // A reply that ran a macro shows a card for it here as Conversation+'s own
+    // room does (2026-12-09: a MOSS macro "did not generate an image or return
+    // one inline" -- the panel drew the call as markup and nothing of what it
+    // made): what the macro is doing, what it made, Cancel and Again, and Run
+    // when the thread asks first. The cards are forge_assistant_plus.js's
+    // (`NS.plus.Cards`), each bubble's in a shadow root of its own, so neither
+    // the page's rules nor the panel's reach them; this says where they go.
+
+    /** A message's words as they are shown: in a Conversation+ thread, and in a
+     *  reply that ran a macro, its calls by name and its result lines left to
+     *  the cards; anywhere else as written. */
+    Shell.prototype.wordsOf = function (row) {
+        const plus = NS.plus;
+        if (plus && typeof plus.wordsOf === "function") return plus.wordsOf(this.transcriptView, row);
+        return String((row && row.text) || "");
+    };
+
+    /** A reply's words as a prompt box takes them: no call, no result line. */
+    Shell.prototype.promptWords = function (row) {
+        const plus = NS.plus;
+        if (plus && typeof plus.promptOf === "function") {
+            return plus.promptOf(this.transcriptView || this.store.snapshot(), row);
+        }
+        return String((row && row.text) || "");
+    };
+
+    Shell.prototype.plusCards = function () {
+        if (this.cards) return this.cards;
+        const plus = NS.plus;
+        if (!plus || typeof plus.Cards !== "function") return null;
+        this.cards = new plus.Cards({
+            doc: () => document,
+            store: () => this.store,
+            shown: () => this.cardsShown(),
+            bubbles: () => this.cardBubbles(),
+            holder: (node, wanted) => this.cardHolder(node, wanted),
+            tell: (words, kind) => this.tell(words, kind),
+            // A card that grows its bubble is followed by the rows' own watch
+            // (`observeRows`) while the conversation is docked at its end.
+            drawn: () => {},
+        });
+        return this.cards;
+    };
+
+    Shell.prototype.renderPlus = function (view) {
+        const cards = this.plusCards();
+        if (!cards) return;
+        try {
+            cards.draw(view);
+        } catch (error) {
+            console.warn("Forge Assistant: Conversation+'s cards could not be drawn", error);
+        }
+    };
+
+    /** On screen: the panel open on its conversation, and the page showing. */
+    Shell.prototype.cardsShown = function () {
+        const transcript = this.nodes && this.nodes.transcript;
+        if (!this.state.panelOpen || !transcript || document.visibilityState === "hidden") return false;
+        return typeof transcript.getClientRects !== "function" || transcript.getClientRects().length > 0;
+    };
+
+    Shell.prototype.cardBubbles = function () {
+        const transcript = this.nodes && this.nodes.transcript;
+        const view = this.transcriptView;
+        const messages = (view && view.conversation && view.conversation.messages) || [];
+        const rows = new Map(messages.map((row) => [row.index, row]));
+        if (!transcript) return [];
+        const found = [];
+        Array.prototype.forEach.call(transcript.children || [], (node) => {
+            if (!node.dataset || node.dataset.index === undefined) return;
+            const written = node.classList && node.classList.contains("forge-assistant-provisional");
+            found.push({node, row: written ? null : rows.get(Number(node.dataset.index)) || null});
+        });
+        return found;
+    };
+
+    /** A bubble's box for its cards: a shadow root of its own, after the words
+     *  and before the actions. */
+    Shell.prototype.cardHolder = function (node, wanted) {
+        let host = Array.prototype.find.call(node.children || [], (child) =>
+            child.classList && child.classList.contains("forge-assistant-plus")) || null;
+        if (!host && !wanted) return null;
+        if (!host) {
+            host = element("div", "forge-assistant-plus");
+            let root = null;
+            try {
+                root = host.attachShadow({mode: "open"});
+            } catch (error) {
+                return null;
+            }
+            const style = document.createElement("style");
+            style.textContent = ":host { display: block; }\n" + ((NS.plus && NS.plus.CARD_STYLE) || "");
+            root.appendChild(style);
+            root.appendChild(element("div", "jobs"));
+            node.insertBefore(host, actionsOf(node));
+        }
+        const box = host.shadowRoot && host.shadowRoot.querySelector(".jobs");
+        return box ? {box, host} : null;
     };
 
     /** "Thinking…" while the answer has not begun, "Thinking" after. */
@@ -8883,7 +9007,7 @@
     Shell.prototype.tapBubble = function (event) {
         const target = event && event.target;
         if (!target || typeof target.closest !== "function") return false;
-        if (target.closest("button, a, input, textarea, select, summary")) return false;
+        if (target.closest("button, a, input, textarea, select, summary, .forge-assistant-plus")) return false;
         const node = target.closest(".forge-assistant-bubble");
         if (!node || !node.dataset || !node.dataset.actions) return false;
         const selection = typeof window.getSelection === "function"
@@ -9095,11 +9219,12 @@
             this.tell("There is no " + target.label + " prompt on this page.", "warn");
             return false;
         }
-        if (!String(row.text || "").trim()) {
+        const words = this.promptWords(row);
+        if (!words.trim()) {
             this.tell("That reply has no words to send.", "warn");
             return false;
         }
-        publish(box, promptFrom(row.text, box.value));
+        publish(box, promptFrom(words, box.value));
         this.tell("Prompt sent to " + target.label + ".", "info");
         return true;
     };
@@ -9133,7 +9258,8 @@
     // * Honest. Every way it stops short says so, and what it did do.
 
     Shell.prototype.sendToGenerate = function (row) {
-        if (!String(row.text || "").trim()) {
+        const words = this.promptWords(row);
+        if (!words.trim()) {
             this.tell("That reply has no words to send.", "warn");
             return Promise.resolve(false);
         }
@@ -9147,7 +9273,7 @@
                 this.tell("There is no " + target.label + " prompt on this page.", "warn");
                 return false;
             }
-            const wanted = promptFrom(row.text, box.value);
+            const wanted = promptFrom(words, box.value);
             publish(box, wanted);
             const generate = hostElement(target.name + "_generate");
             if (!generate) {
