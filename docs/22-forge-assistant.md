@@ -5647,3 +5647,30 @@ module each fail one. The Super Focused tests (`tests/test_assistant_modes_js.py
 and, in Chromium, `tests/test_assistant_wangp_prompt.py`) were translated from
 the bar hidden to the bar as focus keeps it. Not run against a real WanGP, a real
 llama-server or on the user's machine, or in a Gecko build.
+
+## 3.69 A reply that failed says why, with Send again (2026-12-08)
+
+"I was trying to chat in the new superfocus mode. I submitted a prompt and
+nothing happened." The reply had failed, and the panel and the studio, which
+show a reply only while it runs, went back to *Ready.* and to nothing. docs/07
+§64 is the whole of it; this is the page's half.
+
+The store says how the thread's newest reply ended (`failureFor`), from the
+later of two witnesses: the end this page heard (the terminal event, or the
+answer to asking after the reply, stamped `ended`), and the thread's snapshot,
+kept with the time it was asked for (`askedAt`). Its `failure` is the server's
+word while nothing has changed the thread since. `unanswered` is the thread's
+last message when it is yours and nothing answers it, and `sendAgain` sends it
+as `resend_from_user`, once a press.
+
+The panel's status line says the failure's line in amber. **Send again** sits at
+the line's end, before the context meter, while the thread is unanswered: a
+round outlined button, the theme's `min-width` taken off it, hidden while LLM
+Studio's own workspace shows the conversation. With no failure to say, the line
+says *Your last message has no reply.* The studio's line says the same, with its
+own Send again beside the words, drawn in its shadow root. A press hides the
+button; a refusal is told, in amber.
+
+Verified in node (`tests/test_reply_failure_js.py`) and in Chromium on the real
+panel and store (`tests/test_assistant_layout.py`) and the studio
+(`tests/test_assistant_studio_layout.py`).

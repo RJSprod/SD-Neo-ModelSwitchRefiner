@@ -11104,6 +11104,31 @@
     opacity: 1;
 }
 
+/* Send again, beside the line that says a reply failed and why, or that your
+   last message has no reply (docs/22 §3.69). The theme's `min-width:
+   fit-content` on every button is taken off, as on the context meter. */
+.forge-assistant-retry {
+    align-self: center;
+    background: none;
+    border: 1px solid var(--color-accent, #b45309);
+    border-radius: 999px;
+    color: var(--color-accent, #b45309);
+    cursor: pointer;
+    flex: 0 0 auto;
+    font: inherit;
+    font-size: 0.8em;
+    line-height: 1.4;
+    margin: 0;
+    min-width: 0 !important;
+    padding: 0.1em 0.8em;
+    white-space: nowrap;
+}
+
+.forge-assistant-retry:hover,
+.forge-assistant-retry:focus-visible {
+    text-decoration: underline;
+}
+
 .forge-assistant-composer {
     display: flex;
     flex-direction: column;

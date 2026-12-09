@@ -7369,3 +7369,82 @@ Twenty-five mutations each fail a test. Two survived a first pass (the growth
 check's preview adding back the whole server, and the WanGP wait counting what
 is held) and are caught since the two tests were added. Not run on the user's
 machine or a GPU.
+
+## 64. A reply that failed says why, with Send again (8 December 2026)
+
+> "I was trying to chat in the new superfocus mode. I submitted a prompt and
+> nothing happened. I go over to LLM studio conversation view and the message is
+> not there. I had to resend it and reinvoke. I think there is something wrong
+> with the ability to send a reply, get status, and get the response."
+
+The reply had failed (§63 is why). The message was in the thread, but no view
+said the reply had failed, let alone why.
+
+### 64.1 Why nothing was said
+
+A failed reply's status was `PHASE_TEXT[FAILED]`, *That did not work.*, and the
+reason went to the operation's `error` and the log. LLM Studio drew that status
+in red for a reply it sent itself, and for no other. The panel and the studio
+show a reply only while it runs: the store's `operationFor` returns a running
+operation and nothing else. So the moment a reply ended, failed or not, the
+panel said *Ready.* and the studio said nothing.
+
+### 64.2 What the server says
+
+- **Why, in the status.** `failed_status(error)` is *The reply failed:* and the
+  failure's own words: on one line, started with a capital, ended as a
+  sentence, and cut at `FAILED_WORDS` (320 characters) with an ellipsis. With no
+  words it is *That did not work.* as before. `_advance` gives every FAILED phase
+  that line, so the terminal event, the operation's own answer and LLM Studio's
+  follower all carry it.
+- **In the thread.** `last_failure(key, revision)` is the thread's newest reply
+  when it failed and the thread is as it left it. The test is the conversation's
+  token now, against the one the failure left: the reply's own write when it
+  saved what it had written, else the one it was accepted at. An edit, a delete
+  or another reply since is a thread the failure no longer describes. Every
+  snapshot carries it as `failure` (None otherwise). That is what says it after
+  a reload, in another window, or in a view that saw the reply end only as no
+  longer running.
+
+### 64.3 What the page does
+
+- **The store** (`javascript/forge_assistant_store.js`) has two witnesses of how
+  the thread's newest reply ended, and the later decides (`failureFor`):
+  - the end as this page heard it: the terminal event, or the answer to asking
+    after the reply, stamped `ended`;
+  - the thread's snapshot, kept with the time it was asked for (`askedAt`). A
+    snapshot asked before the reply ended cannot take back what the end said.
+
+  A reply on its way is no failure. `unanswered` is the thread's last message,
+  `{index, version}`, when it is yours and nothing is answering it or about to.
+  `sendAgain` sends it as `resend_from_user`, which the server answers in place
+  (`_plan_resend`), once a press: a second press while the first is on its way
+  is the first.
+- **The panel and the studio** say the failure's line in amber (`warn`), which
+  goes to the log as every amber line does (`mcShown`). While the thread is
+  unanswered, **Send again** stands at the line's end: beside the failure, or
+  beside *Your last message has no reply.* after a reload or a stopped reply. A
+  press hides it, and a refusal is told. The panel's button is put away with the
+  panel while LLM Studio shows the conversation, whose own message row has Send
+  again. docs/22 §3.69 has the panel's and the studio's half.
+
+### 64.4 Verified
+
+- `tests/test_reply_failure.py` (20): the status says why, in the operation, its
+  answer and the terminal event; one that raised; none; a stopped reply is no
+  failure. `failed_status`'s four rules. The snapshot's `failure` after a failed
+  send, none after a reply, none once Send again is answered, the new one when it
+  fails again, none after an edit, standing at a partial reply's own write,
+  another thread's not this one's, none while a reply is on its way, and a token
+  that is not the thread's matching nothing.
+- `tests/test_reply_failure_js.py` (26, under node): the store's two witnesses
+  and their order, an old failure under a reply on its way, a refresh kept with
+  the time it was asked for; the unanswered message; Send again once a press,
+  at the thread seen, and again once answered; the panel's line, its Send again,
+  its log line, its refusal and its suppression.
+- In Chromium: the real panel and store (`tests/test_assistant_layout.py`), and
+  the studio (`tests/test_assistant_studio_layout.py`, 3): the line in amber and
+  logged, Send again drawn and pressed, a message with no reply, a reply taking
+  it away, a refusal said.
+
+Thirty-eight mutations each fail a test. Not run on the user's machine.

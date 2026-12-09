@@ -479,3 +479,80 @@ def test_a_room_already_there_is_drawn_when_the_page_looks(page):
     page.add_script_tag(content=(ROOT / "javascript" / "forge_assistant_studio.js").read_text(encoding="utf-8"))
 
     assert page.evaluate("root() && root().querySelectorAll('.bubble').length") == 2
+
+
+FAILED_LINE = "The reply failed: The server would not start."
+
+UNANSWERED = """() => {
+    fake.view.conversation.messages.push({index: 2, role: "user", text: "And a hare?", active: 0});
+    fake.view.failure = {id: "op-1", line: "The reply failed: The server would not start."};
+    fake.view.unanswered = {index: 2, version: 0};
+    fake.sendAgain = () => {
+        calls.push(["sendAgain"]);
+        fake.view.failure = null;
+        fake.view.unanswered = null;
+        fake.view.operation = {id: "op-2", terminal: false, status: "Starting…", since: Date.now()};
+        fake.announce();
+        return Promise.resolve({ok: true});
+    };
+}"""
+
+
+def test_a_failed_reply_is_said_in_amber_with_send_again_beside_it(page):
+    """2026-12-08: "I submitted a prompt and nothing happened." The reply had
+    failed, and the studio's line went back to nothing."""
+    page.evaluate(UNANSWERED)
+    page.evaluate("openStudio()")
+    settle(page)
+    found = page.evaluate("""() => { const r = root(); const retry = r.querySelector('.status .retry');
+        const w = room().ownerDocument.defaultView;
+        return {line: statusLine(), shown: !retry.hidden && retry.getBoundingClientRect().width > 0,
+                words: retry.textContent, background: w.getComputedStyle(retry).backgroundColor,
+                logged: calls.filter((c) => c[0] === 'logged')}; }""")
+
+    assert found["line"] == [FAILED_LINE, "warn"]
+    assert found["shown"] is True and found["words"] == "Send again"
+    assert found["background"] != "rgb(255, 0, 0)", "WanGP's button rule does not reach it"
+    assert found["logged"] == [["logged", FAILED_LINE, "warn", "the WanGP studio's conversation"]]
+
+    frame(page).locator(".status .retry").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'sendAgain')")
+    settle(page)
+    after = page.evaluate("""() => ({line: statusLine(),
+        hidden: root().querySelector('.status .retry').hidden,
+        sent: calls.filter((c) => c[0] === 'sendAgain').length})""")
+    assert after == {"line": ["Starting…", "info"], "hidden": True, "sent": 1}
+
+
+def test_a_message_with_no_reply_offers_send_again_and_a_reply_takes_it_away(page):
+    """After a reload, or a reply stopped before its first word: no failure to
+    say, and the message still waits for an answer."""
+    page.evaluate(UNANSWERED)
+    page.evaluate("fake.view.failure = null; openStudio()")
+    settle(page)
+    waiting = page.evaluate("""() => ({line: statusLine(),
+        hidden: root().querySelector('.status .retry').hidden})""")
+    assert waiting == {"line": ["Your last message has no reply.", "info"], "hidden": False}
+
+    page.evaluate("""() => { fake.view.conversation.messages.push(
+            {index: 3, role: "assistant", text: "A hare sits.", active: 0});
+        fake.view.unanswered = null; fake.announce(); }""")
+    settle(page)
+    answered = page.evaluate("""() => ({line: statusLine(),
+        hidden: root().querySelector('.status .retry').hidden})""")
+    assert answered == {"line": ["", "info"], "hidden": True}
+
+
+def test_send_again_that_could_not_be_says_why(page):
+    page.evaluate(UNANSWERED)
+    page.evaluate("""() => { fake.sendAgain = () => { calls.push(["sendAgain"]);
+            return Promise.resolve({ok: false, error: {code: "THREAD_BUSY",
+                message: "A reply is already being written in this conversation."}}); };
+        openStudio(); }""")
+    settle(page)
+    frame(page).locator(".status .retry").click()
+    page.wait_for_function("calls.some((c) => c[0] === 'sendAgain')")
+    settle(page)
+
+    assert page.evaluate("statusLine()") == [
+        "A reply is already being written in this conversation.", "warn"]
