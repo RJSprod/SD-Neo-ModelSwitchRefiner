@@ -134,7 +134,8 @@ def test_the_panel_shows_a_replys_call_by_name_and_its_card_with_what_it_made(pa
     assert found["name"] == "@moss.image"
     assert found["state"] == "Done"
     assert found["src"] == GIF and found["caption"] == "@image.1"
-    assert found["acts"] == ["Again"]
+    # A finished card whose prompt the model wrote can re-roll it (docs/28 §24).
+    assert found["acts"] == ["Again", "Re-roll prompt"]
     assert "forge-assistant-text" in found["after"]
     assert found["before"] and "forge-assistant-actions" in found["before"]
     assert found["asked"] == [OUTPUT]

@@ -362,7 +362,8 @@ def test_a_reply_shows_its_calls_by_name_and_a_card_for_each_job(page):
     assert found["state"] == "Done"
     assert found["src"] == GIF
     assert found["caption"] == "@image.3"
-    assert found["acts"] == ["Again"]
+    # A finished card whose prompt the model wrote can re-roll it (docs/28 §24).
+    assert found["acts"] == ["Again", "Re-roll prompt"]
     assert found["asked"] == ["/model-chain/conversation/v2/plus/output/j1/1"]
 
 
@@ -436,7 +437,7 @@ def test_not_now_and_cancel_and_again_are_the_jobs_own(page):
                            " [...c.querySelectorAll('.job-act')].map((b) => b.textContent)])")
     assert states == [["proposed", "Waiting for Run", ["Run", "Not now"]],
                       ["running", "Running in Forge…", ["Cancel"]],
-                      ["failed", "Failed", ["Again"]]]
+                      ["failed", "Failed", ["Again", "Re-roll prompt"]]]
     assert page.evaluate("$$('.job')[2].querySelector('.job-error').textContent") == "It needs a picture."
     page.locator("#mc-plus-room [data-job=j3][data-job-act=dismiss]").click()
     page.locator("#mc-plus-room [data-job=j4][data-job-act=cancel]").click()

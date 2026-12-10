@@ -1309,7 +1309,10 @@ class TestTheUpdate:
         assert settled()
         assert built == ["first", "second"]
         updates = [payload for kind, payload in published if kind == service.CACHE_UPDATE]
-        assert updates == [{"updating": True}, {"updating": False}]
+        # The second reading starts from nothing and says so, so a page draws no bar
+        # left from the first (since 2026-12-10, docs/07 §71).
+        assert updates == [{"updating": True}, {"updating": True, "line": cache_update.LINE},
+                           {"updating": False}]
 
     def test_a_failure_still_ends_it(self, thread, monkeypatch):
         def broken(build, update):
