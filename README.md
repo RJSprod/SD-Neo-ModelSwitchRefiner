@@ -5019,12 +5019,17 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
    up the way you like it. Then open the Forge Assistant's **⋯** menu and
    choose **Snapshot as macro**. Give it a short name, like `krea.portrait`,
    look over its guide, and press **Save macro**.
-   - Img2Img, or Txt2Img with ImageStitch on, makes an **edit** macro.
+   - Txt2Img with ImageStitch on makes a **reference to image** macro: the
+     picture you give it goes in as ImageStitch's. Set the model's reference
+     setting on the Settings page first (MOSS-Image's Reference Method, Krea 2's
+     Enable Reference); the snapshot says so when it would not read the picture.
+   - Img2Img makes an **edit** macro.
    - WanGP on MiniMax H3, LTX 2.3 or LTX 2.5 makes a **video** macro.
 2. **Open Conversation+.** In LLM Studio, press **☰** and choose **Conversation+**.
-   Your first message there turns Conversation+ on for the thread. In any other
-   view, naming one of your macros does the same, and the Forge Assistant's ⋯
-   menu has **Conversation+** to turn it on or off.
+   Its threads are its own, kept apart from Conversation's: **New thread** starts
+   one. In any other view, naming one of your macros makes that thread a
+   Conversation+ thread, and the Forge Assistant's ⋯ menu has **Conversation+**
+   to turn it on or off.
 3. **Ask for what you want.** For example, "a fox asleep in the snow, then make
    it wake up". The model picks your macros and runs them in order.
    - To pick the macro yourself, type `@` and choose one:
@@ -5033,12 +5038,17 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
      paperclip, or name one the conversation already has (`@image.3`).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
-   stops a run and **Again** runs it once more. The cards are in the Forge
+   stops a run and **Again** runs it once more on the same card: swipe it left
+   and right, or press **‹ ›**, to see every run. **⬇** and **💾** on a picture
+   save it as the gallery's two buttons do. Double tap a picture or a video to
+   see it full screen, and double tap again to leave. The cards are in the Forge
    Assistant's panel and the WanGP studio too.
 5. **Two switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
    - **Pin:** one macro, used for every message in the thread.
+6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
+   from here.
 
 **Macros…** lists every macro. Edit one there (its name, what it is for, its
 prompt, size, LoRAs, guide and which settings the model may change), take its
@@ -5093,7 +5103,7 @@ There are four kinds, the four kinds of request the model is told about:
 | Kind | Made from |
 |---|---|
 | a new image | Txt2Img |
-| an image edit | Img2Img, or Txt2Img with ImageStitch |
+| an image edit | Img2Img, or Txt2Img with ImageStitch (said as *reference to image*) |
 | a new video | WanGP |
 | first frame to video | WanGP |
 
@@ -5137,6 +5147,57 @@ its thread on, from anywhere. So does a message sent from Conversation+, unless
 you turned the switch off by hand. Conversation+, the Forge Assistant's panel
 and the WanGP studio draw the cards. LLM Studio's Conversation shows the reply as
 the model wrote it.
+
+**Its threads are a bank of their own** (2026-12-10). Conversation+ lists only its
+own threads, and LLM Studio's Threads and Favourites, the Forge Assistant's ⋯ →
+Threads and the WanGP studio's list leave them out (a view keeps listing the one it
+is on). A thread started in Conversation+ is one of its threads from the start, and
+a thread that becomes one -- a message named a macro, or the ⋯ menu turned it on --
+moves to Conversation+'s list. Conversation+ opens on the thread you last had open
+there for the character, else on its newest, else it offers **New thread**.
+
+**A message's actions.** Tap a message in Conversation+ for its row: **Continue** (a
+reply; an earlier one is carried on in a branch of its own), **Branch** (a new
+thread of everything up to it), **New thread**, **Copy**, **Delete** and **Delete
+from here**. The two deletes ask for a second press within three seconds (*Delete 2?
+Press again*). Branch, and Continue on an earlier reply, open the new thread.
+
+**Again's runs, on one card.** Again does not add a card: the new run is another run
+of the same card, which shows the newest and says *Run 2 of 3* between ‹ and ›.
+Swipe what the card made to the left for the next run and to the right for the one
+before; a swipe more up or down than along scrolls the page.
+
+**Saving.** A picture a card made has the gallery's two buttons: at its top left
+**⬇ Download**, or **⬇ Folder** when the Gallery Quadrant saves to a folder
+(Settings → Model Chain: Gallery Quadrant), and at its top right **💾 Save**, into
+Forge's Save folder (Settings → Paths for saving). A video has the first alone. A
+picture is saved as `<macro>-<job>-1.png`, a video under WanGP's name, and nothing
+is ever written over another file.
+
+**Full screen.** Double tap a picture or a video -- a card's, or a message's picture
+in the WanGP studio -- to see it alone, on the browser's full screen where it allows
+one, and double tap again, press ✕ or Escape to leave. A video there plays and pauses
+by a tap, with Play/Pause, a scrubber, the time and the sound in a bar, and **Hide
+controls** / **Show controls** to put the bar away or back, which the browser
+remembers; ← → move five seconds. On a card, a tap plays or pauses its video, and
+its own controls along its foot are its own.
+
+**Reference to image: ImageStitch and the model's reference setting.** Forge reads
+ImageStitch's picture -- and on Img2Img makes its picture the edit's reference
+rather than a picture to denoise -- only while the model's own setting on the
+Settings page says so: MOSS-Image's *[Moss-Image] Reference Method* (not Disable)
+and Krea 2's *[Krea2] Enable Reference*, with Forge's *Maximum Side Length for
+Reference Images* sizing the picture. A snapshot keeps those settings and a run
+hands them to Forge for that run alone, so a macro runs as it was taken whatever the
+Settings page says later, and they are in the macro's Settings list to tick. A
+snapshot with ImageStitch on whose model would not read the picture is refused, in a
+sentence naming the setting. The macro says *Reference to image · ImageStitch* with
+its reference setting (*Reference: Moss-Image-Edit*, *Reference on*) wherever macros
+are listed, and on its cards. An Img2Img macro says its reference setting too, since
+that setting decides whether Img2Img edits its picture or denoises it. An ImageStitch
+macro taken before 2026-12-10 kept none of this: it runs under the Settings page's,
+and is refused when that would leave its picture unread -- **Retake snapshot** it
+once ([docs/28 §19](docs/28-conversation-plus.md)).
 
 **When nothing is made, the reply says why.** A reply that calls no macro, where
 the choice was the model's, is followed by a short question of its own: does your
@@ -5691,7 +5752,9 @@ was showing before. The three switches — Auto Attach, Send to Generate, Free
 Float — have a ✓ beside them when on; the labels stay lined up either way.
 **Threads ›** opens one level down, in the same box: the character's threads,
 the one the panel is on marked, under a **‹ Back** that returns to the menu.
-Choosing one moves the panel and the tab onto it. The two Models entries are
+Choosing one moves the panel and the tab onto it. Conversation+'s threads are
+not listed, being its own (*Conversation+*, above), but the one the panel is on
+always is. The two Models entries are
 the same request: *I need this card back, now.*
 
 | | |

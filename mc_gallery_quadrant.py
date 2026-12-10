@@ -281,11 +281,12 @@ def resolve_folder(value: str, data_dir: Path | None = None) -> Path:
     return _resolved(path)
 
 
-def save_copy(source: Path, folder: Path) -> Path:
-    """Copy ``source`` into ``folder`` under its own name, never over another
-    file: the same picture already there is left as it is and answered; a
+def save_copy(source: Path, folder: Path, name: str | None = None) -> Path:
+    """Copy ``source`` into ``folder`` under its own name (or ``name``), never over
+    another file: the same picture already there is left as it is and answered; a
     different file of that name gets ``name-1``, ``name-2``, ... The folder is
-    made if it is missing."""
+    made if it is missing. Conversation+'s cards save through this too
+    (:func:`mc_plus_jobs.save_output`), under a name of their own."""
     folder = Path(folder)
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -294,8 +295,11 @@ def save_copy(source: Path, folder: Path) -> Path:
     if not folder.is_dir():
         raise SaveRefused(500, "That folder is a file.")
     source = Path(source)
-    stem, suffix = source.stem, source.suffix
-    target = folder / source.name
+    if name is not None and (Path(name).name != str(name) or str(name) in ("", ".", "..")):
+        raise SaveRefused(400, "That is not a file's name.")
+    called = Path(name) if name else source
+    stem, suffix = called.stem, called.suffix
+    target = folder / called.name
     for n in range(1, MAX_SUFFIX + 1):
         if not target.exists():
             break

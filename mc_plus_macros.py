@@ -80,6 +80,10 @@ KIND_LABELS = {
     FRAME_VIDEO: "First frame to video",
 }
 """The four kinds of request the model is told about, in its words."""
+STITCH_LABEL = "Reference to image"
+"""What a Txt2Img edit through ImageStitch is called on screen: its picture goes in as
+the edit model's reference (2026-12-10: "Krea and Moss reference to image via image
+stitch input"). The model is told it is an image edit, as before."""
 NEEDS_PICTURE = (EDIT, FRAME_VIDEO)
 MAKES_VIDEO = (VIDEO, FRAME_VIDEO)
 
@@ -211,6 +215,13 @@ def default_guide(family: str, kind: str) -> str:
     body = DEFAULT_GUIDES.get(family, "Write a clear, specific prompt.")
     tail = _GUIDE_TAIL.get(kind, "")
     return (body + "\n\n" + tail).strip()
+
+
+def kind_label(kind: str, stitch: bool = False) -> str:
+    """A kind as the screen names it: an edit through ImageStitch is a reference to image."""
+    if kind == EDIT and stitch:
+        return STITCH_LABEL
+    return KIND_LABELS.get(kind, "")
 
 
 def kinds_for(target: str, stitch: bool = False) -> tuple:
@@ -358,6 +369,11 @@ def _clean_row(raw) -> dict | None:
         row["default"] = default if isinstance(default, (bool, int, float, str)) else None
     if raw.get("hint"):
         row["hint"] = _clean_line(raw.get("hint"), 60)
+    # A setting a run hands Forge by its key, having no infotext name: an edit model's
+    # reference setting (mc_plus_forge.reference_rows).
+    setting = str(raw.get("setting") or "")
+    if setting and KEY_RE.match(setting):
+        row["setting"] = setting
     return row
 
 
@@ -540,7 +556,11 @@ def _normalized(raw) -> dict | None:
 def public(record: dict) -> dict:
     """A macro as a page may see it: everything but its hidden settings."""
     shown = {key: copy.deepcopy(value) for key, value in record.items() if key != "settings"}
-    shown["kind_label"] = KIND_LABELS.get(record["kind"], "")
+    shown["kind_label"] = kind_label(record["kind"], bool(record.get("stitch")))
+    # Set up with ImageStitch: said beside its kind, with the model's own reference
+    # setting it keeps (mc_plus_forge.reference_rows), in every list of macros.
+    shown["via"] = "ImageStitch" if record.get("stitch") else ""
+    shown["reference"] = reference_of(record)
     shown["family_label"] = FAMILIES.get(record["family"], "")
     shown["target_label"] = TARGET_LABELS.get(record["target"], "")
     shown["needs_picture"] = record["kind"] in NEEDS_PICTURE
@@ -549,6 +569,26 @@ def public(record: dict) -> dict:
     # What Default guide puts back, for each kind it may be changed to.
     shown["default_guides"] = {kind: default_guide(record["family"], kind) for kind in shown["kinds"]}
     return shown
+
+
+def reference_of(record: dict) -> str:
+    """The edit model's reference setting an edit macro keeps, as the screen says it:
+    MOSS-Image's Reference Method by its value ("Reference: Moss-Image-Edit"), Krea 2's
+    Enable Reference as on or off. Forge reads ImageStitch's picture, and on Img2Img makes
+    its input the edit's reference rather than a picture to denoise ("enable Edit ; disable
+    img2img", the Settings page says), only by it. ``""`` for none kept, and for a new
+    image's macro, whose run reads no picture (its sheet lists the setting all the same)."""
+    if not record.get("stitch") and record.get("target") != IMG2IMG:
+        return ""
+    for row in record.get("sheet") or []:
+        setting = str(row.get("setting") or "") if isinstance(row, dict) else ""
+        if not setting.endswith("_do_reference"):
+            continue
+        value = row.get("value")
+        if isinstance(value, bool):
+            return "Reference on" if value else "Reference off"
+        return "Reference: " + str(value)[:40]
+    return ""
 
 
 def catalog() -> list:

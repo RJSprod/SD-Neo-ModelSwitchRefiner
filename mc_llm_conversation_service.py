@@ -994,8 +994,22 @@ def _create_thread(envelope: Envelope) -> dict:
     # A new thread starts at the default generation settings, whichever thread
     # was open (2026-11-09: "It should be default until I override for a
     # thread"); only a branch carries a thread's on (_branch_from).
+    # One started in Conversation+'s room is one of its threads from the start:
+    # the room lists none but its own (mc_plus, docs/28 §19).
+    if envelope.payload.get("plus") is True:
+        _plus_from_the_start(key)
     publish(CONVERSATION_CHANGED, key, revision=committed.revision, kind_detail="created")
     return _accepted(envelope, key, committed.revision)
+
+
+def _plus_from_the_start(key: Key) -> None:
+    try:
+        import mc_plus
+
+        mc_plus.set_state(key, on=True)
+    except Exception:
+        logger.warning("Model Chain: a thread started in Conversation+ could not be made one of "
+                       "its threads", exc_info=True)
 
 
 def _greeting(character: str) -> str:
@@ -1798,16 +1812,32 @@ def threads(character: str) -> list:
 
     ``pinned`` is LLM Studio's favourite mark (its Threads screen's Pin this
     thread, 2026-11-06), so the Forge Assistant's Threads menu lists and marks
-    them the same way.
+    them the same way. ``plus``: a Conversation+ thread, listed by its room alone.
     """
     try:
+        plus = _plus_threads(character)
         return [{"thread_id": info.identifier, "title": info.title,
-                 "updated": info.updated, "pinned": bool(getattr(info, "pinned", False))}
+                 "updated": info.updated, "pinned": bool(getattr(info, "pinned", False)),
+                 "plus": info.identifier in plus}
                 for info in chats().listing(str(character or ""))]
     except Exception:
         logger.debug("Model Chain: could not list threads for %s", character,
                      exc_info=True)
         return []
+
+
+def _plus_threads(character) -> set:
+    """The ids of ``character``'s Conversation+ threads: a bank of their own, which
+    Conversation+'s room lists and every other view of the conversation leaves out
+    (2026-12-10: "The Conversation+ threads should be a separate bank")."""
+    try:
+        import mc_plus
+
+        return set(mc_plus.threads_of(character))
+    except Exception:
+        logger.debug("Model Chain: could not read which threads are Conversation+'s",
+                     exc_info=True)
+        return set()
 
 
 # --------------------------------------------------------------------------- #

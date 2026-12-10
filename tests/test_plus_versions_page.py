@@ -1,0 +1,548 @@
+"""Conversation+'s cards: Again's runs as one card, the gallery's two saves and the
+full-screen view, in Chromium (docs/28 §19).
+
+2026-12-10: "if I keep pressing again over and over, right now it creates new
+messages in a reply, but I actually want to be able to swipe left and right so I
+can see that content of the again and again"; "some sort of save buttons that
+match the gallery buttons that I have now for the 2 save buttons"; and "a simple
+quick double tap an image or video for full screen. and double tap to exit that
+view. videos would need a tap to pause in full screen and standard controls and
+scrubber that have a show hide button so overlap them on the video or not".
+
+The room of ``tests/test_plus_page.py`` -- its scripts and its stand-ins of the
+store and of Conversation+'s routes -- with Forge's settings as Forge's
+``script.js`` declares them: a ``let`` every classic script shares, never a
+property of ``window``.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from test_plus_page import browser, job, page, reply_with, settle, tap  # noqa: F401
+
+OUT = "/model-chain/conversation/v2/plus/output/{}/1"
+
+
+def run(identifier, seq, call="j1", **fields):
+    outputs = [{"kind": "image", "number": seq, "width": 160, "height": 120, "url": OUT.format(identifier)}]
+    return job(id=identifier, call=call, seq=seq, outputs=outputs, **fields)
+
+
+def shown(page, ids, jobs, text='<macro name="krea.cat">A cat</macro>'):
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [{"on": True, "jobs": jobs}, reply_with(text, ids)])
+    settle(page, 150)
+
+
+def three_runs(page):
+    shown(page, ["j1", "j2", "j3"], {"j1": run("j1", 1), "j2": run("j2", 2), "j3": run("j3", 3)})
+
+
+CARDS = """() => $$('.job').map((card) => { const pager = card.querySelector('.job-pager');
+    const turns = pager ? [...pager.querySelectorAll('.job-turn')] : [];
+    return {job: card.dataset.job, pager: !!pager && !pager.hidden,
+            run: pager && !pager.hidden ? pager.querySelector('.job-run').textContent : '',
+            back: turns.length ? !turns[0].disabled : false,
+            next: turns.length ? !turns[1].disabled : false,
+            picture: (card.querySelector('.job-out figcaption') || {}).textContent || ''}; })"""
+
+
+def press_turn(page, which):
+    page.evaluate("(which) => $('.job-pager .job-turn[data-turn=\"' + which + '\"]').click()", which)
+    settle(page, 80)
+
+
+# -- a macro set up with ImageStitch, said on its cards ---------------------------- #
+
+
+def test_a_card_of_an_imagestitch_macro_says_it_is_a_reference_to_image_through_imagestitch(page):
+    page.evaluate("""() => { window.MACROS.push(Object.assign({}, window.MACROS[0], {
+        id: "m000000000003", name: "krea.fix", kind: "edit", stitch: true, kind_label: "Reference to image",
+        via: "ImageStitch", reference: "Reference on", needs_picture: true, kinds: ["edit"]})); }""")
+    shown(page, ["j1", "j2"], {"j1": run("j1", 1, macro="krea.fix", kind="edit"),
+                               "j2": run("j2", 1, call="j2")},
+          '<macro name="krea.fix">A hat</macro><macro name="krea.cat">A cat</macro>')
+    labels = page.evaluate("() => $$('.job .job-what').map((node) => node.textContent)")
+    assert labels == ["Krea 2 · Reference to image · ImageStitch", "Krea 2 · New picture"]
+
+
+# -- Again's runs, one card ------------------------------------------------------- #
+
+
+def test_the_runs_of_one_call_are_one_card_showing_the_newest(page):
+    three_runs(page)
+    assert page.evaluate(CARDS) == [{"job": "j3", "pager": True, "run": "Run 3 of 3", "back": True,
+                                     "next": False, "picture": "@image.3"}]
+
+
+def test_the_pager_turns_to_each_run_and_stops_at_either_end(page):
+    three_runs(page)
+    press_turn(page, "-1")
+    assert page.evaluate(CARDS)[0] == {"job": "j2", "pager": True, "run": "Run 2 of 3", "back": True,
+                                       "next": True, "picture": "@image.2"}
+    press_turn(page, "-1")
+    assert page.evaluate(CARDS)[0]["run"] == "Run 1 of 3"
+    assert page.evaluate(CARDS)[0]["back"] is False
+    press_turn(page, "1")
+    assert page.evaluate(CARDS)[0]["job"] == "j2"
+    # One card all along: the reply is not made longer by its runs.
+    assert len(page.evaluate(CARDS)) == 1
+
+
+def test_a_run_turned_to_is_kept_until_a_new_run_comes(page):
+    three_runs(page)
+    press_turn(page, "-1")
+    # Drawn again with nothing new: the run turned to stays.
+    page.evaluate("setPlus(fake.view.conversation.plus)")
+    settle(page, 120)
+    assert page.evaluate(CARDS)[0]["job"] == "j2"
+    page.evaluate("""(j4) => { const plus = fake.view.conversation.plus; plus.jobs.j4 = j4;
+        const rows = fake.view.conversation.messages; rows[1].plus_jobs = ["j1", "j2", "j3", "j4"];
+        setPlus(plus, rows); }""", run("j4", 4))
+    settle(page, 150)
+    assert page.evaluate(CARDS)[0] == {"job": "j4", "pager": True, "run": "Run 4 of 4", "back": True,
+                                       "next": False, "picture": "@image.4"}
+
+
+def test_each_call_keeps_a_card_of_its_own(page):
+    shown(page, ["j1", "j5", "j3"], {"j1": run("j1", 1), "j5": run("j5", 2, call="j5"), "j3": run("j3", 3)},
+          '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
+    found = page.evaluate(CARDS)
+    assert [card["job"] for card in found] == ["j3", "j5"]
+    assert found[0]["run"] == "Run 2 of 2"
+    # A call that ran once has no pager.
+    assert found[1]["pager"] is False
+
+
+def test_again_shows_its_run_on_the_card_at_once(page):
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    assert page.evaluate(CARDS)[0]["pager"] is False
+    page.evaluate("""() => { answers.act = {ok: true, job: {id: "j7", call: "j1", macro: "krea.cat",
+        family: "krea2", kind: "image", state: "queued", state_text: "Queued", seq: 1, over: false,
+        outputs: []}}; }""")
+    page.evaluate("$('[data-job-act=again]').click()")
+    settle(page, 150)
+    found = page.evaluate(CARDS)
+    # Before the reply is read again with it: the new run, on the same card.
+    assert [(card["job"], card["run"]) for card in found] == [("j7", "Run 2 of 2")]
+    assert page.evaluate("$('.job-state').textContent") == "Queued"
+
+
+def media_box(page):
+    return page.evaluate("""() => { const r = $('.job-media').getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
+
+
+def drag(page, dx, dy=0, steps=8, check_midway=False):
+    box = media_box(page)
+    page.mouse.move(box["x"], box["y"])
+    page.mouse.down()
+    page.mouse.move(box["x"] + dx / 2, box["y"] + dy / 2, steps=steps)
+    midway = page.evaluate("$('.job-media').style.transform") if check_midway else None
+    page.mouse.move(box["x"] + dx, box["y"] + dy, steps=steps)
+    page.mouse.up()
+    settle(page, 100)
+    return midway
+
+
+def test_a_swipe_right_shows_the_run_before_and_left_the_next(page):
+    three_runs(page)
+    # Following the finger while it goes.
+    assert drag(page, 120, check_midway=True) == "translateX(60px)"
+    assert page.evaluate(CARDS)[0]["job"] == "j2"
+    assert page.evaluate("$('.job-media').style.transform") == ""
+    drag(page, 120)
+    assert page.evaluate(CARDS)[0]["job"] == "j1"
+    # Before the first, a swipe has nowhere to go.
+    drag(page, 120)
+    assert page.evaluate(CARDS)[0]["job"] == "j1"
+    drag(page, -120)
+    assert page.evaluate(CARDS)[0]["job"] == "j2"
+
+
+def path(page, points, steps=8):
+    box = media_box(page)
+    page.mouse.move(box["x"], box["y"])
+    page.mouse.down()
+    for dx, dy in points:
+        page.mouse.move(box["x"] + dx, box["y"] + dy, steps=steps)
+    page.mouse.up()
+    settle(page, 100)
+
+
+def test_a_short_or_upright_swipe_turns_nothing(page):
+    three_runs(page)
+    drag(page, 30)
+    assert page.evaluate(CARDS)[0]["job"] == "j3"
+    # Up or down is the page's scroll, however far.
+    drag(page, 40, dy=160)
+    assert page.evaluate(CARDS)[0]["job"] == "j3"
+    # A press that began as a scroll stays one, wherever it goes after.
+    path(page, [(0, 30), (150, 30)])
+    assert page.evaluate(CARDS)[0]["job"] == "j3"
+    # Along by less than half as much again as across is no swipe either.
+    drag(page, 90, dy=70)
+    assert page.evaluate(CARDS)[0]["job"] == "j3"
+    # At the newest, a swipe to the next has nowhere to go.
+    drag(page, -120)
+    assert page.evaluate(CARDS)[0]["job"] == "j3"
+
+
+DRAGGED = """() => { const event = new DragEvent('dragstart', {bubbles: true, cancelable: true,
+    composed: true}); $('.job-out img').dispatchEvent(event); return event.defaultPrevented; }"""
+
+
+def test_a_card_with_runs_to_turn_keeps_a_press_on_its_picture_for_the_swipe(page):
+    """A mouse pressed on a picture and moved is the browser's drag of it, which
+    takes the pointer away before a swipe is known: the swipe above failed so."""
+    three_runs(page)
+    assert page.evaluate(DRAGGED) is True
+
+
+def test_a_card_of_one_run_leaves_its_picture_to_the_browsers_drag(page):
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    assert page.evaluate(DRAGGED) is False
+
+
+# -- the gallery's two saves ------------------------------------------------------ #
+
+
+FORGE_OPTS = """
+let opts = {model_chain_gallery_quadrant_destination: "__DESTINATION__"};
+window.setDestination = (value) => { opts = Object.assign({}, opts, {model_chain_gallery_quadrant_destination: value}); };
+"""
+
+SAVE_ROUTE = r"""
+(() => { const serve = window.serve; window.serve = (method, path, body) => {
+    const saved = /^\/plus\/output\/([^/]+)\/(\d+)\/save$/.exec(path);
+    if (saved && method === "POST") return window.answers.saved || {ok: true, name: "krea.cat-j1-1.png"};
+    return serve(method, path, body); };
+  HTMLAnchorElement.prototype.click = function () {
+    calls.push(["downloaded", this.download, this.getAttribute("href")]); };
+})();
+"""
+
+
+def with_forge(page, destination="Your browser's downloads"):
+    page.add_script_tag(content=FORGE_OPTS.replace("__DESTINATION__", destination))
+    page.add_script_tag(content=SAVE_ROUTE)
+
+
+def saves(page):
+    return page.evaluate("$$('.job-out .job-save').map((b) => b.textContent)")
+
+
+def test_a_picture_has_the_gallerys_two_saves_and_a_video_the_first(page):
+    with_forge(page)
+    # The video's address never answers here, so it is never taken for a failed one.
+    page.evaluate("""() => { fake.picture = (address) => address.indexOf('/j2/') !== -1
+        ? new Promise(() => {}) : Promise.resolve(GIF); }""")
+    shown(page, ["j1", "j2"], {"j1": run("j1", 1),
+                               "j2": job(id="j2", call="j2", seq=2, outputs=[
+                                   {"kind": "video", "number": 1, "type": "mp4", "url": OUT.format("j2")}])},
+          '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
+    per_card = page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-save')].map((b) => b.textContent))")
+    assert per_card == [["⬇ Download", "💾 Save"], ["⬇ Download"]]
+
+
+def test_download_takes_what_the_card_shows_under_the_macros_name(page):
+    with_forge(page)
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    page.wait_for_function("!!$('.job-out img[src]')")
+    page.evaluate("$('.job-save[data-save=left]').click()")
+    settle(page, 60)
+    found = page.evaluate("""() => ({got: calls.filter((c) => c[0] === 'downloaded'),
+        said: $('.job-save[data-save=left]').textContent,
+        asked: requests('POST', '/plus/output').length})""")
+    assert found["got"] == [["downloaded", "krea.cat-j1-1.png", page.evaluate("GIF")]]
+    assert found["said"] == "✓ Downloading"
+    # The browser's own: nothing is asked of the server.
+    assert found["asked"] == 0
+    page.wait_for_timeout(1700)
+    assert page.evaluate("$('.job-save[data-save=left]').textContent") == "⬇ Download"
+
+
+def test_with_the_gallery_saving_to_a_folder_the_first_save_is_the_folder(page):
+    with_forge(page, "A folder on this machine")
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    # Forge's settings are its script.js's `let`: never on window.
+    assert page.evaluate("typeof window.opts") == "undefined"
+    assert saves(page) == ["⬇ Folder", "💾 Save"]
+    page.evaluate("$('.job-save[data-save=left]').click()")
+    settle(page, 120)
+    found = page.evaluate("""() => ({asked: requests('POST', '/plus/output').map((c) => [c[2], c[3]]),
+        said: $('.job-save[data-save=left]').textContent, got: calls.filter((c) => c[0] === 'downloaded')})""")
+    assert found["asked"] == [["/plus/output/j1/1/save", {"to": "folder"}]]
+    assert found["said"] == "✓ Saved"
+    assert found["got"] == []
+
+
+def test_the_first_save_goes_where_the_settings_say_at_the_press(page):
+    with_forge(page)
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    page.evaluate("setDestination('A folder on this machine')")
+    page.evaluate("$('.job-save[data-save=left]').click()")
+    settle(page, 120)
+    assert page.evaluate("requests('POST', '/plus/output').map((c) => c[3])") == [{"to": "folder"}]
+
+
+def test_save_is_forges_save_by_the_server(page):
+    with_forge(page)
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    page.evaluate("$('.job-save[data-save=forge]').click()")
+    settle(page, 120)
+    found = page.evaluate("""() => ({asked: requests('POST', '/plus/output').map((c) => [c[2], c[3]]),
+        said: $('.job-save[data-save=forge]').textContent})""")
+    assert found["asked"] == [["/plus/output/j1/1/save", {"to": "forge"}]]
+    assert found["said"] == "✓ Saved"
+
+
+def test_a_refused_save_says_why_in_amber_and_in_the_log(page):
+    with_forge(page)
+    page.evaluate("""() => { const serve = window.serve; window.serve = (m, p, b) =>
+        p.indexOf('/plus/output/') === 0 ? new Error("Forge's Save has no folder: Settings → Paths for saving names it.")
+        : serve(m, p, b); }""")
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    page.evaluate("$('.job-save[data-save=forge]').click()")
+    settle(page, 150)
+    found = page.evaluate("""() => ({line: $('.status .line').textContent,
+        kind: $('.status').getAttribute('data-kind'),
+        logged: calls.filter((c) => c[0] === 'logged').map((c) => c[1]),
+        button: [$('.job-save[data-save=forge]').textContent, $('.job-save[data-save=forge]').disabled]})""")
+    assert found["line"] == "Forge's Save has no folder: Settings → Paths for saving names it."
+    assert found["kind"] == "warn"
+    assert found["logged"] == [found["line"]]
+    # Pressable again at once.
+    assert found["button"] == ["💾 Save", False]
+
+
+# -- full screen -------------------------------------------------------------- #
+
+
+VIEWER = "document.querySelector('.mc-plus-viewer')"
+
+
+def centre_of(page, selector):
+    return page.evaluate("""(selector) => { const r = $(selector).getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""", selector)
+
+
+def double_tap(page, x, y):
+    page.mouse.click(x, y)
+    page.mouse.click(x, y)
+
+
+def viewer_centre(page):
+    size = page.viewport_size
+    return size["width"] / 2, size["height"] / 2
+
+
+def test_a_double_tap_shows_a_picture_full_screen_and_another_leaves(page):
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    page.wait_for_function("!!$('.job-out img[src]')")
+    spot = centre_of(page, ".job-frame")
+    # One tap is not two.
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_timeout(400)
+    assert page.evaluate(VIEWER) is None
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
+    found = page.evaluate(f"""() => {{ const root = {VIEWER}.shadowRoot;
+        return {{kind: root.querySelector('.viewer').dataset.kind,
+                src: root.querySelector('.media').getAttribute('src'),
+                bar: !!root.querySelector('.bar'), role: {VIEWER}.getAttribute('role')}}; }}""")
+    assert found == {"kind": "image", "src": page.evaluate("GIF"), "bar": False, "role": "dialog"}
+    x, y = viewer_centre(page)
+    double_tap(page, x, y)
+    page.wait_for_function(f"!{VIEWER} && !document.fullscreenElement")
+
+
+def test_leaving_the_view_keeps_the_pages_own_full_screen(page):
+    """The Forge Assistant's focus mode makes the whole page full screen: the view
+    stacks on it, and leaves only its own."""
+    page.evaluate("""() => { const press = document.createElement('button'); press.id = 'whole';
+        press.textContent = 'Whole page'; press.style.cssText = 'position: fixed; left: 0; bottom: 0;';
+        press.addEventListener('click', () => document.documentElement.requestFullscreen());
+        document.body.appendChild(press); }""")
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    page.click("#whole")
+    page.wait_for_function("document.fullscreenElement === document.documentElement")
+    page.wait_for_function("!!$('.job-out img[src]')")
+    spot = centre_of(page, ".job-frame")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
+    close = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.close').getBoundingClientRect();
+        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""")
+    page.mouse.click(close["x"], close["y"])
+    page.wait_for_function(f"!{VIEWER}")
+    page.wait_for_timeout(200)
+    assert page.evaluate("document.fullscreenElement === document.documentElement")
+
+
+def test_escape_leaves_the_view(page):
+    shown(page, ["j1"], {"j1": run("j1", 1)})
+    page.wait_for_function("!!$('.job-out img[src]')")
+    spot = centre_of(page, ".job-frame")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER}")
+    page.keyboard.press("Escape")
+    page.wait_for_function(f"!{VIEWER} && !document.fullscreenElement")
+
+
+CLIP = r"""
+window.makeClip = async (ms) => {
+    const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 48;
+    const context = canvas.getContext('2d');
+    const stream = canvas.captureStream(25);
+    const recorder = new MediaRecorder(stream, {mimeType: 'video/webm;codecs=vp8'});
+    const parts = [];
+    recorder.ondataavailable = (event) => { if (event.data.size) parts.push(event.data); };
+    let frame = 0;
+    const paint = () => { context.fillStyle = 'rgb(' + ((frame * 37) % 255) + ', 80, 160)';
+        context.fillRect(0, 0, 64, 48); frame += 1; };
+    paint();
+    const timer = setInterval(paint, 40);
+    recorder.start(100);
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+    recorder.stop();
+    await stopped;
+    clearInterval(timer);
+    window.clip = URL.createObjectURL(new Blob(parts, {type: 'video/webm'}));
+    return window.clip;
+};
+"""
+
+
+def with_a_video(page):
+    page.add_script_tag(content=CLIP)
+    page.evaluate("makeClip(1500)")
+    page.evaluate("fake.picture = () => Promise.resolve(window.clip)")
+    shown(page, ["j2"], {"j2": job(id="j2", call="j2", seq=2, outputs=[
+        {"kind": "video", "number": 1, "type": "webm", "width": 160, "height": 120, "url": OUT.format("j2")}])})
+    page.wait_for_function("!!$('.job-out video[src]') && $('.job-out video').readyState >= 1")
+
+
+def in_view(page, expression):
+    return page.evaluate(f"(() => {{ const root = {VIEWER}.shadowRoot; return {expression}; }})()")
+
+
+def test_a_cards_video_plays_by_a_tap_and_its_own_controls_stay_its_own(page):
+    with_a_video(page)
+    found = page.evaluate("""() => { const frame = $('.job-frame'); const tap = frame.querySelector('.job-tap');
+        return {controls: $('.job-out video').controls, gap: frame.getBoundingClientRect().bottom
+                - tap.getBoundingClientRect().bottom}; }""")
+    # The video's own controls along its foot are left uncovered.
+    assert found["controls"] is True
+    assert found["gap"] == 48
+    spot = centre_of(page, ".job-tap")
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function("!$('.job-out video').paused")
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function("$('.job-out video').paused")
+
+
+def test_a_double_tap_shows_a_video_full_screen_playing_and_a_tap_pauses_it(page):
+    with_a_video(page)
+    spot = centre_of(page, ".job-tap")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
+    page.wait_for_function(f"!{VIEWER}.shadowRoot.querySelector('.media').paused")
+    # The card's waits while it plays here.
+    assert page.evaluate("$('.job-out video').paused") is True
+    assert in_view(page, "[...root.querySelectorAll('.bar > *')].map((n) => n.className)") == [
+        "play", "time", "scrub", "sound"]
+    x, y = viewer_centre(page)
+    page.mouse.click(x, y)
+    page.wait_for_function(f"{VIEWER}.shadowRoot.querySelector('.media').paused")
+    assert in_view(page, "root.querySelector('.play').getAttribute('aria-label')") == "Play"
+    page.mouse.click(x, y)
+    page.wait_for_function(f"!{VIEWER}.shadowRoot.querySelector('.media').paused")
+    double_tap(page, x, y)
+    page.wait_for_function(f"!{VIEWER} && !document.fullscreenElement")
+
+
+def test_the_controls_show_and_hide_over_the_video_and_the_choice_is_kept(page):
+    with_a_video(page)
+    spot = centre_of(page, ".job-tap")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER}")
+    assert in_view(page, "[root.querySelector('.viewer').dataset.bar, root.querySelector('.toggle').textContent]") == [
+        "shown", "Hide controls"]
+    in_view(page, "root.querySelector('.toggle').click()")
+    found = in_view(page, """({bar: root.querySelector('.viewer').dataset.bar,
+        shown: getComputedStyle(root.querySelector('.bar')).display,
+        label: root.querySelector('.toggle').textContent})""")
+    assert found == {"bar": "hidden", "shown": "none", "label": "Show controls"}
+    assert page.evaluate("localStorage.getItem('forge-assistant:/:plus-viewer-bar')") == "hidden"
+    page.keyboard.press("Escape")
+    page.wait_for_function(f"!{VIEWER}")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER}")
+    # Opened again as the reader left it.
+    assert in_view(page, "root.querySelector('.viewer').dataset.bar") == "hidden"
+
+
+def test_the_scrubber_seeks_near_while_held_and_exactly_where_let_go(page):
+    with_a_video(page)
+    spot = centre_of(page, ".job-tap")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER}")
+    # A video of a known length, and a browser with fastSeek (Firefox has one,
+    # Chromium has none): what each press asks of it, kept.
+    in_view(page, """(() => { const media = root.querySelector('.media'); media.pause();
+        let at = 0; window.sought = [];
+        Object.defineProperty(media, 'duration', {configurable: true, get: () => 8});
+        Object.defineProperty(media, 'currentTime', {configurable: true, get: () => at,
+            set: (value) => { at = value; window.sought.push(['exact', value]); }});
+        media.fastSeek = (value) => { at = value; window.sought.push(['near', value]); };
+        const scrub = root.querySelector('.scrub');
+        scrub.value = '250'; scrub.dispatchEvent(new Event('input'));
+        scrub.value = '500'; scrub.dispatchEvent(new Event('input'));
+        scrub.dispatchEvent(new Event('change')); return true; })()""")
+    assert page.evaluate("window.sought") == [["near", 2], ["near", 4], ["exact", 4]]
+    assert in_view(page, "root.querySelector('.time').textContent") == "0:04 / 0:08"
+    # And the keys: the arrows five seconds, held to the video's length.
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowLeft")
+    assert page.evaluate("window.sought.slice(3)") == [["exact", 8], ["exact", 3], ["exact", 0]]
+
+
+SEEKS = """() => { const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+    window.seeks = [];
+    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {configurable: true,
+        get() { return own.get.call(this); },
+        set(value) { window.seeks.push([this.className || 'card', Math.round(value * 10) / 10]);
+                     own.set.call(this, value); }});
+    const card = $('.job-out video');
+    Object.defineProperty(card, 'currentTime', {configurable: true, get: () => 0.7,
+        set(value) { window.seeks.push(['card', Math.round(value * 10) / 10]); }}); }"""
+
+
+def test_the_view_goes_on_from_where_the_cards_video_was_and_hands_its_place_back(page):
+    with_a_video(page)
+    page.evaluate("() => { const video = $('.job-out video'); video.muted = true; return video.play(); }")
+    page.wait_for_function("!$('.job-out video').paused")
+    page.evaluate(SEEKS)
+    spot = centre_of(page, ".job-tap")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER} && !{VIEWER}.shadowRoot.querySelector('.media').paused")
+    # The card's waits while the view plays, from where the card's was.
+    assert page.evaluate("$('.job-out video').paused") is True
+    assert page.evaluate("seeks")[0] == ["media", 0.7]
+    page.keyboard.press("Escape")
+    page.wait_for_function(f"!{VIEWER}")
+    assert page.evaluate("seeks.filter((seek) => seek[0] === 'card').length") == 1
+
+
+def test_a_second_view_takes_the_place_of_the_first(page):
+    shown(page, ["j1", "j2"], {"j1": run("j1", 1), "j2": run("j2", 1, call="j2")},
+          '<macro name="krea.cat">A cat</macro><macro name="krea.cat">A dog</macro>')
+    page.wait_for_function("$$('.job-out img[src]').length === 2")
+    page.evaluate("""() => { const pictures = $$('.job-out img');
+        forgeAssistant.plus.fullScreen(pictures[0]); forgeAssistant.plus.fullScreen(pictures[1]); }""")
+    settle(page, 100)
+    assert page.evaluate("document.querySelectorAll('.mc-plus-viewer').length") == 1
+

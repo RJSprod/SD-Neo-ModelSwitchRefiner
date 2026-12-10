@@ -4999,7 +4999,10 @@
     Shell.prototype.threadItems = function () {
         const view = this.store.snapshot();
         const conversation = view.conversation || {};
-        const threads = conversation.threads || [];
+        // Conversation+'s threads are a bank of their own, listed in its room
+        // (2026-12-10); the one the panel is on stays, whatever it is.
+        const threads = (conversation.threads || []).filter((thread) =>
+            !thread.plus || thread.thread_id === view.selection.thread);
         const character = view.selection.character;
         const items = [this.backItem(),
                        this.groupLabel(character ? "Threads \u00b7 " + character : "Threads")];
@@ -5168,7 +5171,8 @@
     Shell.prototype.threadsItem = function () {
         const view = this.store.snapshot();
         const character = view.selection.character;
-        const threads = (view.conversation && view.conversation.threads) || [];
+        const threads = ((view.conversation && view.conversation.threads) || []).filter((thread) =>
+            !thread.plus || thread.thread_id === view.selection.thread);
         const item = element("button",
                              "forge-assistant-menu-item forge-assistant-submenu",
                              "Threads");
@@ -7434,8 +7438,11 @@
         if (file) this.stageFile(file, images.length > 1);
     };
 
-    Shell.prototype.stageFile = function (file, several) {
-        const draft = this.store.draft();
+    /** A picture for the next message, into `into`'s draft -- Conversation+'s
+     *  room hands its own store, the bank its threads are in -- else the panel's. */
+    Shell.prototype.stageFile = function (file, several, into) {
+        const store = into || this.store;
+        const draft = store.draft();
         if (draft.attachment && draft.attachment.state !== "failed") {
             if (!window.confirm("Replace the picture already attached to this message?")) {
                 return;
@@ -7444,22 +7451,22 @@
         // A local identity per attempt, so a late completion of an upload the
         // reader has since removed or replaced cannot put it back.
         const localId = NS.uuid();
-        this.store.setAttachment({localId, state: "uploading", name: file.name || "Image",
-                                  preview: URL.createObjectURL(file)});
+        store.setAttachment({localId, state: "uploading", name: file.name || "Image",
+                             preview: URL.createObjectURL(file)});
         if (several) this.say("One image per message — the first one was used.", "info");
-        this.store.upload(file).then((found) => {
-            const current = this.store.draft().attachment;
+        store.upload(file).then((found) => {
+            const current = store.draft().attachment;
             if (!current || current.localId !== localId) return;   // removed or replaced
-            this.store.setAttachment({localId, state: "ready", token: found.token,
-                                      name: found.name || file.name || "Image",
-                                      preview: current.preview});
+            store.setAttachment({localId, state: "ready", token: found.token,
+                                 name: found.name || file.name || "Image",
+                                 preview: current.preview});
         }).catch((error) => {
-            const current = this.store.draft().attachment;
+            const current = store.draft().attachment;
             if (!current || current.localId !== localId) return;
-            this.store.setAttachment({localId, state: "failed", name: file.name || "Image",
-                                      preview: current.preview,
-                                      reason: (error && error.message)
-                                          || "That picture could not be used."});
+            store.setAttachment({localId, state: "failed", name: file.name || "Image",
+                                 preview: current.preview,
+                                 reason: (error && error.message)
+                                     || "That picture could not be used."});
         });
     };
 
@@ -7467,12 +7474,12 @@
      *  picture the picture's way. A video is known by the trimmer's own rule,
      *  else by its type, so one picked while the trimmer has not loaded is
      *  said so rather than sent the picture's way to be refused as no picture. */
-    Shell.prototype.picked = function (file) {
+    Shell.prototype.picked = function (file, into) {
         const trimmer = window.mcVideoTrimmer;
         const video = trimmer && typeof trimmer.isVideo === "function" ? trimmer.isVideo(file)
             : /^video\//i.test(String((file && file.type) || ""));
-        if (video) this.stageVideo({file, name: file.name});
-        else this.stageFile(file);
+        if (video) this.stageVideo({file, name: file.name}, undefined, into);
+        else this.stageFile(file, false, into);
     };
 
     /**
@@ -7482,20 +7489,21 @@
      * the trimmer's: `{file}` from the paperclip, `{wangp: {src}}` from the
      * studio. Resolves with the attachment, or null.
      */
-    Shell.prototype.stageVideo = function (what, tell) {
+    Shell.prototype.stageVideo = function (what, tell, into) {
         const say = typeof tell === "function" ? tell : (text, kind) => this.tell(text, kind);
+        const store = into || this.store;
         const trimmer = window.mcVideoTrimmer;
         if (!trimmer || typeof trimmer.open !== "function") {
             say("The video trimmer did not load. Reload the page.", "warn");
             return Promise.resolve(null);
         }
-        const draft = this.store.draft();
+        const draft = store.draft();
         if (draft.attachment && draft.attachment.state !== "failed") {
             if (!window.confirm("Replace what is already attached to this message?")) {
                 return Promise.resolve(null);
             }
         }
-        const view = this.store.snapshot();
+        const view = store.snapshot();
         const key = NS.conversationKey(view.selection.character, view.selection.thread);
         // Whose conversation the clip goes to: a part its character watched
         // before is sent as what it wrote down, and the trimmer says so.
@@ -7507,7 +7515,7 @@
                 return null;
             }
             const attachment = videoAttachment(staged);
-            this.store.setAttachment(attachment, key);
+            store.setAttachment(attachment, key);
             return attachment;
         }, () => {
             say("The video trimmer could not be opened. Reload the page.", "warn");
@@ -7517,14 +7525,15 @@
 
     /** What the draft of `key` carries, taken off it and given up on the
      *  server: the chip's ✕, and the studio's. */
-    Shell.prototype.dropAttachment = function (key) {
-        const current = this.store.draft(key).attachment;
+    Shell.prototype.dropAttachment = function (key, into) {
+        const store = into || this.store;
+        const current = store.draft(key).attachment;
         if (current && current.token) {
             fetch(NS.route("/attachments/" + encodeURIComponent(current.token)),
                   {method: "DELETE", credentials: "same-origin",
-                   headers: this.store.headers()}).catch(() => undefined);
+                   headers: store.headers()}).catch(() => undefined);
         }
-        this.store.setAttachment(null, key);
+        store.setAttachment(null, key);
     };
 
     /** A cut clip as the draft's attachment. */

@@ -315,7 +315,7 @@ class Forge:
     def __init__(self, monkeypatch, pictures=None, fail=None):
         import mc_plus_forge
 
-        self.runs, self.prepared = [], []
+        self.runs, self.prepared, self.settings = [], [], []
         self.pictures = pictures
         self.fail = fail
         monkeypatch.setattr(mc_plus_forge, "wired", lambda tab: True)
@@ -327,8 +327,9 @@ class Forge:
         self.prepared.append(dict(given, tab=tab))
         return ["args"]
 
-    def run(self, tab, args, task, stop):
+    def run(self, tab, args, task, stop, settings=None):
         self.runs.append((tab, task, stop))
+        self.settings.append(settings)
         if self.fail:
             raise self.fail
         from PIL import Image
@@ -445,7 +446,7 @@ class TestAForgeJob:
 
         forge = Forge(monkeypatch)
 
-        def run(tab, args, task, stop):
+        def run(tab, args, task, stop, settings=None):
             stop.cancel()
             raise mc_plus_forge.Stopped("Stopped before Forge began it.")
 

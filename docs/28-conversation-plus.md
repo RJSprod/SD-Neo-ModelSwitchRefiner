@@ -31,12 +31,16 @@ WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8).
    up the way you like it. Then open the Forge Assistant's **⋯** menu and
    choose **Snapshot as macro**. Give it a short name, like `krea.portrait`,
    look over its guide, and press **Save macro**.
-   - Img2Img, or Txt2Img with ImageStitch on, makes an **edit** macro.
+   - Txt2Img with ImageStitch on makes a **reference to image** macro: the
+     picture you give it goes in as ImageStitch's. Set the model's reference
+     setting on the Settings page first (MOSS-Image's Reference Method, Krea 2's
+     Enable Reference); the snapshot says so when it would not read the picture.
+   - Img2Img makes an **edit** macro.
    - WanGP on MiniMax H3, LTX 2.3 or LTX 2.5 makes a **video** macro.
 2. **Open Conversation+.** In LLM Studio, press **☰** and choose **Conversation+**.
-   Your first message there turns Conversation+ on for the thread. In any other
-   view, naming one of your macros does the same, and the ⋯ menu's
-   **Conversation+** turns it on or off.
+   Its threads are its own, kept apart from Conversation's: **New thread** starts
+   one. In any other view, naming one of your macros makes that thread a
+   Conversation+ thread, and the ⋯ menu's **Conversation+** turns it on or off.
 3. **Ask for what you want.** For example, "a fox asleep in the snow, then make
    it wake up". The model picks your macros and runs them in order.
    - To pick the macro yourself, type `@` and choose one:
@@ -45,13 +49,18 @@ WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8).
      paperclip, or name one the conversation already has (`@image.3`).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
-   stops a run and **Again** runs it once more. The cards are in the Forge
+   stops a run and **Again** runs it once more on the same card: swipe it left
+   and right, or press **‹ ›**, to see every run. **⬇** and **💾** on a picture
+   save it as the gallery's two buttons do. Double tap a picture or a video to
+   see it full screen, and double tap again to leave. The cards are in the Forge
    Assistant's panel and the WanGP studio too. A reply that made nothing,
    though you asked for something, says why where its cards would be.
 5. **Two switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
    - **Pin:** one macro, used for every message in the thread.
+6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
+   from here.
 
 **Macros…** lists every macro. Edit one there (its name, what it is for, its
 prompt, size, LoRAs and guide) or delete it.
@@ -83,11 +92,14 @@ The switch turns itself on (`mc_plus.adopt`, §13):
 
 Where it is set:
 
-- A plain thread opened in Conversation+ says so in a banner, with **Turn on
-  Conversation+** and **New Conversation+ thread**.
+- A thread started in Conversation+'s room is one of its threads from the start
+  (§19): the room lists its own threads alone and never stays on another.
 - The Forge Assistant's ⋯ menu has **Conversation+** in its Chat group: on or
   off for the thread the panel is on (`threadItem`).
-- In the thread list, a Conversation+ thread's name starts with **＋**.
+
+Since 2026-12-10 Conversation+'s threads are **a bank of their own** (§19): LLM
+Studio's lists, the panel's and the WanGP studio's leave them out, and a thread
+whose switch comes on moves to the room's list with it.
 
 The switch belongs to the thread, not to the view. A Conversation+ thread's
 message sent from Conversation, the panel or the WanGP studio is a Conversation+
@@ -363,8 +375,9 @@ could be made, the reply keeps one sentence where its cards would be
   message carries none;
 - the check took too long, the model failed, or its answer could not be read.
 
-**Again** runs a job once more, with the prompt it ran. It makes a new card in
-the same reply, after the others.
+**Again** runs a job once more, with the prompt it ran. Since 2026-12-10 the new
+run is another run of the same card, which shows the newest and turns to the
+others by a swipe or **‹ ›** (§19).
 
 **Cancel** works at every stage:
 - a queued job is never run;
@@ -1025,3 +1038,224 @@ every conversation's (docs/07 §68, docs/22 §3.74). What changed in Conversatio
 A macro-made video reaches the model only when a message names it: its job's line
 tells the model what was made, and its card shows it, but nothing is shown to the
 model unasked.
+
+## 19. Again's runs on one card, the gallery's saves, full screen, the room's own threads and ImageStitch macros (2026-12-10)
+
+> "if I keep pressing again over and over, right now it creates new messages in a
+> reply, but I actually want to be able to swipe left and right so I can see that
+> content of the again and again ... I need some sort of save buttons that match the
+> gallery buttons that I have now for the 2 save buttons. Also, I need the quick
+> ability to start a new thread or branch a current thread. as well as delete a
+> message or messages or every message after. I like the continue option that we
+> have. We can make those pop up the same way that we do, where you have to tap the
+> message first ... The Conversation+ threads should be a separate bank. Finally, I
+> want to make sure we support [MOSS] edit ... I should be able to set up macros for
+> [Krea] and Moss text to image and [Krea] and Moss reference to image via image
+> stitch input."
+
+> "i would also like a simple quick double tap an image or video for full screen. and
+> double tap to exit that view. videos would need a tap to pause in full screen and
+> standard controls and scrubber that have a show hide button so overlap them on the
+> video or not."
+
+### 19.1 Again's runs, one card
+
+Every run of one call answers the same call: the id of the job its reply made for it
+(`mc_plus_jobs.call_of`, `call` in a job's view). Again copies the job it runs once
+more with its place among the reply's calls, so Again of an Again is still that call.
+The page draws one card a call (`groupsOf`), showing the newest run until the reader
+turns to another and the newest again when a new run comes (`versionOf`). While a call
+has run more than once, **‹ Run 2 of 3 ›** stands under the card's head
+(`paintPager`), its arrows stopping at either end. A swipe along what the card made
+turns it (`wireSwipe`): to the left the next run, to the right the one before, once it
+has gone 48 px. A swipe that goes more up or down than along is the page's scroll, and
+a press on a button or a video's own controls is theirs. A mouse's press on a picture
+is the browser's drag of it, which takes the pointer before a swipe is known: on a card
+with runs to turn, that drag is prevented; a card of one run keeps it. Again's new run
+is on its card at once (`added`), before the reply is read again with it. The panel and
+the studio draw the same cards (one `Cards`), so they do the same.
+
+### 19.2 The gallery's two saves
+
+Over a picture a card made, as over the gallery's preview:
+
+- **top left**, the Gallery Quadrant's top-left zone: **⬇ Download** to the browser's
+  downloads, or **⬇ Folder** into its folder when Settings → Model Chain: Gallery
+  Quadrant says *A folder on this machine*. The page reads that setting when the card is
+  drawn and again at the press, from Forge's own settings, which `script.js` declares as
+  `let opts` and so are never `window.opts` (the trap below);
+- **top right**, **💾 Save**: Forge's Save, into the folder of Settings → Paths for
+  saving (`outdir_save`), resolved as Forge resolves it: absolute as given, else beside
+  the WebUI's data.
+
+A video has the first alone: Forge's Save keeps pictures. Download takes the address the
+card shows, named `<macro>-<job>-<n>.<ext>`. The folder and Forge's Save are the
+server's (`POST …/plus/output/{job}/{n}/save` with `{to}`, `mc_plus_jobs.save_output`):
+a picture is named by its macro, `krea.cat-j…-1.png`, a video keeps WanGP's name, and
+nothing is written over another file (`mc_gallery_quadrant.save_copy`'s `name`: the same
+file already there is the one answered, another numbered `-1`, `-2`). The button says
+*✓ Saved* or *✓ Downloading* for a moment. A refusal is said in amber and in the log, and
+the button can be pressed again. The log line names neither the file nor the folder:
+`a Conversation+ picture saved into Forge's Save folder`.
+
+**The trap: Forge's settings are not `window.opts`.** The first build asked
+`window.opts`, which is always undefined on Forge, so the top-left button would have
+said Download whatever the setting was. The page reads `opts` by its name, as the
+Gallery Quadrant's script does, and the page check declares it with `let`.
+
+### 19.3 Full screen by a double tap
+
+A double tap on a picture or a video, a card's or a message's picture in the WanGP
+studio, shows it alone and whole (`NS.plus.fullScreen`, the `Viewer`): on the
+browser's full screen where it allows one (stacked on focus mode's), over the window
+where it does not. A double tap, ✕ or Escape leaves it, and the page's own full screen
+is kept: the view is taken out only once the browser has let it go.
+
+A video there starts where the card's video was, and hands its place back when it
+closes:
+
+- a tap pauses or plays it;
+- a bar of Play/Pause, a scrubber, the time, sound, and **Hide controls** / **Show
+  controls**, which this browser keeps;
+- the scrubber seeks near while it is held (`fastSeek` where the browser has it) and
+  exactly where it is let go;
+- ← and → are five seconds, Space or K plays and pauses, M is the sound.
+
+On a card a tap plays or pauses its video and a double tap opens the view. The video's
+own controls along its foot (48 px) stay its own, and the browser's double click, its
+own full screen, never reaches it. A single tap waits 300 ms to know it is not the first
+of two.
+
+### 19.4 The room's own threads
+
+Conversation+'s threads are a bank of their own:
+
+- LLM Studio's Threads list, its Favourites and the thread its tab opens on leave
+  them out (`mc_llm_chat_panel._threads`, `_favourites_of_everyone`, `build`,
+  `_select_character`), and so do the Forge Assistant's ⋯ → Threads and the WanGP
+  studio's list (docs/22 §3.75). The one a view is on stays listed.
+- The room lists its own alone: `GET …/plus/threads` answers `listed`, with titles,
+  newest first. Its store is its own (`NS.plusStore()`), with its own selection and
+  drafts (`plus-drafts:v5`). It follows LLM Studio's tab to another character, but
+  never to one of the tab's threads.
+- A thread started in the room is Conversation+'s from the start (`create_thread`
+  with `payload.plus`, `mc_llm_conversation_service._create_thread`). Every listing
+  says which are (`plus`).
+- The room never stays on an ordinary thread. It goes to the one this browser last
+  had open there for the character (`plus-room-thread:`), else to the newest of its
+  own, else it offers **New thread**.
+
+A thread becomes Conversation+'s, and moves to the room's list, when a message in any
+view names one of your macros (§13's `adopt`, unchanged) or when the panel's ⋯ menu
+turns its switch on.
+
+### 19.5 A message's actions in the room
+
+A tap on a message shows its row, as the studio's replies do:
+
+- **Continue**, on a reply: an earlier reply is carried on in a branch of its own;
+- **Branch**: a new thread of everything up to that message;
+- **New thread**, **Copy**;
+- **Delete** and **Delete from here**, each asking for a second press within three
+  seconds (*Delete 2? Press again*); the count goes to the server, which checks it
+  against the thread.
+
+Every action is sent against the revision the thread was drawn from. Branch, and
+Continue on an earlier reply, go to the new thread, which is the room's own. A refusal
+is said in amber and in the log.
+
+### 19.6 ImageStitch macros: text to image and reference to image
+
+For Krea 2 and MOSS-Image, a Txt2Img snapshot with ImageStitch off is a **new image**
+macro, and one with it on is a **reference to image** macro (`kind_label`). The second
+is said with *ImageStitch* wherever macros are listed and on its cards (`via`), with the
+model's reference setting it keeps (*Reference: Moss-Image-Edit*, *Reference on*;
+`reference_of`, for an ImageStitch macro or an Img2Img one, never a new image's).
+
+Forge Neo reads ImageStitch's picture only while the model's own setting says so:
+
+- MOSS-Image's *[Moss-Image] Reference Method* (`moss_do_reference`): Disable,
+  ai-toolkit or Moss-Image-Edit. Forge loads MOSS's vision tower only while it is not
+  Disable.
+- Krea 2's *[Krea2] Enable Reference* (`krea2_do_reference`).
+- Forge's *Maximum Side Length for Reference Images* (`reference_max_side`) sizes the
+  picture.
+
+The Settings page says of the first two that each needs a specific Edit LoRA, and that
+each turns Img2Img from img2img into an edit ("enable Edit ; disable img2img"), so an
+Img2Img macro says its reference setting too.
+
+None of the three has an infotext name, so no snapshot kept them. A MOSS-Image edit
+through ImageStitch ran without its picture whenever the Settings page said Disable.
+Since then:
+
+- **A snapshot keeps the ones the host registers** (`mc_plus_forge.references_now`) and
+  lists them in its Settings by their labels (`reference_rows`). A run hands them to
+  Forge by key, so ticking one lets the model change it like any other setting.
+- **An ImageStitch snapshot whose model would not read its picture is refused**, in a
+  sentence naming the setting to change (`reference_refusal`, code `reference`).
+- **A run hands them to Forge as that run's own override settings** from the card turns
+  script's `before_process` (`mc_plus_forge.before_process`), only for the task the run
+  named and only settings the host registers. Forge applies them before it loads the
+  model, so a MOSS engine without its vision tower is loaded again with it. It puts them
+  back after the run, as it does every override, and never writes them to the Settings
+  page. A Txt2Img macro without ImageStitch keeps and hands them too, as it keeps
+  everything, but does not say them beside its kind.
+- **An ImageStitch macro taken before this** has none kept. It runs under the Settings
+  page's, and is refused, in a sentence, when that would leave its picture unread:
+  Macros…, Edit, **Retake snapshot** once.
+
+### 19.7 The log
+
+- `Conversation+ snapshot of txt2img refused: ImageStitch is on and MOSS-Image's
+  Reference Method leaves its picture unread`;
+- `a Conversation+ picture saved into the Gallery Quadrant's folder` (or `… video …`,
+  or `… into Forge's Save folder`);
+- `a Conversation+ macro's reference settings could not be handed to Forge`, with its
+  traceback, from the turns script (the generation goes on);
+- `a thread started in Conversation+ could not be made one of its threads`, with its
+  traceback (the thread is made).
+
+### 19.8 Checks
+
+- `tests/test_plus_saves.py`: Again's call, the two saves, the save route, a copy under
+  a name, an older ImageStitch macro and a call's change to a reference setting.
+- `tests/test_plus_references.py`: what a snapshot keeps, the sheet and the refusal, the
+  run and the turns script.
+- `tests/test_plus_banks.py`: the two banks of threads, and an ImageStitch macro said
+  as one.
+- `tests/test_plus_versions_page.py` (Chromium): the runs on one card, the swipe, the
+  saves with Forge's `let opts`, and the full-screen view of a picture and a video
+  (stacked on the page's own full screen, the bar kept, the scrubber's near and exact
+  seeks).
+- `tests/test_assistant_plus_bank_js.py` (node): the room's store, and its paperclip
+  and ✕ on the room's own draft.
+- The room's own checks in `tests/test_plus_page.py`, translated to the bank and the tap
+  row, and the studio's in `tests/test_plus_cards_page.py`. In the WanGP studio a tap on
+  a message of yours still changes nothing (`tests/test_assistant_studio_layout.py`):
+  only the room opens any message's row.
+- `tests/test_plus_api.py`: the snapshot's reference rows and refusal, and the save
+  route on a real FastAPI app.
+
+174 mutations: 85 of the server's half and 89 of the page's. Every one fails a test,
+13 of them once a test was written for each, except three. Each of those three took out
+a guard that changed nothing, and the guards were removed:
+
+- an action pressed while disabled: no message's action is ever disabled;
+- a tap on a video or a text box in a message: both are only ever in a figure or a
+  card, which a tap already passes over;
+- the room remembering a thread chosen from its list as it asks for it: it remembers
+  the thread when it draws it.
+
+### 19.9 Not run here, and what to look at first
+
+Forge applying a run's `moss_do_reference` and reloading MOSS's vision tower was read
+from Forge Neo's `processing.py` and `initialize_util.py` (e783080), never run on a GPU.
+If a reference-to-image macro makes a picture that ignores its picture:
+
+- the job's Settings list says whether the snapshot kept the reference setting;
+- the log's `could not be handed to Forge` line, if there is one;
+- Forge's console line for a model reload.
+
+The full-screen view has run in Chromium only, never in LibreWolf or Via. If a double tap
+opens nothing there, the page journal's amber lines are the first thing to look at.

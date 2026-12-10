@@ -577,3 +577,58 @@ def test_the_studio_says_why_a_reply_made_nothing(studio):
         return {text: reply.querySelector('.made-nothing').textContent,
                 cards: reply.querySelectorAll('.job').length}; }""")
     assert found == {"text": MADE_NOTHING, "cards": 0}
+
+
+def studio_threads(studio):
+    return studio.evaluate("[...root().querySelectorAll('.threads option')].map((o) => o.textContent)")
+
+
+def test_the_studios_thread_list_leaves_conversation_pluss_threads_to_its_room(studio):
+    """2026-12-10: "The Conversation+ threads should be a separate bank": listed in
+    Conversation+'s room, and here only while the studio is on one."""
+    studio.evaluate("""() => { fake.view.conversation.threads = [{thread_id: "t1", title: "Foxes"},
+        {thread_id: "t2", title: "Hares", plus: true}, {thread_id: "t3", title: "Owls"}]; }""")
+    studio.evaluate("openStudio()")
+    settle(studio)
+    assert studio_threads(studio) == ["Foxes", "Owls"]
+    studio.evaluate("""() => { fake.view.selection = {character: "Ada", thread: "t2", epoch: "e2"};
+        fake.view.conversation.conversation = {character: "Ada", thread_id: "t2", title: "Hares",
+                                               revision: "r2"};
+        fake.announce(); }""")
+    settle(studio)
+    assert studio_threads(studio) == ["Foxes", "Hares", "Owls"]
+
+
+PICTURE = ("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='90'>"
+           "<rect width='120' height='90' fill='teal'/></svg>")
+
+
+def test_a_double_tap_on_a_messages_picture_in_the_studio_shows_it_whole(studio):
+    studio.evaluate("(picture) => { fake.picture = () => Promise.resolve(picture); }", PICTURE)
+    studio.evaluate("openStudio()")
+    studio.evaluate("""() => { fake.view.conversation.messages = [
+        {index: 0, role: 'user', text: 'Look at this', attachment: {url: '/p/1', available: true}},
+        {index: 1, role: 'assistant', text: 'A teal square.'}];
+        fake.view.conversation.conversation.revision = 'r9'; fake.announce(); }""")
+    studio.wait_for_function("!!root().querySelector('.picture img[src]')")
+    spot = studio.evaluate("""() => { const r = root().querySelector('.picture img').getBoundingClientRect();
+        const f = document.getElementById('wangp').getBoundingClientRect();
+        return {x: f.left + r.left + r.width / 2, y: f.top + r.top + r.height / 2}; }""")
+    shown = "room().ownerDocument.querySelector('.mc-plus-viewer')"
+    studio.mouse.click(spot["x"], spot["y"])
+    studio.wait_for_timeout(400)
+    assert studio.evaluate(f"!!{shown}") is False
+    studio.mouse.click(spot["x"], spot["y"])
+    studio.mouse.click(spot["x"], spot["y"])
+    # In WanGP's own document, over the whole of it: a frame of Mini Paint's allows
+    # full screen (`allow="fullscreen"`), this one does not, and the view stands in.
+    studio.wait_for_function(f"!!{shown}")
+    found = studio.evaluate(f"""() => {{ const host = {shown}; const box = host.getBoundingClientRect();
+        const win = host.ownerDocument.defaultView;
+        return {{src: host.shadowRoot.querySelector('.media').getAttribute('src'),
+                whole: box.width === win.innerWidth && box.height === win.innerHeight}}; }}""")
+    assert found["src"] == PICTURE
+    assert found["whole"] is True
+    studio.mouse.click(400, 300)
+    studio.mouse.click(400, 300)
+    studio.wait_for_function(f"!{shown}")

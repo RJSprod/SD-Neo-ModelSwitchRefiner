@@ -5934,3 +5934,43 @@ empty thread; the fixed list over Gradio's clipped block; the list's deadline; t
 library's edit and two-press delete; and the box in all three views -- drawn on the
 same revision, kept open across a new one, changed by an edit and gone with a
 delete.
+
+## 3.75 Conversation+'s threads kept apart, and a picture full screen by a double tap (2026-12-10)
+
+> "What I don't want to carry over is the threads that exist in normal conversation
+> mode. The Conversation+ threads should be a separate bank."
+
+docs/28 §19 is the whole of it. What changed on this side:
+
+- **The panel's ⋯ → Threads** lists the character's threads without Conversation+'s
+  (`threadItems`), and says *No threads yet* when that leaves none (`threadsItem`).
+  The thread the panel is on stays listed whatever it is, so a thread whose
+  Conversation+ switch the panel's ⋯ menu just turned on does not vanish from under
+  it.
+- **The studio's thread list** does the same (`Studio.threadList`, `noThreads`), and
+  Conversation+'s room, a subclass of the studio, lists its own bank instead
+  (`Plus.threadList`).
+- **Conversation+'s room has a store of its own**, `NS.plusStore()`: a `Store` with
+  `bank: "plus"`. It starts on the tab's character with no thread, the room choosing
+  which of its own to open. It follows the tab to another character, never to one of
+  its threads (`moveFor`), and keeps its drafts apart (`plus-drafts:v5`).
+  `createThread(character, {plus: true})` starts one of Conversation+'s threads, and
+  any other caller's payload is as it was. The page's store, `NS.store()`, is
+  unchanged.
+- **The paperclip and the attached ✕** take the store they are for. `Shell.stageFile`,
+  `picked`, `stageVideo` and `dropAttachment` take an optional `into`, which the room
+  passes, so a picture chosen in the room goes with the room's next message and not
+  with the panel's.
+- **The studio's message row** is drawn by `showsActions`, `tappable` and `doAct`,
+  which the room overrides to draw its own row for any message tapped (docs/28
+  §19.5). A tap on a video or a text box is the control's and opens nothing.
+- **A message's picture in the studio** opens full screen by a double tap
+  (`NS.plus.whenDoubleTapped`, `NS.plus.fullScreen`), as a card's does. The view is
+  drawn in the studio's own document, WanGP's frame, which Mini Paint NEO's tab lets go
+  full screen (`allow="... fullscreen"`).
+
+Verified in node (`tests/test_assistant_plus_bank_js.py`: the store's start, its
+follow, its drafts, `createThread`'s payload, the panel's lists) and in Chromium
+(`tests/test_plus_cards_page.py`: the studio's list without Conversation+'s threads but
+the one it is on, and a double tap on a message's picture covering the frame's whole
+window).

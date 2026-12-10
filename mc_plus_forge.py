@@ -39,6 +39,21 @@ snapshot keeps them too (:func:`options_now`) and a run hands them to Forge as o
 settings, as a pasted infotext's would be: a macro runs at the settings it was taken
 with, whatever the Settings page says later.
 
+**An edit model's reference setting.** Forge Neo uses ImageStitch's picture -- and, on
+Img2Img, the input picture -- as an edit's reference only while the model's own setting
+on the Settings page says so: MOSS-Image's ``[Moss-Image] Reference Method``
+(``moss_do_reference``: Disable, ai-toolkit or Moss-Image-Edit, and Forge loads MOSS's
+vision tower only while it is not Disable) and Krea 2's ``[Krea2] Enable Reference``
+(``krea2_do_reference``); ``Maximum Side Length for Reference Images``
+(``reference_max_side``) sizes the picture. None has an infotext name, so none was kept,
+and a MOSS-Image edit through ImageStitch ran without its picture whenever the Settings
+page said Disable (2026-12-10: "I want to make sure we support MOSS edit"). A snapshot
+keeps the ones the host registers (:func:`references_now`), shows them in its sheet by
+their Settings labels, and refuses an ImageStitch snapshot whose model would not read the
+picture (:func:`reference_refusal`); a run hands them to Forge as that run's own override
+settings (:func:`before_process`, from the card turns script), which Forge applies before
+it loads the model and puts back after it, as it does for every override.
+
 **The run** is Forge's own: ``modules.txt2img.txt2img`` or ``modules.img2img.img2img``,
 on Forge's main thread, under its queue lock and with a task id of the form the browser
 gives Generate, so Forge's own progress route (``/internal/progress``) has its live
@@ -73,6 +88,14 @@ SEED_IDS = {"txt2img": "txt2img_seed", "img2img": "img2img_seed"}
 SELECTOR = "$selector"
 SKIP = {"$": "skip"}
 """A value the snapshot did not keep: a picture, or anything that is not plain data."""
+
+REFERENCE_OPTIONS = {"moss": "moss_do_reference", "krea2": "krea2_do_reference"}
+"""Each edit model's own reference setting on Forge Neo's Settings page, by macro family."""
+REFERENCE_SIZE = "reference_max_side"
+"""Forge's size for every reference picture (since its ``caaa2cca``)."""
+REFERENCE_OFF = {"moss_do_reference": "Disable"}
+"""The value that leaves the picture unread, for a setting that is not a switch."""
+REFERENCE_NAMES = {"moss": "MOSS-Image's Reference Method", "krea2": "Krea 2's Enable Reference"}
 
 CAPTURE_TTL = 600.0
 MAX_CAPTURES = 8
@@ -541,6 +564,132 @@ def options_now() -> dict:
     return found
 
 
+def references_now(family: str) -> dict:
+    """``family``'s reference setting and Forge's reference size as the Settings page has
+    them now, for the ones the host registers: ``{key: {"value", "default", "name",
+    "choices", "min", "max", "step"}}``. An older Forge without one keeps none of it: a run
+    hands Forge no setting it does not know (the Klein trap: ``Options.set`` looks every
+    key up)."""
+    try:
+        from modules import shared
+
+        labels = dict(shared.opts.data_labels)
+        data = dict(shared.opts.data)
+    except Exception:
+        return {}
+    found = {}
+    for key in (REFERENCE_OPTIONS.get(family), REFERENCE_SIZE):
+        info = labels.get(key) if key else None
+        if info is None:
+            continue
+        default = getattr(info, "default", None)
+        value = data.get(key, default)
+        if not isinstance(value, (bool, int, float, str)):
+            continue
+        held = {"value": value, "default": default,
+                "name": str(getattr(info, "label", "") or key)[:80]}
+        args = getattr(info, "component_args", None)
+        if callable(args):
+            try:
+                args = args()
+            except Exception:
+                args = None
+        if isinstance(args, dict):
+            choices = args.get("choices")
+            if isinstance(choices, (list, tuple)) and choices:
+                held["choices"] = [str(choice) for choice in choices][:20]
+            for field in ("minimum", "maximum", "step"):
+                number = args.get(field)
+                if isinstance(number, (int, float)) and not isinstance(number, bool):
+                    held[{"minimum": "min", "maximum": "max", "step": "step"}[field]] = number
+        found[key] = held
+    return found
+
+
+def reference_rows(references: dict) -> list:
+    """The reference settings as a macro's sheet shows them: by their Settings labels, each
+    marked ``setting`` with its key, which a run hands Forge by key rather than by an
+    infotext name (they have none)."""
+    rows = []
+    for key, held in (references or {}).items():
+        value = held.get("value") if isinstance(held, dict) else held
+        if isinstance(value, bool):
+            kind = "bool"
+        elif isinstance(value, int):
+            kind = "int"
+        elif isinstance(value, float):
+            kind = "float"
+        else:
+            kind = "choice" if isinstance(held, dict) and held.get("choices") else "text"
+        row = {"key": key, "name": str((held or {}).get("name") or key)[:80] if isinstance(held, dict) else key,
+               "value": value, "type": kind, "option": True, "setting": key}
+        if isinstance(held, dict):
+            row["default"] = held.get("default")
+            for field in ("choices", "min", "max", "step"):
+                if field in held:
+                    row[field] = held[field]
+        rows.append(row)
+    return rows
+
+
+def reference_off(family: str, references: dict) -> bool:
+    """Whether ``family``'s own reference setting, as ``references`` hold it, leaves an
+    edit's picture unread. A setting the host does not have says nothing."""
+    key = REFERENCE_OPTIONS.get(family)
+    if not key or key not in (references or {}):
+        return False
+    held = references[key]
+    value = held.get("value") if isinstance(held, dict) else held
+    if key in REFERENCE_OFF:
+        return str(value) == REFERENCE_OFF[key]
+    return not bool(value)
+
+
+def reference_refusal(family: str, stitch: bool, references: dict) -> str:
+    """Why an ImageStitch snapshot of ``family`` would make a picture without looking at
+    the one it is given, in a sentence; ``""`` when it would look at it."""
+    if not stitch or not reference_off(family, references):
+        return ""
+    if family == "moss":
+        return ("ImageStitch is on, but MOSS-Image's Reference Method is Disable on the Settings "
+                "page, so the picture would not be used. Set [Moss-Image] Reference Method to "
+                "Moss-Image-Edit or ai-toolkit and take the snapshot again.")
+    return ("ImageStitch is on, but Krea 2's Enable Reference is off on the Settings page, so the "
+            "picture would not be used. Turn on [Krea2] Enable Reference (it needs Krea 2's Edit "
+            "LoRA) and take the snapshot again.")
+
+
+_for_run: dict = {"task": "", "settings": {}}
+"""The settings the run Forge is on now hands it by key: set by :func:`run` under Forge's
+queue lock, for the one task it names, and read by :func:`before_process`."""
+
+
+def before_process(p) -> None:
+    """The card turns script's ``before_process``, on both tabs: a macro's reference
+    settings as its run's own override settings. Forge reads a run's override settings
+    right after this hook, applies them before it reloads the model -- a MOSS engine loaded
+    without its vision tower is loaded again with it -- and puts them back after the run.
+    Only for the task :func:`run` named, and only settings the host still registers."""
+    held = _for_run
+    task, settings = held.get("task") or "", dict(held.get("settings") or {})
+    if not task or not settings:
+        return
+    try:
+        from modules import shared
+
+        if str(getattr(shared.state, "job", "") or "") != task:
+            return
+        known = shared.opts.data_labels
+    except Exception:
+        return
+    overrides = getattr(p, "override_settings", None)
+    if not isinstance(overrides, dict):
+        return
+    for key, value in settings.items():
+        if key in known:
+            overrides[key] = value
+
+
 def pairs(texts) -> dict:
     """Generate's override settings, ``["Clip skip: 2"]``, as ``{"Clip skip": "2"}``."""
     found = {}
@@ -777,7 +926,7 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     settled = {name: value for name, value in (options or {}).items()}
     settled.update(pairs(boxed))
     for key, value in changes.items():
-        if rows[key].get("option"):
+        if rows[key].get("option") and not rows[key].get("setting"):
             settled[rows[key]["name"]] = value
     overrides = [f"{name}: {_text(value)}" for name, value in settled.items()
                  if name not in ("Model", "VAE/TE")]
@@ -811,15 +960,33 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     return args
 
 
+def run_settings(references, changes=None, sheet=None) -> dict:
+    """The settings a run hands Forge by key (:func:`before_process`): the reference
+    settings the snapshot kept, with a call's change to one the macro lets the model
+    change."""
+    settled = {}
+    for key, held in (references or {}).items():
+        value = held.get("value") if isinstance(held, dict) else held
+        if isinstance(value, (bool, int, float, str)):
+            settled[str(key)] = value
+    rows = {row.get("key"): row for row in sheet or [] if isinstance(row, dict)}
+    for key, value in (changes or {}).items():
+        row = rows.get(key)
+        if row and row.get("setting"):
+            settled[str(row["setting"])] = value
+    return settled
+
+
 class Stopped(RuntimeError):
     """The job was stopped before Forge began it."""
 
 
-def run(tab: str, args: list, id_task: str, stop=None) -> list:
+def run(tab: str, args: list, id_task: str, stop=None, settings: dict | None = None) -> list:
     """Generate on ``tab`` with ``args``, as the button would. Returns the pictures.
 
     ``stop`` (anything with ``is_set()``) is asked once Forge's queue is ours: a job
-    stopped while it waited behind somebody's Generate is never begun. Raises with
+    stopped while it waited behind somebody's Generate is never begun. ``settings``: the
+    ones handed to Forge by key for this run alone (:func:`run_settings`). Raises with
     Forge's own sentence when the run failed.
     """
     from modules import call_queue, progress, shared
@@ -844,6 +1011,7 @@ def run(tab: str, args: list, id_task: str, stop=None) -> list:
             raise Stopped("Stopped before Forge began it.")
         shared.state.begin(job=id_task)
         progress.start_task(id_task)
+        _for_run.update(task=id_task, settings=dict(settings or {}))
         try:
             # A stop that came between the question above and the job's name being
             # Forge's: :func:`interrupt` could not have known it was ours.
@@ -852,6 +1020,7 @@ def run(tab: str, args: list, id_task: str, stop=None) -> list:
             result = function(id_task, _Request(), *args[1:])
             progress.record_results(id_task, result)
         finally:
+            _for_run.update(task="", settings={})
             progress.finish_task(id_task)
             shared.state.end()
             # What ``call_queue.wrap_gradio_call`` puts back after Generate: an

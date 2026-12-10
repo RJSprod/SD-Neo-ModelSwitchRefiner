@@ -37,6 +37,7 @@ from __future__ import annotations
 import copy
 import logging
 import math
+import os
 import re
 import secrets
 import threading
@@ -219,6 +220,7 @@ def describe(job: dict) -> dict:
     shown["state_text"] = STATE_TEXT.get(job.get("state"), "")
     shown["over"] = job.get("state") in OVER
     shown["lane"] = _lane_of(job)
+    shown["call"] = call_of(job)
     started = float(job.get("started") or 0.0)
     ended = float(job.get("finished") or 0.0)
     shown["elapsed"] = round(max((ended or time.time()) - started, 0.0), 1) if started else 0.0
@@ -231,6 +233,24 @@ def describe(job: dict) -> dict:
     if job.get("state") != RUNNING or _lane_of(job) != FORGE:
         shown["task"] = ""
     return shown
+
+
+def call_of(job: dict) -> str:
+    """The call ``job`` ran: the id of the job its reply made for it. Again copies the job
+    it runs once more, its place among the reply's calls and that reply's ids with it, so
+    every run of one call answers the same id, the first run's (2026-12-10: "I want to be
+    able to swipe left and right so I can see that content of the again and again"). A
+    job whose record says nothing of its call is a call of its own."""
+    siblings = job.get("siblings")
+    try:
+        step = int(job.get("step") or 0)
+    except (TypeError, ValueError):
+        step = 0
+    if isinstance(siblings, list) and 1 <= step <= len(siblings):
+        found = str(siblings[step - 1] or "")
+        if re.match(r"^j[0-9a-f]{16}$", found):
+            return found
+    return str(job.get("id") or "")
 
 
 def get(job_id: str) -> dict | None:
@@ -909,10 +929,21 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                        "for Generate", exc_info=True)
         raise Refused(f"Its settings could not be laid out for Generate ({type(exc).__name__}). "
                       "Take its snapshot again: Macros…, Edit, Retake snapshot.")
+    references = settings.get("references")
+    if references is None and record.get("stitch"):
+        # A macro taken before its snapshot kept the model's reference setting runs
+        # under the Settings page's: refused when that would leave its picture unread.
+        now = forge.references_now(record.get("family") or "")
+        if forge.reference_off(record.get("family") or "", now):
+            raise Refused(f"On the Settings page, {forge.REFERENCE_NAMES.get(record.get('family'), 'the model')} "
+                          "leaves ImageStitch's picture unread. Set it, then Macros…, Edit, Retake "
+                          "snapshot, so the macro keeps it.")
     task = forge.task_id()
     _set(job, task=task, status="Running in Forge…")
     try:
-        images = forge.run(tab, args, task, stop)
+        images = forge.run(tab, args, task, stop,
+                           settings=forge.run_settings(references, job.get("changes"),
+                                                       record.get("sheet")))
     except Exception as exc:
         if stop is not None and stop.is_set():
             raise _Cancelled()
@@ -1072,6 +1103,84 @@ def served(job_id: str, index: int):
     kind = {".webm": "video/webm", ".mkv": "video/x-matroska", ".mov": "video/quicktime",
             ".gif": "image/gif", ".avi": "video/x-msvideo"}.get(found.suffix.lower(), "video/mp4")
     return found, kind
+
+
+SAVE_TO = ("folder", "forge")
+"""Where a card's picture is saved, as the gallery's two save zones save one (the Gallery
+Quadrant): ``folder``, its top-left zone set to a folder on this machine; ``forge``, its
+top-right zone, Forge's own Save. The top-left zone set to the browser's downloads is the
+page's alone: it downloads what the card already shows."""
+
+
+def _forge_opts():
+    try:
+        from modules import shared
+
+        return shared.opts
+    except Exception:
+        return None
+
+
+def _forge_save_folder(opts) -> Path:
+    """The folder Forge's Save button writes into (Settings -> Paths for saving), resolved
+    as Forge resolves it: absolute as given, else beside the WebUI's data."""
+    import mc_gallery_quadrant as quadrant
+
+    named = str(getattr(opts, "outdir_save", "") or "").strip() if opts is not None else ""
+    if not named:
+        raise Refused("Forge's Save has no folder: Settings → Paths for saving names it.")
+    where = Path(os.path.expanduser(named))
+    if not where.is_absolute():
+        where = quadrant.data_directory() / where
+    return where
+
+
+def save_output(job_id: str, index, to: str) -> dict:
+    """What a job made, copied where the gallery's save zones put a picture (2026-12-10:
+    "save buttons that match the gallery buttons that I have now for the 2 save buttons"):
+    ``folder`` into the Gallery Quadrant's folder, ``forge`` into Forge's Save folder. A
+    picture goes under its macro's name; a video, which only the folder takes, under
+    WanGP's. ``{ok, name}``; raises :class:`Refused` with a sentence. Nothing logged names
+    the file or the folder."""
+    import mc_gallery_quadrant as quadrant
+
+    if to not in SAVE_TO:
+        raise Refused("Saved where?")
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        raise Refused("That is no longer here.")
+    found = served(str(job_id or ""), index)
+    if found is None:
+        raise Refused("That is no longer here.")
+    path, media = found
+    picture = media == "image/png"
+    with _lock:
+        job = _jobs.get(str(job_id or "")) or {}
+        macro = re.sub(r"[^a-z0-9._-]", "", str(job.get("macro") or "").lower()).strip("._-")[:48] or "macro"
+    opts = _forge_opts()
+    if to == "folder":
+        if opts is None or quadrant.destination_of(opts) != quadrant.DESTINATION_FOLDER:
+            raise Refused("The gallery's top-left zone saves to the browser's downloads (Settings → "
+                          "Model Chain: Gallery Quadrant). Reload the page if you changed it.")
+        try:
+            folder = quadrant.resolve_folder(getattr(opts, quadrant.OPT_FOLDER, ""))
+        except quadrant.SaveRefused as refusal:
+            raise Refused(refusal.reason)
+        where = "the Gallery Quadrant's folder"
+    else:
+        if not picture:
+            raise Refused("Forge's Save keeps pictures. Save a video with ⬇.")
+        folder = _forge_save_folder(opts)
+        where = "Forge's Save folder"
+    name = f"{macro}-{job_id}-{index}.png" if picture else Path(path).name
+    try:
+        written = quadrant.save_copy(Path(path), folder, name=name)
+    except quadrant.SaveRefused as refusal:
+        raise Refused(refusal.reason)
+    logger.info("Model Chain: a Conversation+ %s saved into %s", "picture" if picture else "video",
+                where)
+    return {"ok": True, "name": written.name}
 
 
 # ------------------------------------------------------- writing the result --

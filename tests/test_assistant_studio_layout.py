@@ -338,6 +338,21 @@ def test_an_older_reply_shows_its_actions_when_tapped(page):
     assert after == [True, True]
 
 
+
+def test_a_tap_on_a_message_of_yours_changes_nothing_here(page):
+    """Only a reply opens its actions in the studio; Conversation+'s room opens any
+    message's (its `tappable`)."""
+    page.evaluate("""() => { fake.view.conversation.messages.push(
+        {index: 2, role: "user", text: "Another."}, {index: 3, role: "assistant", text: "A hare sits."});
+        openStudio(); }""")
+    frame(page).locator(".bubble.reply .text").first.click()
+    frame(page).locator(".bubble.mine").last.click()
+    after = page.evaluate("[...root().querySelectorAll('.bubble.reply')].map((b) => !!b.querySelector('.actions'))")
+
+    assert after == [True, True]
+    assert page.evaluate("root().querySelectorAll('.bubble.mine .actions').length") == 0
+
+
 PICTURES = """() => { window.pictures = [
     {kind: "first", index: 0, label: "First frame", src: GIF + "#a"},
     {kind: "last", index: 0, label: "Last frame", src: GIF + "#b"},
