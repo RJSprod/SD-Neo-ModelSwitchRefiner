@@ -82,9 +82,16 @@ def test_a_hold_in_the_panel_attaches_it_and_the_composer_says_what_made_it(pane
     panel.wait_for_function("!cardsOf(reply())[0].querySelector('.job-out').classList.contains('is-attached')")
 
 
+# The store's attachments, stood in for: a hold adds one to the next message
+# (forge_assistant_store.js, `addAttachment`).
+ATTACHES = """() => { fake.setAttachment = (attachment) => { fake.view.draft.attachment = attachment;
+    fake.announce(); };
+    fake.addAttachment = (attachment) => { fake.view.draft.attachment = attachment; fake.announce();
+        return true; }; }"""
+
+
 def test_a_hold_in_the_studio_attaches_it_and_its_row_says_what_made_it(studio):
-    studio.evaluate("""() => { fake.setAttachment = (attachment) => { fake.view.draft.attachment = attachment;
-        fake.announce(); }; }""")
+    studio.evaluate(ATTACHES)
     studio.evaluate("openStudio()")
     studio.evaluate("([plus, rows]) => setPlus(plus, rows)",
                     [{"on": True, "jobs": {"j1": job()}, "busy": False}, studio_rows()])
@@ -106,10 +113,9 @@ def test_a_hold_in_the_studio_attaches_it_and_its_row_says_what_made_it(studio):
 def test_a_video_held_in_the_studio_goes_by_its_name(studio):
     """A video of the thread's attached by a hold says its name, not a clip's
     seconds and size: it has neither until the server cuts it."""
-    studio.evaluate("""() => { fake.setAttachment = (attachment) => { fake.view.draft.attachment = attachment;
-        fake.announce(); };
-        // The video's address never answers, so it stays drawn as on its way.
-        fake.picture = () => new Promise(() => {}); }""")
+    studio.evaluate(ATTACHES)
+    # The video's address never answers, so it stays drawn as on its way.
+    studio.evaluate("() => { fake.picture = () => new Promise(() => {}); }")
     studio.evaluate("openStudio()")
     made = made_job(outputs=[{"kind": "video", "number": 1, "width": 320, "height": 240,
                               "url": OUTPUT}])

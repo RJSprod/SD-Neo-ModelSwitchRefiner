@@ -233,6 +233,19 @@ const room = {
         calls.push(["room-set", attachment && attachment.state, attachment && attachment.token, key || null]);
         roomDraft.attachment = attachment;
     },
+    // A picture is one more for the next message, and its upload's end puts it in
+    // its own place (several pictures go with one message).
+    addAttachment: (attachment, key) => {
+        calls.push(["room-add", attachment.state, attachment.token || null, key || null]);
+        roomDraft.attachment = attachment;
+        return true;
+    },
+    updateAttachment: (localId, attachment, key) => {
+        calls.push(["room-update", attachment.state, attachment.token || null, key || null]);
+        if (!roomDraft.attachment || roomDraft.attachment.localId !== localId) return false;
+        roomDraft.attachment = attachment;
+        return true;
+    },
     headers: () => ({"x-mc-conversation-key": "room"}),
     upload: (file) => { calls.push(["room-upload", file.name]); return Promise.resolve({token: "pic-1", name: file.name}); },
 };
@@ -255,11 +268,13 @@ class TestTheRoomsPaperclip:
         found = self.scene("""
             shell.picked({name: "cat.png", type: "image/png"}, room);
             settled().then(() => console.log(JSON.stringify({calls, room: roomDraft.attachment,
-                                                             panel: draft.attachment})));
+                                                             panel: draft.attachment,
+                                                             KEY: NS.conversationKey("Ada", "p1")})));
         """)
+        # For the room's own thread, whichever is on screen when its upload ends.
         assert [call for call in found["calls"] if call[0] != "open"] == [
-            ["room-set", "uploading", None, None], ["room-upload", "cat.png"],
-            ["room-set", "ready", "pic-1", None]]
+            ["room-add", "uploading", None, found["KEY"]], ["room-upload", "cat.png"],
+            ["room-update", "ready", "pic-1", found["KEY"]]]
         assert found["room"]["token"] == "pic-1" and found["panel"] is None
 
     def test_a_video_chosen_in_the_room_is_cut_for_the_rooms_thread(self):

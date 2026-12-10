@@ -184,10 +184,17 @@ window.serve = (method, path, body) => {
 };
 NS.store = () => window.fake;
 NS.shell = {
-    picked(file, into) { calls.push(["picked", file.name, into === window.fake]); },
+    // Several files at once go with one message: their names, and whose draft.
+    pickFiles(files, into, tell) {
+        calls.push(["picked", files.map((file) => file.name).join(","), into === window.fake]);
+        if (typeof tell === "function") tell("picked here", "info");
+    },
     tell(text, kind) { calls.push(["told", text, kind]); },
     openInStudio(thread) { calls.push(["open", thread]); return true; },
-    dropAttachment(key, store) { calls.push(["dropped", key, store === window.fake]); },
+    // And which one a ✕ takes off, by its identity.
+    dropAttachment(key, store, localId) {
+        calls.push(["dropped", key, store === window.fake].concat(localId ? [localId] : []));
+    },
 };
 window.mcShown = {say(text, kind, where) { calls.push(["logged", text, kind, where]); }};
 window.root = () => document.getElementById("mc-plus-room").shadowRoot;
@@ -636,6 +643,13 @@ def test_the_paperclip_hands_the_file_to_the_panels_own_for_the_rooms_draft(page
     settle(page, 80)
     # Into the room's own store: its drafts are its own bank's.
     assert page.evaluate("calls.filter((c) => c[0] === 'picked')") == [["picked", "cat.png", True]]
+    # And several at once, what happened said on the room's own line.
+    page.locator("#mc-plus-room .file").set_input_files(files=[
+        {"name": name, "mimeType": "image/png", "buffer": b"\x89PNG\r\n\x1a\n"}
+        for name in ("a.png", "b.png", "c.png")])
+    settle(page, 80)
+    assert page.evaluate("calls.filter((c) => c[0] === 'picked')")[-1] == ["picked", "a.png,b.png,c.png", True]
+    assert page.evaluate("$('.status .line').textContent") == "picked here"
 
 
 

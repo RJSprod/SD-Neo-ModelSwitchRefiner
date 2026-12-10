@@ -8,8 +8,11 @@ scroll instead of up down"; and "when an image is attached, so should be its pro
 llm used to create it (not the literals)".
 
 The room of ``tests/test_plus_page.py`` -- its scripts and its stand-ins of the store
-and of Conversation+'s routes -- with the store's ``setAttachment`` and the page's
-``confirm`` stood in for.
+and of Conversation+'s routes -- with the store's attachments and the page's
+``confirm`` stood in for. Since the same day a message carries several pictures (the
+user asked for several pictures in one message): a draft's first is its
+``attachment`` and the rest its ``more``, a hold on another adds it, and a video goes
+alone (forge_assistant_store.js).
 """
 
 from __future__ import annotations
@@ -20,10 +23,37 @@ from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
 from test_plus_versions_page import CARDS, OUT, run, shown, three_runs
 
 ATTACH_FAKES = r"""
+// The store's attachments, as forge_assistant_store.js keeps them: the first, then
+// the rest; a video alone, and a picture in a video's place; at most eight.
+window.fake.view.draft.more = [];
+window.heldNow = () => [window.fake.view.draft.attachment].concat(window.fake.view.draft.more || [])
+    .filter(Boolean);
+const lay = (list) => {
+    window.fake.view.draft.attachment = list[0] || null;
+    window.fake.view.draft.more = list.slice(1);
+    window.fake.announce();
+};
 window.fake.setAttachment = (attachment, key) => {
     calls.push(["attached", attachment ? (attachment.ref || attachment.token || null) : null]);
-    window.fake.view.draft.attachment = attachment || null;
-    window.fake.announce();
+    const rest = window.heldNow().slice(1);
+    lay(attachment ? [attachment].concat(attachment.kind === "video" ? [] : rest) : rest);
+};
+window.fake.addAttachment = (attachment, key) => {
+    const now = window.heldNow();
+    const video = attachment.kind === "video" || now.some((one) => one.kind === "video" && one.state !== "failed");
+    if (!video && now.length >= 8) return false;
+    calls.push(["added", attachment.ref || attachment.token || null]);
+    lay(video ? [attachment] : now.concat([attachment]));
+    return true;
+};
+window.fake.removeAttachment = (localId, key) => {
+    const now = window.heldNow();
+    const gone = now.find((one) => one.localId === localId) || null;
+    if (gone) {
+        calls.push(["removed", gone.ref || gone.token || null]);
+        lay(now.filter((one) => one !== gone));
+    }
+    return gone;
 };
 window.confirmAnswer = true;
 window.confirm = (text) => { calls.push(["confirm", text]); return window.confirmAnswer; };
@@ -32,6 +62,8 @@ window.attachedNow = () => {
     return found ? {ref: found.ref || null, name: found.name || "", made: found.made || null,
                     copy: String(found.preview || "").slice(0, 11), token: found.token || ""} : null;
 };
+// Everything the next message carries, by its number or its upload's token.
+window.attachedAll = () => window.heldNow().map((one) => one.ref || one.token || null);
 window.marked = () => $$('[data-media].is-attached').map((node) => node.dataset.media);
 window.played = 0;
 HTMLMediaElement.prototype.play = function () { window.played += 1; return Promise.resolve(); };
@@ -170,30 +202,93 @@ def test_the_long_press_menu_after_a_hold_is_that_holds_own(room):
     assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 1}
 
 
-def test_another_replaces_it_and_the_mark_moves(room):
+def test_another_is_added_beside_it_and_both_are_marked(room):
+    """2026-12-10, several pictures in one message: a hold on a second picture adds
+    it to the next message, where it had taken the first one's place."""
     two_cards(room)
     hold(room, ".job-frame", 0)
     hold(room, ".job-frame", 1)
-    assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 2}
-    assert room.evaluate("marked()") == ["image.2"]
-    # One of the thread's own replaces another without a question.
+    assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 1}, {"kind": "image", "number": 2}]
+    assert sorted(room.evaluate("marked()")) == ["image.1", "image.2"]
+    # One of the thread's own goes beside another without a question.
     assert [c for c in room.evaluate("calls") if c[0] == "confirm"] == []
+    # A second hold on the first takes that one off, and only it. (Brought into view
+    # first: the composer's row of what is attached took room from the transcript.)
+    room.evaluate("$$('.job-frame')[0].scrollIntoView({block: 'center'})")
+    settle(room, 80)
+    hold(room, ".job-frame", 0)
+    assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 2}]
+    assert room.evaluate("marked()") == ["image.2"]
 
 
-def test_an_uploaded_picture_is_replaced_only_when_you_say_so(room):
+def test_an_uploaded_picture_stays_and_the_held_one_goes_with_it(room):
     shown(room, ["j1"], {"j1": run("j1", 1)})
     room.evaluate("""() => { fake.view.draft.attachment = {localId: "u1", state: "ready", token: "tok-1",
-        name: "photo.png", preview: GIF}; window.confirmAnswer = false; fake.announce(); }""")
+        name: "photo.png", preview: GIF}; fake.announce(); }""")
     hold(room, ".job-frame")
-    assert room.evaluate("attachedNow()")["token"] == "tok-1"
+    assert room.evaluate("attachedAll()") == ["tok-1", {"kind": "image", "number": 1}]
+    # The held one is marked beside an upload, which has no number to mark.
+    assert room.evaluate("marked()") == ["image.1"]
+    # Nothing is replaced, so nothing is asked and nothing given up.
+    assert [c for c in room.evaluate("calls") if c[0] in ("confirm", "dropped")] == []
+
+
+def test_an_uploaded_video_is_replaced_only_when_you_say_so(room):
+    """A video goes alone in its message: a picture held takes its place, once you
+    say so."""
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    room.evaluate("""() => { fake.view.draft.attachment = {localId: "u1", state: "ready", token: "clip-1",
+        kind: "video", name: "beach.mp4", preview: GIF}; window.confirmAnswer = false; fake.announce(); }""")
+    hold(room, ".job-frame")
+    assert room.evaluate("attachedAll()") == ["clip-1"]
     room.evaluate("window.confirmAnswer = true")
     hold(room, ".job-frame")
     calls = room.evaluate("calls")
     assert [c[1] for c in calls if c[0] == "confirm"] == [
-        "Replace what is already attached to this message?"] * 2
+        "Replace the video already attached to this message?"] * 2
     # The upload is given up the shell's own way, then the picture attached.
-    assert ["dropped", "Ada\u0000t1", True] in calls
-    assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 1}
+    assert [c for c in calls if c[0] == "dropped"] == [["dropped", "Ada\u0000t1", True, "u1"]]
+    assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 1}]
+
+
+def test_a_video_takes_the_place_of_what_is_attached_only_when_you_say_so(room):
+    room.evaluate("() => { fake.picture = (address) => address.indexOf('/j2/') !== -1 ? new Promise(() => {})"
+                  " : Promise.resolve(GIF); }")
+    shown(room, ["j1", "j2"], {"j1": run("j1", 1),
+                               "j2": job(id="j2", call="j2", seq=2, outputs=[
+                                   {"kind": "video", "number": 1, "url": OUT.format("j2")}])},
+          '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
+    # A picture of the thread's held, and a picture uploaded.
+    hold(room, ".job-frame", 0)
+    room.evaluate("""() => { fake.view.draft.more = fake.view.draft.more.concat([{localId: "u1",
+        state: "ready", token: "tok-1", name: "photo.png", preview: GIF}]); window.confirmAnswer = false;
+        fake.announce(); }""")
+    hold(room, ".job-out.video .job-tap", 0)
+    assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 1}, "tok-1"]
+    room.evaluate("window.confirmAnswer = true")
+    hold(room, ".job-out.video .job-tap", 0)
+    calls = room.evaluate("calls")
+    assert [c[1] for c in calls if c[0] == "confirm"] == [
+        "Replace what is already attached to this message?"] * 2
+    # Only the upload is given up on the server: the held picture is the thread's own.
+    assert [c for c in calls if c[0] == "dropped"] == [["dropped", "Ada\u0000t1", True, "u1"]]
+    assert room.evaluate("attachedAll()") == [{"kind": "video", "number": 1}]
+    assert room.evaluate("marked()") == ["video.1"]
+
+
+def test_a_ninth_picture_is_refused_in_a_sentence(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    room.evaluate("""() => { fake.view.draft.attachment = {localId: "u0", state: "ready", token: "tok-0",
+        name: "0.png", preview: GIF};
+        fake.view.draft.more = [1, 2, 3, 4, 5, 6, 7].map((n) => ({localId: "u" + n, state: "ready",
+            token: "tok-" + n, name: n + ".png", preview: GIF}));
+        fake.announce(); }""")
+    hold(room, ".job-frame")
+    assert len(room.evaluate("attachedAll()")) == 8
+    assert {"kind": "image", "number": 1} not in room.evaluate("attachedAll()")
+    assert room.evaluate("marked()") == []
+    assert room.evaluate("[$('.status .line').textContent, $('.status').getAttribute('data-kind')]") == [
+        "A message carries at most 8 pictures.", "info"]
 
 
 def test_full_screen_attaches_with_a_hold_too_and_says_so(room):

@@ -6114,3 +6114,30 @@ What changed on this side:
 
 LLM Studio's own paperclip and chip still hold one picture. Several go from there by
 naming them: the @image list picks several (docs/07 §68.6).
+
+Verified in node and in Chromium:
+- **`tests/test_several_pictures_js.py`** (47) covers the store's rules one by one:
+  - the draft's shape, adding after the first, the ninth, a failed one giving way, a
+    video alone, an upload put in its own place, taking one off, and setting the first;
+  - what Send sends, one in its old shape and several as lists, and what it takes off;
+  - your message drawn with every picture;
+  - the shell picking and pasting several, a video picked with pictures, past eight,
+    an upload taken off on its way and given up, and Send waiting for every one;
+  - the chip and its crosses, and the studio's row.
+- **`tests/test_several_pictures_page.py`** (14) covers the panel, the studio and the
+  room with their real scripts:
+  - picking several, pasting several, the others drawn under the first with their own
+    crosses, and one other on a line of its own with room beside the first;
+  - a message of several in a row, and a hold on each of your pictures;
+  - in the studio, the same, and each picture full screen;
+  - in the room, each picture's number and what made it, a hold on any of them, and
+    the @ list naming them all.
+- **`tests/test_plus_attach_page.py`**: a hold adds a picture beside an upload and marks
+  it; a video replaces what is attached only once you say so; the ninth is refused.
+
+186 mutations ran, each led by a control mutation that must survive. Every one
+failed a check except four, which tests were then added or tightened for:
+- the room marking an upload as held;
+- the others beside the first, in the studio and in the panel;
+- only the first of two pictures added while Send was in flight kept for the next
+  message.

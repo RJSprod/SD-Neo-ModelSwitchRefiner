@@ -244,19 +244,61 @@
     }
 
     /** Your message as it is drawn until the thread holds it: no actions (the
-     *  server has not numbered it for you yet), its picture the one you saw. */
+     *  server has not numbered it for you yet), its pictures the ones you saw --
+     *  the first as the message's `attachment` and the rest as its `more`, the
+     *  shape the server's snapshot gives a message of several. */
     function sentRow(sent, index) {
         const row = {index, role: "user", text: sent.text, active: 0, versions: [sent.text],
                      sending: true};
-        if (sent.picture) row.attachment = {url: sent.picture, available: true, name: ""};
+        const pictures = sent.pictures;
+        if (pictures.length) {
+            row.attachment = {url: pictures[0], available: true, name: ""};
+            if (pictures.length > 1) {
+                row.attachment.more = pictures.slice(1).map((url) => ({url, available: true, name: ""}));
+            }
+        }
         return row;
     }
 
     /** The picture the composer showed for an attachment, when the page holds
      *  it itself (a data: or blob: address); "" otherwise. */
     function previewOf(attachment) {
-        const preview = attachment && String(attachment.preview || "");
-        return preview && /^(data|blob):/.test(preview) ? preview : "";
+        const preview = String(attachment.preview);
+        return /^(data|blob):/.test(preview) ? preview : "";
+    }
+
+    // Several pictures go with one message (2026-12-10: the user asked for several
+    // pictures in one message, attached by the paperclip, pasted, held, or named
+    // from the @image list). A draft keeps the first as `attachment`, the shape
+    // every view has always read, and the rest after it in `more`, in the order
+    // they were added. The server takes at most this many in a message, and a
+    // video goes alone in its message: a draft never holds a video beside
+    // anything else.
+    const MOST_PICTURES = 8;
+
+    /** Every picture, or the video, a draft carries: the first, then the rest. */
+    function attachmentsOf(draft) {
+        return [draft.attachment].concat(draft.more || []).filter(Boolean);
+    }
+
+    /** A draft with nothing in it. */
+    function emptyDraft(text) {
+        return {text: String(text || ""), attachment: null, more: [], draftVersion: 0,
+                pendingTranscripts: [], editBuffer: null};
+    }
+
+    /** `now` made what the draft carries, the first first, and the picture of
+     *  each it carried that no longer shows let go of: the address the page
+     *  made for it, never the copy one of the thread's own (`ref`) carries, nor
+     *  one an attachment that takes its place shows too. */
+    function lay(draft, now) {
+        const showing = new Set(now.map((one) => one.preview));
+        attachmentsOf(draft).forEach((gone) => {
+            if (!gone.preview || gone.ref || showing.has(gone.preview)) return;
+            URL.revokeObjectURL(gone.preview);
+        });
+        draft.attachment = now[0] || null;
+        draft.more = now.slice(1);
     }
 
     function conversationKey(character, thread) {
@@ -435,9 +477,7 @@
             activeWorkspace: this.activeWorkspace,
             conversation: this.drawnConversation(key),
             characters: this.characters.slice(),
-            draft: Object.assign({text: "", attachment: null, draftVersion: 0,
-                                  pendingTranscripts: [], editBuffer: null},
-                                 this.drafts.get(key) || {}),
+            draft: Object.assign(emptyDraft(), this.drafts.get(key) || {}),
             operation: this.operationFor(key),
             // How the thread's newest reply ended, when it failed, and the
             // message of yours nothing is answering -- what Send again sends.
@@ -1334,10 +1374,7 @@
     Store.prototype.draft = function (key) {
         const wanted = key || conversationKey(this.selection.character,
                                               this.selection.thread);
-        if (!this.drafts.has(wanted)) {
-            this.drafts.set(wanted, {text: "", attachment: null, draftVersion: 0,
-                                     pendingTranscripts: [], editBuffer: null});
-        }
+        if (!this.drafts.has(wanted)) this.drafts.set(wanted, emptyDraft());
         return this.drafts.get(wanted);
     };
 
@@ -1350,19 +1387,65 @@
         return draft;
     };
 
+    /** The draft's first attachment, put in place of the one there: the one
+     *  every caller before several pictures knew. Taken off (`null`), the next
+     *  is the first now and the rest stay; a video set here goes alone. */
     Store.prototype.setAttachment = function (attachment, key) {
         const draft = this.draft(key);
-        // One of the thread's own (`ref`) carries a copy as its picture, never an
-        // address another part of the page holds.
-        if (draft.attachment && draft.attachment.preview && !draft.attachment.ref
-            && draft.attachment.preview !== (attachment && attachment.preview)) {
-            try {
-                URL.revokeObjectURL(draft.attachment.preview);
-            } catch (error) { /* a preview that was never an object URL */ }
-        }
-        draft.attachment = attachment || null;
+        const rest = attachmentsOf(draft).slice(1);
+        lay(draft, !attachment ? rest : [attachment].concat(attachment.kind === "video" ? [] : rest));
         this.announce();
         return draft;
+    };
+
+    /** One more for the next message, after the others. One that failed is
+     *  nothing to keep, and gives way. A video takes the place of everything,
+     *  and a picture the place of a video -- whoever adds one asks first. False,
+     *  and nothing changed, past MOST_PICTURES. */
+    Store.prototype.addAttachment = function (attachment, key) {
+        const draft = this.draft(key);
+        const kept = attachmentsOf(draft).filter((one) => one.state !== "failed");
+        const alone = attachment.kind === "video" || kept.some((one) => one.kind === "video");
+        if (!alone && kept.length >= MOST_PICTURES) return false;
+        lay(draft, alone ? [attachment] : kept.concat([attachment]));
+        this.announce();
+        return true;
+    };
+
+    /** The attachment called `localId` put in place of itself -- an upload
+     *  that finished, or failed. False when it is no longer there: taken off,
+     *  or sent, while it was on its way. */
+    Store.prototype.updateAttachment = function (localId, attachment, key) {
+        const draft = this.draft(key);
+        const now = attachmentsOf(draft);
+        const at = now.findIndex((one) => one.localId === localId);
+        if (at < 0) return false;
+        now[at] = attachment;
+        lay(draft, now);
+        this.announce();
+        return true;
+    };
+
+    /** The attachment called `localId` taken off, and only it: the first's
+     *  place goes to the next. The one taken off, or null when it was not
+     *  there. */
+    Store.prototype.removeAttachment = function (localId, key) {
+        const draft = this.draft(key);
+        const held = attachmentsOf(draft);
+        const gone = held.find((one) => one.localId === localId) || null;
+        if (!gone) return null;
+        lay(draft, held.filter((one) => one !== gone));
+        this.announce();
+        return gone;
+    };
+
+    /** Everything the next message carries taken off. What was there. */
+    Store.prototype.clearAttachments = function (key) {
+        const draft = this.draft(key);
+        const gone = attachmentsOf(draft);
+        lay(draft, []);
+        this.announce();
+        return gone;
     };
 
     Store.prototype.scheduleDraftSave = function () {
@@ -1393,9 +1476,7 @@
         try {
             const found = JSON.parse(raw);
             Object.keys(found || {}).forEach((key) => {
-                this.drafts.set(key, {text: String(found[key] || ""), attachment: null,
-                                      draftVersion: 0, pendingTranscripts: [],
-                                      editBuffer: null});
+                this.drafts.set(key, emptyDraft(found[key]));
             });
         } catch (error) {
             // Malformed storage is ignored rather than cleared: it is somebody's
@@ -1651,29 +1732,42 @@
         const envelope = this.envelope("send", extra);
         envelope.payload = Object.assign({text: draft.text}, envelope.payload || {},
                                          (extra && extra.payload) || {});
-        if (draft.attachment && draft.attachment.token && draft.attachment.state === "ready") {
-            envelope.payload.attachment_token = draft.attachment.token;
-        } else if (draft.attachment && draft.attachment.ref && draft.attachment.state === "ready") {
-            // One of the thread's own, attached by a hold on it (forge_assistant_plus.js):
-            // sent by its number, and the server sends its own copy.
-            envelope.payload.media = {kind: draft.attachment.ref.kind === "video" ? "video" : "image",
-                                      number: Number(draft.attachment.ref.number) || 0};
-        }
+        // What goes with it: an uploaded picture or clip by its token, and one of the
+        // thread's own, attached by a hold on it (forge_assistant_plus.js), by its
+        // number, the server sending its own copy. One of a kind goes in the shape a
+        // message always sent it, and several as a list (mc_llm_conversation_ops).
+        const ready = attachmentsOf(draft).filter((one) => one.state === "ready");
+        const uploads = ready.filter((one) => one.token);
+        const held = ready.filter((one) => !one.token);
+        if (uploads.length === 1) envelope.payload.attachment_token = uploads[0].token;
+        else if (uploads.length > 1) envelope.payload.attachment_tokens = uploads.map((one) => one.token);
+        const numbers = held.map((one) => ({kind: one.ref.kind === "video" ? "video" : "image",
+                                           number: Number(one.ref.number)}));
+        if (numbers.length === 1) envelope.payload.media = numbers[0];
+        else if (numbers.length > 1) envelope.payload.media = numbers;
         const latched = {operationId: envelope.operation_id, key,
                          draftVersion: draft.draftVersion, envelope, settled: false};
         this._pending = latched;
-        // What the composer showed, kept on screen once Send is accepted (`keepSent`).
+        // What the composer showed, kept on screen once Send is accepted (`keepSent`),
+        // in the order the server puts them on the message: uploads, then holds.
         const said = String(envelope.payload.text || "").trim();
-        const picture = previewOf(draft.attachment);
+        const pictures = uploads.concat(held).map(previewOf);
         return this.send(envelope).then((outcome) => {
             latched.settled = !!(outcome && (outcome.ok || !outcome.lost));
             if (outcome && outcome.ok) {
-                this.keepSent(key, outcome, said, picture);
+                this.keepSent(key, outcome, said, pictures);
                 const current = this.draft(key);
+                // What was sent is taken off, and nothing else: a picture added while
+                // this was in flight goes with the next message. Their pictures are
+                // not let go of -- your message is drawn with them until the thread
+                // holds it.
+                const sent = new Set(ready);
+                const kept = attachmentsOf(current).filter((one) => !sent.has(one));
+                current.attachment = kept[0] || null;
+                current.more = kept.slice(1);
                 // Only if nothing newer was typed while this was in flight.
                 if (current.draftVersion === latched.draftVersion) {
                     current.text = "";
-                    current.attachment = null;
                     current.draftVersion += 1;
                     this.scheduleDraftSave();
                 }
@@ -1687,15 +1781,17 @@
     /** Your message, accepted: drawn after the thread (`drawnConversation`)
      *  until a snapshot holds it. Only a message added at the thread's end (an
      *  append); the message's place is the reply's less one, and the revision
-     *  the send was accepted at is what a snapshot holding it is at least. */
-    Store.prototype.keepSent = function (key, outcome, text, picture) {
+     *  the send was accepted at is what a snapshot holding it is at least.
+     *  `pictures` is what the composer showed of what went with it, one address
+     *  or a list of them. */
+    Store.prototype.keepSent = function (key, outcome, text, pictures) {
         const target = outcome && outcome.target;
         if (!target || typeof target.index !== "number" || (target.kind && target.kind !== "append")) return;
         const index = target.index - 1;
-        if (index < 0 || (!text && !picture)) return;
+        const shownWith = [].concat(pictures).filter(Boolean);
+        if (index < 0 || (!text && !shownWith.length)) return;
         const revision = typeof outcome.revision === "number" && isFinite(outcome.revision) ? outcome.revision : 0;
-        const sent = {index, revision, text: String(text || ""), picture: String(picture || ""),
-                      at: Date.now()};
+        const sent = {index, revision, text: String(text || ""), pictures: shownWith, at: Date.now()};
         const shown = this.snapshots.get(key);
         if (shown && holdsSent(shown, sent)) return;
         this.sent.set(key, sent);
