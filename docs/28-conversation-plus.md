@@ -37,6 +37,10 @@ WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8).
      Enable Reference); the snapshot says so when it would not read the picture.
    - Img2Img makes an **edit** macro.
    - WanGP on MiniMax H3, LTX 2.3 or LTX 2.5 makes a **video** macro.
+   - A Krea 2 or MOSS-Image macro's **Positive Literal** and **Negative Literal**
+     go in front of and after whatever prompt the model writes, exactly as
+     written: a LoRA's trigger words, a `__wildcard__`. A `__wildcard__` in the
+     tab's prompt starts in the Negative Literal.
 2. **Open Conversation+.** In LLM Studio, press **☰** and choose **Conversation+**.
    Its threads are its own, kept apart from Conversation's: **New thread** starts
    one. In any other view, naming one of your macros makes that thread a
@@ -63,7 +67,7 @@ WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8).
    from here.
 
 **Macros…** lists every macro. Edit one there (its name, what it is for, its
-prompt, size, LoRAs and guide) or delete it.
+prompt, its literals, size, LoRAs and guide) or delete it.
 
 ## 1. Where it is
 
@@ -157,6 +161,10 @@ and, for a control, its range or its choices.
   frame **the picture's shape at this area**.
 - the **LoRAs**: Forge's `<lora:…>` tags, or WanGP's activated LoRAs, with
   weights.
+- **Positive Literal** and **Negative Literal**, a Forge macro's alone: put in
+  front of its prompt and after it, exactly as written, whatever the model
+  writes. A snapshot starts them from Txt2Img's Literal boxes and the prompt's
+  `__wildcards__` (§20).
 - **How to prompt it**: the guide (§3).
 - **Settings**: the sheet, each setting with a tick for *the model may change
   it*, only when you ask in a message ("use 40 steps"; `editable`, §5). Nothing
@@ -1259,3 +1267,134 @@ If a reference-to-image macro makes a picture that ignores its picture:
 
 The full-screen view has run in Chromium only, never in LibreWolf or Via. If a double tap
 opens nothing there, the page journal's amber lines are the first thing to look at.
+
+## 20. A macro's literals (2026-12-10)
+
+> "i want the ability to add a postive or negative literal by editing the macro. so the
+> macro should take positive prompt from the LLM, and before hitting forge neo to
+> generate, the positive literal from the macro is placed upfront, or negative literal
+> added to end. this will allow me to force in lora triggers or wild cards without being
+> over written. i use __wildcard__ as the format. if there is already a wildcard in the
+> promot being snap shot, it should automatically be treated as a negative literal, so
+> the __wildcard__ is default in the macro."
+
+### 20.1 What they are
+
+A Forge macro, of Txt2Img or Img2Img, has a **Positive Literal** and a **Negative
+Literal** of its own (`literals`, `{"positive", "negative"}`). They are what Txt2Img's
+two Literal Prompt boxes are (docs/11), kept on the macro:
+
+- the Positive Literal goes in front of the prompt the model wrote, or the macro's fixed
+  prompt;
+- the Negative Literal goes after it;
+- both exactly as written, joined by a space, never seen or changed by any model.
+
+The Negative Literal is no negative prompt: it is the end of the positive one, as the
+box of that name is. A WanGP macro has none, and one sent is refused in a sentence: its
+prompt goes to WanGP as it is.
+
+The model is never told them. The list of macros in a thread's system prompt does not
+change with them (`fingerprint`), so neither does its cache.
+
+### 20.2 At a snapshot
+
+A snapshot of Txt2Img starts them from what its two Literal boxes hold
+(`mc_plus_forge.literals_held`, by the boxes' element ids). Then every `__wildcard__`
+standing on its own in the tab's prompt goes to the Negative Literal, after the box's
+own words, each once, and is taken out of the prompt the form shows
+(`take_wildcards`, `snapshot_literals`):
+
+- a wildcard is `__name__`, its name letters, digits and `_ - . / *`, not starting or
+  ending with `_`: `__hair__`, `__people/women__`, `__animals/*__`;
+- the shortest that closes, so `__a__.__b__` is two;
+- one glued to a word on either side is no wildcard (`snake__case__`, `__animal__s`);
+- one inside any bracket keeps its place: `{red|__colors__}`, `(__mood__:1.2)`,
+  `[[__grain__]]`, `<lora:__x__:1>`. Taken out, it would leave `{red|}` or `(:1.2)`
+  behind. A bracket that closes nothing opens nothing (`:)`);
+- the gap each leaves is closed by the rules the literal parser closes a lifted
+  command's by (`prompt_master.krea.literals`): repeated commas, runs of spaces,
+  trailing spaces and blank lines, and a comma a line was left starting with.
+
+A prompt with no wildcard is left exactly as it was. The prompt only matters to a
+macro whose prompt is fixed: one the model writes never runs the tab's words.
+
+### 20.3 At a run
+
+`mc_plus_forge.prepared(..., literals=)` puts them in:
+
+- **On Txt2Img**, in the places of the two Literal boxes among Generate's values
+  (`literal_places`), so this extension's Krea Creative hook puts them round the
+  prompt as it puts the page's: for any model, with Creative Mode on or off, out of the
+  Creative writer's reach. The image's infotext records them as *Model Chain Literal
+  Positive* and *Negative*, as for the page's own. A `__wildcard__` in one is expanded
+  by the wildcard extension, a pick an image.
+- **On Img2Img**, which has no such boxes (the Creative script is Txt2Img's), round the
+  prompt itself, before its LoRA tags (`around`). So is a Txt2Img run on a Forge where
+  the boxes are not among Generate's inputs.
+
+A job carries the literals it ran with (`literals` in its view): set from its macro
+when the reply makes it, and read from the macro again when it runs, so an edit made
+while it waited is the one it runs with. Again reads them again too.
+
+**A macro saved before this** has no literals of its own (`None`). Its runs hand the
+boxes what they held in its snapshot, as they always did, and its editor shows that
+(`mc_plus_macros.literals_of`; none on Img2Img). Edited and saved, it has its own. A
+snapshot taken again keeps the macro's own.
+
+### 20.4 The page
+
+- The macro form has **Positive Literal** and **Negative Literal** after **Prompt**, for
+  a Forge macro alone. A snapshot fills them from the server's answer; Save and the
+  editor send them trimmed (`literals`).
+- A card's **Its prompt, with its literals** shows the prompt Forge was given: the
+  literals set apart in an outline of their own around the model's words. A job waiting
+  for **Run** says *In front: … · After: …* under its prompt.
+- **Macros…** says *Literal in front*, *Literal after* or *Literal in front and after*
+  beside a macro that has them.
+
+### 20.5 The log
+
+- `2 wildcards in the snapshot's prompt went to its Negative Literal`;
+- `Conversation+ macro @krea.cat puts its literals in front of and after its prompt`
+  (or `in front of`, or `after`), at each run.
+
+Neither says the words.
+
+### 20.6 Checks
+
+- `tests/test_plus_forge.py`: `TestWildcards`, and `TestTheLiterals` on a Txt2Img page
+  carrying the Krea Creative script's two boxes by their ids, one without them, and
+  Img2Img. That the boxes' text reaches the prompt is `tests/test_krea_literals.py`'s
+  (`TestTheFieldsReachTheGeneration`), on the real hook.
+- `tests/test_plus_macros.py`: the field, an older macro's, edited a side at a time,
+  WanGP's refusal, the limits, a retake, the file.
+- `tests/test_plus_api.py`: a snapshot's defaults and its log line, save, edit and
+  retake.
+- `tests/test_plus_jobs.py`: a job's literals, read again when it runs, and the log.
+- `tests/test_plus_page.py` (Chromium): the form for Txt2Img, Img2Img and WanGP, the
+  cards and their redraw, and the list.
+
+68 mutations, 51 of the server's half and 17 of the page's. Every one fails a test.
+Two did only once a test was written for each:
+
+- the shortest match, which shows only with one-letter names (`__a__.__b__`);
+- the guard against a word glued after a wildcard (`__animal__s`).
+
+Two branches were removed before the run, each giving what the code around it already
+gave:
+
+- an Img2Img guard in `literals_of`: `literals_held` finds no boxes there;
+- a trim on the page: the server trims every literal.
+
+### 20.7 Not run here, and what to look at first
+
+Checked against a stand-in of Forge's Generate inputs and the real Creative hook
+apart, never in the user's Forge. If a macro's picture lacks a literal:
+
+- the job card's prompt says what the run put round it;
+- the log's `puts its literals` line says the run had them;
+- the image's PNG Info: *Model Chain Literal Positive* and *Negative* on Txt2Img say the
+  boxes were handed them, and on Img2Img the prompt line holds them.
+
+If a wildcard is not expanded, the wildcard extension's own handling of the Literal
+boxes is the next thing to look at: the page's own boxes behave the same way.

@@ -5025,6 +5025,10 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
      Enable Reference); the snapshot says so when it would not read the picture.
    - Img2Img makes an **edit** macro.
    - WanGP on MiniMax H3, LTX 2.3 or LTX 2.5 makes a **video** macro.
+   - A Krea 2 or MOSS-Image macro's **Positive Literal** and **Negative Literal**
+     go in front of and after whatever prompt the model writes, exactly as
+     written: a LoRA's trigger words, a `__wildcard__`. A `__wildcard__` in the
+     tab's prompt starts in the Negative Literal.
 2. **Open Conversation+.** In LLM Studio, press **☰** and choose **Conversation+**.
    Its threads are its own, kept apart from Conversation's: **New thread** starts
    one. In any other view, naming one of your macros makes that thread a
@@ -5051,8 +5055,8 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
    from here.
 
 **Macros…** lists every macro. Edit one there (its name, what it is for, its
-prompt, size, LoRAs, guide and which settings the model may change), take its
-snapshot again, or delete it.
+prompt, size, LoRAs, a Forge macro's literals, guide and which settings the model
+may change), take its snapshot again, or delete it.
 
 **What a macro is.** At least what PNG Info shows of a picture it makes. For
 Forge it keeps everything the tab would hand Generate -- the checkpoint and the
@@ -5065,8 +5069,25 @@ the way Mini Paint's Clipboard asks before every send): what WanGP writes into a
 video, and reads back with Load Settings. The editor's **Settings** list shows them, named as PNG Info names
 them (or as WanGP's settings do), with the Settings page's settings still at
 their defaults folded away. Only the name, a few words about it, its kind, its
-prompt (written by the model, or fixed), its size, its LoRAs, its guide and which
-settings the model may change are edited by hand; the rest is the snapshot's.
+prompt (written by the model, or fixed), its size, its LoRAs, a Forge macro's
+literals, its guide and which settings the model may change are edited by hand; the
+rest is the snapshot's.
+
+**Literals** (2026-12-10). A Forge macro has a **Positive Literal** and a
+**Negative Literal** in its editor, as Txt2Img has under its prompt. The Positive
+Literal goes in front of the prompt the model writes and the Negative Literal after
+it, exactly as written: the model never sees them and cannot leave them out. Put a
+LoRA's trigger words there, or a `__wildcard__`, which the wildcard extension
+expands at every run. The Negative Literal is not Forge's Negative Prompt: it goes
+after the prompt, as the box of that name does. A snapshot starts them from what
+Txt2Img's two Literal boxes hold, and every `__wildcard__` standing on its own in
+the tab's prompt goes to the Negative Literal (one inside brackets, such as
+`{a|__b__}` or `(__b__:1.2)`, stays where it is). On Txt2Img a run hands them to
+the Literal boxes, so the picture's infotext records them as the page's own are; on
+Img2Img, which has no such boxes, they go round the prompt itself. The card shows
+them round the prompt it ran. A macro saved before this runs as it always did, with
+what the Literal boxes held when it was taken, which its editor now shows, until
+you edit them ([docs/28 §20](docs/28-conversation-plus.md)).
 
 **Settings the model may change.** None, until you tick one. A macro runs at
 the settings it was saved with: the model writes its prompt and gives it a
@@ -5215,7 +5236,9 @@ call, other quotes, left open) is read and saved in the asked-for form, and the
 log says so. At Forge's start, `Conversation+: txt2img's Generate runs N other
 event(s) too (...)` names what else an extension has bound to Generate, and a
 snapshot says how many settings it kept (`Conversation+ snapshot of txt2img
-(moss, 54 settings)`). ([docs/28 §13, §14 and §15](docs/28-conversation-plus.md)
+(moss, 54 settings)`) and how many wildcards went to its Negative Literal, and a run
+with literals says where they went (`Conversation+ macro @krea.cat puts its literals
+in front of and after its prompt`), never their words. ([docs/28 §13, §14 and §15](docs/28-conversation-plus.md)
 tell how a MOSS-Image macro made nothing twice on 2026-12-09, then failed to lay
 out its settings, and what changed.)
 

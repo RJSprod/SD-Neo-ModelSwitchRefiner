@@ -520,3 +520,98 @@ class TestTakingASnapshotAgain:
             macros.retake("m000000000000", target="txt2img", family="krea2", settings={"x": 1}, sheet=[])
         assert macros.get(record["id"]) == record
 
+
+
+# --------------------------------------------------------------------- the literals --
+
+
+BOXES = {"tab": "txt2img", "checkpoint": "krea2.safetensors", "modules": [],
+         "frozen": {"values": ["a cat", "ohwx", "film grain"],
+                    "descriptors": [{"fixed": 1, "type": "Textbox"},
+                                    {"elem_id": "mc-krea-creative-literal-positive"},
+                                    {"elem_id": "mc-krea-creative-literal-negative"}]}}
+"""A Txt2Img snapshot whose two Literal Prompt boxes held words."""
+
+
+class TestTheLiterals:
+    """A Forge macro's own Positive and Negative Literal (2026-12-10: "the ability to add a
+    postive or negative literal by editing the macro")."""
+
+    def test_a_forge_macro_keeps_its_own_trimmed_at_their_edges(self, data):
+        record = made(literals={"positive": " ohwx woman ", "negative": "__a__,\n__b__\n"})
+        assert record["literals"] == {"positive": "ohwx woman", "negative": "__a__,\n__b__"}
+        assert macros.public(record)["literals"] == record["literals"]
+        stored = json.loads((data / macros.FILE_NAME).read_text(encoding="utf-8"))["macros"][0]
+        assert stored["literals"] == record["literals"]
+        assert macros.get("krea.cat")["literals"] == record["literals"]
+
+    def test_one_made_before_them_shows_what_txt2imgs_boxes_held_in_its_snapshot(self):
+        older = macros.create(target="txt2img", family="krea2", kind="image", name="krea.old",
+                              settings=dict(BOXES))
+        assert older["literals"] is None
+        assert macros.literals_of(older) == {"positive": "ohwx", "negative": "film grain"}
+        assert macros.public(older)["literals"] == {"positive": "ohwx", "negative": "film grain"}
+        moss = made(name="moss.fix", target="img2img", family="moss", kind="edit")
+        assert macros.literals_of(moss) == {"positive": "", "negative": ""}
+        wangp = made(name="ltx.walk", target="wangp", family="ltx23", kind="video")
+        assert wangp["literals"] is None and macros.literals_of(wangp) is None
+        assert macros.public(wangp)["literals"] is None
+
+    def test_edited_a_side_at_a_time(self):
+        record = made(literals={"positive": "ohwx", "negative": "__a__"})
+        changed = macros.update(record["id"], {"literals": {"negative": "__b__"}})
+        assert changed["literals"] == {"positive": "ohwx", "negative": "__b__"}
+        changed = macros.update(record["id"], {"literals": {"positive": " x ", "negative": ""}})
+        assert changed["literals"] == {"positive": "x", "negative": ""}
+        # An older macro's side not given is what its boxes held.
+        older = macros.create(target="txt2img", family="krea2", kind="image", name="krea.old",
+                              settings=dict(BOXES))
+        changed = macros.update(older["id"], {"literals": {"negative": "__c__"}})
+        assert changed["literals"] == {"positive": "ohwx", "negative": "__c__"}
+        # None gives it back to what the boxes held.
+        assert macros.update(older["id"], {"literals": None})["literals"] is None
+
+    def test_refused_for_wangp_and_when_they_are_not_words(self):
+        wangp = made(name="ltx.walk", target="wangp", family="ltx23", kind="video")
+        with pytest.raises(macros.Refused, match="Literals are for Forge's macros"):
+            macros.update(wangp["id"], {"literals": {"positive": "ohwx"}})
+        with pytest.raises(macros.Refused, match="Literals are for Forge's macros"):
+            made(name="ltx.two", target="wangp", family="ltx23", kind="video",
+                 literals={"negative": "__a__"})
+        assert macros.update(wangp["id"], {"literals": {"positive": " ", "negative": ""}})["literals"] is None
+        record = made(literals={"positive": "ohwx", "negative": ""})
+        with pytest.raises(macros.Refused, match="a Positive Literal and a Negative Literal"):
+            macros.update(record["id"], {"literals": "ohwx"})
+        with pytest.raises(macros.Refused, match="A literal is words"):
+            macros.update(record["id"], {"literals": {"positive": 5}})
+        with pytest.raises(macros.Refused, match="at most 2,000 characters"):
+            macros.update(record["id"], {"literals": {"negative": "x" * (macros.MAX_LITERAL + 1)}})
+        assert macros.update(record["id"], {"literals": {"negative": "x" * macros.MAX_LITERAL}})["literals"][
+            "negative"] == "x" * macros.MAX_LITERAL
+        assert macros.get(record["id"])["literals"]["positive"] == "ohwx"
+
+    def test_a_retake_keeps_them(self):
+        record = made(literals={"positive": "ohwx", "negative": "__a__"})
+        changed = macros.retake(record["id"], target="txt2img", family="krea2", settings=dict(BOXES), sheet=[])
+        assert changed["literals"] == {"positive": "ohwx", "negative": "__a__"}
+
+    def test_the_models_list_does_not_move_with_them(self):
+        """The model is never told them, so its system prompt -- and its cache -- stays."""
+        record = made()
+        before = macros.fingerprint()
+        macros.update(record["id"], {"literals": {"positive": "ohwx", "negative": "__a__"}})
+        assert macros.fingerprint() == before
+
+    def test_a_record_written_by_hand_is_read_as_one_that_works(self, data):
+        (data / macros.FILE_NAME).write_text(json.dumps({"macros": [
+            {"name": "krea.hand", "target": "txt2img", "family": "krea2", "kind": "image",
+             "literals": {"positive": "  a ", "negative": None}, "settings": {"x": 1}},
+            {"name": "ltx.hand", "target": "wangp", "family": "ltx23", "kind": "video",
+             "literals": {"positive": "a"}, "settings": {"x": 1}},
+            {"name": "krea.list", "target": "txt2img", "family": "krea2", "kind": "image",
+             "literals": ["a"], "settings": {"x": 1}},
+            {"name": "krea.long", "target": "img2img", "family": "krea2", "kind": "edit",
+             "literals": {"negative": "x" * 3000}, "settings": {"x": 1}}]}), encoding="utf-8")
+        found = {record["name"]: record["literals"] for record in macros.catalog()}
+        assert found == {"krea.hand": {"positive": "a", "negative": ""}, "ltx.hand": None, "krea.list": None,
+                         "krea.long": {"positive": "", "negative": "x" * macros.MAX_LITERAL}}

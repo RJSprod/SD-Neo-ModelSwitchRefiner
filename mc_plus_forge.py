@@ -65,6 +65,14 @@ LoRAs (as ``<lora:name:weight>`` tags, one a line at the prompt's end, as this e
 saves them) and the picture -- ImageStitch's reference for a Txt2Img edit, the img2img
 input for Img2Img's -- are put in; one picture a run, a new seed each.
 
+**Literals.** A macro's own Positive Literal goes in front of the prompt the model wrote
+and its Negative Literal after it, each exactly as written: on Txt2Img in the places of
+its two Literal Prompt boxes, which the Krea Creative hook puts round the prompt for any
+model, out of every language model's reach; on Img2Img, which has no such boxes, round
+the prompt itself. A snapshot starts them from what the boxes held, and a
+``__wildcard__`` standing on its own in the tab's prompt goes to the Negative Literal
+(:func:`take_wildcards`), so the wildcard extension still expands it at every run.
+
 Nothing here logs a prompt, a value or a path.
 """
 
@@ -100,6 +108,14 @@ REFERENCE_NAMES = {"moss": "MOSS-Image's Reference Method", "krea2": "Krea 2's E
 CAPTURE_TTL = 600.0
 MAX_CAPTURES = 8
 LORA_TAG = re.compile(r"<lora:([^:<>\n]+?)(?::(-?\d+(?:\.\d+)?))?(?::[^<>\n]*)?>", re.IGNORECASE)
+
+LITERAL_IDS = {"positive": "mc-krea-creative-literal-positive",
+               "negative": "mc-krea-creative-literal-negative"}
+"""Txt2Img's two Literal Prompt boxes, by element id (``scripts/model_chain_krea_creative.py``):
+where a macro's own literals go on Txt2Img."""
+WILDCARD = re.compile(r"(?<!\w)__(?:[^\W_]|\*)(?:[\w\-./*]*?(?:[^\W_]|\*))??__(?!\w)")
+"""A ``__wildcard__`` as the wildcard extensions write one: a name of letters, digits and
+``_ - . / *`` between two pairs of underscores, the shortest that closes."""
 
 _seen: dict = {}
 """Per tab, the Generate button and the Blocks it was made in."""
@@ -830,6 +846,124 @@ def read(tab: str, values: list, descriptors: list) -> dict:
     return {"prompt": text, "loras": loras, "size": size, "stitch": stitch}
 
 
+# -------------------------------------------------------------------- literals --
+#
+# A Forge macro's own Positive Literal and Negative Literal (2026-12-10: "the macro should
+# take positive prompt from the LLM, and before hitting forge neo to generate, the positive
+# literal from the macro is placed upfront, or negative literal added to end. this will
+# allow me to force in lora triggers or wild cards without being over written"): what
+# Txt2Img's two Literal Prompt boxes are, kept on the macro. The Negative Literal is no
+# negative prompt: it goes after the prompt, as the box of that name does.
+
+
+_OPENING = "([{<"
+_CLOSING = ")]}>"
+_REPEATED_SEPARATORS = re.compile(r"\s*,(?:\s*,)+")
+_RUNS_OF_SPACES = re.compile(r"[ \t]{2,}")
+_TRAILING_SPACES = re.compile(r"[ \t]+$", re.MULTILINE)
+_LEADING_COMMA = re.compile(r"^[ \t]*,[ \t]*", re.MULTILINE)
+_BLANK_LINES = re.compile(r"\n{3,}")
+
+
+def _depths(text: str) -> list:
+    """The bracket depth at each character of ``text``: how many of ``( [ { <`` are open
+    before it -- escaped or not, since a wildcard in ``\\(...\\)`` is still inside words."""
+    depths, depth = [], 0
+    for char in text:
+        depths.append(depth)
+        if char in _OPENING:
+            depth += 1
+        elif char in _CLOSING:
+            depth = max(depth - 1, 0)
+    return depths
+
+
+def _closed(text: str) -> str:
+    """``text`` with the gaps taken words left closed, by the rules the literal parser
+    closes a lifted command's by (``prompt_master.krea.literals``), and a comma a line
+    was left starting with taken too."""
+    text = _REPEATED_SEPARATORS.sub(",", text)
+    text = _RUNS_OF_SPACES.sub(" ", text)
+    text = _TRAILING_SPACES.sub("", text)
+    text = _LEADING_COMMA.sub("", text)
+    text = _BLANK_LINES.sub("\n\n", text)
+    return text.strip().strip(",").strip()
+
+
+def take_wildcards(text: str) -> tuple:
+    """``(text, wildcards)``: the ``__wildcards__`` standing on their own in ``text`` --
+    outside every bracket, so one in ``{a|__b__}``, ``(__b__:1.2)``, a tag or a
+    ``[[literal]]`` keeps its place -- in order and each once, and the text without them.
+    ``text`` as it was when it has none."""
+    source = str(text or "")
+    depths = _depths(source)
+    spans, found = [], []
+    for match in WILDCARD.finditer(source):
+        if depths[match.start()]:
+            continue
+        spans.append(match.span())
+        if match.group(0) not in found:
+            found.append(match.group(0))
+    if not spans:
+        return source, []
+    kept, at = [], 0
+    for start, end in spans:
+        kept.append(source[at:start])
+        at = end
+    kept.append(source[at:])
+    return _closed("".join(kept)), found
+
+
+def literals_held(frozen: dict) -> dict:
+    """What Txt2Img's two Literal boxes held when ``frozen`` was taken, ``{"positive",
+    "negative"}``: what a macro made before it had literals of its own puts round its
+    prompt, since its runs hand the boxes what they held. Empty where it holds no box."""
+    held = {"positive": "", "negative": ""}
+    frozen = frozen if isinstance(frozen, dict) else {}
+    for descriptor, value in zip(frozen.get("descriptors") or [], frozen.get("values") or []):
+        if not isinstance(descriptor, dict) or not isinstance(value, str):
+            continue
+        for side, elem in LITERAL_IDS.items():
+            if descriptor.get("elem_id") == elem:
+                held[side] = value.strip()
+    return held
+
+
+def snapshot_literals(frozen: dict, wildcards: list) -> dict:
+    """A new macro's literals: what Txt2Img's Literal boxes held, with each wildcard taken
+    out of the prompt (:func:`take_wildcards`) after the Negative Literal's own words,
+    unless they hold it already -- "if there is already a wildcard in the prompt being snap
+    shot, it should automatically be treated as a negative literal"."""
+    held = literals_held(frozen)
+    negative = held["negative"]
+    added = [wildcard for wildcard in wildcards or [] if wildcard not in negative]
+    if added:
+        negative = ", ".join(part for part in [negative.rstrip(", \t\n")] + added if part)
+    return {"positive": held["positive"], "negative": negative}
+
+
+def literal_places(descriptors: list) -> dict:
+    """Where Txt2Img's two Literal boxes are among Generate's inputs, ``{"positive": at,
+    "negative": at}``; ``{}`` unless both are there, once each."""
+    places = {}
+    for side, elem in LITERAL_IDS.items():
+        found = [at for at, descriptor in enumerate(descriptors or [])
+                 if isinstance(descriptor, dict) and descriptor.get("elem_id") == elem]
+        if len(found) != 1:
+            return {}
+        places[side] = found[0]
+    return places
+
+
+def around(words: str, literals: dict | None) -> str:
+    """``words`` with ``literals`` put round them as the Literal boxes put theirs: the
+    positive in front and the negative after, each as written, joined by a space."""
+    literals = literals if isinstance(literals, dict) else {}
+    parts = (str(literals.get("positive") or "").strip(), str(words or "").strip(),
+             str(literals.get("negative") or "").strip())
+    return " ".join(part for part in parts if part)
+
+
 def model_now() -> dict:
     """The checkpoint and modules Forge runs now, and which family it is."""
     found = {"checkpoint": "", "modules": [], "family": "", "label": ""}
@@ -891,15 +1025,20 @@ def _text(value) -> str:
 def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: list,
              picture=None, checkpoint: str = "", modules: list | None = None,
              options: dict | None = None, changes: dict | None = None,
-             sheet: list | None = None) -> list:
+             sheet: list | None = None, literals: dict | None = None) -> list:
     """Generate's values for one run: the snapshot's, with the run's own put in.
 
     ``options``: the Settings page's infotext settings the snapshot kept, ``{name:
     value}``, handed to Forge as override settings beneath what Generate's own override
     box held. ``changes``: the settings a call changed, by their keys in ``sheet`` (the
     macro's rows): a control of Generate's, an option or the seed; a changed size is the
-    run's ``size``, put on the model's grid by the caller. Raises :class:`Stale` for a
-    snapshot that does not hold Generate's own values."""
+    run's ``size``, put on the model's grid by the caller. ``literals``: the macro's
+    Positive and Negative Literal, ``{"positive", "negative"}``, put round the prompt as
+    written -- on Txt2Img in its two Literal boxes' places, so the Krea Creative hook puts
+    them there as it puts the page's, out of every model's reach and in the image's
+    infotext; where there are no such boxes (Img2Img) round the prompt itself. None
+    leaves the boxes as the snapshot held them. Raises :class:`Stale` for a snapshot that
+    does not hold Generate's own values."""
     if not covers(tab, frozen):
         raise Stale(STALE)
     args, where = laid_out(tab, frozen)
@@ -914,6 +1053,13 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
             args[at] = value
 
     words = str(prompt or "").strip()
+    if isinstance(literals, dict):
+        boxes = literal_places(descriptors)
+        if boxes:
+            for side, at in boxes.items():
+                args[at] = str(literals.get(side) or "").strip()
+        else:
+            words = around(words, literals)
     tags = lora_tags(loras)
     put("prompt", words + ("\n" + tags if tags else ""))
     put("n_iter", 1)

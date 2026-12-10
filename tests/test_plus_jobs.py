@@ -353,7 +353,9 @@ class TestAForgeJob:
                                    "size": {"width": 640, "height": 960},
                                    "loras": [{"name": "Fur", "weight": 0.5}], "picture": None,
                                    "checkpoint": "k.st", "modules": None, "options": None,
-                                   "changes": {}, "sheet": []}]
+                                   "changes": {}, "sheet": [],
+                                   # A macro of no literals of its own, its snapshot no boxes.
+                                   "literals": {"positive": "", "negative": ""}}]
         assert forge.runs[0][:2] == ("txt2img", "task(plus-1)")
         assert done["outputs"] == [{"kind": "image", "number": 2, "width": 80, "height": 64,
                                     "file": found["id"] + "-1.png"}]
@@ -364,6 +366,42 @@ class TestAForgeJob:
             assert opened.size == (80, 64) and opened.info.get("parameters") == "a cat\nSteps: 8"
         assert mc_plus.picture_record(key, 2) == "plus:" + found["id"] + ":1"
         assert record["name"] == "krea.cat"
+
+    def test_it_runs_with_its_macros_literals_as_they_are_when_it_runs(self, key, monkeypatch, caplog):
+        """The model writes the prompt; the macro's literals go round it, as the macro has
+        them when the job runs, and its card says so. The log says where, never the words."""
+        forge = Forge(monkeypatch)
+        record = macro("krea.cat", literals={"positive": "ohwx woman", "negative": "__outfit__"})
+        (found,) = made(key, [call("krea.cat", "a grey cat")], named=["krea.cat"])
+        assert found["literals"] == {"positive": "ohwx woman", "negative": "__outfit__"}
+        macros.update(record["id"], {"literals": {"negative": "__dress__"}})
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            jobs._work(jobs._next("forge"))
+        ran = {"positive": "ohwx woman", "negative": "__dress__"}
+        assert forge.prepared[0]["prompt"] == "a grey cat" and forge.prepared[0]["literals"] == ran
+        assert job(found["id"])["literals"] == ran and jobs.get(found["id"])["literals"] == ran
+        said = lines(caplog)
+        assert "Conversation+ macro @krea.cat puts its literals in front of and after its prompt" in said
+        assert not any("ohwx" in line or "__" in line for line in said)
+
+    def test_one_literal_is_said_on_its_side_and_none_says_nothing(self, key, monkeypatch, caplog):
+        Forge(monkeypatch)
+        macro("krea.front", literals={"positive": "ohwx", "negative": ""})
+        macro("krea.after", literals={"positive": " ", "negative": "__a__"})
+        macro("krea.plain", literals={"positive": "", "negative": ""})
+        made(key, [call("krea.front"), call("krea.after"), call("krea.plain")],
+             named=["krea.front", "krea.after", "krea.plain"])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            for _ in range(3):
+                jobs._work(jobs._next("forge"))
+        said = [line for line in lines(caplog) if "literals" in line]
+        assert said == ["Conversation+ macro @krea.front puts its literals in front of its prompt",
+                        "Conversation+ macro @krea.after puts its literals after its prompt"]
+
+    def test_a_wangp_job_has_none(self, key):
+        macro("ltx.walk", target="wangp", family="ltx23", kind="video")
+        (found,) = made(key, [call("ltx.walk")], named=["ltx.walk"])
+        assert found["literals"] is None
 
     def test_an_edit_is_handed_your_picture_whole(self, key, monkeypatch, data):
         forge = Forge(monkeypatch)

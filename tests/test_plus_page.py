@@ -931,7 +931,9 @@ def test_snapshot_presses_the_capture_and_saves_the_form(page):
                       "prompt": {"mode": "model", "text": "a cat"},
                       "size": {"width": 1024, "height": 1024, "mode": "fixed"},
                       "loras": [{"name": "fluffy", "weight": 0.7}],
-                      "editable": [], "guide": "Krea's guide."}]
+                      "editable": [], "guide": "Krea's guide.",
+                      # A Forge macro's literals: none in this snapshot's answer.
+                      "literals": {"positive": "", "negative": ""}}]
     assert page.evaluate("document.querySelector('.mc-sheet-plus')") is None
 
 
@@ -1560,3 +1562,137 @@ def test_a_reply_in_a_plain_thread_is_shown_as_written_in_the_room(page):
     settle(page, 120)
     assert '<macro name="krea.cat">' in page.evaluate("$('.bubble.reply .text').textContent")
     assert page.evaluate("$$('.job').length") == 0
+
+
+# --------------------------------------------------------------------- the literals --
+
+
+FORM_SHOWN = """() => { const sheet = [...document.querySelectorAll('.mc-sheet-plus')].pop();
+    const box = (side) => sheet.querySelector('.mc-plus-literal-' + side);
+    return {fields: [...sheet.querySelectorAll('.mc-plus-field-label')].map((n) => n.textContent),
+            positive: box('positive') ? box('positive').value : null,
+            negative: box('negative') ? box('negative').value : null}; }"""
+
+
+def test_a_forge_snapshot_starts_its_literals_from_what_the_server_found(page):
+    """The server moved the prompt's wildcard to the Negative Literal; the form shows the
+    two after the prompt, and saves them as they are left."""
+    answer = dict(SNAPSHOT, literals={"positive": "ohwx", "negative": "film grain, __outfit__"})
+    page.evaluate("(answer) => { answers.snapshot = answer; }", answer)
+    page.evaluate("forgeAssistant.plus.snapshot('txt2img')")
+    settle(page, 200)
+    found = page.evaluate(FORM_SHOWN)
+    labels = found["fields"]
+    assert labels[labels.index("Prompt") + 1:labels.index("Prompt") + 3] == ["Positive Literal",
+                                                                          "Negative Literal"]
+    assert (found["positive"], found["negative"]) == ("ohwx", "film grain, __outfit__")
+    sheet = page.locator(".mc-sheet-plus")
+    sheet.locator(".mc-plus-literal-negative").fill("  __dress__ \n")
+    sheet.locator(".mc-sheet-save").click()
+    settle(page, 200)
+    saved = page.evaluate("requests('POST', '/plus/macros').filter((c) => c[2] === '/plus/macros')"
+                          ".map((c) => c[3].literals)")
+    assert saved == [{"positive": "ohwx", "negative": "__dress__"}]
+
+
+def test_a_macros_literals_are_edited_with_it_and_a_wangp_macro_has_none(page):
+    page.evaluate("""() => { window.MACROS[0].literals = {positive: 'ohwx', negative: '__outfit__'};
+        window.MACROS[1].literals = null; }""")
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    extras = page.evaluate("[...document.querySelectorAll('.mc-sheet-plus .mc-plus-macro-extras')]"
+                           ".map((n) => n.textContent)")
+    assert "Literal in front and after" in extras[0].split(" · ")
+    page.locator(".mc-sheet-plus .mc-plus-edit").first.click()
+    settle(page, 150)
+    found = page.evaluate(FORM_SHOWN)
+    assert (found["positive"], found["negative"]) == ("ohwx", "__outfit__")
+    editor = page.locator(".mc-sheet-plus").last
+    editor.locator(".mc-plus-literal-positive").fill("ohwx woman, ")
+    editor.locator(".mc-sheet-save").click()
+    settle(page, 200)
+    assert page.evaluate("requests('POST', '/plus/macros/').map((c) => c[3].literals)") == [
+        {"positive": "ohwx woman,", "negative": "__outfit__"}]
+
+    # WanGP's form has no literal fields, and sends none.
+    page.locator(".mc-sheet-plus .mc-plus-edit").nth(1).click()
+    settle(page, 150)
+    found = page.evaluate(FORM_SHOWN)
+    assert "Positive Literal" not in found["fields"] and found["positive"] is None
+    page.locator(".mc-sheet-plus").last.locator(".mc-plus-field input.mc-plus-input").nth(1).fill("Moves")
+    page.locator(".mc-sheet-plus").last.locator(".mc-sheet-save").click()
+    settle(page, 200)
+    assert page.evaluate("requests('POST', '/plus/macros/').map((c) => 'literals' in c[3])") == [True, False]
+
+
+def test_the_macros_list_says_which_literal_a_macro_has(page):
+    page.evaluate("""() => { window.MACROS[0].literals = {positive: '', negative: '__outfit__'};
+        window.MACROS[1].literals = null; }""")
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    extras = page.evaluate("[...document.querySelectorAll('.mc-sheet-plus .mc-plus-macro-words')]"
+                           ".map((n) => (n.querySelector('.mc-plus-macro-extras') || {}).textContent || '')")
+    assert "Literal after" in extras[0].split(" · ")
+    assert "Literal" not in extras[1]
+
+
+CARDS_SHOWN = """() => $$('.job').map((card) => {
+    const words = card.querySelector('.job-words');
+    const line = card.querySelector('.job-literals');
+    return {summary: words ? words.querySelector('summary').textContent : null,
+            text: words ? words.querySelector('.job-words-text').textContent : null,
+            spans: [...card.querySelectorAll('.job-literal')].map((n) => [n.className, n.textContent, n.title]),
+            line: line ? line.textContent : null}; })"""
+
+
+def test_a_card_shows_the_literals_round_its_prompt_and_under_one_still_to_run(page):
+    page.evaluate("openPlus()")
+    waiting = dict(state="proposed", state_text="Waiting for Run", over=False)
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {
+            "j20": job(id="j20", literals={"positive": "ohwx", "negative": "__outfit__"}),
+            "j21": job(id="j21", literals={"positive": "", "negative": ""}),
+            "j22": job(id="j22", literals={"positive": "", "negative": "__outfit__"}, **waiting),
+            "j23": job(id="j23", literals={"positive": "ohwx", "negative": "__outfit__"}, **waiting),
+            "j24": job(id="j24", literals=None, **waiting)}},
+        reply_with(" ".join(f'<macro name="krea.cat">{word}</macro>' for word in "vwxyz"),
+                   ["j20", "j21", "j22", "j23", "j24"])])
+    settle(page, 150)
+    found = page.evaluate(CARDS_SHOWN)
+    assert found[0]["summary"] == "Its prompt, with its literals"
+    assert found[0]["text"] == "ohwx A grey cat on a sill __outfit__"
+    assert found[0]["spans"] == [
+        ["job-literal job-literal-positive", "ohwx", "Its Positive Literal: put in front of the prompt as written"],
+        ["job-literal job-literal-negative", "__outfit__", "Its Negative Literal: put after the prompt as written"]]
+    assert found[1] == {"summary": "Its prompt", "text": "A grey cat on a sill", "spans": [], "line": None}
+    # Told apart from the model's words by an outline of their own.
+    assert page.evaluate("getComputedStyle($('.job-literal')).boxShadow") != "none"
+    assert page.evaluate("getComputedStyle($('.job-words-text')).boxShadow") == "none"
+    assert found[2]["line"] == "After: __outfit__"
+    assert found[3]["line"] == "In front: ohwx · After: __outfit__"
+    assert found[4]["line"] is None and found[4]["spans"] == []
+
+
+def test_a_card_is_drawn_again_when_only_its_literals_change(page):
+    """A job's literals are read from its macro again when it runs: its card follows."""
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {"j30": job(id="j30", literals={"positive": "ohwx", "negative": ""})}},
+        reply_with('<macro name="krea.cat">x</macro>', ["j30"])])
+    settle(page, 150)
+    assert page.evaluate(CARDS_SHOWN)[0]["text"] == "ohwx A grey cat on a sill"
+    page.evaluate("""() => { const plus = fake.view.conversation.plus;
+        plus.jobs.j30.literals = {positive: 'ohwx', negative: '__new__'}; setPlus(plus); }""")
+    settle(page, 150)
+    assert page.evaluate(CARDS_SHOWN)[0]["text"] == "ohwx A grey cat on a sill __new__"
+
+
+def test_an_img2img_macro_has_its_literals_too(page):
+    page.evaluate("""() => { Object.assign(window.MACROS[0], {target: 'img2img', target_label: 'Img2Img',
+        kind: 'edit', kinds: ['edit'], literals: {positive: 'ohwx', negative: ''}}); }""")
+    page.evaluate("forgeAssistant.plus.openManager()")
+    settle(page, 200)
+    page.locator(".mc-sheet-plus .mc-plus-edit").first.click()
+    settle(page, 150)
+    found = page.evaluate(FORM_SHOWN)
+    assert (found["positive"], found["negative"]) == ("ohwx", "")

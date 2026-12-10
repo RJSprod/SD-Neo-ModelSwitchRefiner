@@ -43,6 +43,14 @@ A macro is a record in ``plus-macros.json`` beside the threads:
               yet." So a macro runs at its own settings: the model writes its prompt and
               gives it a picture, the LoRAs are the macro's own (set in its editor), and
               nothing else changes until a setting is ticked.
+``literals``  a Forge macro's own ``{"positive", "negative"}``: put in front of the prompt
+              and after it, exactly as written, whatever the model writes -- what Txt2Img's
+              two Literal Prompt boxes are, kept on the macro (2026-12-10: "this will allow
+              me to force in lora triggers or wild cards without being over written"). A
+              snapshot starts them from the boxes and moves a ``__wildcard__`` standing on
+              its own in the prompt to the Negative Literal (``mc_plus_forge.take_wildcards``).
+              None for a macro made before them, and for WanGP's: :func:`literals_of` says
+              what its runs put round the prompt.
 
 Nothing here logs a prompt, a guide or a path: names of macros are the user's choices
 from a list and are named, as presets are.
@@ -147,6 +155,8 @@ MAX_LABEL = 120
 MAX_GUIDE = 6000
 MAX_FIXED = 6000
 MAX_LORAS = 12
+LITERAL_SIDES = ("positive", "negative")
+MAX_LITERAL = 2000
 MAX_LORA_NAME = 200
 MAX_MACROS = 100
 MIN_SIDE = 64
@@ -328,6 +338,28 @@ def _clean_loras(raw) -> list:
             continue
         kept.append({"name": name, "weight": weight})
     return kept
+
+
+def _clean_literals(raw) -> dict | None:
+    """A stored macro's own literals, or None for one that has none of its own."""
+    if not isinstance(raw, dict):
+        return None
+    return {side: str(raw.get(side) or "").strip()[:MAX_LITERAL] for side in LITERAL_SIDES}
+
+
+def literals_of(record: dict) -> dict | None:
+    """What a run of ``record`` puts round its prompt, ``{"positive", "negative"}``: its own
+    literals, or for a Forge macro made before it had any, what Txt2Img's Literal boxes held
+    in its snapshot -- which its runs have handed the boxes all along (none on Img2Img,
+    which has no such boxes). None for WanGP's."""
+    if record.get("target") not in (TXT2IMG, IMG2IMG):
+        return None
+    own = _clean_literals(record.get("literals"))
+    if own is not None:
+        return own
+    import mc_plus_forge
+
+    return mc_plus_forge.literals_held((record.get("settings") or {}).get("frozen") or {})
 
 
 def _number(value):
@@ -545,6 +577,7 @@ def _normalized(raw) -> dict | None:
         "settings": settings,
         "sheet": sheet,
         "editable": _clean_editable(raw.get("editable"), sheet),
+        "literals": _clean_literals(raw.get("literals")) if target != WANGP else None,
         "created": float(raw.get("created") or 0.0),
         "updated": float(raw.get("updated") or 0.0),
     }
@@ -566,6 +599,8 @@ def public(record: dict) -> dict:
     shown["needs_picture"] = record["kind"] in NEEDS_PICTURE
     shown["makes_video"] = record["kind"] in MAKES_VIDEO
     shown["kinds"] = list(kinds_for(record["target"], record["stitch"]))
+    # What its runs put round the prompt: its own literals, or an older macro's boxes.
+    shown["literals"] = literals_of(record)
     # What Default guide puts back, for each kind it may be changed to.
     shown["default_guides"] = {kind: default_guide(record["family"], kind) for kind in shown["kinds"]}
     return shown
@@ -695,16 +730,43 @@ def _edited(record: dict, changes: dict) -> dict:
         if len(kept) != len(raw[:MAX_LORAS]) or len(raw) > MAX_LORAS:
             raise Refused(f"Each LoRA needs a name and a weight from -10 to 10, at most {MAX_LORAS}.")
         changed["loras"] = kept
+    if "literals" in changes:
+        changed["literals"] = _edited_literals(changed, changes.get("literals"))
     return changed
+
+
+def _edited_literals(record: dict, raw) -> dict | None:
+    """A macro's literals as changed by ``raw``: a side not given keeps what the macro puts
+    round its prompt now. Forge's alone: a WanGP macro's prompt goes to WanGP as it is."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise Refused("A macro's literals are a Positive Literal and a Negative Literal.")
+    now = literals_of(record)
+    if now is None:
+        if any(str(raw.get(side) or "").strip() for side in LITERAL_SIDES):
+            raise Refused("Literals are for Forge's macros: WanGP is given its prompt as it is.")
+        return None
+    kept = {}
+    for side in LITERAL_SIDES:
+        text = raw.get(side, now[side])
+        if text is not None and not isinstance(text, str):
+            raise Refused("A literal is words.")
+        text = str(text or "").strip()
+        if len(text) > MAX_LITERAL:
+            raise Refused(f"A literal is at most {MAX_LITERAL:,} characters.")
+        kept[side] = text
+    return kept
 
 
 def create(*, target: str, family: str, kind: str, name: str, settings: dict, label: str = "",
            guide: str | None = None, prompt: dict | None = None, size: dict | None = None,
            loras: list | None = None, stitch: bool = False, sheet: list | None = None,
-           editable: list | None = None) -> dict:
+           editable: list | None = None, literals: dict | None = None) -> dict:
     """Save a new macro from a snapshot. Raises :class:`Refused` with a sentence.
     ``editable`` None lets the model change none of its settings: a new macro runs at its
-    own until the user ticks one."""
+    own until the user ticks one. ``literals``: a Forge macro's own Positive and Negative
+    Literal; None leaves its runs to what Txt2Img's Literal boxes held in the snapshot."""
     if target not in TARGETS:
         raise Refused("A macro is made on Txt2Img, Img2Img or WanGP.")
     if family not in FAMILIES:
@@ -738,6 +800,7 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
             "settings": settings,
             "sheet": _clean_sheet(sheet),
             "editable": [],
+            "literals": None,
             "created": now,
             "updated": now,
         }
@@ -752,6 +815,8 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
             changes["size"] = size
         if loras is not None:
             changes["loras"] = loras
+        if literals is not None:
+            changes["literals"] = literals
         record = _edited(record, changes)
         data["macros"].append(record)
         _write(data)
@@ -762,8 +827,8 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
 
 def update(macro_id: str, changes: dict) -> dict:
     """Change a macro's editable fields: its name, label, guide, kind (where it may
-    be another), prompt, size, LoRAs and the settings the model may change. Its
-    settings are the snapshot's: :func:`retake` takes them again."""
+    be another), prompt, size, LoRAs, a Forge macro's literals and the settings the model
+    may change. Its settings are the snapshot's: :func:`retake` takes them again."""
     if not isinstance(changes, dict):
         raise Refused("Nothing to change.")
     with _lock:
@@ -786,7 +851,7 @@ def update(macro_id: str, changes: dict) -> dict:
 def retake(macro_id: str, *, target: str, family: str, settings: dict, sheet: list,
            stitch: bool = False) -> dict:
     """Put a new snapshot's settings in a macro, keeping everything else of it: its name,
-    guide, prompt, size, LoRAs, and the settings the model may change that the new
+    guide, prompt, size, LoRAs, literals, and the settings the model may change that the new
     sheet still has. The snapshot must be of the macro's tab and model family."""
     if not isinstance(settings, dict) or not settings:
         raise Refused("The snapshot holds no settings. Take it again.")

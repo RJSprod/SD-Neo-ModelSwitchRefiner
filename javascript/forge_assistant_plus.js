@@ -1443,15 +1443,30 @@
                 this.act(job.id, "run");
             });
             card.appendChild(box);
+            const around = literalsLine(job, doc);
+            if (around) card.appendChild(around);
             if (job.fixed) card.appendChild(make(doc, "div", "job-note", "A fixed prompt: it runs as it is."));
             else if (job.refine) {
                 card.appendChild(make(doc, "div", "job-note", "A draft: Run writes it out by the macro's "
                     + "guide first. Change it and Run runs your words as they are."));
             }
         } else if (prompt) {
+            // The prompt as Forge was given it: the macro's literals round the words, told apart.
+            const literals = literalsOf(job);
             const words = make(doc, "details", "job-words");
-            words.appendChild(make(doc, "summary", "", job.fixed ? "Its fixed prompt" : "Its prompt"));
-            words.appendChild(make(doc, "div", "job-words-text", prompt));
+            words.appendChild(make(doc, "summary", "", (job.fixed ? "Its fixed prompt" : "Its prompt")
+                + (literals.positive || literals.negative ? ", with its literals" : "")));
+            const shown = make(doc, "div", "job-words-text");
+            if (literals.positive) {
+                shown.appendChild(literalSpan(doc, "positive", literals.positive));
+                shown.appendChild(doc.createTextNode(" "));
+            }
+            shown.appendChild(doc.createTextNode(prompt));
+            if (literals.negative) {
+                shown.appendChild(doc.createTextNode(" "));
+                shown.appendChild(literalSpan(doc, "negative", literals.negative));
+            }
+            words.appendChild(shown);
             card.appendChild(words);
         }
 
@@ -1733,10 +1748,40 @@
         return String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
     }
 
+    /** A Forge job's literals, `{positive, negative}`: "" for a side it has none on. */
+    function literalsOf(job) {
+        const literals = job && job.literals && typeof job.literals === "object" ? job.literals : {};
+        return {positive: String(literals.positive || ""), negative: String(literals.negative || "")};
+    }
+
+    function literalSpan(doc, side, text) {
+        const span = make(doc, "span", "job-literal job-literal-" + side, text);
+        span.title = side === "positive" ? "Its Positive Literal: put in front of the prompt as written"
+            : "Its Negative Literal: put after the prompt as written";
+        return span;
+    }
+
+    /** Under a prompt still to run: what goes round it, or null for nothing. */
+    function literalsLine(job, doc) {
+        const literals = literalsOf(job);
+        if (!literals.positive && !literals.negative) return null;
+        const line = make(doc, "div", "job-note job-literals");
+        if (literals.positive) {
+            line.appendChild(doc.createTextNode("In front: "));
+            line.appendChild(literalSpan(doc, "positive", literals.positive));
+        }
+        if (literals.negative) {
+            line.appendChild(doc.createTextNode((literals.positive ? " · " : "") + "After: "));
+            line.appendChild(literalSpan(doc, "negative", literals.negative));
+        }
+        return line;
+    }
+
     /** What a card was drawn from: a card is made again when this changes. */
     function cardKey(job) {
+        const literals = literalsOf(job);
         return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.status || "", job.error || "",
-                               job.prompt || "", job.note || "",
+                               job.prompt || "", job.note || "", literals.positive, literals.negative,
                                (job.outputs || []).map((output) => output.url || "")]);
     }
 
@@ -2633,6 +2678,10 @@
         ".job-words summary { cursor: pointer; font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         ".job-words-text { margin-top: 4px; white-space: pre-wrap; font-size: 0.9em; max-height: 12em;",
         "  overflow-y: auto; }",
+        // A macro's literals: the words the model did not write, told apart from its own.
+        ".job-literal { padding: 0 3px; border-radius: 4px; color: var(--body-text-color-subdued, inherit);",
+        "  background: var(--background-fill-secondary, transparent);",
+        "  box-shadow: inset 0 0 0 1px var(--border-color-primary, currentColor); }",
         ".job-media { display: flex; flex-wrap: wrap; gap: 8px; }",
         ".job-media:empty { display: none; }",
         ".job-out { margin: 0; display: flex; flex-direction: column; gap: 2px; max-width: 100%; }",
@@ -2790,6 +2839,9 @@
                     + "×" + macro.size.height + "'s area" : macro.size.width + "×" + macro.size.height);
             }
             if (macro.loras && macro.loras.length) extras.push(macro.loras.length + " LoRA" + (macro.loras.length === 1 ? "" : "s"));
+            const literal = macro.literals || {};
+            const sides = [literal.positive ? "in front" : "", literal.negative ? "after" : ""].filter(Boolean);
+            if (sides.length) extras.push("Literal " + sides.join(" and "));
             if (macro.editable && macro.editable.length) {
                 extras.push("The model may change " + macro.editable.slice(0, 4).join(", ")
                     + (macro.editable.length > 4 ? "…" : ""));
@@ -3001,6 +3053,26 @@
         showFixed();
         field("Prompt", modes);
 
+        // A Forge macro's own literals, put round the prompt exactly as written whatever the
+        // model writes (mc_plus_forge.prepared): a LoRA's trigger words, a __wildcard__.
+        const forge = model.target === "txt2img" || model.target === "img2img";
+        const literalBox = (side, text) => {
+            const box = docMake("textarea", "mc-plus-text mc-plus-literal mc-plus-literal-" + side);
+            box.rows = 2;
+            box.spellcheck = false;
+            box.value = String(text || "");
+            return box;
+        };
+        const literals = model.literals && typeof model.literals === "object" ? model.literals : {};
+        const positive = forge ? literalBox("positive", literals.positive) : null;
+        const negative = forge ? literalBox("negative", literals.negative) : null;
+        if (forge) {
+            field("Positive Literal", positive, "Put in front of the prompt the model writes, exactly as "
+                + "written: a LoRA's trigger words, anything it must not leave out.");
+            field("Negative Literal", negative, "Put after the prompt, exactly as written -- not Forge's "
+                + "Negative Prompt. A __wildcard__ in the tab's prompt starts here.");
+        }
+
         const size = model.size || null;
         const sizes = docMake("div", "mc-plus-size");
         const keep = docMake("label", "mc-plus-radio");
@@ -3114,7 +3186,7 @@
                 const weight = Number(row.querySelector(".mc-plus-lora-weight").value);
                 if (loraName) items.push({name: loraName, weight: isFinite(weight) ? weight : 1});
             });
-            return {
+            const body = {
                 name: name.value.trim().replace(/^@/, "").toLowerCase(),
                 label: label.value.trim(),
                 kind: kind.value,
@@ -3125,6 +3197,8 @@
                 editable: settings.read(),
                 guide: guide.value,
             };
+            if (forge) body.literals = {positive: positive.value.trim(), negative: negative.value.trim()};
+            return body;
         };
         return {node: form, read, dirty: () => changed, focus: () => name.focus(),
                 setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target)};
@@ -3397,7 +3471,7 @@
                                     ? {width: found.size.width, height: found.size.height, mode: "fixed"} : null,
                                 loras: found.loras || [], guides: found.guides || {},
                                 sheet: found.sheet || [], editable: found.editable || [],
-                                target: found.target}, facts);
+                                literals: found.literals || null, target: found.target}, facts);
         sheet.body.appendChild(form.node);
         let saving = false;
         const save = () => {
