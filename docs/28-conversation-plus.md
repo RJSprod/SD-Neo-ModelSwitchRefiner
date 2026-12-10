@@ -1428,13 +1428,16 @@ right-clicked, is attached to your next message (`pressHolds`, `Cards.attach`):
 - the composer says what is attached by its name: *@image.3* in the panel's chip,
   *Attached: @image.3* in the studio's and the room's row, its picture beside it;
 - a second hold on it, or the composer's ✕, takes it off;
-- one item a message: another held replaces it, and replacing a picture you uploaded
-  asks first.
+- several a message (since the same day's later round, docs/07 §70): another held
+  goes beside what is attached, uploads included, up to eight pictures. A video goes
+  alone, so holding one asks before it replaces what is attached, and a picture held
+  while a video is attached asks before it replaces the video.
 
 It goes by reference (`media: {kind, number}` in the command, `_attached_media`): the
 server sends its own copy of the thread's `@image.N` or `@video.N`, as a named one goes
-(§18), and nothing is typed into your message. A message carries one picture or video:
-an upload and a hold together are refused.
+(§18), and nothing is typed into your message. Several held go as a list, in the order
+they were held, after any you uploaded (docs/07 §70.2). Until that round a message
+carried one picture or video, and an upload and a hold together were refused.
 
 ### 21.2 Again's runs in one row
 

@@ -6060,3 +6060,57 @@ reply's words; `tests/test_plus_page.py`: the room offers nothing on your messag
 until the thread holds it). Not run on the user's machine: if a message still
 disappears, the browser's network panel shows each `/snapshot` request and when it
 landed.
+
+## 3.77 Several pictures in one message, in the panel, the studio and the room (2026-12-10)
+
+> "I can upload multiple by attach, or @image to select from gallery."
+
+The server takes up to eight pictures in a message, or one video alone (docs/07 §70).
+What changed on this side:
+
+- **The draft carries several** (`forge_assistant_store.js`). The first is its
+  `attachment`, the shape every view has always read, and the rest follow in `more`, in
+  the order they were added. `addAttachment` puts one after the others: it refuses a
+  ninth, and refuses anything beside a video. `updateAttachment` puts an upload that
+  finished or failed in its own place, and does nothing when the upload has been taken
+  off meanwhile. `removeAttachment` takes off one, and the next becomes the first.
+  `clearAttachments` takes off all of them. `setAttachment` still sets the first, and
+  a video set there goes alone.
+- **What Send sends.**
+  - One upload goes as `attachment_token`, as before, and several go as
+    `attachment_tokens`.
+  - One of the thread's own goes as `media`, as before, and several go as a list.
+  - Send waits until every picture is ready. One still uploading, or one that failed,
+    holds the message until it is ready or taken off.
+- **The paperclip and a paste take several** (`pickFiles`).
+  - The panel's paperclip and Conversation+'s room's paperclip pick several files at
+    once (`multiple`), and a paste takes every picture it carries.
+  - Each picture is added after those already there. The ninth is not added, and *A
+    message carries at most 8 pictures.* says so.
+  - A video goes to the trimmer alone. Picked with pictures, only the video is taken,
+    and the panel says so.
+  - A picture added while a video is attached asks *Replace the video already attached
+    to this message?*, and a video asks before it replaces the pictures.
+  - Whatever is replaced or taken off is given up on the server (`giveUp`), as the ✕
+    always gave up its one.
+- **A hold adds one** (docs/28 §21.1).
+  - A hold on a picture a macro made puts it beside what is attached instead of in its
+    place, up to eight (`Cards.attach`).
+  - A second hold on it takes it off.
+  - Each one attached is outlined (`markAttached`).
+- **The composer shows them all.**
+  - The panel's chip draws the first as it always did. The others follow on a line of
+    their own (`chipOthers`), each a small thumbnail with a ✕ of its own: dimmed while
+    it uploads, ringed when it failed, and what happened is in its title.
+  - The studio's row does the same (`attachedOthers`).
+- **A message of several pictures shows them in a row.**
+  - The studio draws every picture in a row (`messagePictures`). Conversation+'s cards
+    name each one: *@image.4* and *@image.5* (`plus_more`).
+  - A hold on any of them attaches it again.
+  - Each picture a macro made folds *Made by @krea.cat*. In a message of several, each
+    fold is named first: *@image.5 · Made by @krea.cat*.
+- **Your message, while it is being sent**, is drawn with every picture you saw
+  (`sentRow`). The first is its attachment, and the rest are its `more`.
+
+LLM Studio's own paperclip and chip still hold one picture. Several go from there by
+naming them: the @image list picks several (docs/07 §68.6).

@@ -3781,6 +3781,18 @@ first one since Forge started and stayed, hidden, for the next message to carry
 again (the CLAUDE.md trap *Gradio takes the value out of the update it is
 handed*).
 
+**Several pictures in one message** (2026-12-10: "I can upload multiple by attach, or
+@image to select from gallery"). A message carries up to eight pictures, or one video
+alone. In the Forge Assistant's panel, the WanGP studio and Conversation+'s room, the
+paperclip picks several at once and a paste takes every picture it carries. Each is
+added after those already attached and drawn beside the first with a ✕ of its own.
+Send stays greyed until every one has arrived, and one that failed holds the message
+until its ✕ takes it off. LLM Studio's paperclip still holds one: name the others in
+the message (`@image.N`), and the @image list picks several. They go in that order --
+uploaded, then held, then named -- each numbered in the thread and charged in the window
+as a picture is. Under *The last one* the message with the newest pictures shows them
+all. A ninth is refused in a sentence, and so is a video beside anything else.
+
 A picture that has been sent is **kept**, and kept where you can find it:
 
 ```
@@ -5245,8 +5257,10 @@ a second, or right-click it, and it goes with your next message -- in Conversati
 the Forge Assistant's panel and the WanGP studio, in full screen and in the row
 above, and on a picture of yours. It is outlined in the accent, and the composer
 names it (*@image.3*, *Attached: @image.3*) with its picture beside it. Hold it
-again, or press the composer's ✕, to take it off. A message carries one: another
-held replaces it, and one replacing a picture you uploaded asks first. A press that
+again, or press its ✕ in the composer, to take it off. Another held goes beside it,
+up to eight pictures a message, beside any you uploaded too. A video goes alone:
+holding one asks before it replaces what is attached, and a picture held while a
+video is attached asks before it replaces the video. A press that
 moves is a swipe or a scroll, a double tap is still full screen, and the browser's
 own menu never shows. It goes by its number: the server sends its own copy, as for a
 named one, and nothing is typed into your message.
