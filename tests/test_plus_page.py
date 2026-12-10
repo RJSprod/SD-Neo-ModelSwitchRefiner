@@ -670,7 +670,9 @@ def test_a_video_of_yours_carries_its_own_number(page):
     settle(page, 120)
     badge = page.evaluate("(() => { const b = $('.bubble.mine .badge'); "
                           "return [b.textContent, b.title]; })()")
-    assert badge == ["@video.3", "Name this video in a message as @video.3"]
+    # Named in a message as its number; a hold, or a right click, attaches it (docs/28 §21).
+    assert badge == ["@video.3", "Name this video in a message as @video.3; hold it, or right-click it, "
+                                 "to attach it to your next message"]
 
 
 def tap(page, selector):
@@ -700,6 +702,29 @@ def test_a_message_shows_its_actions_only_once_it_is_tapped(page):
     tap(page, ".bubble.mine")
     settle(page, 80)
     assert page.evaluate("$$('.actions').length") == 0
+
+
+def test_a_message_of_yours_the_thread_does_not_hold_yet_offers_nothing(page):
+    """Your message is drawn from the moment Send is accepted (the store's `sentRow`),
+    before the thread holds it: a tap on it opens nothing, since nothing it offers
+    could reach it yet (2026-12-10)."""
+    page.evaluate("openPlus()")
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [
+        {"on": True, "jobs": {}},
+        reply_with("Here.", [], extra=[{"index": 2, "role": "user", "text": "And now?", "active": 0,
+                                        "versions": ["And now?"], "sending": True}])])
+    settle(page, 120)
+    press = """(at) => { const node = $$('.bubble.mine')[at];
+        const words = node.querySelector('.text, p') || node;
+        words.dispatchEvent(new MouseEvent('click', {bubbles: true, composed: true}));
+        return node.textContent.trim(); }"""
+    assert page.evaluate(press, 1).startswith("And now?")
+    settle(page, 80)
+    assert page.evaluate("$$('.actions').length") == 0
+    # Your earlier message, the thread's own, still opens its row.
+    page.evaluate(press, 0)
+    settle(page, 80)
+    assert page.evaluate("$$('.bubble.mine .actions').length") == 1
 
 
 def test_copy_copies_a_replys_words_without_markup(page):

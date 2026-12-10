@@ -43,6 +43,12 @@ from test_llm_video import make_video  # noqa: E402  (after the skip: it imports
 STILL = 300
 """What the builder charges a still (``prompt_master.chat.prompt.IMAGE_TOKENS``)."""
 
+NO_PICTURES = ("The model running has no vision projector, so a video cannot be sent to it. "
+               "Choose one in Setup.")
+"""The one refusal of a video left since 2026-12-10 (:func:`mc_llm_video.refusal`): a
+model that reads pictures but not video, or a llama-server without ffmpeg, is sent a
+clip's frames (``test_llm_video_frames``)."""
+
 
 @pytest.fixture(autouse=True)
 def store(tmp_path, monkeypatch, host):
@@ -84,9 +90,13 @@ def chats(store):
 
 @pytest.fixture
 def readable(monkeypatch):
-    """Whether the model running reads video, as one sentence: ``""`` for yes."""
-    said = {"text": ""}
+    """Whether the model running is sent a video, as one sentence: ``""`` for yes
+    (``text``, :func:`mc_llm_video.refusal`); and whether it goes as its frames
+    rather than as a video, as another: ``""`` for a video (``frames``,
+    :func:`mc_llm_video.frames_reason`)."""
+    said = {"text": "", "frames": ""}
     monkeypatch.setattr(video, "refusal", lambda configuration=None: said["text"])
+    monkeypatch.setattr(video, "frames_reason", lambda configuration=None: said["frames"])
     return said
 
 
@@ -217,12 +227,14 @@ class TestSent:
         assert video.clip_of(message.image_path).read_bytes() == clip_bytes
         assert not clip.folder.exists(), "the staged clip's folder goes once it is kept"
 
-    def test_a_model_that_cannot_read_video_refuses_the_attachment_and_keeps_it(
+    def test_a_model_shown_no_pictures_refuses_the_attachment_and_keeps_it(
             self, chats, model, readable, tmp_path):
+        """Translated on 2026-12-10: a model that reads pictures but not video was
+        refused; it is sent the frames now, and only a model shown no pictures is."""
         conversation = chats.new("Ada")
         chats.save(conversation)
         held = staged_clip(tmp_path)
-        readable["text"] = "The model running reads pictures but not video."
+        readable["text"] = NO_PICTURES
 
         outcome = send(conversation, "what happens here?", "v-1", held.token)
 
@@ -232,7 +244,7 @@ class TestSent:
         assert model.asked == []
         assert staging.resolve(held.token) is held and held.video.folder.is_dir()
 
-    @pytest.mark.parametrize("now", ["", "Video needs ffmpeg."], ids=["reads video", "cannot"])
+    @pytest.mark.parametrize("now", ["", NO_PICTURES], ids=["reads video", "cannot"])
     def test_an_earlier_video_goes_as_what_was_written_down_about_it(
             self, chats, model, readable, tmp_path, now):
         """Translated on 2026-12-09, when a video came to be seen once ("Video takes up
@@ -347,7 +359,8 @@ class TestEdited:
         assert video.is_video(message) and message.text == "watch instead"
         assert not folder.exists()
 
-    def test_an_edit_refuses_a_video_the_model_cannot_read(self, chats, readable, tmp_path):
+    def test_an_edit_refuses_a_video_to_a_model_shown_no_pictures(self, chats, readable,
+                                                                    tmp_path):
         from prompt_master.chat.history import ASSISTANT, USER
 
         conversation = chats.new("Ada")
@@ -355,7 +368,7 @@ class TestEdited:
         conversation.append(USER, "look", image_name="a.png", image_path=kept)
         conversation.append(ASSISTANT, "a still")
         chats.save(conversation)
-        readable["text"] = "The model running reads pictures but not video."
+        readable["text"] = NO_PICTURES
 
         outcome = submit("edit_message", conversation,
                          {"text": "watch instead", "image_action": service.REPLACE,
@@ -422,7 +435,7 @@ class TestCounted:
         key = key_of(conversation)
 
         as_video = ops.context_reading(key)["used"]
-        readable["text"] = "The model running reads pictures but not video."
+        readable["text"] = NO_PICTURES
         ops._readings.clear()
         as_sheet = ops.context_reading(key)["used"]
 
@@ -439,7 +452,7 @@ class TestCounted:
         key = key_of(conversation)
 
         described = ops.context_reading(key)["used"]
-        readable["text"] = "The model running reads pictures but not video."
+        readable["text"] = NO_PICTURES
         ops._readings.clear()
         assert ops.context_reading(key)["used"] == described, \
             "what was written down is words, whatever the model reads"
@@ -812,13 +825,13 @@ class TestTheComposer:
         conversation = chats.new("Ada")
         chats.save(conversation)
         held = staged_clip(tmp_path)
-        readable["text"] = "Video needs ffmpeg."
+        readable["text"] = NO_PICTURES
 
         frames = list(mc_llm_chat_panel._send("Ada", conversation.identifier, "watch",
                                               mc_llm_chat_panel._sheet_of(held.video), None,
                                               held.token))
 
-        assert any("Video needs ffmpeg." in str(part) for part in frames[-1])
+        assert any(NO_PICTURES in str(part) for part in frames[-1])
         assert model.asked == [] and chats.load("Ada", conversation.identifier).messages == []
 
     def test_an_edit_whose_chip_still_shows_the_sheet_keeps_the_clip(self, chats, readable,

@@ -815,12 +815,22 @@ def _plan_send(store, envelope) -> dict:
         if not staged.ready:
             raise service.Refused(service.ATTACHMENT_NOT_READY,
                                   "That picture is still being prepared.")
-    if not text and staged is None:
+    attached = _attached_media(envelope.payload.get("media"))
+    if attached is not None and token:
+        raise service.Refused(service.INVALID_INPUT,
+                              "A message carries one picture or video. Take one of them off.")
+    if not text and staged is None and attached is None:
         raise service.Refused(service.INVALID_INPUT, "Write a message first.")
     key = envelope.conversation
-    # A message with no picture of its own that names one of the thread's -- @image.N,
-    # @video.N, @video.N.again -- is sent with it (mc_llm_media): the first one named.
-    found = _named_media(key, text) if staged is None else None
+    # One of the thread's own, attached by a long press or a right click on it (the
+    # page's `media`), or -- for a message with no picture of its own -- the first one
+    # it names: @image.N, @video.N, @video.N.again (mc_llm_media).
+    if attached is not None:
+        found = _resolved_media(key, attached, "attached to it")
+    else:
+        found = _named_media(key, text) if staged is None else None
+    # A picture or video a macro made brings the prompt it was made from with it.
+    made = _made_by(key, found)
     video = getattr(staged, "video", None) if staged is not None else None
     meta = video.meta() if video is not None else (found.meta if found is not None else None)
     # How a video goes, chosen now and kept with the message: looked at, or the
@@ -829,8 +839,8 @@ def _plan_send(store, envelope) -> dict:
                         again=bool(getattr(staged, "look", False)) if staged is not None
                         else bool(found is not None and found.again))
     if meta is not None:
-        # A video is read as one or not sent: a clip the model running cannot
-        # read is refused here, in its sentence, rather than sent as its sheet.
+        # A video goes as a video or as its frames (mc_llm_video.way): only a
+        # model shown no pictures at all is refused one, here, in its sentence.
         # Its description is words, which any model reads.
         said = "" if shown_as == "description" else _video_refusal()
         if said:
@@ -870,7 +880,8 @@ def _plan_send(store, envelope) -> dict:
             name = found.word
         if kept:
             _number_media(key, kept, meta is not None)
-        conversation.append(USER, text, image_name=name, image_path=kept, shown_as=shown_as)
+        conversation.append(USER, text, image_name=name, image_path=kept, shown_as=shown_as,
+                            made_from=made if kept else None)
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
         captured["prefix"] = conversation.response_prefix
@@ -895,8 +906,6 @@ def _named_media(key: Key, text: str):
     """The picture or video a message names (:func:`mc_llm_media.resolve`), or
     ``None`` when it names none. Refused in the page's words for a name the thread
     has not given."""
-    import mc_llm_conversation_service as service
-
     try:
         import mc_llm_media
     except Exception:
@@ -905,13 +914,52 @@ def _named_media(key: Key, text: str):
     reference = mc_llm_media.named(text)
     if reference is None:
         return None
+    return _resolved_media(key, reference, "which it names")
+
+
+def _attached_media(value) -> dict | None:
+    """The page's ``media`` -- ``{kind, number}`` of a picture or video of the thread's,
+    attached by a long press or a right click on it, as the service checked it
+    (``mc_llm_conversation_service._media``) -- as :func:`mc_llm_media.resolve` takes
+    it, or ``None`` when there is none."""
+    if not isinstance(value, dict):
+        return None
+    kind, number = value["kind"], value["number"]
+    return {"kind": kind, "number": number, "again": bool(value.get("again")),
+            "word": f"@{kind}.{number}"}
+
+
+def _resolved_media(key: Key, reference: dict, how: str):
+    """What ``reference`` attaches in ``key``'s thread (:func:`mc_llm_media.resolve`),
+    refused in the page's words for a number the thread has not given."""
+    import mc_llm_conversation_service as service
+    import mc_llm_media
+
     try:
         found = mc_llm_media.resolve(key, key.character, reference)
     except mc_llm_media.MediaRefused as refusal:
         raise service.Refused(service.INVALID_INPUT, str(refusal))
-    logger.info("Model Chain: LLM conversation — a message is sent with @%s.%d, which it "
-                "names", found.kind, found.number)
+    logger.info("Model Chain: LLM conversation — a message is sent with @%s.%d, %s",
+                found.kind, found.number, how)
     return found
+
+
+def _made_by(key: Key, found) -> dict | None:
+    """What made ``found`` when a macro did (:func:`mc_llm_media.made_by`): kept with the
+    message it goes with. Never raises."""
+    if found is None:
+        return None
+    try:
+        import mc_llm_media
+
+        made = mc_llm_media.made_by(key, found.kind, found.number)
+    except Exception:
+        logger.debug("Model Chain: could not read what made a picture", exc_info=True)
+        return None
+    if made is not None:
+        logger.info("Model Chain: LLM conversation — @%s.%d goes with the prompt @%s made it "
+                    "from", found.kind, found.number, made.get("macro") or "macro")
+    return made
 
 
 def _decided(character: str, meta, record: str, again: bool) -> str:
@@ -1327,9 +1375,12 @@ def _note_pictures(history, window, every: bool, wire) -> None:
     sight = max(int(getattr(window, "sight", 0) or 0), 0)
     meant = [index for index in mc_llm_window.stills(history, every, sight)
              if index >= front and index in pictured]
+    # A video's frames sent as pictures (mc_llm_video.frame_parts) are the video's,
+    # not pictures of the thread's.
+    framed = _frames_in(wire)
     sent = sum(1 for message in wire if isinstance(message.get("content"), list)
                for part in message["content"]
-               if isinstance(part, dict) and part.get("type") == "image_url")
+               if isinstance(part, dict) and part.get("type") == "image_url") - framed
     shown = sum(1 for message in wire if isinstance(message.get("content"), list)
                 for part in message["content"]
                 if isinstance(part, dict) and part.get("type") == "input_video")
@@ -1337,13 +1388,16 @@ def _note_pictures(history, window, every: bool, wire) -> None:
     hidden = sum(1 for index in pictured if index < sight)
     behind = sum(1 for index in pictured if sight <= index < front)
     # A video goes with its own message alone: a sheet sent in its place (a model
-    # that cannot read video) is a picture in the wire, not one of the thread's.
-    sheets = 1 if going is not None and going >= front and not shown else 0
+    # shown no pictures is sent none) is a picture in the wire, not one of the
+    # thread's.
+    sheets = 1 if going is not None and going >= front and not shown and not framed else 0
+    carries = ("as its clip" if shown else f"as {framed} of its frames" if framed
+               else "as its sheet")
     where = [f"{hidden} out of view" if hidden else "",
              f"{behind} before the window's front" if behind else "",
              f"{len(meant) - (sent - sheets)} not found in the attachments folder"
              if sent - sheets < len(meant) else "",
-             f"the video your message carries {'as its clip' if shown else 'as its sheet'}"
+             f"the video your message carries {carries}"
              if going is not None and going >= front else "",
              f"{len(videos) - (1 if going is not None else 0)} earlier video"
              f"{'' if len(videos) - (1 if going is not None else 0) == 1 else 's'} as "
@@ -2825,6 +2879,15 @@ def _carries_video(wire) -> bool:
         return mc_llm_video.carries_video(wire)
     except Exception:
         return False
+
+
+def _frames_in(wire) -> int:
+    try:
+        import mc_llm_video
+
+        return mc_llm_video.frames_in(wire)
+    except Exception:
+        return 0
 
 
 def _sees() -> bool:

@@ -82,6 +82,36 @@
     const TAP_SLOP_PX = 10;
     const DOUBLE_TAP_MS = 300;
     const DOUBLE_TAP_PX = 32;
+    // A press held still HOLD_MS -- a finger's, a pen's, a mouse's left button -- or the
+    // browser's context menu however it comes (a right click, the menu key, a touch
+    // screen's own long press) is a hold, which attaches a picture or video to your
+    // next message (2026-12-10: "long press, or right click an image or video should
+    // attach it to my reply, make it highlighted"): the Forge Assistant launcher's
+    // numbers (forge_assistant.js). A context menu within HOLD_TAIL_MS of a hold is
+    // that press's own -- a touch screen's long press after ours -- and does nothing more.
+    // A thread's Batch size and Batch count, each 1 to this (mc_plus.MAX_BATCH).
+    const MAX_BATCH = 10;
+
+    function batchValue(value) {
+        const found = Math.round(Number(value));
+        return isFinite(found) ? Math.min(Math.max(found, 1), MAX_BATCH) : 1;
+    }
+
+    const HOLD_MS = 500;
+    const HOLD_TAIL_MS = 1000;
+    // The chip's copy of an attached picture: its longest side.
+    const THUMB_SIDE = 160;
+    // Again's runs in one row (2026-12-10: "for all the "again", i want the ability to
+    // see it as a gallery all in one view, with the scrubber that we have on clipboard,
+    // let me see the row and be able to size it for number of images but transposed for
+    // left right scroll instead of up down"): how many pictures the row shows at once,
+    // kept by this browser, and the least a picture in it is drawn at; the gap between
+    // them; and the scrubber's least handle, Mini Paint NEO's Clipboard's.
+    const GALLERY_KEY = "plus-gallery-in-view";
+    const GALLERY_DEFAULT = 3;
+    const GALLERY_MIN_TILE = 72;
+    const GALLERY_GAP = 6;
+    const SCRUB_MIN_HANDLE = 32;
     // A video's own controls along its foot: a press there is the browser's.
     const CONTROLS_STRIP_PX = 48;
     // The gallery's two save zones, on what a card made (2026-12-10: "save buttons
@@ -226,8 +256,173 @@
         }
     }
 
+    /** Whether a press on `event`'s target is a control's: a button, a field, a link. */
+    function ownedPress(event) {
+        const target = event.target;
+        return !!(target && typeof target.closest === "function"
+            && target.closest("button, a, input, textarea, select, summary"));
+    }
+
+    // A press that became a hold, by the node it was held on (`pressHolds`): never a
+    // tap of `onTaps` on the same node as well.
+    const heldPresses = new WeakMap();
+    const holdsWired = new WeakSet();
+
+    // A tile's small copy, by its element: how to ask for the whole picture it is of --
+    // full screen and a download show the whole one.
+    const wholes = new WeakMap();
+
+    /** The address of a small copy of what a card shows (mc_plus_api, ``?small=1``). */
+    function smallAddress(url) {
+        return String(url) + (String(url).indexOf("?") === -1 ? "?" : "&") + "small=1";
+    }
+
+    // A tile asks for its picture once it is within a screen of being seen in the box
+    // that scrolls it -- the conversation, or the row of runs -- so a batch of a hundred
+    // asks for those near the view and no others. One watcher a scrolling box: a
+    // watcher of the window alone would see a tile clipped by the conversation as far
+    // off however near it is.
+    const NEAR_MARGIN = "600px";
+    const watchers = new WeakMap();
+    const loaders = new WeakMap();
+    const scrollers = new WeakMap();
+    const WAIT_FRAMES = 120;
+
+    /** The nearest box that scrolls `node`, across shadow roots; null for the window. */
+    function scrollerOf(node) {
+        const holder = node.parentNode;
+        if (holder && scrollers.has(holder)) return scrollers.get(holder);
+        let at = holder;
+        let found = null;
+        while (at) {
+            if (at.nodeType === 11) {
+                at = at.host || null;
+                continue;
+            }
+            if (at.nodeType !== 1) break;
+            const win = (at.ownerDocument && at.ownerDocument.defaultView) || window;
+            const style = win.getComputedStyle(at);
+            if (/(auto|scroll|overlay)/.test(style.overflowY + " " + style.overflowX)) {
+                found = at;
+                break;
+            }
+            at = at.parentNode;
+        }
+        if (holder) scrollers.set(holder, found);
+        return found;
+    }
+
+    function watcherFor(win, root) {
+        const key = root || win;
+        let watcher = watchers.get(key);
+        if (!watcher) {
+            watcher = new win.IntersectionObserver((entries) => {
+                entries.forEach((entry) => {
+                    if (!entry.isIntersecting) return;
+                    watcher.unobserve(entry.target);
+                    const pending = loaders.get(entry.target);
+                    loaders.delete(entry.target);
+                    if (typeof pending === "function") pending();
+                });
+            }, {root: root || null, rootMargin: NEAR_MARGIN});
+            watchers.set(key, watcher);
+        }
+        return watcher;
+    }
+
+    function whenNear(node, load) {
+        const win = (node && node.ownerDocument && node.ownerDocument.defaultView) || window;
+        if (typeof win.IntersectionObserver !== "function") {
+            load();
+            return;
+        }
+        loaders.set(node, load);
+        let frames = 0;
+        // Made before it is in the page: watched from the box it lands in.
+        const start = () => {
+            if (!loaders.has(node)) return;
+            if (!node.isConnected) {
+                frames += 1;
+                if (frames < WAIT_FRAMES) win.requestAnimationFrame(start);
+                else loaders.delete(node);
+                return;
+            }
+            watcherFor(win, scrollerOf(node)).observe(node);
+        };
+        start();
+    }
+
+    /** A hold on `node` calls `hold(event)`: a press held still HOLD_MS, or a context
+     *  menu, the browser's own menu never shown. Once a press: the context menu a
+     *  touch screen sends for the same long press, and the click a mouse's release
+     *  makes after it, are that press's. A press that moves first is a swipe or a
+     *  scroll, and one on a button, a field or a link is the control's. */
+    function pressHolds(node, hold) {
+        if (!node || typeof hold !== "function" || holdsWired.has(node)) return;
+        holdsWired.add(node);
+        let down = null;
+        let firedAt = 0;
+        let swallow = false;
+        const stop = () => {
+            if (down && down.timer) window.clearTimeout(down.timer);
+            down = null;
+        };
+        const fire = (event) => {
+            firedAt = Date.now();
+            swallow = true;
+            if (down) heldPresses.set(node, down.id);
+            try {
+                hold(event);
+            } catch (error) {
+                console.warn("Conversation+: a hold could not be answered", error);
+            }
+        };
+        node.addEventListener("pointerdown", (event) => {
+            stop();
+            swallow = false;
+            heldPresses.delete(node);
+            if ((event.button && event.button !== 0) || ownedPress(event)) return;
+            const press = {id: event.pointerId, x: event.clientX, y: event.clientY, timer: 0};
+            press.timer = window.setTimeout(() => {
+                press.timer = 0;
+                if (down === press) fire(event);
+            }, HOLD_MS);
+            down = press;
+        });
+        node.addEventListener("pointermove", (event) => {
+            if (!down || event.pointerId !== down.id) return;
+            if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > TAP_SLOP_PX) stop();
+        });
+        node.addEventListener("pointerup", (event) => {
+            if (down && event.pointerId === down.id) stop();
+        });
+        node.addEventListener("pointercancel", stop);
+        node.addEventListener("contextmenu", (event) => {
+            if (ownedPress(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (Date.now() - firedAt < HOLD_TAIL_MS) return;
+            if (down && down.timer) {
+                window.clearTimeout(down.timer);
+                down.timer = 0;
+            }
+            fire(event);
+        });
+        node.addEventListener("click", (event) => {
+            if (!swallow) return;
+            swallow = false;
+            event.preventDefault();
+            event.stopPropagation();
+        }, true);
+        // A finger held on a picture is ours, not the browser's callout or a selection.
+        node.style.setProperty("-webkit-touch-callout", "none");
+        node.style.setProperty("-webkit-user-select", "none");
+        node.style.setProperty("user-select", "none");
+    }
+
     /** One tap and two on `node`: `single(event)` once no second has followed
-     *  within DOUBLE_TAP_MS (only when given), `double(event)` on the second. A
+     *  within DOUBLE_TAP_MS (only when given), `double(event)` on the second, and
+     *  `hold(event)` on a hold (`pressHolds`), which is never a tap as well. A
      *  press that moves is a drag, never a tap; one on a button, a field or a link
      *  is the control's. The browser's own double click is never taken: it would
      *  be a video's full screen, or a selection of words. */
@@ -235,13 +430,8 @@
         let down = null;
         let last = null;
         let timer = 0;
-        const owned = (event) => {
-            const target = event.target;
-            return !!(target && typeof target.closest === "function"
-                && target.closest("button, a, input, textarea, select, summary"));
-        };
         node.addEventListener("pointerdown", (event) => {
-            down = (event.button && event.button !== 0) || owned(event) ? null
+            down = (event.button && event.button !== 0) || ownedPress(event) ? null
                 : {id: event.pointerId, x: event.clientX, y: event.clientY};
         });
         node.addEventListener("pointercancel", () => {
@@ -251,6 +441,11 @@
             const was = down;
             down = null;
             if (!was || was.id !== event.pointerId) return;
+            if (heldPresses.get(node) === event.pointerId) {
+                heldPresses.delete(node);
+                last = null;
+                return;
+            }
             if (Math.hypot(event.clientX - was.x, event.clientY - was.y) > TAP_SLOP_PX) return;
             const now = Date.now();
             if (last && now - last.at <= DOUBLE_TAP_MS
@@ -276,6 +471,50 @@
             event.preventDefault();
             event.stopPropagation();
         });
+        if (typeof handlers.hold === "function") pressHolds(node, handlers.hold);
+    }
+
+    // What a hold on a picture or video does, by the element that shows it -- a card's,
+    // or a message's -- so the full-screen view of it can do the same:
+    // `{attach() -> "attached" | "taken off" | "", attached() -> bool, word}`.
+    const attachers = new WeakMap();
+
+    /** A small copy of what `media` shows, as a data address: the chip's picture, which
+     *  no cache can take back. "" while there is nothing to draw yet. */
+    function thumbOf(media) {
+        try {
+            const doc = media.ownerDocument;
+            const video = media.tagName === "VIDEO";
+            const width = video ? media.videoWidth : media.naturalWidth;
+            const height = video ? media.videoHeight : media.naturalHeight;
+            if (!width || !height || (video && media.readyState < 2)) return "";
+            const scale = Math.min(1, THUMB_SIDE / Math.max(width, height));
+            const canvas = doc.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(width * scale));
+            canvas.height = Math.max(1, Math.round(height * scale));
+            canvas.getContext("2d").drawImage(media, 0, 0, canvas.width, canvas.height);
+            return canvas.toDataURL("image/jpeg", 0.82);
+        } catch (error) {
+            return "";
+        }
+    }
+
+    function newId() {
+        return typeof NS.uuid === "function" ? NS.uuid()
+            : "attached-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    }
+
+    /** The draft key of the conversation `view` is on, as the store keys its drafts. */
+    function draftKeyOf(view) {
+        const selection = (view && view.selection) || {};
+        return typeof NS.conversationKey === "function"
+            ? NS.conversationKey(selection.character, selection.thread)
+            : keyOf(selection.character, selection.thread);
+    }
+
+    /** "@image.3", "@video.2": what one of the thread's own is called. */
+    function mediaWord(ref) {
+        return "@" + (ref && ref.kind === "video" ? "video" : "image") + "." + (Number(ref && ref.number) || 0);
     }
 
     function isOver(job) {
@@ -600,6 +839,13 @@
             media.alt = source.getAttribute("alt") || "";
         }
         media.src = src;
+        // A tile shows a small copy: the whole picture, once it is here.
+        const whole = wholes.get(source);
+        if (whole) {
+            Promise.resolve().then(whole).then((found) => {
+                if (!this.closed && found && media.getAttribute("src") !== found) media.src = found;
+            }, () => null);
+        }
         stage.appendChild(media);
         const tap = make(doc, "div", "tap");
         stage.appendChild(tap);
@@ -650,8 +896,11 @@
         const nodes = this.nodes;
         const doc = this.doc;
         const win = doc.defaultView || window;
-        // A tap pauses or plays a video; a double tap leaves, on either.
-        onTaps(nodes.tap, {single: this.video ? () => this.playPause() : null, double: () => this.close()});
+        // A tap pauses or plays a video; a double tap leaves, on either; a hold
+        // attaches it to your next message, as on its card.
+        const attacher = attachers.get(this.source);
+        onTaps(nodes.tap, {single: this.video ? () => this.playPause() : null, double: () => this.close(),
+                           hold: attacher ? () => this.attach() : null});
         nodes.close.addEventListener("click", () => this.close());
         if (this.video) {
             nodes.toggle.addEventListener("click", () => this.toggleBar());
@@ -681,6 +930,39 @@
         ["fullscreenchange", "webkitfullscreenchange"].forEach((type) => {
             this.on(doc, type, () => this.screenChanged());
         });
+    };
+
+    /** A hold: what it shows attached to your next message, or taken off it, as a
+     *  hold on its card does, and said over it for a moment. */
+    Viewer.prototype.attach = function () {
+        const attacher = attachers.get(this.source);
+        if (!attacher || this.closed) return "";
+        const done = attacher.attach();
+        if (done) {
+            this.say(done === "attached" ? attacher.word + " is attached to your next message"
+                : attacher.word + " is no longer attached");
+        }
+        this.paint();
+        return done;
+    };
+
+    /** A line over the view for a moment. */
+    Viewer.prototype.say = function (text) {
+        const viewer = this.nodes.viewer;
+        if (!viewer) return;
+        let toast = this.nodes.toast;
+        if (!toast) {
+            toast = make(this.doc, "div", "toast");
+            toast.setAttribute("role", "status");
+            viewer.appendChild(toast);
+            this.nodes.toast = toast;
+        }
+        toast.textContent = text;
+        toast.hidden = false;
+        window.clearTimeout(this.toastTimer);
+        this.toastTimer = window.setTimeout(() => {
+            toast.hidden = true;
+        }, SAVED_MS);
     };
 
     /** The browser's full screen for it, where the browser allows one. */
@@ -792,8 +1074,15 @@
     };
 
     Viewer.prototype.paint = function () {
-        if (!this.video || this.closed) return;
+        if (this.closed) return;
         const nodes = this.nodes;
+        // Marked as its card is while it is attached to your next message.
+        const attacher = attachers.get(this.source);
+        const attached = !!(attacher && attacher.attached());
+        if (nodes.viewer && (nodes.viewer.getAttribute("data-attached") === "true") !== attached) {
+            nodes.viewer.setAttribute("data-attached", String(attached));
+        }
+        if (!this.video) return;
         const media = nodes.media;
         const playing = !media.paused && !media.ended;
         const glyph = playing ? "❚❚" : "▶︎";
@@ -933,6 +1222,14 @@
         this.chosen = new Map();
         this.counts = new Map();
         this.added = new Map();
+        // Again's runs in one row, by their call: whether the reader opened it and
+        // where it was scrolled to, and the row itself with what it was drawn from,
+        // moved from card to card as the run shown changes (`paintGallery`).
+        this.galleries = new Map();
+        this.strips = new Map();
+        // Your pictures on your messages, as drawn: each figure's name, so the one
+        // attached to the next message is marked (`markAttached`).
+        this.figures = new Map();
     }
 
     Cards.prototype.ask = function (name) {
@@ -959,6 +1256,98 @@
         if (typeof this.owner.tell === "function") this.ask("tell", text, kind);
         else logged(text, kind);
     };
+
+    // -- a hold attaches -------------------------------------------------------- //
+    //
+    // A hold on a picture or video of the thread's -- what a card made, in the row of
+    // Again's runs or full screen, or a picture of yours on your message -- attaches
+    // it to the next message of this place's conversation: the draft's attachment, as
+    // a picture from the paperclip is, but by its number (`ref`), so the server sends
+    // the thread's own copy and the prompt a macro made it from with it
+    // (mc_llm_conversation_ops, `media`). It is marked where it is drawn, and a second
+    // hold, or the composer's ✕, takes it off.
+
+    /** What the draft carries now, when it is one of the thread's own: `{kind, number}`. */
+    Cards.prototype.attachedRef = function () {
+        const store = this.store();
+        if (!store || typeof store.draft !== "function" || !this.view) return null;
+        const draft = store.draft(draftKeyOf(this.view));
+        const found = draft && draft.attachment;
+        return found && found.ref && found.state !== "failed" ? found.ref : null;
+    };
+
+    /** Attach `ref` -- `{kind, number}` -- to the next message, `media` its picture
+     *  or video where it is drawn and `made` what a macro made it from, or take it off
+     *  when it is the one attached. "attached", "taken off", or "" for nothing done. */
+    Cards.prototype.attach = function (ref, media, made) {
+        const store = this.store();
+        const kind = ref && ref.kind === "video" ? "video" : "image";
+        const number = Number(ref && ref.number) || 0;
+        const word = mediaWord({kind, number});
+        if (!store || typeof store.setAttachment !== "function" || typeof store.draft !== "function"
+            || !this.view) {
+            this.tell("Nothing can be attached here.", "warn");
+            return "";
+        }
+        const key = draftKeyOf(this.view);
+        const current = (store.draft(key) || {}).attachment || null;
+        if (current && current.ref && current.ref.kind === kind && Number(current.ref.number) === number) {
+            store.setAttachment(null, key);
+            this.markAttached();
+            this.tell(word + " is no longer attached to your next message.", "info");
+            return "taken off";
+        }
+        if (current && !current.ref && current.state !== "failed") {
+            if (!window.confirm("Replace what is already attached to this message?")) return "";
+            const shell = NS.shell;
+            if (shell && typeof shell.dropAttachment === "function") shell.dropAttachment(key, store);
+            else store.setAttachment(null, key);
+        }
+        const kept = made && typeof made === "object" && String(made.prompt || "").trim()
+            ? {macro: String(made.macro || ""), prompt: String(made.prompt)} : null;
+        store.setAttachment({localId: newId(), state: "ready", ref: {kind, number},
+                             kind: kind === "video" ? "video" : "", name: word,
+                             preview: media ? thumbOf(media) : "", made: kept}, key);
+        this.markAttached();
+        this.tell(word + " is attached to your next message.", "info");
+        return "attached";
+    };
+
+    /** The one attached marked wherever this place draws it, and nothing else. */
+    Cards.prototype.markAttached = function () {
+        const ref = this.attachedRef();
+        const wanted = ref ? (ref.kind === "video" ? "video." : "image.") + (Number(ref.number) || 0) : "";
+        this.drawnCards.forEach((entry) => {
+            const card = entry && entry.node;
+            if (!card || typeof card.querySelectorAll !== "function") return;
+            Array.prototype.forEach.call(card.querySelectorAll("[data-media]"), (node) => {
+                const on = !!wanted && node.getAttribute("data-media") === wanted;
+                if (node.classList.contains("is-attached") !== on) node.classList.toggle("is-attached", on);
+            });
+        });
+        this.figures.forEach((entry, figure) => {
+            if (!figure.isConnected) {
+                this.figures.delete(figure);
+                return;
+            }
+            markFigure(figure, !!wanted && !!entry && entry.name === wanted);
+        });
+    };
+
+    /** A picture of yours on your message, marked as one attached is: drawn by its
+     *  view's own rules, so with its own declarations. */
+    function markFigure(figure, on) {
+        if (figure.hasAttribute("data-attached") === on) return;
+        if (on) {
+            figure.setAttribute("data-attached", "true");
+            figure.style.setProperty("outline", "3px solid var(--color-accent, #2563eb)");
+            figure.style.setProperty("outline-offset", "2px");
+        } else {
+            figure.removeAttribute("data-attached");
+            figure.style.removeProperty("outline");
+            figure.style.removeProperty("outline-offset");
+        }
+    }
 
     /** The view the place drew: its jobs taken in, its cards drawn, and asked after
      *  while one of them runs. */
@@ -994,6 +1383,9 @@
         this.refreshTimers = [];
         this.drawnCards = new Map();
         this.live = new Map();
+        this.strips.forEach(dropStrip);
+        this.strips = new Map();
+        this.figures = new Map();
         this.view = null;
     };
 
@@ -1209,6 +1601,7 @@
                     ? kept.node : this.card(job, doc);
                 this.paintLabel(card, job, doc);
                 this.paintPager(card, group, id, doc);
+                this.paintGallery(card, group, id, doc);
                 drawn.set(id, {node: card, key, call: group.call, ids: group.ids});
                 return card;
             });
@@ -1226,6 +1619,9 @@
         });
         this.drawnCards = drawn;
         drawn.forEach((entry, id) => this.paintLive(id));
+        // Rows of runs laid out once they are in the page, where they were scrolled to.
+        this.settleStrips();
+        this.markAttached();
         if (moved) this.ask("drawn");
     };
 
@@ -1283,9 +1679,14 @@
             const on = button(doc, "job-turn", "\u203a", "The next run (swipe left)");
             on.setAttribute("data-turn", "1");
             on.setAttribute("aria-label", "The next run");
-            [back, run, on].forEach((node) => pager.appendChild(node));
+            // Every run in one row, and back to one at a time.
+            const gallery = button(doc, "job-gallery", "\u25a6", "See every run in one row");
+            gallery.setAttribute("aria-pressed", "false");
+            gallery.setAttribute("aria-label", "Every run in one row");
+            [back, run, on, gallery].forEach((node) => pager.appendChild(node));
             back.addEventListener("click", () => this.turn(id, -1));
             on.addEventListener("click", () => this.turn(id, 1));
+            gallery.addEventListener("click", () => this.toggleGallery(group.call));
             const head = card.querySelector(".job-head");
             card.insertBefore(pager, head ? head.nextSibling : card.firstChild);
         }
@@ -1369,6 +1770,399 @@
         });
     };
 
+    // -- Again's runs in one row ------------------------------------------------------- //
+    //
+    // The gallery button on a card's pager lays every run of its call out in one row,
+    // oldest on the left, in place of the run shown: the row scrolls left and right,
+    // under it the scrubber of Mini Paint NEO's Clipboard turned on its side -- a rail,
+    // a handle as wide as the share of the row in view, a bubble saying which run is in
+    // the middle while it is held, and a mark where the card's own run is while it is
+    // out of view, which a press brings back -- and over it how many pictures it shows
+    // at once, kept by this browser. A tap on a picture makes its run the card's, a
+    // double tap shows it full screen, and a hold attaches it to your next message.
+
+    /** A row taken out for good: out of its card, and nothing watching it. */
+    function dropStrip(kept) {
+        if (!kept) return;
+        if (kept.watch) {
+            try {
+                kept.watch.disconnect();
+            } catch (error) { /* its document is gone */ }
+            kept.watch = null;
+        }
+        if (kept.node && kept.node.parentNode) kept.node.parentNode.removeChild(kept.node);
+    }
+
+    // Chromium takes a sideways swipe no scroller can take -- a row of runs at either
+    // end -- for the browser's Back or Forward, by the page root's overscroll-behavior
+    // alone (the Voice Box's trap, CLAUDE.md): held at none while a finger is on a row,
+    // and given back as it was.
+    const swipeHolds = new WeakMap();
+
+    function holdHistorySwipe(doc, on) {
+        const root = doc && doc.documentElement;
+        if (!root || !root.style) return;
+        const held = swipeHolds.get(doc) || {count: 0, before: ""};
+        if (on) {
+            if (held.count === 0) {
+                held.before = root.style.getPropertyValue("overscroll-behavior-x");
+                root.style.setProperty("overscroll-behavior-x", "none");
+            }
+            held.count += 1;
+        } else if (held.count > 0) {
+            held.count -= 1;
+            if (held.count === 0) {
+                if (held.before) root.style.setProperty("overscroll-behavior-x", held.before);
+                else root.style.removeProperty("overscroll-behavior-x");
+            }
+        }
+        swipeHolds.set(doc, held);
+    }
+
+    /** How many pictures the row shows at once, as this browser keeps it. */
+    function galleryCount() {
+        const kept = Number(stored(GALLERY_KEY, String(GALLERY_DEFAULT)));
+        return kept >= 1 ? Math.round(kept) : GALLERY_DEFAULT;
+    }
+
+    /** The most a row `width` wide can show, none drawn under GALLERY_MIN_TILE. */
+    function galleryMost(width) {
+        return Math.max(1, Math.floor((Math.max(0, width) + GALLERY_GAP) / (GALLERY_MIN_TILE + GALLERY_GAP)));
+    }
+
+    /** A picture's side in a row `width` wide showing `count`, the gaps between them taken out. */
+    function galleryTile(width, count) {
+        return Math.max(1, (Math.max(0, width) - (count - 1) * GALLERY_GAP) / count);
+    }
+
+    Cards.prototype.toggleGallery = function (call) {
+        const state = this.galleries.get(call) || {open: false, scroll: 0};
+        state.open = !state.open;
+        this.galleries.set(call, state);
+        this.paint();
+        this.ask("drawn");
+    };
+
+    /** The row of `group`'s runs on `card` while it is open, in place of the run shown;
+     *  the run shown again when it is not. The row is the call's, moved to whichever of
+     *  its runs' cards is drawn, and made again only when its runs or what they made
+     *  change. */
+    Cards.prototype.paintGallery = function (card, group, id, doc) {
+        const call = group.call;
+        const state = this.galleries.get(call);
+        const open = !!(state && state.open) && group.ids.length > 1;
+        const media = card.querySelector(".job-media");
+        if (card.classList.contains("gallery-open") !== open) card.classList.toggle("gallery-open", open);
+        const toggle = card.querySelector(".job-gallery");
+        if (toggle) {
+            toggle.setAttribute("aria-pressed", String(open));
+            toggle.title = open ? "Back to one run at a time" : "See every run in one row";
+        }
+        let kept = this.strips.get(call);
+        if (!open) {
+            if (media && media.hidden) media.hidden = false;
+            if (kept && kept.node.parentNode) kept.node.parentNode.removeChild(kept.node);
+            return;
+        }
+        if (media && !media.hidden) media.hidden = true;
+        const key = JSON.stringify(group.ids.map((runId) => {
+            const job = this.jobs.get(runId);
+            return [runId, ((job && job.outputs) || []).map((output) => output.url || "")];
+        }));
+        if (!kept || kept.key !== key || kept.node.ownerDocument !== doc) {
+            const grew = !!kept && kept.ids.length < group.ids.length;
+            const scroll = kept ? kept.scroll : 0;
+            if (kept) dropStrip(kept);
+            kept = {node: this.strip(group, doc), key, ids: group.ids.slice(), call,
+                    // A run that came while it was open is shown: the row goes to its end.
+                    scroll: grew ? Infinity : scroll, laid: false};
+            this.strips.set(call, kept);
+            this.wireStrip(kept);
+        }
+        kept.current = id;
+        if (kept.node.parentNode !== card || kept.node.nextSibling !== media) {
+            card.insertBefore(kept.node, media || null);
+            kept.laid = false;
+        }
+        Array.prototype.forEach.call(kept.node.querySelectorAll(".strip-item"), (item) => {
+            const on = item.getAttribute("data-run") === id;
+            if (item.classList.contains("current") !== on) item.classList.toggle("current", on);
+        });
+    };
+
+    /** The row of a call's runs: each run's pictures and videos, with its number. */
+    Cards.prototype.strip = function (group, doc) {
+        const strip = make(doc, "div", "job-strip");
+        const head = make(doc, "div", "strip-head");
+        const label = make(doc, "label", "strip-size");
+        label.appendChild(make(doc, "span", "strip-size-words", "In view"));
+        const size = make(doc, "input", "strip-size-input");
+        size.type = "range";
+        size.min = "1";
+        size.step = "1";
+        size.setAttribute("aria-label", "How many pictures the row shows at once");
+        label.appendChild(size);
+        label.appendChild(make(doc, "span", "strip-size-count", ""));
+        head.appendChild(label);
+        strip.appendChild(head);
+        const row = make(doc, "div", "strip-row");
+        row.setAttribute("role", "list");
+        group.ids.forEach((runId, at) => {
+            const job = this.jobs.get(runId) || {id: runId, outputs: []};
+            const outputs = job.outputs || [];
+            const choose = () => {
+                this.chosen.set(group.call, runId);
+                this.paint();
+            };
+            if (!outputs.length) {
+                const empty = make(doc, "div", "strip-item empty");
+                empty.setAttribute("data-run", runId);
+                empty.setAttribute("role", "listitem");
+                empty.appendChild(make(doc, "span", "strip-note", isOver(job) ? "Nothing made" : "Not yet made"));
+                empty.appendChild(make(doc, "span", "strip-label", "Run " + (at + 1)));
+                onTaps(empty, {single: choose});
+                row.appendChild(empty);
+                return;
+            }
+            outputs.forEach((output, index) => {
+                const item = make(doc, "div", "strip-item");
+                item.setAttribute("data-run", runId);
+                item.setAttribute("data-at", String(at + 1));
+                item.setAttribute("role", "listitem");
+                item.appendChild(this.output(output, doc, job, index + 1, {chosen: choose, small: true}));
+                item.appendChild(make(doc, "span", "strip-label", "Run " + (at + 1) + " \u00b7 @"
+                    + (output.kind === "video" ? "video." : "image.") + (output.number || "?")));
+                row.appendChild(item);
+            });
+        });
+        strip.appendChild(row);
+        const bar = make(doc, "div", "strip-scrubber");
+        bar.setAttribute("role", "scrollbar");
+        bar.setAttribute("aria-orientation", "horizontal");
+        bar.setAttribute("aria-label", "Move through the runs");
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+        bar.setAttribute("aria-valuenow", "0");
+        bar.title = "Drag, or press anywhere on it, to move through the runs";
+        bar.appendChild(make(doc, "span", "strip-rail"));
+        bar.appendChild(make(doc, "span", "strip-handle"));
+        const mark = make(doc, "span", "strip-mark");
+        mark.title = "The run the card shows: press to bring it into view";
+        mark.hidden = true;
+        bar.appendChild(mark);
+        const bubble = make(doc, "span", "strip-bubble");
+        bubble.hidden = true;
+        bubble.setAttribute("aria-live", "polite");
+        bar.appendChild(bubble);
+        strip.appendChild(bar);
+        return strip;
+    };
+
+    /** A row's own listeners: its size, its scroll, the wheel, its scrubber. */
+    Cards.prototype.wireStrip = function (kept) {
+        const strip = kept.node;
+        const row = strip.querySelector(".strip-row");
+        const size = strip.querySelector(".strip-size-input");
+        const bar = strip.querySelector(".strip-scrubber");
+        size.addEventListener("input", () => {
+            const count = Math.max(1, Math.round(Number(size.value) || 1));
+            keep(GALLERY_KEY, String(count));
+            this.strips.forEach((other) => this.fitStrip(other));
+        });
+        row.addEventListener("scroll", () => {
+            if (row.isConnected && row.clientWidth > 0) kept.scroll = row.scrollLeft;
+            this.drawScrubber(kept);
+        }, {passive: true});
+        // A mouse's wheel turned over the row moves it along, until either end.
+        row.addEventListener("wheel", (event) => {
+            if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+            const room = row.scrollWidth - row.clientWidth;
+            if (room <= 1) return;
+            const step = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+            if ((step < 0 && row.scrollLeft <= 0) || (step > 0 && row.scrollLeft >= room - 1)) return;
+            event.preventDefault();
+            row.scrollLeft += step;
+        }, {passive: false});
+        if (typeof ResizeObserver === "function") {
+            let width = 0;
+            kept.watch = new ResizeObserver(() => {
+                if (row.clientWidth === width) return;
+                width = row.clientWidth;
+                this.fitStrip(kept);
+            });
+            kept.watch.observe(row);
+        }
+        // A finger's swipe past either end of the row is not the browser's Back.
+        row.addEventListener("touchstart", () => holdHistorySwipe(row.ownerDocument, true), {passive: true});
+        ["touchend", "touchcancel"].forEach((type) => row.addEventListener(type, () => {
+            holdHistorySwipe(row.ownerDocument, false);
+        }, {passive: true}));
+        let held = null;
+        const handleBox = () => {
+            const width = bar.clientWidth || 0;
+            const whole = row.scrollWidth || 0;
+            const view = row.clientWidth || 0;
+            const room = Math.max(0, whole - view);
+            const sizeOf = Math.min(width, Math.max(SCRUB_MIN_HANDLE, whole ? width * view / whole : width));
+            const travel = Math.max(0, width - sizeOf);
+            return {size: sizeOf, travel, left: room ? travel * Math.min(1, Math.max(0, row.scrollLeft / room)) : 0, room};
+        };
+        const scrubTo = (clientX) => {
+            const box = handleBox();
+            const rect = bar.getBoundingClientRect();
+            const share = box.travel > 0 ? (clientX - rect.left - held.grab) / box.travel : 0;
+            row.scrollLeft = Math.round(Math.min(1, Math.max(0, share)) * box.room);
+        };
+        bar.addEventListener("pointerdown", (event) => {
+            if (event.pointerType === "mouse" && event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            // The card's own run's mark is a press that goes somewhere, not a drag.
+            if (event.target && event.target.classList && event.target.classList.contains("strip-mark")) {
+                this.showCurrent(kept);
+                return;
+            }
+            const box = handleBox();
+            const x = event.clientX - bar.getBoundingClientRect().left;
+            // On the handle it is held where it was taken; anywhere else the
+            // handle's middle comes to the pointer.
+            const onHandle = x >= box.left && x <= box.left + box.size;
+            held = {pointer: event.pointerId, grab: onHandle ? x - box.left : box.size / 2};
+            try {
+                bar.setPointerCapture(event.pointerId);
+            } catch (error) { /* the moves still come to the bar */ }
+            bar.classList.add("scrubbing");
+            if (!onHandle) scrubTo(event.clientX);
+            this.drawScrubber(kept);
+        });
+        bar.addEventListener("pointermove", (event) => {
+            if (!held || event.pointerId !== held.pointer) return;
+            event.preventDefault();
+            scrubTo(event.clientX);
+            this.drawScrubber(kept);
+        });
+        const end = (event) => {
+            if (!held || (event && event.pointerId !== undefined && event.pointerId !== held.pointer)) return;
+            try {
+                bar.releasePointerCapture(held.pointer);
+            } catch (error) { /* released already */ }
+            held = null;
+            bar.classList.remove("scrubbing");
+            this.drawScrubber(kept);
+        };
+        ["pointerup", "pointercancel", "lostpointercapture"].forEach((type) => bar.addEventListener(type, end));
+        // The bar is the drag's, never the page's pan under it.
+        bar.addEventListener("touchmove", (event) => {
+            if (held && event.cancelable) event.preventDefault();
+        }, {passive: false});
+        kept.scrubbing = () => !!held;
+    };
+
+    /** Every open row of this place laid out once it is in the page, and scrolled
+     *  to where it was -- to its end when a run came while it was open. */
+    Cards.prototype.settleStrips = function () {
+        this.strips.forEach((kept, call) => {
+            const state = this.galleries.get(call);
+            if (!state || !state.open || !kept.node.isConnected) return;
+            this.fitStrip(kept);
+            const row = kept.node.querySelector(".strip-row");
+            if (!kept.laid && row.clientWidth > 0) {
+                kept.laid = true;
+                const room = Math.max(0, row.scrollWidth - row.clientWidth);
+                const wanted = Math.min(room, Math.max(0, kept.scroll === Infinity ? room : kept.scroll || 0));
+                if (Math.abs(row.scrollLeft - wanted) >= 1) row.scrollLeft = wanted;
+                kept.scroll = wanted;
+            }
+            this.drawScrubber(kept);
+        });
+    };
+
+    /** The row's pictures sized to show as many at once as this browser keeps, within
+     *  what its width allows, and the slider saying so. */
+    Cards.prototype.fitStrip = function (kept) {
+        const strip = kept.node;
+        const row = strip.querySelector(".strip-row");
+        const width = row ? row.clientWidth : 0;
+        if (!width) return;
+        const most = galleryMost(width);
+        const count = Math.min(most, galleryCount());
+        const tile = Math.floor(galleryTile(width, count) * 100) / 100 + "px";
+        if (strip.style.getPropertyValue("--strip-tile") !== tile) strip.style.setProperty("--strip-tile", tile);
+        const size = strip.querySelector(".strip-size-input");
+        if (size) {
+            if (size.max !== String(most)) size.max = String(most);
+            if (size.value !== String(count)) size.value = String(count);
+            size.disabled = most < 2;
+        }
+        const words = strip.querySelector(".strip-size-count");
+        if (words && words.textContent !== String(count)) words.textContent = String(count);
+        this.drawScrubber(kept);
+    };
+
+    /** The scrubber as the row stands: shown while the row holds more than it shows. */
+    Cards.prototype.drawScrubber = function (kept) {
+        const strip = kept.node;
+        const row = strip.querySelector(".strip-row");
+        const bar = strip.querySelector(".strip-scrubber");
+        if (!row || !bar) return;
+        const room = Math.max(0, row.scrollWidth - row.clientWidth);
+        const shown = row.clientWidth > 0 && room > 2;
+        if (bar.hidden === shown) bar.hidden = !shown;
+        if (!shown) return;
+        const width = bar.clientWidth || 0;
+        const whole = row.scrollWidth || 1;
+        const size = Math.min(width, Math.max(SCRUB_MIN_HANDLE, width * row.clientWidth / whole));
+        const travel = Math.max(0, width - size);
+        const left = travel * Math.min(1, Math.max(0, row.scrollLeft / room));
+        const handle = bar.querySelector(".strip-handle");
+        const place = Math.round(left) + "px";
+        const across = Math.round(size) + "px";
+        if (handle.style.left !== place) handle.style.left = place;
+        if (handle.style.width !== across) handle.style.width = across;
+        const now = String(Math.round(100 * row.scrollLeft / room));
+        if (bar.getAttribute("aria-valuenow") !== now) bar.setAttribute("aria-valuenow", now);
+        // The card's run, where it is in the whole row, while it is out of view.
+        const mark = bar.querySelector(".strip-mark");
+        const current = row.querySelector(".strip-item.current");
+        let marked = false;
+        if (current && mark) {
+            const start = current.offsetLeft;
+            const inView = start >= row.scrollLeft - 1 && start + current.offsetWidth <= row.scrollLeft + row.clientWidth + 1;
+            if (!inView) {
+                const middle = start + current.offsetWidth / 2;
+                mark.style.left = Math.round(Math.min(width, Math.max(0, width * middle / whole)) - 6) + "px";
+                marked = true;
+            }
+        }
+        if (mark && mark.hidden === marked) mark.hidden = !marked;
+        // While it is held: which run the view starts at, as the Clipboard's says
+        // which picture its view starts at -- and at the end of the row, the last.
+        const bubble = bar.querySelector(".strip-bubble");
+        if (!bubble) return;
+        const held = typeof kept.scrubbing === "function" && kept.scrubbing();
+        if (!held) {
+            if (!bubble.hidden) bubble.hidden = true;
+            return;
+        }
+        const items = Array.prototype.slice.call(row.querySelectorAll(".strip-item"));
+        const atEnd = row.scrollLeft >= row.scrollWidth - row.clientWidth - 1;
+        const at = atEnd ? items[items.length - 1]
+            : items.find((item) => item.offsetLeft + item.offsetWidth / 2 >= row.scrollLeft) || items[items.length - 1];
+        const words = at ? "Run " + (at.getAttribute("data-at") || "?") + " of " + kept.ids.length : "";
+        if (bubble.textContent !== words) bubble.textContent = words;
+        bubble.hidden = false;
+        bubble.style.left = Math.round(left + size / 2) + "px";
+    };
+
+    /** The card's own run brought into the middle of the row. */
+    Cards.prototype.showCurrent = function (kept) {
+        const row = kept.node.querySelector(".strip-row");
+        const current = row && row.querySelector(".strip-item.current");
+        if (!current) return;
+        row.scrollLeft = Math.max(0, current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2);
+        this.drawScrubber(kept);
+    };
+
     /** Why a reply made nothing though something was asked of it -- a macro that
      *  needed a picture, none that makes what was asked, a check that failed
      *  (mc_plus.keep_note) -- where its cards would be. Kept while it says the same. */
@@ -1405,10 +2199,68 @@
         }
         if (badge.textContent !== text) {
             badge.textContent = text;
-            badge.title = "Name this " + (video ? "video" : "picture") + " in a message as " + text;
+            badge.title = "Name this " + (video ? "video" : "picture") + " in a message as " + text
+                + "; hold it, or right-click it, to attach it to your next message";
+        }
+        // What a macro made it from, when a macro did (Message.made_from), folded.
+        if (this.paintMade(place.box, row.made, doc)) moved = true;
+        // A hold on the picture attaches it again, to the next message.
+        const figure = ownFigure(node, place);
+        if (figure) {
+            const ref = {kind: video ? "video" : "image", number};
+            this.figures.set(figure, {name: ref.kind + "." + number, ref, made: row.made || null});
+            const picture = figure.querySelector("img, video");
+            pressHolds(figure, () => {
+                const found = this.figures.get(figure);
+                if (found) this.attach(found.ref, picture, found.made);
+            });
+            if (picture) {
+                attachers.set(picture, {
+                    word: text,
+                    attach: () => {
+                        const found = this.figures.get(figure);
+                        return found ? this.attach(found.ref, picture, found.made) : "";
+                    },
+                    attached: () => figure.hasAttribute("data-attached"),
+                });
+            }
         }
         return moved;
     };
+
+    /** Under a picture of yours a macro made: "Made by @krea.cat", folded, with the
+     *  prompt it was made from. True when it was drawn or taken out. */
+    Cards.prototype.paintMade = function (box, made, doc) {
+        let fold = box.querySelector(".made");
+        const prompt = made && typeof made === "object" ? String(made.prompt || "").trim() : "";
+        if (!prompt) {
+            if (!fold) return false;
+            box.removeChild(fold);
+            return true;
+        }
+        const head = "Made by " + (made.macro ? "@" + made.macro : "a macro");
+        if (fold && fold.dataset.made === JSON.stringify([head, prompt])) return false;
+        const drawnBefore = !!fold;
+        if (!fold) {
+            fold = make(doc, "details", "made");
+            box.appendChild(fold);
+        }
+        while (fold.firstChild) fold.removeChild(fold.firstChild);
+        fold.dataset.made = JSON.stringify([head, prompt]);
+        fold.appendChild(make(doc, "summary", "", head));
+        fold.appendChild(make(doc, "div", "made-prompt", prompt));
+        fold.title = "The prompt it was made from goes with it to the model";
+        return !drawnBefore;
+    };
+
+    /** The picture a message of yours shows: its own figure, never one of the cards'. */
+    function ownFigure(node, place) {
+        if (!node || typeof node.querySelectorAll !== "function") return null;
+        const figures = Array.prototype.slice.call(node.querySelectorAll("figure"));
+        return figures.find((figure) => !(place && place.box && place.box.contains(figure))
+            && !(place && place.host && place.host.contains && place.host.contains(figure))
+            && figure.querySelector("img, video")) || null;
+    }
 
     Cards.prototype.card = function (job, doc) {
         const card = make(doc, "div", "job");
@@ -1420,6 +2272,13 @@
             ? (job.starting ? "Starting…" : "No longer kept")
             : (job.status && !isOver(job) ? job.status : job.state_text || job.state));
         head.appendChild(state);
+        // "4 × 2": the thread's batch it ran with, when it makes more than one picture.
+        const batch = batchWords(job);
+        if (batch) {
+            const tag = make(doc, "span", "job-batch", batch);
+            tag.title = "Batch size \u00d7 batch count: " + batchTotal(job) + " pictures";
+            head.insertBefore(tag, state);
+        }
         card.appendChild(head);
 
         const prompt = String(job.prompt || job.draft || "");
@@ -1478,7 +2337,12 @@
         }
 
         const media = make(doc, "div", "job-media");
-        (job.outputs || []).forEach((output, at) => media.appendChild(this.output(output, doc, job, at + 1)));
+        // A batch's pictures are a grid of small copies, each asked for as it comes
+        // into view; the whole picture is asked for full screen and for a save.
+        const many = (job.outputs || []).length > 1;
+        if (many) media.classList.add("many");
+        (job.outputs || []).forEach((output, at) => media.appendChild(this.output(output, doc, job, at + 1,
+                                                                                 {small: many})));
         this.wireSwipe(media, job);
         card.appendChild(media);
         const meter = make(doc, "div", "job-meter");
@@ -1534,11 +2398,18 @@
     };
 
     /** What a job made, its `index`th: a picture, or a video to play here -- a
-     *  double tap shows it full screen -- with the gallery's two saves over it. */
-    Cards.prototype.output = function (output, doc, job, index) {
+     *  double tap shows it full screen, a hold attaches it to your next message --
+     *  with the gallery's two saves over it. `options.chosen`: a tap on it, in the
+     *  row of Again's runs, makes its run the card's. */
+    Cards.prototype.output = function (output, doc, job, index, options) {
         const video = output.kind === "video";
-        const figure = make(doc, "figure", "job-out" + (video ? " video" : ""));
+        // A tile of a batch or of the row of runs: a small copy, asked for once it is near.
+        const small = !video && !!(options && options.small);
+        const figure = make(doc, "figure", "job-out" + (video ? " video" : "") + (small ? " small" : ""));
         const caption = make(doc, "figcaption", "", "@" + (video ? "video." : "image.") + (output.number || "?"));
+        const ref = {kind: video ? "video" : "image", number: Number(output.number) || 0};
+        if (ref.number) figure.setAttribute("data-media", ref.kind + "." + ref.number);
+        const chosen = options && typeof options.chosen === "function" ? options.chosen : null;
         const missing = () => {
             if (figure.classList.contains("missing")) return;
             figure.classList.add("missing");
@@ -1567,33 +2438,52 @@
         shown.addEventListener("error", missing);
         const frame = make(doc, "div", "job-frame");
         frame.appendChild(shown);
+        // A hold attaches it to your next message, with the prompt it was made from,
+        // or takes it off again; full screen does the same (`attachers`).
+        const made = job && String(job.prompt || "").trim() ? {macro: job.macro || "", prompt: job.prompt} : null;
+        const hold = ref.number ? () => this.attach(ref, shown, made) : null;
+        if (hold) {
+            attachers.set(shown, {word: mediaWord(ref), attach: hold,
+                                  attached: () => figure.classList.contains("is-attached")});
+        }
         if (video) {
             // Over the video but its own controls along its foot: a tap here plays
-            // or pauses it, a double tap shows it full screen, and the browser's
-            // own double click -- its full screen -- never reaches it.
+            // or pauses it -- in the row of runs, makes its run the card's -- a
+            // double tap shows it full screen, and the browser's own double click
+            // -- its full screen -- never reaches it.
             const catcher = make(doc, "div", "job-tap");
             catcher.style.bottom = CONTROLS_STRIP_PX + "px";
             frame.appendChild(catcher);
             onTaps(catcher, {
-                single: () => {
+                single: chosen || (() => {
                     if (shown.paused || shown.ended) {
                         const played = shown.play();
                         if (played && typeof played.catch === "function") played.catch(() => null);
                     } else {
                         shown.pause();
                     }
-                },
+                }),
                 double: () => openViewer(shown),
+                hold,
             });
         } else {
-            onTaps(frame, {double: () => openViewer(shown)});
+            onTaps(frame, {single: chosen, double: () => openViewer(shown), hold});
         }
         if (job && index) frame.appendChild(this.saves(output, doc, job, index, video));
+        const tag = make(doc, "span", "job-attached", "Attached");
+        tag.setAttribute("aria-hidden", "true");
+        frame.appendChild(tag);
         figure.appendChild(frame);
         figure.appendChild(caption);
-        store.picture(output.url).then((made) => {
+        const shownAs = (made) => {
             if (shown.parentNode) shown.src = made;
-        }, missing);
+        };
+        if (small) {
+            wholes.set(shown, () => store.picture(output.url));
+            whenNear(figure, () => store.picture(smallAddress(output.url)).then(shownAs, missing));
+        } else {
+            store.picture(output.url).then(shownAs, missing);
+        }
         return figure;
     };
 
@@ -1607,6 +2497,8 @@
         const left = button(doc, "job-save", folder ? FOLDER_LABEL : DOWNLOAD_LABEL,
                             folder ? "Save into the Gallery Quadrant's folder" : "Download it");
         left.setAttribute("data-save", "left");
+        // On a tile, the glyph alone (`.job-out.small`).
+        left.setAttribute("data-glyph", (folder ? FOLDER_LABEL : DOWNLOAD_LABEL).split(" ")[0]);
         left.addEventListener("click", (event) => {
             event.stopPropagation();
             this.save(left, output, job, index, savesToFolder() ? "folder" : "download");
@@ -1615,6 +2507,7 @@
         if (!video) {
             const right = button(doc, "job-save", SAVE_LABEL, "Save it as Forge's Save does, into its folder");
             right.setAttribute("data-save", "forge");
+            right.setAttribute("data-glyph", SAVE_LABEL.split(" ")[0]);
             right.addEventListener("click", (event) => {
                 event.stopPropagation();
                 this.save(right, output, job, index, "forge");
@@ -1632,24 +2525,42 @@
         const label = to === "forge" ? SAVE_LABEL : (to === "folder" ? FOLDER_LABEL : DOWNLOAD_LABEL);
         const said = (words) => {
             node.textContent = words;
+            if (node.hasAttribute("data-glyph")) node.setAttribute("data-glyph", "\u2713");
             node.disabled = true;
             window.setTimeout(() => {
                 node.textContent = label;
+                if (node.hasAttribute("data-glyph")) node.setAttribute("data-glyph", label.split(" ")[0]);
                 node.disabled = false;
             }, SAVED_MS);
         };
         if (to === "download") {
             const frame = node.closest(".job-frame");
             const media = frame && frame.querySelector("img, video");
+            const kind = output.kind === "video" ? String(output.type || "mp4").replace(/[^a-z0-9]/gi, "") || "mp4"
+                : "png";
+            const macro = String(job.macro || "macro").replace(/[^a-z0-9._-]/gi, "") || "macro";
+            const name = macro + "-" + job.id + "-" + index + "." + kind;
+            // A tile shows a small copy: what is downloaded is the whole picture.
+            const whole = media && wholes.get(media);
+            if (whole) {
+                node.disabled = true;
+                return Promise.resolve().then(whole).then((href) => {
+                    node.disabled = false;
+                    download(node.ownerDocument, href, name);
+                    said("\u2713 Downloading");
+                    return true;
+                }, (error) => {
+                    node.disabled = false;
+                    this.tell(failure(error, "It could not be downloaded."), "warn");
+                    return false;
+                });
+            }
             const href = media && (media.currentSrc || media.getAttribute("src"));
             if (!href) {
                 this.tell("It has not loaded yet, so there is nothing to download.", "warn");
                 return Promise.resolve(false);
             }
-            const kind = output.kind === "video" ? String(output.type || "mp4").replace(/[^a-z0-9]/gi, "") || "mp4"
-                : "png";
-            const macro = String(job.macro || "macro").replace(/[^a-z0-9._-]/gi, "") || "macro";
-            download(node.ownerDocument, href, macro + "-" + job.id + "-" + index + "." + kind);
+            download(node.ownerDocument, href, name);
             said("\u2713 Downloading");
             return Promise.resolve(true);
         }
@@ -1782,7 +2693,19 @@
         const literals = literalsOf(job);
         return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.status || "", job.error || "",
                                job.prompt || "", job.note || "", literals.positive, literals.negative,
-                               (job.outputs || []).map((output) => output.url || "")]);
+                               batchWords(job), (job.outputs || []).map((output) => output.url || "")]);
+    }
+
+    /** How many pictures a job makes, `size × count`, when it is more than one. */
+    function batchTotal(job) {
+        const batch = job && job.batch;
+        if (!batch || typeof batch !== "object") return 1;
+        return batchValue(batch.size) * batchValue(batch.count);
+    }
+
+    function batchWords(job) {
+        return batchTotal(job) > 1
+            ? batchValue(job.batch.size) + " \u00d7 " + batchValue(job.batch.count) : "";
     }
 
     /** "Krea 2 · New picture", "MOSS-Image · Reference to image · ImageStitch": the
@@ -1995,8 +2918,23 @@
             pin.setAttribute("aria-label", "A macro every request in this thread goes to");
             pin.title = "A macro every request in this thread goes to, unless you name another";
             pinLabel.appendChild(pin);
+            // How many pictures a Forge macro makes in this thread, as Generate's two
+            // sliders say it (2026-12-10: "add batch size and count to this menu as well, i
+            // want to be able to get lots more results to choose from quickly ... for forge
+            // image only, up to a 10 x 10").
+            const batchNode = make(doc, "span", "batch");
+            batchNode.title = "How many pictures a Forge macro makes in this thread: Batch size, made "
+                + "together (more VRAM), times Batch count, made one after another. WanGP's videos are "
+                + "one a call.";
+            batchNode.appendChild(make(doc, "span", "", "Batch"));
+            const batchSize = batchSelect(doc, "Batch size: pictures made together");
+            const batchCount = batchSelect(doc, "Batch count: batches made one after another");
+            batchNode.appendChild(batchSize);
+            batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
+            batchNode.appendChild(batchCount);
             plusbar.appendChild(ask.node);
             plusbar.appendChild(pinLabel);
+            plusbar.appendChild(batchNode);
 
             const banner = make(doc, "div", "banner");
             banner.hidden = true;
@@ -2029,8 +2967,8 @@
             nodes.input.placeholder = "Message…  @ for a macro";
 
             Object.assign(nodes, {head, macros, plusbar, ask: ask.input, askNode: ask.node,
-                                  pin, banner, bannerText, freshPlus, openMacros, list, composer,
-                                  clip, file});
+                                  pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
+                                  openMacros, list, composer, clip, file});
             this.wirePlus();
         };
 
@@ -2040,6 +2978,8 @@
             this.on(nodes.openMacros, "click", () => openManager());
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
+            this.on(nodes.batchSize, "change", () => this.setThread({batch_size: Number(nodes.batchSize.value)}));
+            this.on(nodes.batchCount, "change", () => this.setThread({batch_count: Number(nodes.batchCount.value)}));
             this.on(nodes.freshPlus, "click", () => this.newThread());
             this.on(nodes.clip, "click", () => {
                 nodes.file.value = "";
@@ -2078,6 +3018,18 @@
                 if (row) this.chooseAt(Number(row.getAttribute("data-at")));
             });
         };
+
+        /** One of the room's two Batch numbers: 1 to MAX_BATCH. */
+        function batchSelect(doc, label) {
+            const select = make(doc, "select", "batch-select");
+            select.setAttribute("aria-label", label);
+            for (let n = 1; n <= MAX_BATCH; n += 1) {
+                const option = make(doc, "option", "", String(n));
+                option.value = String(n);
+                select.appendChild(option);
+            }
+            return select;
+        }
 
         function switchNode(doc, text, title) {
             const node = make(doc, "label", "switch");
@@ -2191,7 +3143,8 @@
             const conversation = view && view.conversation;
             const plus = (conversation && conversation.plus) || {};
             const pending = this.pending && this.pending.key === viewKey(view) ? this.pending.changes : {};
-            return Object.assign({on: false, ask_first: false, pin: "", jobs: {}, busy: false}, plus, pending);
+            return Object.assign({on: false, ask_first: false, pin: "", batch_size: 1, batch_count: 1,
+                                  jobs: {}, busy: false}, plus, pending);
         };
 
         Plus.prototype.renderPlus = function (view) {
@@ -2204,7 +3157,21 @@
             nodes.ask.disabled = !thread || busy;
             nodes.askNode.classList.toggle("off", !thread);
             this.renderPin(plus, thread && !busy);
+            this.renderBatch(plus, thread && !busy);
             this.renderBanner(view, plus, thread);
+        };
+
+        Plus.prototype.renderBatch = function (plus, enabled) {
+            const nodes = this.nodes;
+            const size = String(batchValue(plus.batch_size));
+            const count = String(batchValue(plus.batch_count));
+            if (nodes.batchSize.value !== size) nodes.batchSize.value = size;
+            if (nodes.batchCount.value !== count) nodes.batchCount.value = count;
+            nodes.batchSize.disabled = !enabled;
+            nodes.batchCount.disabled = !enabled;
+            const many = Number(size) * Number(count);
+            nodes.batchNode.classList.toggle("many", many > 1);
+            nodes.batchNode.setAttribute("data-pictures", String(many));
         };
 
         Plus.prototype.renderPin = function (plus, enabled) {
@@ -2256,9 +3223,10 @@
         // -- a message's actions, shown when it is tapped (2026-12-10: "We can make those
         //    pop up the same way that we do, where you have to tap the message first") -- //
 
-        /** Only the message tapped shows its actions, a reply or one of yours. */
+        /** Only the message tapped shows its actions, a reply or one of yours --
+         *  never one of yours the thread does not hold yet (the store's `sentRow`). */
         Plus.prototype.showsActions = function (row) {
-            return !!row && !row.provisional && row.index === this.opened;
+            return !!row && !row.provisional && !row.sending && row.index === this.opened;
         };
 
         Plus.prototype.tappable = function () {
@@ -2612,6 +3580,12 @@
         ".switch-input:disabled + .switch-track { opacity: 0.5; }",
         "@media (prefers-reduced-motion: reduce) { .switch-track, .switch-track::after { transition: none; } }",
         ".pin { display: inline-flex; align-items: center; gap: 6px; }",
+        ".batch { display: inline-flex; align-items: center; gap: 6px; }",
+        ".batch-select { height: 30px; padding: 0 6px; border-radius: 8px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--input-background-fill, transparent); }",
+        ".batch.many .batch-select { border-color: var(--color-accent, currentColor); }",
+        ".batch-times { opacity: 0.7; }",
         ".pinned { height: 30px; max-width: 14em; padding: 0 8px; border-radius: 8px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--input-background-fill, transparent); }",
@@ -2683,6 +3657,18 @@
         "  background: var(--background-fill-secondary, transparent);",
         "  box-shadow: inset 0 0 0 1px var(--border-color-primary, currentColor); }",
         ".job-media { display: flex; flex-wrap: wrap; gap: 8px; }",
+        // A batch: a grid of small copies, as many to a row as fit.
+        ".job-media.many { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; }",
+        ".job-media.many .job-out { min-width: 0; }",
+        ".job-media.many .job-frame { width: 100%; }",
+        ".job-out.small img { width: 100%; height: auto;",
+        "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.12)); }",
+        // A tile's two saves are their glyphs alone.
+        ".job-out.small .job-saves { top: 4px; left: 4px; right: 4px; }",
+        ".job-out.small .job-save { min-height: 24px; padding: 0 6px; font-size: 0; }",
+        ".job-out.small .job-save::before { content: attr(data-glyph); font-size: 13px; line-height: 24px; }",
+        ".job-batch { flex: 0 0 auto; padding: 0 6px; border-radius: 999px; font-size: 0.85em;",
+        "  border: 1px solid var(--color-accent, currentColor); }",
         ".job-media:empty { display: none; }",
         ".job-out { margin: 0; display: flex; flex-direction: column; gap: 2px; max-width: 100%; }",
         ".job-out img, .job-out video, .job-preview { display: block; max-width: 100%; height: auto;",
@@ -2724,6 +3710,69 @@
         "  .job-frame:hover .job-saves, .job-frame:focus-within .job-saves { opacity: 1; }",
         "}",
         "@media (prefers-reduced-motion: reduce) { .job-media, .job-saves { transition: none; } }",
+        // Attached to your next message by a hold: ringed, and said so.
+        ".job-frame { -webkit-touch-callout: none; }",
+        ".job-attached { display: none; position: absolute; left: 6px; bottom: 6px; padding: 2px 8px;",
+        "  font-size: 0.75em; font-weight: 600; line-height: 1.3; color: #fff; border-radius: 999px;",
+        "  background: var(--color-accent, #2563eb); pointer-events: none; }",
+        ".job-out.video .job-attached { bottom: " + (CONTROLS_STRIP_PX + 6) + "px; }",
+        ".job-out.is-attached .job-attached { display: block; }",
+        ".job-out.is-attached .job-frame { border-radius: 8px;",
+        "  box-shadow: 0 0 0 3px var(--color-accent, #2563eb); }",
+        ".job-out.is-attached figcaption { color: var(--color-accent, inherit); font-weight: 600; }",
+        // What a macro made a picture of yours from: folded under its number.
+        ".made { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
+        ".made summary { cursor: pointer; }",
+        ".made-prompt { margin-top: 3px; white-space: pre-wrap; max-height: 10em; overflow-y: auto;",
+        "  color: var(--body-text-color, inherit); }",
+        // Again's runs in one row, with the Clipboard's scrubber on its side.
+        ".job-gallery { min-width: 34px; min-height: 28px; padding: 0 9px; font: inherit; font-size: 1em;",
+        "  line-height: 1; color: inherit; cursor: pointer; border-radius: 999px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".job-gallery[aria-pressed=\"true\"] { color: var(--color-accent, inherit);",
+        "  border-color: var(--color-accent, currentColor); }",
+        ".job-strip { --strip-tile: 120px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }",
+        ".strip-head { display: flex; justify-content: flex-end; }",
+        ".strip-size { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8em;",
+        "  color: var(--body-text-color-subdued, inherit); }",
+        ".strip-size-input { width: 120px; margin: 0; accent-color: var(--color-accent, currentColor); }",
+        ".strip-size-count { min-width: 1.5em; text-align: right; font-variant-numeric: tabular-nums; }",
+        ".strip-row { position: relative; display: flex; gap: " + GALLERY_GAP + "px; overflow-x: auto;",
+        "  overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }",
+        ".strip-row::-webkit-scrollbar { display: none; }",
+        ".strip-item { flex: 0 0 var(--strip-tile); width: var(--strip-tile); min-width: 0;",
+        "  display: flex; flex-direction: column; gap: 2px; }",
+        ".strip-item .job-out { width: 100%; }",
+        ".strip-item .job-out figcaption { display: none; }",
+        ".strip-item .job-frame { width: 100%; height: var(--strip-tile); border-radius: 8px;",
+        "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
+        ".strip-item .job-out img, .strip-item .job-out video { width: 100%; height: 100%;",
+        "  max-height: none; object-fit: contain; }",
+        ".strip-item.empty { height: calc(var(--strip-tile) + 1.4em); justify-content: center; align-items: center;",
+        "  border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor); cursor: pointer; }",
+        ".strip-note { font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
+        ".strip-label { font-size: 0.78em; color: var(--body-text-color-subdued, inherit); white-space: nowrap;",
+        "  overflow: hidden; text-overflow: ellipsis; padding-top: 2px; border-top: 2px solid transparent; }",
+        ".strip-item.current .strip-label { color: var(--body-text-color, inherit); font-weight: 600;",
+        "  border-top-color: var(--color-accent, currentColor); }",
+
+        ".strip-scrubber { position: relative; height: 14px; touch-action: none; cursor: pointer;",
+        "  -webkit-user-select: none; user-select: none; }",
+        ".strip-rail { position: absolute; left: 0; right: 0; top: 6px; height: 2px; border-radius: 1px;",
+        "  background: var(--border-color-primary, rgba(127, 127, 127, 0.35)); opacity: 0.7; pointer-events: none; }",
+        ".strip-handle { position: absolute; left: 0; top: 4px; height: 6px; border-radius: 3px;",
+        "  background: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8)); opacity: 0.75;",
+        "  pointer-events: none; transition: height 0.12s ease, top 0.12s ease, opacity 0.12s ease; }",
+        ".strip-scrubber:hover .strip-handle, .strip-scrubber.scrubbing .strip-handle { top: 2px; height: 10px;",
+        "  opacity: 1; background: var(--color-accent, rgba(127, 127, 127, 0.9)); }",
+        ".strip-mark { position: absolute; top: 0; width: 12px; height: 14px; padding: 0 4px; border-radius: 2px;",
+        "  background: var(--color-accent, rgba(127, 127, 127, 0.9)); background-clip: content-box; cursor: pointer; }",
+        ".strip-bubble { position: absolute; bottom: 16px; transform: translateX(-50%); padding: 3px 8px;",
+        "  white-space: nowrap; font-size: 12px; line-height: 1.35; pointer-events: none;",
+        "  border-radius: var(--radius-sm, 6px); border: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.35));",
+        "  background: var(--background-fill-primary, rgba(127, 127, 127, 0.9)); color: var(--body-text-color, inherit); }",
+        "@media (prefers-reduced-motion: reduce) { .strip-handle { transition: none; } }",
     ].join("\n");
 
     // -- the full-screen viewer's style: in its own shadow root ------------------------------ //
@@ -2750,6 +3799,13 @@
         ".time { flex: 0 0 auto; font-size: 0.9em; font-variant-numeric: tabular-nums; }",
         ".scrub { flex: 1 1 auto; min-width: 60px; height: 28px; margin: 0; cursor: pointer;",
         "  accent-color: var(--color-accent, #fff); }",
+        // Attached to your next message by a hold here or on its card: ringed, and said.
+        ".viewer[data-attached=\"true\"] .media { outline: 4px solid var(--color-accent, #2563eb);",
+        "  outline-offset: -4px; }",
+        ".toast { position: absolute; z-index: 3; left: 50%; top: max(16px, env(safe-area-inset-top));",
+        "  transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; font-size: 0.95em;",
+        "  background: rgba(0, 0, 0, 0.7); border: 1px solid rgba(255, 255, 255, 0.35); pointer-events: none; }",
+        ".toast[hidden] { display: none; }",
     ].join("\n");
 
     // -- the macros manager ---------------------------------------------------------------- //

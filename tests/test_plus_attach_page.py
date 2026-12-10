@@ -1,0 +1,424 @@
+"""A hold attaches, and Again's runs in one row, in Chromium (docs/28 §21).
+
+2026-12-10: "long press, or right click an image or video should attach it to my
+reply, make it highlighted. also, for all the "again", i want the ability to see it
+as a gallery all in one view, with the scrubber that we have on clipboard, let me see
+the row and be able to size it for number of images but transposed for left right
+scroll instead of up down"; and "when an image is attached, so should be its prompt
+llm used to create it (not the literals)".
+
+The room of ``tests/test_plus_page.py`` -- its scripts and its stand-ins of the store
+and of Conversation+'s routes -- with the store's ``setAttachment`` and the page's
+``confirm`` stood in for.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
+from test_plus_versions_page import CARDS, OUT, run, shown, three_runs
+
+ATTACH_FAKES = r"""
+window.fake.setAttachment = (attachment, key) => {
+    calls.push(["attached", attachment ? (attachment.ref || attachment.token || null) : null]);
+    window.fake.view.draft.attachment = attachment || null;
+    window.fake.announce();
+};
+window.confirmAnswer = true;
+window.confirm = (text) => { calls.push(["confirm", text]); return window.confirmAnswer; };
+window.attachedNow = () => {
+    const found = window.fake.view.draft.attachment;
+    return found ? {ref: found.ref || null, name: found.name || "", made: found.made || null,
+                    copy: String(found.preview || "").slice(0, 11), token: found.token || ""} : null;
+};
+window.marked = () => $$('[data-media].is-attached').map((node) => node.dataset.media);
+window.played = 0;
+HTMLMediaElement.prototype.play = function () { window.played += 1; return Promise.resolve(); };
+HTMLMediaElement.prototype.pause = function () { window.played += 1; };
+"""
+
+
+@pytest.fixture()
+def room(page):
+    page.add_script_tag(content=ATTACH_FAKES)
+    return page
+
+
+def centre(page, selector, index=0):
+    return page.evaluate("""([selector, index]) => { const r = $$(selector)[index].getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""", [selector, index])
+
+
+def hold(page, selector, index=0, ms=650, move=0, at=None):
+    where = at or centre(page, selector, index)
+    page.mouse.move(where["x"], where["y"])
+    page.mouse.down()
+    if move:
+        page.mouse.move(where["x"] + move, where["y"], steps=4)
+    page.wait_for_timeout(ms)
+    # Every timer already due has run -- the page's hold among them -- before the
+    # press is let go of (a timer due now runs after them), however busy the machine.
+    page.evaluate("() => new Promise((done) => setTimeout(done, 0))")
+    page.mouse.up()
+    settle(page, 80)
+
+
+def two_cards(page):
+    shown(page, ["j1", "j5"], {"j1": run("j1", 1), "j5": run("j5", 2, call="j5")},
+          '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
+
+
+# -- a hold attaches ------------------------------------------------------------------ #
+
+
+def test_a_hold_on_a_cards_picture_attaches_it_with_the_prompt_it_was_made_from(room):
+    shown(room, ["j1"], {"j1": run("j1", 1, prompt="A grey cat on a sill",
+                                   literals={"positive": "TRIGGER", "negative": "__animals__"})})
+    room.wait_for_function("!!$('.job-out img[src]')")
+    hold(room, ".job-frame")
+    found = room.evaluate("attachedNow()")
+    assert found["ref"] == {"kind": "image", "number": 1}
+    assert found["name"] == "@image.1"
+    # The model's prompt, never the macro's literals.
+    assert found["made"] == {"macro": "krea.cat", "prompt": "A grey cat on a sill"}
+    # The chip's picture is a copy of its own.
+    assert found["copy"] == "data:image/"
+    assert room.evaluate("marked()") == ["image.1"]
+    assert room.evaluate("getComputedStyle($('.job-attached')).display") == "block"
+    assert room.evaluate("[$('.status .line').textContent, $('.status').getAttribute('data-kind')]") == [
+        "@image.1 is attached to your next message.", "info"]
+
+
+def test_the_composer_says_what_is_attached_and_what_made_it(room):
+    shown(room, ["j1"], {"j1": run("j1", 1, prompt="A grey cat on a sill")})
+    hold(room, ".job-frame")
+    found = room.evaluate("""() => { const row = $('.attached');
+        return {shown: !row.hidden, words: row.querySelector('.words').textContent,
+                made: row.querySelector('.made-from summary').textContent,
+                prompt: row.querySelector('.made-from-prompt').textContent}; }""")
+    assert found == {"shown": True, "words": "Attached: @image.1", "made": "Made by @krea.cat from",
+                     "prompt": "A grey cat on a sill"}
+
+
+def test_a_right_click_attaches_it_and_the_browsers_menu_never_shows(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    at = centre(room, ".job-frame")
+    room.mouse.click(at["x"], at["y"], button="right")
+    settle(room, 80)
+    assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 1}
+    prevented = room.evaluate("""() => { const event = new MouseEvent('contextmenu', {bubbles: true,
+        cancelable: true, composed: true}); return !$('.job-frame').dispatchEvent(event); }""")
+    assert prevented is True
+
+
+def test_a_second_hold_takes_it_off(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    hold(room, ".job-frame")
+    hold(room, ".job-frame")
+    assert room.evaluate("attachedNow()") is None
+    assert room.evaluate("marked()") == []
+    assert room.evaluate("$('.attached').hidden") is True
+
+
+def test_a_press_that_moves_or_lets_go_early_attaches_nothing(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    hold(room, ".job-frame", move=30)
+    hold(room, ".job-frame", ms=250)
+    # Past the time a hold would have taken: letting go ended it.
+    settle(room, 450)
+    assert room.evaluate("attachedNow()") is None
+
+
+def test_a_hold_is_never_a_tap(room):
+    # The video's address never answers here, so it is never taken for a failed one.
+    room.evaluate("() => { fake.picture = (address) => address.indexOf('/j2/') !== -1 ? new Promise(() => {})"
+                  " : Promise.resolve(GIF); }")
+    shown(room, ["j1", "j2"], {"j1": run("j1", 1),
+                               "j2": job(id="j2", call="j2", seq=2, outputs=[
+                                   {"kind": "video", "number": 1, "url": OUT.format("j2")}])},
+          '<macro name="krea.cat">A cat</macro> <macro name="krea.cat">A dog</macro>')
+    # A hold on a picture, and a tap straight after it, is no double tap; and the
+    # click its release makes is the hold's, never the message's tap.
+    hold(room, ".job-frame", 0)
+    assert room.evaluate("$$('.actions').length") == 0
+    at = centre(room, ".job-frame", 0)
+    room.mouse.click(at["x"], at["y"])
+    settle(room, 380)
+    assert room.evaluate("forgeAssistant.plus.viewing()") is None
+    # A hold on a video neither plays nor pauses it.
+    room.evaluate("window.played = 0")
+    hold(room, ".job-out.video .job-tap", 0)
+    settle(room, 380)
+    assert room.evaluate("played") == 0
+    assert room.evaluate("attachedNow()")["ref"] == {"kind": "video", "number": 1}
+
+
+def test_the_long_press_menu_after_a_hold_is_that_holds_own(room):
+    """A touch screen sends its own context menu for a long press: after ours, it is
+    the same press, and must not take off what the hold attached."""
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    at = centre(room, ".job-frame")
+    room.mouse.move(at["x"], at["y"])
+    room.mouse.down()
+    room.wait_for_timeout(620)
+    room.evaluate("() => new Promise((done) => setTimeout(done, 0))")
+    room.evaluate("""() => $('.job-frame').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true,
+        cancelable: true, composed: true}))""")
+    room.mouse.up()
+    settle(room, 80)
+    assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 1}
+
+
+def test_another_replaces_it_and_the_mark_moves(room):
+    two_cards(room)
+    hold(room, ".job-frame", 0)
+    hold(room, ".job-frame", 1)
+    assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 2}
+    assert room.evaluate("marked()") == ["image.2"]
+    # One of the thread's own replaces another without a question.
+    assert [c for c in room.evaluate("calls") if c[0] == "confirm"] == []
+
+
+def test_an_uploaded_picture_is_replaced_only_when_you_say_so(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    room.evaluate("""() => { fake.view.draft.attachment = {localId: "u1", state: "ready", token: "tok-1",
+        name: "photo.png", preview: GIF}; window.confirmAnswer = false; fake.announce(); }""")
+    hold(room, ".job-frame")
+    assert room.evaluate("attachedNow()")["token"] == "tok-1"
+    room.evaluate("window.confirmAnswer = true")
+    hold(room, ".job-frame")
+    calls = room.evaluate("calls")
+    assert [c[1] for c in calls if c[0] == "confirm"] == [
+        "Replace what is already attached to this message?"] * 2
+    # The upload is given up the shell's own way, then the picture attached.
+    assert ["dropped", "Ada\u0000t1", True] in calls
+    assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 1}
+
+
+def test_full_screen_attaches_with_a_hold_too_and_says_so(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    room.wait_for_function("!!$('.job-out img[src]')")
+    room.evaluate("forgeAssistant.plus.fullScreen($('.job-out img'))")
+    settle(room, 120)
+    viewer = "document.querySelector('.mc-plus-viewer').shadowRoot"
+    box = room.evaluate(f"() => {{ const r = {viewer}.querySelector('.tap').getBoundingClientRect();"
+                        " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
+    hold(room, None, at=box)
+    found = room.evaluate(f"""() => ({{toast: {viewer}.querySelector('.toast').textContent,
+        ringed: {viewer}.querySelector('.viewer').getAttribute('data-attached'),
+        open: !!forgeAssistant.plus.viewing() && !forgeAssistant.plus.viewing().closed}})""")
+    assert found == {"toast": "@image.1 is attached to your next message", "ringed": "true", "open": True}
+    assert room.evaluate("marked()") == ["image.1"]
+    hold(room, None, at=box)
+    assert room.evaluate("attachedNow()") is None
+    assert room.evaluate(f"{viewer}.querySelector('.viewer').getAttribute('data-attached')") == "false"
+
+
+def test_a_picture_of_yours_is_attached_by_its_number_and_says_what_made_it(room):
+    rows = reply_with('<macro name="krea.cat">A cat</macro>', ["j1"], extra=[
+        {"index": 2, "role": "user", "text": "make it night", "plus_picture": 4,
+         "attachment": {"url": "/pic/4", "available": True, "name": "@image.4"},
+         "made": {"word": "@image.4", "macro": "krea.cat", "prompt": "A grey cat on a sill"}},
+        {"index": 3, "role": "assistant", "text": "Night it is."},
+        # A second picture of yours, never held: it is not marked when the first is.
+        {"index": 4, "role": "user", "text": "and this one", "plus_picture": 5,
+         "attachment": {"url": "/pic/5", "available": True, "name": "@image.5"}}])
+    room.evaluate("openPlus()")
+    room.evaluate("([plus, rows]) => setPlus(plus, rows)", [{"on": True, "jobs": {"j1": run("j1", 1)}}, rows])
+    settle(room, 150)
+    made = room.evaluate("""() => { const fold = $('.bubble.mine .made') || $$('.made')[0];
+        return fold ? [fold.querySelector('summary').textContent, fold.querySelector('.made-prompt').textContent]
+                    : null; }""")
+    assert made == ["Made by @krea.cat", "A grey cat on a sill"]
+    figure = "$$('figure').find((f) => !f.classList.contains('job-out'))"
+    hold(room, None, at=room.evaluate(f"""() => {{ const r = {figure}.getBoundingClientRect();
+        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}"""))
+    found = room.evaluate("attachedNow()")
+    assert found["ref"] == {"kind": "image", "number": 4}
+    assert found["made"] == {"macro": "krea.cat", "prompt": "A grey cat on a sill"}
+    assert room.evaluate(f"{figure}.getAttribute('data-attached')") == "true"
+    assert "outline" in room.evaluate(f"{figure}.getAttribute('style')")
+    other = "$$('figure').filter((f) => !f.classList.contains('job-out'))[1]"
+    assert room.evaluate(f"{other}.getAttribute('data-attached')") is None
+    assert "outline" not in (room.evaluate(f"{other}.getAttribute('style')") or "")
+
+
+# -- Again's runs in one row ------------------------------------------------------------ #
+
+
+STRIP = """() => { const strip = $('.job-strip'); if (!strip) return null;
+    const row = strip.querySelector('.strip-row');
+    const items = [...row.querySelectorAll('.strip-item')];
+    const size = strip.querySelector('.strip-size-input');
+    return {labels: items.map((item) => item.querySelector('.strip-label').textContent),
+            current: items.filter((item) => item.classList.contains('current')).map((item) => item.dataset.run),
+            tile: items.length ? Math.round(items[0].getBoundingClientRect().width) : 0,
+            width: row.clientWidth, scroll: Math.round(row.scrollLeft), room: row.scrollWidth - row.clientWidth,
+            media: !$('.job-media').hidden, scrubber: !strip.querySelector('.strip-scrubber').hidden,
+            mark: !strip.querySelector('.strip-mark').hidden,
+            count: size.value, most: size.max,
+            pressed: $('.job-gallery').getAttribute('aria-pressed')}; }"""
+
+
+KEPT = "Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-in-view')).map((k) => localStorage.getItem(k))"
+
+
+def runs(page, count, call="j1"):
+    ids = [f"j{n}" for n in range(1, count + 1)]
+    shown(page, ids, {identifier: run(identifier, n, call=call) for n, identifier in enumerate(ids, start=1)})
+
+
+def open_gallery(page):
+    page.evaluate("$('.job-gallery').click()")
+    settle(page, 150)
+
+
+def test_a_call_that_ran_once_has_no_gallery(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    assert room.evaluate("!$('.job-pager') || $('.job-pager').hidden") is True
+
+
+def test_the_gallery_lays_every_run_out_in_one_row_and_puts_it_away_again(room):
+    three_runs(room)
+    open_gallery(room)
+    found = room.evaluate(STRIP)
+    assert found["labels"] == ["Run 1 · @image.1", "Run 2 · @image.2", "Run 3 · @image.3"]
+    assert found["current"] == ["j3"]
+    assert found["media"] is False and found["pressed"] == "true"
+    # Three in view of three: nothing to move through, so no scrubber.
+    assert found["scrubber"] is False and found["room"] <= 2
+    # The pager still says which run the card's words are.
+    assert room.evaluate(CARDS)[0]["run"] == "Run 3 of 3"
+    open_gallery(room)
+    assert room.evaluate("$('.job-strip')") is None
+    assert room.evaluate("!$('.job-media').hidden") is True
+
+
+def test_pictures_in_view_sizes_the_row_and_this_browser_keeps_it(room):
+    runs(room, 6)
+    open_gallery(room)
+    found = room.evaluate(STRIP)
+    assert found["count"] == "3"
+    assert abs(found["tile"] - (found["width"] - 12) / 3) <= 1.5
+    room.evaluate("""() => { const size = $('.strip-size-input'); size.value = '2';
+        size.dispatchEvent(new Event('input', {bubbles: true})); }""")
+    settle(room, 80)
+    found = room.evaluate(STRIP)
+    assert abs(found["tile"] - (found["width"] - 6) / 2) <= 1.5
+    assert room.evaluate(KEPT) == ["2"]
+    open_gallery(room)
+    open_gallery(room)
+    assert room.evaluate(STRIP)["count"] == "2"
+    # A count kept beyond what the row can show is held to what it can.
+    room.evaluate("""() => Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-in-view'))
+        .forEach((k) => localStorage.setItem(k, '50'))""")
+    open_gallery(room)
+    open_gallery(room)
+    held = room.evaluate(STRIP)
+    assert held["count"] == held["most"] and int(held["most"]) < 50
+    assert held["tile"] >= 72
+    # No more than its width holds at the least size: the slider says so.
+    assert int(found["most"]) == (found["width"] + 6) // 78
+
+
+def test_the_scrubber_moves_the_row_and_says_where_it_is_while_held(room):
+    runs(room, 6)
+    open_gallery(room)
+    found = room.evaluate(STRIP)
+    assert found["scrubber"] is True and found["room"] > 0
+    handle = room.evaluate("""() => { const r = $('.strip-handle').getBoundingClientRect();
+        const bar = $('.strip-scrubber').getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: bar.top + bar.height / 2, end: bar.right}; }""")
+    room.mouse.move(handle["x"], handle["y"])
+    room.mouse.down()
+    room.mouse.move(handle["end"] - 2, handle["y"], steps=6)
+    held = room.evaluate("() => { const bubble = $('.strip-bubble'); return [bubble.hidden, bubble.textContent]; }")
+    room.mouse.up()
+    settle(room, 60)
+    assert held == [False, "Run 6 of 6"]
+    found = room.evaluate(STRIP)
+    assert found["scroll"] >= found["room"] - 1
+    assert room.evaluate("$('.strip-bubble').hidden") is True
+
+
+def test_a_press_on_the_rail_jumps_there(room):
+    runs(room, 6)
+    open_gallery(room)
+    bar = room.evaluate("""() => { const r = $('.strip-scrubber').getBoundingClientRect();
+        return {x: r.right - 3, y: r.top + r.height / 2}; }""")
+    room.mouse.click(bar["x"], bar["y"])
+    settle(room, 60)
+    found = room.evaluate(STRIP)
+    assert found["scroll"] >= found["room"] - 1
+
+
+def test_the_mark_says_where_the_cards_run_is_and_brings_it_back(room):
+    runs(room, 6)
+    open_gallery(room)
+    room.evaluate("$('.strip-row').scrollLeft = 0")
+    settle(room, 60)
+    # The newest run, the card's, is at the far end, out of view.
+    assert room.evaluate(STRIP)["mark"] is True
+    room.evaluate("""() => $('.strip-mark').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true,
+        composed: true, pointerId: 1, pointerType: 'mouse', button: 0}))""")
+    settle(room, 60)
+    found = room.evaluate(STRIP)
+    assert found["mark"] is False and found["scroll"] > 0
+
+
+def test_a_tap_in_the_row_makes_its_run_the_cards_and_the_row_stays_where_it_was(room):
+    runs(room, 6)
+    open_gallery(room)
+    room.evaluate("$('.strip-row').scrollLeft = 120")
+    settle(room, 60)
+    item = room.evaluate("""() => { const r = $$('.strip-item')[1].querySelector('.job-frame').getBoundingClientRect();
+        return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
+    room.mouse.click(item["x"], item["y"])
+    settle(room, 420)
+    found = room.evaluate(STRIP)
+    assert found["current"] == ["j2"]
+    assert room.evaluate(CARDS)[0]["run"] == "Run 2 of 6"
+    assert found["scroll"] == 120
+
+
+def test_a_new_run_while_it_is_open_is_shown_at_the_end(room):
+    runs(room, 6)
+    open_gallery(room)
+    room.evaluate("""(j7) => { const plus = fake.view.conversation.plus; plus.jobs.j7 = j7;
+        const rows = fake.view.conversation.messages; rows[1].plus_jobs = rows[1].plus_jobs.concat(["j7"]);
+        setPlus(plus, rows); }""", run("j7", 7))
+    settle(room, 200)
+    found = room.evaluate(STRIP)
+    assert found["labels"][-1] == "Run 7 · @image.7"
+    assert found["current"] == ["j7"]
+    assert found["scroll"] >= found["room"] - 1
+
+
+def test_a_mouse_wheel_moves_the_row_along(room):
+    runs(room, 6)
+    open_gallery(room)
+    at = centre(room, ".strip-row")
+    room.mouse.move(at["x"], at["y"])
+    room.mouse.wheel(0, 150)
+    settle(room, 120)
+    assert room.evaluate(STRIP)["scroll"] == 150
+
+
+def test_a_hold_in_the_row_attaches_that_runs_picture(room):
+    runs(room, 6)
+    open_gallery(room)
+    hold(room, ".strip-item .job-frame", 0)
+    assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 1}
+    assert room.evaluate("marked()") == ["image.1"]
+
+
+def test_a_finger_on_the_row_holds_the_browsers_back_swipe_and_gives_it_back(room):
+    runs(room, 6)
+    open_gallery(room)
+    before = room.evaluate("""() => { document.documentElement.style.setProperty('overscroll-behavior-x', 'auto');
+        $('.strip-row').dispatchEvent(new Event('touchstart', {bubbles: true}));
+        return document.documentElement.style.getPropertyValue('overscroll-behavior-x'); }""")
+    after = room.evaluate("""() => { $('.strip-row').dispatchEvent(new Event('touchend', {bubbles: true}));
+        return document.documentElement.style.getPropertyValue('overscroll-behavior-x'); }""")
+    assert (before, after) == ("none", "auto")

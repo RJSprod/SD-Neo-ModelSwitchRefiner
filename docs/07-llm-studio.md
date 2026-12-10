@@ -7692,7 +7692,9 @@ reads them at 608 by 320.
   `PATH`. A background read (`warm_client`) never starts anything for it.
 - **No ffmpeg.** A request carrying a video is refused in a sentence before the
   server reads anything (`_require_ffmpeg`): llama.cpp would only say *Failed to
-  load image or audio file*, after reading the whole prompt.
+  load image or audio file*, after reading the whole prompt. **Since 2026-12-10**
+  (§69) a clip goes to such a server as its frames, so no request carries a video
+  to it.
 - **Setup → Advanced → Video**: the line (installed, on the `PATH`, not
   installed with the download's size, not found), and **Install ffmpeg (110 MB)**
   with Gradio's progress where it is offered. Info lines only: a missing ffmpeg
@@ -7757,7 +7759,9 @@ Every route is a coroutine that hands its file work to a thread.
 
 - **At Send** a staged clip is refused in a sentence, before anything is
   written, when the model cannot read video (`mc_llm_video.refusal`): no
-  projector, a projector that reads pictures only, or no ffmpeg.
+  projector, a projector that reads pictures only, or no ffmpeg. **Replaced on
+  2026-12-10** (§69): only a model shown no pictures is refused one; the others
+  are sent its frames.
 - **Kept** with the thread's pictures (`keep`):
   - the sheet is the message's picture, `<hash>.jpg`;
   - the clip and its numbers sit beside it as `<hash>.avi` and `<hash>.json`;
@@ -8104,3 +8108,99 @@ all."
   182 on the first pass, and the 51 that survived it, with the 3 made afterwards for
   code changed since, once a test was written for each or, for one, tightened (the
   studio's box went with a delete only because a new revision made its bubble again).
+
+## 69. A video to any model that reads pictures, and @video by its first frame (10 December 2026)
+
+> "wan2gp video file was not read! I think we need a converter to convert first so
+> that we can allow the LLM to read images. Also, can we get first frames as the thumb
+> on @video so i can see what?"
+
+A clip reached the model as llama.cpp's video only (§66.1): a Qwen3-VL projector,
+ffmpeg beside llama-server, and a build that reads video. Anything else was refused at
+Send, and a server that could not read the clip failed the reply with *Failed to load
+image or audio file* after reading the whole prompt. Now a clip goes as llama.cpp's
+video where it can, and as its frames, which are pictures, everywhere else.
+
+### 69.1 How a clip goes (`mc_llm_video.way`)
+
+- **As a video** (`VIDEO`): the projector reads video, ffmpeg is there (§66.2), and
+  llama-server has not failed on a video this session. As before.
+- **As its frames** (`FRAMES`): any other model with a vision projector. The reason is
+  said on a line of its own under the trimmer's cost (`frames_reason`, `.mc-video-why`):
+  *reads pictures but not video*, *ffmpeg is not installed* (with where to install it),
+  *ffmpeg is not on the PATH*, or *llama-server could not read a video earlier*.
+- **Refused** (`""`): a model with no vision projector, the one left that cannot be
+  shown a clip at all (`refusal`), at Send and in an edit, in a sentence.
+
+### 69.2 The frames
+
+- **Read, never decoded.** A clip is a two-frames-a-second MJPEG AVI (§66.3), and each
+  of its packets is a whole JPEG: the frames are read off them as they are
+  (`clip_frames`, through PyAV's demuxer), each already stamped with its time in the
+  video (§68.3). 0.0013 s for a five-second clip.
+- **Which.** Every frame of a clip of ten seconds or less; past that, 20
+  (`FRAMES_MOST`) spread evenly over it, the first and the last among them
+  (`frames_sent`).
+- **The request.** In the clip's place: a line saying what follows -- *[The video, as
+  its 10 frames in order, two a second; each shows its time in the video at its top
+  left.]*, or *as 20 of its frames in order, spread over its 40 seconds* -- then the
+  frames as pictures (`frame_parts`). A clip that cannot be read is a line saying so,
+  and no picture. Every prompt the thread builds sends a clip the same way
+  (`as_video_parts`, asking `way` once a request, and only of one carrying a clip).
+- **The cost.** A still's price for each frame (`IMAGE_TOKENS`, 300) and 40 for the
+  line (`frames_tokens`): 20 frames are 6,040 tokens, where twenty seconds as a video
+  are 4,522. The trimmer says *20 frames as pictures* and that price before the cut,
+  and the window and the meter charge it (`message_tokens(how)`).
+- **The log.** A reply's pictures line says *as 20 of its frames*.
+
+### 69.3 A server that could not read it
+
+A request carrying a video that llama-server refuses before anything of the reply has
+come -- an error naming *failed to load*, *video*, *ffmpeg*, *ffprobe* or *decode*, with
+nothing streamed but how far the prompt was read -- is sent again at once with every
+video in it as its frames (`mc_llm_sessions._frames_if_refused`, `as_frames`). That
+projector's clips go as frames from then on, until Forge starts again (`note_refused`),
+and the log says so once:
+
+> llama-server could not read the video a reply carries (…); it is sent as 20 of its
+> frames instead, as every video is until Forge starts again
+
+A failure after the reply began, or one that is not about the video, is the reply's,
+as before.
+
+### 69.4 @video by its first frame
+
+The @ list (§68.1) shows a video by its first frame, upright as a player shows it, with
+a ▶ over it (`mc_media.js`):
+
+- a clip kept with a message: the first JPEG of its AVI, read off with nothing decoded,
+  through the attachment route the sheet is served by (`?first=1`,
+  `mc_llm_video.first_frame`);
+- a video a macro made: its first frame decoded from WanGP's file
+  (`mc_llm_video.first_picture`), kept small (384 px) in Conversation+'s own folder --
+  never beside WanGP's file -- made again when the video is newer, and gone with its job
+  (`mc_plus_jobs._first_frame`, through the card's `?small=1`).
+
+### 69.5 Verified
+
+- `tests/test_llm_video_frames.py` (40, with PyAV): how a clip goes for each projector,
+  ffmpeg and a refusal, the trimmer's numbers; which frames go and what they cost; the
+  frames as the clip's own JPEGs, read once a clip; the request as a video and as
+  frames, and every kind of video part turned to frames; a thread whose model reads
+  pictures only sent the frames, its log and its meter, and an edit; the retry: once,
+  remembered, not after words, not for another failure, not for reading progress,
+  through a whole reply, and never around a reply with no video; the first frames and
+  the route.
+- The page: `tests/test_video_trimmer_js.py` holds the trimmer's estimate as frames to
+  `estimate(how=FRAMES)` over its whole table, and the count of frames that go to
+  `frames_sent` for every `frames_most`; `tests/test_video_trimmer_layout.py` (Chromium)
+  reads *12 frames as pictures* and the reason under it, and no reason for a clip sent
+  as a video; `tests/test_media_list_page.py` finds ▶ on a video's thumbnail alone.
+- Translated, not loosened: the refusals in `tests/test_llm_video.py`,
+  `tests/test_llm_video_conversation.py` and `tests/test_llm_media_video.py` (a model
+  that reads pictures is sent the frames; one shown none is the one refused), and the
+  list's thumbnails in `tests/test_llm_media.py`.
+- Checked against PyAV 17.1.0 on clips this extension cut. Not run with a llama-server
+  reading the frames, nor on the user's machine: if a video is still not read, the
+  log's pictures line says how it went, and a *could not read the video* line says the
+  server refused it.

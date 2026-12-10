@@ -200,7 +200,9 @@ def listed(page_, selector=".mc-media-list"):
                     name: row.querySelector('.mc-media-name').textContent,
                     detail: (row.querySelector('.mc-media-detail') || {{}}).textContent || '',
                     selected: row.getAttribute('aria-selected') === 'true',
-                    again: !!row.querySelector('[data-again]')}})),
+                    again: !!row.querySelector('[data-again]'),
+                    play: !!row.querySelector('.mc-media-thumb-video .mc-media-thumb')
+                        && !!row.querySelector('.mc-media-thumb-play')}})),
                 note: (list.querySelector('.mc-media-note') || {{}}).textContent || '',
                 library: !!list.querySelector('[data-library]')}};
     }}""")
@@ -225,6 +227,8 @@ class TestTheList:
         assert [row["name"] for row in found["rows"]] == ["@image.2", "@video.1", "@image.1"]
         assert found["rows"][1]["detail"] == "Your video · 20 s, 0:00–0:20 · described"
         assert found["rows"][1]["again"] is True and found["rows"][0]["again"] is False
+        # Since 2026-12-10 a video is shown by its first frame, marked ▶.
+        assert [row["play"] for row in found["rows"]] == [False, True, False]
         assert found["library"] is True
         page_.wait_for_function("() => [...document.querySelectorAll('.mc-media-thumb')]"
                                 ".every((image) => image.src.startsWith('blob:'))")

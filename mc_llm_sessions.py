@@ -885,6 +885,50 @@ def _reasoning_to(heard: dict, on_text) -> dict:
     return {"on_reasoning": lambda piece: on_text(_Thought(piece))}
 
 
+_VIDEO_REFUSALS = ("failed to load", "video", "ffmpeg", "ffprobe", "decode")
+"""Words of llama.cpp's when it cannot read a video a request carries: its server's
+*Failed to load image or audio file*, and its decoder's own (mtmd-helper)."""
+
+
+def _frames_if_refused(work, request: ChatRequest):
+    """``work`` for a request carrying a video, sent again with the video as its
+    frames (:func:`mc_llm_video.as_frames`) when llama-server refuses it before
+    anything of the reply has come -- a server without ffmpeg, or one whose ffmpeg
+    could not read the clip. Remembered (:func:`mc_llm_video.note_refused`), so
+    every later request sends the frames from the start. 2026-12-10: "wan2gp video
+    file was not read! I think we need a converter to convert first so that we can
+    allow the LLM to read images"."""
+    def again(on_text):
+        heard = {"any": False}
+
+        def told(piece):
+            if not isinstance(piece, _Reading):
+                heard["any"] = True
+            return on_text(piece)
+
+        try:
+            return work(told)
+        except Exception as exc:
+            said = str(exc).casefold()
+            if heard["any"] or not any(word in said for word in _VIDEO_REFUSALS):
+                raise
+            import mc_llm_video
+
+            framed = mc_llm_video.as_frames(request.messages)
+            if framed is request.messages:
+                raise
+            first = mc_llm_video.note_refused()
+            logger.warning("Model Chain: llama-server could not read the video a reply carries "
+                           "(%s); it is sent as %d of its frames instead%s",
+                           str(exc).strip()[:160], mc_llm_video.frames_in(framed),
+                           ", as every video is until Forge starts again" if first else "")
+            request.messages = framed
+            request.needs_video = False
+            return work(on_text)
+
+    return again
+
+
 def _conversation(request: ChatRequest, cancel: Cancellation):
     """One streamed reply. Conversation's whole runtime story is this function."""
     gpu = _Gpu("a conversation reply", cancel)
@@ -955,6 +999,10 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                                           top_p=request.top_p, **own_sampling,
                                           **_reasoning_to(heard, on_text),
                                           **_reading_to(client.stream_chat, on_text))
+        # A llama-server that cannot read a video is sent its frames instead,
+        # once and before anything of the reply has come (mc_llm_video).
+        if request.needs_video:
+            work = _frames_if_refused(work, request)
         # llama-server sends a prefilled reply back with its line at the front;
         # the line is taken off here, before anything shows, speaks or saves it.
         line = _prefill(request)

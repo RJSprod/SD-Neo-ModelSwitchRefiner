@@ -1612,7 +1612,9 @@
             thumb.src = attachment.preview;
             row.appendChild(thumb);
         }
-        const words = video && typeof NS.videoWords === "function" ? NS.videoWords(attachment)
+        // One of the thread's own, attached by a hold on it, goes by its name.
+        const words = attachment.ref ? attachment.name
+            : video && typeof NS.videoWords === "function" ? NS.videoWords(attachment)
             : (attachment.state === "ready" ? (attachment.name || "A picture") : (attachment.state === "failed"
                 ? (attachment.reason || "That picture could not be used.") : "Attaching\u2026"));
         row.appendChild(make(doc, "span", "words", (video ? "With your next message: " : "Attached: ") + words));
@@ -1621,6 +1623,16 @@
         drop.setAttribute("aria-label", video ? "Remove the attached video" : "Remove the attached picture");
         drop.setAttribute("data-drop", "1");
         row.appendChild(drop);
+        // What a macro made it from goes with it to the model: folded under it.
+        const made = attachment.made;
+        const prompt = made && typeof made.prompt === "string" ? made.prompt.trim() : "";
+        if (prompt) {
+            const fold = make(doc, "details", "made-from");
+            fold.appendChild(make(doc, "summary", "", "Made by " + (made.macro ? "@" + made.macro : "a macro")
+                + " from"));
+            fold.appendChild(make(doc, "div", "made-from-prompt", prompt));
+            row.appendChild(fold);
+        }
     };
 
     // -- styles ---------------------------------------------------------------------- //
@@ -1759,6 +1771,11 @@
         ".attached .words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
         ".attached .drop { flex: 0 0 auto; cursor: pointer; border: 0; background: transparent; min-width: 28px;",
         "  min-height: 28px; border-radius: 999px; }",
+        ".attached:has(.made-from) { flex-wrap: wrap; }",
+        ".made-from { flex: 1 1 100%; min-width: 0; color: var(--body-text-color-subdued, inherit); }",
+        ".made-from summary { cursor: pointer; }",
+        ".made-from-prompt { margin-top: 2px; max-height: 8em; overflow-y: auto; white-space: pre-wrap;",
+        "  color: var(--body-text-color, inherit); }",
         ".composer { display: flex; align-items: flex-end; gap: 6px; flex: 0 0 auto; }",
         ".input { flex: 1 1 auto; min-width: 0; resize: none; overflow-y: hidden; line-height: 1.4;",
         "  padding: 8px 12px; border-radius: 14px; outline: none;",

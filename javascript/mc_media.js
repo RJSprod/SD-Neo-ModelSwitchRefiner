@@ -239,6 +239,10 @@ window.mcMedia = window.mcMedia || (function () {
         "  object-fit: cover; background: var(--background-fill-secondary, rgba(127,127,127,.2)); }",
         "." + CLASS + "-thumb-none { display: flex; align-items: center; justify-content: center;",
         "  font-size: 18px; }",
+        "." + CLASS + "-thumb-video { position: relative; flex: 0 0 auto; display: block; line-height: 0; }",
+        "." + CLASS + "-thumb-play { position: absolute; right: 3px; bottom: 3px; font-size: 10px;",
+        "  line-height: 1; padding: 2px 3px; border-radius: 4px; color: #fff;",
+        "  background: rgba(0,0,0,.55); pointer-events: none; }",
         "." + CLASS + "-words { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }",
         "." + CLASS + "-name { font-weight: 600; }",
         "." + CLASS + "-detail { opacity: .75; font-size: 12px; white-space: nowrap; overflow: hidden;",
@@ -428,7 +432,17 @@ window.mcMedia = window.mcMedia || (function () {
         if (item.thumb) {
             const image = make(doc, "img", CLASS + "-thumb");
             image.alt = "";
-            row.appendChild(image);
+            if (item.kind === "video") {
+                // A video's thumbnail is its first frame, marked as a video's.
+                const frame = make(doc, "span", CLASS + "-thumb-video");
+                frame.appendChild(image);
+                const mark = make(doc, "span", CLASS + "-thumb-play", "\u25b6");
+                mark.setAttribute("aria-hidden", "true");
+                frame.appendChild(mark);
+                row.appendChild(frame);
+            } else {
+                row.appendChild(image);
+            }
             picture(item.thumb).then((made) => { image.src = made; },
                                      () => { image.style.visibility = "hidden"; });
         } else {

@@ -500,12 +500,26 @@ def _payload(raw, action: str) -> dict:
         found["voice"] = bool(raw.get("voice"))
     if "settings" in raw:
         found["settings"] = _settings(raw.get("settings"))
+    if "media" in raw:
+        found["media"] = _media(raw.get("media"))
     unknown = set(raw) - set(found) - {"settings"}
     if unknown:
         raise Refused(INVALID_INPUT,
                       f"payload carried fields this server does not understand: "
                       f"{', '.join(sorted(unknown))}.")
     return found
+
+
+def _media(raw) -> dict:
+    """``media`` of a send: ``{kind, number}`` of one of the thread's own pictures or
+    videos, attached by a long press or a right click on it (``again`` for a video
+    watched again), as ``mc_llm_conversation_ops`` attaches it."""
+    kind = raw.get("kind") if isinstance(raw, dict) else None
+    number = raw.get("number") if isinstance(raw, dict) else None
+    if kind not in ("image", "video") or isinstance(number, bool) or not isinstance(number, int) \
+            or not 1 <= number <= 9999:
+        raise Refused(INVALID_INPUT, "That picture or video cannot be attached.")
+    return {"kind": kind, "number": number, "again": kind == "video" and raw.get("again") is True}
 
 
 def _settings(raw) -> dict:
@@ -908,6 +922,9 @@ def _edit(envelope: Envelope, conversation) -> dict:
     message.text = (envelope.payload.get("text") or "").strip()
 
     wanted = envelope.payload.get("image_action", KEEP)
+    if wanted in (REMOVE, REPLACE):
+        # What made the picture goes with it (Message.made_from).
+        message.made_from = None
     if wanted == REMOVE:
         message.image_path, message.image, message.image_name = "", "", ""
     elif wanted == REPLACE:
@@ -919,7 +936,8 @@ def _edit(envelope: Envelope, conversation) -> dict:
             raise Refused(ATTACHMENT_EXPIRED, "Attach this image again.")
         clip = getattr(staged, "video", None)
         if clip is not None:
-            # A clip read as a video or not put in at all, as at Send.
+            # A clip goes as a video or as its frames; only a model shown no
+            # pictures at all is refused one, as at Send.
             import mc_llm_video
 
             said = mc_llm_video.refusal()
@@ -1416,6 +1434,7 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
                 view["plus_picture"] = numbers[record]
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
         return {"on": True, "ask_first": settings["ask_first"], "pin": settings["pin"],
+                "batch_size": settings["batch_size"], "batch_count": settings["batch_count"],
                 "jobs": {job["id"]: job for job in mc_plus_jobs.for_ids(ids)},
                 "busy": mc_plus_jobs.busy(key)}
     except Exception:
@@ -1643,8 +1662,15 @@ def _message_view(index: int, message) -> dict:
                       "inline": bool(message.image and not message.image_path)}
         if message.image_path:
             attachment["url"] = mc_llm_attachments.serving_url(message.image_path)
-    return {"index": index, "role": message.role, "versions": list(message.versions),
+    view = {"index": index, "role": message.role, "versions": list(message.versions),
             "active": message.active, "text": message.text, "attachment": attachment}
+    # The prompt a macro made its picture from, which goes with it (Message.made_from):
+    # drawn folded on the message.
+    made = getattr(message, "made_from", None)
+    if attachment is not None and isinstance(made, dict) and made.get("prompt"):
+        view["made"] = {"word": made.get("word") or "", "macro": made.get("macro") or "",
+                        "prompt": made["prompt"]}
+    return view
 
 
 def _with_thinking(views: list, conversation) -> None:

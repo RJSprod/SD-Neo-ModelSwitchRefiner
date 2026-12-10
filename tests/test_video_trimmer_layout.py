@@ -216,14 +216,18 @@ def state(page_):
                 use: q('.mc-video-use').textContent, disabled: q('.mc-video-use').disabled,
                 start: handle('.mc-video-handle-start'), end: handle('.mc-video-handle-end'),
                 message: (q('.mc-sheet-video .mc-sheet-message') || {}).textContent || '',
+                why: q('.mc-video-why').textContent, whyShown: !q('.mc-video-why').hidden
+                    && getComputedStyle(q('.mc-video-why')).display !== 'none',
                 sheets: mcSheet.state().open};
     }""")
 
 
-def cost_line(seconds: float, width: int = 320, height: int = 240) -> str:
-    found = video.estimate(width, height, seconds)
+def cost_line(seconds: float, width: int = 320, height: int = 240, how: str = video.VIDEO) -> str:
+    found = video.estimate(width, height, seconds, how=how)
     shown = f"{round(seconds)} s" if seconds >= 10 else f"{round(seconds * 10) / 10:g} s"
-    return f"{shown} · {found['frames']} frames · about {found['tokens']:,} tokens of the conversation"
+    frames = (f"{found['pictures']} frames as pictures" if how == video.FRAMES
+              else f"{found['frames']} frames")
+    return f"{shown} · {frames} · about {found['tokens']:,} tokens of the conversation"
 
 
 class TestTheTrimmer:
@@ -235,6 +239,7 @@ class TestTheTrimmer:
         # Shorter than twenty seconds: the whole of it to start with.
         assert (shown["from"], shown["to"], shown["use"]) == ("0:00.0", "0:06.0", "Use 6 s")
         assert shown["cost"] == cost_line(SECONDS)
+        assert shown["whyShown"] is False, "a clip sent as a video needs no reason"
         page_.wait_for_function("() => window.mcVideoTrimmer && "
                                 "document.querySelector('.mc-video-sending').hidden")
         upload, = served.uploads
@@ -311,6 +316,19 @@ class TestTheTrimmer:
             page_.wait_for_timeout(20)
         assert video.source(source) is None
         assert ("DELETE", f"{api.PREFIX}/{source}", KEY) in served.asked
+
+    def test_a_model_sent_the_frames_is_told_how_many_go_and_why(self, page):
+        """Since 2026-12-10 a model that reads pictures but not video is sent a
+        clip's frames (mc_llm_video.way): the trimmer prices the frames that go,
+        and says why they go that way."""
+        page_, served = page
+        reason = "The model running reads pictures but not video, so a clip goes as its frames."
+        served.capability = {"way": "frames", "frames_reason": reason}
+        open_file(page_)
+        shown = state(page_)
+        assert shown["cost"] == cost_line(SECONDS, how=video.FRAMES)
+        assert "12 frames as pictures" in shown["cost"]
+        assert (shown["why"], shown["whyShown"]) == (reason, True)
 
     def test_a_model_that_cannot_read_video_opens_nothing_and_says_why(self, page):
         page_, served = page

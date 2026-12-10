@@ -33,10 +33,19 @@ the transcript shows the sheet where a picture would be; the thread's *last
 picture or every picture* counts a video as one picture (2026-12-09: "yes to
 all"); a branch, an edit and a window treat it as the picture it is; and a
 request reads the clip back off disk, as it reads a picture back, at the one
-moment it is sent (:func:`request_url`). Where the model running cannot read
-video -- no ffmpeg, or a projector that reads pictures only -- the sheet goes
-instead, as a picture: a reply is never refused for a video earlier in the
-thread.
+moment it is sent (:func:`request_url`).
+
+**Since 2026-12-10 a clip reaches any model that reads pictures.** Where it
+cannot go as a video -- a projector that reads pictures only, no ffmpeg, or a
+llama-server that could not read one -- it goes as **its frames**, pictures
+every vision model reads (:func:`way`, :func:`frame_parts`; the user: "I think
+we need a converter to convert first so that we can allow the LLM to read
+images"). Every frame of a clip is a whole JPEG in its AVI, its time in the
+video in its corner (:func:`stamp`), so the conversion is a read of the clip's
+packets: nothing is decoded, and nothing beside llama-server is run. Up to
+:data:`FRAMES_MOST` go, every one of a short clip and as many spread evenly over
+a longer one, after a line saying what they are. Only a model shown no pictures
+at all is refused a video (:func:`refusal`).
 
 A clip is cut from a **source**: a file uploaded from the page
 (:func:`receive`), or one already on this machine, such as WanGP's video
@@ -138,6 +147,25 @@ SHEET_FRAMES = 6
 
 SHEET_BAR = 40
 """The height of the sheet's line saying it is a video and how long."""
+
+VIDEO = "video"
+FRAMES = "frames"
+"""How a clip reaches the model running (:func:`way`): as llama.cpp's video, or as
+its frames, pictures any vision model reads."""
+
+FRAMES_MOST = 20
+"""The most of a clip's frames sent as pictures: every frame of a clip of ten
+seconds or less (two a second), and twenty spread evenly over a longer one. A
+picture costs what a still costs (:data:`prompt_master.chat.prompt.IMAGE_TOKENS`),
+so twenty are about 6,000 tokens of the conversation -- about what a minute of
+video costs as a video."""
+
+FRAMES_NOTE_TOKENS = 40
+"""What the line before a clip's frames costs, about."""
+
+FRAMES_NOTE = "[The video"
+"""How the line before a clip's frames begins (:func:`frame_parts`): how a request's
+frames are told from its pictures (:func:`frames_in`)."""
 
 MAX_SOURCE_BYTES = 1024 ** 3
 """The largest upload kept as a source: a gibibyte, a few minutes of a phone's
@@ -262,13 +290,39 @@ def frames_for(seconds: float) -> int:
     return max(2, int(round(max(float(seconds), 0.0) * FPS)))
 
 
-def estimate(width: float, height: float, seconds: float, factor: int = FACTOR) -> dict:
+def estimate(width: float, height: float, seconds: float, factor: int = FACTOR,
+             how: str = VIDEO) -> dict:
     """What a clip of ``seconds`` from a video shown at ``width`` by ``height``
-    would be: its frames, their size and its tokens. The trimmer's line."""
+    would be: its frames, their size and its tokens -- as a video, or as its
+    frames (``how``, :func:`way`), with how many of them go. The trimmer's line."""
     count = frames_for(min(float(seconds), MAX_SECONDS))
     size = frame_size(width, height, count, factor)
+    if how == FRAMES:
+        return {"frames": count, "width": size[0], "height": size[1],
+                "pictures": len(frames_sent(count)), "tokens": frames_tokens(count)}
     return {"frames": count, "width": size[0], "height": size[1],
             "tokens": tokens(size[0], size[1], count, factor)}
+
+
+def frames_sent(frames: int, most: int = FRAMES_MOST) -> list:
+    """Which of a clip's ``frames`` go as pictures, by their place: every one up to
+    ``most``, else ``most`` spread evenly, the first and the last among them."""
+    count = max(int(frames or 0), 0)
+    most = max(int(most or 0), 1)
+    if count <= most:
+        return list(range(count))
+    if most == 1:
+        return [0]
+    return sorted({int(round(at * (count - 1) / (most - 1))) for at in range(most)})
+
+
+def frames_tokens(frames: int) -> int:
+    """What a clip of ``frames`` costs sent as its frames: a still's price for each
+    picture, and the line before them."""
+    from prompt_master.chat.prompt import IMAGE_TOKENS
+
+    count = len(frames_sent(frames))
+    return count * IMAGE_TOKENS + FRAMES_NOTE_TOKENS if count else 0
 
 
 # --------------------------------------------------------------------------- #
@@ -323,8 +377,9 @@ def _configuration(configuration=None):
 def refusal(configuration=None) -> str:
     """Why a video cannot be sent to the model as it is set up, or ``""``.
 
-    The model's projector first, then ffmpeg: a model that reads pictures only
-    is not made to read video by installing anything.
+    Only a model shown no pictures at all is refused one (2026-12-10): a model
+    that reads pictures but not video, or a llama-server without ffmpeg, is sent
+    the clip's frames (:func:`way`).
     """
     try:
         configuration = _configuration(configuration)
@@ -335,19 +390,73 @@ def refusal(configuration=None) -> str:
     if projector is None:
         return ("The model running has no vision projector, so a video cannot be sent "
                 "to it. Choose one in Setup.")
-    if not reads_video(projector):
-        return ("The model running reads pictures but not video. Qwen 3.5 and Qwen4 read "
-                "video; choose one of them in Setup.")
-    import mc_llm_ffmpeg
-
-    if not mc_llm_ffmpeg.find().ready:
-        return mc_llm_ffmpeg.missing_sentence()
     return ""
 
 
+_refused: dict = {}
+"""The projectors whose llama-server could not read a video this session, with the
+sentence for it: a clip goes to them as its frames until Forge starts again."""
+
+
+def frames_reason(configuration=None) -> str:
+    """Why a clip goes to the model running as its frames rather than as a video,
+    or ``""`` when it goes as a video. Never a refusal: any model that reads
+    pictures reads a clip's frames."""
+    try:
+        configuration = _configuration(configuration)
+        projector = getattr(configuration, "mmproj", None)
+    except Exception:
+        logger.debug("Model Chain: could not read the vision configuration", exc_info=True)
+        return "The language model's setup could not be read."
+    if projector is None:
+        return ""
+    if not reads_video(projector):
+        return ("The model running reads pictures but not video, so a clip goes as its "
+                "frames.")
+    said = _refused.get(str(projector))
+    if said:
+        return said
+    import mc_llm_ffmpeg
+
+    if not mc_llm_ffmpeg.find().ready:
+        return ("ffmpeg is not installed, so a clip goes as its frames. To send it as a "
+                "video, install ffmpeg under LLM Studio → Setup → Advanced → Video."
+                if mc_llm_ffmpeg.downloadable() else
+                "ffmpeg is not on the PATH, so a clip goes as its frames.")
+    return ""
+
+
+def way(configuration=None) -> str:
+    """How a clip reaches the model running: :data:`VIDEO`, :data:`FRAMES`, or ``""``
+    for a model shown no pictures at all (:func:`refusal` says why)."""
+    if refusal(configuration):
+        return ""
+    return FRAMES if frames_reason(configuration) else VIDEO
+
+
 def readable(configuration=None) -> bool:
-    """Whether a video sent now is read as a video."""
-    return not refusal(configuration)
+    """Whether a clip sent now goes as llama.cpp's video (:func:`way`)."""
+    return way(configuration) == VIDEO
+
+
+def sendable(configuration=None) -> bool:
+    """Whether a clip can be sent now at all: as a video or as its frames."""
+    return way(configuration) in (VIDEO, FRAMES)
+
+
+def note_refused(configuration=None) -> bool:
+    """The running llama-server could not read a video: clips go to it as their
+    frames from now on. True the first time for this projector."""
+    try:
+        projector = getattr(_configuration(configuration), "mmproj", None)
+    except Exception:
+        return False
+    if projector is None:
+        return False
+    first = str(projector) not in _refused
+    _refused[str(projector)] = ("llama-server could not read a video earlier, so a clip "
+                                "goes as its frames until Forge starts again.")
+    return first
 
 
 def capability(configuration=None) -> dict:
@@ -360,7 +469,13 @@ def capability(configuration=None) -> dict:
             factor = factor_of(_configuration(configuration).mmproj)
         except Exception:
             factor = FACTOR
-    return {"readable": not said, "reason": said, "factor": factor, "fps": FPS,
+    how = "" if said else way(configuration)
+    from prompt_master.chat.prompt import IMAGE_TOKENS
+
+    return {"readable": not said, "reason": said, "way": how,
+            "frames_reason": frames_reason(configuration) if how == FRAMES else "",
+            "frames_most": FRAMES_MOST, "still_tokens": IMAGE_TOKENS,
+            "note_tokens": FRAMES_NOTE_TOKENS, "factor": factor, "fps": FPS,
             "max_side": MAX_SIDE, "max_seconds": MAX_SECONDS,
             "default_seconds": DEFAULT_SECONDS, "min_seconds": MIN_SECONDS,
             "min_pixels": MIN_PIXELS, "max_pixels": MAX_PIXELS,
@@ -564,12 +679,16 @@ def sweep() -> int:
 
 
 def reset() -> None:
-    """Forget every source and remove their folders, and what records said about
-    their clips. For the tests."""
+    """Forget every source and remove their folders, what records said about
+    their clips, the frames read off clips and the servers that could not read a
+    video. For the tests."""
     with _guard:
         for token in list(_sources):
             _forget_source_locked(token)
     forget_metas()
+    _refused.clear()
+    with _encoded_guard:
+        _framed.clear()
 
 
 # --------------------------------------------------------------------------- #
@@ -667,6 +786,44 @@ def _upright(frame, aspect: float = 1.0):
     if picture.size != wanted:
         picture = picture.resize(wanted, Image.Resampling.BICUBIC)
     return picture
+
+
+def first_picture(path):
+    """A video's first frame as a player shows it (a PIL picture), or ``None`` when it
+    cannot be read: what the @video list shows for it (2026-12-10: "can we get first
+    frames as the thumb on @video so i can see what?"). Decodes that frame, no more."""
+    try:
+        container = _open(Path(path))
+    except VideoError:
+        return None
+    try:
+        stream = container.streams.video[0]
+        frame = next(container.decode(stream), None)
+        return _upright(frame, _aspect_of(stream)) if frame is not None else None
+    except Exception:
+        logger.debug("Model Chain: a video's first frame could not be read", exc_info=True)
+        return None
+    finally:
+        container.close()
+
+
+def first_frame(sheet) -> bytes | None:
+    """A kept clip's first frame, by the clip's sheet beside it: the JPEG its AVI
+    holds, read off with nothing decoded. ``None`` for a picture, or a clip that
+    cannot be read."""
+    clip = Path(sheet).with_suffix(CLIP_SUFFIX)
+    try:
+        import av
+
+        with av.open(str(clip)) as container:
+            stream = container.streams.video[0]
+            for packet in container.demux(stream):
+                if packet.size:
+                    found = bytes(packet)
+                    return found if found[:2] == b"\xff\xd8" else None
+    except Exception:
+        logger.debug("Model Chain: a clip's first frame could not be read", exc_info=True)
+    return None
 
 
 def probe(path) -> dict:
@@ -1168,21 +1325,24 @@ def is_video(message) -> bool:
     return meta_of(getattr(message, "image_path", "") or "") is not None
 
 
-def message_tokens(message, readable_now: bool | None = None) -> int | None:
-    """What a message's video costs a prompt when it is sent as one; ``None``
-    for a picture, or for a video sent as its sheet because the model running
-    cannot read video."""
+def message_tokens(message, how: str | None = None) -> int | None:
+    """What a message's video costs a prompt, sent as it goes now (``how``,
+    :func:`way`, asked when not given): its clip as a video, its frames as
+    pictures. ``None`` for a picture, and for a video sent as its sheet (a model
+    shown no pictures is sent none)."""
     found = meta_of(getattr(message, "image_path", "") or "")
     if found is None:
         return None
-    if readable_now is None:
-        readable_now = readable()
-    if not readable_now:
-        return None
+    if how is None:
+        how = way()
     try:
-        return max(int(found.get("tokens") or 0), 0)
+        if how == VIDEO:
+            return max(int(found.get("tokens") or 0), 0)
+        if how == FRAMES:
+            return frames_tokens(int(found.get("frames") or 0))
     except (TypeError, ValueError):
         return None
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -1222,15 +1382,17 @@ def clip_url(recorded) -> str:
         return ""
 
 
-def request_url(recorded, readable_now: bool | None = None) -> str:
-    """What a request carries for a message's picture: the clip, for a video the
-    model can read; else the picture itself, a video's sheet included."""
+def request_url(recorded, how: str | None = None) -> str:
+    """What a request carries for a message's picture: the clip, for a video that
+    goes as a video or as its frames (``how``, :func:`way`; the frames are read
+    off it as the request is put together, :func:`as_video_parts`); else the
+    picture itself, a video's sheet included."""
     import mc_llm_attachments
 
     if clip_of(recorded) is not None:
-        if readable_now is None:
-            readable_now = readable()
-        if readable_now:
+        if how is None:
+            how = way()
+        if how in (VIDEO, FRAMES):
             url = clip_url(recorded)
             if url:
                 return url
@@ -1241,13 +1403,15 @@ def is_video_url(url) -> bool:
     return str(url or "").strip().casefold().startswith("data:video/")
 
 
-def as_video_parts(wire):
-    """The request with every clip in the part llama-server reads video from.
+def as_video_parts(wire, how: str | None = None):
+    """The request with every clip in the part the model reads it from.
 
     The prompt builder knows pictures only, so a clip goes into a request as a
     picture's part with a ``data:video/...`` URL; here it is given the part
-    llama.cpp names for it (``input_video``). Everything else is left as it is,
-    and so is the list when nothing in it is a clip.
+    llama.cpp names for it (``input_video``) when it goes as a video, and made
+    its frames when it goes as pictures (``how``, :func:`way`, asked once and only
+    of a request with a clip in it; :func:`frame_parts`). Everything else is left
+    as it is, and so is the list when nothing in it is a clip.
     """
     changed = False
     out = []
@@ -1256,12 +1420,17 @@ def as_video_parts(wire):
         if not isinstance(content, list) or not any(_clip_part(part) for part in content):
             out.append(message)
             continue
+        if how is None:
+            how = way()
         parts = []
         for part in content:
             if _clip_part(part):
                 url = part.get("image_url")
                 url = url.get("url") if isinstance(url, dict) else url
-                parts.append({"type": "input_video", "input_video": {"url": url}})
+                if how == FRAMES:
+                    parts.extend(frame_parts(url))
+                else:
+                    parts.append({"type": "input_video", "input_video": {"url": url}})
                 changed = True
             else:
                 parts.append(part)
@@ -1269,6 +1438,119 @@ def as_video_parts(wire):
         moved["content"] = parts
         out.append(moved)
     return out if changed else wire
+
+
+def as_frames(wire):
+    """The request with every video in it as its frames: what is sent again to a
+    llama-server that could not read one (mc_llm_sessions). A clip in a picture's
+    part or in llama.cpp's video part alike; the list as it is when it has none."""
+    changed = False
+    out = []
+    for message in wire or ():
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list) or not any(video_url_of(part) for part in content):
+            out.append(message)
+            continue
+        parts = []
+        for part in content:
+            url = video_url_of(part)
+            if url:
+                parts.extend(frame_parts(url))
+                changed = True
+            else:
+                parts.append(part)
+        moved = dict(message)
+        moved["content"] = parts
+        out.append(moved)
+    return out if changed else wire
+
+
+_framed: dict = {}
+
+
+def clip_frames(url) -> list:
+    """The frames of a clip carried as a ``data:`` URL that go as pictures
+    (:func:`frames_sent`), as JPEG bytes, in order: every frame of a clip's
+    MJPEG AVI is a whole JPEG, read off its packets with nothing decoded. Empty
+    for anything that is not a clip, or one that cannot be read."""
+    text = str(url or "")
+    if not is_video_url(text) or "," not in text:
+        return []
+    key = (len(text), hash(text))
+    with _encoded_guard:
+        cached = _framed.get(key)
+    if cached is not None:
+        return list(cached)
+    try:
+        import io
+
+        import av
+
+        data = base64.b64decode(text.split(",", 1)[1], validate=False)
+        with av.open(io.BytesIO(data)) as container:
+            stream = container.streams.video[0]
+            packets = [bytes(packet) for packet in container.demux(stream) if packet.size]
+    except Exception:
+        logger.warning("Model Chain: a video clip's frames could not be read", exc_info=True)
+        return []
+    frames = [packets[at] for at in frames_sent(len(packets))
+              if packets[at][:2] == b"\xff\xd8"]
+    with _encoded_guard:
+        if len(_framed) >= CLIPS_KEPT:
+            _framed.pop(next(iter(_framed)))
+        _framed[key] = tuple(frames)
+    return frames
+
+
+def frame_parts(url) -> list:
+    """A clip as the parts a request carries it in as pictures: a line saying what
+    they are, then its frames (:func:`clip_frames`). A clip whose frames cannot be
+    read is a line saying so, and no picture."""
+    frames = clip_frames(url)
+    if not frames:
+        return [{"type": "text", "text": FRAMES_NOTE + " attached here could not be read."}]
+    every = len(frames) == _frame_count(url)
+    seconds = _frame_count(url) / FPS
+    if every:
+        said = (f"{FRAMES_NOTE}, as its {len(frames)} frames in order, two a second; each "
+                "shows its time in the video at its top left.]")
+    else:
+        said = (f"{FRAMES_NOTE}, as {len(frames)} of its frames in order, spread over its "
+                f"{seconds:g} seconds; each shows its time in the video at its top left.]")
+    parts = [{"type": "text", "text": said}]
+    for frame in frames:
+        parts.append({"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + base64.b64encode(frame).decode("ascii")}})
+    return parts
+
+
+def _frame_count(url) -> int:
+    """A clip's frame count, off its AVI header."""
+    text = str(url or "")
+    try:
+        encoded = text.split(",", 1)[1][:8192]
+        encoded = encoded[:len(encoded) - len(encoded) % 4]
+        header = avi_header(base64.b64decode(encoded, validate=False))
+    except (IndexError, ValueError, TypeError):
+        return 0
+    return int(header["frames"]) if header else 0
+
+
+def frames_in(wire) -> int:
+    """How many of a request's pictures are a clip's frames (:func:`frame_parts`)."""
+    import re
+
+    found = 0
+    for message in wire or ():
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            text = part.get("text") if isinstance(part, dict) and part.get("type") == "text" else ""
+            if isinstance(text, str) and text.startswith(FRAMES_NOTE):
+                said = re.match(r"\[The video, as (?:its )?(\d+)", text)
+                found += int(said.group(1)) if said else 0
+    return found
 
 
 def _clip_part(part) -> bool:
@@ -1336,8 +1618,11 @@ def url_tokens(url, factor: int = FACTOR) -> int:
     return tokens(header["width"], header["height"], header["frames"], factor)
 
 
-__all__ = ["DEFAULT_SECONDS", "FPS", "MAX_SECONDS", "MAX_SIDE", "Clip", "Source",
-           "VideoError", "adopt_file", "as_video_parts", "capability", "carries_video",
+__all__ = ["DEFAULT_SECONDS", "FPS", "FRAMES", "FRAMES_MOST", "MAX_SECONDS", "MAX_SIDE", "VIDEO",
+           "Clip", "Source", "VideoError", "adopt_file", "as_frames", "as_video_parts",
+           "capability", "carries_video", "clip_frames", "first_frame", "first_picture",
+           "frame_parts", "frames_in",
+           "frames_reason", "frames_sent", "frames_tokens", "note_refused", "sendable", "way",
            "clip_of", "clip_url", "cut", "digest_of", "discard_source", "estimate",
            "frame_size", "identity", "is_video", "keep", "message_tokens", "meta_of", "probe",
            "readable", "receive", "refusal", "request_url", "smart_resize", "source", "span",

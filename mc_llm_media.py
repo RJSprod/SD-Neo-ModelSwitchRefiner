@@ -253,6 +253,53 @@ def forgotten(meta: dict) -> str:
     return f"[A video was shown here{_where(meta)}. You kept no description of it.]"
 
 
+# ------------------------------------------------------ what a macro made --
+
+OUTPUT_RECORD = re.compile(r"^plus:(j[0-9a-f]{16}):(\d{1,3})$")
+"""What a macro made, as a thread numbers it (:data:`mc_plus_jobs.OUTPUT_PREFIX`)."""
+
+
+def made_by(key, kind: str, number: int) -> dict | None:
+    """What made ``@kind.number`` of ``key``'s thread when a macro did: ``{word, macro,
+    prompt}`` -- the prompt the model wrote for it as it ran, never the macro's literals,
+    which are the macro's and not the model's (2026-12-10: "when an image is attached,
+    so should be its prompt llm used to create it (not the literals)"). ``None`` for a
+    picture of yours, or one whose job is no longer kept."""
+    try:
+        import mc_plus_jobs
+    except Exception:
+        return None
+    for record in records_of(key, kind, int(number)):
+        match = OUTPUT_RECORD.match(str(record or ""))
+        if not match:
+            continue
+        job = mc_plus_jobs.get(match.group(1))
+        prompt = str((job or {}).get("prompt") or "").strip()
+        if not prompt:
+            continue
+        return {"word": f"@{kind}.{int(number)}", "macro": str(job.get("macro") or ""),
+                "prompt": prompt}
+    return None
+
+
+def made_line(made) -> str:
+    """The line a message's picture or video brings with it when a macro made it, in
+    every prompt the thread builds (:func:`as_sent`); ``""`` for anything else."""
+    if not isinstance(made, dict):
+        return ""
+    prompt = str(made.get("prompt") or "").strip()
+    if not prompt:
+        return ""
+    word = str(made.get("word") or "").strip() or "This picture"
+    macro = str(made.get("macro") or "").strip()
+    by = f" by @{macro}" if macro else " by a macro"
+    return f"[{word} was made{by} from this prompt: {prompt}]"
+
+
+def _joined(*lines) -> str:
+    return "\n".join(line for line in lines if line)
+
+
 def _with_words(message, prefix: str, keep_media: bool):
     """A copy of ``message`` with ``prefix`` before its words -- after the number a
     Conversation+ thread puts first -- and, unless ``keep_media``, no picture."""
@@ -279,8 +326,9 @@ def _with_words(message, prefix: str, keep_media: bool):
 def as_sent(key, history, spent: bool = False) -> list:
     """``history`` as every prompt of the thread sends it: the video your last message
     carries, with a line saying where it is in its video; every other video as what
-    the character wrote down about it, or a line saying one was there. Copies: the
-    thread's own messages are never changed.
+    the character wrote down about it, or a line saying one was there; and a picture
+    or video a macro made, with the prompt it was made from (:func:`made_line`).
+    Copies: the thread's own messages are never changed.
 
     ``spent`` treats the last message's video as a later message's: the prompt the
     thread's next message will begin with, read ahead after a description is written
@@ -293,18 +341,22 @@ def as_sent(key, history, spent: bool = False) -> list:
     going = None if spent else carried(history)
     shown = []
     for index, message in enumerate(history):
-        meta = None if getattr(message, "media_shown", False) else video_meta(message)
-        if meta is None:
+        if getattr(message, "media_shown", False):
             shown.append(message)
             continue
+        made = made_line(getattr(message, "made_from", None)) if _record(message) else ""
+        meta = video_meta(message)
+        if meta is None:
+            shown.append(_with_words(message, made, keep_media=True) if made else message)
+            continue
         if index == going:
-            shown.append(_with_words(message, header(meta), keep_media=True))
+            shown.append(_with_words(message, _joined(made, header(meta)), keep_media=True))
             continue
         found = description_for(character, message)
         words = (remembered(meta, found["text"],
                             again=getattr(message, "shown_as", "") == DESCRIPTION)
                  if found else forgotten(meta))
-        shown.append(_with_words(message, words, keep_media=False))
+        shown.append(_with_words(message, _joined(made, words), keep_media=False))
     return shown
 
 
@@ -466,7 +518,7 @@ def _cut_output(record: str):
     import mc_llm_video
     import mc_plus_jobs
 
-    match = re.match(r"^plus:(j[0-9a-f]{16}):(\d{1,2})$", record)
+    match = OUTPUT_RECORD.match(record)
     if not match:
         return None
     served = mc_plus_jobs.served(match.group(1), int(match.group(2)))
@@ -532,9 +584,12 @@ def listing(key) -> list:
     ``{name, kind, number, label, thumb, seconds, span, tokens, described, cut}``.
 
     ``thumb`` is a route the page asks with the conversation's key: a picture of
-    yours or a video's contact sheet (``mc_llm_attachments.serving_url``), a picture
-    a macro made (its card's route). A video a macro made that has not been shown
-    yet has no picture to show and no cost yet: it is cut when it is first sent."""
+    yours (``mc_llm_attachments.serving_url``), a picture a macro made (its card's
+    route), and for a video its first frame -- a clip's off its AVI (``?first=1``),
+    a video a macro made off its file (its card's route, ``?small=1``), 2026-12-10:
+    "can we get first frames as the thumb on @video so i can see what?". A video a
+    macro made that has not been shown yet has no cost yet: it is cut when it is
+    first sent."""
     import mc_llm_attachments
     import mc_llm_conversation_service as service
     import mc_llm_conversation_store as store_module
@@ -572,8 +627,9 @@ def listing(key) -> list:
             if not number:
                 continue
             found = described_for(character, record)
+            served = mc_llm_attachments.serving_url(record)
             put(VIDEO, number, index, label="Your video",
-                thumb=mc_llm_attachments.serving_url(record), seconds=meta.get("seconds"),
+                thumb=served + "?first=1" if served else "", seconds=meta.get("seconds"),
                 span=_span(meta), tokens=int(meta.get("tokens") or 0), cut=True,
                 described=_described_view(found))
         else:
@@ -590,7 +646,10 @@ def listing(key) -> list:
             if not number:
                 continue
             kind = IMAGE if output.get("kind") == "image" else VIDEO
-            put(kind, number, order, thumb=(output.get("url") or "") if kind == IMAGE else "")
+            url = str(output.get("url") or "")
+            # A video's thumbnail is its first frame: its card's small copy.
+            put(kind, number, order, thumb=url if kind == IMAGE else (
+                url + ("&" if "?" in url else "?") + "small=1" if url else ""))
             # What a macro made says so, though a message of yours sent it again.
             items[f"{kind}.{number}"]["label"] = "Made by @" + str(job.get("macro") or "a macro")
     shown = sorted(items.values(), key=lambda item: (-item["order"], -item["number"]))
