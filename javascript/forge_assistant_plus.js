@@ -512,6 +512,17 @@
             : keyOf(selection.character, selection.thread);
     }
 
+    /** Every picture, or the video, a draft carries, the first first
+     *  (forge_assistant_store.js: `attachment`, then `more`). */
+    function attachedTo(draft) {
+        return [draft.attachment].concat(draft.more || []).filter(Boolean);
+    }
+
+    /** What is said when a message would carry more pictures than the server
+     *  takes in one: the store refuses the ninth (2026-12-10, several pictures
+     *  in one message). */
+    const TOO_MANY_PICTURES = "A message carries at most 8 pictures.";
+
     /** "@image.3", "@video.2": what one of the thread's own is called. */
     function mediaWord(ref) {
         return "@" + (ref && ref.kind === "video" ? "video" : "image") + "." + (Number(ref && ref.number) || 0);
@@ -682,6 +693,10 @@
         const pictures = [];
         messages.forEach((row) => {
             if (row.plus_picture) pictures.push({number: Number(row.plus_picture), detail: "Your picture"});
+            // And the others of a message of several pictures, after the first.
+            (Array.isArray(row.plus_more) ? row.plus_more : []).forEach((number) => {
+                pictures.push({number: Number(number), detail: "Your picture"});
+            });
             if (row.plus_video) pictures.push({number: Number(row.plus_video), video: true, detail: "Your video"});
             (row.plus_jobs || []).forEach((id) => {
                 const job = jobs.get(id);
@@ -1261,67 +1276,77 @@
     //
     // A hold on a picture or video of the thread's -- what a card made, in the row of
     // Again's runs or full screen, or a picture of yours on your message -- attaches
-    // it to the next message of this place's conversation: the draft's attachment, as
-    // a picture from the paperclip is, but by its number (`ref`), so the server sends
-    // the thread's own copy and the prompt a macro made it from with it
-    // (mc_llm_conversation_ops, `media`). It is marked where it is drawn, and a second
-    // hold, or the composer's ✕, takes it off.
+    // it to the next message of this place's conversation: one of the draft's
+    // attachments, as a picture from the paperclip is, but by its number (`ref`), so
+    // the server sends the thread's own copy and the prompt a macro made it from with
+    // it (mc_llm_conversation_ops, `media`). A hold on another adds it beside the
+    // first (2026-12-10: the user asked for several pictures in one message), up to
+    // the most a message carries; a video goes alone. Each is marked where it is
+    // drawn, and a second hold on it, or its ✕ in the composer, takes it off.
 
-    /** What the draft carries now, when it is one of the thread's own: `{kind, number}`. */
-    Cards.prototype.attachedRef = function () {
+    /** What the draft carries now of the thread's own: every `{kind, number}`. */
+    Cards.prototype.attachedRefs = function () {
         const store = this.store();
-        if (!store || typeof store.draft !== "function" || !this.view) return null;
-        const draft = store.draft(draftKeyOf(this.view));
-        const found = draft && draft.attachment;
-        return found && found.ref && found.state !== "failed" ? found.ref : null;
+        if (!store || typeof store.draft !== "function" || !this.view) return [];
+        return attachedTo(store.draft(draftKeyOf(this.view))).filter((one) => one.ref).map((one) => one.ref);
     };
 
-    /** Attach `ref` -- `{kind, number}` -- to the next message, `media` its picture
-     *  or video where it is drawn and `made` what a macro made it from, or take it off
-     *  when it is the one attached. "attached", "taken off", or "" for nothing done. */
+    /** Attach `ref` -- `{kind, number}` -- to the next message, after what it carries
+     *  already, `media` its picture or video where it is drawn and `made` what a macro
+     *  made it from; or take it off when it is attached. A video takes the place of
+     *  everything attached, and a picture the place of a video, once you say so.
+     *  "attached", "taken off", or "" for nothing done. */
     Cards.prototype.attach = function (ref, media, made) {
         const store = this.store();
         const kind = ref && ref.kind === "video" ? "video" : "image";
         const number = Number(ref && ref.number) || 0;
         const word = mediaWord({kind, number});
-        if (!store || typeof store.setAttachment !== "function" || typeof store.draft !== "function"
+        if (!store || typeof store.addAttachment !== "function" || typeof store.draft !== "function"
             || !this.view) {
             this.tell("Nothing can be attached here.", "warn");
             return "";
         }
         const key = draftKeyOf(this.view);
-        const current = (store.draft(key) || {}).attachment || null;
-        if (current && current.ref && current.ref.kind === kind && Number(current.ref.number) === number) {
-            store.setAttachment(null, key);
+        const held = attachedTo(store.draft(key)).filter((one) => one.state !== "failed");
+        const same = held.find((one) => one.ref && one.ref.kind === kind && Number(one.ref.number) === number);
+        if (same) {
+            store.removeAttachment(same.localId, key);
             this.markAttached();
             this.tell(word + " is no longer attached to your next message.", "info");
             return "taken off";
         }
-        if (current && !current.ref && current.state !== "failed") {
-            if (!window.confirm("Replace what is already attached to this message?")) return "";
+        const replaced = kind === "video" ? held : held.filter((one) => one.kind === "video");
+        if (replaced.length) {
+            if (!window.confirm(kind === "video" ? "Replace what is already attached to this message?"
+                : "Replace the video already attached to this message?")) return "";
+            // An upload it replaces is given up the shell's own way.
             const shell = NS.shell;
-            if (shell && typeof shell.dropAttachment === "function") shell.dropAttachment(key, store);
-            else store.setAttachment(null, key);
+            if (shell && typeof shell.dropAttachment === "function") {
+                replaced.filter((one) => one.token).forEach((one) => shell.dropAttachment(key, store, one.localId));
+            }
         }
         const kept = made && typeof made === "object" && String(made.prompt || "").trim()
             ? {macro: String(made.macro || ""), prompt: String(made.prompt)} : null;
-        store.setAttachment({localId: newId(), state: "ready", ref: {kind, number},
-                             kind: kind === "video" ? "video" : "", name: word,
-                             preview: media ? thumbOf(media) : "", made: kept}, key);
+        if (!store.addAttachment({localId: newId(), state: "ready", ref: {kind, number},
+                                  kind: kind === "video" ? "video" : "", name: word,
+                                  preview: media ? thumbOf(media) : "", made: kept}, key)) {
+            this.tell(TOO_MANY_PICTURES, "info");
+            return "";
+        }
         this.markAttached();
         this.tell(word + " is attached to your next message.", "info");
         return "attached";
     };
 
-    /** The one attached marked wherever this place draws it, and nothing else. */
+    /** Every one attached marked wherever this place draws it, and nothing else. */
     Cards.prototype.markAttached = function () {
-        const ref = this.attachedRef();
-        const wanted = ref ? (ref.kind === "video" ? "video." : "image.") + (Number(ref.number) || 0) : "";
+        const wanted = new Set(this.attachedRefs().map((ref) =>
+            (ref.kind === "video" ? "video." : "image.") + (Number(ref.number) || 0)));
         this.drawnCards.forEach((entry) => {
             const card = entry && entry.node;
             if (!card || typeof card.querySelectorAll !== "function") return;
             Array.prototype.forEach.call(card.querySelectorAll("[data-media]"), (node) => {
-                const on = !!wanted && node.getAttribute("data-media") === wanted;
+                const on = wanted.has(node.getAttribute("data-media"));
                 if (node.classList.contains("is-attached") !== on) node.classList.toggle("is-attached", on);
             });
         });
@@ -1330,7 +1355,7 @@
                 this.figures.delete(figure);
                 return;
             }
-            markFigure(figure, !!wanted && !!entry && entry.name === wanted);
+            markFigure(figure, !!entry && wanted.has(entry.name));
         });
     };
 
@@ -2181,85 +2206,118 @@
         return true;
     };
 
-    /** Your picture's or video's name, as a message names it: @image.N, or @video.N
-     *  for a video, counted on its own (mc_llm_media). */
+    /** Your pictures' or video's names, as a message names them: @image.N for each
+     *  picture, in the order they are drawn -- the first's `plus_picture`, then the
+     *  others' `plus_more` -- or @video.N for a video, counted on its own
+     *  (mc_llm_media). A hold on a picture attaches it again, to the next message. */
     Cards.prototype.paintBadge = function (node, row, doc) {
         const video = Number(row.plus_video) || 0;
-        const number = video || Number(row.plus_picture) || 0;
-        if (!number) return this.unhold(node);
+        const kind = video ? "video" : "image";
+        const numbers = video ? [video]
+            : [Number(row.plus_picture) || 0].concat((Array.isArray(row.plus_more) ? row.plus_more : [])
+                .map((number) => Number(number) || 0));
+        if (!numbers.some(Boolean)) return this.unhold(node);
         const place = this.ask("holder", node, true);
         if (!place || !place.box) return false;
-        const text = (video ? "@video." : "@image.") + number;
-        let badge = place.box.querySelector(".badge");
         let moved = false;
-        if (!badge) {
-            badge = make(doc, "span", "badge");
-            place.box.appendChild(badge);
+        let badges = place.box.querySelector(".badges");
+        if (!badges) {
+            badges = make(doc, "div", "badges");
+            place.box.appendChild(badges);
             moved = true;
         }
-        if (badge.textContent !== text) {
-            badge.textContent = text;
-            badge.title = "Name this " + (video ? "video" : "picture") + " in a message as " + text
-                + "; hold it, or right-click it, to attach it to your next message";
-        }
-        // What a macro made it from, when a macro did (Message.made_from), folded.
-        if (this.paintMade(place.box, row.made, doc)) moved = true;
-        // A hold on the picture attaches it again, to the next message.
-        const figure = ownFigure(node, place);
-        if (figure) {
-            const ref = {kind: video ? "video" : "image", number};
-            this.figures.set(figure, {name: ref.kind + "." + number, ref, made: row.made || null});
+        const words = numbers.map((number) => (number ? "@" + kind + "." + number : ""));
+        const named = words.filter(Boolean);
+        const shown = Array.prototype.slice.call(badges.children);
+        named.forEach((text, at) => {
+            let badge = shown[at];
+            if (!badge) {
+                badge = make(doc, "span", "badge");
+                badges.appendChild(badge);
+                moved = true;
+            }
+            if (badge.textContent !== text) {
+                badge.textContent = text;
+                badge.title = "Name this " + (video ? "video" : "picture") + " in a message as " + text
+                    + "; hold it, or right-click it, to attach it to your next message";
+            }
+        });
+        shown.slice(named.length).forEach((badge) => {
+            badges.removeChild(badge);
+            moved = true;
+        });
+        // What a macro made each from, when a macro did (Message.made_from), folded.
+        const others = row.attachment && Array.isArray(row.attachment.more) ? row.attachment.more : [];
+        const made = [row.made || null].concat(others.map((one) => (one && one.made) || null));
+        if (this.paintMade(place.box, words.map((word, at) => ({word, made: made[at]})), doc,
+                           words.length > 1)) moved = true;
+        // A hold on each picture attaches it again, to the next message.
+        ownFigures(node, place).forEach((figure, at) => {
+            const number = numbers[at] || 0;
             const picture = figure.querySelector("img, video");
+            if (!number || !picture) return;
+            const ref = {kind, number};
+            this.figures.set(figure, {name: kind + "." + number, ref, made: made[at] || null});
             pressHolds(figure, () => {
                 const found = this.figures.get(figure);
                 if (found) this.attach(found.ref, picture, found.made);
             });
-            if (picture) {
-                attachers.set(picture, {
-                    word: text,
-                    attach: () => {
-                        const found = this.figures.get(figure);
-                        return found ? this.attach(found.ref, picture, found.made) : "";
-                    },
-                    attached: () => figure.hasAttribute("data-attached"),
-                });
-            }
-        }
+            attachers.set(picture, {
+                word: words[at],
+                attach: () => {
+                    const found = this.figures.get(figure);
+                    return found ? this.attach(found.ref, picture, found.made) : "";
+                },
+                attached: () => figure.hasAttribute("data-attached"),
+            });
+        });
         return moved;
     };
 
-    /** Under a picture of yours a macro made: "Made by @krea.cat", folded, with the
-     *  prompt it was made from. True when it was drawn or taken out. */
-    Cards.prototype.paintMade = function (box, made, doc) {
-        let fold = box.querySelector(".made");
-        const prompt = made && typeof made === "object" ? String(made.prompt || "").trim() : "";
-        if (!prompt) {
-            if (!fold) return false;
+    /** Under your pictures a macro made: "Made by @krea.cat", folded, with the prompt
+     *  each was made from -- for a message of several (`several`), each named first.
+     *  `entries` are `{word, made}`, one a picture. True when a fold was drawn or
+     *  taken out. */
+    Cards.prototype.paintMade = function (box, entries, doc, several) {
+        const wanted = entries.map((entry) => {
+            const made = entry.made;
+            const prompt = made && typeof made === "object" ? String(made.prompt || "").trim() : "";
+            if (!prompt) return null;
+            const head = (several && entry.word ? entry.word + " \u00b7 " : "")
+                + "Made by " + (made.macro ? "@" + made.macro : "a macro");
+            return {head, prompt};
+        }).filter(Boolean);
+        const folds = Array.prototype.filter.call(box.children, (child) => child.classList.contains("made"));
+        let moved = false;
+        wanted.forEach((one, at) => {
+            let fold = folds[at];
+            const mark = JSON.stringify([one.head, one.prompt]);
+            if (fold && fold.dataset.made === mark) return;
+            if (!fold) {
+                fold = make(doc, "details", "made");
+                box.appendChild(fold);
+                moved = true;
+            }
+            while (fold.firstChild) fold.removeChild(fold.firstChild);
+            fold.dataset.made = mark;
+            fold.appendChild(make(doc, "summary", "", one.head));
+            fold.appendChild(make(doc, "div", "made-prompt", one.prompt));
+            fold.title = "The prompt it was made from goes with it to the model";
+        });
+        folds.slice(wanted.length).forEach((fold) => {
             box.removeChild(fold);
-            return true;
-        }
-        const head = "Made by " + (made.macro ? "@" + made.macro : "a macro");
-        if (fold && fold.dataset.made === JSON.stringify([head, prompt])) return false;
-        const drawnBefore = !!fold;
-        if (!fold) {
-            fold = make(doc, "details", "made");
-            box.appendChild(fold);
-        }
-        while (fold.firstChild) fold.removeChild(fold.firstChild);
-        fold.dataset.made = JSON.stringify([head, prompt]);
-        fold.appendChild(make(doc, "summary", "", head));
-        fold.appendChild(make(doc, "div", "made-prompt", prompt));
-        fold.title = "The prompt it was made from goes with it to the model";
-        return !drawnBefore;
+            moved = true;
+        });
+        return moved;
     };
 
-    /** The picture a message of yours shows: its own figure, never one of the cards'. */
-    function ownFigure(node, place) {
-        if (!node || typeof node.querySelectorAll !== "function") return null;
-        const figures = Array.prototype.slice.call(node.querySelectorAll("figure"));
-        return figures.find((figure) => !(place && place.box && place.box.contains(figure))
-            && !(place && place.host && place.host.contains && place.host.contains(figure))
-            && figure.querySelector("img, video")) || null;
+    /** The pictures a message of yours shows, in the order they are drawn: its own
+     *  figures, never one of the cards'. */
+    function ownFigures(node, place) {
+        if (!node || typeof node.querySelectorAll !== "function") return [];
+        return Array.prototype.filter.call(node.querySelectorAll("figure"), (figure) =>
+            !(place && place.box && place.box.contains(figure))
+            && !(place && place.host && place.host.contains && place.host.contains(figure)));
     }
 
     Cards.prototype.card = function (job, doc) {
@@ -2374,6 +2432,13 @@
             act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
         } else if (isOver(job) && job.state !== "gone" && !job.starting) {
             act("again", "Again", "Run it once more, with the prompt it ran");
+            // A new prompt from the same place in the conversation, with a new seed
+            // (2026-12-10: "I want for the exact same message to generate a brand new
+            // prompt"): the conversation is set aside for that moment and brought back.
+            if (canReroll(job)) {
+                act("reroll", "Re-roll prompt", "Write its prompt again from the same place in the "
+                    + "conversation, with a new seed, and run it. The conversation is read again after.");
+            }
         }
         if (acts.firstChild) card.appendChild(acts);
         return card;
@@ -2576,13 +2641,18 @@
         });
     };
 
-    /** A Forge run's progress and live preview, painted into its card in place. */
+    /** A Forge run's progress and live preview, painted into its card in place -- and a
+     *  WanGP video's, or a re-rolled prompt's reading, from the job's own `progress`. */
     Cards.prototype.paintLive = function (id) {
         const entry = this.drawnCards.get(id);
         const card = entry && entry.node;
         if (!card) return;
         const live = this.live.get(id);
         const job = this.jobs.get(id);
+        if (job && job.progress && !isOver(job)) {
+            this.paintProgress(card, job);
+            return;
+        }
         const running = !!job && job.state === "running";
         const meter = card.querySelector(".job-meter");
         const media = card.querySelector(".job-media");
@@ -2615,6 +2685,23 @@
         }
     };
 
+    /** A job's own progress in its card: the bar filled to its share -- or moving, while
+     *  only the time is known -- and the line that says how far. */
+    Cards.prototype.paintProgress = function (card, job) {
+        const progress = job.progress || {};
+        const meter = card.querySelector(".job-meter");
+        if (meter) {
+            const known = typeof progress.fraction === "number";
+            meter.hidden = false;
+            meter.classList.toggle("waiting", !known);
+            const width = known ? Math.round(Math.min(Math.max(progress.fraction, 0), 1) * 1000) / 10 + "%" : "";
+            if (meter.firstChild.style.width !== width) meter.firstChild.style.width = width;
+        }
+        const state = card.querySelector(".job-state");
+        const text = progressWords(job);
+        if (state && text && state.textContent !== text) state.textContent = text;
+    };
+
     /** Run, Not now, Cancel or Again, pressed on a card. */
     Cards.prototype.act = function (id, action) {
         const job = this.jobs.get(id);
@@ -2633,7 +2720,7 @@
         return api("/jobs/" + encodeURIComponent(id) + "/" + action, {json: body}).then((found) => {
             if (action === "run") this.edits.delete(id);
             if (found && found.job) this.mergeJob(found.job);
-            if (action === "again" && found && found.job && found.job.id) {
+            if ((action === "again" || action === "reroll") && found && found.job && found.job.id) {
                 // A run of the same call: shown on its card at once, before the
                 // reply is read again with it.
                 const call = String(found.job.call || job.call || id);
@@ -2641,9 +2728,9 @@
                 if (added.indexOf(found.job.id) === -1) added.push(found.job.id);
                 this.added.set(call, added);
             }
-            if (action === "again" || action === "dismiss") this.afterJob();
+            if (action === "again" || action === "reroll" || action === "dismiss") this.afterJob();
             this.paint();
-            if ((action === "again" || action === "run") && this.view) {
+            if ((action === "again" || action === "reroll" || action === "run") && this.view) {
                 this.busyByKey.set(viewKey(this.view), true);
                 this.schedule();
             }
@@ -2688,10 +2775,40 @@
         return line;
     }
 
-    /** What a card was drawn from: a card is made again when this changes. */
+    /** Whether a job's prompt can be written again: one the model wrote, not a fixed one. */
+    function canReroll(job) {
+        return !!job && !job.fixed && job.wrote !== "fixed";
+    }
+
+    /** A time as a clock: "0:42", "12:05". */
+    function clock(seconds) {
+        const whole = Math.max(Math.round(Number(seconds) || 0), 0);
+        return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+    }
+
+    /** What a job's progress says on its card: a re-roll's own line while its prompt is
+     *  written again; WanGP's steps, its status, the share and the time otherwise --
+     *  "Step 12 of 30 · Denoising · 40% · 0:42, about 1:03 left". */
+    function progressWords(job) {
+        const progress = (job && job.progress) || {};
+        if (job.state === "writing") return String(job.status || "");
+        const parts = [];
+        if (progress.steps) parts.push("Step " + progress.step + " of " + progress.steps);
+        if (progress.text) parts.push(String(progress.text));
+        if (typeof progress.fraction === "number") parts.push(Math.round(progress.fraction * 100) + "%");
+        if (typeof progress.elapsed === "number") {
+            parts.push(clock(progress.elapsed) + (typeof progress.left === "number"
+                ? ", about " + clock(progress.left) + " left" : ""));
+        }
+        return parts.length ? parts.join(" \u00b7 ") : String(job.status || "");
+    }
+
+    /** What a card was drawn from: a card is made again when this changes. Its progress,
+     *  and the line that goes with it, are painted into the card it has (`paintLive`). */
     function cardKey(job) {
         const literals = literalsOf(job);
-        return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.status || "", job.error || "",
+        return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.progress ? "" : job.status || "",
+                               job.error || "",
                                job.prompt || "", job.note || "", literals.positive, literals.negative,
                                batchWords(job), (job.outputs || []).map((output) => output.url || "")]);
     }
@@ -2961,6 +3078,8 @@
             const file = make(doc, "input", "file");
             file.type = "file";
             file.accept = "image/*,video/*";
+            // Several pictures at once go with one message (`pickFiles`).
+            file.multiple = true;
             file.hidden = true;
             composer.insertBefore(clip, nodes.input);
             composer.appendChild(file);
@@ -2986,16 +3105,17 @@
                 nodes.file.click();
             });
             this.on(nodes.file, "change", () => {
-                const picked = nodes.file.files && nodes.file.files[0];
+                const picked = Array.prototype.slice.call(nodes.file.files || []);
                 nodes.file.value = "";
-                if (!picked) return;
+                if (!picked.length) return;
                 const shell = NS.shell;
-                if (!shell || typeof shell.picked !== "function") {
+                if (!shell || typeof shell.pickFiles !== "function") {
                     this.tell("The Forge Assistant did not load, so nothing can be attached here.", "warn");
                     return;
                 }
-                // Into this room's draft, which is its own store's.
-                shell.picked(picked, this.store());
+                // Into this room's draft, which is its own store's, and what happened
+                // said on its own line.
+                shell.pickFiles(picked, this.store(), (words, kind) => this.tell(words, kind));
             });
             // The @ list: read on every key and every move of the caret, and its
             // keys taken before the composer's Enter, which would send.
@@ -3626,6 +3746,8 @@
         ".jobs { display: flex; flex-direction: column; gap: 8px; margin-top: 0.6em; }",
         ".jobs, .jobs * { box-sizing: border-box; }",
         ".jobs[hidden], .jobs [hidden] { display: none !important; }",
+        // Your pictures' numbers, a badge a picture, in a row (2026-12-10: several pictures in one message).
+        ".badges { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 4px; }",
         ".badge { align-self: flex-start; display: inline-block; padding: 1px 8px; border-radius: 999px;",
         "  font-size: 0.8em; border: 1px solid var(--border-color-primary, currentColor);",
         "  color: var(--body-text-color-subdued, inherit); }",
@@ -3679,6 +3801,10 @@
         ".job-meter { position: relative; height: 3px; border-radius: 3px; overflow: hidden;",
         "  background: var(--border-color-primary, transparent); }",
         ".job-fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",
+        // Only the time is known (a WanGP that reports no steps): a short bar that moves.
+        ".job-meter.waiting .job-fill { width: 30%; animation: mc-plus-meter 1.6s ease-in-out infinite; }",
+        "@keyframes mc-plus-meter { from { transform: translateX(-100%); } to { transform: translateX(340%); } }",
+        "@media (prefers-reduced-motion: reduce) { .job-meter.waiting .job-fill { animation: none; } }",
         ".job-error { font-size: 0.88em; color: var(--color-orange-600, inherit); }",
         ".job-acts { display: flex; flex-wrap: wrap; gap: 6px; }",
         ".job-act { min-height: 30px; padding: 2px 14px; font: inherit; font-size: 0.9em; color: inherit;",
@@ -3894,7 +4020,12 @@
                 extras.push(macro.size.mode === "picture" ? "Its picture's shape at " + macro.size.width
                     + "×" + macro.size.height + "'s area" : macro.size.width + "×" + macro.size.height);
             }
-            if (macro.loras && macro.loras.length) extras.push(macro.loras.length + " LoRA" + (macro.loras.length === 1 ? "" : "s"));
+            if (macro.loras && macro.loras.length) {
+                // "2 LoRAs, 1 scheduled": a WanGP LoRA whose strength changes by phase or step.
+                const scheduled = macro.loras.filter((item) => /[,;:]/.test(String(item.multiplier || ""))).length;
+                extras.push(macro.loras.length + " LoRA" + (macro.loras.length === 1 ? "" : "s")
+                    + (scheduled ? ", " + scheduled + " scheduled" : ""));
+            }
             const literal = macro.literals || {};
             const sides = [literal.positive ? "in front" : "", literal.negative ? "after" : ""].filter(Boolean);
             if (sides.length) extras.push("Literal " + sides.join(" and "));
@@ -4182,13 +4313,29 @@
             loraName.value = String((item && item.name) || "");
             loraName.placeholder = "LoRA name, as its tag writes it";
             loraName.setAttribute("aria-label", "LoRA name");
-            const weight = docMake("input", "mc-plus-number mc-plus-lora-weight");
-            weight.type = "number";
-            weight.step = "0.05";
-            weight.min = "-10";
-            weight.max = "10";
-            weight.value = String(item && item.weight !== undefined ? item.weight : 1);
-            weight.setAttribute("aria-label", "Weight");
+            // A WanGP LoRA's strength is WanGP's own token: one number, or a schedule --
+            // a strength per guidance phase (1;0.5), per step (1,0.8,0.6), per step in each
+            // phase (1,0.8;0.7,0.5) -- as the user's WanGP plugin writes it.
+            const scheduled = model.target === "wangp";
+            const weight = docMake("input", "mc-plus-number mc-plus-lora-weight"
+                + (scheduled ? " mc-plus-lora-schedule" : ""));
+            if (scheduled) {
+                weight.type = "text";
+                weight.spellcheck = false;
+                weight.value = String(item && item.multiplier ? item.multiplier
+                    : item && item.weight !== undefined ? item.weight : 1);
+                weight.placeholder = "1, or 1;0.5, or 1,0.8,0.6";
+                weight.title = "One strength, or WanGP's schedule: 1;0.5 a strength per phase, "
+                    + "1,0.8,0.6 one per step, 1,0.8;0.7,0.5 per step in each phase";
+                weight.setAttribute("aria-label", "Strength or schedule");
+            } else {
+                weight.type = "number";
+                weight.step = "0.05";
+                weight.min = "-10";
+                weight.max = "10";
+                weight.value = String(item && item.weight !== undefined ? item.weight : 1);
+                weight.setAttribute("aria-label", "Weight");
+            }
             const drop = docButton("mc-plus-lora-drop", "Remove", "Take this LoRA out");
             drop.addEventListener("click", () => {
                 row.parentNode.removeChild(row);
@@ -4239,8 +4386,17 @@
             const items = [];
             Array.prototype.forEach.call(loras.querySelectorAll(".mc-plus-lora"), (row) => {
                 const loraName = row.querySelector(".mc-plus-lora-name").value.trim();
-                const weight = Number(row.querySelector(".mc-plus-lora-weight").value);
-                if (loraName) items.push({name: loraName, weight: isFinite(weight) ? weight : 1});
+                const field = row.querySelector(".mc-plus-lora-weight");
+                if (!loraName) return;
+                if (field.classList.contains("mc-plus-lora-schedule")) {
+                    // Kept as written; the server reads it as WanGP does and says when it cannot.
+                    const token = field.value.replace(/\s+/g, "") || "1";
+                    const first = Number(token.split(/[,;:]/)[0]);
+                    items.push({name: loraName, weight: isFinite(first) ? first : 1, multiplier: token});
+                } else {
+                    const weight = Number(field.value);
+                    items.push({name: loraName, weight: isFinite(weight) ? weight : 1});
+                }
             });
             const body = {
                 name: name.value.trim().replace(/^@/, "").toLowerCase(),

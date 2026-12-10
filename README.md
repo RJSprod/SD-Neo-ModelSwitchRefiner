@@ -3781,6 +3781,18 @@ first one since Forge started and stayed, hidden, for the next message to carry
 again (the CLAUDE.md trap *Gradio takes the value out of the update it is
 handed*).
 
+**Several pictures in one message** (2026-12-10: "I can upload multiple by attach, or
+@image to select from gallery"). A message carries up to eight pictures, or one video
+alone. In the Forge Assistant's panel, the WanGP studio and Conversation+'s room, the
+paperclip picks several at once and a paste takes every picture it carries. Each is
+added after those already attached and drawn beside the first with a ✕ of its own.
+Send stays greyed until every one has arrived, and one that failed holds the message
+until its ✕ takes it off. LLM Studio's paperclip still holds one: name the others in
+the message (`@image.N`), and the @image list picks several. They go in that order --
+uploaded, then held, then named -- each numbered in the thread and charged in the window
+as a picture is. Under *The last one* the message with the newest pictures shows them
+all. A ninth is refused in a sentence, and so is a video beside anything else.
+
 A picture that has been sent is **kept**, and kept where you can find it:
 
 ```
@@ -4005,23 +4017,48 @@ the thread's life, and a branch keeps its thread's numbers.
 
 Type **@media** in a conversation's message box — LLM Studio's, the Forge
 Assistant's panel's, the WanGP studio's or Conversation+'s room — and a list opens
-over the box with the thread's pictures and videos, newest first, each with its
+over the box with the thread's pictures and videos, the oldest at the top and the
+newest at the bottom, next to the box, where the list opens, on the newest
+(2026-12-10: "its should be newest on bottom, oldest on top"). Each has its
 picture — a video's first frame, with ▶ over it (2026-12-10: "can we get first
 frames as the thumb on @video so i can see what?") — its name and what it is: *Your picture*, *Your video · 20 s, 0:00–0:20 ·
 described*, *Made by @krea.cat* (2026-12-09: "something like @media where I can
 see a list of media, that way I can choose to insert media from the current
 conversation as apart of current reply"). **@image** lists the pictures alone and
-**@video** the videos alone, and a number begun after the dot narrows the list.
-↑ and ↓ move through it, Enter or Tab puts the chosen name in the message and
-Escape closes it; a press on a row does the same, and an Enter taken by the list
-never sends the message. A described video's row has **Watch again**, which puts
-in `@video.N.again`. The list is asked for when it opens and kept for four
-seconds; nothing is held open.
+**@video** the videos alone, and a number begun after the dot narrows the list,
+which then opens on the newest of those. ↑ moves to the older and ↓ to the newer.
+The list is asked for when it opens and kept for four seconds; nothing is held
+open.
 
-A message with no picture or video of its own that names one is sent **with it**,
-as though it were attached again: the first one it names, since a message shows
-the model one picture or one video. `@image.3` is that picture. `@video.2` is that
-video — shown to the model, or what the character wrote down about it when it
+**List** and **Grid**, at the list's head, choose how it is drawn, and the browser
+keeps the choice (2026-12-10: "option to not only list view, but gallery thumbs
+with scrubber style we talk about"). The list is a row each, with what each one
+is. The grid is the pictures alone, square, as many to a row as fit — four in the
+panel — each name under its picture and what it is when the mouse rests on it; ←
+and → move a picture and ↑ and ↓ a row, those keys the grid's while it is open.
+While the grid holds more than it shows, a scrubber runs down its right side, as
+the Clipboard's does along its strip: the handle is as tall as the share in view
+and sits where the view is, a drag on it moves the grid and says which pictures
+are in view while it is held — *12–20 of 30* — and a press on the rail takes the
+handle there.
+
+Several can be chosen in one go (2026-12-10: "I can upload multiple by attach, or
+@image to select from gallery"). A press on a row, or Enter, puts its name in the
+message and leaves the list open, the row ticked — in the grid, a tick and a ring
+on the picture — and the next one chosen goes after it; a second press on a ticked
+row takes its name back out. Enter on a ticked row, Tab (which puts in the row it
+is on first), Escape, a tap outside, or typing on puts the list away, and opened
+again it ticks what the message already names. An Enter taken by the list never
+sends the message. A described video's row has **Watch again**, which puts in
+`@video.N.again` — on a video already named, it makes that name `.again`, and on
+one named so, it takes the name back out.
+
+A message that names a picture is sent **with it**, as though it were attached
+again: every picture it names, in order, after the ones it carries of its own, up
+to eight (2026-12-10: "I can upload multiple by attach, or @image to select from
+gallery"). `@image.3` is that picture. A video goes alone: a message with nothing of
+its own whose first name is a video is sent with that video, and a video named
+after anything else stays words. `@video.2` is that video — shown to the model, or what the character wrote down about it when it
 has — and `@video.2.again` has it **watched again**, and written down again, over
 what was written (2026-12-09: "some sort of operation that I could do in line
 that says reanalyze this rather than using the existing description"). A video a
@@ -5220,8 +5257,10 @@ a second, or right-click it, and it goes with your next message -- in Conversati
 the Forge Assistant's panel and the WanGP studio, in full screen and in the row
 above, and on a picture of yours. It is outlined in the accent, and the composer
 names it (*@image.3*, *Attached: @image.3*) with its picture beside it. Hold it
-again, or press the composer's ✕, to take it off. A message carries one: another
-held replaces it, and one replacing a picture you uploaded asks first. A press that
+again, or press its ✕ in the composer, to take it off. Another held goes beside it,
+up to eight pictures a message, beside any you uploaded too. A video goes alone:
+holding one asks before it replaces what is attached, and a picture held while a
+video is attached asks before it replaces the video. A press that
 moves is a swipe or a scroll, a double tap is still full screen, and the browser's
 own menu never shows. It goes by its number: the server sends its own copy, as for a
 named one, and nothing is typed into your message.
@@ -5244,6 +5283,40 @@ WanGP macro makes one video a run, whatever they say. A card says its batch (*4 
 are the batch's alone -- the grid Forge can put in front of them, and anything a
 script adds after them, are left out -- and they are numbered in a row, which the
 model reads as one range: *[@image.5 to @image.12 made by @krea.cat]*.
+
+**LoRA schedules in a WanGP macro** (2026-12-10). A WanGP macro keeps each LoRA's
+strength as WanGP writes it: one number, a strength a guidance phase (`1;0.5`), one a
+step (`1,0.8,0.6`), one a step in each phase (`1,0.8;0.7,0.5`), or branches with `:`
+-- as your Wan2GP plugin writes them (2026-12-10: "need my macro to support step wise
+scheduling"). The macro's editor has a text field for it where a Forge macro has a
+number, and **Macros…** says *2 LoRAs, 1 scheduled*. While a macro's LoRAs are its
+snapshot's own, a run hands WanGP none of them, and WanGP runs the multipliers it
+recorded exactly; once you change one, every LoRA goes with its own token. Until
+then every run flattened a schedule to its first strength: a macro taken before has
+its snapshot's schedule back wherever its strength is still that schedule's first
+number. Forge's LoRAs keep one weight, since Forge has no strength a step. Needs
+Mini Paint NEO's update ([docs/28 §23](docs/28-conversation-plus.md)).
+
+**Re-roll prompt** (2026-12-10). A finished card whose prompt the model wrote has
+**Re-roll prompt** beside Again: the same message, the same conversation up to it,
+a new prompt with a new seed, and a new run with it (2026-12-10: "I want for the
+exact same message to generate a brand new prompt"). A prompt the reply's call
+carried is written again from the reply's own words up to that call, so the model
+writes on where it wrote it; one the macro's guide wrote is asked of the guide
+again. A fixed prompt has nothing to re-roll. llama-server's cache holds the
+conversation, and reading it up to that reply sets it aside, so it is said where
+it happens: the card says *Re-rolling its prompt: setting the conversation aside,
+reading it up to this call…* with how far, then *writing it again…*; afterwards
+the conversation is read again in the background, and every status line says
+*Bringing the conversation back after the re-roll…* with how far. A message sent
+meanwhile waits for it, and says so ([docs/28 §24](docs/28-conversation-plus.md)).
+
+**How far it has got.** A Forge macro's card shows Forge's progress and its live
+preview. A WanGP macro's card shows WanGP's, while WanGP makes the video: *Step 12
+of 30 · Denoising · 40% · 0:42, about 1:03 left*, over a bar that fills, or moves
+while WanGP has said no share; nothing while the job waits in WanGP's queue. It needs
+Mini Paint NEO's bridge 1.22.0, reinstalled from the WanGP tab once; an older bridge
+shows WanGP's stage alone, as before ([docs/28 §25](docs/28-conversation-plus.md)).
 
 **Saving.** A picture a card made has the gallery's two buttons: at its top left
 **⬇ Download**, or **⬇ Folder** when the Gallery Quadrant saves to a folder

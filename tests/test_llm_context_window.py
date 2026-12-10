@@ -109,7 +109,7 @@ class Updates:
         self.scheduled = []
         monkeypatch.setattr(cache_update, "warm", lambda: True)
         monkeypatch.setattr(cache_update, "schedule",
-                            lambda key, build: self.scheduled.append((key, build)) or True)
+                            lambda key, build, said="": self.scheduled.append((key, build)) or True)
 
 
 def send(conversation, text, operation_id):
@@ -251,7 +251,7 @@ class TestAfterAReply:
         scheduled = []
         monkeypatch.setattr(cache_update, "warm", lambda: False)
         monkeypatch.setattr(cache_update, "schedule",
-                            lambda key, build: scheduled.append(key) or True)
+                            lambda key, build, said="": scheduled.append(key) or True)
 
         send(conversation, "go on", "s-1")
 

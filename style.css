@@ -4496,6 +4496,19 @@
     object-fit: contain;
 }
 
+/* A message of several pictures: side by side, smaller, wrapping. */
+#mc-llm-studio .mc-llm-transcript .mc-llm-attached-many {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35em;
+    margin: 0 0 0.5em;
+}
+#mc-llm-studio .mc-llm-transcript .mc-llm-attached-many img.mc-llm-attached {
+    margin: 0;
+    max-height: 9em;
+    max-width: min(48%, 12em);
+}
+
 #mc-llm-studio .mc-llm-composer {
     align-items: end;
     flex-wrap: nowrap;
@@ -11003,6 +11016,26 @@
     opacity: 0.85;
 }
 
+/* A message of several pictures (2026-12-10: the user asked for several
+   pictures in one message): every one in a row under its words, the first
+   first, each smaller than a message's one picture so the row stays a row. */
+.forge-assistant-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4em;
+    margin: 0.4em 0 0;
+}
+
+.forge-assistant-attachments > .forge-assistant-attachment {
+    flex: 0 1 auto;
+    max-width: calc(50% - 0.2em);
+    margin: 0;
+}
+
+.forge-assistant-attachments > .forge-assistant-attachment img {
+    max-height: 160px;
+}
+
 /* A message with actions is tapped to show them, and says so: a pointer over
    it, a ring when the keyboard is on it, and the accent on its border while
    its row is open -- so which message a button belongs to is never a guess.
@@ -11490,6 +11523,75 @@
     overflow-y: auto;
     white-space: pre-wrap;
     color: var(--body-text-color, inherit);
+}
+
+/* The pictures after the first the next message carries, on a line of their
+   own under it: each a small thumbnail with a ✕ of its own in its corner,
+   dimmed while it uploads and ringed when its upload failed, what happened in
+   its title (2026-12-10, several pictures in one message). */
+.forge-assistant-chip:has(.forge-assistant-chip-more) {
+    flex-wrap: wrap;
+}
+
+.forge-assistant-chip-more {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: 0.4em;
+    min-width: 0;
+}
+
+.forge-assistant-chip-extra {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    border-radius: var(--radius-sm, 6px);
+}
+
+.forge-assistant-chip-extra-thumb {
+    display: block;
+    width: 40px;
+    height: 40px;
+    object-fit: cover;
+    border-radius: var(--radius-sm, 6px);
+}
+
+.forge-assistant-chip-extra-name {
+    max-width: 8em;
+    /* Room on the right for its ✕: 20 pixels, 2 in from the corner, and 2 of air. */
+    padding: 0 24px 0 0.4em;
+    overflow: hidden;
+    font-size: 0.85em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.forge-assistant-chip-extra[data-state="uploading"] .forge-assistant-chip-extra-thumb {
+    opacity: 0.5;
+}
+
+.forge-assistant-chip-extra[data-state="failed"] {
+    outline: 2px solid var(--error-text-color, var(--color-accent, currentColor));
+    outline-offset: 1px;
+}
+
+.forge-assistant-chip-extra-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 20px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--border-color-primary);
+    border-radius: 50%;
+    background: var(--background-fill-primary, var(--body-background-fill, Canvas));
+    color: inherit;
+    font: inherit;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
 }
 
 /* What else the next message carries. What Auto Attach takes on Send, over
@@ -15984,6 +16086,11 @@ div.form > div.mc-lv-launch {
 .mc-sheet-plus .mc-plus-lora { align-self: stretch; }
 .mc-sheet-plus .mc-plus-lora .mc-plus-lora-name { flex: 1 1 14em; min-width: 0; }
 .mc-sheet-plus .mc-plus-lora .mc-plus-lora-weight { width: 6em; }
+/* A WanGP LoRA's schedule (1,0.8;0.7,0.5) is read whole: wider, in figures of one width. */
+.mc-sheet-plus .mc-plus-lora .mc-plus-lora-schedule {
+    width: 11em;
+    font-variant-numeric: tabular-nums;
+}
 .mc-sheet-plus .mc-plus-by { color: var(--body-text-color-subdued, inherit); }
 /* A macro's settings, as PNG Info would show them, each with the model's tick. */
 .mc-sheet-plus .mc-plus-settings {

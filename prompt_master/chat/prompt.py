@@ -230,13 +230,24 @@ def clean_reply(text: str, character: Character, persona: Persona) -> str:
     return reply
 
 
+def _more(message: Message) -> list[str]:
+    """A message's second and later pictures as read back for the request
+    (``Message.more_urls``): none until a reader has read them."""
+    return [url for url in (getattr(message, "more_urls", None) or ()) if url]
+
+
 def _content(message: Message, text: str, keep_image: bool) -> Any:
-    """The multimodal shape llama-server takes: the image part, then the text."""
+    """The multimodal shape llama-server takes: the image parts, then the text.
+    A message with several pictures carries every one of them, in order."""
     if keep_image and message.image:
-        return [{"type": "image_url", "image_url": {"url": message.image}},
-                {"type": "text", "text": text or "(no text)"}]
+        parts = [{"type": "image_url", "image_url": {"url": url}}
+                 for url in [message.image] + _more(message)]
+        return parts + [{"type": "text", "text": text or "(no text)"}]
     if message.image and not keep_image:
-        note = IMAGE_NOTE.format(name=message.image_name or "attached")
+        names = [message.image_name or "attached"] + [
+            str(entry.get("name") or "attached")
+            for entry in (getattr(message, "more_images", None) or ()) if isinstance(entry, dict)]
+        note = " ".join(IMAGE_NOTE.format(name=name) for name in names)
         return f"{note}\n{text}".strip()
     return text
 
@@ -255,10 +266,11 @@ def _tokens(text: str) -> int:
 
 def _cost(message: Message, still: bool = False) -> int:
     """What a message costs the window, in characters. A still is charged
-    :data:`IMAGE_TOKENS`; a picture carried as a note costs its note."""
+    :data:`IMAGE_TOKENS`, each one of several; a picture carried as a note costs its
+    note."""
     extra = 0
     if message.image:
-        extra = int(IMAGE_TOKENS * CHARS_PER_TOKEN) if still \
+        extra = int(IMAGE_TOKENS * CHARS_PER_TOKEN) * (1 + len(_more(message))) if still \
             else len(IMAGE_NOTE.format(name=message.image_name or "attached")) + 1
     return len(message.text) + 32 + extra
 

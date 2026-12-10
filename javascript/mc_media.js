@@ -11,8 +11,11 @@
  *
  *   window.mcMedia.attach(box, {whose})    typing @media, @image or @video in
  *                                          `box` lists the thread's pictures and
- *                                          videos; a choice puts its name there
+ *                                          videos, the newest at the bottom, as
+ *                                          rows or a grid; each one chosen puts
+ *                                          its name there, several in one go
  *   window.mcMedia.query(value, caret)     the @media word before the caret
+ *   window.mcMedia.named(text)             the pictures and videos text names
  *   window.mcMedia.sawFold(doc, saw, opts) "What <character> saw", folded, with
  *                                          Edit and Delete
  *   window.mcMedia.editDescription(id, o)  the description on the pop-over
@@ -43,10 +46,26 @@ window.mcMedia = window.mcMedia || (function () {
     const ROWS_MOST = 40;
     const CONFIRM_MS = 4000;
     const CLASS = "mc-media";
+    // The list as rows, or as a grid of pictures with a scrubber down its side,
+    // as this browser last chose.
+    const VIEW_KEY = "mc-media:view";
+    const LIST = "list";
+    const GRID = "grid";
+    const VIEWS = [
+        {name: LIST, label: "List", title: "Show them as a list, with what each one is"},
+        {name: GRID, label: "Grid", title: "Show them as pictures, with a scrubber down the side"},
+    ];
+    // The scrubber's least handle: a target, not a sliver (Mini Paint NEO's Clipboard's).
+    const SCRUB_MIN_HANDLE = 32;
 
     /** The word being typed: `@media`, `@image` or `@video`, and the start of a
      *  number after it -- after a space, a bracket or a quote, or at the start. */
     const WORD = /(^|[\s(\[{"'“‘])@(media|image|video)(?:\.(\d{0,4}))?$/i;
+
+    /** A picture or video named in a message, as the server reads one
+     *  (mc_llm_media.REFERENCE): `@image.3`, `@video.2`, `@video.2.again`, not
+     *  inside a word or an address. */
+    const NAMED = /(^|[^\w@.\/-])@(image|video)\.(\d{1,4})(\.again)?(?!\w)/i;
 
     // -- the server --------------------------------------------------------- //
 
@@ -192,7 +211,8 @@ window.mcMedia = window.mcMedia || (function () {
     }
 
     /** The items a word lists: both kinds for @media, one for @image or @video,
-     *  and a number begun after the dot. */
+     *  and a number begun after the dot -- the newest few, newest first, as the
+     *  server sends them (the list draws them the other way up). */
     function matching(items, found) {
         if (!found) return [];
         return (items || []).filter((item) => {
@@ -221,19 +241,47 @@ window.mcMedia = window.mcMedia || (function () {
     }
 
     // -- the list ------------------------------------------------------------- //
+    //
+    // Oldest at the top and the newest at the bottom, next to the box, opened on
+    // the newest; drawn as rows, or as a grid of pictures with Mini Paint NEO's
+    // Clipboard's scrubber down its right side, as this browser last chose
+    // (2026-12-10: "its should be newest on bottom, oldest on top. Also option to
+    // not only list view, but gallery thumbs with scrubber style we talk
+    // about."); and several chosen in one go -- each one chosen goes into the
+    // box and is marked, and a second press takes it back out ("I can upload
+    // multiple by attach, or @image to select from gallery").
 
     const STYLE = [
         "." + CLASS + "-list { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 30;",
-        "  max-height: min(50vh, 22em); overflow-y: auto; margin: 0 0 4px; padding: 4px;",
-        "  border-radius: 10px; border: 1px solid var(--border-color-primary, rgba(127,127,127,.35));",
+        "  display: flex; flex-direction: column; max-height: min(50vh, 22em); overflow: hidden;",
+        "  margin: 0 0 4px; padding: 0; border-radius: 10px;",
+        "  border: 1px solid var(--border-color-primary, rgba(127,127,127,.35));",
         "  background: var(--background-fill-primary, Canvas); color: var(--body-text-color, CanvasText);",
         "  box-shadow: 0 6px 24px rgba(0,0,0,.28); font-size: 14px; box-sizing: border-box; }",
+        "." + CLASS + "-list[data-view=\"grid\"] { max-height: min(60vh, 28em); }",
         "." + CLASS + "-list[hidden] { display: none; }",
         "." + CLASS + "-list." + CLASS + "-fixed { position: fixed; right: auto; bottom: auto;",
         "  z-index: 1050; margin: 0; }",
+        // The head: List or Grid.
+        "." + CLASS + "-head { flex: 0 0 auto; display: flex; justify-content: flex-end; padding: 4px 6px 0; }",
+        "." + CLASS + "-head[hidden] { display: none; }",
+        "." + CLASS + "-views { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px;",
+        "  background: var(--background-fill-secondary, rgba(127,127,127,.15)); }",
+        "." + CLASS + "-view { font: inherit; font-size: 12px; line-height: 1.2; margin: 0; padding: 3px 10px;",
+        "  min-width: 0; min-height: 0; border: 0; border-radius: 6px; background: transparent;",
+        "  color: inherit; opacity: .7; cursor: pointer; }",
+        "." + CLASS + "-view[aria-pressed=\"true\"] { opacity: 1; font-weight: 600;",
+        "  background: var(--background-fill-primary, Canvas);",
+        "  box-shadow: 0 0 0 1px var(--border-color-primary, rgba(127,127,127,.35)); }",
+        // What scrolls -- the rows, or the grid with the scrubber over its right edge.
+        "." + CLASS + "-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex;",
+        "  flex-direction: column; }",
+        "." + CLASS + "-scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto;",
+        "  overscroll-behavior: contain; padding: 4px; box-sizing: border-box; }",
         "." + CLASS + "-row { display: flex; align-items: center; gap: 10px; padding: 4px 6px;",
-        "  border-radius: 8px; cursor: pointer; min-height: 44px; }",
-        "." + CLASS + "-row[aria-selected=\"true\"] { background: var(--background-fill-secondary,",
+        "  border-radius: 8px; cursor: pointer; min-height: 44px; box-sizing: border-box; }",
+        // The row the keys are on.
+        "." + CLASS + "-row." + CLASS + "-active { background: var(--background-fill-secondary,",
         "  rgba(127,127,127,.18)); outline: 1px solid var(--color-accent, currentColor); }",
         "." + CLASS + "-thumb { flex: 0 0 auto; width: 52px; height: 40px; border-radius: 6px;",
         "  object-fit: cover; background: var(--background-fill-secondary, rgba(127,127,127,.2)); }",
@@ -250,7 +298,64 @@ window.mcMedia = window.mcMedia || (function () {
         "." + CLASS + "-again { flex: 0 0 auto; font: inherit; font-size: 12px; padding: 4px 8px;",
         "  border-radius: 6px; border: 1px solid var(--border-color-primary, rgba(127,127,127,.35));",
         "  background: transparent; color: inherit; cursor: pointer; min-width: 0; }",
+        // Added to the message: a tick, and its name in the accent.
+        "." + CLASS + "-check { display: none; flex: 0 0 auto; font-weight: 700; line-height: 1;",
+        "  color: var(--color-accent, currentColor); }",
+        "." + CLASS + "-row[aria-selected=\"true\"] ." + CLASS + "-check { display: inline-flex;",
+        "  align-items: center; justify-content: center; }",
+        "." + CLASS + "-row[aria-selected=\"true\"] ." + CLASS + "-name { color: var(--color-accent, inherit); }",
+        // The grid: as many columns as fit, each picture with its name under it.
+        // Its rows as tall as their pictures: an `auto` row shares a grid's height.
+        "." + CLASS + "-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));",
+        "  grid-auto-rows: max-content; gap: 6px; align-content: start; padding: 6px 20px 6px 6px;",
+        "  scrollbar-width: none; }",
+        "." + CLASS + "-grid::-webkit-scrollbar { display: none; width: 0; height: 0; }",
+        "." + CLASS + "-grid ." + CLASS + "-row { position: relative; flex-direction: column;",
+        "  align-items: stretch; gap: 3px; padding: 3px; min-height: 0; min-width: 0; }",
+        "." + CLASS + "-grid ." + CLASS + "-thumb { display: block; width: 100%; height: auto;",
+        "  aspect-ratio: 1 / 1; object-fit: contain; }",
+        "." + CLASS + "-grid ." + CLASS + "-thumb-video { width: 100%; }",
+        "." + CLASS + "-grid ." + CLASS + "-thumb-none { font-size: 26px; }",
+        "." + CLASS + "-grid ." + CLASS + "-thumb-play { right: 5px; bottom: 5px; font-size: 12px; }",
+        "." + CLASS + "-grid ." + CLASS + "-words { align-items: center; }",
+        "." + CLASS + "-grid ." + CLASS + "-name { max-width: 100%; font-size: 12px; overflow: hidden;",
+        "  white-space: nowrap; text-overflow: ellipsis; }",
+        "." + CLASS + "-grid ." + CLASS + "-detail { display: none; }",
+        "." + CLASS + "-grid ." + CLASS + "-again { position: absolute; top: 6px; left: 6px; padding: 2px 6px;",
+        "  font-size: 11px; color: #fff; background: rgba(0,0,0,.6); border-color: rgba(255,255,255,.35); }",
+        "." + CLASS + "-grid ." + CLASS + "-check { position: absolute; top: 6px; right: 6px; width: 20px;",
+        "  height: 20px; border-radius: 50%; font-size: 12px; color: #fff;",
+        "  background: var(--color-accent, #2563eb); box-shadow: 0 0 0 2px rgba(0,0,0,.35); }",
+        "." + CLASS + "-grid ." + CLASS + "-row[aria-selected=\"true\"] ." + CLASS + "-thumb {",
+        "  box-shadow: 0 0 0 2px var(--color-accent, currentColor); }",
+        "." + CLASS + "-grid ." + CLASS + "-note { grid-column: 1 / -1; }",
+        // The scrubber, Mini Paint NEO's Clipboard's: a hairline rail, a handle as
+        // tall as the share of the grid in view, and while it is held a label
+        // beside the handle saying which pictures are in view.
+        "." + CLASS + "-scrubber { position: absolute; top: 4px; bottom: 4px; right: 2px; width: 14px;",
+        "  z-index: 2; touch-action: none; cursor: pointer; -webkit-user-select: none; user-select: none; }",
+        "." + CLASS + "-scrubber[hidden] { display: none; }",
+        "." + CLASS + "-scrub-rail { position: absolute; top: 0; bottom: 0; right: 6px; width: 2px;",
+        "  border-radius: 1px; background: var(--border-color-primary, rgba(127,127,127,.35));",
+        "  opacity: .7; pointer-events: none; }",
+        "." + CLASS + "-scrub-handle { position: absolute; top: 0; right: 4px; width: 6px; height: "
+            + SCRUB_MIN_HANDLE + "px;",
+        "  border-radius: 3px; background: var(--body-text-color-subdued, rgba(127,127,127,.8));",
+        "  opacity: .75; pointer-events: none; transition: width .12s ease, right .12s ease, opacity .12s ease; }",
+        "." + CLASS + "-scrubber:hover ." + CLASS + "-scrub-handle, ." + CLASS + "-scrubbing ."
+            + CLASS + "-scrub-handle {",
+        "  right: 2px; width: 10px; opacity: 1; background: var(--color-accent, rgba(127,127,127,.9)); }",
+        "." + CLASS + "-scrub-label { position: absolute; right: 18px; top: 0; padding: 3px 8px;",
+        "  white-space: nowrap; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums;",
+        "  pointer-events: none; border-radius: 6px;",
+        "  border: 1px solid var(--border-color-primary, rgba(127,127,127,.35));",
+        "  background: var(--background-fill-primary, Canvas); color: var(--body-text-color, CanvasText);",
+        "  box-shadow: 0 2px 8px rgba(0,0,0,.25); }",
+        "." + CLASS + "-scrub-label[hidden] { display: none; }",
+        "@media (prefers-reduced-motion: reduce) { ." + CLASS + "-scrub-handle { transition: none; } }",
         "." + CLASS + "-note, ." + CLASS + "-foot { padding: 6px 8px; opacity: .8; font-size: 13px; }",
+        "." + CLASS + "-foot { flex: 0 0 auto; padding: 0 4px; }",
+        "." + CLASS + "-foot[hidden] { display: none; }",
         "." + CLASS + "-library { font: inherit; font-size: 13px; padding: 4px 8px; margin: 2px 4px 4px;",
         "  border-radius: 6px; border: 1px solid var(--border-color-primary, rgba(127,127,127,.35));",
         "  background: transparent; color: inherit; cursor: pointer; min-width: 0; }",
@@ -280,17 +385,80 @@ window.mcMedia = window.mcMedia || (function () {
         return at === undefined || at === null ? String(box.value || "").length : at;
     }
 
+    // What this page chose, whatever the browser's storage did with it: a browser
+    // that keeps nothing (a private window, a full quota) still shows the view
+    // chosen for as long as the page is open.
+    let viewChosen = "";
+
+    /** The view this browser keeps: the list, or the grid. */
+    function viewOf() {
+        if (viewChosen) return viewChosen;
+        try {
+            const found = window.localStorage.getItem(VIEW_KEY);
+            if (found === LIST || found === GRID) return found;
+        } catch (error) { /* a browser that keeps nothing */ }
+        return LIST;
+    }
+
+    function keepView(view) {
+        viewChosen = view === GRID ? GRID : LIST;
+        try {
+            window.localStorage.setItem(VIEW_KEY, viewChosen);
+        } catch (error) { /* this page keeps it */ }
+    }
+
+    /** Every picture and video `text` names, as the server reads a name
+     *  (mc_llm_media.REFERENCE): `[{name, again, start, end}]`. */
+    function named(text) {
+        const value = String(text || "");
+        const pattern = new RegExp(NAMED.source, "gi");
+        const found = [];
+        let match = pattern.exec(value);
+        while (match) {
+            found.push({name: match[2].toLowerCase() + "." + Number(match[3]), again: !!match[4],
+                        start: match.index + match[1].length, end: match.index + match[0].length});
+            match = pattern.exec(value);
+        }
+        return found;
+    }
+
+    function sameItems(one, other) {
+        return one.length === other.length && one.every((item, at) => item.name === other[at].name);
+    }
+
+    /** What the rows are drawn from: drawn again only when it changes. */
+    function drawKey(view, word, rows, note) {
+        return JSON.stringify([view, word, note || "", rows.map((item) => [
+            item.name, item.kind, item.thumb || "", detail(item), !!item.described])]);
+    }
+
     /** The list under one box. See the file's comment. */
     function List(box, options) {
         this.box = box;
         this.options = options || {};
         this.doc = box.ownerDocument || document;
         this.node = null;
+        this.head = null;
+        this.scroller = null;
+        this.bar = null;
+        this.foot = null;
         this.found = null;
+        // Oldest first, as they are drawn.
         this.rows = [];
+        this.note = "";
+        // The row the keys are on.
         this.index = 0;
+        this.drawn = "";
+        // The box as the list's last choice left it: while it is so, the list
+        // stays open over it, though the word it was opened for has gone.
+        this.held = null;
+        // The scrubber while it is held.
+        this.scrub = null;
+        // A key the list took, whose keyup is not the box's.
+        this.taken = "";
         this.asked = 0;
         this.listeners = [];
+        this.watching = false;
     }
 
     List.prototype.on = function (target, type, handler, settings) {
@@ -325,7 +493,9 @@ window.mcMedia = window.mcMedia || (function () {
         this.node.style.left = left + "px";
         this.node.style.width = width + "px";
         const room = Math.max(rect.top - 12, 120);
-        this.node.style.maxHeight = Math.min(room, view.innerHeight * 0.5) + "px";
+        // The grid takes a little more of the window than the rows: its pictures are larger.
+        const share = this.grid() ? 0.6 : 0.5;
+        this.node.style.maxHeight = Math.min(room, view.innerHeight * share) + "px";
         this.node.style.top = Math.max(rect.top - 4 - Math.min(this.node.offsetHeight, room), 4) + "px";
     };
 
@@ -334,6 +504,11 @@ window.mcMedia = window.mcMedia || (function () {
         this.on(box, "input", () => this.update());
         this.on(box, "click", () => this.update());
         this.on(box, "keyup", (event) => {
+            // A key the list took moved nothing in the box.
+            if (this.taken && this.taken === event.key) {
+                this.taken = "";
+                return;
+            }
             if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(event.key) !== -1) this.update();
         });
         // Before the box's own keys: Enter sends a message, and here it chooses.
@@ -352,10 +527,36 @@ window.mcMedia = window.mcMedia || (function () {
         const holder = this.holder();
         if (!holder) return null;
         styled(this.box);
-        const node = make(this.doc, "div", CLASS + "-list" + (this.options.fixed ? " " + CLASS + "-fixed" : ""));
-        node.setAttribute("role", "listbox");
-        node.setAttribute("aria-label", "Pictures and videos of this conversation");
+        const doc = this.doc;
+        const node = make(doc, "div", CLASS + "-list" + (this.options.fixed ? " " + CLASS + "-fixed" : ""));
         node.hidden = true;
+        const head = make(doc, "div", CLASS + "-head");
+        const views = make(doc, "div", CLASS + "-views");
+        views.setAttribute("role", "group");
+        views.setAttribute("aria-label", "Show them as");
+        VIEWS.forEach((view) => {
+            const button = make(doc, "button", CLASS + "-view", view.label);
+            button.type = "button";
+            button.title = view.title;
+            button.setAttribute("data-show", view.name);
+            button.setAttribute("aria-pressed", "false");
+            views.appendChild(button);
+        });
+        head.appendChild(views);
+        const body = make(doc, "div", CLASS + "-body");
+        const scroller = make(doc, "div", CLASS + "-scroll");
+        scroller.setAttribute("role", "listbox");
+        scroller.setAttribute("aria-multiselectable", "true");
+        scroller.setAttribute("aria-label", "Pictures and videos of this conversation");
+        scroller.addEventListener("scroll", () => this.drawScrubber(), {passive: true});
+        body.appendChild(scroller);
+        const bar = this.scrubber();
+        body.appendChild(bar);
+        const foot = make(doc, "div", CLASS + "-foot");
+        foot.hidden = true;
+        node.appendChild(head);
+        node.appendChild(body);
+        node.appendChild(foot);
         // A press in the list keeps the keyboard in the box.
         node.addEventListener("pointerdown", (event) => event.preventDefault());
         node.addEventListener("mousedown", (event) => event.preventDefault());
@@ -365,19 +566,38 @@ window.mcMedia = window.mcMedia || (function () {
                 const view = (holder.ownerDocument && holder.ownerDocument.defaultView) || window;
                 if (view.getComputedStyle(holder).position === "static") holder.style.position = "relative";
             } catch (error) { /* fine */ }
-        } else {
+        }
+        if (!this.watching) {
+            // Once for the box, whichever node draws its list.
+            this.watching = true;
             const view = this.doc.defaultView || window;
-            const follow = () => this.place();
-            this.on(view, "resize", follow);
-            this.on(view, "scroll", follow, true);
+            this.on(view, "resize", () => {
+                this.place();
+                this.drawScrubber();
+            });
+            if (this.options.fixed) this.on(view, "scroll", () => this.place(), true);
         }
         holder.appendChild(node);
-        this.node = node;
+        Object.assign(this, {node, head, scroller, bar, foot});
+        this.drawn = "";
         return node;
     };
 
     List.prototype.update = function () {
-        const found = query(this.box.value, caretOf(this.box));
+        const value = String(this.box.value || "");
+        const caret = caretOf(this.box);
+        if (this.held) {
+            // As the list's last choice left the box -- its own input event, a
+            // click that moved nothing -- the list stays as it is.
+            if (this.isOpen() && this.held.value === value && this.held.caret === caret) {
+                this.mark();
+                return;
+            }
+            // Typed into, or the caret moved: the choosing is over, and the list
+            // follows the word under the caret again.
+            this.held = null;
+        }
+        const found = query(value, caret);
         if (!found) {
             this.close();
             return;
@@ -391,7 +611,9 @@ window.mcMedia = window.mcMedia || (function () {
         }
         list(whose).then((items) => {
             if (asked !== this.asked || !this.found) return;
-            const rows = matching(items, this.found);
+            // The server's order is newest first; drawn oldest first, the newest
+            // at the bottom, next to the box.
+            const rows = matching(items, this.found).reverse();
             const none = this.found.word === "video" ? "This conversation has no video yet."
                 : this.found.word === "image" ? "This conversation has no picture yet."
                     : "This conversation has no picture or video yet.";
@@ -402,33 +624,62 @@ window.mcMedia = window.mcMedia || (function () {
         });
     };
 
+    /** Draw `rows` -- again only when they or the view changed -- opened on the
+     *  newest, at the bottom, when they are new. */
     List.prototype.show = function (rows, note) {
         const node = this.make();
         if (!node) return;
+        const view = viewOf();
+        const fresh = !this.isOpen() || !sameItems(rows, this.rows);
+        const key = drawKey(view, this.found ? this.found.word : "", rows, note);
+        const redrawn = key !== this.drawn;
         this.rows = rows;
-        this.index = Math.min(this.index, Math.max(rows.length - 1, 0));
-        while (node.firstChild) node.removeChild(node.firstChild);
-        rows.forEach((item, at) => node.appendChild(this.row(item, at)));
-        if (note) node.appendChild(make(this.doc, "div", CLASS + "-note", note));
-        if (this.found && this.found.word !== "image") {
-            const foot = make(this.doc, "div", CLASS + "-foot");
-            const library = make(this.doc, "button", CLASS + "-library", "Video descriptions…");
-            library.type = "button";
-            library.setAttribute("data-library", "");
-            foot.appendChild(library);
-            node.appendChild(foot);
+        this.note = note || "";
+        this.index = fresh ? Math.max(rows.length - 1, 0) : Math.min(this.index, Math.max(rows.length - 1, 0));
+        if (redrawn) {
+            this.draw(rows, note, view);
+            this.drawn = key;
         }
         node.hidden = false;
         this.place();
         this.mark();
+        if (fresh) this.toEnd();
+        else if (redrawn) this.reveal();
+        this.drawScrubber();
     };
 
-    List.prototype.row = function (item, at) {
+    List.prototype.draw = function (rows, note, view) {
+        const doc = this.doc;
+        const scroller = this.scroller;
+        this.node.setAttribute("data-view", view);
+        scroller.className = CLASS + "-scroll " + CLASS + (view === GRID ? "-grid" : "-rows");
+        while (scroller.firstChild) scroller.removeChild(scroller.firstChild);
+        rows.forEach((item, at) => scroller.appendChild(this.row(item, at, view)));
+        if (note) scroller.appendChild(make(doc, "div", CLASS + "-note", note));
+        this.head.hidden = !rows.length;
+        Array.prototype.forEach.call(this.head.querySelectorAll("[data-show]"), (button) => {
+            button.setAttribute("aria-pressed", button.getAttribute("data-show") === view ? "true" : "false");
+        });
+        const foot = this.foot;
+        while (foot.firstChild) foot.removeChild(foot.firstChild);
+        if (this.found && this.found.word !== "image") {
+            const library = make(doc, "button", CLASS + "-library", "Video descriptions…");
+            library.type = "button";
+            library.setAttribute("data-library", "");
+            foot.appendChild(library);
+        }
+        foot.hidden = !foot.firstChild;
+    };
+
+    List.prototype.row = function (item, at, view) {
         const doc = this.doc;
         const row = make(doc, "div", CLASS + "-row");
         row.setAttribute("role", "option");
         row.setAttribute("data-at", String(at));
         row.setAttribute("aria-selected", "false");
+        const said = detail(item);
+        // A picture in the grid says what it is when the pointer rests on it.
+        if (view === GRID) row.title = ["@" + item.name, said].filter(Boolean).join(" · ");
         if (item.thumb) {
             const image = make(doc, "img", CLASS + "-thumb");
             image.alt = "";
@@ -453,28 +704,55 @@ window.mcMedia = window.mcMedia || (function () {
         }
         const words = make(doc, "span", CLASS + "-words");
         words.appendChild(make(doc, "span", CLASS + "-name", "@" + item.name));
-        const said = detail(item);
         if (said) words.appendChild(make(doc, "span", CLASS + "-detail", said));
         row.appendChild(words);
         if (item.kind === "video" && item.described) {
-            const again = make(doc, "button", CLASS + "-again", "Watch again");
+            const again = make(doc, "button", CLASS + "-again", view === GRID ? "Again" : "Watch again");
             again.type = "button";
             again.title = "Show the model this video again, and write over what was written down about it";
+            again.setAttribute("aria-label", "Watch again");
             again.setAttribute("data-again", "");
             row.appendChild(again);
         }
+        const check = make(doc, "span", CLASS + "-check", "\u2713");
+        check.setAttribute("aria-hidden", "true");
+        row.appendChild(check);
         return row;
     };
 
+    /** Each row as the box stands: added to the message or not, and the one the
+     *  keys are on. */
     List.prototype.mark = function () {
-        if (!this.node) return;
-        Array.prototype.forEach.call(this.node.querySelectorAll("." + CLASS + "-row"), (row) => {
-            const chosen = Number(row.getAttribute("data-at")) === this.index;
-            row.setAttribute("aria-selected", chosen ? "true" : "false");
-            if (chosen && typeof row.scrollIntoView === "function") {
-                try { row.scrollIntoView({block: "nearest"}); } catch (error) { /* fine */ }
-            }
+        const scroller = this.scroller;
+        if (!scroller) return;
+        const added = new Set(named(this.box.value).map((one) => one.name));
+        Array.prototype.forEach.call(scroller.querySelectorAll("." + CLASS + "-row"), (row) => {
+            const at = Number(row.getAttribute("data-at"));
+            const item = this.rows[at];
+            const on = item && added.has(item.name) ? "true" : "false";
+            if (row.getAttribute("aria-selected") !== on) row.setAttribute("aria-selected", on);
+            row.classList.toggle(CLASS + "-active", at === this.index);
         });
+    };
+
+    /** The row the keys are on brought into the list's view; nothing else moves. */
+    List.prototype.reveal = function () {
+        const scroller = this.scroller;
+        const row = scroller ? scroller.querySelector("." + CLASS + "-row[data-at=\"" + this.index + "\"]") : null;
+        if (!row) return;
+        const view = scroller.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        if (box.top < view.top) scroller.scrollTop -= Math.ceil(view.top - box.top);
+        else if (box.bottom > view.bottom) scroller.scrollTop += Math.ceil(box.bottom - view.bottom);
+    };
+
+    /** The list at its end: the newest in view. */
+    List.prototype.toEnd = function () {
+        if (this.scroller) this.scroller.scrollTop = this.scroller.scrollHeight;
+    };
+
+    List.prototype.grid = function () {
+        return !!this.node && this.node.getAttribute("data-view") === GRID;
     };
 
     List.prototype.isOpen = function () {
@@ -484,17 +762,56 @@ window.mcMedia = window.mcMedia || (function () {
     List.prototype.close = function () {
         this.found = null;
         this.rows = [];
+        this.note = "";
         this.index = 0;
+        this.held = null;
         this.asked += 1;
-        if (this.node) {
-            this.node.hidden = true;
-            while (this.node.firstChild) this.node.removeChild(this.node.firstChild);
+        if (this.scrub) this.scrubEnd();
+        if (this.node) this.node.hidden = true;
+        if (this.scroller) {
+            while (this.scroller.firstChild) this.scroller.removeChild(this.scroller.firstChild);
         }
+        this.drawn = "";
+    };
+
+    /** Where an arrow key takes the keys, or null for any other key: up is
+     *  older and down newer; in the grid left and right are one picture, and up
+     *  and down a row. */
+    List.prototype.target = function (key) {
+        const count = this.rows.length;
+        const at = this.index;
+        if (!this.grid()) {
+            if (key === "ArrowUp") return (at - 1 + count) % count;
+            if (key === "ArrowDown") return (at + 1) % count;
+            return null;
+        }
+        if (key === "ArrowLeft") return Math.max(at - 1, 0);
+        if (key === "ArrowRight") return Math.min(at + 1, count - 1);
+        if (key !== "ArrowUp" && key !== "ArrowDown") return null;
+        const columns = this.columns();
+        if (key === "ArrowUp") return at - columns >= 0 ? at - columns : at;
+        if (at + columns < count) return at + columns;
+        // The last row is short of this place: its last picture.
+        return Math.floor(at / columns) < Math.floor((count - 1) / columns) ? count - 1 : at;
+    };
+
+    /** How many pictures a row of the grid holds, as it is laid out. */
+    List.prototype.columns = function () {
+        const tiles = this.scroller ? this.scroller.querySelectorAll("." + CLASS + "-row") : [];
+        if (!tiles.length) return 1;
+        const top = tiles[0].getBoundingClientRect().top;
+        let count = 0;
+        while (count < tiles.length && Math.abs(tiles[count].getBoundingClientRect().top - top) <= 1) count += 1;
+        return Math.max(count, 1);
     };
 
     List.prototype.key = function (event) {
+        // Only the key this keydown is for: a keyup lost with the focus is no
+        // reason to ignore the next one.
+        this.taken = "";
         if (!this.isOpen() || event.isComposing) return;
         const take = () => {
+            this.taken = event.key;
             event.preventDefault();
             event.stopPropagation();
             if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
@@ -505,15 +822,27 @@ window.mcMedia = window.mcMedia || (function () {
             return;
         }
         if (!this.rows.length) return;
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const to = this.target(event.key);
+        if (to !== null) {
             take();
-            const step = event.key === "ArrowDown" ? 1 : -1;
-            this.index = (this.index + step + this.rows.length) % this.rows.length;
-            this.mark();
-        } else if ((event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey)
-                   || event.key === "Tab") {
+            if (to !== this.index) {
+                this.index = to;
+                this.mark();
+                this.reveal();
+            }
+            return;
+        }
+        const item = this.rows[this.index];
+        if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
             take();
-            this.choose(this.index, false);
+            // Enter adds the row the keys are on; on one already added, the
+            // choosing is done -- so a second Enter never takes a name back out.
+            if (item && this.isAdded(item)) this.close();
+            else this.add(this.index, false);
+        } else if (event.key === "Tab") {
+            take();
+            if (item && !this.isAdded(item)) this.add(this.index, false);
+            this.close();
         }
     };
 
@@ -526,33 +855,271 @@ window.mcMedia = window.mcMedia || (function () {
             library({character: whose.character || "", thread: whose.thread || ""});
             return;
         }
+        const shown = target.closest("[data-show]");
+        if (shown) {
+            this.setView(shown.getAttribute("data-show"));
+            return;
+        }
         const row = target.closest("[data-at]");
         if (!row) return;
-        this.choose(Number(row.getAttribute("data-at")), !!target.closest("[data-again]"));
+        const at = Number(row.getAttribute("data-at"));
+        if (target.closest("[data-again]")) {
+            this.again(at);
+            return;
+        }
+        const item = this.rows[at];
+        if (!item) return;
+        // A second press on one already added takes it back out.
+        if (this.isAdded(item)) this.remove(at);
+        else this.add(at, false);
     };
 
-    /** Put the chosen name in place of the word, and say so to whoever reads the
-     *  box: an `input` event, as a key would. */
-    List.prototype.choose = function (at, again) {
+    /** List or Grid, kept by this browser, the rows drawn again where they were. */
+    List.prototype.setView = function (view) {
+        keepView(view);
+        if (this.isOpen()) this.show(this.rows, this.note);
+    };
+
+    List.prototype.isAdded = function (item) {
+        return named(this.box.value).some((one) => one.name === item.name);
+    };
+
+    /** Put the chosen name in the box -- in place of the word the list was
+     *  opened for, the first time, and after the last one chosen since -- and
+     *  keep the list open, that row marked. */
+    List.prototype.add = function (at, again) {
         const item = this.rows[at];
-        const found = this.found;
         const box = this.box;
-        if (!item || !found) return;
+        if (!item || !this.found) return;
         const value = String(box.value || "");
-        const after = value.slice(found.end);
+        const caret = Math.min(this.held ? this.held.caret : caretOf(box), value.length);
+        // In place of the word while it is there -- a name taken back out first
+        // leaves it -- and after the last one chosen once it has gone.
+        const word = query(value, caret);
+        const start = word ? word.start : caret;
+        const end = word ? word.end : caret;
+        const after = value.slice(end);
         const spaced = /^\s/.test(after);
-        const word = "@" + item.name + (again ? ".again" : "") + (spaced ? "" : " ");
-        box.value = value.slice(0, found.start) + word + after;
-        // After the space that follows the name: a caret right after it would
-        // be a word being typed again, and the list would open once more.
-        const caret = found.start + word.length + (spaced ? 1 : 0);
+        const name = "@" + item.name + (again ? ".again" : "") + (spaced ? "" : " ");
+        this.index = at;
+        // After the space that follows the name: a caret right after it would be
+        // a word being typed again.
+        this.write(value.slice(0, start) + name + after, start + name.length + (spaced ? 1 : 0));
+        if (typeof this.options.chosen === "function") {
+            try { this.options.chosen(item, !!again); } catch (error) { /* fine */ }
+        }
+    };
+
+    /** Take a chosen name back out of the box, with the space after it: where it
+     *  is last before the caret, else where it is first after it. */
+    List.prototype.remove = function (at) {
+        const item = this.rows[at];
+        if (!item) return;
+        const value = String(this.box.value || "");
+        const caret = Math.min(this.held ? this.held.caret : caretOf(this.box), value.length);
+        const places = named(value).filter((one) => one.name === item.name);
+        if (!places.length) return;
+        const before = places.filter((one) => one.end <= caret);
+        const place = before.length ? before[before.length - 1] : places[0];
+        const end = place.end + (/[ \t]/.test(value.charAt(place.end)) ? 1 : 0);
+        const moved = caret >= end ? caret - (end - place.start) : Math.min(caret, place.start);
+        this.index = at;
+        this.write(value.slice(0, place.start) + value.slice(end), moved);
+    };
+
+    /** Watch again: a video not named yet goes in to be watched again; named,
+     *  it is to be watched again; named so already, it is taken back out. */
+    List.prototype.again = function (at) {
+        const item = this.rows[at];
+        if (!item) return;
+        const value = String(this.box.value || "");
+        const places = named(value).filter((one) => one.name === item.name);
+        if (!places.length) {
+            this.add(at, true);
+            return;
+        }
+        const plain = places.filter((one) => !one.again);
+        if (!plain.length) {
+            this.remove(at);
+            return;
+        }
+        const place = plain[plain.length - 1];
+        const caret = Math.min(this.held ? this.held.caret : caretOf(this.box), value.length);
+        this.index = at;
+        this.write(value.slice(0, place.end) + ".again" + value.slice(place.end),
+                   caret >= place.end ? caret + ".again".length : caret);
+        if (typeof this.options.chosen === "function") {
+            try { this.options.chosen(item, true); } catch (error) { /* fine */ }
+        }
+    };
+
+    /** The box given what the list chose, said to whoever reads it as a key
+     *  would -- an `input` event -- with the list kept open over it. */
+    List.prototype.write = function (value, caret) {
+        const box = this.box;
+        box.value = value;
         try { box.setSelectionRange(caret, caret); } catch (error) { /* fine */ }
-        this.close();
+        this.held = {value, caret};
         box.dispatchEvent(new Event("input", {bubbles: true}));
         try { box.focus({preventScroll: true}); } catch (error) { /* fine */ }
-        if (typeof this.options.chosen === "function") {
-            try { this.options.chosen(item, again); } catch (error) { /* fine */ }
+        this.mark();
+        // A box that grew a line with the name moves a list placed over it.
+        this.place();
+        const view = this.doc.defaultView || window;
+        if (this.options.fixed && typeof view.requestAnimationFrame === "function") {
+            view.requestAnimationFrame(() => this.place());
         }
+    };
+
+    // -- the scrubber -------------------------------------------------------- //
+
+    List.prototype.scrubber = function () {
+        const doc = this.doc;
+        const bar = make(doc, "div", CLASS + "-scrubber");
+        bar.hidden = true;
+        bar.setAttribute("role", "scrollbar");
+        bar.setAttribute("aria-orientation", "vertical");
+        bar.setAttribute("aria-label", "Move through the pictures");
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+        bar.setAttribute("aria-valuenow", "0");
+        bar.title = "Drag, or press anywhere on it, to move through the pictures";
+        bar.appendChild(make(doc, "span", CLASS + "-scrub-rail"));
+        bar.appendChild(make(doc, "span", CLASS + "-scrub-handle"));
+        const label = make(doc, "span", CLASS + "-scrub-label");
+        label.hidden = true;
+        label.setAttribute("aria-live", "polite");
+        bar.appendChild(label);
+        bar.addEventListener("pointerdown", (event) => this.scrubDown(event));
+        bar.addEventListener("pointermove", (event) => this.scrubMove(event));
+        ["pointerup", "pointercancel", "lostpointercapture"].forEach((type) => {
+            bar.addEventListener(type, (event) => this.scrubEnd(event));
+        });
+        // The bar is the drag's, never the page's pan under it.
+        bar.addEventListener("touchmove", (event) => {
+            if (this.scrub && event.cancelable) event.preventDefault();
+        }, {passive: false});
+        return bar;
+    };
+
+    /** The handle's size and place on the bar, as the grid stands. */
+    List.prototype.handleBox = function () {
+        const scroller = this.scroller;
+        const height = this.bar.clientHeight || 0;
+        const whole = scroller.scrollHeight || 0;
+        const view = scroller.clientHeight || 0;
+        const room = Math.max(0, whole - view);
+        const size = Math.min(height, Math.max(SCRUB_MIN_HANDLE, whole ? height * view / whole : height));
+        const travel = Math.max(0, height - size);
+        const top = room ? travel * Math.min(1, Math.max(0, scroller.scrollTop / room)) : 0;
+        return {height, size, travel, top, room};
+    };
+
+    /** Which pictures are in the grid's view, counted from the top: `[first,
+     *  last]`, a picture being in view when its middle is. */
+    List.prototype.inView = function () {
+        const view = this.scroller.getBoundingClientRect();
+        const middleOfView = (view.top + view.bottom) / 2;
+        let first = 0;
+        let last = 0;
+        let nearest = 1;
+        let away = Infinity;
+        Array.prototype.forEach.call(this.scroller.querySelectorAll("." + CLASS + "-row"), (tile, at) => {
+            const box = tile.getBoundingClientRect();
+            const middle = (box.top + box.bottom) / 2;
+            if (middle >= view.top && middle <= view.bottom) {
+                if (!first) first = at + 1;
+                last = at + 1;
+            }
+            if (Math.abs(middle - middleOfView) < away) {
+                away = Math.abs(middle - middleOfView);
+                nearest = at + 1;
+            }
+        });
+        return first ? [first, last] : [nearest, nearest];
+    };
+
+    /** The scrubber as the grid stands: shown while the grid holds more than it
+     *  shows, and its label while it is held. */
+    List.prototype.drawScrubber = function () {
+        const bar = this.bar;
+        const scroller = this.scroller;
+        if (!bar || !scroller) return;
+        const shown = this.isOpen() && this.grid() && this.rows.length > 0 && scroller.clientHeight > 0
+            && scroller.scrollHeight - scroller.clientHeight > 2;
+        if (bar.hidden === shown) bar.hidden = !shown;
+        if (!shown) {
+            if (this.scrub) this.scrubEnd();
+            return;
+        }
+        const box = this.handleBox();
+        const handle = bar.querySelector("." + CLASS + "-scrub-handle");
+        const top = Math.round(box.top) + "px";
+        const size = Math.round(box.size) + "px";
+        if (handle.style.top !== top) handle.style.top = top;
+        if (handle.style.height !== size) handle.style.height = size;
+        const now = String(box.room ? Math.round(100 * scroller.scrollTop / box.room) : 0);
+        if (bar.getAttribute("aria-valuenow") !== now) bar.setAttribute("aria-valuenow", now);
+        const label = bar.querySelector("." + CLASS + "-scrub-label");
+        if (!this.scrub) {
+            if (!label.hidden) label.hidden = true;
+            return;
+        }
+        const seen = this.inView();
+        const words = (seen[0] === seen[1] ? String(seen[0]) : seen[0] + "–" + seen[1])
+            + " of " + this.rows.length;
+        if (label.textContent !== words) label.textContent = words;
+        label.hidden = false;
+        // Level with the handle's middle, and kept on the bar.
+        const tall = label.offsetHeight || 22;
+        const middle = box.top + box.size / 2 - tall / 2;
+        label.style.top = Math.round(Math.min(Math.max(0, box.height - tall), Math.max(0, middle))) + "px";
+    };
+
+    List.prototype.scrubDown = function (event) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        if (!this.bar || this.bar.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const box = this.handleBox();
+        const y = event.clientY - this.bar.getBoundingClientRect().top;
+        // On the handle it is held where it was taken; anywhere else on the rail
+        // the handle's middle comes to the pointer.
+        const onHandle = y >= box.top && y <= box.top + box.size;
+        this.scrub = {pointer: event.pointerId, grab: onHandle ? y - box.top : box.size / 2};
+        try {
+            this.bar.setPointerCapture(event.pointerId);
+        } catch (error) { /* the moves still come to the bar */ }
+        this.bar.classList.add(CLASS + "-scrubbing");
+        if (!onHandle) this.scrubTo(event.clientY);
+        this.drawScrubber();
+    };
+
+    List.prototype.scrubTo = function (clientY) {
+        const box = this.handleBox();
+        const rect = this.bar.getBoundingClientRect();
+        const share = box.travel > 0 ? (clientY - rect.top - this.scrub.grab) / box.travel : 0;
+        this.scroller.scrollTop = Math.round(Math.min(1, Math.max(0, share)) * box.room);
+    };
+
+    List.prototype.scrubMove = function (event) {
+        if (!this.scrub || event.pointerId !== this.scrub.pointer) return;
+        event.preventDefault();
+        this.scrubTo(event.clientY);
+        this.drawScrubber();
+    };
+
+    List.prototype.scrubEnd = function (event) {
+        if (!this.scrub || (event && event.pointerId !== undefined && event.pointerId !== this.scrub.pointer)) return;
+        const pointer = this.scrub.pointer;
+        this.scrub = null;
+        if (this.bar) {
+            try {
+                this.bar.releasePointerCapture(pointer);
+            } catch (error) { /* released already */ }
+            this.bar.classList.remove(CLASS + "-scrubbing");
+        }
+        this.drawScrubber();
     };
 
     List.prototype.detach = function () {
@@ -563,6 +1130,11 @@ window.mcMedia = window.mcMedia || (function () {
         this.listeners = [];
         if (this.node && this.node.parentNode) this.node.parentNode.removeChild(this.node);
         this.node = null;
+        this.head = null;
+        this.scroller = null;
+        this.bar = null;
+        this.foot = null;
+        this.watching = false;
     };
 
     const attached = new WeakMap();
@@ -878,6 +1450,6 @@ window.mcMedia = window.mcMedia || (function () {
         return sheet;
     }
 
-    return {VERSION, attach, query, matching, list, forget, picture, detail, sawFold,
+    return {VERSION, attach, query, named, matching, list, forget, picture, detail, sawFold,
             editDescription, deleteDescription, library, List};
 })();

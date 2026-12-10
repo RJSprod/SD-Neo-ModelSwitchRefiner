@@ -3,7 +3,11 @@
 Asked on 2026-12-09: "I need a new tool, something like @media where I can see a
 list of media, that way I can choose to insert media from the current conversation
 as apart of current reply", and a way to read, edit and delete what the model wrote
-down about each video. ``javascript/mc_media.js`` draws the list over a conversation's
+down about each video. On 2026-12-10, the list the other way up, as a grid of pictures
+with the Clipboard's scrubber, and several chosen in one go: "its should be newest on
+bottom, oldest on top. Also option to not only list view, but gallery thumbs with
+scrubber style we talk about", "I can upload multiple by attach, or @image to select
+from gallery". ``javascript/mc_media.js`` draws the list over a conversation's
 box, the "What <character> saw" box under a reply and the library on the pop-over
 (``mc_sheet.js``); every request it makes is answered here by this extension's own
 Python (``mc_llm_media_api`` over a thread written by ``test_llm_media``'s helpers),
@@ -199,7 +203,8 @@ def listed(page_, selector=".mc-media-list"):
         return {{rows: [...list.querySelectorAll('.mc-media-row')].map((row) => ({{
                     name: row.querySelector('.mc-media-name').textContent,
                     detail: (row.querySelector('.mc-media-detail') || {{}}).textContent || '',
-                    selected: row.getAttribute('aria-selected') === 'true',
+                    active: row.classList.contains('mc-media-active'),
+                    added: row.getAttribute('aria-selected') === 'true',
                     again: !!row.querySelector('[data-again]'),
                     play: !!row.querySelector('.mc-media-thumb-video .mc-media-thumb')
                         && !!row.querySelector('.mc-media-thumb-play')}})),
@@ -220,11 +225,15 @@ def box_state(page_, selector="#box"):
 
 
 class TestTheList:
-    def test_at_media_lists_the_threads_pictures_and_videos_newest_first(self, page):
+    def test_at_media_lists_the_threads_pictures_and_videos_oldest_at_the_top(self, page):
+        """Translated on 2026-12-10 from newest first: "its should be newest on bottom,
+        oldest on top" -- and the newest, next to the box, is the one the keys are on."""
         page_, served, _kept = page
         type_in(page_, "#box", "look at @media")
         found = listed(page_)
-        assert [row["name"] for row in found["rows"]] == ["@image.2", "@video.1", "@image.1"]
+        assert [row["name"] for row in found["rows"]] == ["@image.1", "@video.1", "@image.2"]
+        assert [row["active"] for row in found["rows"]] == [False, False, True]
+        assert [row["added"] for row in found["rows"]] == [False, False, False]
         assert found["rows"][1]["detail"] == "Your video · 20 s, 0:00–0:20 · described"
         assert found["rows"][1]["again"] is True and found["rows"][0]["again"] is False
         # Since 2026-12-10 a video is shown by its first frame, marked ▶.
@@ -246,7 +255,7 @@ class TestTheList:
         page_, _served, _kept = page
         type_in(page_, "#box", "@image")
         found = listed(page_)
-        assert [row["name"] for row in found["rows"]] == ["@image.2", "@image.1"]
+        assert [row["name"] for row in found["rows"]] == ["@image.1", "@image.2"]
         assert found["library"] is False, "a picture has nothing written down"
         page_.keyboard.type(".2")
         page_.wait_for_function("() => document.querySelectorAll('.mc-media-row').length === 1")
@@ -259,19 +268,26 @@ class TestTheList:
         assert [row["name"] for row in listed(page_)["rows"]] == ["@video.1"]
 
     def test_the_keys_choose_and_enter_sends_nothing_while_it_is_open(self, page):
+        """Translated on 2026-12-10: the keys start on the newest, at the bottom, and
+        up is older ("Up goes to older"); Enter adds and leaves the list open for
+        another, and Escape puts it away."""
         page_, _served, _kept = page
         type_in(page_, "#box", "look at @media")
         listed(page_)
+        page_.keyboard.press("ArrowUp")
+        assert [row["active"] for row in listed(page_)["rows"]] == [False, True, False]
         page_.keyboard.press("ArrowDown")
-        assert [row["selected"] for row in listed(page_)["rows"]] == [False, True, False]
-        page_.keyboard.press("ArrowUp")
-        page_.keyboard.press("ArrowUp")
-        assert [row["selected"] for row in listed(page_)["rows"]] == [False, False, True]
+        page_.keyboard.press("ArrowDown")
+        assert [row["active"] for row in listed(page_)["rows"]] == [True, False, False]
         page_.keyboard.press("Enter")
         assert box_state(page_) == {"value": "look at @image.1 ", "caret": 17, "focused": True}
-        assert shut(page_)
+        found = listed(page_)
+        assert [row["added"] for row in found["rows"]] == [True, False, False], \
+            "open still, the one chosen marked"
         assert page_.evaluate("window.sent") == {"keypress": 0, "keydown": 0, "capture": 0}
         assert page_.evaluate("window.chosen") == [["image.1", False]]
+        page_.keyboard.press("Escape")
+        assert shut(page_) and box_state(page_)["value"] == "look at @image.1 "
         page_.keyboard.press("Enter")
         assert page_.evaluate("window.sent") == {"keypress": 1, "keydown": 1, "capture": 1}, \
             "with the list shut, Enter is the box's again"
@@ -300,7 +316,7 @@ class TestTheList:
         page_, _served, _kept = page
         type_in(page_, "#box", "@media")
         listed(page_)
-        page_.click(".mc-media-row >> nth=2")
+        page_.click(".mc-media-row >> nth=0")
         assert box_state(page_) == {"value": "@image.1 ", "caret": 9, "focused": True}
         assert page_.evaluate("window.blurs") == 0, "the press never took the keyboard away"
         assert page_.evaluate("window.inputs.slice(-1)") == ["@image.1 "], \
@@ -315,6 +331,8 @@ class TestTheList:
         assert page_.evaluate("window.chosen") == [["video.1", True]]
 
     def test_words_after_the_caret_keep_their_place_and_the_list_stays_shut(self, page):
+        """Translated on 2026-12-10: Enter leaves the list open for another; put away,
+        it stays shut -- the caret is past the name's space, not after a word."""
         page_, _served, _kept = page
         page_.fill("#box", "see @video more")
         page_.evaluate("() => { const box = document.getElementById('box');"
@@ -323,6 +341,9 @@ class TestTheList:
         listed(page_)
         page_.keyboard.press("Enter")
         assert box_state(page_) == {"value": "see @video.1 more", "caret": 13, "focused": True}
+        page_.keyboard.press("Escape")
+        page_.evaluate("() => document.getElementById('box')"
+                       ".dispatchEvent(new Event('input', {bubbles: true}))")
         page_.wait_for_timeout(200)
         assert shut(page_)
 
@@ -416,6 +437,472 @@ class TestTheList:
             for held in served.held:
                 held.fulfill(status=200, content_type="application/json", body='{"ok": true}')
             context.close()
+
+
+# --------------------------------------------------------------------------- #
+# 2026-12-10: oldest at the top, a grid with the Clipboard's scrubber, several
+# chosen in one go ("its should be newest on bottom, oldest on top. Also option to
+# not only list view, but gallery thumbs with scrubber style we talk about"; "I can
+# upload multiple by attach, or @image to select from gallery").
+# --------------------------------------------------------------------------- #
+
+PICTURES = 30
+
+
+@pytest.fixture
+def gallery(data):
+    """Ada's thread of thirty pictures, each a different one: more than the list
+    shows at once."""
+    thread_with([user(str(index), still((10 + index * 7, 60, 250 - index * 6)))
+                 for index in range(PICTURES)])
+
+
+@pytest.fixture
+def many(browser, gallery):
+    context = browser.new_context(viewport={"width": 900, "height": 700})
+    opened = context.new_page()
+    served = Served()
+    opened.route(ORIGIN + "/**", served)
+    opened.goto(ORIGIN + "/")
+    opened.wait_for_function("!!(window.mcSheet && window.mcMedia)")
+    yield opened, served
+    context.close()
+
+
+ROWS = """(selector) => {
+    const list = document.querySelector(selector || '#panel .mc-media-list');
+    const scroller = list.querySelector('.mc-media-scroll');
+    const view = scroller.getBoundingClientRect();
+    const rows = [...scroller.querySelectorAll('.mc-media-row')];
+    const active = rows.findIndex((row) => row.classList.contains('mc-media-active'));
+    const inView = (row) => { const box = row.getBoundingClientRect();
+        return box.top >= view.top - 1 && box.bottom <= view.bottom + 1; };
+    return {view: list.dataset.view, names: rows.map((row) => row.querySelector('.mc-media-name').textContent),
+            active, activeInView: active >= 0 && inView(rows[active]),
+            firstInView: rows.length ? inView(rows[0]) : false,
+            added: rows.map((row) => row.getAttribute('aria-selected') === 'true'),
+            ticks: rows.map((row) => getComputedStyle(row.querySelector('.mc-media-check')).display !== 'none'),
+            scroll: scroller.scrollTop, end: scroller.scrollHeight - scroller.clientHeight,
+            multiple: scroller.getAttribute('role') === 'listbox'
+                && scroller.getAttribute('aria-multiselectable') === 'true'};
+}"""
+
+
+def rows_of(page_, selector="#panel .mc-media-list"):
+    return page_.evaluate(ROWS, selector)
+
+
+def switch(page_, which):
+    page_.click(f".mc-media-view[data-show={which}]")
+    page_.wait_for_function(f"() => document.querySelector('#panel .mc-media-list')"
+                            f".dataset.view === '{which}'")
+
+
+SCRUB = """() => {
+    const list = document.querySelector('#panel .mc-media-list');
+    const scroller = list.querySelector('.mc-media-scroll');
+    const bar = list.querySelector('.mc-media-scrubber');
+    const handle = bar.querySelector('.mc-media-scrub-handle');
+    const label = bar.querySelector('.mc-media-scrub-label');
+    const b = bar.getBoundingClientRect(), h = handle.getBoundingClientRect();
+    const v = scroller.getBoundingClientRect();
+    // Which pictures are in view, counted from the top: those whose middle is.
+    const seen = [...scroller.querySelectorAll('.mc-media-row')].map((row, at) => {
+        const box = row.getBoundingClientRect(); const middle = (box.top + box.bottom) / 2;
+        return middle >= v.top && middle <= v.bottom ? at + 1 : 0; }).filter(Boolean);
+    return {shown: !bar.hidden && getComputedStyle(bar).display !== 'none',
+            bar: {top: b.top, bottom: b.bottom, height: b.height, x: (b.left + b.right) / 2,
+                  right: b.right},
+            grid: {right: v.right},
+            handle: {top: h.top, bottom: h.bottom, height: h.height},
+            scroll: scroller.scrollTop, room: scroller.scrollHeight - scroller.clientHeight,
+            share: scroller.clientHeight / scroller.scrollHeight,
+            label: label.hidden ? null : label.textContent,
+            seen: seen.length ? [seen[0], seen[seen.length - 1]] : [],
+            open: !list.hidden, focused: document.activeElement === document.getElementById('box')};
+}"""
+
+
+def scrub_state(page_):
+    return page_.evaluate(SCRUB)
+
+
+def in_grid(page_, words="@image"):
+    type_in(page_, "#box", words)
+    listed(page_, "#panel .mc-media-list")
+    switch(page_, "grid")
+
+
+class TestTheOrder:
+    def test_it_opens_on_the_newest_at_the_bottom_in_view(self, many):
+        page_, _served = many
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        found = rows_of(page_)
+        assert found["names"] == [f"@image.{number}" for number in range(1, PICTURES + 1)]
+        assert found["end"] > 200, "more than the list shows at once"
+        assert found["scroll"] == found["end"], "opened at its end"
+        assert found["active"] == PICTURES - 1 and found["activeInView"]
+        assert not found["firstInView"], "the oldest is the one scrolled away"
+        assert found["multiple"], "a list several are chosen from"
+
+    def test_up_goes_to_older_and_the_row_stays_in_view(self, many):
+        page_, _served = many
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        for _ in range(12):
+            page_.keyboard.press("ArrowUp")
+        found = rows_of(page_)
+        assert found["active"] == PICTURES - 13 and found["activeInView"]
+        assert found["names"][found["active"]] == f"@image.{PICTURES - 12}"
+        page_.keyboard.press("ArrowDown")
+        assert rows_of(page_)["active"] == PICTURES - 12
+        assert box_state(page_)["value"] == "@image", "the keys moved nothing in the box"
+
+    def test_a_narrower_word_opens_on_its_own_newest(self, many):
+        page_, _served = many
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        for _ in range(25):
+            page_.keyboard.press("ArrowUp")
+        assert rows_of(page_)["active"] == 4
+        page_.keyboard.type(".1")
+        page_.wait_for_function("() => document.querySelectorAll('#panel .mc-media-row').length === 11")
+        found = rows_of(page_)
+        assert found["names"][0] == "@image.1" and found["names"][-1] == "@image.19"
+        assert found["active"] == 10 and found["activeInView"]
+        assert found["scroll"] == found["end"] > 0
+
+
+class TestTheGrid:
+    def test_the_switch_draws_a_grid_and_this_browser_keeps_it(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "@media")
+        listed(page_)
+        pressed = ("() => [...document.querySelectorAll('#panel .mc-media-view')]"
+                   ".map((b) => [b.textContent, b.getAttribute('aria-pressed')])")
+        assert page_.evaluate(pressed) == [["List", "true"], ["Grid", "false"]]
+        assert rows_of(page_)["view"] == "list"
+        switch(page_, "grid")
+        assert page_.evaluate(pressed) == [["List", "false"], ["Grid", "true"]]
+        assert page_.evaluate("localStorage.getItem('mc-media:view')") == "grid"
+        page_.wait_for_function("() => [...document.querySelectorAll('#panel .mc-media-thumb')]"
+                                ".every((image) => image.src.startsWith('blob:') && image.complete)")
+        tiles = page_.evaluate("""() => [...document.querySelectorAll('#panel .mc-media-row')].map((row) => {
+            const thumb = row.querySelector('.mc-media-thumb').getBoundingClientRect();
+            const name = row.querySelector('.mc-media-name').getBoundingClientRect();
+            return {name: row.querySelector('.mc-media-name').textContent,
+                    square: Math.abs(thumb.width - thumb.height) <= 1 && thumb.width >= 90,
+                    under: name.top >= thumb.bottom - 0.5,
+                    play: !!row.querySelector('.mc-media-thumb-video .mc-media-thumb')
+                        && !!row.querySelector('.mc-media-thumb-play'),
+                    detail: getComputedStyle(row.querySelector('.mc-media-detail')).display,
+                    title: row.title, top: Math.round(row.getBoundingClientRect().top)}; })""")
+        assert [tile["name"] for tile in tiles] == ["@image.1", "@video.1", "@image.2"]
+        assert all(tile["square"] and tile["under"] for tile in tiles), tiles
+        assert [tile["play"] for tile in tiles] == [False, True, False], "a video's first frame, marked"
+        assert {tile["detail"] for tile in tiles} == {"none"}
+        assert tiles[1]["title"] == "@video.1 · Your video · 20 s, 0:00–0:20 · described"
+        assert len({tile["top"] for tile in tiles}) == 1, "three fit in a row"
+        assert box_state(page_)["focused"] and not shut(page_), \
+            "the switch kept the keyboard in the box and the list open"
+        # Kept by this browser: the next page opens on the grid.
+        page_.goto(ORIGIN + "/")
+        page_.wait_for_function("!!(window.mcSheet && window.mcMedia)")
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        assert rows_of(page_)["view"] == "grid"
+        assert page_.evaluate(pressed) == [["List", "false"], ["Grid", "true"]]
+        switch(page_, "list")
+        assert page_.evaluate("localStorage.getItem('mc-media:view')") == "list"
+
+    def test_as_many_columns_as_fit_and_opened_on_the_newest(self, many):
+        page_, _served = many
+        in_grid(page_)
+        found = rows_of(page_)
+        assert found["names"] == [f"@image.{number}" for number in range(1, PICTURES + 1)]
+        tops = page_.evaluate("() => [...document.querySelectorAll('#panel .mc-media-row')]"
+                              ".map((row) => Math.round(row.getBoundingClientRect().top))")
+        columns = tops.count(tops[0])
+        assert columns == 4, "four in a row, on a list 460 pixels wide"
+        assert found["active"] == PICTURES - 1 and found["activeInView"]
+        assert found["scroll"] == found["end"] > 200
+
+    def test_its_keys_move_by_a_picture_and_by_a_row(self, many):
+        page_, _served = many
+        in_grid(page_)
+
+        def active():
+            return rows_of(page_)["active"]
+
+        # Thirty in rows of four: the last row holds the 29th and the 30th.
+        assert active() == 29
+        page_.keyboard.press("ArrowLeft")
+        assert active() == 28
+        page_.keyboard.press("ArrowUp")
+        assert active() == 24
+        page_.keyboard.press("ArrowRight")
+        page_.keyboard.press("ArrowRight")
+        assert active() == 26
+        page_.keyboard.press("ArrowDown")
+        assert active() == 29, "the last row is short of this place: its last picture"
+        page_.keyboard.press("ArrowRight")
+        page_.keyboard.press("ArrowDown")
+        assert active() == 29, "nothing after the newest"
+        for _ in range(7):
+            page_.keyboard.press("ArrowUp")
+        found = rows_of(page_)
+        assert found["active"] == 1 and found["activeInView"]
+        page_.keyboard.press("ArrowUp")
+        assert active() == 1, "nothing above the top row"
+        assert box_state(page_) == {"value": "@image", "caret": 6, "focused": True}, \
+            "the grid's keys moved nothing in the box"
+        assert not shut(page_)
+        page_.keyboard.press("Enter")
+        assert box_state(page_)["value"] == "@image.2 "
+        assert rows_of(page_)["added"][1] is True
+
+    def test_the_keys_the_grid_takes_ask_the_server_nothing(self, browser, conversation):
+        """Left and right move the grid, not the caret: their keyup is no move of the
+        caret to read the word again by, which would ask for the list again once the
+        one kept had gone stale."""
+        context = browser.new_context(viewport={"width": 900, "height": 700})
+        page_ = context.new_page()
+        page_.clock.install()
+        served = Served()
+        page_.route(ORIGIN + "/**", served)
+        page_.goto(ORIGIN + "/")
+        page_.wait_for_function("!!(window.mcSheet && window.mcMedia)")
+        try:
+            in_grid(page_, "@media")
+            page_.clock.run_for(5_000)
+            page_.keyboard.press("ArrowLeft")
+            page_.keyboard.press("ArrowRight")
+            page_.wait_for_timeout(100)
+            assert sum(1 for _method, path, _key in served.asked if path.endswith("/media")) == 1
+            assert rows_of(page_)["active"] == 2
+        finally:
+            context.close()
+
+    def test_a_keyup_lost_with_the_focus_swallows_no_later_key(self, page):
+        page_, _served, _kept = page
+        in_grid(page_, "@image")
+        # A key the grid took, whose keyup never came: the focus went first.
+        page_.evaluate("() => document.getElementById('box').dispatchEvent("
+                       "new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}))")
+        page_.mouse.click(860, 680)
+        page_.wait_for_function("() => document.querySelector('#panel .mc-media-list').hidden")
+        page_.fill("#box", "@image ")
+        page_.keyboard.press("ArrowLeft")
+        assert box_state(page_)["caret"] == 6
+        page_.wait_for_function("() => !document.querySelector('#panel .mc-media-list').hidden",
+                                timeout=3000)
+
+    def test_a_picture_in_the_grid_is_chosen_and_taken_back_out_the_same_way(self, page):
+        page_, _served, _kept = page
+        in_grid(page_, "look at @media")
+        page_.click("#panel .mc-media-row >> nth=0")
+        assert box_state(page_)["value"] == "look at @image.1 "
+        found = rows_of(page_)
+        assert found["added"] == [True, False, False] and found["ticks"] == [True, False, False]
+        ringed = page_.evaluate("() => [...document.querySelectorAll('#panel .mc-media-thumb')]"
+                                ".map((thumb) => getComputedStyle(thumb).boxShadow !== 'none')")
+        assert ringed == [True, False, False]
+        tick = page_.evaluate("""() => { const row = document.querySelector('#panel .mc-media-row');
+            const thumb = row.querySelector('.mc-media-thumb').getBoundingClientRect();
+            const tick = row.querySelector('.mc-media-check').getBoundingClientRect();
+            return tick.top >= thumb.top && tick.bottom <= thumb.bottom
+                && tick.right <= thumb.right && tick.left >= thumb.left + thumb.width / 2; }""")
+        assert tick, "the tick over the picture's top right corner"
+        page_.click("#panel .mc-media-row >> nth=0")
+        assert box_state(page_)["value"] == "look at "
+        assert rows_of(page_)["added"] == [False, False, False]
+        page_.click("#panel .mc-media-row [data-again]")
+        assert box_state(page_)["value"] == "look at @video.1.again "
+
+
+class TestTheScrubber:
+    def test_only_the_grid_has_it(self, many):
+        page_, _served = many
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        assert not scrub_state(page_)["shown"], "the list keeps a plain scroll"
+        switch(page_, "grid")
+        assert scrub_state(page_)["shown"]
+        switch(page_, "list")
+        assert not scrub_state(page_)["shown"]
+
+    def test_only_while_the_grid_holds_more_than_it_shows(self, page):
+        page_, _served, _kept = page
+        in_grid(page_, "@media")
+        assert not scrub_state(page_)["shown"], "three pictures: nothing to scrub"
+
+    def test_its_handle_is_the_share_in_view_and_a_drag_moves_the_grid(self, many):
+        page_, _served = many
+        in_grid(page_)
+        start = scrub_state(page_)
+        assert start["shown"] and start["room"] > 200
+        # Down the grid's right side, over its edge.
+        assert abs(start["bar"]["right"] - start["grid"]["right"]) <= 3
+        assert abs(start["handle"]["height"] - max(32, start["bar"]["height"] * start["share"])) <= 1.5
+        assert abs(start["handle"]["bottom"] - start["bar"]["bottom"]) <= 1.5, "at the newest"
+        assert start["label"] is None
+        travel = start["bar"]["height"] - start["handle"]["height"]
+        x, y = start["bar"]["x"], (start["handle"]["top"] + start["handle"]["bottom"]) / 2
+        page_.mouse.move(x, y)
+        page_.mouse.down()
+        # A finger drifts off the bar as it drags: the bar holds the pointer.
+        page_.mouse.move(x - 120, y - 60, steps=6)
+        held = scrub_state(page_)
+        assert abs(held["scroll"] - round((1 - 60 / travel) * start["room"])) <= 2
+        assert held["label"] == f"{held['seen'][0]}–{held['seen'][1]} of {PICTURES}"
+        assert held["seen"][1] < PICTURES
+        assert held["open"] and held["focused"], "the list open, the keyboard in the box"
+        page_.mouse.move(x - 120, y - 60 - travel, steps=4)
+        assert scrub_state(page_)["scroll"] == 0
+        assert scrub_state(page_)["label"].startswith("1–")
+        page_.mouse.up()
+        after = scrub_state(page_)
+        assert after["label"] is None and after["scroll"] == 0
+        assert abs(after["handle"]["top"] - after["bar"]["top"]) <= 1.5
+
+    def test_a_press_on_the_rail_jumps_there(self, many):
+        page_, _served = many
+        in_grid(page_)
+        start = scrub_state(page_)
+        x = start["bar"]["x"]
+        third = start["bar"]["top"] + start["bar"]["height"] / 3
+        page_.mouse.move(x, third)
+        page_.mouse.down()
+        held = scrub_state(page_)
+        assert abs((held["handle"]["top"] + held["handle"]["bottom"]) / 2 - third) <= 2, \
+            "the handle's middle comes to the pointer"
+        assert 0 < held["scroll"] < start["scroll"]
+        assert held["label"] is not None
+        page_.mouse.up()
+        page_.mouse.click(x, start["bar"]["top"] + 2)
+        assert scrub_state(page_)["scroll"] == 0, "at the top of the rail, the oldest"
+        assert scrub_state(page_)["open"]
+
+
+class TestSeveral:
+    def test_presses_add_several_and_a_second_press_takes_one_back_out(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "look at @media")
+        listed(page_)
+        page_.click(".mc-media-row >> nth=0")
+        assert box_state(page_) == {"value": "look at @image.1 ", "caret": 17, "focused": True}
+        found = rows_of(page_)
+        assert found["added"] == [True, False, False] and found["ticks"] == [True, False, False]
+        page_.click(".mc-media-row >> nth=2")
+        assert box_state(page_) == {"value": "look at @image.1 @image.2 ", "caret": 26,
+                                    "focused": True}
+        assert rows_of(page_)["added"] == [True, False, True]
+        page_.click(".mc-media-row >> nth=0")
+        assert box_state(page_) == {"value": "look at @image.2 ", "caret": 17, "focused": True}
+        found = rows_of(page_)
+        assert found["added"] == [False, False, True] and found["ticks"] == [False, False, True]
+        assert not shut(page_)
+        assert page_.evaluate("window.inputs") == [
+            "l", "lo", "loo", "look", "look ", "look a", "look at", "look at ", "look at @",
+            "look at @m", "look at @me", "look at @med", "look at @medi", "look at @media",
+            "look at @image.1 ", "look at @image.1 @image.2 ", "look at @image.2 "], \
+            "the box's own listeners hear every change"
+        assert page_.evaluate("window.chosen") == [["image.1", False], ["image.2", False]]
+        assert page_.evaluate("window.blurs") == 0
+
+    def test_enter_adds_and_enter_on_one_added_is_done(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        page_.keyboard.press("Enter")
+        assert box_state(page_)["value"] == "@image.2 "
+        page_.keyboard.press("ArrowUp")
+        page_.keyboard.press("Enter")
+        assert box_state(page_)["value"] == "@image.2 @image.1 "
+        assert rows_of(page_)["added"] == [True, True]
+        page_.keyboard.press("Enter")
+        assert shut(page_), "Enter on one added: the choosing is done"
+        assert box_state(page_)["value"] == "@image.2 @image.1 ", "and nothing taken back out"
+        assert page_.evaluate("window.sent") == {"keypress": 0, "keydown": 0, "capture": 0}
+        page_.keyboard.press("Enter")
+        assert page_.evaluate("window.sent")["keydown"] == 1
+
+    def test_tab_adds_the_one_it_is_on_and_puts_the_list_away(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        page_.keyboard.press("Enter")
+        page_.keyboard.press("Tab")
+        assert shut(page_) and box_state(page_)["value"] == "@image.2 ", \
+            "on one added, Tab only puts it away"
+
+    def test_typing_on_puts_it_away_and_the_names_stay_marked(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        page_.click(".mc-media-row >> nth=0")
+        page_.keyboard.type("and")
+        assert shut(page_), "typed on: the choosing is over"
+        assert box_state(page_)["value"] == "@image.1 and"
+        page_.keyboard.type(" @image")
+        found = listed(page_)
+        assert [row["added"] for row in found["rows"]] == [True, False], \
+            "a name already in the message is marked"
+        page_.click(".mc-media-row >> nth=0")
+        assert box_state(page_)["value"] == "and @image"
+        assert not shut(page_)
+        page_.click(".mc-media-row >> nth=1")
+        assert box_state(page_)["value"] == "and @image.2 ", "the word, where it still was"
+        # With nothing added, the word gone closes it.
+        page_.fill("#box", "")
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        page_.keyboard.press("Backspace")
+        assert shut(page_)
+
+    def test_a_tap_outside_puts_it_away_and_the_names_stay(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "@media")
+        listed(page_)
+        page_.click(".mc-media-row >> nth=1")
+        page_.mouse.click(860, 680)
+        page_.wait_for_function("() => document.querySelector('#panel .mc-media-list').hidden")
+        assert box_state(page_)["value"] == "@video.1 "
+
+    def test_watch_again_on_a_video_already_named(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "@video")
+        listed(page_)
+        page_.click(".mc-media-row")
+        assert box_state(page_)["value"] == "@video.1 "
+        page_.click(".mc-media-row [data-again]")
+        assert box_state(page_)["value"] == "@video.1.again "
+        assert rows_of(page_)["added"] == [True]
+        page_.click(".mc-media-row [data-again]")
+        assert box_state(page_)["value"] == ""
+        assert page_.evaluate("window.chosen") == [["video.1", False], ["video.1", True]]
+
+    def test_on_the_pages_body_too_and_still_over_its_box(self, page):
+        page_, _served, _kept = page
+        # A box that grows up the window as it fills, as a composer at the
+        # window's foot does: the list placed over it follows.
+        page_.evaluate("""() => { const studio = document.getElementById('studio');
+            const clip = document.getElementById('clip');
+            studio.addEventListener('input', () => {
+                const tall = studio.value.length > 12;
+                clip.style.height = (tall ? 96 : 56) + 'px';
+                studio.style.height = (tall ? 80 : 40) + 'px'; }); }""")
+        type_in(page_, "#studio", "@media")
+        listed(page_, ".mc-media-fixed")
+        page_.click(".mc-media-fixed .mc-media-row >> nth=0")
+        page_.click(".mc-media-fixed .mc-media-row >> nth=2")
+        assert box_state(page_, "#studio")["value"] == "@image.1 @image.2 "
+        placed = page_.evaluate("""() => {
+            const list = document.querySelector('.mc-media-fixed');
+            const box = document.getElementById('studio').getBoundingClientRect();
+            return {open: !list.hidden, gap: box.top - list.getBoundingClientRect().bottom}; }""")
+        assert placed["open"] and 0 <= placed["gap"] <= 6
 
 
 class TestTheLibrary:

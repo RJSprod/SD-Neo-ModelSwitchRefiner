@@ -476,7 +476,9 @@
             if (!drop || !this.view) return;
             const shell = NS.shell;
             if (shell && typeof shell.dropAttachment === "function") {
-                shell.dropAttachment(conversationKey(this.view), this.store());
+                // The one its ✕ is on: the first, or one of the others by its identity.
+                shell.dropAttachment(conversationKey(this.view), this.store(),
+                                     drop.getAttribute("data-local-id"));
             }
         });
         // The transcript: a tap on a reply shows its actions; a press on an
@@ -728,7 +730,7 @@
         const saw = this.sawFold(row);
         if (saw) node.appendChild(saw);
         if (row.provisional) node.classList.add("provisional");
-        if (row.attachment) node.appendChild(this.figure(row.attachment));
+        if (row.attachment) node.appendChild(this.messagePictures(row.attachment));
         if (acts) node.appendChild(this.actions(row));
         return node;
     };
@@ -865,6 +867,17 @@
             if (image.parentNode) image.src = made;
         }, missing);
         return figure;
+    };
+
+    /** A message's pictures: its one as it always was, or, for a message of
+     *  several (2026-12-10: the user asked for several pictures in one
+     *  message), every one in a row, the first first (`attachment.more`). */
+    Studio.prototype.messagePictures = function (attachment) {
+        const more = attachment.more || [];
+        if (!more.length) return this.figure(attachment);
+        const row = make(this.doc, "div", "figures");
+        [attachment].concat(more).forEach((one) => row.appendChild(this.figure(one)));
+        return row;
     };
 
     /** Whether a message shows its actions: the newest finished reply, and an
@@ -1195,10 +1208,19 @@
         if (!view || !view.ready || view.error || !view.conversation) return false;
         if (view.operation && !view.operation.terminal) return false;
         const draft = view.draft || {};
-        if (draft.attachment && draft.attachment.state !== "ready") return false;
+        // Every picture ready: one still uploading, or one that failed, holds
+        // the message until it is there, or taken off.
+        const held = attachedTo(draft);
+        if (held.some((one) => one.state !== "ready")) return false;
         const typed = String(this.nodes.input ? this.nodes.input.value : draft.text || "").trim();
-        return !!typed || !!draft.attachment || !!this.chosenPicture();
+        return !!typed || held.length > 0 || !!this.chosenPicture();
     };
+
+    /** Every picture, or the video, a draft carries, the first first
+     *  (forge_assistant_store.js: `attachment`, then `more`). */
+    function attachedTo(draft) {
+        return [draft.attachment].concat(draft.more || []).filter(Boolean);
+    }
 
     /** The box as tall as its words, to a few lines, then scrolling. */
     Studio.prototype.grow = function () {
@@ -1591,13 +1613,18 @@
     };
 
     /** What the next message carries, over the composer: a clip cut from a
-     *  video, or a picture attached in the panel, with a ✕ that takes it off. */
+     *  video, or a picture attached in the panel, with a ✕ that takes it off;
+     *  and the pictures after the first, each with a ✕ of its own. */
     Studio.prototype.renderAttached = function (view) {
         const row = this.nodes.attached;
         if (!row) return;
-        const attachment = view && view.draft ? view.draft.attachment : null;
+        const held = attachedTo(view.draft || {});
+        const attachment = held[0] || null;
+        const others = held.slice(1);
         const key = attachment ? JSON.stringify([attachment.localId || attachment.token || "", attachment.state,
-                                                 attachment.kind || ""]) : "";
+                                                 attachment.kind || "",
+                                                 others.map((one) => [one.localId, one.state])])
+            : "";
         if (row.dataset.drawn === key) return;
         row.dataset.drawn = key;
         while (row.firstChild) row.removeChild(row.firstChild);
@@ -1623,6 +1650,7 @@
         drop.setAttribute("aria-label", video ? "Remove the attached video" : "Remove the attached picture");
         drop.setAttribute("data-drop", "1");
         row.appendChild(drop);
+        if (others.length) row.appendChild(this.attachedOthers(others));
         // What a macro made it from goes with it to the model: folded under it.
         const made = attachment.made;
         const prompt = made && typeof made.prompt === "string" ? made.prompt.trim() : "";
@@ -1633,6 +1661,35 @@
             fold.appendChild(make(doc, "div", "made-from-prompt", prompt));
             row.appendChild(fold);
         }
+    };
+
+    /** The pictures after the first, each a small thumbnail -- dimmed while it
+     *  uploads, ringed when it failed, with what happened in its title -- and a
+     *  ✕ that takes off that one alone. */
+    Studio.prototype.attachedOthers = function (others) {
+        const doc = this.doc;
+        const box = make(doc, "div", "more");
+        others.forEach((one, at) => {
+            const item = make(doc, "span", "extra");
+            item.setAttribute("data-state", one.state);
+            const said = {uploading: "Attaching\u2026", failed: one.reason}[one.state] || "";
+            item.title = said ? one.name + " \u00b7 " + said : one.name;
+            if (one.preview) {
+                const thumb = make(doc, "img", "thumb");
+                thumb.alt = one.name;
+                thumb.src = one.preview;
+                item.appendChild(thumb);
+            } else {
+                item.appendChild(make(doc, "span", "name", one.name));
+            }
+            const drop = button(doc, "drop", "\u2715", "Take this picture off this message");
+            drop.setAttribute("aria-label", "Remove attached picture " + (at + 2) + (said ? " (" + said + ")" : ""));
+            drop.setAttribute("data-drop", "1");
+            drop.setAttribute("data-local-id", one.localId);
+            item.appendChild(drop);
+            box.appendChild(item);
+        });
+        return box;
     };
 
     // -- styles ---------------------------------------------------------------------- //
@@ -1741,6 +1798,10 @@
         ".picture { margin: 0.4em 0 0; touch-action: manipulation; } .picture img { display: block; max-width: 100%;",
         "  max-height: 14em; border-radius: 0.6em; }",
         ".picture.missing .note { opacity: 0.7; font-size: 0.9em; }",
+        // A message of several pictures: every one in a row, each smaller than a message's one.
+        ".figures { display: flex; flex-wrap: wrap; gap: 0.4em; margin: 0.4em 0 0; }",
+        ".figures > .picture { flex: 0 1 auto; max-width: calc(50% - 0.2em); margin: 0; }",
+        ".figures > .picture img { max-height: 10em; }",
         ".actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 0.5em; }",
         ".act { min-height: 30px; padding: 2px 12px; font-size: 0.9em; }",
         ".act.go { border-color: var(--color-accent, currentColor); }",
@@ -1772,6 +1833,14 @@
         ".attached .drop { flex: 0 0 auto; cursor: pointer; border: 0; background: transparent; min-width: 28px;",
         "  min-height: 28px; border-radius: 999px; }",
         ".attached:has(.made-from) { flex-wrap: wrap; }",
+        // The pictures after the first, on a line of their own (2026-12-10: several pictures in one message).
+        ".attached:has(.more) { flex-wrap: wrap; }",
+        ".attached .more { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; min-width: 0; }",
+        ".attached .extra { display: inline-flex; align-items: center; gap: 2px; border-radius: 6px; }",
+        ".attached .extra[data-state=\"uploading\"] .thumb { opacity: 0.5; }",
+        ".attached .extra[data-state=\"failed\"] { outline: 2px solid var(--error-text-color, var(--color-accent, currentColor));",
+        "  outline-offset: 1px; }",
+        ".attached .extra .name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
         ".made-from { flex: 1 1 100%; min-width: 0; color: var(--body-text-color-subdued, inherit); }",
         ".made-from summary { cursor: pointer; }",
         ".made-from-prompt { margin-top: 2px; max-height: 8em; overflow-y: auto; white-space: pre-wrap;",

@@ -277,13 +277,14 @@ def data_url(recorded: str) -> str:
         return ""
 
 
-FITTED_KEPT = 8
+FITTED_KEPT = 16
 """How many read-back pictures are remembered, encoded and sized.
 
-Only the newest picture of a conversation is read for each request, and the
-same one on every turn until the next picture arrives; without this, a picture
-kept before the cap would be decoded and re-encoded on every turn. Keyed on the
-file's path, modification time and size, so a replaced file is read again.
+Only the newest picture of a conversation is read for each request -- the newest
+message's, which can be up to eight (``MAX_PICTURES``) -- and the same ones on
+every turn until the next picture arrives; without this, a picture kept before
+the cap would be decoded and re-encoded on every turn. Keyed on the file's path,
+modification time and size, so a replaced file is read again.
 """
 _fitted: dict = {}
 _fitted_guard = threading.Lock()

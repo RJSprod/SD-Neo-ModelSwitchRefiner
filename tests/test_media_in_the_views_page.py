@@ -242,12 +242,20 @@ class TestLLMStudio:
             return {parent: list.parentNode === document.body,
                     above: list.getBoundingClientRect().bottom <= box.top + 1,
                     names: [...list.querySelectorAll('.mc-media-name')].map((n) => n.textContent)}; }""")
-        assert found == {"parent": True, "above": True, "names": ["@video.1", "@image.1"]}
+        # Translated on 2026-12-10: oldest at the top, the newest -- the one Enter
+        # chooses -- at the bottom, next to the box.
+        assert found == {"parent": True, "above": True, "names": ["@image.1", "@video.1"]}
         asked = [path for _method, path, _key in served.asked if path.endswith("/media")]
         assert asked == [api.MEDIA_ROUTE]
         page.keyboard.press("Enter")
         assert page.input_value("#mc-llm-chat-message textarea") == "look at @video.1 "
         assert page.evaluate("window.sent") == 0, "Enter chose; Gradio sent nothing"
+        # Open still for another; Enter on the one added is done, and the next sends.
+        page.keyboard.press("Enter")
+        assert page.evaluate("document.querySelector('.mc-media-fixed').hidden") is True
+        assert page.evaluate("window.sent") == 0
+        page.keyboard.press("Enter")
+        assert page.evaluate("window.sent") == 1
 
     def test_mores_row_opens_the_library_on_the_conversations_character(self, tab):
         page, _served, _kept = tab

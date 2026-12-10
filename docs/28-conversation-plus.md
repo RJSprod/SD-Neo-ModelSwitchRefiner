@@ -1428,13 +1428,16 @@ right-clicked, is attached to your next message (`pressHolds`, `Cards.attach`):
 - the composer says what is attached by its name: *@image.3* in the panel's chip,
   *Attached: @image.3* in the studio's and the room's row, its picture beside it;
 - a second hold on it, or the composer's ✕, takes it off;
-- one item a message: another held replaces it, and replacing a picture you uploaded
-  asks first.
+- several a message (since the same day's later round, docs/07 §70): another held
+  goes beside what is attached, uploads included, up to eight pictures. A video goes
+  alone, so holding one asks before it replaces what is attached, and a picture held
+  while a video is attached asks before it replaces the video.
 
 It goes by reference (`media: {kind, number}` in the command, `_attached_media`): the
 server sends its own copy of the thread's `@image.N` or `@video.N`, as a named one goes
-(§18), and nothing is typed into your message. A message carries one picture or video:
-an upload and a hold together are refused.
+(§18), and nothing is typed into your message. Several held go as a list, in the order
+they were held, after any you uploaded (docs/07 §70.2). Until that round a message
+carried one picture or video, and an upload and a hold together were refused.
 
 ### 21.2 Again's runs in one row
 
@@ -1519,3 +1522,162 @@ Checks: `tests/test_plus_batch.py` (the thread's state, the route and its refusa
 job's batch, Again and Run, Forge's values, the grid, the numbers in a row, the line, and
 the row's small copies) and `tests/test_plus_batch_page.py` (Chromium: the bar, greyed
 without a thread, a choice sent and kept, the card's words).
+
+## 23. A WanGP macro's LoRA schedules (2026-12-10)
+
+> "I also recently noticed that the macro are not supporting phases that have different
+> values for each step. I need that. I currently have it supported for my wan2gp plugin,
+> and need my macro to support step wise scheduling."
+
+A WanGP macro kept each LoRA's first strength alone, and every run handed WanGP its
+LoRAs as those flat weights: Mini Paint NEO wrote them into WanGP's
+`loras_multipliers`, so `1,0.8;0.7,0.5` ran as `1` at every step of both phases. Its
+snapshot said what WanGP would have run; the run did not.
+
+### 23.1 WanGP's own token, kept as written (`mc_plus_macros`)
+
+- A WanGP macro's LoRA is `{name, weight, multiplier}`. `multiplier` is WanGP's token as
+  written (`clean_multiplier`): one strength (`0.8`), one a guidance phase (`1;0.5`),
+  one a step (`1,0.8,0.6`), one a step in each phase (`1,0.8;0.7,0.5`), or `:`
+  branches -- every number from -10 to 10, at most 400 characters. `weight` is its
+  first number. An edit with a token WanGP could not read is refused: *Each LoRA needs
+  a name and a strength from -10 to 10, at most 8 -- one number, or a schedule: 1;0.5 a
+  strength per phase, 1,0.8,0.6 per step.*
+- A snapshot's LoRAs are read as WanGP reads its `loras_multipliers` (`wangp_loras`):
+  lines starting `#` skipped, `|` a space, the tokens in order, a LoRA with none at 1 --
+  as the user's Wan2GP plugin reads the same string (its `multiplier_codec`).
+- A macro saved before kept its first numbers. Where a LoRA's weight is still the first
+  number of its snapshot's token -- a schedule, or one strength with more places than a
+  weight keeps (`0.8125` kept as `0.812`) -- the token is its own again, when it is read
+  and when it is edited (`_adopt_schedules`). A weight changed since is yours and stays.
+- Forge's LoRAs keep one weight each: Forge has no strength a step.
+
+### 23.2 At a run (`wangp_loras_to_send`)
+
+- While a macro's LoRAs are its snapshot's own -- the same names in the same order, each
+  saying the same strengths (`same_multiplier`: `1` and `1.0` are one, `1;0.5` and
+  `1,0.5` are not) -- a run hands Mini Paint NEO no LoRAs (`loras=None`), and WanGP runs
+  the settings it recorded, its `loras_multipliers` byte for byte, comment lines and
+  `|` included. A macro saved before is the snapshot's own too, once its tokens are back.
+- Otherwise every LoRA goes with its token (`[{name, weight, multiplier}]`), a plain
+  weight as its own token (`0.75`), and Mini Paint NEO writes WanGP's string from them
+  (its `macros.submit`, Mini Paint NEO's `docs/wangp/CONTRACTS.md`). An empty list is no
+  LoRAs at all, which is not the same as none handed over.
+
+### 23.3 The page
+
+- The macro form's WanGP LoRA row has a text field for the token, where Forge's has a
+  number (`mc-plus-lora-schedule`, 11 em, tabular figures). What is typed goes as
+  written, with its first number as the weight.
+- **Macros…** says how many are scheduled: *2 LoRAs, 1 scheduled*.
+
+### 23.4 Checks
+
+`tests/test_plus_schedules.py`: the tokens WanGP reads and the ones it does not, a
+schedule against one strength, two tokens the same; the snapshot read as WanGP reads
+it; a WanGP LoRA's token kept and Forge's dropped, an edit refused in its sentence, a
+macro kept before -- by `create` and from the file -- given its schedule back, and one
+strength with more places; a run: the snapshot's own left to WanGP, a changed schedule,
+one taken off or moved, one put in another's place at its strength, and a plain weight.
+`tests/test_plus_jobs.py`'s WanGP run hands its LoRAs with their tokens.
+
+## 24. Re-roll a call's prompt (2026-12-10)
+
+> "I want the ability to re-roll the prompt that is being used. So right now, I'm able
+> to generate an image or a video, and then in the gallery, I can try again. But I want
+> for the exact same message to generate a brand new prompt. I believe this would have
+> to switch out a cache. So the cache up to the point of creating the prompt, so it can
+> generate another prompt with the same information that would have been used to
+> generate the prompt in the first place, and then just a different seed. And after I do
+> a re-roll, I imagine that if I want to start typing to the last message in the
+> conversation, I have to get the cache back. I'm okay with this reload. I just want it
+> to be very explicitly shown within the progress dialog."
+
+A finished card whose prompt the model wrote has **Re-roll prompt** beside Again
+(`canReroll`: not a fixed prompt). It makes a new run of the call, as Again does
+(§19.1), whose prompt is written again first (`again(job_id, reroll=True)`, the job
+action `reroll`).
+
+### 24.1 Where it was written, written again (`mc_plus_jobs._reroll`)
+
+- **Every job says where its prompt was written** (`wrote`): the reply's own call
+  (`reply`), the refine pass (`refine`: a macro the model chose, one your message named
+  that the reply did not call, a call with no prompt) or a fixed prompt (`fixed`). A job
+  kept from before is read by its draft (`wrote()`).
+- **A prompt the reply's call carried** is written on from the reply's own words up to
+  that call's opening tag, as the model wrote them, the result lines written after
+  earlier calls taken out because it had not seen them (`mc_plus.before_call`). The
+  request ends with them as the start of its answer (`plus_request(..., prefill=)`), so
+  the model is in the middle of its reply and writes the call's prompt where it first
+  wrote it, without thinking first; it is stopped where it closes the call.
+- **A prompt the refine pass wrote** is asked of the refine pass again, with its guide,
+  thinking as the thread does.
+- **Either reads the thread as it was then**: up to the reply that made the call, the
+  version of it that did showing, never what was said after it (`upto`, `_cut_at`).
+  Each is asked with a seed of its own (`draw_seed`), whatever the thread's seed is, and
+  as a prefilled request, so llama-server never saves its slot over the
+  conversation's.
+- **A fixed prompt has nothing to re-roll**, and says so: *@krea.cat always runs the
+  prompt it was given: there is no prompt to re-roll.*
+- **It runs** as Again does, at the thread's batch, and its note says *Its prompt was
+  re-rolled: written again with a new seed.* A model that fails, writes nothing, or has
+  not closed the call after `REFINE_LIMIT_SECONDS` fails the job: *Its prompt could not
+  be re-rolled: …*. A call the model closed with nothing in it is no prompt, and markup
+  is never one (`clean_prompt`).
+
+### 24.2 The cache set aside, and brought back
+
+llama-server keeps the conversation read in its slot. Reading the thread as it was sets
+that aside, and the conversation is read again afterwards:
+
+- **On the card**, while it reads: *Re-rolling its prompt: setting the conversation
+  aside, reading it up to this call… 40% of 2,000 tokens*, the bar filling from how far
+  llama-server has read; then *Re-rolling its prompt: writing it again…*
+  (`REROLL_READING`, `REROLL_WRITING`).
+- **On every page's status line**, after it -- succeeded, failed or stopped -- while the
+  conversation is read again in the background (`ops.rewarm(key, said=RESTORE)`):
+  *Bringing the conversation back after the re-roll…*, then how far (docs/07 §71). A
+  message sent meanwhile waits for it, saying *Waiting for the conversation to come
+  back after the re-roll…*.
+- **In the log**: *Conversation+ job for @krea.cat run again with its prompt
+  re-rolled*, *… its prompt is re-rolled from its reply's call* (or *the refine pass*),
+  and the cache update's own lines. Never the prompt.
+
+### 24.3 Checks
+
+`tests/test_plus_reroll.py`: where it is written again -- the reply's call, the refine
+pass, a call added for a macro your message named -- the request (its last message, no
+thinking for the reply's words and the thread's for the refine pass, the version that
+made the call, nothing said after it, a seed each), the card's lines and progress, the
+stop at the call's close, the conversation read again after success and failure, a
+model that fails, writes nothing or never closes the call, a reply gone, Again after a
+re-roll, the reply's words up to a call, and the action and its refusal.
+
+## 25. How far it has got, where each belongs (2026-12-10)
+
+> "So now we should have progress dialog for the images, progress dialog for the
+> videos, and progress dialog for switching cache, and these are in the places that
+> they belong."
+
+- **A Forge macro's card**: Forge's own progress and live preview, as before (§6).
+- **A WanGP macro's card**: while WanGP makes it, its steps, WanGP's own line, the share
+  and the time -- *Step 12 of 30 · Denoising · 40% · 0:42, about 1:03 left* -- over a bar
+  that fills (`paintProgress`). A share WanGP has not said draws a bar that sweeps, and
+  stands still under reduced motion; a job in WanGP's queue draws none. They come from
+  Mini Paint NEO's `status()`'s `progress`, which its bridge 1.22.0 reads off WanGP's
+  own progress, so the bridge is reinstalled from the WanGP tab once; an older bridge
+  says no progress, and the card says WanGP's stage alone, as before. `progress_of`
+  holds what it is given to what can be: a step past its steps is dropped, a share held
+  to 0–1, the line one line of at most 160 characters, and the time left worked out
+  from the time so far once a twentieth is done.
+- **Painted into the card the page has.** Progress changes twice a second; it changes
+  the job without writing the file or the card's `seq` (`_live`), and the page paints it
+  into the card it drew (`cardKey` leaves the line out while there is progress).
+- **A re-rolled prompt**: its card, while it reads and writes (§24.2).
+- **The conversation read again after a re-roll**: the status line (docs/07 §71).
+
+Checks: `tests/test_plus_progress.py` (what a card draws from a lane's word, a WanGP
+job's card through its run, none while queued, and the cache's lines: what the update
+after a re-roll says from its start and with how far, a plain one, the wait for it, one
+asked while another reads either way round, the reading asked for saying so, LLM
+Studio's quiet line, and the snapshot before and after llama-server says).

@@ -1305,8 +1305,10 @@
         stop.hidden = true;
         const filePicker = element("input");
         filePicker.type = "file";
-        // Pictures, and a video to cut a clip from (`stageVideo`).
+        // Pictures, and a video to cut a clip from (`stageVideo`); several
+        // pictures at once go with one message (`pickFiles`).
         filePicker.accept = "image/png,image/jpeg,image/webp,video/*";
+        filePicker.multiple = true;
         filePicker.hidden = true;
         toolbar.appendChild(attach);
         toolbar.appendChild(dictate);
@@ -2811,9 +2813,9 @@
         this.on(nodes.stop, "click", () => this.stopReply());
         this.on(nodes.attach, "click", () => nodes.filePicker.click());
         this.on(nodes.filePicker, "change", () => {
-            const file = nodes.filePicker.files && nodes.filePicker.files[0];
-            if (file) this.picked(file);
+            const files = Array.prototype.slice.call(nodes.filePicker.files || []);
             nodes.filePicker.value = "";
+            this.pickFiles(files);
         });
         this.on(nodes.dictate, "click", () => this.dictate());
         this.on(nodes.readAloud, "click", () => this.toggleReadAloud());
@@ -7423,6 +7425,43 @@
     };
 
     // -- attachments ---------------------------------------------------------- //
+    //
+    // Several pictures go with one message (2026-12-10: the user asked for
+    // several pictures in one message -- picked together from the paperclip,
+    // pasted together, or held one after another in Conversation+): the draft
+    // keeps the first as its `attachment` and the rest after it in `more`
+    // (forge_assistant_store.js), the server takes them all on one Send, and a
+    // video goes alone in its message.
+
+    /** What is said when a message would carry more pictures than the server
+     *  takes in one (mc_llm_conversation_ops): the store refuses the ninth. */
+    const TOO_MANY_PICTURES = "A message carries at most 8 pictures.";
+
+    /** Every picture, or the video, a draft carries, the first first -- the
+     *  store's own reading, here too because this file loads before the store's. */
+    function draftAttachments(draft) {
+        return [draft.attachment].concat(draft.more || []).filter(Boolean);
+    }
+
+    /** Whether `file` is a video: by the trimmer's own rule, else by its type,
+     *  so one picked while the trimmer has not loaded is said so rather than
+     *  sent the picture's way to be refused as no picture. */
+    function isVideoFile(file) {
+        const trimmer = window.mcVideoTrimmer;
+        return trimmer && typeof trimmer.isVideo === "function" ? trimmer.isVideo(file)
+            : /^video\//i.test(String(file.type));
+    }
+
+    /** The staged uploads among `gone` given up on the server: nothing will
+     *  send them, and the server keeps only so many for a conversation. */
+    function giveUp(store, gone) {
+        gone.forEach((one) => {
+            if (!one || !one.token) return;
+            fetch(NS.route("/attachments/" + encodeURIComponent(one.token)),
+                  {method: "DELETE", credentials: "same-origin",
+                   headers: store.headers()}).catch(() => undefined);
+        });
+    }
 
     Shell.prototype.paste = function (event) {
         const data = event.clipboardData;
@@ -7434,52 +7473,75 @@
         // lands in the box, because taking somebody's words away to keep their
         // picture is not a trade anybody asked for.
         event.preventDefault();
-        const file = images[0].getAsFile();
-        if (file) this.stageFile(file, images.length > 1);
+        this.pickFiles(images.map((item) => item.getAsFile()));
     };
 
-    /** A picture for the next message, into `into`'s draft -- Conversation+'s
-     *  room hands its own store, the bank its threads are in -- else the panel's. */
-    Shell.prototype.stageFile = function (file, several, into) {
-        const store = into || this.store;
-        const draft = store.draft();
-        if (draft.attachment && draft.attachment.state !== "failed") {
-            if (!window.confirm("Replace the picture already attached to this message?")) {
-                return;
+    /** Files for the next message, from the paperclip or pasted, into `into`'s
+     *  draft -- Conversation+'s room hands its own store, the bank its threads
+     *  are in -- else the panel's: every picture added after those already
+     *  there, or a video to the trimmer (`stageVideo`), alone, as a video goes
+     *  in its message. `tell` says what happened where the files were picked:
+     *  the panel's own line when none is given. */
+    Shell.prototype.pickFiles = function (files, into, tell) {
+        const say = typeof tell === "function" ? tell : (text, kind) => this.tell(text, kind);
+        const list = files.filter(Boolean);
+        const video = list.find(isVideoFile);
+        if (video) {
+            if (list.length > 1) {
+                say("A video goes alone in its message, so only the video was taken.", "info");
             }
+            this.stageVideo({file: video, name: video.name}, say, into);
+            return;
+        }
+        for (const file of list) {
+            const done = this.stageFile(file, into);
+            if (done === "full") say(TOO_MANY_PICTURES, "info");
+            // Nothing more once the message is full, or a video it carries was kept.
+            if (done !== "attached") return;
+        }
+    };
+
+    /** A picture for the next message, into `into`'s draft, else the panel's:
+     *  after the others, or in place of a video, which goes alone, once you say
+     *  so. "attached"; "full" when the message carries as many as it can; ""
+     *  when you kept the video. */
+    Shell.prototype.stageFile = function (file, into) {
+        const store = into || this.store;
+        const view = store.snapshot();
+        // The conversation it was picked for, whichever is on screen when its
+        // upload ends.
+        const key = NS.conversationKey(view.selection.character, view.selection.thread);
+        const video = draftAttachments(store.draft(key)).find((one) =>
+            one.kind === "video" && one.state !== "failed");
+        if (video) {
+            if (!window.confirm("Replace the video already attached to this message?")) return "";
+            giveUp(store, [video]);
         }
         // A local identity per attempt, so a late completion of an upload the
-        // reader has since removed or replaced cannot put it back.
+        // reader has since taken off cannot put it back.
         const localId = NS.uuid();
-        store.setAttachment({localId, state: "uploading", name: file.name || "Image",
-                             preview: URL.createObjectURL(file)});
-        if (several) this.say("One image per message — the first one was used.", "info");
+        const name = file.name || "Image";
+        const preview = URL.createObjectURL(file);
+        if (!store.addAttachment({localId, state: "uploading", name, preview}, key)) {
+            URL.revokeObjectURL(preview);
+            return "full";
+        }
         store.upload(file).then((found) => {
-            const current = store.draft().attachment;
-            if (!current || current.localId !== localId) return;   // removed or replaced
-            store.setAttachment({localId, state: "ready", token: found.token,
-                                 name: found.name || file.name || "Image",
-                                 preview: current.preview});
+            const ready = {localId, state: "ready", token: found.token, name: found.name || name, preview};
+            // Taken off while it uploaded: nothing will send what was staged.
+            if (!store.updateAttachment(localId, ready, key)) giveUp(store, [ready]);
         }).catch((error) => {
-            const current = store.draft().attachment;
-            if (!current || current.localId !== localId) return;
-            store.setAttachment({localId, state: "failed", name: file.name || "Image",
-                                 preview: current.preview,
-                                 reason: (error && error.message)
-                                     || "That picture could not be used."});
+            store.updateAttachment(localId, {localId, state: "failed", name, preview,
+                                             reason: (error && error.message)
+                                                 || "That picture could not be used."}, key);
         });
+        return "attached";
     };
 
-    /** A file from the paperclip: a video to the trimmer (`stageVideo`), a
-     *  picture the picture's way. A video is known by the trimmer's own rule,
-     *  else by its type, so one picked while the trimmer has not loaded is
-     *  said so rather than sent the picture's way to be refused as no picture. */
-    Shell.prototype.picked = function (file, into) {
-        const trimmer = window.mcVideoTrimmer;
-        const video = trimmer && typeof trimmer.isVideo === "function" ? trimmer.isVideo(file)
-            : /^video\//i.test(String((file && file.type) || ""));
-        if (video) this.stageVideo({file, name: file.name}, undefined, into);
-        else this.stageFile(file, false, into);
+    /** A file from the paperclip: a video to the trimmer, a picture added to
+     *  the next message (`pickFiles`). */
+    Shell.prototype.picked = function (file, into, tell) {
+        this.pickFiles([file], into, tell);
     };
 
     /**
@@ -7487,7 +7549,8 @@
      * and cut in the trimmer (mc_video_trimmer.js), and the clip attached as a
      * picture is, by its token -- the chip shows its contact sheet. `what` is
      * the trimmer's: `{file}` from the paperclip, `{wangp: {src}}` from the
-     * studio. Resolves with the attachment, or null.
+     * studio. A video goes alone in its message: what is attached already is
+     * replaced once you say so. Resolves with the attachment, or null.
      */
     Shell.prototype.stageVideo = function (what, tell, into) {
         const say = typeof tell === "function" ? tell : (text, kind) => this.tell(text, kind);
@@ -7497,14 +7560,13 @@
             say("The video trimmer did not load. Reload the page.", "warn");
             return Promise.resolve(null);
         }
-        const draft = store.draft();
-        if (draft.attachment && draft.attachment.state !== "failed") {
+        const view = store.snapshot();
+        const key = NS.conversationKey(view.selection.character, view.selection.thread);
+        if (draftAttachments(store.draft(key)).some((one) => one.state !== "failed")) {
             if (!window.confirm("Replace what is already attached to this message?")) {
                 return Promise.resolve(null);
             }
         }
-        const view = store.snapshot();
-        const key = NS.conversationKey(view.selection.character, view.selection.thread);
         // Whose conversation the clip goes to: a part its character watched
         // before is sent as what it wrote down, and the trimmer says so.
         const asked = Object.assign({character: view.selection.character || ""}, what || {});
@@ -7515,6 +7577,8 @@
                 return null;
             }
             const attachment = videoAttachment(staged);
+            // Everything it replaces is given up: the video goes alone.
+            giveUp(store, draftAttachments(store.draft(key)));
             store.setAttachment(attachment, key);
             return attachment;
         }, () => {
@@ -7523,17 +7587,16 @@
         });
     };
 
-    /** What the draft of `key` carries, taken off it and given up on the
-     *  server: the chip's ✕, and the studio's. */
-    Shell.prototype.dropAttachment = function (key, into) {
+    /** One of what the draft of `key` carries taken off it and given up on the
+     *  server: the one called `localId` -- a chip's ✕ -- else the first. The
+     *  panel's ✕es, and the studio's and the room's. */
+    Shell.prototype.dropAttachment = function (key, into, localId) {
         const store = into || this.store;
-        const current = store.draft(key).attachment;
-        if (current && current.token) {
-            fetch(NS.route("/attachments/" + encodeURIComponent(current.token)),
-                  {method: "DELETE", credentials: "same-origin",
-                   headers: store.headers()}).catch(() => undefined);
-        }
-        store.setAttachment(null, key);
+        const held = draftAttachments(store.draft(key));
+        const current = localId ? held.find((one) => one.localId === localId) : held[0];
+        giveUp(store, [current]);
+        if (localId) store.removeAttachment(localId, key);
+        else store.setAttachment(null, key);
     };
 
     /** A cut clip as the draft's attachment. */
@@ -7808,8 +7871,11 @@
         if (!view.conversation) return false;
         if (view.operation && !view.operation.terminal) return false;
         const draft = view.draft;
-        if (draft.attachment && draft.attachment.state !== "ready") return false;
-        return !!(draft.text && draft.text.trim()) || !!draft.attachment;
+        // Every picture ready: one still uploading, or one that failed, holds
+        // the message until it is there, or taken off.
+        const held = draftAttachments(draft);
+        if (held.some((one) => one.state !== "ready")) return false;
+        return !!(draft.text && draft.text.trim()) || held.length > 0;
     };
 
     Shell.prototype.stopReply = function () {
@@ -8026,7 +8092,7 @@
             nodes.input.value = view.draft.text || "";
             this.grow();
         }
-        this.renderChip(view.draft.attachment);
+        this.renderChip(view.draft.attachment, view.draft.more);
         this.renderAutoChip(view);
         this.renderSeen(view);
         this.renderAutoAttach();
@@ -8042,17 +8108,25 @@
         this.applySuppression();
     };
 
-    Shell.prototype.renderChip = function (attachment) {
+    /** What the next message carries: its first picture, or its video, as it
+     *  always was -- the thumbnail, what it is doing and its ✕ -- and after it,
+     *  on a line of their own, the others (`more`), each a small thumbnail with
+     *  a ✕ of its own. Drawn again only when one of them changed. */
+    Shell.prototype.renderChip = function (attachment, more) {
         const chip = this.nodes.chip;
         chip.hidden = !attachment;
         if (!attachment) {
             chip.innerHTML = "";
             return;
         }
+        const others = more || [];
+        const drawn = others.map((one) => one.localId + ":" + one.state).join(" ");
         if (chip.dataset.localId === attachment.localId
-            && chip.dataset.state === attachment.state) return;
+            && chip.dataset.state === attachment.state
+            && chip.dataset.more === drawn) return;
         chip.dataset.localId = attachment.localId;
         chip.dataset.state = attachment.state;
+        chip.dataset.more = drawn;
         chip.innerHTML = "";
         const video = attachment.kind === "video";
         chip.dataset.kind = video ? "video" : "picture";
@@ -8077,8 +8151,38 @@
             : "Remove the attached image");
         remove.addEventListener("click", () => this.dropAttachment());
         chip.appendChild(remove);
+        if (others.length) chip.appendChild(this.chipOthers(others));
         const made = madeFold(attachment);
         if (made) chip.appendChild(made);
+    };
+
+    /** The pictures after the first, each a small thumbnail -- dimmed while it
+     *  uploads, ringed when it failed, with what happened in its title -- and a
+     *  ✕ that takes off that one alone. */
+    Shell.prototype.chipOthers = function (others) {
+        const row = element("div", "forge-assistant-chip-more");
+        others.forEach((one, at) => {
+            const item = element("span", "forge-assistant-chip-extra");
+            item.dataset.state = one.state;
+            const said = {uploading: "Uploading\u2026", failed: one.reason}[one.state] || "";
+            item.title = said ? one.name + " \u00b7 " + said : one.name;
+            if (one.preview) {
+                const image = element("img", "forge-assistant-chip-extra-thumb");
+                image.src = one.preview;
+                image.alt = one.name;
+                item.appendChild(image);
+            } else {
+                item.appendChild(element("span", "forge-assistant-chip-extra-name", one.name));
+            }
+            const remove = element("button", "forge-assistant-chip-extra-remove", "\u2715");
+            remove.type = "button";
+            remove.setAttribute("aria-label", "Remove attached image " + (at + 2)
+                + (said ? " (" + said + ")" : ""));
+            remove.addEventListener("click", () => this.dropAttachment(undefined, undefined, one.localId));
+            item.appendChild(remove);
+            row.appendChild(item);
+        });
+        return row;
     };
 
     /** Under what a macro made, attached by a hold: the prompt it was made from,
@@ -8571,7 +8675,7 @@
         const saw = this.sawFold(row);
         if (saw) node.appendChild(saw);
         if (row.provisional) node.classList.add("forge-assistant-provisional");
-        if (row.attachment) node.appendChild(this.figure(row.attachment));
+        if (row.attachment) node.appendChild(this.messagePictures(row.attachment));
         const bar = this.actions(row, view);
         node.appendChild(bar);
         // A bubble with anything to offer is something you tap. Reachable by
@@ -8624,6 +8728,16 @@
             if (image) image.src = made;
         }, missing);
         return figure;
+    };
+
+    /** A message's pictures: its one as it always was, or, for a message of
+     *  several, every one in a row, the first first (`attachment.more`). */
+    Shell.prototype.messagePictures = function (attachment) {
+        const more = attachment.more || [];
+        if (!more.length) return this.figure(attachment);
+        const row = element("div", "forge-assistant-attachments");
+        [attachment].concat(more).forEach((one) => row.appendChild(this.figure(one)));
+        return row;
     };
 
     Shell.prototype.updateBubble = function (node, row) {

@@ -5874,19 +5874,25 @@ the other scripts here:
 
 - `attach(box, {whose, holder, fixed})` wires one text box. Typing `@media`,
   `@image` or `@video` -- after a space, a bracket or a quote, or at the start --
-  opens a list of the thread's pictures and videos, newest first, each with its
-  picture (fetched behind the conversation's key and shown as a blob address),
-  its name and a line saying what it is. A number begun after the dot narrows it.
+  opens a list of the thread's pictures and videos, the oldest at the top and the
+  newest at the bottom, where it opens (since 2026-12-10, docs/07 §68.6), each with
+  its picture (fetched behind the conversation's key and shown as a blob address),
+  its name and a line saying what it is -- as rows, or as a grid of the pictures
+  with a scrubber down its side, as the browser keeps the choice. A number begun
+  after the dot narrows it.
   The list is asked for when it opens and kept four seconds; every request has a
   deadline.
 - **Its keys come before the box's.** Its `keydown` listener is the capture
   phase's on the box itself, which runs before the box's own listeners at the
   target, and it stops the event there (`stopImmediatePropagation`) and cancels it,
-  which also keeps Gradio's `keypress` from sending (docs/07 §60's trap). ↑ ↓ move,
-  Enter and Tab choose, Escape closes; with the list shut, nothing is taken.
+  which also keeps Gradio's `keypress` from sending (docs/07 §60's trap). ↑ ↓ move
+  (and ← → in the grid), Enter and Tab choose, Escape closes; with the list shut,
+  nothing is taken.
 - **A choice** puts the name in place of the word with a space after it, the caret
-  past that space so the list does not open again, and dispatches `input` as a key
-  would. A press in the list keeps the keyboard in the box. A described video's row
+  past that space, and dispatches `input` as a key would; the list stays open for
+  more, each one chosen ticked and the next going after it, and a second press on a
+  ticked one takes it back out (docs/07 §68.6). A press in the list keeps the
+  keyboard in the box. A described video's row
   has Watch again, which puts in `@video.N.again`; the list's foot opens the
   library.
 - `sawFold(doc, saw, {prefix, changed, failed})` draws *What Ada saw* folded, with
@@ -6054,3 +6060,84 @@ reply's words; `tests/test_plus_page.py`: the room offers nothing on your messag
 until the thread holds it). Not run on the user's machine: if a message still
 disappears, the browser's network panel shows each `/snapshot` request and when it
 landed.
+
+## 3.77 Several pictures in one message, in the panel, the studio and the room (2026-12-10)
+
+> "I can upload multiple by attach, or @image to select from gallery."
+
+The server takes up to eight pictures in a message, or one video alone (docs/07 §70).
+What changed on this side:
+
+- **The draft carries several** (`forge_assistant_store.js`). The first is its
+  `attachment`, the shape every view has always read, and the rest follow in `more`, in
+  the order they were added. `addAttachment` puts one after the others: it refuses a
+  ninth, and refuses anything beside a video. `updateAttachment` puts an upload that
+  finished or failed in its own place, and does nothing when the upload has been taken
+  off meanwhile. `removeAttachment` takes off one, and the next becomes the first.
+  `clearAttachments` takes off all of them. `setAttachment` still sets the first, and
+  a video set there goes alone.
+- **What Send sends.**
+  - One upload goes as `attachment_token`, as before, and several go as
+    `attachment_tokens`.
+  - One of the thread's own goes as `media`, as before, and several go as a list.
+  - Send waits until every picture is ready. One still uploading, or one that failed,
+    holds the message until it is ready or taken off.
+- **The paperclip and a paste take several** (`pickFiles`).
+  - The panel's paperclip and Conversation+'s room's paperclip pick several files at
+    once (`multiple`), and a paste takes every picture it carries.
+  - Each picture is added after those already there. The ninth is not added, and *A
+    message carries at most 8 pictures.* says so.
+  - A video goes to the trimmer alone. Picked with pictures, only the video is taken,
+    and the panel says so.
+  - A picture added while a video is attached asks *Replace the video already attached
+    to this message?*, and a video asks before it replaces the pictures.
+  - Whatever is replaced or taken off is given up on the server (`giveUp`), as the ✕
+    always gave up its one.
+- **A hold adds one** (docs/28 §21.1).
+  - A hold on a picture a macro made puts it beside what is attached instead of in its
+    place, up to eight (`Cards.attach`).
+  - A second hold on it takes it off.
+  - Each one attached is outlined (`markAttached`).
+- **The composer shows them all.**
+  - The panel's chip draws the first as it always did. The others follow on a line of
+    their own (`chipOthers`), each a small thumbnail with a ✕ of its own: dimmed while
+    it uploads, ringed when it failed, and what happened is in its title.
+  - The studio's row does the same (`attachedOthers`).
+- **A message of several pictures shows them in a row.**
+  - The studio draws every picture in a row (`messagePictures`). Conversation+'s cards
+    name each one: *@image.4* and *@image.5* (`plus_more`).
+  - A hold on any of them attaches it again.
+  - Each picture a macro made folds *Made by @krea.cat*. In a message of several, each
+    fold is named first: *@image.5 · Made by @krea.cat*.
+- **Your message, while it is being sent**, is drawn with every picture you saw
+  (`sentRow`). The first is its attachment, and the rest are its `more`.
+
+LLM Studio's own paperclip and chip still hold one picture. Several go from there by
+naming them: the @image list picks several (docs/07 §68.6).
+
+Verified in node and in Chromium:
+- **`tests/test_several_pictures_js.py`** (47) covers the store's rules one by one:
+  - the draft's shape, adding after the first, the ninth, a failed one giving way, a
+    video alone, an upload put in its own place, taking one off, and setting the first;
+  - what Send sends, one in its old shape and several as lists, and what it takes off;
+  - your message drawn with every picture;
+  - the shell picking and pasting several, a video picked with pictures, past eight,
+    an upload taken off on its way and given up, and Send waiting for every one;
+  - the chip and its crosses, and the studio's row.
+- **`tests/test_several_pictures_page.py`** (14) covers the panel, the studio and the
+  room with their real scripts:
+  - picking several, pasting several, the others drawn under the first with their own
+    crosses, and one other on a line of its own with room beside the first;
+  - a message of several in a row, and a hold on each of your pictures;
+  - in the studio, the same, and each picture full screen;
+  - in the room, each picture's number and what made it, a hold on any of them, and
+    the @ list naming them all.
+- **`tests/test_plus_attach_page.py`**: a hold adds a picture beside an upload and marks
+  it; a video replaces what is attached only once you say so; the ninth is refused.
+
+186 mutations ran, each led by a control mutation that must survive. Every one
+failed a check except four, which tests were then added or tightened for:
+- the room marking an upload as held;
+- the others beside the first, in the studio and in the panel;
+- only the first of two pictures added while Send was in flight kept for the next
+  message.

@@ -59,8 +59,9 @@ REFERENCE = re.compile(r"(?<![\w@./-])@(image|video)\.(\d{1,4})(\.again)?(?!\w)"
 """A picture or video of the conversation named in a message: ``@image.3``,
 ``@video.2``, ``@video.2.again``. Not inside a word or an address."""
 
-LABEL = re.compile(r"^\[@(?:image|video)\.\d{1,4}\]")
-"""The number a Conversation+ thread puts before a message's picture (:mod:`mc_plus`)."""
+LABEL = re.compile(r"^\[@(?:image|video)\.\d{1,4}\](?: \[@image\.\d{1,4}\])*")
+"""The numbers a Conversation+ thread puts before a message's pictures (:mod:`mc_plus`):
+one, or one a picture of several."""
 
 LIST_WORDS = ("media", IMAGE, VIDEO)
 """What opens the page's list: ``@media`` for both, ``@image`` and ``@video``."""
@@ -124,10 +125,8 @@ def number_history(key, messages) -> None:
 
     pictures, videos = [], []
     for message in messages or ():
-        record = _record(message)
-        if not record:
-            continue
-        (videos if _meta(record) is not None else pictures).append(record)
+        for record in _records(message):
+            (videos if _meta(record) is not None else pictures).append(record)
     if pictures:
         mc_plus.number_pictures(key, pictures)
     if videos:
@@ -138,6 +137,17 @@ def _record(message) -> str:
     if getattr(message, "role", "") != "user":
         return ""
     return str(getattr(message, "image_path", "") or "")
+
+
+def _records(message) -> list:
+    """Every picture a message of yours keeps, first to last (``Message.more_images``
+    after the first), or none."""
+    first = _record(message)
+    if not first:
+        return []
+    more = getattr(message, "more_images", None) or ()
+    return [first] + [str(entry.get("path") or "") for entry in more
+                      if isinstance(entry, dict) and entry.get("path")]
 
 
 def _meta(record: str) -> dict | None:
@@ -296,6 +306,16 @@ def made_line(made) -> str:
     return f"[{word} was made{by} from this prompt: {prompt}]"
 
 
+def made_lines(message) -> list:
+    """The line each of a message's pictures brings when a macro made it, first to
+    last (:func:`made_line`): the message's own, then its later pictures'."""
+    lines = [made_line(getattr(message, "made_from", None))]
+    for entry in getattr(message, "more_images", None) or ():
+        if isinstance(entry, dict):
+            lines.append(made_line(entry.get("made_from")))
+    return [line for line in lines if line]
+
+
 def _joined(*lines) -> str:
     return "\n".join(line for line in lines if line)
 
@@ -344,7 +364,7 @@ def as_sent(key, history, spent: bool = False) -> list:
         if getattr(message, "media_shown", False):
             shown.append(message)
             continue
-        made = made_line(getattr(message, "made_from", None)) if _record(message) else ""
+        made = _joined(*made_lines(message)) if _record(message) else ""
         meta = video_meta(message)
         if meta is None:
             shown.append(_with_words(message, made, keep_media=True) if made else message)
@@ -618,26 +638,24 @@ def listing(key) -> list:
                 held[field_name] = value
 
     for index, message in enumerate(messages):
-        record = _record(message)
-        if not record:
-            continue
-        meta = _meta(record)
-        if meta is not None:
-            number = videos.get(record)
-            if not number:
-                continue
-            found = described_for(character, record)
-            served = mc_llm_attachments.serving_url(record)
-            put(VIDEO, number, index, label="Your video",
-                thumb=served + "?first=1" if served else "", seconds=meta.get("seconds"),
-                span=_span(meta), tokens=int(meta.get("tokens") or 0), cut=True,
-                described=_described_view(found))
-        else:
-            number = pictures.get(record)
-            if not number:
-                continue
-            put(IMAGE, number, index, label="Your picture",
-                thumb=mc_llm_attachments.serving_url(record))
+        for record in _records(message):
+            meta = _meta(record)
+            if meta is not None:
+                number = videos.get(record)
+                if not number:
+                    continue
+                found = described_for(character, record)
+                served = mc_llm_attachments.serving_url(record)
+                put(VIDEO, number, index, label="Your video",
+                    thumb=served + "?first=1" if served else "", seconds=meta.get("seconds"),
+                    span=_span(meta), tokens=int(meta.get("tokens") or 0), cut=True,
+                    described=_described_view(found))
+            else:
+                number = pictures.get(record)
+                if not number:
+                    continue
+                put(IMAGE, number, index, label="Your picture",
+                    thumb=mc_llm_attachments.serving_url(record))
     replies = _replies_of(conversation)
     for job in mc_plus_jobs.for_thread(key):
         order = replies.get(str(job.get("id") or ""), len(messages))
@@ -694,6 +712,6 @@ def _described_view(found: dict | None) -> dict | None:
 __all__ = ["AGAIN", "DESCRIPTION", "LOOK", "MediaRefused", "Found", "as_sent", "carried",
            "character_of", "decide", "described", "described_for", "description_for",
            "ends_on_reply", "forgotten", "header", "is_video", "keep", "last_user", "let_go",
-           "listing",
+           "listing", "made_lines",
            "named", "number_history", "number_of", "records_of", "references", "remembered",
            "resolve", "video_meta"]

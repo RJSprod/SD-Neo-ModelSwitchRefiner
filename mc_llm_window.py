@@ -464,6 +464,8 @@ def costs(history, counter, every_picture: bool = False, start: int = 0,
     frames a still's price for each frame sent; how it goes is asked once, and
     only of a window carrying one.
     """
+    from prompt_master.chat.prompt import IMAGE_TOKENS
+
     carried = stills(history, every_picture, sight)
     found = [0] * len(history)
     how = None
@@ -472,11 +474,20 @@ def costs(history, counter, every_picture: bool = False, start: int = 0,
         media = None
         if index in carried:
             media, how = _video_cost(message, how)
+            # A message of several pictures goes with every one: a still's price each.
+            if media is None and len(_more_of(message)):
+                media = IMAGE_TOKENS * (1 + len(_more_of(message)))
         if media is None:
             found[index] = counter.message(message.text, still=index in carried)
         else:
             found[index] = counter.message(message.text, still=True, media=media)
     return found
+
+
+def _more_of(message) -> list:
+    """A message's second and later pictures (``Message.more_images``)."""
+    more = getattr(message, "more_images", None)
+    return more if isinstance(more, list) else []
 
 
 def _video_cost(message, how):

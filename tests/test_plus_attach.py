@@ -100,16 +100,22 @@ class TestAttachedByAPress:
         send(plus, f"compare it with @image.{first}", media={"kind": "image", "number": second})
         assert last_message(plus).made_from["prompt"] == "the second"
 
-    def test_one_with_a_picture_of_its_own_is_refused(self, plus, monkeypatch):
+    def test_one_with_a_picture_of_its_own_carries_both(self, plus, monkeypatch):
+        """2026-12-10: several pictures in one message -- the one uploaded first, the
+        one held after it, each with what made it."""
         import mc_llm_attachment_staging as staging
 
-        Model(monkeypatch)
+        model = Model(monkeypatch)
         _, number = made_picture(plus)
         staged = staging.stage(png(), "photo.png")
-        found = refused(plus, {"text": "both", "attachment_token": staged.token,
-                               "media": {"kind": "image", "number": number}})
-        assert found["code"] == service.INVALID_INPUT
-        assert "one picture or video" in found["message"]
+        send(plus, "both", attachment_token=staged.token,
+             media={"kind": "image", "number": number})
+        kept = last_message(plus)
+        assert kept.image_name == "photo.png" and kept.made_from is None
+        assert [entry["name"] for entry in kept.more_images] == [f"@image.{number}"]
+        assert kept.more_images[0]["made_from"]["prompt"] == PROMPT
+        message = [item for item in model.requests[-1].messages if item["role"] == "user"][-1]
+        assert sum(1 for part in message["content"] if part.get("type") == "image_url") == 2
 
     def test_a_number_the_thread_has_not_given_is_refused(self, plus, monkeypatch):
         Model(monkeypatch)

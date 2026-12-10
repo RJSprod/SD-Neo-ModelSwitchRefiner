@@ -25,7 +25,8 @@ wrote into it), each a request and its answer -- nothing is held open
                                             ``listed`` with their titles, newest first
     GET    {PREFIX}/jobs?character&thread   a thread's jobs
     POST   {PREFIX}/jobs/{id}/{action}      ``run`` (with ``{prompt}``), ``dismiss``,
-                                            ``cancel`` or ``again``
+                                            ``cancel``, ``again``, or ``reroll`` (again,
+                                            its prompt written afresh)
     GET    {PREFIX}/output/{id}/{n}         what a job made, for its card; ``?small=1``
                                              a small copy, for a tile
     POST   {PREFIX}/output/{id}/{n}/save    ``{to}``: ``folder`` (the Gallery Quadrant's)
@@ -72,7 +73,7 @@ CAPTURE_WAIT = 12.0
 """How long a snapshot waits for the values its page's capture button sends."""
 PREVIEW_TTL = 1800.0
 MAX_PREVIEWS = 8
-JOB_ACTIONS = ("run", "dismiss", "cancel", "again")
+JOB_ACTIONS = ("run", "dismiss", "cancel", "again", "reroll")
 
 _previews: dict = {}
 _lock = threading.Lock()
@@ -469,7 +470,7 @@ def job_action(job_id: str, action: str, body: dict) -> tuple:
     import mc_plus_jobs
 
     if action not in JOB_ACTIONS:
-        return _error("A job is run, dismissed, cancelled or run again.", 404, "not_found")
+        return _error("A job is run, dismissed, cancelled, run again or re-rolled.", 404, "not_found")
     try:
         if action == "run":
             prompt = body.get("prompt") if isinstance(body.get("prompt"), str) else None
@@ -478,6 +479,8 @@ def job_action(job_id: str, action: str, body: dict) -> tuple:
             found = mc_plus_jobs.dismiss(job_id)
         elif action == "cancel":
             found = mc_plus_jobs.cancel(job_id)
+        elif action == "reroll":
+            found = mc_plus_jobs.again(job_id, reroll=True)
         else:
             found = mc_plus_jobs.again(job_id)
     except mc_plus_jobs.Refused as said:

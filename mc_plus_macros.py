@@ -25,7 +25,11 @@ A macro is a record in ``plus-macros.json`` beside the threads:
               or the macro always runs the text it was given -- which skips the model.
 ``size``      ``{"width", "height", "mode": "fixed" | "picture"}``: a size, or for an
               edit the picture's own shape at the snapshot's area.
-``loras``     ``[{"name", "weight"}]``: Forge's extra networks or WanGP's LoRAs.
+``loras``     ``[{"name", "weight"}]``: Forge's extra networks or WanGP's LoRAs. A WanGP
+              LoRA also keeps its ``multiplier``, WanGP's own token for it: one strength,
+              a strength per guidance phase (``1;0.5``), per step (``1,0.8,0.6``) or per
+              step in each phase (``1,0.8;0.7,0.5``), as the user's WanGP plugin writes
+              them (:func:`clean_multiplier`). ``weight`` is its first number.
 ``settings``  everything else, as the snapshot took it: Forge's Generate inputs and the
               Settings page's infotext settings, or Mini Paint's WanGP snapshot -- the
               settings WanGP records for its model, the dict it writes into a video.
@@ -158,6 +162,11 @@ MAX_LORAS = 12
 LITERAL_SIDES = ("positive", "negative")
 MAX_LITERAL = 2000
 MAX_LORA_NAME = 200
+MAX_MULTIPLIER = 400
+_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+MULTIPLIER_RE = re.compile(rf"^{_NUMBER}(?:[,;:]{_NUMBER})*$")
+"""WanGP's multiplier token for one LoRA: numbers joined by ``,`` (a step each) and
+``;`` (a guidance phase each), or with ``:`` branches, which are kept as written."""
 MAX_MACROS = 100
 MIN_SIDE = 64
 MAX_SIDE = 4096
@@ -322,7 +331,49 @@ def _clean_size(raw) -> dict | None:
     return {"width": width, "height": height, "mode": mode}
 
 
-def _clean_loras(raw) -> list:
+def clean_multiplier(value) -> str | None:
+    """One LoRA's strength as WanGP reads it, kept as written -- ``0.8``, a strength
+    per guidance phase (``1;0.5``), per step (``1,0.8,0.6``), per step in each phase
+    (``1,0.8;0.7,0.5``), or with ``:`` branches -- or None for anything else. Every
+    number in it is from -10 to 10. Asked for on 2026-12-10: "the macro are not
+    supporting phases that have different values for each step. I need that. I
+    currently have it supported for my wan2gp plugin"."""
+    text = str(value if value is not None else "").strip()
+    if not text or len(text) > MAX_MULTIPLIER or not MULTIPLIER_RE.match(text):
+        return None
+    numbers = [float(part) for part in re.split(r"[,;:]", text)]
+    if any(not math.isfinite(number) or not -10.0 <= number <= 10.0 for number in numbers):
+        return None
+    return text
+
+
+def scheduled(token) -> bool:
+    """Whether a multiplier token is more than one strength: per phase, step or branch."""
+    return any(mark in str(token or "") for mark in ",;:")
+
+
+def _first_number(token: str) -> float:
+    return round(float(re.split(r"[,;:]", token)[0]), 3)
+
+
+def same_multiplier(one, other) -> bool:
+    """Whether two tokens say the same strengths: the same marks between the same
+    numbers, so ``1.0`` and ``1`` are one strength and ``1;0.5`` is not ``1,0.5``."""
+    first, second = clean_multiplier(one), clean_multiplier(other)
+    if first is None or second is None:
+        return False
+    marks = lambda text: re.sub(r"[^,;:]", "", text)  # noqa: E731
+    if marks(first) != marks(second):
+        return False
+    return all(math.isclose(float(a), float(b), abs_tol=1e-9)
+               for a, b in zip(re.split(r"[,;:]", first), re.split(r"[,;:]", second)))
+
+
+def _clean_loras(raw, schedules: bool = False) -> list:
+    """The LoRAs a macro keeps. With ``schedules`` (a WanGP macro) a LoRA may carry its
+    ``multiplier`` token (:func:`clean_multiplier`), its ``weight`` then the token's first
+    number; one whose token cannot be read is left out, as one whose weight cannot be.
+    Forge's LoRAs take one weight: Forge has no strength per step."""
     kept = []
     for item in list(raw or [])[:MAX_LORAS]:
         if not isinstance(item, dict):
@@ -330,14 +381,81 @@ def _clean_loras(raw) -> list:
         name = str(item.get("name") or "").strip()
         if not name or len(name) > MAX_LORA_NAME or "\n" in name or ">" in name or "<" in name:
             continue
-        try:
-            weight = round(float(item.get("weight", 1.0)), 3)
-        except (TypeError, ValueError):
-            continue
+        given = item.get("multiplier") if schedules else None
+        multiplier = None
+        if given is not None and str(given).strip():
+            multiplier = clean_multiplier(given)
+            if multiplier is None:
+                continue
+            weight = _first_number(multiplier)
+        else:
+            try:
+                weight = round(float(item.get("weight", 1.0)), 3)
+            except (TypeError, ValueError):
+                continue
         if not -10.0 <= weight <= 10.0:
             continue
-        kept.append({"name": name, "weight": weight})
+        entry = {"name": name, "weight": weight}
+        if multiplier is not None:
+            entry["multiplier"] = multiplier
+        kept.append(entry)
     return kept
+
+
+def wangp_loras(settings) -> list:
+    """The LoRAs a WanGP snapshot's settings activate, ``[{"name", "multiplier"}]``,
+    each token as WanGP reads it: comment lines (``#``) skipped, a ``|`` read as the
+    space WanGP makes of it, a LoRA with no token at 1 -- the way the user's WanGP
+    plugin reads the same string (its ``multiplier_codec``)."""
+    settings = settings if isinstance(settings, dict) else {}
+    names = settings.get("activated_loras")
+    names = [str(item) for item in names if isinstance(item, str) and item] \
+        if isinstance(names, (list, tuple)) else []
+    lines = [line.strip() for line in str(settings.get("loras_multipliers") or "").replace("\r", "").split("\n")]
+    tokens = " ".join(line for line in lines if line and not line.startswith("#")).replace("|", " ").split()
+    return [{"name": name[:MAX_LORA_NAME], "multiplier": tokens[index] if index < len(tokens) else "1"}
+            for index, name in enumerate(names[:MAX_LORAS])]
+
+
+def _snapshot_settings(record: dict) -> dict:
+    """The settings WanGP recorded for a WanGP macro's model when it was taken."""
+    settings = record.get("settings") if isinstance(record.get("settings"), dict) else {}
+    snapshot = settings.get("snapshot") if isinstance(settings.get("snapshot"), dict) else {}
+    held = snapshot.get("settings")
+    return held if isinstance(held, dict) else {}
+
+
+def _adopt_schedules(loras: list, settings: dict) -> list:
+    """A WanGP macro saved before its LoRAs kept their tokens kept each one's first
+    number alone, rounded, and ran with that flat strength. Where a LoRA's weight is
+    still the first number of its snapshot's token, the token is its own again -- a
+    schedule, or one strength with more places than a weight keeps; a weight changed
+    since is the user's and stays."""
+    tokens = {item["name"]: item["multiplier"] for item in wangp_loras(settings)}
+    for entry in loras:
+        token = tokens.get(entry["name"])
+        if "multiplier" in entry or not token:
+            continue
+        if clean_multiplier(token) is not None and _first_number(token) == entry["weight"]:
+            entry["multiplier"] = token
+    return loras
+
+
+def wangp_loras_to_send(record: dict) -> list | None:
+    """What a WanGP macro's run hands Mini Paint NEO as its LoRAs: None while they are
+    the snapshot's own -- the same names in the same order at the same strengths -- so
+    WanGP runs the settings it recorded untouched, its ``loras_multipliers`` byte for
+    byte; else every LoRA with its token. Until 2026-12-10 every run handed them over as
+    flat weights, which turned a schedule into its first strength."""
+    own = wangp_loras(_snapshot_settings(record))
+    mine = record.get("loras") or []
+    tokens = [entry.get("multiplier") or f"{entry['weight']:g}" for entry in mine]
+    if len(own) == len(mine) and all(
+            entry["name"] == held["name"] and same_multiplier(token, held["multiplier"])
+            for entry, token, held in zip(mine, tokens, own)):
+        return None
+    return [{"name": entry["name"], "weight": entry["weight"], "multiplier": token}
+            for entry, token in zip(mine, tokens)]
 
 
 def _clean_literals(raw) -> dict | None:
@@ -573,7 +691,9 @@ def _normalized(raw) -> dict | None:
         "guide": str(raw.get("guide") or "")[:MAX_GUIDE],
         "prompt": {"mode": mode, "text": text},
         "size": _clean_size(raw.get("size")),
-        "loras": _clean_loras(raw.get("loras")),
+        "loras": _adopt_schedules(_clean_loras(raw.get("loras"), schedules=True),
+                                  _snapshot_settings({"settings": settings}))
+        if target == WANGP else _clean_loras(raw.get("loras")),
         "settings": settings,
         "sheet": sheet,
         "editable": _clean_editable(raw.get("editable"), sheet),
@@ -726,10 +846,17 @@ def _edited(record: dict, changes: dict) -> dict:
         raw = changes.get("loras")
         if not isinstance(raw, list):
             raise Refused("LoRAs are a list.")
-        kept = _clean_loras(raw)
+        schedules = changed["target"] == WANGP
+        kept = _clean_loras(raw, schedules=schedules)
         if len(kept) != len(raw[:MAX_LORAS]) or len(raw) > MAX_LORAS:
-            raise Refused(f"Each LoRA needs a name and a weight from -10 to 10, at most {MAX_LORAS}.")
-        changed["loras"] = kept
+            raise Refused(f"Each LoRA needs a name and a strength from -10 to 10, at most {MAX_LORAS}"
+                          + (" -- one number, or a schedule: 1;0.5 a strength per phase, "
+                             "1,0.8,0.6 per step." if schedules else "."))
+        # A weight with no token -- an older page's, a snapshot from before tokens -- is
+        # its snapshot's schedule where it is that schedule's first number, as a read
+        # takes it (_normalized), so what is saved is what is read back.
+        changed["loras"] = _adopt_schedules(kept, _snapshot_settings(changed)) \
+            if schedules else kept
     if "literals" in changes:
         changed["literals"] = _edited_literals(changed, changes.get("literals"))
     return changed

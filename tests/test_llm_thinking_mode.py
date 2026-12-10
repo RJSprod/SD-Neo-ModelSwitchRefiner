@@ -794,7 +794,7 @@ class TestEveryRenderingStandsForTheReply:
 
         scheduled = []
         monkeypatch.setattr(cache_update, "schedule",
-                            lambda key, build: scheduled.append(build) or True)
+                            lambda key, build, said="": scheduled.append(build) or True)
         generation.choose_value("Ada", thread.identifier, "thinking", "high")
         mc_llm_start_with.write("Ada", thread.identifier, "Well,")
         Model(monkeypatch, answer=" yes.")
