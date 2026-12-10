@@ -142,9 +142,14 @@ def wire_tab(monkeypatch, tab, inputs, runner=None):
     return runner
 
 
-def txt2img_inputs(stitch=True, extra_script=None, sampler=False):
+CREATIVE_TITLE = "Krea Creative Mode"
+
+
+def txt2img_inputs(stitch=True, extra_script=None, sampler=False, literals=False):
     """Forge's own inputs in its order, then the script selector and the scripts'.
-    ``sampler``: Forge's Sampler script (steps, sampler, schedule type) as well."""
+    ``sampler``: Forge's Sampler script (steps, sampler, schedule type) as well;
+    ``literals``: this extension's Krea Creative script, its switch and its two Literal
+    Prompt boxes by their element ids."""
     own = [Control("", None, kind="State")]
     for name in TXT2IMG_NAMES[1:]:
         kind = "Slider" if name in ("width", "height", "n_iter", "batch_size") else "Textbox"
@@ -164,6 +169,12 @@ def txt2img_inputs(stitch=True, extra_script=None, sampler=False):
         schedule.choices = ["Automatic", "Simple", "Karras"]
         scripts.append(Script("Sampler", len(custom), len(custom) + 3))
         custom += [steps, name, schedule]
+    if literals:
+        creative = [Control("mc-krea-creative-enabled", False, kind="Checkbox"),
+                    Control(forge.LITERAL_IDS["positive"], "", label="Positive Literal"),
+                    Control(forge.LITERAL_IDS["negative"], "", label="Negative Literal")]
+        scripts.append(Script(CREATIVE_TITLE, len(custom), len(custom) + 3))
+        custom += creative
     if stitch:
         switch = Control("", False, label="Enable", kind="Checkbox")
         gallery = Control("txt2img_imagestitch_integrated_ref_latent", None, kind="Gallery")
@@ -446,6 +457,150 @@ class TestPrepared:
         assert (args[at("width")], args[at("height")]) == (512, 768)
         assert args[at("override_settings_texts")] == ["Clip skip: 2", "Model: moss.st"]
         assert args[-1] == -1
+
+
+# ------------------------------------------------------------------ the literals --
+
+
+class TestWildcards:
+    """A ``__wildcard__`` in the tab's prompt at a snapshot goes to the macro's Negative
+    Literal (2026-12-10: "if there is already a wildcard in the promot being snap shot, it
+    should automatically be treated as a negative literal")."""
+
+    def test_those_in_a_list_are_taken_in_order_and_the_list_closed(self):
+        assert forge.take_wildcards("a photo of a woman, __hair__, __outfit__, in a park") == (
+            "a photo of a woman, in a park", ["__hair__", "__outfit__"])
+
+    def test_at_either_end_on_a_line_of_its_own_and_among_words(self):
+        assert forge.take_wildcards("__style__, a photo of a cat") == ("a photo of a cat", ["__style__"])
+        assert forge.take_wildcards("a photo of a cat, __style__") == ("a photo of a cat", ["__style__"])
+        assert forge.take_wildcards("A woman walks.\n__outfit__") == ("A woman walks.", ["__outfit__"])
+        assert forge.take_wildcards("line one\n__a__, line two") == ("line one\nline two", ["__a__"])
+        assert forge.take_wildcards("A woman wearing __outfit__ walks") == ("A woman wearing walks",
+                                                                             ["__outfit__"])
+        assert forge.take_wildcards("a cat __x__\nsitting") == ("a cat\nsitting", ["__x__"])
+        assert forge.take_wildcards("a\n\n__x__\n\nb") == ("a\n\nb", ["__x__"])
+
+    def test_each_once_and_whole_whatever_its_name_holds(self):
+        assert forge.take_wildcards("__a__ again __a__") == ("again", ["__a__"])
+        assert forge.take_wildcards("__my_wildcard__ __people/women__ __animals/*__ __x-1.v2__") == (
+            "", ["__my_wildcard__", "__people/women__", "__animals/*__", "__x-1.v2__"])
+        assert forge.take_wildcards("__a__,__b__") == ("", ["__a__", "__b__"])
+        # The shortest that closes: two joined by a stop are two.
+        assert forge.take_wildcards("with __hair__.__eyes__") == ("with .", ["__hair__", "__eyes__"])
+        assert forge.take_wildcards("__a__.__b__") == (".", ["__a__", "__b__"])
+
+    def test_one_inside_brackets_keeps_its_place(self):
+        """A variant, a weight, a tag or a literal command is a wildcard's place in words:
+        taken out, it would leave ``{red|}``, ``(:1.2)`` or ``[[]]`` behind."""
+        source = "{red|__colors__} car, (__mood__:1.2), [[__grain__]], <lora:__x__:1>, \\(__y__\\)"
+        assert forge.take_wildcards(source) == (source, [])
+        assert forge.take_wildcards("(soft) __light__ [x]") == ("(soft) [x]", ["__light__"])
+        # A bracket that closes nothing opens nothing either.
+        assert forge.take_wildcards("smiling :) __mood__") == ("smiling :)", ["__mood__"])
+
+    def test_underscores_inside_a_word_are_no_wildcard(self):
+        source = "snake__case__x and a__b__ and ___"
+        assert forge.take_wildcards(source) == (source, [])
+        # Glued to the word after it as well: one left where it is, rather than leave a
+        # word's tail behind.
+        assert forge.take_wildcards("__animal__s") == ("__animal__s", [])
+
+    def test_a_prompt_without_one_is_left_exactly_as_it_was(self):
+        source = "  a cat,  on a mat ,\n\n\n "
+        assert forge.take_wildcards(source) == (source, [])
+        assert forge.take_wildcards(None) == ("", [])
+
+
+def creative_frozen(monkeypatch, positive="", negative="", literals=True):
+    """A Txt2Img snapshot whose Literal boxes held ``positive`` and ``negative``, wired as
+    Generate is now."""
+    inputs, runner = txt2img_inputs(literals=literals)
+    wire_tab(monkeypatch, "txt2img", inputs, runner)
+    values = ["v-" + name for name in TXT2IMG_NAMES] + ["None"]
+    if literals:
+        values += [False, positive, negative]
+    values += [True, forge.SKIP, 1234]
+    values[place(TXT2IMG_NAMES, "override_settings_texts")] = []
+    return {"values": values, "descriptors": forge.describe("txt2img")}
+
+
+class TestTheLiterals:
+    """A Forge macro's own Positive and Negative Literal, put round the prompt the model
+    wrote (2026-12-10: "the positive literal from the macro is placed upfront, or negative
+    literal added to end")."""
+
+    def boxes(self):
+        start = len(TXT2IMG_NAMES) + 1
+        return start + 1, start + 2
+
+    def test_what_the_boxes_held_at_the_snapshot(self, monkeypatch):
+        frozen = creative_frozen(monkeypatch, " <lora:x:1> ohwx ", "film grain\n")
+        assert forge.literals_held(frozen) == {"positive": "<lora:x:1> ohwx", "negative": "film grain"}
+        assert forge.literals_held(creative_frozen(monkeypatch, literals=False)) == {"positive": "",
+                                                                                     "negative": ""}
+        assert forge.literals_held(None) == {"positive": "", "negative": ""}
+        frozen = creative_frozen(monkeypatch, "ohwx", None)
+        frozen["values"][frozen["values"].index("ohwx")] = forge.SKIP
+        assert forge.literals_held(frozen) == {"positive": "", "negative": ""}
+
+    def test_a_snapshots_wildcards_go_after_what_the_negative_box_held_once_each(self, monkeypatch):
+        frozen = creative_frozen(monkeypatch, "ohwx", "film grain, ")
+        assert forge.snapshot_literals(frozen, ["__a__", "__b__"]) == {
+            "positive": "ohwx", "negative": "film grain, __a__, __b__"}
+        frozen = creative_frozen(monkeypatch, "", "x __a__")
+        assert forge.snapshot_literals(frozen, ["__a__", "__b__"]) == {"positive": "", "negative": "x __a__, __b__"}
+        assert forge.snapshot_literals({}, ["__a__"]) == {"positive": "", "negative": "__a__"}
+        assert forge.snapshot_literals(frozen, []) == {"positive": "", "negative": "x __a__"}
+        # With no wildcard, the box's words are kept to the last mark.
+        assert forge.snapshot_literals(creative_frozen(monkeypatch, "", "film grain,"), []) == {
+            "positive": "", "negative": "film grain,"}
+
+    def test_the_boxes_are_found_by_their_ids_both_and_once_each(self):
+        positive, negative = ({"elem_id": forge.LITERAL_IDS[side]} for side in ("positive", "negative"))
+        assert forge.literal_places([{"elem_id": "a"}, negative, positive]) == {"positive": 2, "negative": 1}
+        assert forge.literal_places([positive]) == {}
+        assert forge.literal_places([positive, negative, dict(negative)]) == {}
+        assert forge.literal_places([]) == {}
+
+    def test_round_words_as_the_boxes_put_them(self):
+        assert forge.around("  a cat ", {"positive": " ohwx ", "negative": " __bg__ "}) == "ohwx a cat __bg__"
+        assert forge.around("a cat", {"negative": "__bg__"}) == "a cat __bg__"
+        assert forge.around("a cat", None) == "a cat"
+
+    def test_on_txt2img_they_go_in_its_two_literal_boxes_and_the_prompt_is_the_models(self, host,
+                                                                                       monkeypatch):
+        frozen = creative_frozen(monkeypatch, "the page's own", "the page's after")
+        args = forge.prepared("txt2img", frozen, prompt=" a grey cat ", size=None,
+                              loras=[{"name": "Fur", "weight": 0.75}],
+                              literals={"positive": " ohwx woman ", "negative": "__outfits__"})
+        positive, negative = self.boxes()
+        assert args[place(TXT2IMG_NAMES, "prompt")] == "a grey cat\n<lora:Fur:0.75>"
+        assert (args[positive], args[negative]) == ("ohwx woman", "__outfits__")
+        # Literals of its own that say nothing empty the boxes.
+        args = forge.prepared("txt2img", frozen, prompt="a", size=None, loras=[],
+                              literals={"positive": "", "negative": ""})
+        assert (args[positive], args[negative]) == ("", "")
+
+    def test_a_macro_without_literals_of_its_own_runs_with_what_the_boxes_held(self, host, monkeypatch):
+        frozen = creative_frozen(monkeypatch, "the page's own", "the page's after")
+        args = forge.prepared("txt2img", frozen, prompt="a grey cat", size=None, loras=[])
+        positive, negative = self.boxes()
+        assert (args[positive], args[negative]) == ("the page's own", "the page's after")
+        assert args[place(TXT2IMG_NAMES, "prompt")] == "a grey cat"
+
+    def test_without_the_boxes_they_go_round_the_prompt_before_its_loras(self, host, monkeypatch):
+        frozen = creative_frozen(monkeypatch, literals=False)
+        args = forge.prepared("txt2img", frozen, prompt="a grey cat", size=None,
+                              loras=[{"name": "Fur", "weight": 0.75}],
+                              literals={"positive": "ohwx woman", "negative": "__outfits__"})
+        assert args[place(TXT2IMG_NAMES, "prompt")] == "ohwx woman a grey cat __outfits__\n<lora:Fur:0.75>"
+
+    def test_on_img2img_round_the_prompt(self, host, monkeypatch):
+        frozen = TestPrepared().frozen(monkeypatch, "img2img")
+        args = forge.prepared("img2img", frozen, prompt="night", size=None, loras=[],
+                              picture=object(), literals={"positive": "ohwx", "negative": "__sky__"})
+        assert args[place(IMG2IMG_NAMES, "prompt")] == "ohwx night __sky__"
 
 
 class TestTheRun:

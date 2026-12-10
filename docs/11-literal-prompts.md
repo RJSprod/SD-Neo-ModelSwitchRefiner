@@ -488,3 +488,13 @@ Forge Neo's prompt rows. While CFG is 1 the Negative Prompt's row is put away
 with its box (`[id$="_neg_prompt_row"]:has(.mc-literal-cfg-collapsed)`), so no
 empty row leaves a gap. A page without that row (a theme that rebuilt the prompt
 area) keeps the old anchor, the Negative Prompt's block.
+
+## 12. Conversation+'s macros hand the boxes their own (2026-12-10)
+
+A Conversation+ macro of Txt2Img keeps a Positive and a Negative Literal of its own,
+and its runs hand them to these two boxes. They are found among Generate's values by
+their element ids (`mc-krea-creative-literal-positive`, `-negative`), wherever §3's
+argument tuple has put them. So the hook puts them round the prompt the language model
+wrote in §2's order, exactly as it puts the page's, and records them under the same two
+infotext keys. A snapshot starts them from what the boxes hold. docs/28 §20 is the
+whole of it; nothing here changed for it.

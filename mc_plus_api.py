@@ -121,7 +121,7 @@ def macro_update(macro_id: str, body: dict) -> tuple:
     import mc_plus_macros as macros
 
     changes = {key: body[key] for key in ("name", "label", "guide", "kind", "prompt", "size", "loras",
-                                          "editable") if key in body}
+                                          "editable", "literals") if key in body}
     try:
         record = macros.update(str(macro_id or ""), changes)
     except macros.Refused as said:
@@ -235,10 +235,18 @@ def _forge_hold(tab: str, token: str) -> tuple:
                          "frozen": {"values": found["values"], "descriptors": found["descriptors"]},
                          "options": {name: held["value"] for name, held in options.items()},
                          "references": {key: held["value"] for key, held in references.items()}}}
+    # The macro's literals start from Txt2Img's Literal boxes, and a __wildcard__ standing
+    # on its own in the prompt goes to the Negative Literal: the model never writes it, and
+    # the wildcard extension expands it at every run.
+    prompt, wildcards = forge.take_wildcards(read["prompt"])
+    literals = forge.snapshot_literals(hold["settings"]["frozen"], wildcards)
     logger.info("Model Chain: Conversation+ snapshot of %s (%s%s, %d settings)", tab, family,
                 ", ImageStitch" if hold["stitch"] else "", len(sheet))
-    return hold, {"prompt": read["prompt"], "size": read["size"], "loras": read["loras"],
-                  "model_label": model["checkpoint"]}
+    if wildcards:
+        logger.info("Model Chain: %d wildcard%s in the snapshot's prompt went to its Negative Literal",
+                    len(wildcards), "" if len(wildcards) == 1 else "s")
+    return hold, {"prompt": prompt, "size": read["size"], "loras": read["loras"],
+                  "model_label": model["checkpoint"], "literals": literals}
 
 
 #: The four short strings a page says WanGP's model in, as Mini Paint's tab hears it.
@@ -368,7 +376,8 @@ def macro_save(body: dict) -> tuple:
             size=size if isinstance(size, dict) else None,
             loras=body.get("loras") if isinstance(body.get("loras"), list) else None,
             stitch=hold["stitch"], sheet=hold.get("sheet") or [],
-            editable=body.get("editable") if isinstance(body.get("editable"), list) else None)
+            editable=body.get("editable") if isinstance(body.get("editable"), list) else None,
+            literals=body.get("literals") if isinstance(body.get("literals"), dict) else None)
     except macros.Refused as said:
         return _error(str(said))
     with _lock:

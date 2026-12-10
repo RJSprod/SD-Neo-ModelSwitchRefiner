@@ -678,3 +678,82 @@ class TestTheRoutesOnFastAPI:
         answered = client.post(api.THREAD_ROUTE, headers={**key, "content-type": "application/json"},
                                content=b"[1, 2]")
         assert answered.status_code == 400
+
+
+# --------------------------------------------------------------------- the literals --
+
+
+def with_boxes(positive="ohwx", negative="film grain"):
+    """Generate's own values with this extension's two Literal Prompt boxes among them."""
+    held = generates_own("txt2img")
+    held["values"] += [positive, negative]
+    held["descriptors"] += [{"script": "Krea Creative Mode", "arg": 1, "elem_id": forge.LITERAL_IDS["positive"]},
+                            {"script": "Krea Creative Mode", "arg": 2, "elem_id": forge.LITERAL_IDS["negative"]}]
+    return held
+
+
+class TestTheLiterals:
+    """A Forge macro's Positive and Negative Literal: from Txt2Img's two boxes and the
+    prompt's wildcards at a snapshot, and from the form after (2026-12-10)."""
+
+    def snapshot(self, monkeypatch, prompt="a cat, __outfit__, in a park __light__", **boxes):
+        TestASnapshotOfForge().captured(monkeypatch, frozen=with_boxes(**boxes))
+        monkeypatch.setattr(forge, "read", lambda tab_, values, descriptors: {
+            "prompt": prompt, "size": {"width": 1024, "height": 768}, "loras": [], "stitch": False})
+        return api.snapshot({"source": "txt2img", "token": "t" * 32})[1]
+
+    def test_a_snapshot_moves_its_prompts_wildcards_to_the_negative_literal(self, monkeypatch, caplog):
+        import logging
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            found = self.snapshot(monkeypatch)
+        assert found["prompt"] == "a cat, in a park"
+        assert found["literals"] == {"positive": "ohwx", "negative": "film grain, __outfit__, __light__"}
+        said = [record.getMessage().split("]: ", 1)[-1] for record in caplog.records]
+        assert said[-1] == "2 wildcards in the snapshot's prompt went to its Negative Literal"
+        assert not any("__" in line or "ohwx" in line or "film grain" in line for line in said)
+
+    def test_a_snapshot_without_a_wildcard_keeps_its_prompt_and_the_boxes(self, monkeypatch, caplog):
+        import logging
+
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            found = self.snapshot(monkeypatch, prompt="a cat", positive="", negative="")
+        assert found["prompt"] == "a cat"
+        assert found["literals"] == {"positive": "", "negative": ""}
+        assert not any("Negative Literal" in record.getMessage() for record in caplog.records)
+
+    def test_saved_with_the_forms_literals_and_changed_afterwards(self, monkeypatch):
+        found = self.snapshot(monkeypatch)
+        status, saved = api.macro_save({"preview": found["preview"], "name": "krea.cat", "kind": "image",
+                                        "literals": {"positive": "ohwx woman", "negative": "__outfit__"}})
+        assert status == 200
+        assert saved["macro"]["literals"] == {"positive": "ohwx woman", "negative": "__outfit__"}
+        assert macros.get("krea.cat")["literals"] == {"positive": "ohwx woman", "negative": "__outfit__"}
+        status, changed = api.macro_update(saved["macro"]["id"], {"literals": {"positive": "", "negative": "__x__"}})
+        assert status == 200 and changed["macro"]["literals"] == {"positive": "", "negative": "__x__"}
+        status, refused = api.macro_update(saved["macro"]["id"], {"literals": {"negative": "x" * 3000}})
+        assert status == 400 and "at most 2,000 characters" in refused["error"]["message"]
+
+    def test_saved_without_them_it_runs_with_what_the_boxes_held(self, monkeypatch):
+        found = self.snapshot(monkeypatch)
+        saved = api.macro_save({"preview": found["preview"], "name": "krea.cat", "kind": "image"})[1]["macro"]
+        assert macros.get("krea.cat")["literals"] is None
+        assert saved["literals"] == {"positive": "ohwx", "negative": "film grain"}
+
+    def test_a_retake_keeps_the_macros_own(self, monkeypatch):
+        found = self.snapshot(monkeypatch)
+        saved = api.macro_save({"preview": found["preview"], "name": "krea.cat", "kind": "image",
+                                "literals": {"positive": "mine", "negative": ""}})[1]["macro"]
+        self.snapshot(monkeypatch, positive="another", negative="other")
+        status, changed = api.snapshot({"source": "txt2img", "token": "t" * 32, "macro": saved["id"]})
+        assert status == 200 and changed["macro"]["literals"] == {"positive": "mine", "negative": ""}
+
+    def test_wangps_snapshot_and_macros_have_none(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        found = api.snapshot({"source": "wangp"})[1]
+        assert "literals" not in found
+        saved = api.macro_save({"preview": found["preview"], "name": "ltx.walk", "kind": "video"})[1]["macro"]
+        assert saved["literals"] is None
+        status, refused = api.macro_save({"preview": api.snapshot({"source": "wangp"})[1]["preview"],
+                                          "name": "ltx.two", "kind": "video", "literals": {"positive": "x"}})
+        assert status == 400 and "Literals are for Forge's macros" in refused["error"]["message"]

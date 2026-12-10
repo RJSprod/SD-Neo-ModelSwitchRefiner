@@ -349,6 +349,9 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             "outputs": [],
             "size": None,
             "changes": {},
+            # What a Forge run puts round its prompt (mc_plus_macros.literals_of), shown on
+            # its card; read again from its macro when it runs.
+            "literals": macros.literals_of(record) if record else None,
             "note": "",
             "written": False,
             "seq": 1,
@@ -708,7 +711,7 @@ def _work(job: dict) -> None:
         if record["prompt"]["mode"] != macros.FIXED and not prompt.strip():
             raise Refused("No prompt was written for it.")
         size = _size_for(record, pictures, job.get("changes"))
-        _set(job, RUNNING, prompt=prompt, size=size)
+        _set(job, RUNNING, prompt=prompt, size=size, literals=macros.literals_of(record))
         if stop is not None and stop.is_set():
             raise _Cancelled()
         if record["target"] == macros.WANGP:
@@ -919,7 +922,8 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                               loras=record.get("loras") or [], picture=pictures.get("picture"),
                               checkpoint=str(settings.get("checkpoint") or ""),
                               modules=settings.get("modules"), options=settings.get("options"),
-                              changes=job.get("changes"), sheet=record.get("sheet"))
+                              changes=job.get("changes"), sheet=record.get("sheet"),
+                              literals=job.get("literals"))
     except forge.Stale as said:
         logger.info("Model Chain: Conversation+ macro @%s's snapshot does not hold Generate's own "
                     "settings; it is to be taken again", record.get("name"))
@@ -929,6 +933,12 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                        "for Generate", exc_info=True)
         raise Refused(f"Its settings could not be laid out for Generate ({type(exc).__name__}). "
                       "Take its snapshot again: Macros…, Edit, Retake snapshot.")
+    literals = job.get("literals") or {}
+    sides = [where for side, where in (("positive", "in front of"), ("negative", "after"))
+             if str(literals.get(side) or "").strip()]
+    if sides:
+        logger.info("Model Chain: Conversation+ macro @%s puts its literals %s its prompt", record.get("name"),
+                    " and ".join(sides))
     references = settings.get("references")
     if references is None and record.get("stitch"):
         # A macro taken before its snapshot kept the model's reference setting runs
