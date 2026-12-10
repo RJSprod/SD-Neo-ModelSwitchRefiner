@@ -8062,8 +8062,10 @@
             image.alt = attachment.name || (video ? "Attached video" : "Attached image");
             chip.appendChild(image);
         }
+        // One of the thread's own, attached by a hold on it, goes by its name.
         const states = {uploading: "Uploading…", processing: "Preparing…",
-                        ready: video ? videoWords(attachment) : "Ready",
+                        ready: attachment.ref ? attachment.name
+                            : (video ? videoWords(attachment) : "Ready"),
                         failed: attachment.reason || "Failed"};
         const said = states[attachment.state] || attachment.state;
         chip.appendChild(element("span", "forge-assistant-chip-state",
@@ -8075,7 +8077,22 @@
             : "Remove the attached image");
         remove.addEventListener("click", () => this.dropAttachment());
         chip.appendChild(remove);
+        const made = madeFold(attachment);
+        if (made) chip.appendChild(made);
     };
+
+    /** Under what a macro made, attached by a hold: the prompt it was made from,
+     *  which goes with it to the model -- folded. Null for anything else. */
+    function madeFold(attachment) {
+        const made = attachment && attachment.made;
+        const prompt = made && typeof made.prompt === "string" ? made.prompt.trim() : "";
+        if (!prompt) return null;
+        const fold = element("details", "forge-assistant-chip-made");
+        fold.appendChild(element("summary", "", "Made by "
+            + (made.macro ? "@" + made.macro : "a macro") + " from"));
+        fold.appendChild(element("div", "forge-assistant-chip-made-prompt", prompt));
+        return fold;
+    }
 
     Shell.prototype.renderTranscript = function (view) {
         const transcript = this.nodes.transcript;
@@ -9050,11 +9067,12 @@
     // Each button carries the (index, version, revision) captured at the moment
     // it was drawn -- a stale one is refused by the server rather than quietly
     // reinterpreted as the current last message. A reply still being written
-    // has nothing to offer yet.
+    // has nothing to offer yet, nor a message of yours the thread does not hold
+    // yet (the store's `sentRow`).
     Shell.prototype.actions = function (row, view) {
         const bar = element("div", "forge-assistant-actions");
         bar.hidden = true;
-        if (row.provisional) return bar;
+        if (row.provisional || row.sending) return bar;
         const messages = (view.conversation && view.conversation.messages) || [];
         const newest = messages.length > 0 && row.index === messages.length - 1;
         const revision = view.conversation && view.conversation.conversation

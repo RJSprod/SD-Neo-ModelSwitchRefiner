@@ -460,17 +460,18 @@ def costs(history, counter, every_picture: bool = False, start: int = 0,
     """Every message's tokens, from ``start``; 0 before it, where nothing is sent.
 
     A video's picture carried as a video costs its clip (:mod:`mc_llm_video`),
-    which is a still's price for every pair of its frames; whether the model
-    running reads video is asked once, and only of a window carrying one.
+    which is a still's price for every pair of its frames, and carried as its
+    frames a still's price for each frame sent; how it goes is asked once, and
+    only of a window carrying one.
     """
     carried = stills(history, every_picture, sight)
     found = [0] * len(history)
-    readable = None
+    how = None
     for index in range(max(start, 0), len(history)):
         message = history[index]
         media = None
         if index in carried:
-            media, readable = _video_cost(message, readable)
+            media, how = _video_cost(message, how)
         if media is None:
             found[index] = counter.message(message.text, still=index in carried)
         else:
@@ -478,20 +479,20 @@ def costs(history, counter, every_picture: bool = False, start: int = 0,
     return found
 
 
-def _video_cost(message, readable):
-    """A carried message's video's tokens, or ``None`` for a picture; and
-    whether the model reads video, once asked."""
+def _video_cost(message, how):
+    """A carried message's video's tokens, or ``None`` for a picture; and how a
+    clip goes to the model running (:func:`mc_llm_video.way`), once asked."""
     try:
         import mc_llm_video
 
         if not mc_llm_video.is_video(message):
-            return None, readable
-        if readable is None:
-            readable = mc_llm_video.readable()
-        return mc_llm_video.message_tokens(message, readable), readable
+            return None, how
+        if how is None:
+            how = mc_llm_video.way()
+        return mc_llm_video.message_tokens(message, how), how
     except Exception:
         logger.debug("Model Chain: could not price a video in the window", exc_info=True)
-        return None, readable
+        return None, how
 
 
 def reserve(history, reply_limit: int, counter) -> int:

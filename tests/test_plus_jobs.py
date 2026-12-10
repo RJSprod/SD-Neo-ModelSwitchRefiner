@@ -315,7 +315,7 @@ class Forge:
     def __init__(self, monkeypatch, pictures=None, fail=None):
         import mc_plus_forge
 
-        self.runs, self.prepared, self.settings = [], [], []
+        self.runs, self.prepared, self.settings, self.wanted = [], [], [], []
         self.pictures = pictures
         self.fail = fail
         monkeypatch.setattr(mc_plus_forge, "wired", lambda tab: True)
@@ -327,9 +327,10 @@ class Forge:
         self.prepared.append(dict(given, tab=tab))
         return ["args"]
 
-    def run(self, tab, args, task, stop, settings=None):
+    def run(self, tab, args, task, stop, settings=None, wanted=1):
         self.runs.append((tab, task, stop))
         self.settings.append(settings)
+        self.wanted.append(wanted)
         if self.fail:
             raise self.fail
         from PIL import Image
@@ -355,7 +356,9 @@ class TestAForgeJob:
                                    "checkpoint": "k.st", "modules": None, "options": None,
                                    "changes": {}, "sheet": [],
                                    # A macro of no literals of its own, its snapshot no boxes.
-                                   "literals": {"positive": "", "negative": ""}}]
+                                   "literals": {"positive": "", "negative": ""},
+                                   # The thread's batch: one picture until its bar says more.
+                                   "batch": {"size": 1, "count": 1}}]
         assert forge.runs[0][:2] == ("txt2img", "task(plus-1)")
         assert done["outputs"] == [{"kind": "image", "number": 2, "width": 80, "height": 64,
                                     "file": found["id"] + "-1.png"}]
@@ -484,7 +487,7 @@ class TestAForgeJob:
 
         forge = Forge(monkeypatch)
 
-        def run(tab, args, task, stop, settings=None):
+        def run(tab, args, task, stop, settings=None, wanted=1):
             stop.cancel()
             raise mc_plus_forge.Stopped("Stopped before Forge began it.")
 

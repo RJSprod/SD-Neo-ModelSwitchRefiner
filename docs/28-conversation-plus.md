@@ -1398,3 +1398,124 @@ apart, never in the user's Forge. If a macro's picture lacks a literal:
 
 If a wildcard is not expanded, the wildcard extension's own handling of the Literal
 boxes is the next thing to look at: the page's own boxes behave the same way.
+
+## 21. A hold attaches, Again's runs in one row, and the prompt goes with the picture (2026-12-10)
+
+> "long press, or right click animage or video should attach it to my reply, make it
+> highlighted. also , for alll the "again", i want the ability to see it as a gallery
+> all in one view, with the scrubber that we have on clipboard, let me see the row and
+> be able to size it for number of images but transposed for left right scroll instead
+> of up down"
+>
+> "also, when an image is attached, so should be its prompt llm used to create it (not
+> the literals)"
+
+### 21.1 A hold attaches it
+
+A picture or video a macro made, held still for half a second (`HOLD_MS`) or
+right-clicked, is attached to your next message (`pressHolds`, `Cards.attach`):
+
+- wherever Conversation+'s cards are drawn: the room, the Forge Assistant's panel and
+  the WanGP studio; in full screen; in Again's row (§21.2); and on a picture of yours on
+  one of your own messages;
+- a press that moves more than `TAP_SLOP_PX` first is a swipe or a scroll, and one on a
+  button, a field or a link is the control's;
+- a double tap is still full screen, and a hold is never a tap as well: the click a
+  mouse's release makes after it, and the context menu a touch screen sends for the
+  same long press, are the hold's (`HOLD_TAIL_MS`). The browser's own menu never shows;
+- the one attached is marked wherever the place draws it (`markAttached`): an outline
+  in the accent on a card's picture, and on a picture of yours;
+- the composer says what is attached by its name: *@image.3* in the panel's chip,
+  *Attached: @image.3* in the studio's and the room's row, its picture beside it;
+- a second hold on it, or the composer's ✕, takes it off;
+- one item a message: another held replaces it, and replacing a picture you uploaded
+  asks first.
+
+It goes by reference (`media: {kind, number}` in the command, `_attached_media`): the
+server sends its own copy of the thread's `@image.N` or `@video.N`, as a named one goes
+(§18), and nothing is typed into your message. A message carries one picture or video:
+an upload and a hold together are refused.
+
+### 21.2 Again's runs in one row
+
+A call that has run more than once has **▦** beside *‹ Run N of M ›* on its card
+(`paintGallery`, `strip`). Pressed, the card's picture gives way to one sideways row of
+every run's outputs, the oldest on the left:
+
+- **Pictures in view**, a slider over the row, sizes it: 1 to as many as fit at 72 px
+  each (`GALLERY_MIN_TILE`), 3 until changed, kept by this browser
+  (`plus-gallery-in-view`);
+- the row is moved by the Clipboard's scrubber laid on its side (`drawScrubber`): a
+  rail, a handle that is dragged or pressed along, *Run N of M* in a bubble above it
+  while it is held, and a mark where the card's own run is. It is hidden while the
+  whole row shows;
+- a mouse's wheel moves the row along, and a finger on it holds the browser's back
+  swipe and gives it back (`holdHistorySwipe`);
+- a tap on a picture makes its run the card's, and the row stays where it was; a double
+  tap is full screen; a hold attaches it (§21.1);
+- a run that finishes while the row is open is shown at its end;
+- the row's pictures are small copies (`?small=1`, `mc_plus_jobs.small`, 384 px JPEGs
+  kept beside the pictures), asked for only as they come near (`whenNear`).
+
+### 21.3 The prompt goes with the picture
+
+A picture or video a macro made, attached to your message by a hold or named in it
+(`@image.N`), carries the prompt the model wrote for it -- the prompt the job ran with,
+never the macro's literals (§20), which are the macro's and not the model's
+(`mc_llm_media.made_by`). It is kept with your message (`Message.made_from`, up to 6,000
+characters) and goes with it in every prompt the thread builds, after your words
+(`made_line`):
+
+> [@image.3 was made by @krea.cat from this prompt: A grey cat asleep on a windowsill]
+
+- Under your picture, every view shows it folded: *Made by @krea.cat*, the prompt
+  inside (`paintMade`); the composer shows it before you send.
+- An edit that takes the picture off, or puts another on, takes the prompt with it; a
+  branch carries it.
+- A picture of yours, and one whose job is no longer kept, carries none.
+- The log names the macro, never the prompt.
+
+### 21.4 Checks
+
+- `tests/test_plus_attach.py`: the command's `media`, what the service hands on, a
+  token and a hold together refused, `made_by` and the line in a prompt.
+- `tests/test_plus_attach_js.py`: the store sends a held one by its number.
+- `tests/test_plus_attach_page.py` (Chromium, the room): the hold, the right click, a
+  hold let go early or moved, a hold that is no tap, the long press's menu, another
+  replacing it, an upload replaced only when you say so, full screen, a picture of yours
+  (and only it marked), and the row: none for one run, its sizes and this browser's,
+  the scrubber, the rail, the mark, a tap, a new run, the wheel and the back swipe.
+- `tests/test_plus_attach_views_page.py` (Chromium): the panel and the studio, a video
+  by its name, and a picture of yours in the panel held without opening its actions.
+
+## 22. A Forge macro's batch (2026-12-10)
+
+> "add batch size and count to this menu as well, i want to be able to get lots more
+> results to choose from quickly"
+>
+> "batch size and count for forge image only, up to a 10 x 10"
+
+The room's bar has **Batch size** and **Batch count** beside Ask first and the pin, each
+1 to 10 (`mc_plus.MAX_BATCH`), for the thread open. They are the thread's
+(`plus-threads.json`'s `batch_size` and `batch_count`, carried by a branch) and set
+against no revision; without a thread both are greyed.
+
+- Every Forge macro's run in the thread makes size × count pictures: Generate's
+  `batch_size` and `n_iter` among its values (`mc_plus_forge.prepared`). A WanGP macro
+  makes one video a job, whatever they say.
+- A job keeps the batch it was made with (`batch`), and its card says *4 × 2*. Again,
+  and Run under Ask first, run at the bar as it is when they are pressed. A job made
+  before a thread had a batch makes one picture.
+- Its pictures are the batch's alone: the grid Forge puts in front of them
+  (*Show grid in gallery*) is left out by the `index_of_first_image` Forge's own
+  generation info gives, and so is anything a script adds after them
+  (`made_pictures`).
+- They are numbered in a row, and the line the model reads says so in one range:
+  *[@image.5 to @image.12 made by @krea.cat]* (`made_words`).
+- The log says a thread's batch when it is more than one:
+  *Conversation+ on for a thread, 4 x 2 pictures a Forge macro*.
+
+Checks: `tests/test_plus_batch.py` (the thread's state, the route and its refusals, a
+job's batch, Again and Run, Forge's values, the grid, the numbers in a row, the line, and
+the row's small copies) and `tests/test_plus_batch_page.py` (Chromium: the bar, greyed
+without a thread, a choice sent and kept, the card's words).

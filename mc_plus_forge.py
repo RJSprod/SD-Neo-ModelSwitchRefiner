@@ -79,6 +79,7 @@ Nothing here logs a prompt, a value or a path.
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import re
 import secrets
@@ -1025,7 +1026,8 @@ def _text(value) -> str:
 def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: list,
              picture=None, checkpoint: str = "", modules: list | None = None,
              options: dict | None = None, changes: dict | None = None,
-             sheet: list | None = None, literals: dict | None = None) -> list:
+             sheet: list | None = None, literals: dict | None = None,
+             batch: dict | None = None) -> list:
     """Generate's values for one run: the snapshot's, with the run's own put in.
 
     ``options``: the Settings page's infotext settings the snapshot kept, ``{name:
@@ -1037,8 +1039,10 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     written -- on Txt2Img in its two Literal boxes' places, so the Krea Creative hook puts
     them there as it puts the page's, out of every model's reach and in the image's
     infotext; where there are no such boxes (Img2Img) round the prompt itself. None
-    leaves the boxes as the snapshot held them. Raises :class:`Stale` for a snapshot that
-    does not hold Generate's own values."""
+    leaves the boxes as the snapshot held them. ``batch``: ``{size, count}``, Generate's
+    Batch size and Batch count for this run -- the thread's (mc_plus.batch_for) -- one
+    picture when None, whatever the snapshot's two sliders held. Raises :class:`Stale`
+    for a snapshot that does not hold Generate's own values."""
     if not covers(tab, frozen):
         raise Stale(STALE)
     args, where = laid_out(tab, frozen)
@@ -1062,8 +1066,9 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
             words = around(words, literals)
     tags = lora_tags(loras)
     put("prompt", words + ("\n" + tags if tags else ""))
-    put("n_iter", 1)
-    put("batch_size", 1)
+    batch = batch if isinstance(batch, dict) else {}
+    put("n_iter", int(batch.get("count") or 1))
+    put("batch_size", int(batch.get("size") or 1))
     if size:
         put("width", int(size["width"]))
         put("height", int(size["height"]))
@@ -1127,13 +1132,16 @@ class Stopped(RuntimeError):
     """The job was stopped before Forge began it."""
 
 
-def run(tab: str, args: list, id_task: str, stop=None, settings: dict | None = None) -> list:
+def run(tab: str, args: list, id_task: str, stop=None, settings: dict | None = None,
+        wanted: int = 1) -> list:
     """Generate on ``tab`` with ``args``, as the button would. Returns the pictures.
 
     ``stop`` (anything with ``is_set()``) is asked once Forge's queue is ours: a job
     stopped while it waited behind somebody's Generate is never begun. ``settings``: the
-    ones handed to Forge by key for this run alone (:func:`run_settings`). Raises with
-    Forge's own sentence when the run failed.
+    ones handed to Forge by key for this run alone (:func:`run_settings`). ``wanted``:
+    how many pictures ``args`` asks for (Batch size times Batch count): what Forge hands
+    back past its grid (:func:`made_pictures`). Raises with Forge's own sentence when the
+    run failed.
     """
     from modules import call_queue, progress, shared
     from modules_forge import main_thread
@@ -1175,15 +1183,36 @@ def run(tab: str, args: list, id_task: str, stop=None, settings: dict | None = N
     if result is None:
         said = getattr(main_thread, "last_exception", None)
         raise RuntimeError(str(said or "Forge did not finish the picture."))
-    gallery = result[0] if isinstance(result, (list, tuple)) and result else None
-    images = gallery.get("value") if isinstance(gallery, dict) else None
-    pictures = [image for image in (images or []) if hasattr(image, "size")]
+    pictures = made_pictures(result, wanted)
     if not pictures:
         if getattr(shared.opts, "do_not_show_images", False):
             raise RuntimeError("Forge's setting Do not show any images in gallery is on, "
                                "so the picture never came back.")
         raise RuntimeError("Forge finished without a picture.")
-    return pictures[:1]
+    return pictures
+
+
+def made_pictures(result, wanted: int = 1) -> list:
+    """The pictures a Generate ``result`` made, without the grid Forge puts in front of
+    a batch's (its Settings' *Show grid in gallery*, ``index_of_first_image`` in the
+    generation info it hands back) or what a script adds after them: at most ``wanted``.
+    One picture, as before, when the info cannot be read."""
+    if not isinstance(result, (list, tuple)) or not result:
+        return []
+    gallery = result[0]
+    images = gallery.get("value") if isinstance(gallery, dict) else None
+    pictures = [image for image in (images or []) if hasattr(image, "size")]
+    first = 0
+    for value in result[1:]:
+        if not isinstance(value, str) or "index_of_first_image" not in value:
+            continue
+        try:
+            first = int(json.loads(value).get("index_of_first_image") or 0)
+        except (ValueError, TypeError, AttributeError):
+            first = 0
+        break
+    first = min(max(first, 0), len(pictures))
+    return pictures[first:first + max(int(wanted or 1), 1)]
 
 
 def _settled(state) -> None:

@@ -11466,6 +11466,32 @@
     border-radius: var(--radius-sm, 6px);
 }
 
+/* A picture or video a macro made, attached by a hold on it: the prompt it was
+   made from goes with it to the model, folded under the chip on a line of its
+   own (docs/28 §21). */
+.forge-assistant-chip:has(.forge-assistant-chip-made) {
+    flex-wrap: wrap;
+}
+
+.forge-assistant-chip-made {
+    flex: 1 1 100%;
+    min-width: 0;
+    font-size: 0.85em;
+    color: var(--body-text-color-subdued, inherit);
+}
+
+.forge-assistant-chip-made summary {
+    cursor: pointer;
+}
+
+.forge-assistant-chip-made-prompt {
+    margin-top: 0.2em;
+    max-height: 8em;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    color: var(--body-text-color, inherit);
+}
+
 /* What else the next message carries. What Auto Attach takes on Send, over
    the draft (2026-12-06: "make sure the image attachment is always there
    visible so it does not get mistakenly attached"): dashed and quieter than
@@ -15687,6 +15713,14 @@ div.form > div.mc-lv-launch {
     color: var(--body-text-color-subdued, inherit);
     font-size: 13px;
 }
+/* Why the part goes to the model as its frames rather than as a video. */
+.mc-video-why {
+    flex: 0 0 auto;
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 12px;
+    line-height: 1.4;
+}
+.mc-video-why[hidden] { display: none; }
 /* A part the conversation's character has watched before: what it wrote down
    is sent in the video's place, unless Watch it again is on (mc_llm_media). */
 .mc-video-described {

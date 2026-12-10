@@ -85,6 +85,9 @@ CALL_WORDS = ("name", "prompt") + INPUTS
 """A call's own attributes; every other is a setting it changes (``steps="40"``)."""
 MAX_SETTINGS = 12
 MAX_CALLS = 4
+MAX_BATCH = 10
+"""A thread's Batch size and Batch count, each 1 to this (2026-12-10: "batch size and
+count for forge image only, up to a 10 x 10")."""
 
 _lock = threading.RLock()
 
@@ -125,13 +128,38 @@ def _write(data: dict) -> None:
 
 def _blank() -> dict:
     return {"on": False, "ask_first": False, "pin": "", "pictures": {}, "next": 1, "videos": {},
-            "next_video": 1, "kept_off": False}
+            "next_video": 1, "kept_off": False, "batch_size": 1, "batch_count": 1}
+
+
+def _batch_value(value) -> int:
+    """A kept Batch size or count as it is used: 1 to :data:`MAX_BATCH`, 1 when it is
+    no number."""
+    try:
+        found = int(value)
+    except (TypeError, ValueError):
+        return 1
+    return min(max(found, 1), MAX_BATCH)
+
+
+def batch_number(value, name: str) -> int:
+    """A Batch size or count a page asks for, as it is kept; ValueError for anything
+    but a whole number from 1 to :data:`MAX_BATCH`."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"{name} is a number from 1 to {MAX_BATCH}.")
+    try:
+        found = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} is a number from 1 to {MAX_BATCH}.")
+    if found != int(found) or not 1 <= found <= MAX_BATCH:
+        raise ValueError(f"{name} is a number from 1 to {MAX_BATCH}.")
+    return int(found)
 
 
 def state(key) -> dict:
     """``{on, ask_first, pin}`` for a thread, and its pictures' numbers. ``kept_off``:
     its switch was last turned off by hand, which a message sent from Conversation+'s
-    room respects (:func:`adopt`)."""
+    room respects (:func:`adopt`). ``batch_size`` and ``batch_count``: how many pictures
+    each run of a Forge macro makes in the thread, as Generate's two sliders say it."""
     with _lock:
         found = _read()["threads"].get(thread_key(key.character, key.thread_id))
     shown = _blank()
@@ -142,8 +170,27 @@ def state(key) -> dict:
                       "next": int(found.get("next") or 1),
                       "videos": dict(found.get("videos") or {}),
                       "next_video": int(found.get("next_video") or 1),
-                      "kept_off": bool(found.get("kept_off"))})
+                      "kept_off": bool(found.get("kept_off")),
+                      "batch_size": _batch_value(found.get("batch_size", 1)),
+                      "batch_count": _batch_value(found.get("batch_count", 1))})
     return shown
+
+
+FORGE_TARGETS = ("txt2img", "img2img")
+
+
+def batch_for(key, record) -> dict | None:
+    """``{size, count}`` a job of ``record``'s makes in ``key``'s thread: the thread's
+    Batch size and count for a Forge macro -- every one makes pictures -- and None for
+    WanGP's, whose videos are one a job."""
+    if not isinstance(record, dict) or record.get("target") not in FORGE_TARGETS:
+        return None
+    try:
+        settings = state(key)
+    except Exception:
+        logger.debug("Model Chain: could not read a thread's batch", exc_info=True)
+        return {"size": 1, "count": 1}
+    return {"size": settings["batch_size"], "count": settings["batch_count"]}
 
 
 def threads_of(character) -> list:
@@ -163,13 +210,17 @@ def is_plus(key) -> bool:
         return False
 
 
-def set_state(key, *, on=None, ask_first=None, pin=None) -> dict:
+def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_count=None) -> dict:
     """Change a thread's Conversation+ switches. No revision: a thread file is not
     written, so a reply streaming meanwhile still saves (the emotions' rule)."""
     import mc_plus_macros
 
     if pin is not None and pin and mc_plus_macros.get(pin) is None:
         raise ValueError("There is no macro called @" + str(pin).lstrip("@") + ".")
+    if batch_size is not None:
+        batch_size = batch_number(batch_size, "Batch size")
+    if batch_count is not None:
+        batch_count = batch_number(batch_count, "Batch count")
     with _lock:
         data = _read()
         name = thread_key(key.character, key.thread_id)
@@ -181,6 +232,10 @@ def set_state(key, *, on=None, ask_first=None, pin=None) -> dict:
             found["ask_first"] = bool(ask_first)
         if pin is not None:
             found["pin"] = str(pin or "").lstrip("@").lower()[:48]
+        if batch_size is not None:
+            found["batch_size"] = batch_size
+        if batch_count is not None:
+            found["batch_count"] = batch_count
         data["threads"][name] = found
         _write(data)
     return state(key)
@@ -1154,16 +1209,13 @@ def result_line(job: dict) -> str:
     name = "@" + str(job.get("macro") or "macro")
     state_ = job.get("state")
     if state_ == "done":
-        made = []
-        for output in job.get("outputs") or []:
-            noun = "video" if output.get("kind") == "video" else "image"
-            made.append(f"@{noun}.{int(output.get('number') or 0)}")
+        made = made_words(job.get("outputs") or [])
         # Brackets in a value would end the line early where it is read back (RESULT).
         changed = ", ".join(f"{key}={_attribute(value)[:40]}".replace("[", "(").replace("]", ")")
                             for key, value in list((job.get("changes") or {}).items())[:6])
         with_ = f" with {changed}" if changed else ""
         if made:
-            return f"[{', '.join(made)} made by {name}{with_}]"
+            return f"[{made} made by {name}{with_}]"
         return f"[{name} made nothing]"
     said = " ".join(str(job.get("error") or job.get("status") or "").split())[:300].rstrip(".")
     said = said.replace("[", "(").replace("]", ")")
@@ -1176,6 +1228,47 @@ def result_line(job: dict) -> str:
     if state_ == "not_started":
         return f"[{name} was not started: {said}]" if said else f"[{name} was not started]"
     return ""
+
+
+MADE_WORDS = 200
+"""The most a result line spends on what a job made; a batch's hundred pictures are
+one range (:func:`made_words`), and the line stays one RESULT reads back."""
+
+
+def made_words(outputs) -> str:
+    """What a job made, as its result line says it: ``@image.5``; ``@image.5, @image.6``;
+    a run of three or more numbers as one range, ``@image.5 to @image.104`` -- a batch of
+    a Forge macro's is numbered in a row. Longer than :data:`MADE_WORDS` -- numbers
+    interleaved with others' -- it is the first and the last, and how many."""
+    numbers = []
+    for output in outputs or []:
+        noun = "video" if output.get("kind") == "video" else "image"
+        try:
+            numbers.append((noun, int(output.get("number") or 0)))
+        except (TypeError, ValueError):
+            numbers.append((noun, 0))
+    if not numbers:
+        return ""
+    pieces = []
+    start = 0
+    for at in range(1, len(numbers) + 1):
+        ended = at == len(numbers) or numbers[at][0] != numbers[at - 1][0] \
+            or numbers[at][1] != numbers[at - 1][1] + 1
+        if not ended:
+            continue
+        run = numbers[start:at]
+        noun = run[0][0]
+        if len(run) >= 3:
+            pieces.append(f"@{noun}.{run[0][1]} to @{noun}.{run[-1][1]}")
+        else:
+            pieces.extend(f"@{noun}.{number}" for _, number in run)
+        start = at
+    words = ", ".join(pieces)
+    if len(words) <= MADE_WORDS:
+        return words
+    noun = "videos" if numbers[0][0] == "video" else "pictures"
+    return (f"@{numbers[0][0]}.{numbers[0][1]} to @{numbers[-1][0]}.{numbers[-1][1]} "
+            f"({len(numbers)} {noun})")
 
 
 def _safe_prompt(prompt: str) -> str:

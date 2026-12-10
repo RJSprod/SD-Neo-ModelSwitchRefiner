@@ -92,6 +92,9 @@ FORGE_ALIGN = 16
 WANGP_ALIGN = 32
 MAX_PROMPT = 6000
 OUTPUT_PREFIX = "plus:"
+OUTPUT_RECORD = re.compile(r"^plus:(j[0-9a-f]{16}):(\d{1,3})$")
+"""What a job made, by the job and its place among what it made: up to a hundred
+pictures, a Forge macro's batch at its largest (``mc_plus.MAX_BATCH`` squared)."""
 VIDEO_SUFFIXES = (".mp4", ".webm", ".mkv", ".mov", ".avi", ".gif")
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 
@@ -352,6 +355,9 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             # What a Forge run puts round its prompt (mc_plus_macros.literals_of), shown on
             # its card; read again from its macro when it runs.
             "literals": macros.literals_of(record) if record else None,
+            # How many pictures it makes: the thread's Batch size and count as they are
+            # when it is made, Again or Run is pressed (mc_plus.batch_for); None for WanGP.
+            "batch": mc_plus.batch_for(key, record) if record else None,
             "note": "",
             "written": False,
             "seq": 1,
@@ -408,11 +414,22 @@ def _own(job_id: str) -> dict:
 
 
 def run(job_id: str, prompt: str | None = None) -> dict:
-    """Run a proposed job (B), with its prompt as changed on its card when it was."""
+    """Run a proposed job (B), with its prompt as changed on its card when it was, at
+    the thread's Batch size and count as they are when Run is pressed."""
+    import mc_plus
+    import mc_plus_macros as macros
+
     with _lock:
         job = _own(job_id)
         if job["state"] != PROPOSED:
             raise Refused("That job is not waiting for Run.")
+    record = macros.get(job.get("macro_id")) or macros.get(job.get("macro"))
+    batch = mc_plus.batch_for(_key(job), record) if record else job.get("batch")
+    with _lock:
+        job = _own(job_id)
+        if job["state"] != PROPOSED:
+            raise Refused("That job is not waiting for Run.")
+        job["batch"] = batch
         if prompt is not None and not job.get("fixed"):
             text = str(prompt).strip()[:MAX_PROMPT]
             if text:
@@ -491,6 +508,9 @@ def again(job_id: str) -> dict:
     record = macros.get(old.get("macro_id")) or macros.get(old.get("macro"))
     if record is not None:
         fresh["changes"] = _allowed(record, fresh.get("changes"))
+        # As many pictures as the thread's bar says now (2026-12-10: "i want to be able
+        # to get lots more results to choose from quickly").
+        fresh["batch"] = mc_plus.batch_for(_key(old), record)
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "", "note": "",
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1})
@@ -540,11 +560,14 @@ def forget(key) -> None:
             job["written"] = True
             _jobs.pop(job["id"], None)
             for index, output in enumerate(job.get("outputs") or [], start=1):
-                if output.get("file"):
-                    try:
+                try:
+                    if output.get("file"):
                         (outputs_root() / output["file"]).unlink(missing_ok=True)
-                    except OSError:
-                        pass
+                        (outputs_root() / small_name(output["file"])).unlink(missing_ok=True)
+                    # A video's first frame, kept for the @video list.
+                    (outputs_root() / first_name(job["id"], index)).unlink(missing_ok=True)
+                except OSError:
+                    pass
         if gone:
             _save_locked()
 
@@ -813,7 +836,7 @@ def _newest_output(job: dict):
 
 def output_file(record: str):
     """The picture a job made, by its record ``plus:<job>:<n>``, or None."""
-    match = re.match(r"^plus:(j[0-9a-f]{16}):(\d{1,2})$", str(record or ""))
+    match = OUTPUT_RECORD.match(str(record or ""))
     if not match:
         return None
     found = outputs_root() / f"{match.group(1)}-{int(match.group(2))}.png"
@@ -917,13 +940,14 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         raise Refused(f"Generate on {tab.capitalize()} was not found when LLM Studio was "
                       "built, so a macro cannot run there. Restart Forge.")
     settings = record.get("settings") or {}
+    batch = batch_of(job)
     try:
         args = forge.prepared(tab, settings.get("frozen") or {}, prompt=prompt, size=size,
                               loras=record.get("loras") or [], picture=pictures.get("picture"),
                               checkpoint=str(settings.get("checkpoint") or ""),
                               modules=settings.get("modules"), options=settings.get("options"),
                               changes=job.get("changes"), sheet=record.get("sheet"),
-                              literals=job.get("literals"))
+                              literals=job.get("literals"), batch=batch)
     except forge.Stale as said:
         logger.info("Model Chain: Conversation+ macro @%s's snapshot does not hold Generate's own "
                     "settings; it is to be taken again", record.get("name"))
@@ -949,43 +973,69 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                           "leaves ImageStitch's picture unread. Set it, then Macros…, Edit, Retake "
                           "snapshot, so the macro keeps it.")
     task = forge.task_id()
+    wanted = batch["size"] * batch["count"]
+    if wanted > 1:
+        logger.info("Model Chain: Conversation+ macro @%s makes %d x %d pictures", record.get("name"),
+                    batch["size"], batch["count"])
     _set(job, task=task, status="Running in Forge…")
     try:
         images = forge.run(tab, args, task, stop,
                            settings=forge.run_settings(references, job.get("changes"),
-                                                       record.get("sheet")))
+                                                       record.get("sheet")),
+                           wanted=wanted)
     except Exception as exc:
         if stop is not None and stop.is_set():
             raise _Cancelled()
         raise Refused(str(exc) or "Forge did not finish the picture.")
     if stop is not None and stop.is_set():
         raise _Cancelled()
-    return [_keep_output(job, index, image) for index, image in enumerate(images, start=1)]
+    if len(images) > 1:
+        _set(job, status=f"Keeping {len(images)} pictures…")
+    return _keep_outputs(job, images)
+
+
+def batch_of(job: dict) -> dict:
+    """``{size, count}`` a Forge job makes: what it recorded, each 1 to
+    :data:`mc_plus.MAX_BATCH`; one picture for a job made before the thread had a batch."""
+    import mc_plus
+
+    found = job.get("batch") if isinstance(job.get("batch"), dict) else {}
+    return {"size": mc_plus._batch_value(found.get("size", 1)),
+            "count": mc_plus._batch_value(found.get("count", 1))}
 
 
 def _keep_output(job: dict, index: int, image) -> dict:
+    """One picture a job made, kept as its ``index``-th (a picture among WanGP's files)."""
+    return _keep_outputs(job, [image], start=index)[0]
+
+
+def _keep_outputs(job: dict, images: list, start: int = 1) -> list:
+    """Every picture a run made, kept as ``<job>-<n>.png`` and numbered in the thread in
+    the order Forge made them, in one go: a batch's pictures are ``@image.N`` in a row."""
     import mc_plus
 
     root = outputs_root()
     root.mkdir(parents=True, exist_ok=True)
-    name = f"{job['id']}-{index}.png"
-    partial = root / (name + ".part")
-    info = None
-    try:
-        from PIL import PngImagePlugin
-
-        said = (getattr(image, "info", None) or {}).get("parameters")
-        if said:
-            info = PngImagePlugin.PngInfo()
-            info.add_text("parameters", str(said))
-    except Exception:
+    kept = []
+    for index, image in enumerate(images, start=start):
+        name = f"{job['id']}-{index}.png"
+        partial = root / (name + ".part")
         info = None
-    image.save(partial, "PNG", pnginfo=info) if info is not None else image.save(partial, "PNG")
-    partial.replace(root / name)
-    record = f"{OUTPUT_PREFIX}{job['id']}:{index}"
-    number = mc_plus.number_pictures(_key(job), [record])[record]
-    return {"kind": "image", "number": number, "width": int(image.size[0]),
-            "height": int(image.size[1]), "file": name}
+        try:
+            from PIL import PngImagePlugin
+
+            said = (getattr(image, "info", None) or {}).get("parameters")
+            if said:
+                info = PngImagePlugin.PngInfo()
+                info.add_text("parameters", str(said))
+        except Exception:
+            info = None
+        image.save(partial, "PNG", pnginfo=info) if info is not None else image.save(partial, "PNG")
+        partial.replace(root / name)
+        kept.append((f"{OUTPUT_PREFIX}{job['id']}:{index}", name, image))
+    numbers = mc_plus.number_pictures(_key(job), [record for record, _, _ in kept])
+    return [{"kind": "image", "number": numbers[record], "width": int(image.size[0]),
+             "height": int(image.size[1]), "file": name} for record, name, image in kept]
 
 
 # -------------------------------------------------------------------- WanGP --
@@ -1084,6 +1134,77 @@ def changed_snapshot(snapshot, record: dict, changes) -> dict | None:
     for key, value in wanted.items():
         changed["settings"][rows[key]["name"]] = value
     return changed
+
+
+SMALL_SIDE = 384
+"""The longest side of the copy a card's tile shows of a picture a job made: a batch's
+hundred pictures are a hundred of these on the page, never a hundred whole PNGs over a
+remote connection (2026-11-04, Mini Paint NEO: "I need this to be fast. On a remote
+connection to my host"). The whole picture is asked for full screen and for a save."""
+
+
+def small_name(file_name: str) -> str:
+    return str(file_name).rsplit(".", 1)[0] + ".small.jpg"
+
+
+def first_name(job_id: str, index: int) -> str:
+    """The name a video's first frame is kept under in :func:`outputs_root`."""
+    return f"{job_id}.{int(index)}.first.jpg"
+
+
+def small(job_id: str, index: int):
+    """``(path, "image/jpeg")`` of a small copy of the picture a job made -- made the
+    first time it is asked for, kept beside it and gone with it -- or None. A video's is
+    its first frame (:func:`_first_frame`), what the @video list shows for it. A picture
+    that cannot be read is answered whole by :func:`served`."""
+    found = served(job_id, index)
+    if found is not None and found[1] != "image/png":
+        return _first_frame(job_id, index, found[0]) or found
+    if found is None or found[1] != "image/png":
+        return found
+    path = found[0]
+    copy_path = path.with_name(small_name(path.name))
+    try:
+        if copy_path.is_file() and copy_path.stat().st_mtime >= path.stat().st_mtime:
+            return copy_path, "image/jpeg"
+        from PIL import Image
+
+        with Image.open(path) as image:
+            image.load()
+            shown = image.convert("RGB")
+        shown.thumbnail((SMALL_SIDE, SMALL_SIDE))
+        partial = copy_path.with_name(copy_path.name + ".part")
+        shown.save(partial, "JPEG", quality=82)
+        partial.replace(copy_path)
+        return copy_path, "image/jpeg"
+    except Exception:
+        logger.debug("Model Chain: a Conversation+ picture's small copy could not be made", exc_info=True)
+        return found
+
+
+def _first_frame(job_id: str, index: int, path: Path):
+    """``(path, "image/jpeg")`` of a small copy of a video's first frame, kept in
+    Conversation+'s own folder -- never beside WanGP's file -- and made again when the
+    video is newer; None when it cannot be read."""
+    copy_path = outputs_root() / first_name(job_id, index)
+    try:
+        if copy_path.is_file() and copy_path.stat().st_mtime >= path.stat().st_mtime:
+            return copy_path, "image/jpeg"
+        import mc_llm_video
+
+        shown = mc_llm_video.first_picture(path)
+        if shown is None:
+            return None
+        shown.thumbnail((SMALL_SIDE, SMALL_SIDE))
+        copy_path.parent.mkdir(parents=True, exist_ok=True)
+        partial = copy_path.with_name(copy_path.name + ".part")
+        shown.save(partial, "JPEG", quality=82)
+        partial.replace(copy_path)
+        return copy_path, "image/jpeg"
+    except Exception:
+        logger.debug("Model Chain: a Conversation+ video's first frame could not be kept",
+                     exc_info=True)
+        return None
 
 
 def served(job_id: str, index: int):

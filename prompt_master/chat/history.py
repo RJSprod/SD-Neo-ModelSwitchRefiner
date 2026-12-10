@@ -85,6 +85,12 @@ class Message:
     Kept with the turn so that its own reply, regenerated or continued, is shown
     what the first one was: a description written after the first reply must not
     turn a regenerate of it into a reply about the description."""
+    made_from: dict | None = None
+    """When this turn's picture or video is one a macro made: ``{word, macro,
+    prompt}`` -- its name in the thread (``@image.3``), the macro's, and the
+    prompt the model wrote for it, without the macro's literals (the extension's
+    ``mc_llm_media.made_by``). Kept with the turn when it is sent, so every prompt
+    the thread builds says the same about it; ``None`` for anything else."""
 
     @property
     def text(self) -> str:
@@ -130,6 +136,9 @@ class Message:
         # exact shape it had.
         if self.shown_as:
             written["shown_as"] = self.shown_as
+        made = made_from_of(self.made_from)
+        if made is not None:
+            written["made_from"] = made
         return written
 
     @classmethod
@@ -147,7 +156,27 @@ class Message:
                    image_path=str(data.get("image_path", "")),
                    image=str(data.get("image", "")),
                    image_name=str(data.get("image_name", "")),
-                   shown_as=shown_as if shown_as in SHOWN_AS else "")
+                   shown_as=shown_as if shown_as in SHOWN_AS else "",
+                   made_from=made_from_of(data.get("made_from")))
+
+
+MADE_FROM_PROMPT = 6000
+"""The longest prompt a turn keeps of what made its picture: a job's own limit."""
+
+
+def made_from_of(value) -> dict | None:
+    """``value`` as :attr:`Message.made_from` keeps it -- ``{word, macro, prompt}``,
+    each a string, the prompt not empty -- or ``None``."""
+    if not isinstance(value, dict):
+        return None
+    prompt = value.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return None
+    word = value.get("word")
+    macro = value.get("macro")
+    return {"word": word[:24] if isinstance(word, str) else "",
+            "macro": macro[:64] if isinstance(macro, str) else "",
+            "prompt": prompt.strip()[:MADE_FROM_PROMPT]}
 
 
 def _revision_of(data: dict) -> tuple[int, bool]:
@@ -254,10 +283,11 @@ class Conversation:
     # ── editing ──────────────────────────────────────────────────────────────
 
     def append(self, role: str, text: str = "", image: str = "", image_name: str = "",
-               image_path: str = "", shown_as: str = "") -> Message:
+               image_path: str = "", shown_as: str = "", made_from=None) -> Message:
         message = Message(role=role, versions=[text], image=image, image_name=image_name,
                           image_path=image_path,
-                          shown_as=shown_as if shown_as in SHOWN_AS else "")
+                          shown_as=shown_as if shown_as in SHOWN_AS else "",
+                          made_from=made_from_of(made_from))
         self.messages.append(message)
         self.retitle()
         return message

@@ -19,13 +19,15 @@ wrote into it), each a request and its answer -- nothing is held open
                                             WanGP's page says it is on. Answers what
                                             it shows and a ``preview`` to save it by
     GET    {PREFIX}/thread?character&thread a thread's switches
-    POST   {PREFIX}/thread                  ``{character, thread, on, ask_first, pin}``
+    POST   {PREFIX}/thread                  ``{character, thread, on, ask_first, pin,
+                                             batch_size, batch_count}``
     GET    {PREFIX}/threads?character       a character's Conversation+ threads: ids, and
                                             ``listed`` with their titles, newest first
     GET    {PREFIX}/jobs?character&thread   a thread's jobs
     POST   {PREFIX}/jobs/{id}/{action}      ``run`` (with ``{prompt}``), ``dismiss``,
                                             ``cancel`` or ``again``
-    GET    {PREFIX}/output/{id}/{n}         what a job made, for its card
+    GET    {PREFIX}/output/{id}/{n}         what a job made, for its card; ``?small=1``
+                                             a small copy, for a tile
     POST   {PREFIX}/output/{id}/{n}/save    ``{to}``: ``folder`` (the Gallery Quadrant's)
                                             or ``forge`` (Forge's Save folder)
 
@@ -396,7 +398,12 @@ def thread_state(query: dict) -> tuple:
     except Refused as said:
         return _error(str(said))
     found = mc_plus.state(key)
-    return 200, {"ok": True, "on": found["on"], "ask_first": found["ask_first"], "pin": found["pin"]}
+    return 200, _thread_answer(found)
+
+
+def _thread_answer(found: dict) -> dict:
+    return {"ok": True, "on": found["on"], "ask_first": found["ask_first"], "pin": found["pin"],
+            "batch_size": found["batch_size"], "batch_count": found["batch_count"]}
 
 
 def thread_set(body: dict) -> tuple:
@@ -413,16 +420,21 @@ def thread_set(body: dict) -> tuple:
             changes[name] = bool(body.get(name))
     if "pin" in body:
         changes["pin"] = str(body.get("pin") or "")
+    for name in ("batch_size", "batch_count"):
+        if name in body:
+            changes[name] = body.get(name)
     try:
         found = mc_plus.set_state(key, **changes)
     except ValueError as said:
         return _error(str(said))
     # Its system prompt ends otherwise now: the next message reads it again.
     service.publish(service.CONVERSATION_CHANGED, key)
-    logger.info("Model Chain: Conversation+ %s for a thread%s%s",
+    batch = found["batch_size"] * found["batch_count"]
+    logger.info("Model Chain: Conversation+ %s for a thread%s%s%s",
                 "on" if found["on"] else "off", ", asking first" if found["ask_first"] else "",
-                f", @{found['pin']} pinned" if found["pin"] else "")
-    return 200, {"ok": True, "on": found["on"], "ask_first": found["ask_first"], "pin": found["pin"]}
+                f", @{found['pin']} pinned" if found["pin"] else "",
+                f", {found['batch_size']} x {found['batch_count']} pictures a Forge macro" if batch > 1 else "")
+    return 200, _thread_answer(found)
 
 
 def threads(query: dict) -> tuple:
@@ -473,10 +485,14 @@ def job_action(job_id: str, action: str, body: dict) -> tuple:
     return 200, {"ok": True, "job": found}
 
 
-def output(job_id: str, index) -> tuple | None:
+def output(job_id: str, index, small: bool = False) -> tuple | None:
+    """``(path, media type)`` a card asks for: what a job made, or its small copy for a
+    tile (``?small=1``: mc_plus_jobs.small)."""
     import mc_plus_jobs
 
     try:
+        if small:
+            return mc_plus_jobs.small(str(job_id or ""), int(index))
         return mc_plus_jobs.served(str(job_id or ""), int(index))
     except (TypeError, ValueError):
         return None
@@ -622,7 +638,8 @@ def install(_demo=None, app=None) -> bool:
         if refused is not None:
             return refused
         found = await _offload(output, request.path_params.get("job", ""),
-                               request.path_params.get("index", ""))
+                               request.path_params.get("index", ""),
+                               request.query_params.get("small") == "1")
         if found is None or FileResponse is None:
             return answered(_error("That is no longer here.", 404, "not_found"))
         path, media = found

@@ -9,6 +9,7 @@ because the run puts the prompt, the size, the overrides and the picture in by n
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import sys
 import threading
@@ -700,6 +701,72 @@ class TestTheRun:
         host.modules.shared.opts.do_not_show_images = True
         with pytest.raises(RuntimeError, match="Do not show any images"):
             forge.run("txt2img", ["x"], "task(plus-8)")
+
+
+class TestTheBatch:
+    """A thread's Batch size and Batch count (docs/28 §22): Generate is handed them, and
+    every picture it made past its grid comes back."""
+
+    def test_generate_is_handed_the_threads_batch(self, host, monkeypatch):
+        frozen = TestPrepared().frozen(monkeypatch)
+        at = lambda name: place(TXT2IMG_NAMES, name)
+        args = forge.prepared("txt2img", frozen, prompt="x", size=None, loras=[],
+                              batch={"size": 4, "count": 3})
+        assert (args[at("batch_size")], args[at("n_iter")]) == (4, 3)
+        # One picture without one, whatever the snapshot's sliders held ("v-...").
+        args = forge.prepared("txt2img", frozen, prompt="x", size=None, loras=[])
+        assert (args[at("batch_size")], args[at("n_iter")]) == (1, 1)
+
+    def test_img2img_is_handed_it_too(self, host, monkeypatch):
+        frozen = TestPrepared().frozen(monkeypatch, "img2img")
+        at = lambda name: place(IMG2IMG_NAMES, name)
+        args = forge.prepared("img2img", frozen, prompt="night", size=None, loras=[], picture=object(),
+                              batch={"size": 2, "count": 5})
+        assert (args[at("batch_size")], args[at("n_iter")]) == (2, 5)
+
+    def made(self, count):
+        from PIL import Image
+
+        return [Image.new("RGB", (8, 8), (at, 0, 0)) for at in range(count)]
+
+    def test_the_grid_forge_shows_first_is_left_out(self):
+        grid, *pictures = self.made(5)
+        info = json.dumps({"index_of_first_image": 1, "seed": 7})
+        result = ({"value": [grid] + pictures, "__type__": "update"}, None, info, "", "")
+        assert forge.made_pictures(result, 4) == pictures
+        # One asked for with a grid of one in front (Settings: a grid even for one).
+        assert forge.made_pictures(({"value": [grid, pictures[0]]}, None, info), 1) == [pictures[0]]
+
+    def test_what_a_script_adds_after_them_is_left_out(self):
+        made = self.made(6)
+        info = json.dumps({"index_of_first_image": 0})
+        assert forge.made_pictures(({"value": made}, None, info), 4) == made[:4]
+
+    def test_a_run_stopped_part_way_keeps_what_it_made(self):
+        grid, *pictures = self.made(3)
+        info = json.dumps({"index_of_first_image": 1})
+        assert forge.made_pictures(({"value": [grid] + pictures}, None, info), 9) == pictures
+
+    @pytest.mark.parametrize("info", [None, "{}", "not json", json.dumps({"index_of_first_image": "x"}),
+                                      json.dumps([1, 2]), json.dumps(["index_of_first_image"]),
+                                      json.dumps({"index_of_first_image": [1]})])
+    def test_info_that_cannot_be_read_is_one_picture_as_before(self, info):
+        made = self.made(3)
+        assert forge.made_pictures(({"value": made}, None, info), 1) == made[:1]
+
+    def test_nothing_back_is_nothing(self):
+        assert forge.made_pictures(None, 3) == []
+        assert forge.made_pictures(({"value": None}, None, "{}"), 3) == []
+
+    def test_a_run_comes_back_with_every_picture(self, host):
+        grid, *pictures = self.made(5)
+        info = json.dumps({"index_of_first_image": 1})
+
+        def generate(id_task, request, *args):
+            return ({"value": [grid] + pictures, "__type__": "update"}, None, info, "", "")
+
+        host.txt2img.txt2img = generate
+        assert forge.run("txt2img", ["ignored", "a"], "task(plus-9)", wanted=4) == pictures
 
 
 class TestInterrupt:

@@ -3953,11 +3953,24 @@ was there when nothing was written; the clip stays on disk with the thread. So a
 thread with a few videos costs its context a few hundred words for each rather
 than four thousand tokens, and every prompt the thread builds says the same about
 them, which keeps llama-server's cache. The meter counts the clip while it waits
-for its reply and the words after. A model that cannot read video is never sent
-one: a video attached for it is refused at Send, in a sentence saying why — no
-projector, a projector that reads pictures only, or no ffmpeg — but a video its
-character has already described goes as the description, which any model reads.
-An edit keeps a message's video; LLM Studio's edit row offers pictures only.
+for its reply and the words after. A model shown no pictures at all is never
+sent one: a video attached for it is refused at Send, in a sentence saying why —
+but a video its character has already described goes as the description, which
+any model reads. An edit keeps a message's video; LLM Studio's edit row offers
+pictures only.
+
+**A model that reads pictures but not video** is sent a clip as its frames
+(2026-12-10: "wan2gp video file was not read! I think we need a converter to
+convert first so that we can allow the LLM to read images"). So is one whose
+llama-server has no ffmpeg, and one whose llama-server could not read a video:
+such a failure, before anything of the reply has come, is sent again at once as
+frames, and that model's clips go as frames until Forge starts again, which the
+log says once. The frames are the clip's own — every one of a clip of ten seconds
+or less, two a second, and 20 spread over a longer one, the first and the last
+among them — read straight off the clip, each with its clock in the corner, after
+a line telling the model what they are. They cost a picture's price each, about
+6,000 tokens for 20 frames, and the trimmer says *20 frames as pictures* and that
+price before the cut, with why it goes that way.
 
 **ffmpeg.** llama-server reads a video with ffmpeg and ffprobe, which its
 releases do not carry. On Windows, **Setup → Advanced → Video** offers **Install
@@ -3968,9 +3981,8 @@ kept in the LLM data folder's `runtime-ffmpeg`, and the archive is removed. A
 model already running when it lands is started again once, by the first message
 that carries a video, so that it can read it. Elsewhere, ffmpeg and ffprobe on
 the `PATH` are used as they are, both from one folder, and the Setup says how to
-install them. A video attached while there is no ffmpeg is refused at once,
-saying where to get it, rather than sent to a server that can only answer that
-it failed to load the file.
+install them. Without ffmpeg a clip goes as its frames (above), and the trimmer
+says where to get it.
 
 **Limits and where things wait.** A video picked from the paperclip is sent to
 the server as it is, up to 1 GB, and waits there only while the trimmer is open:
@@ -3981,8 +3993,8 @@ file in WanGP's outputs folder by the address the gallery plays (its bridge
 1.21.0) — and never copied or moved. Each cut writes one line in
 `model_chain.log` with its length, frames, size and tokens, and a reply's
 pictures line says how its videos went — *the video your message carries as its
-clip*, *2 earlier videos as what was written down about them*; neither names a
-file.
+clip*, *as 20 of its frames*, *2 earlier videos as what was written down about
+them*; neither names a file.
 
 ### @media, @image and @video
 
@@ -3994,7 +4006,8 @@ the thread's life, and a branch keeps its thread's numbers.
 Type **@media** in a conversation's message box — LLM Studio's, the Forge
 Assistant's panel's, the WanGP studio's or Conversation+'s room — and a list opens
 over the box with the thread's pictures and videos, newest first, each with its
-picture, its name and what it is: *Your picture*, *Your video · 20 s, 0:00–0:20 ·
+picture — a video's first frame, with ▶ over it (2026-12-10: "can we get first
+frames as the thumb on @video so i can see what?") — its name and what it is: *Your picture*, *Your video · 20 s, 0:00–0:20 ·
 described*, *Made by @krea.cat* (2026-12-09: "something like @media where I can
 see a list of media, that way I can choose to insert media from the current
 conversation as apart of current reply"). **@image** lists the pictures alone and
@@ -5039,7 +5052,8 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
    - To pick the macro yourself, type `@` and choose one:
      `@krea.portrait a fox asleep in the snow`.
    - For an edit, or a video from a picture, attach the picture with the
-     paperclip, or name one the conversation already has (`@image.3`).
+     paperclip, hold one the conversation already has (a long press, or a right
+     click), or name it (`@image.3`).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
    stops a run and **Again** runs it once more on the same card: swipe it left
@@ -5053,6 +5067,9 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
    - **Pin:** one macro, used for every message in the thread.
 6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
    from here.
+7. **More at once.** **Batch size** and **Batch count** on the bar make up to
+   10 × 10 pictures for every Forge macro's run in the thread, and **▦** on a card
+   lays every run out in one row.
 
 **Macros…** lists every macro. Edit one there (its name, what it is for, its
 prompt, size, LoRAs, a Forge macro's literals, guide and which settings the model
@@ -5187,6 +5204,46 @@ Press again*). Branch, and Continue on an earlier reply, open the new thread.
 of the same card, which shows the newest and says *Run 2 of 3* between ‹ and ›.
 Swipe what the card made to the left for the next run and to the right for the one
 before; a swipe more up or down than along scrolls the page.
+
+**Again's runs in one row** (2026-12-10). A card that has run more than once has
+**▦** beside *‹ Run N of M ›*. Pressed, the card's picture gives way to one row of
+every run's pictures, the oldest on the left, moved sideways by the Clipboard's
+scrubber laid on its side: a rail with a handle to drag or press along, *Run N of M*
+over it while it is held, and a mark where the card's own run is. **Pictures in
+view**, a slider over the row, says how many show at once, from 1 to as many as fit,
+3 until you change it, kept by this browser. A wheel moves the row along too. A tap
+on a picture makes its run the card's, a double tap shows it full screen, and a hold
+attaches it. The row's pictures are small copies, asked for only as they come near.
+
+**A hold attaches it** (2026-12-10). Hold a picture or a video a macro made for half
+a second, or right-click it, and it goes with your next message -- in Conversation+,
+the Forge Assistant's panel and the WanGP studio, in full screen and in the row
+above, and on a picture of yours. It is outlined in the accent, and the composer
+names it (*@image.3*, *Attached: @image.3*) with its picture beside it. Hold it
+again, or press the composer's ✕, to take it off. A message carries one: another
+held replaces it, and one replacing a picture you uploaded asks first. A press that
+moves is a swipe or a scroll, a double tap is still full screen, and the browser's
+own menu never shows. It goes by its number: the server sends its own copy, as for a
+named one, and nothing is typed into your message.
+
+**Its prompt goes with it** (2026-12-10). A picture or video a macro made, held or
+named in your message, carries the prompt the model wrote for it -- never the
+macro's literals, which are not the model's. It is kept with your message and goes
+with it in every prompt the thread builds, after your words: *[@image.3 was made by
+@krea.cat from this prompt: A grey cat asleep on a windowsill]*. Every view shows it
+folded under your picture (*Made by @krea.cat*) and the composer shows it before you
+send. An edit that takes the picture off, or puts another on, takes the prompt with
+it; a branch keeps it. A picture of yours, and one whose job is no longer kept, has
+none. The log names the macro, never the prompt.
+
+**Batch size and count** (2026-12-10). The bar has **Batch size** and **Batch count**
+beside Ask first and the pin, each 1 to 10, for the thread open, and every Forge
+macro's run in the thread makes size × count pictures, as Generate's own two do. A
+WanGP macro makes one video a run, whatever they say. A card says its batch (*4 ×
+2*); Again and Run under Ask first use the bar as it is when pressed. The pictures
+are the batch's alone -- the grid Forge can put in front of them, and anything a
+script adds after them, are left out -- and they are numbered in a row, which the
+model reads as one range: *[@image.5 to @image.12 made by @krea.cat]*.
 
 **Saving.** A picture a card made has the gallery's two buttons: at its top left
 **⬇ Download**, or **⬇ Folder** when the Gallery Quadrant saves to a folder
@@ -6148,6 +6205,19 @@ the latest message and docks it again, wherever you had scrolled to before you
 put it away; and the conversation coming back from behind a menu or the docked
 settings is put back at the end while it is docked, so a reply that landed
 while it was out of view is on screen.
+
+**Nothing leaves once it is shown** (2026-12-10: "I want to make sure my reply
+sticks when send it, and continue to see LLM reply in realtime building on page.
+Nothing should disappear once shown. Most recent is always expected"). In the
+panel, the WanGP studio and Conversation+, your message is in the thread from the
+moment Send is accepted, with the picture you sent as you saw it, and the reply
+builds under it word by word; a reply that has ended stays as it was written until
+the saved thread holds it. The page draws the newest thread it has heard of: a
+look at the thread that was asked for earlier and answered late never puts back
+an older one, and never ends a reply it did not know of. A thread that could not
+be read once keeps its words and says why on the status line. Until the thread
+holds your message, tapping it offers nothing. LLM Studio's tab draws its thread
+through Gradio and was not changed.
 
 **Pictures** can be pasted into either composer, or chosen with the panel's
 paperclip — or attached for you by **Auto Attach**, above. One per message, and

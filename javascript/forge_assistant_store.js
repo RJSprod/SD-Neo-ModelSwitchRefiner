@@ -217,6 +217,48 @@
         }
     }
 
+    /** A snapshot's revision when it is a number (the server's own), else null:
+     *  an older file's fingerprint says nothing about which is newer. */
+    function revisionOf(snapshot) {
+        const revision = snapshot && snapshot.conversation && snapshot.conversation.revision;
+        return typeof revision === "number" && isFinite(revision) ? revision : null;
+    }
+
+    /** Whether `shown` holds the message `sent` records: it is at or past the
+     *  revision the send was accepted at, or, with no revision to compare, it
+     *  reaches the message's place. */
+    function holdsSent(shown, sent) {
+        const revision = revisionOf(shown);
+        if (revision !== null && sent.revision > 0) return revision >= sent.revision;
+        return ((shown && shown.messages) || []).length > sent.index;
+    }
+
+    /** The revision an operation is said to be at (its `result_revision`): the
+     *  first heard while it runs is where it began -- your message written, for
+     *  a Send -- and the one it ends at is past that only when its reply was
+     *  written (a reply that could not be saved ends where it began). */
+    function noteRevision(operation, said, terminal) {
+        if (typeof said !== "number" || !isFinite(said)) return;
+        if (terminal) operation.revision = said;
+        else if (typeof operation.start !== "number") operation.start = said;
+    }
+
+    /** Your message as it is drawn until the thread holds it: no actions (the
+     *  server has not numbered it for you yet), its picture the one you saw. */
+    function sentRow(sent, index) {
+        const row = {index, role: "user", text: sent.text, active: 0, versions: [sent.text],
+                     sending: true};
+        if (sent.picture) row.attachment = {url: sent.picture, available: true, name: ""};
+        return row;
+    }
+
+    /** The picture the composer showed for an attachment, when the page holds
+     *  it itself (a data: or blob: address); "" otherwise. */
+    function previewOf(attachment) {
+        const preview = attachment && String(attachment.preview || "");
+        return preview && /^(data|blob):/.test(preview) ? preview : "";
+    }
+
     function conversationKey(character, thread) {
         return String(character || "") + "\u0000" + String(thread || "");
     }
@@ -274,6 +316,15 @@
         this.activeWorkspace = "";
         this.snapshots = new Map();      // conversationKey -> snapshot
         this.askedAt = new Map();        // conversationKey -> when that snapshot was asked for
+        // What keeps a thread drawn as this page has seen it (2026-12-10: "my
+        // message disappear as the LLM goes through its generating states ...
+        // Nothing should disappear once shown"; `drawnConversation`): which
+        // question each snapshot shown answered and how many had been asked
+        // when it landed, and your message from the moment Send is accepted
+        // until a snapshot holds it.
+        this.snapshotMeta = new WeakMap(); // snapshot shown -> {seq, landed}
+        this.sent = new Map();           // conversationKey -> your message, sent
+        this._asks = 0;                  // snapshots asked for so far
         this.order = [];                 // LRU of conversation keys
         this.drafts = new Map();         // conversationKey -> draft
         this.operations = new Map();     // operation id -> operation
@@ -382,7 +433,7 @@
             selection: Object.assign({}, this.selection),
             mode: this.mode,
             activeWorkspace: this.activeWorkspace,
-            conversation: this.snapshots.get(key) || null,
+            conversation: this.drawnConversation(key),
             characters: this.characters.slice(),
             draft: Object.assign({text: "", attachment: null, draftVersion: 0,
                                   pendingTranscripts: [], editBuffer: null},
@@ -410,6 +461,67 @@
             if (operation.key === key && !operation.terminal) found = operation;
         });
         return found ? Object.assign({}, found) : null;
+    };
+
+    /** The thread as this page draws it: the server's snapshot, and what this
+     *  page has seen that the snapshot does not hold yet -- your message, from
+     *  the moment Send was accepted (`sent`), and a reply that ended written,
+     *  until a snapshot carries it (`writtenFor`). 2026-12-10: "immediate after
+     *  submit a reply, i often see my message disappear as the LLM goes through
+     *  its generating states ... Nothing should disappear once shown." The
+     *  composer is emptied as Send is accepted, and the thread the page held
+     *  until the next snapshot landed had no such message: a reply streaming
+     *  meanwhile was drawn in its place. A reply that ended was likewise gone
+     *  until the snapshot with it saved arrived. */
+    Store.prototype.drawnConversation = function (key) {
+        const shown = this.snapshots.get(key) || null;
+        if (!shown || !Array.isArray(shown.messages)) return shown;
+        const sent = this.sent.get(key);
+        const pending = sent && !holdsSent(shown, sent) ? sent : null;
+        const written = this.writtenFor(key, shown);
+        if (!pending && !written.length) return shown;
+        const messages = shown.messages.slice();
+        // Each in its place: a written reply drawn as it was while it was
+        // written, until the saved one lands, and your message where it was sent.
+        const items = written.map((operation) => ({at: operation.targetIndex, operation}));
+        if (pending) items.push({at: pending.index, sent: pending});
+        const place = (item) => (typeof item.at === "number" && item.at >= 0 ? item.at : Infinity);
+        items.sort((a, b) => place(a) - place(b));
+        items.forEach((item) => {
+            if (item.sent) {
+                messages.push(sentRow(item.sent, messages.length));
+                return;
+            }
+            const at = item.at;
+            const reply = {role: "assistant", text: String(item.operation.text || ""),
+                           thinking: String(item.operation.thinking || ""), provisional: true};
+            if (typeof at === "number" && at >= 0 && at < messages.length) {
+                messages[at] = Object.assign({}, messages[at], reply);
+            } else {
+                messages.push(Object.assign({index: messages.length, active: 0,
+                                             versions: [reply.text]}, reply));
+            }
+        });
+        return Object.assign({}, shown, {messages});
+    };
+
+    /** The replies in `key`'s thread that ended written -- each one's text, where
+     *  it goes and the revision it was written at -- that the snapshot shown is
+     *  older than, in the order they were heard of. A reply that is running is
+     *  none of them: the views draw that one themselves, after these. */
+    Store.prototype.writtenFor = function (key, shown) {
+        const revision = revisionOf(shown);
+        if (revision === null) return [];
+        const found = [];
+        this.operations.forEach((operation) => {
+            if (operation && operation.key === key && operation.terminal
+                && typeof operation.revision === "number" && typeof operation.start === "number"
+                && operation.revision > operation.start && operation.revision > revision
+                && String(operation.text || "")) {
+                found.push(operation);
+            }
+        });
+        return found;
     };
 
     /** The thread's newest reply, when it failed: `{id, line}`, the line the
@@ -1004,11 +1116,16 @@
         const seq = Number(event.operation_seq || 0);
         if (seq && operation.seq && seq <= operation.seq) return;   // obsolete
         operation.seq = seq;
-        operation.text = (event.payload && event.payload.text) || "";
-        operation.targetIndex = event.payload && event.payload.target_index;
+        // The words so far, which only grow: a patch that carries none, or no
+        // place, leaves what was shown where it was.
+        operation.text = (event.payload && event.payload.text) || operation.text || "";
+        if (event.payload && event.payload.target_index !== undefined && event.payload.target_index !== null) {
+            operation.targetIndex = event.payload.target_index;
+        }
         operation.phase = (event.payload && event.payload.phase) || "generating";
         operation.provisional = true;
         operation.since = operation.since || Date.now();
+        operation.heard = operation.heard || Date.now();
         this.operations.set(event.operation_id, operation);
         if (!mine) this.mark(key, 0);    // a badge, never the other thread's view
     };
@@ -1031,6 +1148,11 @@
         operation.terminal = !!terminal;
         operation.provisional = !terminal;
         operation.since = operation.since || Date.now();
+        operation.heard = operation.heard || Date.now();
+        // The revision it began at, and the one it ended at: past the first, its
+        // reply was written, and is drawn until a snapshot that old arrives
+        // (`writtenFor`).
+        noteRevision(operation, event.payload && event.payload.revision, terminal);
         // When this page heard how it ended (`failureFor`).
         if (terminal) operation.ended = operation.ended || Date.now();
         this.operations.set(event.operation_id, operation);
@@ -1064,13 +1186,37 @@
         // What the snapshot can know of is what had happened by the time it was
         // asked for, so that is the time it is kept with (`failureFor`).
         const asked = Date.now();
+        // And which question it answers, in the order they were asked (`fresher`).
+        this._asks += 1;
+        const seq = this._asks;
         return this.request(path).then((found) => {
+            const key = conversationKey(character, thread);
+            // An answer that lands after a newer one is older than what is drawn,
+            // and an answer asked for before your message was accepted cannot
+            // hold it: neither is drawn over what the page has seen, and neither
+            // ends the reply that is being written (2026-12-10).
+            if (!this.fresher(key, found, seq)) {
+                this.review();
+                return this.snapshots.get(key) || found;
+            }
+            // A thread that could not be read this once (a file held by
+            // another program as it was written) is still the thread that was
+            // shown: its words stay, and the line says why nothing is new.
+            const shown = this.snapshots.get(key);
+            if (found && found.error && !found.conversation && shown && shown.conversation
+                && found.error.code !== "NOT_FOUND") {
+                if (epoch === this.selection.epoch) {
+                    this.error = String(found.error.message || "");
+                    this.announce();
+                }
+                this.review();
+                return shown;
+            }
             // A late answer for a selection the reader has moved away from
             // updates the cache and nothing else. It must never redraw the
             // thread they are looking at now.
-            const key = conversationKey(character, thread);
-            this.remember(key, found, asked);
-            this.noteOperation(key, found);
+            this.remember(key, found, asked, seq);
+            this.noteOperation(key, found, asked);
             if (epoch === this.selection.epoch) {
                 this.error = (found.error && found.error.message) || "";
                 this.announce();
@@ -1083,9 +1229,38 @@
         });
     };
 
-    Store.prototype.remember = function (key, snapshot, asked) {
+    /** Whether the answer to question `seq` about `key` is to be drawn: one
+     *  asked after the shown one was asked, unless its revision is older than
+     *  the shown one's and it was asked before that one landed (both were on
+     *  their way, and this one read the file first); one asked earlier only
+     *  when it read a newer revision. A revision older than the shown one,
+     *  asked after it landed, is the file itself gone back, and is drawn. An
+     *  answer asked before your message was accepted can still be drawn over an
+     *  older one, which changes nothing on screen: your message is drawn after
+     *  it (`sent`), and the reply it never saw is not ended by it (`noteOperation`). */
+    Store.prototype.fresher = function (key, found, seq) {
+        const revision = revisionOf(found);
+        const shown = this.snapshots.get(key);
+        const meta = shown && this.snapshotMeta.get(shown);
+        if (!shown || !meta) return true;
+        const shownRevision = revisionOf(shown);
+        if (revision !== null && shownRevision !== null) {
+            if (revision > shownRevision) return true;
+            if (revision < shownRevision) return seq > meta.landed;
+        }
+        return seq > meta.seq;
+    };
+
+    Store.prototype.remember = function (key, snapshot, asked, seq) {
         this.snapshots.set(key, snapshot);
         this.askedAt.set(key, typeof asked === "number" ? asked : Date.now());
+        if (snapshot && typeof snapshot === "object") {
+            this.snapshotMeta.set(snapshot, {seq: typeof seq === "number" ? seq : this._asks,
+                                             landed: this._asks});
+        }
+        // Your message is drawn from the thread itself once a snapshot holds it.
+        const sent = this.sent.get(key);
+        if (sent && snapshot && holdsSent(snapshot, sent)) this.sent.delete(key);
         this.order = this.order.filter((item) => item !== key);
         this.order.push(key);
         // A cache is allowed to forget a conversation. It is never allowed to
@@ -1172,7 +1347,9 @@
 
     Store.prototype.setAttachment = function (attachment, key) {
         const draft = this.draft(key);
-        if (draft.attachment && draft.attachment.preview
+        // One of the thread's own (`ref`) carries a copy as its picture, never an
+        // address another part of the page holds.
+        if (draft.attachment && draft.attachment.preview && !draft.attachment.ref
             && draft.attachment.preview !== (attachment && attachment.preview)) {
             try {
                 URL.revokeObjectURL(draft.attachment.preview);
@@ -1403,7 +1580,8 @@
                 id: outcome.operation_id, key, phase: outcome.phase, seq: 0,
                 status: "", text: "", terminal: false, provisional: true,
                 targetIndex: outcome.target && outcome.target.index,
-                since: Date.now(),
+                since: Date.now(), heard: Date.now(),
+                start: typeof outcome.revision === "number" ? outcome.revision : undefined,
             });
             // Followed until it ends, when the thread is said to have moved
             // again: the reply written into it, or none (`endedHere`).
@@ -1470,13 +1648,22 @@
                                          (extra && extra.payload) || {});
         if (draft.attachment && draft.attachment.token && draft.attachment.state === "ready") {
             envelope.payload.attachment_token = draft.attachment.token;
+        } else if (draft.attachment && draft.attachment.ref && draft.attachment.state === "ready") {
+            // One of the thread's own, attached by a hold on it (forge_assistant_plus.js):
+            // sent by its number, and the server sends its own copy.
+            envelope.payload.media = {kind: draft.attachment.ref.kind === "video" ? "video" : "image",
+                                      number: Number(draft.attachment.ref.number) || 0};
         }
         const latched = {operationId: envelope.operation_id, key,
                          draftVersion: draft.draftVersion, envelope, settled: false};
         this._pending = latched;
+        // What the composer showed, kept on screen once Send is accepted (`keepSent`).
+        const said = String(envelope.payload.text || "").trim();
+        const picture = previewOf(draft.attachment);
         return this.send(envelope).then((outcome) => {
             latched.settled = !!(outcome && (outcome.ok || !outcome.lost));
             if (outcome && outcome.ok) {
+                this.keepSent(key, outcome, said, picture);
                 const current = this.draft(key);
                 // Only if nothing newer was typed while this was in flight.
                 if (current.draftVersion === latched.draftVersion) {
@@ -1490,6 +1677,23 @@
             this.announce();
             return outcome;
         });
+    };
+
+    /** Your message, accepted: drawn after the thread (`drawnConversation`)
+     *  until a snapshot holds it. Only a message added at the thread's end (an
+     *  append); the message's place is the reply's less one, and the revision
+     *  the send was accepted at is what a snapshot holding it is at least. */
+    Store.prototype.keepSent = function (key, outcome, text, picture) {
+        const target = outcome && outcome.target;
+        if (!target || typeof target.index !== "number" || (target.kind && target.kind !== "append")) return;
+        const index = target.index - 1;
+        if (index < 0 || (!text && !picture)) return;
+        const revision = typeof outcome.revision === "number" && isFinite(outcome.revision) ? outcome.revision : 0;
+        const sent = {index, revision, text: String(text || ""), picture: String(picture || ""),
+                      at: Date.now()};
+        const shown = this.snapshots.get(key);
+        if (shown && holdsSent(shown, sent)) return;
+        this.sent.set(key, sent);
     };
 
     Store.prototype.retryPending = function () {
@@ -1738,6 +1942,9 @@
     Store.prototype.picture = function (address) {
         const key = String(address || "");
         if (!key) return Promise.reject(new Error("There is no picture to show."));
+        // One the page already holds -- the picture your message showed as you
+        // sent it (`sentRow`) -- is drawn as it is.
+        if (/^(data|blob):/.test(key)) return Promise.resolve(key);
         let found = this.pictures.get(key);
         if (found) {
             this.pictures.delete(key);
@@ -1965,6 +2172,8 @@
             known.since = Date.now() - Math.max(0, found.elapsed) * 1000;
         }
         known.since = known.since || Date.now();
+        known.heard = known.heard || Date.now();
+        noteRevision(known, found.result_revision, !!ended || TERMINAL.indexOf(known.phase) >= 0);
         known.terminal = !!ended || TERMINAL.indexOf(known.phase) >= 0;
         known.provisional = !known.terminal;
         // When this page heard how it ended (`failureFor`).
@@ -2043,16 +2252,21 @@
      * in another window -- is taken in, so it is asked after or its feed
      * opened; one this page thought was still running but the server has
      * finished is marked finished, so a missed terminal event cannot hold
-     * anything open. */
-    Store.prototype.noteOperation = function (key, found) {
+     * anything open -- but only one this page had heard of before it asked
+     * for the snapshot (`asked`): a snapshot cannot speak of a reply that
+     * started after it was asked for, and one asked just before Send was
+     * accepted had ended the reply it never saw (2026-12-10). */
+    Store.prototype.noteOperation = function (key, found, asked) {
         const running = found && found.operation;
         if (running && running.operation_id) {
             this.noteProgress(running, key, false);
             return;
         }
         if (!found || found.error) return;
+        const before = typeof asked === "number" ? asked : Infinity;
         this.operations.forEach((operation) => {
             if (operation && operation.key === key && !operation.terminal
+                && !(Number(operation.heard) >= before)
                 && !(this._pending && this._pending.operationId === operation.id)) {
                 operation.terminal = true;
                 operation.provisional = false;

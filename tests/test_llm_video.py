@@ -232,17 +232,24 @@ class TestWhetherAVideoCanBeSent:
         said = video.refusal(Configuration(None))
         assert "no vision projector" in said
 
-    def test_a_projector_for_pictures_only_is_no_video(self, monkeypatch, ffmpeg):
+    def test_a_projector_for_pictures_only_is_sent_a_clips_frames(self, monkeypatch, ffmpeg):
+        """Translated on 2026-12-10: a model that reads pictures but not video was
+        refused a video. It is sent the clip's frames ("I think we need a converter to
+        convert first so that we can allow the LLM to read images")."""
         self.projector(monkeypatch, "gemma3")
-        said = video.refusal(Configuration("/models/mmproj.gguf"))
-        assert "reads pictures but not video" in said and "Qwen4" in said
+        assert video.refusal(Configuration("/models/mmproj.gguf")) == ""
+        assert video.way(Configuration("/models/mmproj.gguf")) == video.FRAMES
+        assert "reads pictures but not video" in video.frames_reason(Configuration("/models/mmproj.gguf"))
 
-    def test_qwen3vl_without_ffmpeg_says_how_to_get_it(self, monkeypatch, ffmpeg):
-        import mc_llm_ffmpeg
-
+    def test_qwen3vl_without_ffmpeg_is_sent_frames_and_says_where_ffmpeg_is(self, monkeypatch,
+                                                                            ffmpeg):
+        """Translated on 2026-12-10: without ffmpeg a video was refused with where to get
+        it. It goes as its frames, and the reason says where to get ffmpeg."""
         self.projector(monkeypatch, "qwen3vl_merger")
         ffmpeg["ready"] = False
-        assert video.refusal(Configuration("/models/mmproj.gguf")) == mc_llm_ffmpeg.missing_sentence()
+        assert video.refusal(Configuration("/models/mmproj.gguf")) == ""
+        assert video.way(Configuration("/models/mmproj.gguf")) == video.FRAMES
+        assert "ffmpeg" in video.frames_reason(Configuration("/models/mmproj.gguf"))
 
     def test_qwen3vl_with_ffmpeg_reads_video_at_its_projectors_factor(self, monkeypatch, ffmpeg):
         self.projector(monkeypatch, "qwen3vl_merger", patch=14, merge=2)
@@ -537,21 +544,28 @@ class TestKeptAndSent:
         else:
             beside.write_text(json.dumps(numbers), encoding="utf-8")
         assert video.meta_of(record) is None and not video.is_video(Message(record))
-        assert video.message_tokens(Message(record), readable_now=True) is None
-        assert video.request_url(record, readable_now=True).startswith("data:image/jpeg;base64,")
+        assert video.message_tokens(Message(record), video.VIDEO) is None
+        assert video.request_url(record, video.VIDEO).startswith("data:image/jpeg;base64,")
 
-    def test_a_model_that_reads_video_is_sent_the_clip_and_one_that_cannot_the_sheet(self, kept):
+    def test_a_model_shown_pictures_is_sent_the_clip_and_one_shown_none_the_sheet(self, kept):
+        """Translated on 2026-12-10: a model that could not read video was sent the
+        sheet. The clip goes to any model shown pictures -- its frames are read off it
+        as the request is put together -- and only a model shown none is sent the sheet."""
         clip, record = kept
-        sent = video.request_url(record, readable_now=True)
+        sent = video.request_url(record, video.VIDEO)
         assert sent.startswith("data:video/x-msvideo;base64,")
         assert base64.b64decode(sent.split(",", 1)[1]) == clip.clip.read_bytes()
-        assert video.request_url(record, readable_now=False).startswith("data:image/jpeg;base64,")
+        assert video.request_url(record, video.FRAMES) == sent
+        assert video.request_url(record, "").startswith("data:image/jpeg;base64,")
 
-    def test_a_videos_cost_is_its_own_where_it_is_read_and_a_pictures_where_not(self, kept):
+    def test_a_videos_cost_is_how_it_goes_and_a_pictures_where_it_is_sent_none(self, kept):
+        """Translated on 2026-12-10: as its frames a clip costs a still's price for each
+        frame sent, where it cost a still as its sheet."""
         clip, record = kept
-        assert video.message_tokens(Message(record), readable_now=True) == clip.tokens
-        assert video.message_tokens(Message(record), readable_now=False) is None
-        assert video.message_tokens(Message("Ada/plain.jpg"), readable_now=True) is None
+        assert video.message_tokens(Message(record), video.VIDEO) == clip.tokens
+        assert video.message_tokens(Message(record), video.FRAMES) == video.frames_tokens(clip.frames)
+        assert video.message_tokens(Message(record), "") is None
+        assert video.message_tokens(Message("Ada/plain.jpg"), video.VIDEO) is None
 
     def test_a_clips_cost_is_read_off_its_own_header_as_it_is_sent(self, kept):
         clip, record = kept

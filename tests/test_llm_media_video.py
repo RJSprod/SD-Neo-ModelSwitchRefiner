@@ -35,7 +35,8 @@ import mc_llm_video_descriptions as library  # noqa: E402
 import mc_plus  # noqa: E402
 from test_llm_video import frames_of, make_video  # noqa: E402
 from test_llm_video_conversation import (  # noqa: E402,F401  (fixtures: store is autouse)
-    chats, current, keep_picture, key_of, parts, readable, send, staged_clip, store, submit)
+    NO_PICTURES, chats, current, keep_picture, key_of, parts, readable, send, staged_clip, store,
+    submit)
 
 TIMELINE = "0:00 a grey field\n0:01 a yellow square waits in the corner"
 ASKED = "Write down what you saw"
@@ -385,7 +386,7 @@ class TestAttachedAgain:
             self, chats, model, readable, film):
         conversation = thread(chats)
         assert send(conversation, "watch", "v-1", staged_from(film[0]).token)["ok"]
-        readable["text"] = "The model running reads pictures but not video."
+        readable["text"] = NO_PICTURES
 
         outcome = send(conversation, "this one again", "v-2", staged_from(film[1]).token)
 
@@ -579,10 +580,10 @@ class TestNamed:
         conversation.append(USER, "watch", image_name="a.mp4", image_path=record)
         conversation.append(ASSISTANT, "ok")
         chats.save(conversation)
-        readable["text"] = "Video needs ffmpeg."
+        readable["text"] = NO_PICTURES
 
         refused = send(conversation, "@video.1 again?", "v-1")
-        assert refused["ok"] is False and refused["error"]["message"] == "Video needs ffmpeg."
+        assert refused["ok"] is False and refused["error"]["message"] == NO_PICTURES
 
         meta = video.meta_of(record)
         library.save(video.identity(record, meta), "Ada", TIMELINE, meta=meta)

@@ -6072,9 +6072,10 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
     alone and the thread keeps its picture.
 
     A video's picture is its contact sheet, and what is read back for it is the
-    clip (:func:`mc_llm_video.request_url`) while the model running can read
-    one -- asked once a request, and only of a request with a video in it --
-    and the sheet otherwise, as the picture it is.
+    clip (:func:`mc_llm_video.request_url`) while the model running is shown
+    pictures -- read as a video, or made its frames as the request is put
+    together (:func:`mc_llm_video.way`, asked once a request, and only of a
+    request with a video in it) -- and the sheet otherwise, as the picture it is.
     """
     import copy
 
@@ -6098,32 +6099,33 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
                 if (getattr(message, "image_path", None) or getattr(message, "image", None))
                 and not mc_llm_media.is_video(message)]
     allowance = stills_carried(len(pictures), every_picture)
-    readable = None
+    how = None
     for message in reversed(pictures):
         if allowance <= 0:
             break
         if message.image_path and not message.image:
-            readable = _read_back(message, readable)
+            how = _read_back(message, how)
         elif message.image:
             message.image = fit_data_url(message.image)
         allowance -= 1
     if going is not None and going >= sight and not messages[going].image:
-        readable = _read_back(messages[going], readable)
+        how = _read_back(messages[going], how)
     return messages
 
 
-def _read_back(message, readable):
-    """One kept picture read back into ``message``: a video's clip when the model
-    can read it, else the picture. Returns whether video is read, once asked."""
+def _read_back(message, how):
+    """One kept picture read back into ``message``: a video's clip while the model
+    is shown pictures (as a video or as its frames), else the picture. Returns how
+    a clip goes (:func:`mc_llm_video.way`), once asked."""
     import mc_llm_video
 
     if mc_llm_video.clip_of(message.image_path) is not None:
-        if readable is None:
-            readable = mc_llm_video.readable()
-        message.image = mc_llm_video.request_url(message.image_path, readable)
-        return readable
+        if how is None:
+            how = mc_llm_video.way()
+        message.image = mc_llm_video.request_url(message.image_path, how)
+        return how
     message.image = mc_llm_attachments.data_url(message.image_path)
-    return readable
+    return how
 
 
 def _idle(conversation, text, attachment, note: str, kind: str = "info") -> tuple:

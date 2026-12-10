@@ -60,6 +60,31 @@ def test_every_estimate_is_the_one_the_server_cuts_at():
     assert not differ, differ[:5]
 
 
+def test_as_frames_every_estimate_is_the_one_the_server_says():
+    """A model sent a clip's frames (mc_llm_video.way): the trimmer counts the
+    frames that go as pictures, and their price, as the server does."""
+    cases = [[width, height, seconds, factor] for width, height in SIZES for seconds in SECONDS
+             for factor in FACTORS]
+    found = run(harness(
+        f"const cases = {json.dumps(cases)};\n"
+        "console.log(JSON.stringify(cases.map(([w, h, s, f]) => "
+        "T.estimate(w, h, s, {factor: f, way: 'frames'}))));"))
+    wanted = [video.estimate(width, height, seconds, factor, how=video.FRAMES)
+              for width, height, seconds, factor in cases]
+    differ = [(case, got, want) for case, got, want in zip(cases, found, wanted) if got != want]
+    assert not differ, differ[:5]
+    assert {got["pictures"] for got in found} >= {video.FRAMES_MOST, 2}
+
+
+def test_the_frames_that_go_are_counted_as_the_server_chooses_them():
+    cases = [[frames, most] for frames in range(0, 130) for most in (1, 2, 3, 5, 19, 20, 64)]
+    found = run(harness(
+        f"const cases = {json.dumps(cases)};\n"
+        "console.log(JSON.stringify(cases.map(([n, m]) => "
+        "T._arithmetic.framesSent(n, {frames_most: m}))));"))
+    assert found == [len(video.frames_sent(frames, most)) for frames, most in cases]
+
+
 def test_the_sizing_is_llama_cpps_line_for_line():
     cases = [[width, height, frames, factor] for width, height in SIZES
              for frames in (1, 2, 3, 5, 40, 121, 768) for factor in FACTORS]
@@ -93,7 +118,7 @@ def test_its_defaults_are_the_servers_numbers():
     capability = video.capability(type("C", (), {"mmproj": None})())
     for name in ("factor", "fps", "max_side", "max_seconds", "default_seconds", "min_seconds",
                  "min_pixels", "max_pixels", "min_frames", "max_frames", "stamp_tokens",
-                 "wrap_tokens"):
+                 "wrap_tokens", "frames_most", "still_tokens", "note_tokens"):
         value = capability[name]
         shown = int(value) if float(value).is_integer() else value
         assert f"{name}: {shown}," in text or f"{name}: {shown}}}" in text, name

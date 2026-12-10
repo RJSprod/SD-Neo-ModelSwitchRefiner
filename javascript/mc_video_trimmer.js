@@ -64,7 +64,8 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
      *  mc_llm_video's own. */
     const DEFAULTS = {factor: 32, fps: 2, max_side: 640, max_seconds: 60, default_seconds: 20,
                       min_seconds: 1, min_pixels: 4096, max_pixels: 25165824,
-                      min_frames: 4, max_frames: 768, stamp_tokens: 6, wrap_tokens: 2};
+                      min_frames: 4, max_frames: 768, stamp_tokens: 6, wrap_tokens: 2,
+                      way: "video", frames_most: 20, still_tokens: 300, note_tokens: 40};
 
     // -- the estimate, as mc_llm_video.py works it out ----------------------- //
     //
@@ -139,12 +140,27 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
         return Math.max(2, roundEven(Math.max(Number(seconds) || 0, 0) * c.fps));
     }
 
+    /** How many of a clip's `frames` go as pictures: every one up to
+     *  `frames_most`, else that many spread evenly (mc_llm_video.frames_sent),
+     *  whose places are then more than a frame apart, so every one differs. */
+    function framesSent(frames, c) {
+        const count = Math.max(Math.trunc(frames) || 0, 0);
+        const most = Math.max(Math.trunc(c.frames_most) || 0, 1);
+        return Math.min(count, most);
+    }
+
     /** What a clip of `seconds` from a video shown at `width` by `height` would
-     *  be: mc_llm_video.estimate. */
+     *  be: mc_llm_video.estimate -- as a video, or as its frames when the model
+     *  running is sent them (`way`), with how many of them go. */
     function estimate(width, height, seconds, capability) {
         const c = Object.assign({}, DEFAULTS, capability || {});
         const count = framesFor(Math.min(Number(seconds) || 0, c.max_seconds), c);
         const size = frameSize(width, height, count, c);
+        if (c.way === "frames") {
+            const pictures = framesSent(count, c);
+            return {frames: count, width: size[0], height: size[1], pictures,
+                    tokens: pictures ? pictures * c.still_tokens + c.note_tokens : 0};
+        }
         return {frames: count, width: size[0], height: size[1],
                 tokens: tokens(size[0], size[1], count, c)};
     }
@@ -420,6 +436,13 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
         const cost = el("div", CLASS + "-cost");
         cost.setAttribute("role", "status");
         root.appendChild(cost);
+        // Why a clip goes as its frames, when it does (mc_llm_video.frames_reason,
+        // which the server says only then): the model reads pictures only, there is
+        // no ffmpeg, or llama-server could not read a video earlier.
+        const reason = String(this.c.frames_reason || "");
+        const why = el("div", CLASS + "-why", reason);
+        why.hidden = !reason;
+        root.appendChild(why);
         const known = el("div", CLASS + "-described");
         known.hidden = true;
         const knownText = el("span", CLASS + "-described-text");
@@ -456,7 +479,8 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
         this.sheet.end.appendChild(use);
 
         Object.assign(this, {root, stage, video, note, track, rail, band, head, first, last,
-                             from, span, to, cost, known, knownText, again, sending, sendingText,
+                             from, span, to, cost, why, known, knownText, again, sending,
+                             sendingText,
                              sendingBar, play, cancel, use});
         this.wire();
     };
@@ -535,7 +559,10 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
         const height = this.height || (this.source && this.source.height) || 0;
         if (width && height && chosen > 0) {
             const found = estimate(width, height, chosen, this.c);
-            this.cost.textContent = length(chosen) + " · " + found.frames + " frames · about "
+            // Sent as its frames, the line says how many go as pictures.
+            const frames = found.pictures !== undefined
+                ? found.pictures + " frames as pictures" : found.frames + " frames";
+            this.cost.textContent = length(chosen) + " · " + frames + " · about "
                 + found.tokens.toLocaleString() + " tokens of the conversation";
         } else {
             this.cost.textContent = "";
@@ -915,5 +942,6 @@ window.mcVideoTrimmer = window.mcVideoTrimmer || (function () {
 
     return {VERSION, open, isVideo, estimate, capability,
             // For the checks: the arithmetic the estimate is made of.
-            _arithmetic: {roundEven, smartResize, fitted, frameSize, sampled, tokens, framesFor}};
+            _arithmetic: {roundEven, smartResize, fitted, frameSize, sampled, tokens, framesFor,
+                          framesSent}};
 })();

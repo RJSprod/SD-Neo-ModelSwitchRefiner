@@ -5974,3 +5974,83 @@ follow, its drafts, `createThread`'s payload, the panel's lists) and in Chromium
 (`tests/test_plus_cards_page.py`: the studio's list without Conversation+'s threads but
 the one it is on, and a double tap on a message's picture covering the frame's whole
 window).
+
+## 3.76 A hold attaches in the panel and the studio, and nothing leaves the conversation once shown (2026-12-10)
+
+### What a macro made, attached by a hold
+
+> "long press, or right click animage or video should attach it to my reply, make it
+> highlighted."
+
+docs/28 §21 is the whole of it. What changed on this side:
+
+- **A card's picture or video**, in the panel's bubbles and the studio's room, is held
+  or right-clicked to attach it, as in Conversation+'s room. A picture of yours on a
+  message of yours is too, and its hold takes the click a mouse's release makes after
+  it, so the message's actions do not open with it.
+- **The composer names it.** The panel's chip says *@image.3* with the picture beside it
+  (`renderChip`); the studio's row *Attached: @image.3*, or *With your next message:
+  @video.1* for a video (`renderAttached`). Either folds *Made by @krea.cat from* over
+  the prompt that goes with it (docs/28 §21.3).
+- **The store sends it by its number** (`submit`'s `payload.media`), never as an upload,
+  and `setAttachment` lets go of no address for it: its picture is a copy of its own.
+
+### Nothing leaves the screen once shown
+
+> "immediate after submit a reply, i often see my message disappear as the LLM goes
+> through its generating states. I want to make sure my reply sticks when send it, and
+> continue to see LLM reply in realtime building on page. Nothing should disappear
+> once shown. Most recent is always expected."
+
+The store (`forge_assistant_store.js`) hands the panel, the studio and
+Conversation+'s room the thread they draw, and three things took words off it:
+
+- **Your message, between Send and the next snapshot.** The composer is emptied as
+  Send is accepted, and the thread the store held until the next snapshot landed had
+  no such message: a reply streaming meanwhile was drawn in its place, because the
+  views put a reply at its own index and the thread was one short.
+- **A snapshot that landed late.** Snapshots are asked for on many occasions (an idle
+  look, a reply's end, a follow), and one can land after a newer one: an idle look
+  asked just before Send, slowed by the server, put back the thread without your
+  message. It also ended the reply being written, which it had never seen, so the
+  reply's words went with it until the next event.
+- **A reply's end.** Between a reply's last word and the snapshot with it saved, the
+  store had no running reply to draw and a thread without it.
+
+Now:
+
+- **The view draws the thread as this page has seen it** (`drawnConversation`): the
+  snapshot, then a reply that ended written but is not in it yet, drawn as it was
+  while it was written (`writtenFor`: its revision past where it began, so one that
+  could not be saved is not), and your message where it was sent, from the moment Send
+  is accepted until a snapshot holds it (`sent`, `keepSent`, `sentRow`), each in its
+  place. Your message has no actions until then: nothing it offers could reach it yet
+  (`sending`; the panel's `actions` and the room's `showsActions`).
+- **Snapshots are drawn in order** (`fresher`). An answer asked after the one shown was
+  asked is drawn, unless it read an older revision and was asked before the shown one
+  landed. One asked earlier is drawn only when it read a newer revision. An older
+  revision asked after the shown one landed is the file itself gone back, and is drawn.
+- **A snapshot ends only a reply this page knew of when it was asked** (`noteOperation`
+  and the operation's `heard`).
+- **A thread that could not be read once keeps its words** and says why on the status
+  line; a thread deleted is gone.
+- **A reply's words only grow**: an event that carries none, or no place, leaves what
+  was shown (`patch`).
+- **A picture you sent is drawn as you saw it**, from the address the page holds
+  (`picture` answers a `data:` or `blob:` address as it is).
+
+LLM Studio's tab draws its thread through Gradio, not this store: nothing there
+changed.
+
+Verified in node (`tests/test_assistant_sticks_js.py`, 22: your message from the
+acceptance and its place, a refused send, which sends are kept, a thread without
+numbered revisions, its picture; every order of landing; a read refused once and a
+deleted thread; a snapshot that never saw the reply; a written reply kept and one that
+was not, a second message sent after it, two replies around a message, one written
+again in place; a patch without words) and in Chromium
+(`tests/test_assistant_sticks_page.py`: the panel with its real store, its requests
+answered as a slow server answers them, every frame read for your message and the
+reply's words; `tests/test_plus_page.py`: the room offers nothing on your message
+until the thread holds it). Not run on the user's machine: if a message still
+disappears, the browser's network panel shows each `/snapshot` request and when it
+landed.

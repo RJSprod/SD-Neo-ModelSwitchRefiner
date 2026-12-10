@@ -655,7 +655,9 @@ class TestTheList:
         assert shown["tokens"] == 4522 and shown["seconds"] == 20.0
         assert shown["span"] == "0:00–0:20"
         assert shown["described"]["character"] == "Ada" and "text" not in shown["described"]
-        assert shown["thumb"] == mc_llm_attachments.serving_url(clip)
+        # Translated on 2026-12-10: a video's thumbnail was its contact sheet; it is
+        # its first frame ("can we get first frames as the thumb on @video").
+        assert shown["thumb"] == mc_llm_attachments.serving_url(clip) + "?first=1"
         assert items[0]["label"] == "Your picture" and items[0]["described"] is None
         assert items[0]["thumb"] == mc_llm_attachments.serving_url(last)
 
@@ -692,8 +694,10 @@ class TestTheList:
         assert found["image.1"]["label"] == "Your picture"
         assert (found["image.2"]["label"], found["image.2"]["thumb"]) == (
             "Made by @krea.cat", "/made/picture")
+        # Translated on 2026-12-10: a video a macro made had no thumbnail until it
+        # was cut; it is its first frame, its card's small copy.
         assert (found["video.1"]["label"], found["video.1"]["thumb"], found["video.1"]["cut"]) == (
-            "Made by @krea.cat", "", False)
+            "Made by @krea.cat", "/made/video?small=1", False)
 
     def test_what_a_macro_made_is_listed_where_its_reply_is(self, monkeypatch):
         import mc_plus_jobs
@@ -966,3 +970,130 @@ class TestAMessagesVideoIsKeptWithIt:
         assert "shown_as" not in Message(role=USER, versions=["a"]).to_dict()
         assert Message.from_dict({"role": "user", "versions": ["a"],
                                   "shown_as": "sideways"}).shown_as == ""
+
+
+class TestWhatAMacroMadeBringsItsPrompt:
+    """A picture or video a macro made, attached to a message, goes with the prompt the
+    model wrote for it (2026-12-10: "when an image is attached, so should be its prompt
+    llm used to create it (not the literals)"): kept with the message, and said in
+    every prompt the thread builds (docs/28 §21)."""
+
+    MADE = {"word": "@image.2", "macro": "krea.cat", "prompt": "a cat on a mat"}
+
+    def made(self, text, record, made=None, **fields):
+        message = user(text, record, **fields)
+        message.made_from = dict(made or self.MADE)
+        return message
+
+    def test_a_picture_says_what_made_it_before_your_words(self):
+        record = still()
+        (shown,) = media.as_sent(KEY, [self.made("make it night", record)])
+        assert shown.text == "[@image.2 was made by @krea.cat from this prompt: a cat on a mat]\n" \
+                             "make it night"
+        assert shown.image_path == record, "the picture goes with it"
+
+    def test_a_conversation_plus_number_stays_first(self):
+        (shown,) = media.as_sent(KEY, [self.made("[@image.2] again", still())])
+        assert shown.text.startswith("[@image.2] [@image.2 was made by @krea.cat")
+        assert shown.text.endswith("]\nagain")
+
+    def test_a_video_your_last_message_carries_says_both(self):
+        record = fake_video()
+        made = dict(self.MADE, word="@video.1")
+        (shown,) = media.as_sent(KEY, [self.made("watch", record, made)])
+        first, second, words = shown.text.split("\n")
+        assert first == "[@video.1 was made by @krea.cat from this prompt: a cat on a mat]"
+        assert second.startswith("[A video (20 s") and words == "watch"
+        assert shown.image_path == record
+
+    def test_a_video_seen_before_is_its_description_and_what_made_it(self):
+        record = fake_video()
+        describe(record)
+        history = [self.made("watch", record, dict(self.MADE, word="@video.1")), reply(),
+                   user("next")]
+        shown = media.as_sent(KEY, history)[0]
+        assert shown.text.startswith("[@video.1 was made by @krea.cat from this prompt: "
+                                     "a cat on a mat]\n[A video was shown here")
+        assert TIMELINE in shown.text and not shown.image_path
+
+    def test_a_video_nobody_described_says_so_and_what_made_it(self):
+        record = fake_video()
+        history = [self.made("watch", record, dict(self.MADE, word="@video.1")), reply(),
+                   user("next")]
+        shown = media.as_sent(KEY, history)[0]
+        assert shown.text.split("\n")[1].startswith("[A video was shown here")
+        assert "You kept no description of it." in shown.text
+
+    def test_said_once_however_often_it_is_read(self):
+        once = media.as_sent(KEY, [self.made("a", still()), reply(), user("b")])
+        twice = media.as_sent(KEY, once)
+        assert [message.text for message in twice] == [message.text for message in once]
+        assert twice[0].text.count("was made by") == 1
+
+    def test_the_threads_own_message_is_never_changed(self):
+        message = self.made("a", still())
+        media.as_sent(KEY, [message])
+        assert message.text == "a"
+
+    def test_a_message_whose_picture_was_taken_off_says_nothing(self):
+        (shown,) = media.as_sent(KEY, [self.made("no picture now", "")])
+        assert shown.text == "no picture now"
+
+    def test_a_reply_never_says_it(self):
+        found = reply("a reply")
+        found.made_from = dict(self.MADE)
+        assert media.as_sent(KEY, [found])[0].text == "a reply"
+
+    @pytest.mark.parametrize("made, said", [
+        ({"word": "@image.4", "macro": "moss.edit", "prompt": "p"},
+         "[@image.4 was made by @moss.edit from this prompt: p]"),
+        ({"word": "", "macro": "", "prompt": " p "},
+         "[This picture was made by a macro from this prompt: p]"),
+        ({"prompt": ""}, ""), (None, ""), ("p", "")])
+    def test_the_line(self, made, said):
+        assert media.made_line(made) == said
+
+    def test_what_made_a_number_is_the_job_that_made_it(self, monkeypatch):
+        import mc_plus_jobs
+
+        record = "plus:j0123456789abcdef:1"
+        video_record = "plus:j0123456789abcdee:1"
+        mc_plus.number_pictures(KEY, ["mine", record])
+        mc_plus.number_videos(KEY, [video_record])
+        found = {"j0123456789abcdef": {"macro": "krea.cat", "prompt": " a cat ", "draft": "d",
+                                       "literals": {"positive": "TRIGGER"}},
+                 "j0123456789abcdee": {"macro": "ltx.walk", "prompt": "a walk"}}
+        monkeypatch.setattr(mc_plus_jobs, "get", lambda job_id: found.get(job_id))
+        assert media.made_by(KEY, "image", 2) == {"word": "@image.2", "macro": "krea.cat",
+                                                  "prompt": "a cat"}
+        assert media.made_by(KEY, "video", 1) == {"word": "@video.1", "macro": "ltx.walk",
+                                                  "prompt": "a walk"}
+        assert media.made_by(KEY, "image", 1) is None, "a picture of yours"
+        assert media.made_by(KEY, "image", 3) is None, "a number not given"
+        found["j0123456789abcdef"]["prompt"] = ""
+        assert media.made_by(KEY, "image", 2) is None, "a job that wrote no prompt"
+        found.clear()
+        assert media.made_by(KEY, "video", 1) is None, "a job no longer kept"
+
+    def test_the_macros_record_is_found_whatever_the_thread_lists_first(self, monkeypatch):
+        """A number can carry a picture of yours and what a macro made (mc_plus.alias);
+        whichever the thread lists first, the macro's record says what made it."""
+        import mc_plus_jobs
+
+        mc_plus.number_pictures(KEY, ["Ada/kept.png"])
+        mc_plus.alias(KEY, "image", "plus:j0123456789abcdef:1", 1)
+        assert media.records_of(KEY, "image", 1) == ["Ada/kept.png", "plus:j0123456789abcdef:1"]
+        monkeypatch.setattr(mc_plus_jobs, "get", lambda job_id: {"macro": "krea.cat",
+                                                                 "prompt": "a cat"})
+        assert media.made_by(KEY, "image", 1) == {"word": "@image.1", "macro": "krea.cat",
+                                                  "prompt": "a cat"}
+
+    def test_a_picture_kept_from_a_macros_output_is_still_the_macros(self, monkeypatch):
+        import mc_plus_jobs
+
+        record = "plus:j0123456789abcdef:1"
+        mc_plus.number_pictures(KEY, [record])
+        mc_plus.alias(KEY, "image", "Ada/kept.png", 1)
+        monkeypatch.setattr(mc_plus_jobs, "get", lambda job_id: {"macro": "krea.cat",
+                                                                 "prompt": "a cat"})
+        assert media.made_by(KEY, "image", 1)["macro"] == "krea.cat"

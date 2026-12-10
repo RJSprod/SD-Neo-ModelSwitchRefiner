@@ -980,6 +980,15 @@ def install(_demo=None, app=None) -> bool:
         except Exception:
             return _failed("could not write the journal", "The journal could not be written.")
 
+    def _first_frame(found):
+        try:
+            import mc_llm_video
+
+            return mc_llm_video.first_frame(found)
+        except Exception:
+            logger.debug("Model Chain: a clip's first frame could not be served", exc_info=True)
+            return None
+
     async def served_route(request: Request):
         """One stored picture, by ticket. The flyout's transcript reads these.
 
@@ -998,6 +1007,13 @@ def install(_demo=None, app=None) -> bool:
             return _json({"ok": False, "error": {"code": service.NOT_FOUND,
                                                  "message": "That picture is not there.",
                                                  "retryable": False}}, 404)
+        # ``?first=1``: a video's first frame in place of its sheet, for the
+        # @video list; a picture, or a clip that cannot be read, is its own.
+        if request.query_params.get("first") == "1":
+            first = _first_frame(found)
+            if first is not None:
+                return Response(content=first, media_type="image/jpeg",
+                                headers={"Cache-Control": "private, max-age=3600"})
         try:
             return Response(content=found.read_bytes(),
                             media_type=_media_type(found.suffix),
