@@ -235,7 +235,16 @@
         return out;
     }
 
-    function Store() {
+    /**
+     * `options.bank` is "plus" for Conversation+'s own store: Conversation+'s
+     * threads are a bank of their own (2026-12-10: "The Conversation+ threads
+     * should be a separate bank"), so its room keeps a selection, drafts and
+     * reads of its own, and follows LLM Studio's tab to another character
+     * but never to one of its threads (`moveFor`). Every other store is the
+     * page's one, `NS.store()`.
+     */
+    function Store(options) {
+        this.bank = options && options.bank === "plus" ? "plus" : "";
         this.ready = false;
         this.serverEpoch = "";
         this.pageId = uuid();
@@ -606,7 +615,14 @@
                 // from here (two windows may deliberately differ).
                 const seed = found.selection || {};
                 this.noteTab(seed);
-                if (!this.selection.thread && seed.thread_id) {
+                if (this.bank === "plus") {
+                    // Conversation+'s bank: the tab's character, and which of
+                    // its threads is the room's to say (forge_assistant_plus.js).
+                    if (!this.selection.character && seed.character) {
+                        this.selection = {character: String(seed.character || ""), thread: "",
+                                          epoch: uuid()};
+                    }
+                } else if (!this.selection.thread && seed.thread_id) {
                     this.selection = {character: String(seed.character || ""),
                                       thread: String(seed.thread_id || ""),
                                       epoch: uuid()};
@@ -1101,14 +1117,27 @@
         return moved;
     };
 
-    Store.prototype.follow = function (payload) {
-        const character = String(payload.character || "");
-        const thread = String(payload.thread_id || "");
-        if (!thread) return Promise.resolve(null);
-        if (character === this.selection.character && thread === this.selection.thread) {
-            return Promise.resolve(null);
+    /** Where a move of LLM Studio's tab to `seed` takes this page:
+     *  `{character, thread}`, or null when it takes it nowhere. The page's
+     *  store goes where the tab went; Conversation+'s goes to the tab's
+     *  character, never to a thread of the tab's (they are not its bank), and
+     *  leaves which of its own to open to its room. */
+    Store.prototype.moveFor = function (seed) {
+        const character = String((seed && seed.character) || "");
+        const thread = String((seed && seed.thread_id) || "");
+        if (this.bank === "plus") {
+            if (!character || character === this.selection.character) return null;
+            return {character, thread: ""};
         }
-        return this.select(character, thread);
+        if (!thread) return null;
+        if (character === this.selection.character && thread === this.selection.thread) return null;
+        return {character, thread};
+    };
+
+    Store.prototype.follow = function (payload) {
+        const move = this.moveFor(payload || {});
+        if (!move) return Promise.resolve(null);
+        return this.select(move.character, move.thread);
     };
 
     Store.prototype.select = function (character, thread) {
@@ -1167,11 +1196,17 @@
             // neither belongs in storage a second page can read.
             if (draft.text) out[key] = draft.text;
         });
-        this.storageAvailable = writeStorage("drafts:v5", JSON.stringify(out));
+        this.storageAvailable = writeStorage(this.draftsName(), JSON.stringify(out));
+    };
+
+    /** Where this store keeps what was typed: Conversation+'s apart from the
+     *  page's, so neither restores the other's drafts over its own. */
+    Store.prototype.draftsName = function () {
+        return this.bank === "plus" ? "plus-drafts:v5" : "drafts:v5";
     };
 
     Store.prototype._restoreDrafts = function () {
-        const raw = readStorage("drafts:v5");
+        const raw = readStorage(this.draftsName());
         if (!raw) return;
         try {
             const found = JSON.parse(raw);
@@ -1476,9 +1511,10 @@
      * so the thread is made, named and greeted exactly as it is from there.
      * Nothing is compared, because there is nothing yet to compare against.
      * This page moves to the new thread; the tab stays where it is, the same
-     * way a thread chosen here does not move the tab.
+     * way a thread chosen here does not move the tab. `options.plus` makes it
+     * one of Conversation+'s threads.
      */
-    Store.prototype.createThread = function (character) {
+    Store.prototype.createThread = function (character, options) {
         const who = String(character || this.selection.character || "");
         if (!who) {
             return Promise.resolve({ok: false,
@@ -1488,7 +1524,9 @@
             conversation: {character: who, thread_id: ""},
             expected_revision: null,
         });
-        envelope.payload = {};
+        // A thread started in Conversation+'s room is one of its threads from
+        // the start (mc_llm_conversation_service._create_thread).
+        envelope.payload = options && options.plus === true ? {plus: true} : {};
         return this.send(envelope).then((outcome) => {
             const made = outcome && outcome.ok && outcome.resulting_conversation;
             if (!made || !made.thread_id) return outcome;
@@ -2108,10 +2146,7 @@
                 this.noteReadAloud(found);
                 const seed = found.selection || {};
                 const moved = this.noteTab(seed);
-                if (moved && (String(seed.character || "") !== this.selection.character
-                              || String(seed.thread_id || "") !== this.selection.thread)) {
-                    return this.follow(seed);
-                }
+                if (moved && this.moveFor(seed)) return this.follow(seed);
                 // Not moved, or moved to where this page already is: the
                 // conversation is read either way.
                 return this.refresh();
@@ -2171,5 +2206,12 @@
     NS.store = function () {
         if (!NS._store) NS._store = new Store();
         return NS._store;
+    };
+
+    /** Conversation+'s own store: its room's bank of threads. Made when its room
+     *  first wants it, and started by the room. */
+    NS.plusStore = function () {
+        if (!NS._plusStore) NS._plusStore = new Store({bank: "plus"});
+        return NS._plusStore;
     };
 })();

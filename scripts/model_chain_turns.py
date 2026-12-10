@@ -16,6 +16,11 @@ On txt2img it is redundant on purpose. Model Chain's ``before_process`` calls th
 gate first thing, because the host orders these hooks by script and a user can
 reorder them; whichever call comes second in a job returns at once.
 
+Since 2026-12-10 its ``before_process`` also hands a Conversation+ macro's run the
+reference settings its snapshot kept (:func:`mc_plus_forge.before_process`): it is the
+one script of this extension's on both tabs, and Forge reads a run's override settings
+right after the hook.
+
 Since Cold LoRA (:mod:`mc_lora_ram`) it carries that rule's other hooks too, for
 the same reason: a model with a LoRA baked in is the same model on img2img and
 inpaint, and a prompt there can change the LoRA set just as well. Before the
@@ -28,6 +33,7 @@ and these can run in either order.
 from __future__ import annotations
 
 import mc_lora_ram
+import mc_plus_forge
 import mc_turns
 from modules import errors, scripts
 
@@ -57,6 +63,14 @@ class ScriptModelChainTurns(scripts.Script):
         except Exception:
             errors.report("Model Chain: the Cold LoRA check failed; generating anyway",
                           exc_info=True)
+        # A Conversation+ macro's run: the reference settings it was taken with
+        # (MOSS-Image's Reference Method, Krea 2's Enable Reference) as the run's
+        # own override settings, which the host reads right after this hook.
+        try:
+            mc_plus_forge.before_process(p)
+        except Exception:
+            errors.report("Model Chain: a Conversation+ macro's reference settings could not "
+                          "be handed to Forge", exc_info=True)
 
     def process_batch(self, p, *args, **kwargs):
         # After the host's LoRA pass and before sampling: the net under the

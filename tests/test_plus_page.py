@@ -72,8 +72,10 @@ window.fake = {
                 {index: 0, role: "user", text: "Make a cat."},
                 {index: 1, role: "assistant", text: "Here it is."},
             ],
-            threads: [{thread_id: "t1", title: "Cats"}, {thread_id: "t2", title: "Dogs"}],
-            plus: {on: false},
+            // Conversation+'s threads are a bank of their own: the room is on one,
+            // and lists them alone (t2 is an ordinary conversation's).
+            threads: [{thread_id: "t1", title: "Cats", plus: true}, {thread_id: "t2", title: "Dogs"}],
+            plus: {on: true},
         },
         characters: ["Ada"], draft: {text: "", attachment: null, draftVersion: 0},
         operation: null, cacheUpdate: false, cacheReading: null,
@@ -99,15 +101,40 @@ window.fake = {
         return Promise.resolve({ok: true});
     },
     stop(id) { calls.push(["stop", id]); return Promise.resolve({ok: true}); },
+    // As the store does: the selection moves and is said at once, and the thread
+    // is drawn once it is read -- here, at once, from `window.threads`, else with
+    // nothing open.
     select(character, thread) {
         calls.push(["select", character, thread]);
         this.view.selection = {character, thread, epoch: "e-" + thread};
+        const read = (window.threads || {})[thread];
+        if (read) this.view.conversation = JSON.parse(JSON.stringify(read));
+        else if (!thread) this.view.conversation = null;
+        this.announce();
         return Promise.resolve(null);
     },
-    createThread(character) {
-        calls.push(["create", character]);
-        this.view.selection = {character, thread: "t9", epoch: "e9"};
-        return Promise.resolve({ok: true, resulting_conversation: {character, thread_id: "t9"}});
+    createThread(character, options) {
+        calls.push(["create", character, options || null]);
+        const made = {conversation: {character, thread_id: "t9", title: "New", revision: "r9"},
+                      messages: [], threads: [{thread_id: "t9", title: "New", plus: true}],
+                      plus: {on: true}};
+        window.threads = Object.assign({}, window.threads, {t9: made});
+        window.plusThreads = (window.plusThreads || ["t1"]).concat(["t9"]);
+        return this.select(character, "t9").then(() => (
+            {ok: true, resulting_conversation: {character, thread_id: "t9"}}));
+    },
+    envelope(action, extra) {
+        return Object.assign({conversation: {character: this.view.selection.character,
+                                             thread_id: this.view.selection.thread},
+                              payload: {}}, extra || {}, {action});
+    },
+    send(envelope) {
+        // As it goes on the wire: what is undefined is left out.
+        const sent = JSON.parse(JSON.stringify(envelope));
+        calls.push(["send", sent.action, sent.target || null, sent.payload || {},
+                    sent.expected_revision || null]);
+        const answer = window.answers.send ? window.answers.send(envelope) : {ok: true};
+        return Promise.resolve(JSON.parse(JSON.stringify(answer)));
     },
     picture(address) { calls.push(["picture", address]); return Promise.resolve(window.GIF); },
     request(path, options) {
@@ -133,7 +160,12 @@ window.serve = (method, path, body) => {
                 families: {krea2: "Krea 2", moss: "MOSS-Image", ltx23: "LTX 2.3"},
                 targets: {txt2img: "Txt2Img", img2img: "Img2Img", wangp: "WanGP"}};
     }
-    if (path.indexOf("/plus/threads") === 0) return {ok: true, threads: window.plusThreads || []};
+    if (path.indexOf("/plus/threads") === 0) {
+        const ids = window.plusThreads || ["t1"];
+        const titles = Object.assign({t1: "Cats"}, window.plusTitles || {});
+        return {ok: true, threads: ids,
+                listed: ids.map((id) => ({thread_id: id, title: titles[id] || "", updated: 0, pinned: false}))};
+    }
     if (path === "/plus/thread" && method === "POST") {
         const plus = Object.assign({}, window.fake.view.conversation.plus, body);
         delete plus.character; delete plus.thread;
@@ -152,10 +184,10 @@ window.serve = (method, path, body) => {
 };
 NS.store = () => window.fake;
 NS.shell = {
-    picked(file) { calls.push(["picked", file.name]); },
+    picked(file, into) { calls.push(["picked", file.name, into === window.fake]); },
     tell(text, kind) { calls.push(["told", text, kind]); },
     openInStudio(thread) { calls.push(["open", thread]); return true; },
-    dropAttachment() {},
+    dropAttachment(key, store) { calls.push(["dropped", key, store === window.fake]); },
 };
 window.mcShown = {say(text, kind, where) { calls.push(["logged", text, kind, where]); }};
 window.root = () => document.getElementById("mc-plus-room").shadowRoot;
@@ -216,7 +248,7 @@ def reply_with(text, ids, extra=None):
     return rows
 
 
-def test_the_room_draws_the_conversation_with_conversation_pluss_controls(page):
+def test_the_room_draws_its_own_thread_with_conversation_pluss_controls(page):
     assert page.evaluate("openPlus()")
     settle(page)
     found = page.evaluate("""() => ({
@@ -224,7 +256,7 @@ def test_the_room_draws_the_conversation_with_conversation_pluss_controls(page):
         macros: $(".head .macros").textContent,
         switches: $$(".plusbar .switch-text").map((n) => n.textContent),
         banner: $(".banner").hidden ? "" : $(".banner-text").textContent,
-        offers: $$(".banner .banner-act").filter((n) => !n.hidden).map((n) => n.textContent),
+        threads: $$(".threads option").map((o) => o.textContent),
         light: document.getElementById("mc-plus-room").children.length,
         clip: !!$(".composer .clip"),
         shown: calls.filter((c) => c[0] === "plusShown"),
@@ -232,30 +264,70 @@ def test_the_room_draws_the_conversation_with_conversation_pluss_controls(page):
 
     assert found["who"] == "Ada"
     assert found["macros"] == "Macros…"
-    assert found["switches"] == ["Conversation+", "Ask first"]
-    assert "plain conversation" in found["banner"]
-    assert found["offers"] == ["Turn on Conversation+", "New Conversation+ thread"]
+    # Every thread here is Conversation+'s: there is no switch to turn it on.
+    assert found["switches"] == ["Ask first"]
+    assert found["banner"] == ""
+    # Its own bank alone: Dogs is an ordinary conversation's, LLM Studio's to list.
+    assert found["threads"] == ["Cats"]
     assert found["clip"]
     # On screen, said as Conversation+'s and never as the WanGP studio's.
     assert found["shown"] == [["plusShown", True]]
     assert found["studio"] == []
 
 
-def test_turning_conversation_plus_on_is_saved_for_the_thread(page):
-    page.evaluate("openPlus()")
-    settle(page)
-    page.evaluate("$('.banner .banner-act').click()")
-    settle(page, 150)
-    found = page.evaluate("""() => ({
-        saved: requests("POST", "/plus/thread").map((c) => c[3]),
-        refreshed: calls.filter((c) => c[0] === "refresh").length,
-        banner: $(".banner").hidden,
-        on: $(".plusbar .switch-input").checked})""")
+BIRDS = {"conversation": {"character": "Ada", "thread_id": "t3", "title": "Birds", "revision": "r3"},
+         "messages": [{"index": 0, "role": "user", "text": "Birds?"}],
+         "threads": [{"thread_id": "t2", "title": "Dogs"}, {"thread_id": "t3", "title": "Birds", "plus": True},
+                     {"thread_id": "t5", "title": "Fish", "plus": True}],
+         "plus": {"on": True}}
+FISH = dict(BIRDS, conversation=dict(BIRDS["conversation"], thread_id="t5", title="Fish", revision="r5"),
+            messages=[{"index": 0, "role": "user", "text": "Fish?"}])
 
-    assert found["saved"] == [{"character": "Ada", "thread": "t1", "on": True}]
-    assert found["refreshed"] >= 1
-    assert found["on"] is True
-    assert found["banner"] is True
+
+def on_an_ordinary_thread(page):
+    """The room opened where LLM Studio's tab is: Dogs, an ordinary conversation."""
+    page.evaluate("""([birds, fish]) => {
+        window.threads = {t3: birds, t5: fish};
+        window.plusThreads = ["t3", "t5"];
+        window.plusTitles = {t3: "Birds", t5: "Fish"};
+        fake.view.selection = {character: "Ada", thread: "t2", epoch: "e2"};
+        fake.view.conversation = {conversation: {character: "Ada", thread_id: "t2", title: "Dogs",
+            revision: "r2"}, messages: [{index: 0, role: "user", text: "Dogs?"}],
+            threads: birds.threads, plus: {on: false}}; }""", [BIRDS, FISH])
+
+
+def test_the_room_never_stays_on_an_ordinary_conversations_thread(page):
+    on_an_ordinary_thread(page)
+    page.evaluate("openPlus()")
+    settle(page, 200)
+    found = page.evaluate("""() => ({
+        moves: calls.filter((c) => c[0] === "select").map((c) => c.slice(1)),
+        threads: $$(".threads option").map((o) => o.textContent),
+        words: $$(".bubble").map((n) => n.textContent),
+        turned: requests("POST", "/plus/thread").length})""")
+    # To the newest of its own; nothing of the ordinary thread's is turned into one.
+    assert found["moves"] == [["Ada", "t3"]]
+    assert found["threads"] == ["Birds", "Fish"]
+    assert any("Birds?" in words for words in found["words"])
+    assert not any("Dogs?" in words for words in found["words"])
+    assert found["turned"] == 0
+
+
+def test_the_room_goes_back_to_the_thread_it_was_left_on(page):
+    page.evaluate("localStorage.setItem('forge-assistant:/:plus-room-thread:Ada', 't5')")
+    on_an_ordinary_thread(page)
+    page.evaluate("openPlus()")
+    settle(page, 200)
+    assert page.evaluate("calls.filter((c) => c[0] === 'select').map((c) => c.slice(1))") == [["Ada", "t5"]]
+    # And a thread chosen in the room is the one it goes back to next time.
+    page.evaluate("""() => { const select = $('.threads'); select.value = 't3';
+        select.dispatchEvent(new Event('change')); }""")
+    settle(page, 150)
+    found = page.evaluate("""() => ({kept: localStorage.getItem('forge-assistant:/:plus-room-thread:Ada'),
+        opened: calls.filter((c) => c[0] === 'open')})""")
+    assert found["kept"] == "t3"
+    # The room's alone: LLM Studio's tab stays where it is, the two being banks apart.
+    assert found["opened"] == []
 
 
 def test_a_reply_shows_its_calls_by_name_and_a_card_for_each_job(page):
@@ -489,7 +561,7 @@ def test_the_switches_and_the_pin_are_the_threads(page):
     settle(page, 150)
     options = page.evaluate("$$('.pinned option').map((o) => [o.value, o.textContent])")
     assert options == [["", "None"], ["krea.cat", "@krea.cat"], ["ltx.move", "@ltx.move"]]
-    page.evaluate("$$('.plusbar .switch-input')[1].click()")
+    page.evaluate("$('.plusbar .switch-input').click()")
     settle(page, 120)
     page.evaluate("""() => { const select = $('.pinned'); select.value = 'krea.cat';
         select.dispatchEvent(new Event('change')); }""")
@@ -516,24 +588,67 @@ def test_a_refused_switch_says_why_and_goes_back(page):
     assert found["logged"] == ["There is no macro called @gone."]
 
 
-def test_a_new_thread_here_is_a_conversation_plus_thread(page):
+def test_a_new_thread_here_is_a_conversation_plus_thread_from_the_start(page):
     page.evaluate("openPlus()")
     settle(page)
     page.evaluate("$('.head .new').click()")
     settle(page, 200)
     found = page.evaluate("""() => ({made: calls.filter((c) => c[0] === 'create'),
-        saved: requests("POST", "/plus/thread").map((c) => c[3])})""")
-    assert found["made"] == [["create", "Ada"]]
-    assert found["saved"] == [{"character": "Ada", "thread": "t9", "on": True}]
+        saved: requests("POST", "/plus/thread").map((c) => c[3]),
+        on: $('.threads').value,
+        kept: localStorage.getItem('forge-assistant:/:plus-room-thread:Ada')})""")
+    # Made one by the command that makes it, so no second request turns it on.
+    assert found["made"] == [["create", "Ada", {"plus": True}]]
+    assert found["saved"] == []
+    assert found["on"] == "t9"
+    assert found["kept"] == "t9"
 
 
-def test_the_paperclip_hands_the_file_to_the_panels_own(page):
+def test_with_no_threads_of_its_own_the_room_offers_a_new_one(page):
+    page.evaluate("""() => { window.plusThreads = [];
+        fake.view.conversation.threads = [{thread_id: "t1", title: "Cats"}];
+        fake.view.conversation.plus = {on: false}; }""")
+    page.evaluate("openPlus()")
+    settle(page, 200)
+    found = page.evaluate("""() => ({
+        moves: calls.filter((c) => c[0] === "select").map((c) => c.slice(1)),
+        banner: $(".banner").hidden ? "" : $(".banner-text").textContent,
+        offers: $$(".banner .banner-act").filter((n) => !n.hidden).map((n) => n.textContent),
+        threads: $$(".threads option").map((o) => o.textContent),
+        words: $$(".bubble").length})""")
+    assert found["moves"] == [["Ada", ""]]
+    assert found["banner"].startswith("No Conversation+ threads with Ada yet.")
+    assert found["offers"] == ["New thread"]
+    assert found["threads"] == ["No Conversation+ threads yet"]
+    assert found["words"] == 0
+    page.evaluate("[...$$('.banner .banner-act')].find((n) => !n.hidden).click()")
+    settle(page, 200)
+    assert page.evaluate("calls.filter((c) => c[0] === 'create')") == [["create", "Ada", {"plus": True}]]
+    assert page.evaluate("$('.banner').hidden") is True
+
+
+def test_the_paperclip_hands_the_file_to_the_panels_own_for_the_rooms_draft(page):
     page.evaluate("openPlus()")
     settle(page)
     page.locator("#mc-plus-room .file").set_input_files(files=[{
         "name": "cat.png", "mimeType": "image/png", "buffer": b"\x89PNG\r\n\x1a\n"}])
     settle(page, 80)
-    assert page.evaluate("calls.filter((c) => c[0] === 'picked')") == [["picked", "cat.png"]]
+    # Into the room's own store: its drafts are its own bank's.
+    assert page.evaluate("calls.filter((c) => c[0] === 'picked')") == [["picked", "cat.png", True]]
+
+
+
+def test_the_rooms_cross_takes_the_attachment_off_the_rooms_own_draft(page):
+    page.evaluate("openPlus()")
+    settle(page)
+    page.evaluate("""() => { fake.view.draft.attachment = {localId: "a1", state: "ready", name: "cat.png",
+        kind: "picture"}; fake.announce(); }""")
+    settle(page, 80)
+    assert page.evaluate("$('.attached').hidden") is False
+    page.evaluate("$('.attached [data-drop]').click()")
+    settle(page, 80)
+    # The room's store, not the panel's: its drafts are its own bank's.
+    assert page.evaluate("calls.filter((c) => c[0] === 'dropped')") == [["dropped", "Ada\u0000t1", True]]
 
 
 def test_a_picture_of_yours_carries_its_number(page):
@@ -558,7 +673,36 @@ def test_a_video_of_yours_carries_its_own_number(page):
     assert badge == ["@video.3", "Name this video in a message as @video.3"]
 
 
-def test_the_reply_offers_copy_alone_and_copies_its_words_without_markup(page):
+def tap(page, selector):
+    """A tap on the words of a message: what opens its actions."""
+    page.evaluate("""(selector) => { const node = $(selector);
+        const words = node.querySelector('.text, p') || node;
+        words.dispatchEvent(new MouseEvent('click', {bubbles: true, composed: true})); }""", selector)
+
+
+def test_a_message_shows_its_actions_only_once_it_is_tapped(page):
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    # The newest reply too waits for its tap.
+    assert page.evaluate("$$('.actions').length") == 0
+    tap(page, ".bubble.reply")
+    settle(page, 80)
+    assert page.evaluate("$$('.bubble.reply .actions button').map((b) => b.textContent)") == [
+        "Continue", "Branch", "New thread", "Copy", "Delete", "Delete from here"]
+    # A message of yours has no Continue; one tapped puts the other's away.
+    tap(page, ".bubble.mine")
+    settle(page, 80)
+    found = page.evaluate("""() => ({mine: $$('.bubble.mine .actions button').map((b) => b.textContent),
+        reply: $$('.bubble.reply .actions').length})""")
+    assert found["mine"] == ["Branch", "New thread", "Copy", "Delete", "Delete from here"]
+    assert found["reply"] == 0
+    # Tapped again, put away.
+    tap(page, ".bubble.mine")
+    settle(page, 80)
+    assert page.evaluate("$$('.actions').length") == 0
+
+
+def test_copy_copies_a_replys_words_without_markup(page):
     page.evaluate("""() => Object.defineProperty(navigator, "clipboard", {configurable: true, value: {
         writeText(text) { calls.push(["copied", text]); return Promise.resolve(); }}})""")
     page.evaluate("openPlus()")
@@ -566,11 +710,156 @@ def test_the_reply_offers_copy_alone_and_copies_its_words_without_markup(page):
         {"on": True, "jobs": {"j1": job()}},
         reply_with('Here.\n<macro name="krea.cat">A cat</macro>\n[@image.3 made by @krea.cat]', ["j1"])])
     settle(page, 120)
-    assert page.evaluate("$$('.bubble.reply .actions button').map((b) => b.textContent)") == ["Copy"]
+    tap(page, ".bubble.reply")
+    settle(page, 80)
     page.evaluate("$('.bubble.reply .actions .copy').click()")
     settle(page, 120)
     copied = page.evaluate("calls.filter((c) => c[0] === 'copied').map((c) => c[1])")
     assert copied == ["Here.\n`@krea.cat`"]
+
+
+def test_continue_carries_the_newest_reply_on_where_it_is(page):
+    page.evaluate("""() => { answers.send = () => ({ok: true,
+        resulting_conversation: {character: "Ada", thread_id: "t1"}}); }""")
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.reply")
+    settle(page, 80)
+    page.evaluate("$('.bubble.reply .actions .continue').click()")
+    settle(page, 150)
+    found = page.evaluate("""() => ({sent: calls.filter((c) => c[0] === 'send'),
+        moves: calls.filter((c) => c[0] === 'select').length, open: $$('.actions').length})""")
+    assert found["sent"] == [["send", "continue", {"index": 1}, {},
+                              {"kind": "legacy", "fingerprint": "r1"}]]
+    assert found["moves"] == 0
+    assert found["open"] == 0
+
+
+def test_branch_and_continue_on_an_earlier_reply_go_to_the_new_thread(page):
+    page.evaluate("""() => {
+        window.threads = {t7: {conversation: {character: "Ada", thread_id: "t7", title: "Cats (2)",
+            revision: "r7"}, messages: [{index: 0, role: "user", text: "Make a cat."}],
+            threads: [{thread_id: "t1", title: "Cats", plus: true},
+                      {thread_id: "t7", title: "Cats (2)", plus: true}], plus: {on: true}}};
+        answers.send = (envelope) => ({ok: true, resulting_conversation: {character: "Ada", thread_id: "t7"}});
+    }""")
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.mine")
+    settle(page, 80)
+    asked = len(page.evaluate("requests('GET', '/plus/threads')"))
+    page.evaluate("$('.bubble.mine .actions .branch').click()")
+    settle(page, 200)
+    found = page.evaluate("""() => ({sent: calls.filter((c) => c[0] === 'send').map((c) => c.slice(1, 3)),
+        moves: calls.filter((c) => c[0] === 'select').map((c) => c.slice(1)),
+        line: $('.status .line').textContent, on: $('.threads').value,
+        kept: localStorage.getItem('forge-assistant:/:plus-room-thread:Ada')})""")
+    assert found["sent"] == [["branch", {"index": 0}]]
+    assert found["moves"] == [["Ada", "t7"]]
+    assert found["line"] == "A branch of the thread, from that message."
+    assert found["on"] == "t7"
+    assert found["kept"] == "t7"
+    # Its bank is read again, so the branch is listed with the rest.
+    assert len(page.evaluate("requests('GET', '/plus/threads')")) > asked
+
+
+
+def test_continue_on_an_earlier_reply_goes_to_the_branch_it_is_carried_on_in(page):
+    page.evaluate("""() => {
+        fake.view.conversation.messages = [
+            {index: 0, role: "user", text: "Make a cat."}, {index: 1, role: "assistant", text: "Here it is."},
+            {index: 2, role: "user", text: "And a dog."}, {index: 3, role: "assistant", text: "Here he is."}];
+        window.threads = {t8: {conversation: {character: "Ada", thread_id: "t8", title: "Cats (2)",
+            revision: "r8"}, messages: [{index: 0, role: "user", text: "Make a cat."},
+                                        {index: 1, role: "assistant", text: "Here it is, and more."}],
+            threads: [{thread_id: "t1", title: "Cats", plus: true},
+                      {thread_id: "t8", title: "Cats (2)", plus: true}], plus: {on: true}}};
+        answers.send = () => ({ok: true, resulting_conversation: {character: "Ada", thread_id: "t8"}});
+    }""")
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    # The first reply: an earlier one, which the server carries on in a branch.
+    tap(page, ".bubble.reply")
+    settle(page, 80)
+    page.evaluate("$('.bubble.reply .actions .continue').click()")
+    settle(page, 200)
+    found = page.evaluate("""() => ({sent: calls.filter((c) => c[0] === 'send').map((c) => c.slice(1, 3)),
+        moves: calls.filter((c) => c[0] === 'select').map((c) => c.slice(1)),
+        line: $('.status .line').textContent, on: $('.threads').value,
+        kept: localStorage.getItem('forge-assistant:/:plus-room-thread:Ada')})""")
+    assert found == {"sent": [["continue", {"index": 1}]], "moves": [["Ada", "t8"]],
+                     "line": "Carried on in a branch of its own.", "on": "t8", "kept": "t8"}
+
+
+def test_delete_and_delete_from_here_ask_for_a_second_press(page):
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.mine")
+    settle(page, 80)
+    page.evaluate("$('.bubble.mine .actions .delete_from').click()")
+    settle(page, 60)
+    armed = page.evaluate("""() => ({text: $('.bubble.mine .actions .delete_from').textContent,
+        sent: calls.filter((c) => c[0] === 'send').length})""")
+    # Two messages from here: the count is said, and nothing is sent yet.
+    assert armed == {"text": "Delete 2? Press again", "sent": 0}
+    page.evaluate("$('.bubble.mine .actions .delete_from').click()")
+    settle(page, 150)
+    found = page.evaluate("""() => ({sent: calls.filter((c) => c[0] === 'send').map((c) => c.slice(1, 4)),
+        line: $('.status .line').textContent})""")
+    # The count goes with it, for the server to check against the thread as it is.
+    assert found["sent"] == [["delete_from", {"index": 0}, {"confirm_count": 2}]]
+    assert found["line"] == "Deleted 2 messages."
+
+
+def test_delete_says_one_and_an_unpressed_second_press_lapses(page):
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.reply")
+    settle(page, 80)
+    page.evaluate("$('.bubble.reply .actions .delete').click()")
+    settle(page, 60)
+    assert page.evaluate("$('.bubble.reply .actions .delete').textContent") == "Delete? Press again"
+    page.wait_for_timeout(3200)
+    # Unpressed, it lapses: the next press asks again.
+    assert page.evaluate("$('.bubble.reply .actions .delete').textContent") == "Delete"
+    page.evaluate("$('.bubble.reply .actions .delete').click()")
+    settle(page, 60)
+    page.evaluate("$('.bubble.reply .actions .delete').click()")
+    settle(page, 150)
+    found = page.evaluate("""() => ({sent: calls.filter((c) => c[0] === 'send').map((c) => c.slice(1, 4)),
+        line: $('.status .line').textContent})""")
+    assert found["sent"] == [["delete_message", {"index": 1}, {}]]
+    assert found["line"] == "Deleted."
+
+
+def test_a_refused_action_says_why_in_amber_and_in_the_log(page):
+    page.evaluate("""() => { answers.send = () => ({ok: false,
+        error: {message: "This thread changed while you were reading it."}}); }""")
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.reply")
+    settle(page, 80)
+    page.evaluate("$('.bubble.reply .actions .branch').click()")
+    settle(page, 150)
+    found = page.evaluate("""() => ({line: $('.status .line').textContent,
+        kind: $('.status').getAttribute('data-kind'),
+        logged: calls.filter((c) => c[0] === 'logged').map((c) => c[1]),
+        moves: calls.filter((c) => c[0] === 'select').length})""")
+    assert found["line"] == "This thread changed while you were reading it."
+    assert found["kind"] == "warn"
+    assert found["logged"] == ["This thread changed while you were reading it."]
+    assert found["moves"] == 0
+
+
+def test_new_thread_from_a_message_starts_one_of_conversation_pluss(page):
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.reply")
+    settle(page, 80)
+    page.evaluate("$('.bubble.reply .actions .new').click()")
+    settle(page, 200)
+    assert page.evaluate("calls.filter((c) => c[0] === 'create')") == [["create", "Ada", {"plus": True}]]
+    assert page.evaluate("$('.threads').value") == "t9"
 
 
 def test_the_menu_offers_snapshot_on_the_three_tabs_and_nowhere_else(page):
@@ -913,14 +1202,24 @@ def test_a_jobs_note_says_why_its_draft_ran_as_written(page):
     assert note not in notes[1] and notes[1][0].startswith("A draft: Run writes it out")
 
 
-def test_conversation_plus_threads_are_marked_in_the_thread_list(page):
-    page.evaluate("window.plusThreads = ['t2']")
+def test_the_rooms_list_is_conversation_pluss_threads_alone(page):
+    page.evaluate("""() => { fake.view.conversation.threads = [
+        {thread_id: "t1", title: "Cats", plus: true}, {thread_id: "t2", title: "Dogs"},
+        {thread_id: "t3", title: "Birds", plus: true}]; window.plusThreads = ["t1", "t3"]; }""")
     page.evaluate("openPlus()")
     settle(page, 150)
-    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["Cats", "＋ Dogs"]
-    page.evaluate("setPlus({on: true, jobs: {}})")
-    settle(page, 120)
-    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["＋ Cats", "＋ Dogs"]
+    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["Cats", "Birds"]
+
+
+
+def test_with_no_thread_open_the_room_lists_its_bank_by_the_titles_it_read(page):
+    page.evaluate("""() => { fake.view.selection = {character: "Ada", thread: "", epoch: "e0"};
+        fake.view.conversation = null; window.plusThreads = ["t5"]; window.plusTitles = {t5: "Owls"}; }""")
+    page.evaluate("openPlus()")
+    settle(page, 200)
+    # The room goes to its newest, which is not drawn yet: its title is the bank's.
+    assert page.evaluate("calls.filter((c) => c[0] === 'select').map((c) => c.slice(1))") == [["Ada", "t5"]]
+    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["Owls"]
 
 
 def test_a_busy_thread_is_asked_after_before_any_job_is_known(page):
@@ -934,21 +1233,24 @@ def test_a_busy_thread_is_asked_after_before_any_job_is_known(page):
 
 
 def test_another_characters_conversation_plus_threads_are_read_when_it_is_chosen(page):
-    page.evaluate("window.plusThreads = ['t2']")
     page.evaluate("openPlus()")
     settle(page, 150)
     page.evaluate("""() => { window.plusThreads = ['t3'];
         const view = fake.view;
+        const threads = [{thread_id: "t3", title: "Birds", plus: true}, {thread_id: "t4", title: "Fish"}];
+        window.threads = {t3: {conversation: {character: "Bob", thread_id: "t3", title: "Birds", revision: "rb3"},
+            messages: [], threads, plus: {on: true}}};
         view.selection = {character: "Bob", thread: "t4", epoch: "e4"};
         view.characters = ["Ada", "Bob"];
         view.conversation = {conversation: {character: "Bob", thread_id: "t4", title: "Fish", revision: "rb"},
-            messages: [], threads: [{thread_id: "t3", title: "Birds"}, {thread_id: "t4", title: "Fish"}],
-            plus: {on: false}};
+            messages: [], threads, plus: {on: false}};
         fake.announce(); }""")
-    settle(page, 200)
+    settle(page, 250)
     asked = page.evaluate("requests('GET', '/plus/threads').map((c) => c[2])")
     assert asked[-1] == "/plus/threads?character=Bob"
-    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["＋ Birds", "Fish"]
+    # Bob's ordinary thread is left for his Conversation+ one.
+    assert page.evaluate("calls.filter((c) => c[0] === 'select').map((c) => c.slice(1))") == [["Bob", "t3"]]
+    assert page.evaluate("$$('.threads option').map((o) => o.textContent)") == ["Birds"]
 
 
 def test_a_switch_shows_what_was_asked_while_its_answer_is_on_its_way(page):
@@ -956,9 +1258,9 @@ def test_a_switch_shows_what_was_asked_while_its_answer_is_on_its_way(page):
     page.evaluate("setPlus({on: true, ask_first: false, pin: '', jobs: {}})")
     settle(page, 150)
     page.evaluate("window.hold = '/plus/thread'")
-    page.evaluate("$$('.plusbar .switch-input')[1].click()")
+    page.evaluate("$('.plusbar .switch-input').click()")
     settle(page, 150)
-    shown = "(() => { const ask = $$('.plusbar .switch-input')[1]; return [ask.checked, ask.disabled]; })()"
+    shown = "(() => { const ask = $('.plusbar .switch-input'); return [ask.checked, ask.disabled]; })()"
     # As asked, and not pressable again until the server has answered.
     assert page.evaluate(shown) == [True, True]
     page.evaluate("window.hold = ''; window.release()")
@@ -1166,19 +1468,23 @@ def test_a_message_sent_from_the_room_says_it_was_sent_from_conversation_plus(pa
     assert page.evaluate("calls.filter((c) => c[0] === 'extra')") == [["extra", {"payload": {"plus": True}}]]
 
 
-def test_a_thread_turned_off_by_hand_says_naming_a_macro_turns_it_on_again(page):
+def test_a_thread_no_longer_conversation_pluss_is_left_for_one_that_is(page):
     page.evaluate("openPlus()")
-    page.evaluate("setPlus({on: false, kept_off: true})")
     settle(page, 150)
-    found = page.evaluate("""() => ({text: $(".banner").hidden ? "" : $(".banner-text").textContent,
-        offers: $$(".banner .banner-act").filter((n) => !n.hidden).map((n) => n.textContent)})""")
-    assert found["text"].startswith("Conversation+ is off for this thread")
-    assert "Naming one of your macros turns it on again" in found["text"]
-    assert found["offers"] == ["Turn on Conversation+", "New Conversation+ thread"]
-    page.evaluate("setPlus({on: false, kept_off: false})")
+    # Turned off by hand elsewhere (the panel's ⋯ menu): the room's next reading of
+    # its bank no longer lists it, and the room goes to one that is.
+    page.evaluate("""() => { window.plusThreads = ['t3'];
+        window.threads = {t3: {conversation: {character: "Ada", thread_id: "t3", title: "Birds", revision: "r3"},
+            messages: [], threads: [{thread_id: "t3", title: "Birds", plus: true}], plus: {on: true}}};
+        fake.view.conversation.threads = [{thread_id: "t1", title: "Cats"},
+                                          {thread_id: "t3", title: "Birds", plus: true}]; }""")
+    page.evaluate("setPlus({on: false, kept_off: true})")
+    page.evaluate("document.getElementById('mc-plus-holder').style.display = 'none'")
     settle(page, 120)
-    assert page.evaluate("$('.banner-text').textContent").startswith(
-        "This thread is a plain conversation until you send a message here")
+    page.evaluate("document.getElementById('mc-plus-holder').style.display = ''")
+    settle(page, 250)
+    assert page.evaluate("calls.filter((c) => c[0] === 'select').map((c) => c.slice(1))") == [["Ada", "t3"]]
+    assert page.evaluate("$('.threads').value") == "t3"
 
 
 def test_a_card_whose_job_did_not_change_is_kept_as_it_was(page):

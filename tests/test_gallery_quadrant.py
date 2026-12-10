@@ -379,15 +379,13 @@ class TestTheRoute:
         source = picture(data / "outputs" / "txt2img-images" / "2026-10-17")
         folder = tmp_path / "saved"
         monkeypatch.setattr(quadrant, "data_directory", lambda: data)
-        host_shared().opts = folder_opts(tmp_path, folder=str(folder))
-        try:
-            app = fastapi.FastAPI()
-            assert quadrant.install(None, app) is True
-            client = testclient.TestClient(app)
-            answer = client.post(quadrant.ROUTE, json={"src": file_url(source, "http://testserver")},
-                                 headers={"Origin": "http://testserver"})
-        finally:
-            del host_shared().opts
+        # Put back as it was after the test: the host's settings are every later test's too.
+        monkeypatch.setattr(host_shared(), "opts", folder_opts(tmp_path, folder=str(folder)), raising=False)
+        app = fastapi.FastAPI()
+        assert quadrant.install(None, app) is True
+        client = testclient.TestClient(app)
+        answer = client.post(quadrant.ROUTE, json={"src": file_url(source, "http://testserver")},
+                             headers={"Origin": "http://testserver"})
         assert answer.status_code == 200, answer.text
         assert answer.json()["ok"] is True
         assert (folder / source.name).read_bytes() == source.read_bytes()

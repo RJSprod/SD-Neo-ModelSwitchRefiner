@@ -20,11 +20,14 @@ wrote into it), each a request and its answer -- nothing is held open
                                             it shows and a ``preview`` to save it by
     GET    {PREFIX}/thread?character&thread a thread's switches
     POST   {PREFIX}/thread                  ``{character, thread, on, ask_first, pin}``
-    GET    {PREFIX}/threads?character       a character's Conversation+ threads
+    GET    {PREFIX}/threads?character       a character's Conversation+ threads: ids, and
+                                            ``listed`` with their titles, newest first
     GET    {PREFIX}/jobs?character&thread   a thread's jobs
     POST   {PREFIX}/jobs/{id}/{action}      ``run`` (with ``{prompt}``), ``dismiss``,
                                             ``cancel`` or ``again``
     GET    {PREFIX}/output/{id}/{n}         what a job made, for its card
+    POST   {PREFIX}/output/{id}/{n}/save    ``{to}``: ``folder`` (the Gallery Quadrant's)
+                                            or ``forge`` (Forge's Save folder)
 
 What blocks -- a file read, a snapshot that waits for its values -- runs off the event
 loop. Nothing here logs a prompt, a value or a path.
@@ -58,8 +61,9 @@ THREADS_ROUTE = f"{PREFIX}/threads"
 JOBS_ROUTE = f"{PREFIX}/jobs"
 JOB_ROUTE = f"{PREFIX}/jobs/{{job}}/{{action}}"
 OUTPUT_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}"
+SAVE_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}/save"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
-          JOB_ROUTE, OUTPUT_ROUTE)
+          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE)
 
 MAX_JSON = 64 * 1024
 CAPTURE_WAIT = 12.0
@@ -165,7 +169,10 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
     answer = {"ok": True, "preview": preview, "target": target,
               "target_label": macros.TARGET_LABELS[target], "family": family,
               "family_label": macros.FAMILIES[family], "stitch": stitch,
-              "kinds": [{"value": value, "label": macros.KIND_LABELS[value]} for value in kinds],
+              "kinds": [{"value": value, "label": macros.kind_label(value, stitch)} for value in kinds],
+              "via": "ImageStitch" if stitch else "",
+              "reference": macros.reference_of({"sheet": hold.get("sheet") or [], "stitch": stitch,
+                                                "target": target}),
               "kind": kind, "name": macros.suggest_name(family, kind),
               "guides": {value: macros.default_guide(family, value) for value in kinds},
               "size_modes": kind in macros.NEEDS_PICTURE,
@@ -211,13 +218,23 @@ def _forge_hold(tab: str, token: str) -> tuple:
         raise Refused(f"Macros are made of MOSS-Image or Krea 2, and {loaded} is neither. Load "
                       "one of them and take the snapshot again.", 409, "unsupported")
     read = forge.read(tab, found["values"], found["descriptors"])
+    # The model's own reference setting: an ImageStitch snapshot whose model would not
+    # read its picture is refused here, where the Settings page can still be changed.
+    references = forge.references_now(family)
+    refusal = forge.reference_refusal(family, bool(read["stitch"]), references)
+    if refusal:
+        logger.info("Model Chain: Conversation+ snapshot of %s refused: ImageStitch is on and %s "
+                    "leaves its picture unread", tab, forge.REFERENCE_NAMES.get(family, "the model"))
+        raise Refused(refusal, 409, "reference")
     options = forge.options_now()
     sheet = forge.sheet_of(tab, found["values"], checkpoint=model["checkpoint"], modules=model["modules"],
                            options=options)
+    sheet.extend(forge.reference_rows(references))
     hold = {"target": tab, "family": family, "stitch": bool(read["stitch"]), "sheet": sheet,
             "settings": {"tab": tab, "checkpoint": model["checkpoint"], "modules": model["modules"],
                          "frozen": {"values": found["values"], "descriptors": found["descriptors"]},
-                         "options": {name: held["value"] for name, held in options.items()}}}
+                         "options": {name: held["value"] for name, held in options.items()},
+                         "references": {key: held["value"] for key, held in references.items()}}}
     logger.info("Model Chain: Conversation+ snapshot of %s (%s%s, %d settings)", tab, family,
                 ", ImageStitch" if hold["stitch"] else "", len(sheet))
     return hold, {"prompt": read["prompt"], "size": read["size"], "loras": read["loras"],
@@ -400,9 +417,18 @@ def thread_set(body: dict) -> tuple:
 
 
 def threads(query: dict) -> tuple:
+    """A character's Conversation+ threads: their ids, and ``listed`` -- each with its
+    title, newest first -- for the room, which lists its own bank and no other."""
+    import mc_llm_conversation_service as service
     import mc_plus
 
-    return 200, {"ok": True, "threads": mc_plus.threads_of(query.get("character"))}
+    character = query.get("character")
+    ids = mc_plus.threads_of(character)
+    mine = set(ids)
+    listed = [{"thread_id": thread["thread_id"], "title": thread.get("title") or "",
+               "updated": thread.get("updated") or 0, "pinned": bool(thread.get("pinned"))}
+              for thread in service.threads(character) if thread.get("thread_id") in mine]
+    return 200, {"ok": True, "threads": ids, "listed": listed}
 
 
 # ------------------------------------------------------------------ the jobs --
@@ -445,6 +471,19 @@ def output(job_id: str, index) -> tuple | None:
         return mc_plus_jobs.served(str(job_id or ""), int(index))
     except (TypeError, ValueError):
         return None
+
+
+def output_save(job_id: str, index, body: dict) -> tuple:
+    """A card's picture saved where the gallery's save zones save one: ``(status, body)``."""
+    import mc_plus_jobs
+
+    try:
+        return 200, mc_plus_jobs.save_output(str(job_id or ""), index, str((body or {}).get("to") or ""))
+    except mc_plus_jobs.Refused as refusal:
+        return _error(str(refusal), 409, "refused")
+    except Exception:
+        logger.warning("Model Chain: a Conversation+ picture could not be saved", exc_info=True)
+        return _error("It could not be saved; the log says why.", 500, "failed")
 
 
 # ---------------------------------------------------------------- the routes --
@@ -581,6 +620,14 @@ def install(_demo=None, app=None) -> bool:
         return FileResponse(str(path), media_type=media,
                             headers={"Cache-Control": "private, max-age=3600"})
 
+    async def save_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        return answered(await _offload(output_save, request.path_params.get("job", ""),
+                                       request.path_params.get("index", ""), body))
+
     try:
         for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
                                        (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
@@ -589,7 +636,8 @@ def install(_demo=None, app=None) -> bool:
                                        (THREADS_ROUTE, threads_route, ["GET"]),
                                        (JOBS_ROUTE, jobs_route, ["GET"]),
                                        (JOB_ROUTE, job_route, ["POST"]),
-                                       (OUTPUT_ROUTE, output_route, ["GET"])):
+                                       (OUTPUT_ROUTE, output_route, ["GET"]),
+                                       (SAVE_ROUTE, save_route, ["POST"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -599,6 +647,7 @@ def install(_demo=None, app=None) -> bool:
 
 
 __all__ = ["JOBS_ROUTE", "JOB_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "OUTPUT_ROUTE", "PREFIX",
-           "ROUTES", "SNAPSHOT_ROUTE", "THREADS_ROUTE", "THREAD_ROUTE", "install", "job_action",
-           "jobs", "macro_delete", "macro_save", "macro_update", "macros_list", "retake", "snapshot",
-           "thread_set", "thread_state", "threads", "where_now"]
+           "ROUTES", "SAVE_ROUTE", "SNAPSHOT_ROUTE", "THREADS_ROUTE", "THREAD_ROUTE", "install",
+           "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
+           "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",
+           "where_now"]

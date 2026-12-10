@@ -216,9 +216,19 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
             page.evaluate(FRAMES, 4)
             if bundle == "forge":
                 found["forge_bundle_served"] = forge_bundle.served(page)
-            page.on("request", lambda request: requests.append(
-                [request.url, request.resource_type]))
-            page.on("requestfinished", lambda request: finished.append(request.url))
+            # A finish is counted only for a request seen to start: one the page began
+            # before these listeners -- its load's -- can finish after them, and counted
+            # by number it failed a page whose every press had finished (20 started, 21
+            # finished), or could have hidden a press that had not.
+            started: dict = {}
+
+            def began(request) -> None:
+                started[id(request)] = request
+                requests.append([request.url, request.resource_type])
+
+            page.on("request", began)
+            page.on("requestfinished", lambda request: finished.append(request.url)
+                    if id(request) in started else None)
 
             # A message and its reply from the Forge Assistant, then the press.
             found["sent"] = from_the_forge_assistant(identifier, "Asked in the studio",
@@ -309,6 +319,12 @@ def main() -> int:  # noqa: C901 -- one walk through the tab, in order
             found["stayed"] = page.evaluate(SHOWS, "It still turns at night")
             shoot(page, "6-followed")
             found["status_last"] = page.evaluate(STATUS)
+            # Every request a press made is given time to finish, on a loaded machine
+            # too: a stream never does.
+            for _ in range(100):
+                if len(finished) >= len(requests):
+                    break
+                page.wait_for_timeout(100)
             context.close()
             browser.close()
     except Exception:

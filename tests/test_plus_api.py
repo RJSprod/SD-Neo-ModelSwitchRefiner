@@ -157,9 +157,10 @@ class TestASnapshotOfForge:
         assert found["guides"]["image"] == macros.default_guide("krea2", "image")
         assert found["size_modes"] is False
         held, _ = api._previews[found["preview"]]
+        # The stand-in host registers no reference setting, so none is kept.
         assert held["settings"] == {"tab": "txt2img", "checkpoint": "krea2.safetensors",
                                     "modules": ["vae.st"], "frozen": generates_own("txt2img"),
-                                    "options": {"Clip skip": 2}}
+                                    "options": {"Clip skip": 2}, "references": {}}
 
     def test_imagestitch_on_makes_it_an_edit(self, monkeypatch):
         self.captured(monkeypatch, stitch=True)
@@ -169,6 +170,60 @@ class TestASnapshotOfForge:
         assert found["size_modes"] is True
         held, _ = api._previews[found["preview"]]
         assert held["stitch"] is True
+
+    KREA_REFERENCE = {"name": "[Krea2] Enable Reference", "default": False, "choices": None,
+                      "min": None, "max": None, "step": None}
+    REFERENCE_SIZE = {"name": "Maximum Side Length for Reference Images", "value": 768, "default": 1024,
+                      "choices": None, "min": 0, "max": 2048, "step": 256}
+
+    def test_imagestitch_on_with_a_model_that_would_not_read_its_picture_is_refused(self, monkeypatch,
+                                                                                  caplog):
+        import logging
+
+        self.captured(monkeypatch, stitch=True)
+        monkeypatch.setattr(forge, "references_now", lambda family: {
+            "krea2_do_reference": dict(self.KREA_REFERENCE, value=False)})
+        held = dict(api._previews)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})
+        assert status == 409 and found["error"]["code"] == "reference"
+        assert found["error"]["message"].startswith(
+            "ImageStitch is on, but Krea 2's Enable Reference is off on the Settings page")
+        assert dict(api._previews) == held
+        assert ("Conversation+ snapshot of txt2img refused: ImageStitch is on and Krea 2's Enable "
+                "Reference leaves its picture unread") in [
+            record.getMessage().split("]: ", 1)[-1].replace("Model Chain: ", "") for record in caplog.records]
+
+    def test_imagestitch_on_keeps_the_models_reference_settings_and_says_so(self, monkeypatch):
+        self.captured(monkeypatch, stitch=True)
+        monkeypatch.setattr(forge, "references_now", lambda family: {
+            "krea2_do_reference": dict(self.KREA_REFERENCE, value=True),
+            "reference_max_side": dict(self.REFERENCE_SIZE)})
+        status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})
+        assert status == 200
+        assert found["kinds"] == [{"value": "edit", "label": "Reference to image"}]
+        assert (found["via"], found["reference"]) == ("ImageStitch", "Reference on")
+        rows = [row for row in found["sheet"] if row.get("setting")]
+        assert [(row["setting"], row["value"], row["option"]) for row in rows] == [
+            ("krea2_do_reference", True, True), ("reference_max_side", 768, True)]
+        held, _ = api._previews[found["preview"]]
+        assert held["settings"]["references"] == {"krea2_do_reference": True, "reference_max_side": 768}
+
+    def test_without_imagestitch_a_reference_off_is_no_refusal_and_not_said(self, monkeypatch):
+        self.captured(monkeypatch)
+        monkeypatch.setattr(forge, "references_now", lambda family: {
+            "krea2_do_reference": dict(self.KREA_REFERENCE, value=False)})
+        status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})
+        assert status == 200 and (found["via"], found["reference"]) == ("", "")
+        held, _ = api._previews[found["preview"]]
+        assert held["settings"]["references"] == {"krea2_do_reference": False}
+
+    def test_img2img_says_the_reference_setting_that_decides_its_edit(self, monkeypatch):
+        self.captured(monkeypatch, tab="img2img")
+        monkeypatch.setattr(forge, "references_now", lambda family: {
+            "krea2_do_reference": dict(self.KREA_REFERENCE, value=True)})
+        found = api.snapshot({"source": "img2img", "token": "t" * 32})[1]
+        assert (found["via"], found["reference"]) == ("", "Reference on")
 
     def test_img2img_is_an_edit_whose_size_can_follow_the_picture(self, monkeypatch):
         self.captured(monkeypatch, tab="img2img")
@@ -457,7 +512,8 @@ class TestAThreadsSwitches:
         assert (status, found) == (200, {"ok": True, "on": True, "ask_first": True, "pin": "krea.cat"})
         # The system prompt ends otherwise now: the page reads the thread again.
         assert published == [(service.CONVERSATION_CHANGED, Key("Ada", "t1"))]
-        assert api.threads({"character": "Ada"}) == (200, {"ok": True, "threads": ["t1"]})
+        # No thread file for t1: its id is listed, and nothing with a title.
+        assert api.threads({"character": "Ada"}) == (200, {"ok": True, "threads": ["t1"], "listed": []})
 
     def test_only_the_switches_sent_change(self, published):
         api.thread_set({"character": "Ada", "thread": "t1", "on": True, "ask_first": True})
@@ -560,7 +616,8 @@ class TestTheRoutesOnFastAPI:
                              ("post", api.SNAPSHOT_ROUTE), ("get", api.THREAD_ROUTE),
                              ("post", api.THREAD_ROUTE), ("get", api.THREADS_ROUTE),
                              ("get", api.JOBS_ROUTE), ("post", api.PREFIX + "/jobs/j1/run"),
-                             ("get", api.PREFIX + "/output/j1/1")):
+                             ("get", api.PREFIX + "/output/j1/1"),
+                             ("post", api.PREFIX + "/output/j1/1/save")):
             assert getattr(client, method)(path).status_code == 401, path
 
     def test_with_it_each_answers_and_nothing_is_cached(self, http, published):
@@ -591,6 +648,26 @@ class TestTheRoutesOnFastAPI:
         answered = client.get(api.PREFIX + "/output/j0/1", headers=key)
         assert answered.status_code == 200 and answered.headers["content-type"] == "image/png"
         assert answered.content == where.read_bytes()
+
+    def test_a_save_says_where_it_went_or_why_not(self, http, monkeypatch):
+        client, key = http
+        asked = []
+
+        def save(job_id, index, to):
+            asked.append((job_id, index, to))
+            if to != "folder":
+                raise jobs.Refused("Forge's Save keeps pictures. Save a video with ⬇.")
+            return {"ok": True, "name": "clip.mp4"}
+
+        monkeypatch.setattr(jobs, "save_output", save)
+        answered = client.post(api.PREFIX + "/output/j0/2/save", headers=key, json={"to": "folder"})
+        assert answered.status_code == 200 and answered.json() == {"ok": True, "name": "clip.mp4"}
+        assert answered.headers["cache-control"] == "no-store"
+        refused = client.post(api.PREFIX + "/output/j0/2/save", headers=key, json={"to": "forge"})
+        assert refused.status_code == 409 and refused.json()["error"]["code"] == "refused"
+        assert asked == [("j0", "2", "folder"), ("j0", "2", "forge")]
+        # Asked for, never fetched: a save is a POST.
+        assert client.get(api.PREFIX + "/output/j0/2/save", headers=key).status_code in (404, 405)
 
     def test_a_body_too_large_or_not_json_is_an_empty_one(self, http, published):
         client, key = http

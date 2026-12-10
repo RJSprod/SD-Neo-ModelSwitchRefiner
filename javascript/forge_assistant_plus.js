@@ -60,7 +60,6 @@
     const SOURCE_LABELS = {txt2img: "Txt2Img", img2img: "Img2Img", wangp: "WanGP"};
     const OVER = ["done", "failed", "cancelled", "dismissed", "not_started", "gone"];
     const ACTIVE = ["queued", "writing", "running"];
-    const PLUS_MARK = "＋ ";
     // A call as the server saves it (mc_plus.settle writes every call it reads this
     // way): a body never runs over another call's opening, and a name may be
     // quoted any way a model quotes it, or not at all, while a reply is written.
@@ -71,6 +70,37 @@
     const RESULT_LINE = /^[ \t]*\[(?:@image\.\d+|@video\.\d+|@[a-z0-9][a-z0-9._-]*)\b[^\]\n]{0,400}\][ \t]*$/gim;
     const AT_QUERY = /(^|[\s(["'“])@([a-z0-9._-]{0,48})$/i;
     const SVG_NS = "http://www.w3.org/2000/svg";
+    // Again's runs of one call, one card a call, swiped through (2026-12-10: "I want
+    // to be able to swipe left and right so I can see that content of the again and
+    // again"): a swipe is SWIPE_PX along, and begins once a press has gone
+    // SWIPE_START_PX more along than across.
+    const SWIPE_PX = 48;
+    const SWIPE_START_PX = 12;
+    // A tap moves less than TAP_SLOP_PX; a second one within DOUBLE_TAP_MS and
+    // DOUBLE_TAP_PX of the first is a double tap (2026-12-10: "a simple quick double
+    // tap an image or video for full screen. and double tap to exit that view").
+    const TAP_SLOP_PX = 10;
+    const DOUBLE_TAP_MS = 300;
+    const DOUBLE_TAP_PX = 32;
+    // A video's own controls along its foot: a press there is the browser's.
+    const CONTROLS_STRIP_PX = 48;
+    // The gallery's two save zones, on what a card made (2026-12-10: "save buttons
+    // that match the gallery buttons that I have now for the 2 save buttons"):
+    // model_chain_gallery_quadrant.js's words and its setting.
+    const QUADRANT_DESTINATION = "model_chain_gallery_quadrant_destination";
+    const QUADRANT_FOLDER = "A folder on this machine";
+    const DOWNLOAD_LABEL = "\u2b07 Download";
+    const FOLDER_LABEL = "\u2b07 Folder";
+    const SAVE_LABEL = "\ud83d\udcbe Save";
+    const SAVED_MS = 1600;
+    // The full-screen viewer: whether its controls show, kept by this browser; its
+    // layer where the browser's own full screen is refused (above the dialogs'
+    // 2000 and every sheet on them); a step of the arrow keys, in seconds.
+    const VIEWER_BAR_KEY = "plus-viewer-bar";
+    const VIEWER_LAYER = 2900;
+    const SEEK_STEP_S = 5;
+    // The room's open thread, per character, kept by this browser (its bank).
+    const ROOM_THREAD_KEY = "plus-room-thread:";
     const CLIP_PATH = "M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9";
 
     // -- small helpers ---------------------------------------------------------- //
@@ -145,6 +175,107 @@
     /** `promise`, or `fallback` once `ms` have passed. */
     function within(promise, ms, fallback) {
         return Promise.race([Promise.resolve(promise).catch(() => fallback), sleep(ms).then(() => fallback)]);
+    }
+
+    /** This browser's word for `name`, kept per WebUI address; `fallback` where
+     *  storage refuses (a private window, blocked site data). */
+    function stored(name, fallback) {
+        try {
+            const found = window.localStorage.getItem("forge-assistant:" + (basePath() || "/") + ":" + name);
+            return found === null ? fallback : found;
+        } catch (error) {
+            return fallback;
+        }
+    }
+
+    function keep(name, value) {
+        try {
+            window.localStorage.setItem("forge-assistant:" + (basePath() || "/") + ":" + name, String(value));
+        } catch (error) { /* kept for this page only */ }
+    }
+
+    /** Whether the gallery's top-left zone saves into a folder on this machine, as
+     *  the Settings page says now (Model Chain: Gallery Quadrant). Forge's settings
+     *  are its script.js's `let opts`, which every classic script on the page
+     *  shares and which is never a property of `window` -- read by its name, as
+     *  the Gallery Quadrant's script reads it. */
+    function savesToFolder() {
+        let settings = null;
+        try {
+            // eslint-disable-next-line no-undef
+            settings = typeof opts === "undefined" ? null : opts;
+        } catch (error) {
+            settings = null;
+        }
+        return !!settings && typeof settings === "object"
+            && settings[QUADRANT_DESTINATION] === QUADRANT_FOLDER;
+    }
+
+    /** A file for the browser's downloads, from an address of this page's. */
+    function download(doc, href, name) {
+        const link = make(doc, "a");
+        link.href = href;
+        link.download = name;
+        link.rel = "noopener";
+        link.style.display = "none";
+        (doc.body || doc.documentElement).appendChild(link);
+        try {
+            link.click();
+        } finally {
+            if (link.parentNode) link.parentNode.removeChild(link);
+        }
+    }
+
+    /** One tap and two on `node`: `single(event)` once no second has followed
+     *  within DOUBLE_TAP_MS (only when given), `double(event)` on the second. A
+     *  press that moves is a drag, never a tap; one on a button, a field or a link
+     *  is the control's. The browser's own double click is never taken: it would
+     *  be a video's full screen, or a selection of words. */
+    function onTaps(node, handlers) {
+        let down = null;
+        let last = null;
+        let timer = 0;
+        const owned = (event) => {
+            const target = event.target;
+            return !!(target && typeof target.closest === "function"
+                && target.closest("button, a, input, textarea, select, summary"));
+        };
+        node.addEventListener("pointerdown", (event) => {
+            down = (event.button && event.button !== 0) || owned(event) ? null
+                : {id: event.pointerId, x: event.clientX, y: event.clientY};
+        });
+        node.addEventListener("pointercancel", () => {
+            down = null;
+        });
+        node.addEventListener("pointerup", (event) => {
+            const was = down;
+            down = null;
+            if (!was || was.id !== event.pointerId) return;
+            if (Math.hypot(event.clientX - was.x, event.clientY - was.y) > TAP_SLOP_PX) return;
+            const now = Date.now();
+            if (last && now - last.at <= DOUBLE_TAP_MS
+                && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= DOUBLE_TAP_PX) {
+                last = null;
+                window.clearTimeout(timer);
+                timer = 0;
+                handlers.double(event);
+                return;
+            }
+            const tapped = {at: now, x: event.clientX, y: event.clientY};
+            last = tapped;
+            if (typeof handlers.single !== "function") return;
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => {
+                timer = 0;
+                if (last !== tapped) return;
+                last = null;
+                handlers.single(event);
+            }, DOUBLE_TAP_MS);
+        });
+        node.addEventListener("dblclick", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+        });
     }
 
     function isOver(job) {
@@ -390,6 +521,375 @@
         return null;
     }
 
+    // -- a picture or a video, full screen --------------------------------------------------- //
+    //
+    // 2026-12-10: "a simple quick double tap an image or video for full screen. and double
+    // tap to exit that view. videos would need a tap to pause in full screen and standard
+    // controls and scrubber that have a show hide button so overlap them on the video or
+    // not." One viewer at a time, on the body of the document the picture is in -- the
+    // page's, or WanGP's frame for its studio -- in a shadow root of its own, so no theme
+    // restyles or rewrites it. The browser's full screen for it, stacked over the page's
+    // own where focus mode holds one; and where the browser refuses -- a frame not allowed
+    // full screen, a browser without it -- the whole window as an overlay. Leaving it
+    // leaves its own full screen and never the page's (CLAUDE.md, "`document.
+    // fullscreenElement` is not necessarily yours"). To the Forge Assistant it is a
+    // dialog, so a tap on it is never a tap outside the panel.
+
+    let viewing = null;
+
+    function fullscreenOf(doc) {
+        return (doc && (doc.fullscreenElement || doc.webkitFullscreenElement)) || null;
+    }
+
+    /** "1:05", "1:02:03". */
+    function clock(seconds) {
+        const whole = Math.max(0, Math.floor(Number(seconds) || 0));
+        const hours = Math.floor(whole / 3600);
+        const minutes = Math.floor((whole % 3600) / 60);
+        const rest = String(whole % 60).padStart(2, "0");
+        return hours ? hours + ":" + String(minutes).padStart(2, "0") + ":" + rest : minutes + ":" + rest;
+    }
+
+    function Viewer(source) {
+        this.source = source;
+        this.doc = source.ownerDocument;
+        this.video = source.tagName === "VIDEO";
+        this.host = null;
+        this.nodes = {};
+        this.entered = false;
+        this.closed = false;
+        this.scrubbing = false;
+        this.before = null;
+        this.undo = [];
+    }
+
+    Viewer.prototype.on = function (target, type, handler, options) {
+        target.addEventListener(type, handler, options);
+        this.undo.push(() => target.removeEventListener(type, handler, options));
+    };
+
+    /** Shown, from the picture or video a card or a message shows: the same
+     *  address, a video from where it was and playing. False when it has none yet. */
+    Viewer.prototype.open = function () {
+        const doc = this.doc;
+        const source = this.source;
+        const src = source.currentSrc || source.getAttribute("src") || "";
+        if (!src || !doc || !(doc.body || doc.documentElement)) return false;
+        const host = make(doc, "div", "mc-plus-viewer");
+        host.setAttribute("role", "dialog");
+        host.setAttribute("aria-modal", "true");
+        host.setAttribute("aria-label", this.video ? "The video, full screen" : "The picture, full screen");
+        host.tabIndex = -1;
+        host.style.cssText = "position: fixed; inset: 0; z-index: " + VIEWER_LAYER + "; margin: 0; padding: 0;"
+            + " border: 0; background: #000; touch-action: none;";
+        const root = host.attachShadow({mode: "open"});
+        const style = make(doc, "style");
+        style.textContent = VIEWER_STYLE;
+        root.appendChild(style);
+        const viewer = make(doc, "div", "viewer");
+        viewer.setAttribute("data-kind", this.video ? "video" : "image");
+        viewer.setAttribute("data-bar", stored(VIEWER_BAR_KEY, "shown") === "hidden" ? "hidden" : "shown");
+        const stage = make(doc, "div", "stage");
+        const media = make(doc, this.video ? "video" : "img", "media");
+        if (this.video) {
+            media.playsInline = true;
+            media.loop = true;
+            media.preload = "auto";
+            media.muted = !!source.muted;
+        } else {
+            media.alt = source.getAttribute("alt") || "";
+        }
+        media.src = src;
+        stage.appendChild(media);
+        const tap = make(doc, "div", "tap");
+        stage.appendChild(tap);
+        viewer.appendChild(stage);
+        const corner = make(doc, "div", "corner");
+        let toggle = null;
+        if (this.video) {
+            toggle = button(doc, "toggle", "", "Show or hide the controls over the video");
+            corner.appendChild(toggle);
+        }
+        const close = button(doc, "close", "✕", "Leave full screen: a double tap does too, and Escape");
+        close.setAttribute("aria-label", "Leave full screen");
+        corner.appendChild(close);
+        viewer.appendChild(corner);
+        const nodes = {host, viewer, stage, media, tap, toggle, close};
+        if (this.video) {
+            const bar = make(doc, "div", "bar");
+            const play = button(doc, "play", "", "Play or pause (Space)");
+            const time = make(doc, "span", "time", "0:00 / 0:00");
+            const scrub = make(doc, "input", "scrub");
+            scrub.type = "range";
+            scrub.min = "0";
+            scrub.max = "1000";
+            scrub.step = "1";
+            scrub.value = "0";
+            scrub.setAttribute("aria-label", "Where in the video");
+            const sound = button(doc, "sound", "", "Sound on or off (M)");
+            [play, time, scrub, sound].forEach((node) => bar.appendChild(node));
+            viewer.appendChild(bar);
+            Object.assign(nodes, {bar, play, time, scrub, sound});
+        }
+        root.appendChild(viewer);
+        this.host = host;
+        this.nodes = nodes;
+        this.before = doc.activeElement;
+        (doc.body || doc.documentElement).appendChild(host);
+        this.wire();
+        this.enter();
+        try {
+            close.focus({preventScroll: true});
+        } catch (error) { /* fine */ }
+        if (this.video) this.start();
+        this.paint();
+        return true;
+    };
+
+    Viewer.prototype.wire = function () {
+        const nodes = this.nodes;
+        const doc = this.doc;
+        const win = doc.defaultView || window;
+        // A tap pauses or plays a video; a double tap leaves, on either.
+        onTaps(nodes.tap, {single: this.video ? () => this.playPause() : null, double: () => this.close()});
+        nodes.close.addEventListener("click", () => this.close());
+        if (this.video) {
+            nodes.toggle.addEventListener("click", () => this.toggleBar());
+            nodes.play.addEventListener("click", () => this.playPause());
+            nodes.sound.addEventListener("click", () => {
+                nodes.media.muted = !nodes.media.muted;
+            });
+            const scrub = nodes.scrub;
+            scrub.addEventListener("pointerdown", () => {
+                this.scrubbing = true;
+            });
+            // Near while it is held (a browser with fastSeek), exactly where it is let go.
+            scrub.addEventListener("input", () => {
+                this.scrubbing = true;
+                this.seekTo(Number(scrub.value) / 1000, true);
+            });
+            scrub.addEventListener("change", () => {
+                this.seekTo(Number(scrub.value) / 1000, false);
+                this.scrubbing = false;
+            });
+            ["timeupdate", "play", "pause", "durationchange", "loadedmetadata", "volumechange", "ended"]
+                .forEach((type) => nodes.media.addEventListener(type, () => this.paint()));
+        }
+        // Nothing behind it moves while it shows.
+        nodes.host.addEventListener("wheel", (event) => event.preventDefault(), {passive: false});
+        this.on(win, "keydown", (event) => this.key(event), true);
+        ["fullscreenchange", "webkitfullscreenchange"].forEach((type) => {
+            this.on(doc, type, () => this.screenChanged());
+        });
+    };
+
+    /** The browser's full screen for it, where the browser allows one. */
+    Viewer.prototype.enter = function () {
+        const host = this.host;
+        const ask = host.requestFullscreen || host.webkitRequestFullscreen;
+        if (typeof ask !== "function" || this.doc.fullscreenEnabled === false) return;
+        try {
+            const asked = ask.call(host, {navigationUI: "hide"});
+            if (asked && typeof asked.catch === "function") asked.catch(() => null);
+        } catch (error) { /* the overlay stands in */ }
+    };
+
+    Viewer.prototype.screenChanged = function () {
+        if (this.closed) return;
+        if (fullscreenOf(this.doc) === this.host) {
+            this.entered = true;
+            return;
+        }
+        // Ended by the browser: Escape, a back gesture, another tab.
+        if (this.entered) this.close(true);
+    };
+
+    Viewer.prototype.key = function (event) {
+        if (this.closed || event.isComposing) return;
+        const take = () => {
+            event.preventDefault();
+            event.stopPropagation();
+        };
+        if (event.key === "Escape") {
+            take();
+            this.close();
+            return;
+        }
+        if (!this.video || event.ctrlKey || event.metaKey || event.altKey) return;
+        const key = event.key;
+        if (key === " " || key === "k" || key === "K") {
+            take();
+            this.playPause();
+        } else if (key === "ArrowLeft" || key === "ArrowRight") {
+            if (event.target === this.nodes.scrub || (this.host && this.host.shadowRoot
+                && this.host.shadowRoot.activeElement === this.nodes.scrub)) return;
+            take();
+            this.seekBy(key === "ArrowLeft" ? -SEEK_STEP_S : SEEK_STEP_S);
+        } else if (key === "m" || key === "M") {
+            take();
+            this.nodes.media.muted = !this.nodes.media.muted;
+        }
+    };
+
+    /** A video starts where the one it came from was, and plays; that one waits. */
+    Viewer.prototype.start = function () {
+        const media = this.nodes.media;
+        const source = this.source;
+        const from = Number(source.currentTime) || 0;
+        const begin = () => {
+            if (this.closed) return;
+            if (from > 0) {
+                try {
+                    media.currentTime = from;
+                } catch (error) { /* from the start */ }
+            }
+            const played = media.play();
+            if (played && typeof played.catch === "function") played.catch(() => this.paint());
+        };
+        if (media.readyState >= 1) begin();
+        else media.addEventListener("loadedmetadata", begin, {once: true});
+        try {
+            source.pause();
+        } catch (error) { /* fine */ }
+    };
+
+    Viewer.prototype.playPause = function () {
+        const media = this.nodes.media;
+        if (!this.video || !media || this.closed) return;
+        if (media.paused || media.ended) {
+            const played = media.play();
+            if (played && typeof played.catch === "function") played.catch(() => this.paint());
+        } else {
+            media.pause();
+        }
+    };
+
+    Viewer.prototype.seekTo = function (share, near) {
+        const media = this.nodes.media;
+        const length = Number(media.duration);
+        if (!isFinite(length) || length <= 0) return;
+        const at = Math.min(Math.max(share, 0), 1) * length;
+        if (near && typeof media.fastSeek === "function") media.fastSeek(at);
+        else media.currentTime = at;
+        this.paint();
+    };
+
+    Viewer.prototype.seekBy = function (seconds) {
+        const media = this.nodes.media;
+        const length = Number(media.duration);
+        if (!isFinite(length) || length <= 0) return;
+        media.currentTime = Math.min(Math.max((Number(media.currentTime) || 0) + seconds, 0), length);
+        this.paint();
+    };
+
+    /** The controls over the video, or none: the reader's, kept by this browser. */
+    Viewer.prototype.toggleBar = function () {
+        const viewer = this.nodes.viewer;
+        const shown = viewer.getAttribute("data-bar") !== "shown";
+        viewer.setAttribute("data-bar", shown ? "shown" : "hidden");
+        keep(VIEWER_BAR_KEY, shown ? "shown" : "hidden");
+        this.paint();
+    };
+
+    Viewer.prototype.paint = function () {
+        if (!this.video || this.closed) return;
+        const nodes = this.nodes;
+        const media = nodes.media;
+        const playing = !media.paused && !media.ended;
+        const glyph = playing ? "❚❚" : "▶︎";
+        if (nodes.play.textContent !== glyph) nodes.play.textContent = glyph;
+        nodes.play.setAttribute("aria-label", playing ? "Pause" : "Play");
+        const length = Number(media.duration);
+        const at = Number(media.currentTime) || 0;
+        const words = clock(at) + " / " + clock(isFinite(length) ? length : 0);
+        if (nodes.time.textContent !== words) nodes.time.textContent = words;
+        if (!this.scrubbing && isFinite(length) && length > 0) {
+            const value = String(Math.round(Math.min(at / length, 1) * 1000));
+            if (nodes.scrub.value !== value) nodes.scrub.value = value;
+        }
+        const silent = media.muted || media.volume === 0;
+        const sound = silent ? "🔇" : "🔊";
+        if (nodes.sound.textContent !== sound) nodes.sound.textContent = sound;
+        nodes.sound.setAttribute("aria-label", silent ? "Sound on" : "Sound off");
+        const shown = nodes.viewer.getAttribute("data-bar") === "shown";
+        const label = shown ? "Hide controls" : "Show controls";
+        if (nodes.toggle.textContent !== label) nodes.toggle.textContent = label;
+        nodes.toggle.setAttribute("aria-pressed", String(shown));
+    };
+
+    /** Put away: its own full screen left -- never the page's -- and a video's
+     *  place handed back to the one it came from. `byBrowser`: the browser has
+     *  already left it. */
+    Viewer.prototype.close = function (byBrowser) {
+        if (this.closed) return;
+        this.closed = true;
+        if (viewing === this) viewing = null;
+        const doc = this.doc;
+        const media = this.nodes.media;
+        if (this.video && media) {
+            const at = Number(media.currentTime);
+            if (isFinite(at) && this.source.isConnected) {
+                try {
+                    this.source.currentTime = at;
+                } catch (error) { /* not seekable yet */ }
+            }
+            try {
+                media.pause();
+            } catch (error) { /* gone */ }
+        }
+        this.undo.forEach((undo) => {
+            try {
+                undo();
+            } catch (error) { /* its document is gone */ }
+        });
+        this.undo = [];
+        let done = false;
+        const remove = () => {
+            if (done) return;
+            done = true;
+            if (this.video && media) {
+                try {
+                    media.removeAttribute("src");
+                    media.load();
+                } catch (error) { /* gone */ }
+            }
+            if (this.host && this.host.parentNode) this.host.parentNode.removeChild(this.host);
+            const before = this.before;
+            if (before && before.isConnected && typeof before.focus === "function") {
+                try {
+                    before.focus({preventScroll: true});
+                } catch (error) { /* fine */ }
+            }
+        };
+        if (byBrowser || fullscreenOf(doc) !== this.host) {
+            remove();
+            return;
+        }
+        // Taken out only once the browser has let it go: removed first, the exit
+        // that follows would be the page's own full screen's.
+        ["fullscreenchange", "webkitfullscreenchange"].forEach((type) => {
+            doc.addEventListener(type, remove, {once: true});
+        });
+        window.setTimeout(remove, 1500);
+        const leave = doc.exitFullscreen || doc.webkitExitFullscreen;
+        try {
+            const left = leave.call(doc);
+            if (left && typeof left.then === "function") left.then(remove, remove);
+        } catch (error) {
+            remove();
+        }
+    };
+
+    /** `media` -- a card's picture or video, or a message's picture -- full screen. */
+    function openViewer(media) {
+        if (!media || (media.tagName !== "IMG" && media.tagName !== "VIDEO")) return null;
+        if (viewing && !viewing.closed) viewing.close();
+        const made = new Viewer(media);
+        if (!made.open()) return null;
+        viewing = made;
+        return made;
+    }
+
     // -- a reply's cards, wherever the conversation is drawn ------------------------------- //
     //
     // The room, the Forge Assistant's panel and the WanGP studio each keep one of these for
@@ -426,6 +926,13 @@
         this.progressing = false;
         this.refreshTimers = [];
         this.catalogAsked = false;
+        // Again's runs of a call, one card a call (`groupsOf`): the run the reader
+        // turned to, by its call; how many runs each call had when last drawn, so
+        // a new one is shown as it comes; and the runs an Again made that the reply
+        // does not list yet.
+        this.chosen = new Map();
+        this.counts = new Map();
+        this.added = new Map();
     }
 
     Cards.prototype.ask = function (name) {
@@ -689,7 +1196,10 @@
             const place = this.ask("holder", node, true);
             if (!place || !place.box) return;
             const box = place.box;
-            const wanted = ids.map((id) => {
+            // One card a call: Again's runs of it are versions of that card,
+            // the newest shown until the reader turns to another.
+            const wanted = this.groupsOf(ids).map((group) => {
+                const id = this.versionOf(group);
                 const known = this.jobs.get(id) || {id, state: "gone", outputs: []};
                 const job = known.state === "gone" && this.starting(id)
                     ? Object.assign({}, known, {starting: true}) : known;
@@ -698,7 +1208,8 @@
                 const card = kept && kept.key === key && kept.node.ownerDocument === doc
                     ? kept.node : this.card(job, doc);
                 this.paintLabel(card, job, doc);
-                drawn.set(id, {node: card, key});
+                this.paintPager(card, group, id, doc);
+                drawn.set(id, {node: card, key, call: group.call, ids: group.ids});
                 return card;
             });
             if (said) wanted.push(this.madeNothing(box, said, doc));
@@ -716,6 +1227,146 @@
         this.drawnCards = drawn;
         drawn.forEach((entry, id) => this.paintLive(id));
         if (moved) this.ask("drawn");
+    };
+
+    /** A reply's jobs as calls: `[{call, ids}]` in the order the reply made them,
+     *  each call's runs in the order they ran -- the first, then each Again
+     *  (mc_plus_jobs.call_of) -- with the runs an Again just made that the reply
+     *  does not list yet. */
+    Cards.prototype.groupsOf = function (ids) {
+        const groups = [];
+        const byCall = new Map();
+        ids.forEach((id) => {
+            const job = this.jobs.get(id);
+            const call = String((job && job.call) || id);
+            let group = byCall.get(call);
+            if (!group) {
+                group = {call, ids: []};
+                byCall.set(call, group);
+                groups.push(group);
+            }
+            if (group.ids.indexOf(id) === -1) group.ids.push(id);
+        });
+        groups.forEach((group) => {
+            (this.added.get(group.call) || []).forEach((id) => {
+                if (group.ids.indexOf(id) === -1) group.ids.push(id);
+            });
+        });
+        return groups;
+    };
+
+    /** The run of a call its card shows: the one the reader turned to, else the
+     *  newest -- and the newest again once another run comes. */
+    Cards.prototype.versionOf = function (group) {
+        const count = group.ids.length;
+        const before = this.counts.get(group.call);
+        this.counts.set(group.call, count);
+        if (before !== undefined && count > before) this.chosen.delete(group.call);
+        const kept = this.chosen.get(group.call);
+        return kept && group.ids.indexOf(kept) !== -1 ? kept : group.ids[count - 1];
+    };
+
+    /** "‹ Run 2 of 3 ›" under a card's head while its call has run more than once. */
+    Cards.prototype.paintPager = function (card, group, id, doc) {
+        let pager = card.querySelector(".job-pager");
+        if (group.ids.length < 2) {
+            if (pager) pager.hidden = true;
+            return;
+        }
+        if (!pager) {
+            pager = make(doc, "div", "job-pager");
+            const back = button(doc, "job-turn", "\u2039", "The run before (swipe right)");
+            back.setAttribute("data-turn", "-1");
+            back.setAttribute("aria-label", "The run before");
+            const run = make(doc, "span", "job-run");
+            run.setAttribute("aria-live", "polite");
+            const on = button(doc, "job-turn", "\u203a", "The next run (swipe left)");
+            on.setAttribute("data-turn", "1");
+            on.setAttribute("aria-label", "The next run");
+            [back, run, on].forEach((node) => pager.appendChild(node));
+            back.addEventListener("click", () => this.turn(id, -1));
+            on.addEventListener("click", () => this.turn(id, 1));
+            const head = card.querySelector(".job-head");
+            card.insertBefore(pager, head ? head.nextSibling : card.firstChild);
+        }
+        const at = group.ids.indexOf(id);
+        const words = "Run " + (at + 1) + " of " + group.ids.length;
+        const run = pager.querySelector(".job-run");
+        if (run.textContent !== words) run.textContent = words;
+        const turns = pager.querySelectorAll(".job-turn");
+        turns[0].disabled = at <= 0;
+        turns[1].disabled = at >= group.ids.length - 1;
+        pager.hidden = false;
+    };
+
+    /** Another run of the call `id` is a run of: `step` 1 the next, -1 the one before. */
+    Cards.prototype.turn = function (id, step) {
+        const entry = this.drawnCards.get(id);
+        if (!entry || !entry.ids || entry.ids.length < 2) return false;
+        const at = entry.ids.indexOf(id);
+        const next = Math.min(Math.max(at + step, 0), entry.ids.length - 1);
+        if (next === at || at === -1) return false;
+        this.chosen.set(entry.call, entry.ids[next]);
+        this.paint();
+        return true;
+    };
+
+    /** A swipe along what a card made turns its runs: to the left the next, to
+     *  the right the one before. A press on a button or on a video's own controls
+     *  is theirs; one that goes more up or down than along is the page's scroll. */
+    Cards.prototype.wireSwipe = function (media, job) {
+        let start = null;
+        const reset = () => {
+            media.style.transform = "";
+            media.classList.remove("dragging");
+            start = null;
+        };
+        media.addEventListener("pointerdown", (event) => {
+            const target = event.target;
+            if ((event.button && event.button !== 0)
+                || (target && typeof target.closest === "function" && target.closest("button, video, a"))) {
+                start = null;
+                return;
+            }
+            const entry = this.drawnCards.get(job.id);
+            if (!entry || !entry.ids || entry.ids.length < 2) return;
+            start = {id: event.pointerId, x: event.clientX, y: event.clientY, along: false};
+        });
+        media.addEventListener("pointermove", (event) => {
+            if (!start || event.pointerId !== start.id) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (!start.along) {
+                if (Math.abs(dy) > SWIPE_START_PX && Math.abs(dy) >= Math.abs(dx)) {
+                    start = null;
+                    return;
+                }
+                if (Math.abs(dx) < SWIPE_START_PX || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+                start.along = true;
+                media.classList.add("dragging");
+                try {
+                    media.setPointerCapture(event.pointerId);
+                } catch (error) { /* followed without it */ }
+            }
+            media.style.transform = "translateX(" + Math.round(dx) + "px)";
+        });
+        const end = (event, cancelled) => {
+            if (!start || event.pointerId !== start.id) return;
+            const dx = event.clientX - start.x;
+            const along = start.along;
+            reset();
+            if (!along || cancelled || Math.abs(dx) < SWIPE_PX) return;
+            this.turn(job.id, dx < 0 ? 1 : -1);
+        };
+        media.addEventListener("pointerup", (event) => end(event, false));
+        media.addEventListener("pointercancel", (event) => end(event, true));
+        // A mouse pressed on a picture and moved is the browser's drag of it, which
+        // takes the pointer away before a swipe is known: on a card with runs to turn
+        // the press is the swipe's. A card of one run keeps the browser's drag.
+        media.addEventListener("dragstart", (event) => {
+            const entry = this.drawnCards.get(job.id);
+            if (entry && entry.ids && entry.ids.length > 1) event.preventDefault();
+        });
     };
 
     /** Why a reply made nothing though something was asked of it -- a macro that
@@ -812,7 +1463,8 @@
         }
 
         const media = make(doc, "div", "job-media");
-        (job.outputs || []).forEach((output) => media.appendChild(this.output(output, doc)));
+        (job.outputs || []).forEach((output, at) => media.appendChild(this.output(output, doc, job, at + 1)));
+        this.wireSwipe(media, job);
         card.appendChild(media);
         const meter = make(doc, "div", "job-meter");
         meter.appendChild(make(doc, "span", "job-fill"));
@@ -866,8 +1518,9 @@
         if (node.textContent !== what) node.textContent = what;
     };
 
-    /** What a job made: a picture, or a video to play here. */
-    Cards.prototype.output = function (output, doc) {
+    /** What a job made, its `index`th: a picture, or a video to play here -- a
+     *  double tap shows it full screen -- with the gallery's two saves over it. */
+    Cards.prototype.output = function (output, doc, job, index) {
         const video = output.kind === "video";
         const figure = make(doc, "figure", "job-out" + (video ? " video" : ""));
         const caption = make(doc, "figcaption", "", "@" + (video ? "video." : "image.") + (output.number || "?"));
@@ -897,12 +1550,104 @@
             shown.setAttribute("height", String(output.height));
         }
         shown.addEventListener("error", missing);
-        figure.appendChild(shown);
+        const frame = make(doc, "div", "job-frame");
+        frame.appendChild(shown);
+        if (video) {
+            // Over the video but its own controls along its foot: a tap here plays
+            // or pauses it, a double tap shows it full screen, and the browser's
+            // own double click -- its full screen -- never reaches it.
+            const catcher = make(doc, "div", "job-tap");
+            catcher.style.bottom = CONTROLS_STRIP_PX + "px";
+            frame.appendChild(catcher);
+            onTaps(catcher, {
+                single: () => {
+                    if (shown.paused || shown.ended) {
+                        const played = shown.play();
+                        if (played && typeof played.catch === "function") played.catch(() => null);
+                    } else {
+                        shown.pause();
+                    }
+                },
+                double: () => openViewer(shown),
+            });
+        } else {
+            onTaps(frame, {double: () => openViewer(shown)});
+        }
+        if (job && index) frame.appendChild(this.saves(output, doc, job, index, video));
+        figure.appendChild(frame);
         figure.appendChild(caption);
         store.picture(output.url).then((made) => {
             if (shown.parentNode) shown.src = made;
         }, missing);
         return figure;
+    };
+
+    /** The gallery's two saves, over what a job made: its top-left zone's -- the
+     *  browser's downloads, or a folder on this machine, as the Settings page says
+     *  (Model Chain: Gallery Quadrant) -- and its top-right one's, Forge's Save,
+     *  for a picture. */
+    Cards.prototype.saves = function (output, doc, job, index, video) {
+        const row = make(doc, "div", "job-saves");
+        const folder = savesToFolder();
+        const left = button(doc, "job-save", folder ? FOLDER_LABEL : DOWNLOAD_LABEL,
+                            folder ? "Save into the Gallery Quadrant's folder" : "Download it");
+        left.setAttribute("data-save", "left");
+        left.addEventListener("click", (event) => {
+            event.stopPropagation();
+            this.save(left, output, job, index, savesToFolder() ? "folder" : "download");
+        });
+        row.appendChild(left);
+        if (!video) {
+            const right = button(doc, "job-save", SAVE_LABEL, "Save it as Forge's Save does, into its folder");
+            right.setAttribute("data-save", "forge");
+            right.addEventListener("click", (event) => {
+                event.stopPropagation();
+                this.save(right, output, job, index, "forge");
+            });
+            row.appendChild(right);
+        }
+        return row;
+    };
+
+    /** A save pressed: to the browser's downloads by the address it is shown by,
+     *  or into a folder by the server (mc_plus_jobs.save_output); said on the
+     *  button, and in amber on the line when it could not be. */
+    Cards.prototype.save = function (node, output, job, index, to) {
+        if (!node || node.disabled) return Promise.resolve(false);
+        const label = to === "forge" ? SAVE_LABEL : (to === "folder" ? FOLDER_LABEL : DOWNLOAD_LABEL);
+        const said = (words) => {
+            node.textContent = words;
+            node.disabled = true;
+            window.setTimeout(() => {
+                node.textContent = label;
+                node.disabled = false;
+            }, SAVED_MS);
+        };
+        if (to === "download") {
+            const frame = node.closest(".job-frame");
+            const media = frame && frame.querySelector("img, video");
+            const href = media && (media.currentSrc || media.getAttribute("src"));
+            if (!href) {
+                this.tell("It has not loaded yet, so there is nothing to download.", "warn");
+                return Promise.resolve(false);
+            }
+            const kind = output.kind === "video" ? String(output.type || "mp4").replace(/[^a-z0-9]/gi, "") || "mp4"
+                : "png";
+            const macro = String(job.macro || "macro").replace(/[^a-z0-9._-]/gi, "") || "macro";
+            download(node.ownerDocument, href, macro + "-" + job.id + "-" + index + "." + kind);
+            said("\u2713 Downloading");
+            return Promise.resolve(true);
+        }
+        node.disabled = true;
+        return api("/output/" + encodeURIComponent(job.id) + "/" + index + "/save", {json: {to}}).then(() => {
+            said("\u2713 Saved");
+            return true;
+        }).catch((error) => {
+            node.disabled = false;
+            if (node.textContent !== label) node.textContent = label;
+            this.tell(failure(error, "It could not be saved."), "warn");
+            return false;
+        });
     };
 
     /** A Forge run's progress and live preview, painted into its card in place. */
@@ -962,6 +1707,14 @@
         return api("/jobs/" + encodeURIComponent(id) + "/" + action, {json: body}).then((found) => {
             if (action === "run") this.edits.delete(id);
             if (found && found.job) this.mergeJob(found.job);
+            if (action === "again" && found && found.job && found.job.id) {
+                // A run of the same call: shown on its card at once, before the
+                // reply is read again with it.
+                const call = String(found.job.call || job.call || id);
+                const added = this.added.get(call) || [];
+                if (added.indexOf(found.job.id) === -1) added.push(found.job.id);
+                this.added.set(call, added);
+            }
             if (action === "again" || action === "dismiss") this.afterJob();
             this.paint();
             if ((action === "again" || action === "run") && this.view) {
@@ -987,10 +1740,14 @@
                                (job.outputs || []).map((output) => output.url || "")]);
     }
 
+    /** "Krea 2 · New picture", "MOSS-Image · Reference to image · ImageStitch": the
+     *  macro's words where it is still kept, the kinds' otherwise. */
     function jobLabel(job) {
+        const macro = macroNamed(job.macro);
         const family = catalog.families[job.family] || "";
-        const kind = catalog.kinds[job.kind] || "";
-        return [family, kind].filter(Boolean).join(" · ");
+        const kind = (macro && macro.kind_label) || catalog.kinds[job.kind] || "";
+        const via = (macro && macro.via) || "";
+        return [family, kind, via].filter(Boolean).join(" · ");
     }
 
     // -- the room's view --------------------------------------------------------------- //
@@ -1007,8 +1764,18 @@
 
         function Plus(source) {
             Base.call(this, source);
+            // The character's Conversation+ threads -- the room's bank -- as the
+            // server last listed them: their ids, `{thread_id, title, ...}` in the
+            // service's order, whose they are, and whose are being asked for.
             this.plusThreads = new Set();
-            this.plusCharacter = null;
+            this.plusListed = [];
+            this.plusLoaded = "";
+            this.plusAsking = "";
+            this.plusFailed = 0;
+            // A move of the room's own onto another of its threads, on its way, and
+            // the last one asked for.
+            this.choosing = false;
+            this.lastMove = "";
             this.pending = null;
             this.shown = false;
             this.at = null;
@@ -1097,6 +1864,10 @@
             let inView = false;
             const decide = () => {
                 const hidden = this.doc && this.doc.visibilityState === "hidden";
+                // The room's own store holds nothing open while the page is away,
+                // as the panel's does (`Store.sleep`).
+                const store = this.store();
+                if (hidden && store && store !== theStore() && typeof store.sleep === "function") store.sleep();
                 this.setShown(inView && !hidden);
             };
             const Watch = win.IntersectionObserver || window.IntersectionObserver;
@@ -1127,12 +1898,15 @@
                 if (cards) cards.sleep();
                 return;
             }
-            if (store && typeof store.look === "function") {
-                try {
-                    const looked = store.look();
-                    if (looked && typeof looked.catch === "function") looked.catch(() => null);
-                } catch (error) { /* the next reply brings it */ }
-            }
+            // The room's own store starts the first time the room shows, and
+            // wakes with it after the page was away; then, one look.
+            try {
+                let asked = null;
+                if (store && typeof store.start === "function" && !store.ready) asked = store.start();
+                else if (store && store.asleep && typeof store.wake === "function") asked = store.wake();
+                else if (store && typeof store.look === "function") asked = store.look();
+                if (asked && typeof asked.catch === "function") asked.catch(() => null);
+            } catch (error) { /* the next reply brings it */ }
             loadCatalog(false).catch(() => null);
             this.loadPlusThreads(true);
             if (cards) cards.wake();
@@ -1165,9 +1939,9 @@
             const macros = button(doc, "new macros", "Macros…", "Your macros: edit, delete or make one");
             head.appendChild(macros);
 
+            // Every thread here is a Conversation+ thread (its bank, docs/28 §19):
+            // what is left to switch is whether it asks first, and its pin.
             const plusbar = make(doc, "div", "plusbar");
-            const on = switchNode(doc, "Conversation+", "Let the model make pictures and videos in this "
-                + "thread with your macros");
             const ask = switchNode(doc, "Ask first", "Show what a macro will do, and run it only when you "
                 + "press Run");
             const pinLabel = make(doc, "label", "pin");
@@ -1176,18 +1950,15 @@
             pin.setAttribute("aria-label", "A macro every request in this thread goes to");
             pin.title = "A macro every request in this thread goes to, unless you name another";
             pinLabel.appendChild(pin);
-            plusbar.appendChild(on.node);
             plusbar.appendChild(ask.node);
             plusbar.appendChild(pinLabel);
 
             const banner = make(doc, "div", "banner");
             banner.hidden = true;
             const bannerText = make(doc, "span", "banner-text");
-            const turnOn = button(doc, "banner-act", "Turn on Conversation+");
-            const freshPlus = button(doc, "banner-act", "New Conversation+ thread");
+            const freshPlus = button(doc, "banner-act", "New thread");
             const openMacros = button(doc, "banner-act", "Macros…");
             banner.appendChild(bannerText);
-            banner.appendChild(turnOn);
             banner.appendChild(freshPlus);
             banner.appendChild(openMacros);
 
@@ -1212,8 +1983,8 @@
             composer.appendChild(file);
             nodes.input.placeholder = "Message…  @ for a macro";
 
-            Object.assign(nodes, {head, macros, plusbar, on: on.input, onNode: on.node, ask: ask.input, askNode: ask.node,
-                                  pin, banner, bannerText, turnOn, freshPlus, openMacros, list, composer,
+            Object.assign(nodes, {head, macros, plusbar, ask: ask.input, askNode: ask.node,
+                                  pin, banner, bannerText, freshPlus, openMacros, list, composer,
                                   clip, file});
             this.wirePlus();
         };
@@ -1222,10 +1993,8 @@
             const nodes = this.nodes;
             this.on(nodes.macros, "click", () => openManager());
             this.on(nodes.openMacros, "click", () => openManager());
-            this.on(nodes.on, "change", () => this.setThread({on: nodes.on.checked}));
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
-            this.on(nodes.turnOn, "click", () => this.setThread({on: true}));
             this.on(nodes.freshPlus, "click", () => this.newThread());
             this.on(nodes.clip, "click", () => {
                 nodes.file.value = "";
@@ -1240,7 +2009,8 @@
                     this.tell("The Forge Assistant did not load, so nothing can be attached here.", "warn");
                     return;
                 }
-                shell.picked(picked);
+                // Into this room's draft, which is its own store's.
+                shell.picked(picked, this.store());
             });
             // The @ list: read on every key and every move of the caret, and its
             // keys taken before the composer's Enter, which would send.
@@ -1284,6 +2054,7 @@
             if (!this.root || !view) return;
             base.render.call(this, view);
             this.renderPlus(view);
+            this.keepToBank(view);
         };
 
         /** Pictures from WanGP's page are the studio's, not Conversation+'s. */
@@ -1292,16 +2063,82 @@
         Plus.prototype.renderHead = function (view) {
             base.renderHead.call(this, view);
             const character = String((view.selection && view.selection.character) || "");
-            if (character !== this.plusCharacter) this.loadPlusThreads(false);
-            const select = this.nodes.threads;
-            const current = String((view.selection && view.selection.thread) || "");
-            const plus = this.plusOf(view);
-            Array.prototype.forEach.call(select.options, (option) => {
-                const marked = this.plusThreads.has(option.value) || (option.value === current && plus.on);
-                const text = option.textContent.indexOf(PLUS_MARK) === 0
-                    ? option.textContent.slice(PLUS_MARK.length) : option.textContent;
-                const wanted = marked ? PLUS_MARK + text : text;
-                if (option.textContent !== wanted) option.textContent = wanted;
+            if (character && character !== this.plusLoaded) this.loadPlusThreads(false);
+        };
+
+        // -- the room's bank of threads (2026-12-10: "What I don't want to carry over is
+        //    the threads that exist in normal conversation mode. The Conversation+
+        //    threads should be a separate bank") ------------------------------------------ //
+
+        /** The character's Conversation+ threads: the snapshot's list when it is the
+         *  character's -- its titles are the freshest -- else the room's last reading. */
+        Plus.prototype.bankOf = function (view) {
+            const selection = (view && view.selection) || {};
+            const character = String(selection.character || "");
+            const conversation = view && view.conversation;
+            const about = conversation && conversation.conversation;
+            if (about && Array.isArray(conversation.threads) && String(about.character || "") === character) {
+                return conversation.threads.filter((thread) => thread && thread.plus);
+            }
+            return this.plusLoaded === character ? this.plusListed.slice() : [];
+        };
+
+        /** The head lists the bank alone (and the thread the room is on). */
+        Plus.prototype.threadList = function (view) {
+            return this.bankOf(view);
+        };
+
+        Plus.prototype.noThreads = function () {
+            return "No Conversation+ threads yet";
+        };
+
+        /** With no thread open: what the line says while the bank is read, and
+         *  nothing once it is (the banner offers New thread). */
+        Plus.prototype.noThreadLine = function (view) {
+            const character = String((view.selection && view.selection.character) || "");
+            if (!character) return "Choose who you are talking to in LLM Studio's Conversation.";
+            return this.plusLoaded === character ? "" : "Reading " + character + "'s Conversation+ threads…";
+        };
+
+        /** The room on one of its own threads: the one it is on while it is one; else
+         *  the one this browser last had open here for the character, else the newest,
+         *  else none -- the banner then offers New thread. A thread not read yet is
+         *  decided once it is. */
+        Plus.prototype.keepToBank = function (view) {
+            const store = this.store();
+            const selection = (view && view.selection) || {};
+            const character = String(selection.character || "");
+            if (!view.ready || !character || !store || this.choosing || this.pending) return;
+            if (this.plusLoaded !== character) {
+                this.loadPlusThreads(false);
+                return;
+            }
+            const thread = String(selection.thread || "");
+            const conversation = view.conversation;
+            const about = conversation && conversation.conversation;
+            const read = !!about && String(about.thread_id || "") === thread;
+            if (thread) {
+                const plus = (read && conversation.plus) || {};
+                if (this.plusThreads.has(thread) || plus.on) {
+                    if (read && plus.on) this.plusThreads.add(thread);
+                    keep(ROOM_THREAD_KEY + character, thread);
+                    return;
+                }
+                if (!read) return;
+            }
+            const bank = this.bankOf(view).filter((found) => String(found.thread_id || "") !== thread);
+            const remembered = stored(ROOM_THREAD_KEY + character, "");
+            const next = bank.some((found) => String(found.thread_id) === remembered) ? remembered
+                : (bank.length ? String(bank[0].thread_id || "") : "");
+            if (next === thread) return;
+            // Asked once: the store moves and says so, and a move it has not made
+            // yet is not asked for again.
+            const move = character + "\u0000" + thread + "\u0000" + next;
+            if (this.lastMove === move) return;
+            this.lastMove = move;
+            this.choosing = true;
+            Promise.resolve(store.select(character, next)).catch(() => null).then(() => {
+                this.choosing = false;
             });
         };
 
@@ -1317,14 +2154,11 @@
             const plus = this.plusOf(view);
             const thread = !!(view.selection && view.selection.thread && view.conversation);
             const busy = !!this.pending;
-            if (nodes.on.checked !== !!plus.on) nodes.on.checked = !!plus.on;
-            nodes.on.setAttribute("aria-checked", String(!!plus.on));
-            nodes.on.disabled = !thread || busy;
             if (nodes.ask.checked !== !!plus.ask_first) nodes.ask.checked = !!plus.ask_first;
             nodes.ask.setAttribute("aria-checked", String(!!plus.ask_first));
-            nodes.ask.disabled = !thread || busy || !plus.on;
-            nodes.askNode.classList.toggle("off", !plus.on);
-            this.renderPin(plus, thread && !busy && plus.on);
+            nodes.ask.disabled = !thread || busy;
+            nodes.askNode.classList.toggle("off", !thread);
+            this.renderPin(plus, thread && !busy);
             this.renderBanner(view, plus, thread);
         };
 
@@ -1352,16 +2186,15 @@
 
         Plus.prototype.renderBanner = function (view, plus, thread) {
             const nodes = this.nodes;
+            const selection = view.selection || {};
+            const character = String(selection.character || "");
             let text = "";
             let offer = [];
-            if (thread && !plus.on && plus.kept_off) {
-                text = "Conversation+ is off for this thread, so a message sent here is answered as an "
-                    + "ordinary one. Naming one of your macros turns it on again.";
-                offer = ["turnOn", "freshPlus"];
-            } else if (thread && !plus.on) {
-                text = "This thread is a plain conversation until you send a message here: Conversation+ "
-                    + "turns on for it then, and the model can make pictures and videos with your macros.";
-                offer = ["turnOn", "freshPlus"];
+            if (view.ready && character && !selection.thread && this.plusLoaded === character
+                && !this.bankOf(view).length) {
+                text = "No Conversation+ threads with " + character + " yet. They are kept apart from "
+                    + "LLM Studio's Conversation: New thread starts the first.";
+                offer = ["freshPlus"];
             } else if (thread && catalog.at && !catalog.macros.length) {
                 text = "No macros yet. On Txt2Img, Img2Img or WanGP, open the Forge Assistant's ⋯ menu "
                     + "and choose Snapshot as macro, or make one from Macros…";
@@ -1369,22 +2202,123 @@
             }
             nodes.banner.hidden = !text;
             if (nodes.bannerText.textContent !== text) nodes.bannerText.textContent = text;
-            ["turnOn", "freshPlus", "openMacros"].forEach((name) => {
+            ["freshPlus", "openMacros"].forEach((name) => {
                 nodes[name].hidden = offer.indexOf(name) === -1;
                 nodes[name].disabled = !!this.pending || !view.ready;
             });
         };
 
-        // -- a reply's words and its one action ------------------------------------------- //
+        // -- a message's actions, shown when it is tapped (2026-12-10: "We can make those
+        //    pop up the same way that we do, where you have to tap the message first") -- //
+
+        /** Only the message tapped shows its actions, a reply or one of yours. */
+        Plus.prototype.showsActions = function (row) {
+            return !!row && !row.provisional && row.index === this.opened;
+        };
+
+        Plus.prototype.tappable = function () {
+            return ".bubble";
+        };
 
         Plus.prototype.actions = function (row) {
             const doc = this.doc;
             const bar = make(doc, "div", "actions");
-            const copy = button(doc, "act copy", "Copy", "Copy the reply");
-            copy.dataset.act = "copy";
-            copy.dataset.index = String(row.index);
-            bar.appendChild(copy);
+            const reply = row.role === "assistant";
+            const add = (name, text, title, danger) => {
+                const node = button(doc, "act " + name + (danger ? " danger" : ""), text, title);
+                node.dataset.act = name;
+                node.dataset.index = String(row.index);
+                bar.appendChild(node);
+            };
+            if (reply) {
+                add("continue", "Continue", "Carry this reply on. An earlier reply is carried on in a branch "
+                    + "of its own");
+            }
+            add("branch", "Branch", "A new thread of everything up to and including this message");
+            add("new", "New thread", "Start a new Conversation+ thread");
+            add("copy", "Copy", reply ? "Copy the reply" : "Copy your message");
+            add("delete", "Delete", "Delete this message", true);
+            add("delete_from", "Delete from here", "Delete this message and every one after it", true);
             return bar;
+        };
+
+        /** An action pressed. Delete and Delete from here ask for a second press. */
+        Plus.prototype.doAct = function (name, row, node) {
+            if (name === "copy") return this.copy(row);
+            if (name === "new") return this.newThread();
+            if (name === "continue") return this.command("continue", row, {}, true);
+            if (name === "branch") return this.command("branch", row, {}, true);
+            if (name !== "delete" && name !== "delete_from") return Promise.resolve(false);
+            const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
+            const count = name === "delete" ? 1 : Math.max(messages.length - row.index, 1);
+            if (!node || node.getAttribute("data-armed") !== "1") {
+                if (node) {
+                    const label = node.textContent;
+                    node.setAttribute("data-armed", "1");
+                    node.textContent = count > 1 ? "Delete " + count + "? Press again" : "Delete? Press again";
+                    window.setTimeout(() => {
+                        if (node.getAttribute("data-armed") !== "1") return;
+                        node.removeAttribute("data-armed");
+                        node.textContent = label;
+                    }, 3000);
+                }
+                return Promise.resolve(false);
+            }
+            node.removeAttribute("data-armed");
+            if (name === "delete") return this.command("delete_message", row, {});
+            // The count goes with it, checked against the thread as it is then.
+            return this.command("delete_from", row, {confirm_count: count});
+        };
+
+        /** A command on a message of the thread on screen, against the revision it
+         *  was drawn from. A branch -- asked for, or an earlier reply carried on -- is
+         *  a thread of the room's own, and the room goes to it. */
+        Plus.prototype.command = function (action, row, payload, moves) {
+            const store = this.store();
+            const view = this.view;
+            if (!store || typeof store.envelope !== "function" || !view || !view.conversation) {
+                return Promise.resolve(false);
+            }
+            const about = view.conversation.conversation || {};
+            const revision = about.revision;
+            const envelope = store.envelope(action, {
+                target: {index: row.index, version: row.active},
+                expected_revision: revision === undefined || revision === null ? null
+                    : (typeof revision === "number" ? {kind: "revision", value: revision}
+                        : {kind: "legacy", fingerprint: String(revision)}),
+            });
+            envelope.payload = Object.assign({}, payload || {});
+            const character = String((view.selection && view.selection.character) || "");
+            const here = String((view.selection && view.selection.thread) || "");
+            this.opened = -1;
+            if (this.view) this.render(this.view);
+            return Promise.resolve(store.send(envelope)).then((outcome) => {
+                if (!outcome || !outcome.ok) {
+                    this.tell((outcome && outcome.error && outcome.error.message) || "That could not be done.",
+                              "warn");
+                    return false;
+                }
+                const made = outcome.resulting_conversation || {};
+                const thread = String(made.thread_id || "");
+                if (moves && thread && thread !== here) {
+                    this.plusThreads.add(thread);
+                    keep(ROOM_THREAD_KEY + character, thread);
+                    this.loadPlusThreads(true);
+                    this.tell(action === "branch" ? "A branch of the thread, from that message."
+                        : "Carried on in a branch of its own.", "info");
+                    return Promise.resolve(store.select(String(made.character || character), thread))
+                        .then(() => true);
+                }
+                if (action === "delete_message") this.tell("Deleted.", "info");
+                else if (action === "delete_from") {
+                    const removed = Number(payload && payload.confirm_count) || 1;
+                    this.tell("Deleted " + removed + " message" + (removed === 1 ? "" : "s") + ".", "info");
+                }
+                return true;
+            }).catch((error) => {
+                this.tell(failure(error, "That could not be done."), "warn");
+                return false;
+            });
         };
 
         Plus.prototype.use = function () {
@@ -1411,7 +2345,6 @@
                 return Promise.resolve(store && typeof store.refresh === "function" ? store.refresh() : null)
                     .catch(() => null).then(() => {
                         if (this.view) this.render(this.view);
-                        if (changes.on === true) this.tell("Conversation+ is on for this thread.", "info");
                         return true;
                     });
             }).catch((error) => {
@@ -1422,29 +2355,77 @@
             });
         };
 
-        /** The character's Conversation+ threads, for the ＋ beside them. */
+        /** The character's Conversation+ threads: the room's bank. Asked again when
+         *  `force`, else once a character -- and not again for a few seconds after
+         *  an answer that did not come. */
         Plus.prototype.loadPlusThreads = function (force) {
             const view = this.view;
             const character = String((view && view.selection && view.selection.character) || "");
-            if (!character || (!force && character === this.plusCharacter)) return Promise.resolve(false);
-            this.plusCharacter = character;
+            if (!character || this.plusAsking === character) return Promise.resolve(false);
+            if (!force && (character === this.plusLoaded || Date.now() - this.plusFailed < 5000)) {
+                return Promise.resolve(false);
+            }
+            this.plusAsking = character;
             return api("/threads?character=" + encodeURIComponent(character)).then((found) => {
-                if (this.plusCharacter !== character) return false;
+                if (this.plusAsking === character) this.plusAsking = "";
+                const now = String((this.view && this.view.selection && this.view.selection.character) || "");
+                if (now !== character) return false;
                 this.plusThreads = new Set((found.threads || []).map(String));
+                this.plusListed = Array.isArray(found.listed) ? found.listed
+                    : (found.threads || []).map((id) => ({thread_id: String(id), title: ""}));
+                this.plusLoaded = character;
                 this.headKey = "";
-                if (this.view) this.renderHead(this.view);
+                if (this.view) this.render(this.view);
                 return true;
-            }).catch(() => false);
+            }).catch(() => {
+                if (this.plusAsking === character) this.plusAsking = "";
+                this.plusFailed = Date.now();
+                return false;
+            });
         };
 
-        /** New thread, with Conversation+ on: what a new thread in this workspace is for. */
+        /** Another of the room's threads: the room's alone, LLM Studio's tab left where
+         *  it is -- the two are banks apart. */
+        Plus.prototype.chooseThread = function (thread) {
+            const store = this.store();
+            const view = this.view;
+            if (!store || !view || !thread || thread === (view.selection && view.selection.thread)) return;
+            store.select(String((view.selection && view.selection.character) || ""), thread);
+        };
+
+        /** A new thread, one of Conversation+'s from the start. */
         Plus.prototype.newThread = function () {
-            return Promise.resolve(base.newThread.call(this)).then((made) => {
-                if (!made) return false;
-                const store = this.store();
-                const view = store ? store.snapshot() : null;
-                if (!view || !view.selection || !view.selection.thread) return false;
-                return this.setThread({on: true}, view.selection);
+            const store = this.store();
+            const view = this.view || (store && typeof store.snapshot === "function" ? store.snapshot() : null);
+            const character = String((view && view.selection && view.selection.character) || "");
+            if (!store || !character) {
+                this.tell("Choose who you are talking to in LLM Studio's Conversation first.", "warn");
+                return Promise.resolve(false);
+            }
+            this.tell("Starting a new Conversation+ thread with " + character + "…", "info");
+            return Promise.resolve(store.createThread(character, {plus: true})).then((outcome) => {
+                if (!outcome || !outcome.ok) {
+                    this.tell((outcome && outcome.error && outcome.error.message)
+                        || "A new thread could not be started.", "warn");
+                    return false;
+                }
+                const made = outcome.resulting_conversation || {};
+                const thread = String(made.thread_id || "");
+                if (thread) {
+                    this.plusThreads.add(thread);
+                    keep(ROOM_THREAD_KEY + character, thread);
+                }
+                this.loadPlusThreads(true);
+                this.tell("New Conversation+ thread with " + character + ".", "info");
+                if (this.nodes.input) {
+                    try {
+                        this.nodes.input.focus({preventScroll: true});
+                    } catch (error) { /* fine */ }
+                }
+                return true;
+            }).catch((error) => {
+                this.tell(failure(error, "A new thread could not be started."), "warn");
+                return false;
             });
         };
 
@@ -1610,6 +2591,13 @@
         ".at-row.reference .at-name { font-weight: 500; }",
         ".at-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
         "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
+        // Any message is tapped for its actions here, and the two that lose
+        // something stand apart, in the warning colour once armed.
+        ".bubble { cursor: pointer; }",
+        ".act.danger { margin-left: 4px; }",
+        ".act.danger + .act.danger { margin-left: 0; }",
+        ".act.danger[data-armed=\"1\"] { color: var(--color-orange-600, #c2410c);",
+        "  border-color: var(--color-orange-600, #c2410c); }",
     ].join("\n");
 
     // -- the cards' style: in the room's shadow root, the studio's, and one of each
@@ -1663,6 +2651,56 @@
         "  background: var(--button-secondary-background-fill, transparent); }",
         ".job-act.primary { font-weight: 600; border-color: var(--color-accent, currentColor); }",
         ".job-act:disabled { cursor: default; opacity: 0.5; }",
+        // Again's runs: the pager, and the swipe along what was made.
+        ".job-pager { display: flex; align-items: center; justify-content: center; gap: 8px;",
+        "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); font-variant-numeric: tabular-nums; }",
+        ".job-turn { min-width: 34px; min-height: 28px; padding: 0 10px; font: inherit; font-size: 1.1em;",
+        "  line-height: 1; color: inherit; cursor: pointer; border-radius: 999px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".job-turn:disabled { cursor: default; opacity: 0.35; }",
+        ".job-media { touch-action: pan-y; transition: transform 0.18s ease; }",
+        ".job-media.dragging { transition: none; -webkit-user-select: none; user-select: none; }",
+        // What was made, in a frame its saves and taps belong to.
+        ".job-frame { position: relative; width: fit-content; max-width: 100%; touch-action: manipulation; }",
+        ".job-tap { position: absolute; left: 0; right: 0; top: 0; }",
+        ".job-saves { position: absolute; top: 6px; left: 6px; right: 6px; display: flex;",
+        "  justify-content: space-between; gap: 6px; pointer-events: none; }",
+        ".job-save { pointer-events: auto; min-height: 28px; padding: 2px 10px; font: inherit; font-size: 0.78em;",
+        "  line-height: 1.2; color: #fff; cursor: pointer; border-radius: 999px;",
+        "  border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(0, 0, 0, 0.55); }",
+        ".job-save:disabled { cursor: default; }",
+        "@media (hover: hover) {",
+        "  .job-saves { opacity: 0; transition: opacity 0.15s ease; }",
+        "  .job-frame:hover .job-saves, .job-frame:focus-within .job-saves { opacity: 1; }",
+        "}",
+        "@media (prefers-reduced-motion: reduce) { .job-media, .job-saves { transition: none; } }",
+    ].join("\n");
+
+    // -- the full-screen viewer's style: in its own shadow root ------------------------------ //
+
+    const VIEWER_STYLE = [
+        ".viewer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;",
+        "  background: #000; color: #fff; font: 14px/1.3 system-ui, -apple-system, \"Segoe UI\", sans-serif;",
+        "  user-select: none; -webkit-user-select: none; overflow: hidden; }",
+        ".viewer, .viewer * { box-sizing: border-box; }",
+        ".stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }",
+        ".media { display: block; width: 100%; height: 100%; object-fit: contain; }",
+        ".tap { position: absolute; inset: 0; }",
+        ".corner { position: absolute; z-index: 2; display: flex; gap: 8px;",
+        "  top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }",
+        "button { min-width: 40px; min-height: 40px; padding: 0 14px; font: inherit; color: #fff; cursor: pointer;",
+        "  border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(0, 0, 0, 0.55); }",
+        "button:focus-visible, .scrub:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }",
+        ".close { width: 40px; padding: 0; font-size: 18px; }",
+        ".bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center;",
+        "  gap: 10px; padding: 22px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))",
+        "  max(14px, env(safe-area-inset-left)); background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.75)); }",
+        ".viewer[data-bar=\"hidden\"] .bar { display: none; }",
+        ".play, .sound { width: 44px; padding: 0; font-size: 16px; }",
+        ".time { flex: 0 0 auto; font-size: 0.9em; font-variant-numeric: tabular-nums; }",
+        ".scrub { flex: 1 1 auto; min-width: 60px; height: 28px; margin: 0; cursor: pointer;",
+        "  accent-color: var(--color-accent, #fff); }",
     ].join("\n");
 
     // -- the macros manager ---------------------------------------------------------------- //
@@ -1740,10 +2778,12 @@
             const row = docMake("div", "mc-plus-macro");
             const words = docMake("div", "mc-plus-macro-words");
             words.appendChild(docMake("b", "mc-plus-macro-name", "@" + macro.name));
-            const facts = [macro.family_label, macro.kind_label, macro.target_label].filter(Boolean).join(" · ");
+            const facts = [macro.family_label, macro.kind_label, macro.via, macro.target_label]
+                .filter(Boolean).join(" · ");
             words.appendChild(docMake("span", "mc-plus-macro-facts", facts));
             if (macro.label) words.appendChild(docMake("span", "mc-plus-macro-label", macro.label));
             const extras = [];
+            if (macro.reference) extras.push(macro.reference);
             if (macro.prompt && macro.prompt.mode === "fixed") extras.push("Fixed prompt");
             if (macro.size) {
                 extras.push(macro.size.mode === "picture" ? "Its picture's shape at " + macro.size.width
@@ -2174,8 +3214,8 @@
             if (!sheet.closed) sheet.say(failure(error, "The snapshot could not be taken again."), "warn");
             return null;
         });
-        const form = macroForm(macro, [macro.family_label, macro.target_label + (macro.stitch ? " with ImageStitch" : "")]
-            .filter(Boolean), {retake});
+        const form = macroForm(macro, [macro.family_label, macro.target_label
+            + (macro.stitch ? " with ImageStitch" : ""), macro.reference].filter(Boolean), {retake});
         let saving = false;
         const save = () => {
             if (saving) return Promise.resolve(false);
@@ -2249,8 +3289,9 @@
         const item = docButton("forge-assistant-menu-item forge-assistant-plus-switch", "Conversation+");
         item.setAttribute("role", "menuitemcheckbox");
         item.setAttribute("aria-checked", String(on));
-        item.title = on ? "Stop the model making pictures and videos in this thread"
-            : "Let the model make pictures and videos in this thread with your macros";
+        item.title = on ? "Make this thread an ordinary conversation again, listed in LLM Studio's Conversation"
+            : "Let the model make pictures and videos in this thread with your macros: it is listed in "
+                + "Conversation+ from then on, apart from LLM Studio's Conversation";
         item.addEventListener("click", () => {
             if (typeof shell.closeMenu === "function") shell.closeMenu();
             setThreadPlus({character: selection.character, thread: selection.thread}, !on, shell);
@@ -2270,8 +3311,8 @@
                 const store = theStore();
                 return Promise.resolve(store && typeof store.refresh === "function" ? store.refresh() : null)
                     .catch(() => null).then(() => {
-                        say(on ? "Conversation+ is on for this thread." : "Conversation+ is off for this thread.",
-                            "info");
+                        say(on ? "Conversation+ is on: this thread is one of Conversation+'s now."
+                            : "Conversation+ is off: this thread is an ordinary conversation again.", "info");
                         return true;
                     });
             }).catch((error) => {
@@ -2349,7 +3390,8 @@
 
     function saveSnapshot(sheet, found) {
         const facts = [found.model_label, found.family_label,
-                       found.target_label + (found.stitch ? " with ImageStitch: an edit" : "")].filter(Boolean);
+                       found.target_label + (found.stitch ? " with ImageStitch: a reference to image" : ""),
+                       found.reference].filter(Boolean);
         const form = macroForm({name: found.name, label: "", kinds: found.kinds, kind: found.kind,
                                 prompt: {mode: "model", text: found.prompt || ""}, size: found.size
                                     ? {width: found.size.width, height: found.size.height, mode: "fixed"} : null,
@@ -2410,6 +3452,13 @@
         return plus;
     }
 
+    /** The room's store: Conversation+'s own bank of threads (forge_assistant_store.js's
+     *  `plusStore`), else the page's. */
+    function roomStore() {
+        if (typeof NS.plusStore === "function") return NS.plusStore();
+        return theStore();
+    }
+
     /** Open the room once it is on the page, and again if Gradio drew it anew. */
     function look() {
         const room = document.getElementById(ROOM_ID)
@@ -2422,7 +3471,7 @@
         if (plus && plus.room === room && plus.root) return true;
         const Plus = plusClass();
         if (!Plus) return false;
-        if (!plus) plus = new Plus(null);
+        if (!plus) plus = new Plus(roomStore());
         try {
             return plus.open(room);
         } catch (error) {
@@ -2468,5 +3517,10 @@
         loadCatalog,
         macroNamed,
         ROOM_ID,
+        // A double tap shows a picture or a video full screen (`openViewer`); the
+        // studio's own pictures are given the same.
+        fullScreen: openViewer,
+        whenDoubleTapped: (node, open) => onTaps(node, {double: open}),
+        viewing: () => viewing,
     };
 })();

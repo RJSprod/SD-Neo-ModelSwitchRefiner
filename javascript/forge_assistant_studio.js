@@ -476,7 +476,7 @@
             if (!drop || !this.view) return;
             const shell = NS.shell;
             if (shell && typeof shell.dropAttachment === "function") {
-                shell.dropAttachment(conversationKey(this.view));
+                shell.dropAttachment(conversationKey(this.view), this.store());
             }
         });
         // The transcript: a tap on a reply shows its actions; a press on an
@@ -534,12 +534,27 @@
         this.renderPictures(view);
     };
 
+    /** The threads the head lists: the character's own, Conversation+'s left out
+     *  -- they are a bank of their own, listed in its room (2026-12-10: "The
+     *  Conversation+ threads should be a separate bank") -- but the one this view
+     *  is on, whatever it is. */
+    Studio.prototype.threadList = function (view, selected) {
+        const conversation = view.conversation || {};
+        const threads = Array.isArray(conversation.threads) ? conversation.threads : [];
+        return threads.filter((thread) => !thread.plus || String(thread.thread_id || "") === selected);
+    };
+
+    /** What the head's list says when it lists nothing. */
+    Studio.prototype.noThreads = function () {
+        return "No threads yet";
+    };
+
     Studio.prototype.renderHead = function (view) {
         const conversation = view.conversation || {};
         const about = conversation.conversation || {};
         const character = String(about.character || (view.selection && view.selection.character) || "");
-        const threads = Array.isArray(conversation.threads) ? conversation.threads : [];
         const selected = String((view.selection && view.selection.thread) || "");
+        const threads = this.threadList(view, selected);
         const key = JSON.stringify([character, selected,
                                     threads.map((thread) => [thread.thread_id, thread.title])]);
         const nodes = this.nodes;
@@ -554,7 +569,7 @@
                 listed.unshift({thread_id: selected, title: about.title || "This thread"});
             }
             if (!listed.length) {
-                const none = make(this.doc, "option", "", "No threads yet");
+                const none = make(this.doc, "option", "", this.noThreads());
                 none.value = "";
                 select.appendChild(none);
             }
@@ -626,8 +641,7 @@
             });
             const wanted = [];
             rows.forEach((row) => {
-                const acts = row.role === "assistant" && !row.provisional
-                    && (row.index === newest || row.index === this.opened);
+                const acts = this.showsActions(row, newest);
                 const key = stamp + row.index + ":" + (row.active || 0) + ":"
                     + (row.provisional ? "p" : "s") + ":" + (acts ? "a" : "-");
                 let node = existing.get(key);
@@ -841,10 +855,34 @@
         image.alt = "Attached picture";
         image.addEventListener("error", missing);
         figure.appendChild(image);
+        // A double tap shows it full screen, as a macro's picture is
+        // (forge_assistant_plus.js, `fullScreen`).
+        const plus = NS.plus;
+        if (plus && typeof plus.whenDoubleTapped === "function" && typeof plus.fullScreen === "function") {
+            plus.whenDoubleTapped(figure, () => plus.fullScreen(image));
+        }
         store.picture(attachment.url).then((made) => {
             if (image.parentNode) image.src = made;
         }, missing);
         return figure;
+    };
+
+    /** Whether a message shows its actions: the newest finished reply, and an
+     *  older one the reader tapped. */
+    Studio.prototype.showsActions = function (row, newest) {
+        return row.role === "assistant" && !row.provisional
+            && (row.index === newest || row.index === this.opened);
+    };
+
+    /** What a tap opens the actions of: a reply. */
+    Studio.prototype.tappable = function () {
+        return ".bubble.reply";
+    };
+
+    /** An action pressed: Copy, Use or Use & Generate. */
+    Studio.prototype.doAct = function (name, row) {
+        if (name === "copy") return this.copy(row);
+        return this.use(row, name === "go");
     };
 
     Studio.prototype.actions = function (row) {
@@ -864,8 +902,9 @@
         return bar;
     };
 
-    /** A tap in the transcript: an action pressed, or a reply tapped to show
-     *  its actions (and tapped again to put them away). */
+    /** A tap in the transcript: an action pressed, or a message tapped to show
+     *  its actions (and tapped again to put them away): a reply here, any
+     *  message in Conversation+'s room (`tappable`). */
     Studio.prototype.tapTranscript = function (event) {
         const target = event.target;
         if (!target || typeof target.closest !== "function") return;
@@ -874,12 +913,11 @@
             const index = Number(act.dataset.index);
             const row = this.rowAt(index);
             if (!row) return;
-            if (act.dataset.act === "copy") this.copy(row);
-            else this.use(row, act.dataset.act === "go");
+            this.doAct(act.dataset.act, row, act);
             return;
         }
         if (target.closest("summary, a, button, img, figure, .jobs")) return;
-        const bubble = target.closest(".bubble.reply");
+        const bubble = target.closest(this.tappable());
         if (!bubble) return;
         const index = Number(bubble.dataset.index);
         this.opened = this.opened === index ? -1 : index;
@@ -1106,9 +1144,7 @@
             return;
         }
         if (!view.selection || !view.selection.thread) {
-            this.say(view.characters && view.characters.length
-                ? "Pick a conversation in LLM Studio, or start a new thread."
-                : "No conversations yet. Start one in LLM Studio.", "info");
+            this.say(this.noThreadLine(view), "info");
             return;
         }
         if (!view.conversation) {
@@ -1116,6 +1152,13 @@
             return;
         }
         this.say(view.unanswered ? "Your last message has no reply." : "", "info");
+    };
+
+    /** What the line says while no thread is open. */
+    Studio.prototype.noThreadLine = function (view) {
+        return view.characters && view.characters.length
+            ? "Pick a conversation in LLM Studio, or start a new thread."
+            : "No conversations yet. Start one in LLM Studio.";
     };
 
     // -- the composer ------------------------------------------------------------ //
@@ -1683,7 +1726,7 @@
         "  font-size: 0.9em; border-radius: 999px; background: transparent;",
         "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4)); }",
         "@media (prefers-reduced-motion: reduce) { .forge-assistant-saw-mark { transition: none; } }",
-        ".picture { margin: 0.4em 0 0; } .picture img { display: block; max-width: 100%;",
+        ".picture { margin: 0.4em 0 0; touch-action: manipulation; } .picture img { display: block; max-width: 100%;",
         "  max-height: 14em; border-radius: 0.6em; }",
         ".picture.missing .note { opacity: 0.7; font-size: 0.9em; }",
         ".actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 0.5em; }",

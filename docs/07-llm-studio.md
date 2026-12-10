@@ -7917,6 +7917,22 @@ whether to make something…* on the status line while it is asked. A reply that
 nothing though something was asked keeps why (`plus_note`), which the snapshot carries
 beside its jobs. A thread with the switch off is still built exactly as before.
 
+**Conversation+'s threads, a bank of their own (10 December 2026).** "The Conversation+
+threads should be a separate bank" (docs/28 §19.4). In LLM Studio's files:
+
+- `mc_llm_chat_panel.py`: the Conversation pop-up's Threads list (`_threads`, its search
+  included) and Favourites (`_favourites_of_everyone`) leave Conversation+'s threads out.
+  A page built with the tab remembering one opens the newest of the character's own
+  instead and remembers that (`build`), and choosing the character does the same
+  (`_select_character`).
+- `mc_llm_conversation_service.py`: `threads` says which are Conversation+'s (`plus`),
+  and `create_thread` with `payload.plus` true (a boolean, or refused as before) makes a
+  thread that is Conversation+'s from the start (`_plus_from_the_start`).
+
+A thread becomes Conversation+'s, and leaves these lists, when a message names one of
+your macros (`mc_plus.adopt`, unchanged) or its switch is turned on in the Forge
+Assistant's ⋯ menu.
+
 ## 68. @media, a video seen once, and what the character saw (9 December 2026)
 
 > "I need a new tool, something like @media where I can see a list of media, that

@@ -218,8 +218,16 @@ def build() -> dict:
     # panel opens on the thread it was left on, and a list that starts empty
     # reads as "you have no threads" rather than as "pick a character".
     initial_threads = _threads(who)
-    initial_thread = prefs.get("thread") or (initial_threads[0].identifier if initial_threads
-                                             else "")
+    remembered = str(prefs.get("thread") or "")
+    # A Conversation+ thread is its room's (a bank of its own): the tab opens on one
+    # of its own instead, and remembers it, so the Forge Assistant's panel, seeded
+    # from what the tab remembers, opens on the same.
+    moved_off = bool(remembered) and remembered in _plus_threads(who)
+    if moved_off:
+        remembered = ""
+    initial_thread = remembered or (initial_threads[0].identifier if initial_threads else "")
+    if moved_off:
+        _selected(who, initial_thread)
     initial_persona = _persona()
     opened = _load(who, initial_thread)
     initial_rows, initial_map = _view(opened)
@@ -1891,7 +1899,9 @@ button's words with it (the Lobe trap)."""
 def _threads(who: str, filter_text: str = "") -> list:
     """The character's threads: starred first, then the rest, each most recent first.
 
-    ``ChatStore.listing``'s order; the search matches the title alone.
+    ``ChatStore.listing``'s order; the search matches the title alone. Conversation+'s
+    threads are a bank of their own, listed in its room and left out here (2026-12-10:
+    "The Conversation+ threads should be a separate bank").
     """
     if not who:
         return []
@@ -1901,7 +1911,20 @@ def _threads(who: str, filter_text: str = "") -> list:
         logger.debug("Model Chain: could not list threads", exc_info=True)
         return []
     needle = (filter_text or "").strip().casefold()
-    return [info for info in listing if not needle or needle in info.title.casefold()]
+    plus = _plus_threads(who)
+    return [info for info in listing
+            if info.identifier not in plus and (not needle or needle in info.title.casefold())]
+
+
+def _plus_threads(who: str) -> set:
+    """The ids of ``who``'s Conversation+ threads; none when they cannot be read."""
+    try:
+        import mc_plus
+
+        return set(mc_plus.threads_of(who))
+    except Exception:
+        logger.debug("Model Chain: could not read which threads are Conversation+'s", exc_info=True)
+        return set()
 
 
 def _thread_meta(who: str, info, current: bool, with_who: bool) -> str:
@@ -1968,7 +1991,9 @@ def _favourites_of_everyone() -> list:
     found = []
     for name in _character_choices():
         try:
-            found.extend((name, info) for info in _chats().favourites(name))
+            plus = _plus_threads(name)
+            found.extend((name, info) for info in _chats().favourites(name)
+                         if info.identifier not in plus)
         except Exception:
             logger.debug("Model Chain: could not read a character's starred threads",
                          exc_info=True)
@@ -5156,6 +5181,8 @@ def _select_character(who, filter_text, typed=""):
     identifier = choices[0].identifier if choices else ""
     remembered = mc_llm_state.preferences()
     wanted = str(remembered.get("thread") or "")
+    if wanted and wanted in _plus_threads(who):
+        wanted = ""
     if who and wanted and remembered.get("character") == who:
         try:
             if _chats().path_for(who, wanted).is_file():
