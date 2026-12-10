@@ -39,6 +39,9 @@ ASSISTANT = "assistant"
 SHOWN_AS = ("look", "again", "description")
 """How a turn's video may have reached the model: see :attr:`Message.shown_as`."""
 
+MAX_PICTURES = 8
+"""The most pictures one message carries: its first and :attr:`Message.more_images`."""
+
 # What a chat is called before anything has been said in it.
 UNTITLED = "New chat"
 
@@ -91,6 +94,15 @@ class Message:
     prompt the model wrote for it, without the macro's literals (the extension's
     ``mc_llm_media.made_by``). Kept with the turn when it is sent, so every prompt
     the thread builds says the same about it; ``None`` for anything else."""
+    more_images: list = field(default_factory=list)
+    """This turn's second and later pictures, in the order they were attached:
+    ``{path, name}`` each -- and ``made_from`` when a macro made it -- kept on disk
+    as the first is (:attr:`image_path`). Only a turn whose first picture is a still
+    on disk has more: a video goes alone, and an old chat's inline picture is one.
+    At most :data:`MAX_PICTURES` with the first."""
+    more_urls: list = field(default_factory=list, repr=False, compare=False)
+    """The second and later pictures read back for a request, as :attr:`image` is
+    for the first: never written."""
 
     @property
     def text(self) -> str:
@@ -122,6 +134,19 @@ class Message:
         """Whether this turn carries a still, wherever it is being kept."""
         return bool(self.image_path or self.image)
 
+    @property
+    def records(self) -> list:
+        """Every picture this turn keeps on disk, first to last: :attr:`image_path`,
+        then :attr:`more_images`'."""
+        if not self.image_path:
+            return []
+        return [self.image_path] + [entry["path"] for entry in self.more_images]
+
+    @property
+    def picture_count(self) -> int:
+        """How many pictures this turn carries, wherever they are kept."""
+        return (1 + len(self.more_images)) if self.attached else 0
+
     def to_dict(self) -> dict:
         written = {"role": self.role, "versions": list(self.versions), "active": self.active,
                    "image_name": self.image_name}
@@ -139,6 +164,11 @@ class Message:
         made = made_from_of(self.made_from)
         if made is not None:
             written["made_from"] = made
+        # Written only when there are more, so a chat of one picture a message keeps
+        # the exact shape it had -- and an older extension reads its first picture.
+        more = more_images_of(self.more_images) if self.image_path else []
+        if more:
+            written["more_images"] = more
         return written
 
     @classmethod
@@ -152,12 +182,14 @@ class Message:
         active = active if isinstance(active, int) and 0 <= active < len(versions) else 0
         role = ASSISTANT if str(data.get("role")) == ASSISTANT else USER
         shown_as = str(data.get("shown_as", "") or "")
+        image_path = str(data.get("image_path", ""))
         return cls(role=role, versions=versions, active=active,
-                   image_path=str(data.get("image_path", "")),
+                   image_path=image_path,
                    image=str(data.get("image", "")),
                    image_name=str(data.get("image_name", "")),
                    shown_as=shown_as if shown_as in SHOWN_AS else "",
-                   made_from=made_from_of(data.get("made_from")))
+                   made_from=made_from_of(data.get("made_from")),
+                   more_images=more_images_of(data.get("more_images")) if image_path else [])
 
 
 MADE_FROM_PROMPT = 6000
@@ -177,6 +209,30 @@ def made_from_of(value) -> dict | None:
     return {"word": word[:24] if isinstance(word, str) else "",
             "macro": macro[:64] if isinstance(macro, str) else "",
             "prompt": prompt.strip()[:MADE_FROM_PROMPT]}
+
+
+def more_images_of(value) -> list:
+    """``value`` as :attr:`Message.more_images` keeps it: ``{path, name}`` -- and
+    ``made_from`` when there is one -- for each entry with a path, at most
+    :data:`MAX_PICTURES` less one, the first picture's."""
+    if not isinstance(value, list):
+        return []
+    kept = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            continue
+        path = entry.get("path")
+        if not isinstance(path, str) or not path.strip():
+            continue
+        name = entry.get("name")
+        item = {"path": path, "name": name if isinstance(name, str) else ""}
+        made = made_from_of(entry.get("made_from"))
+        if made is not None:
+            item["made_from"] = made
+        kept.append(item)
+        if len(kept) >= MAX_PICTURES - 1:
+            break
+    return kept
 
 
 def _revision_of(data: dict) -> tuple[int, bool]:
@@ -283,11 +339,13 @@ class Conversation:
     # ── editing ──────────────────────────────────────────────────────────────
 
     def append(self, role: str, text: str = "", image: str = "", image_name: str = "",
-               image_path: str = "", shown_as: str = "", made_from=None) -> Message:
+               image_path: str = "", shown_as: str = "", made_from=None,
+               more_images=None) -> Message:
         message = Message(role=role, versions=[text], image=image, image_name=image_name,
                           image_path=image_path,
                           shown_as=shown_as if shown_as in SHOWN_AS else "",
-                          made_from=made_from_of(made_from))
+                          made_from=made_from_of(made_from),
+                          more_images=more_images_of(more_images) if image_path else [])
         self.messages.append(message)
         self.retitle()
         return message

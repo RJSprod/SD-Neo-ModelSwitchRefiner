@@ -2374,6 +2374,13 @@
             act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
         } else if (isOver(job) && job.state !== "gone" && !job.starting) {
             act("again", "Again", "Run it once more, with the prompt it ran");
+            // A new prompt from the same place in the conversation, with a new seed
+            // (2026-12-10: "I want for the exact same message to generate a brand new
+            // prompt"): the conversation is set aside for that moment and brought back.
+            if (canReroll(job)) {
+                act("reroll", "Re-roll prompt", "Write its prompt again from the same place in the "
+                    + "conversation, with a new seed, and run it. The conversation is read again after.");
+            }
         }
         if (acts.firstChild) card.appendChild(acts);
         return card;
@@ -2576,13 +2583,18 @@
         });
     };
 
-    /** A Forge run's progress and live preview, painted into its card in place. */
+    /** A Forge run's progress and live preview, painted into its card in place -- and a
+     *  WanGP video's, or a re-rolled prompt's reading, from the job's own `progress`. */
     Cards.prototype.paintLive = function (id) {
         const entry = this.drawnCards.get(id);
         const card = entry && entry.node;
         if (!card) return;
         const live = this.live.get(id);
         const job = this.jobs.get(id);
+        if (job && job.progress && !isOver(job)) {
+            this.paintProgress(card, job);
+            return;
+        }
         const running = !!job && job.state === "running";
         const meter = card.querySelector(".job-meter");
         const media = card.querySelector(".job-media");
@@ -2615,6 +2627,23 @@
         }
     };
 
+    /** A job's own progress in its card: the bar filled to its share -- or moving, while
+     *  only the time is known -- and the line that says how far. */
+    Cards.prototype.paintProgress = function (card, job) {
+        const progress = job.progress || {};
+        const meter = card.querySelector(".job-meter");
+        if (meter) {
+            const known = typeof progress.fraction === "number";
+            meter.hidden = false;
+            meter.classList.toggle("waiting", !known);
+            const width = known ? Math.round(Math.min(Math.max(progress.fraction, 0), 1) * 1000) / 10 + "%" : "";
+            if (meter.firstChild.style.width !== width) meter.firstChild.style.width = width;
+        }
+        const state = card.querySelector(".job-state");
+        const text = progressWords(job);
+        if (state && text && state.textContent !== text) state.textContent = text;
+    };
+
     /** Run, Not now, Cancel or Again, pressed on a card. */
     Cards.prototype.act = function (id, action) {
         const job = this.jobs.get(id);
@@ -2633,7 +2662,7 @@
         return api("/jobs/" + encodeURIComponent(id) + "/" + action, {json: body}).then((found) => {
             if (action === "run") this.edits.delete(id);
             if (found && found.job) this.mergeJob(found.job);
-            if (action === "again" && found && found.job && found.job.id) {
+            if ((action === "again" || action === "reroll") && found && found.job && found.job.id) {
                 // A run of the same call: shown on its card at once, before the
                 // reply is read again with it.
                 const call = String(found.job.call || job.call || id);
@@ -2641,9 +2670,9 @@
                 if (added.indexOf(found.job.id) === -1) added.push(found.job.id);
                 this.added.set(call, added);
             }
-            if (action === "again" || action === "dismiss") this.afterJob();
+            if (action === "again" || action === "reroll" || action === "dismiss") this.afterJob();
             this.paint();
-            if ((action === "again" || action === "run") && this.view) {
+            if ((action === "again" || action === "reroll" || action === "run") && this.view) {
                 this.busyByKey.set(viewKey(this.view), true);
                 this.schedule();
             }
@@ -2688,10 +2717,40 @@
         return line;
     }
 
-    /** What a card was drawn from: a card is made again when this changes. */
+    /** Whether a job's prompt can be written again: one the model wrote, not a fixed one. */
+    function canReroll(job) {
+        return !!job && !job.fixed && job.wrote !== "fixed";
+    }
+
+    /** A time as a clock: "0:42", "12:05". */
+    function clock(seconds) {
+        const whole = Math.max(Math.round(Number(seconds) || 0), 0);
+        return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+    }
+
+    /** What a job's progress says on its card: a re-roll's own line while its prompt is
+     *  written again; WanGP's steps, its status, the share and the time otherwise --
+     *  "Step 12 of 30 · Denoising · 40% · 0:42, about 1:03 left". */
+    function progressWords(job) {
+        const progress = (job && job.progress) || {};
+        if (job.state === "writing") return String(job.status || "");
+        const parts = [];
+        if (progress.steps) parts.push("Step " + progress.step + " of " + progress.steps);
+        if (progress.text) parts.push(String(progress.text));
+        if (typeof progress.fraction === "number") parts.push(Math.round(progress.fraction * 100) + "%");
+        if (typeof progress.elapsed === "number") {
+            parts.push(clock(progress.elapsed) + (typeof progress.left === "number"
+                ? ", about " + clock(progress.left) + " left" : ""));
+        }
+        return parts.length ? parts.join(" \u00b7 ") : String(job.status || "");
+    }
+
+    /** What a card was drawn from: a card is made again when this changes. Its progress,
+     *  and the line that goes with it, are painted into the card it has (`paintLive`). */
     function cardKey(job) {
         const literals = literalsOf(job);
-        return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.status || "", job.error || "",
+        return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.progress ? "" : job.status || "",
+                               job.error || "",
                                job.prompt || "", job.note || "", literals.positive, literals.negative,
                                batchWords(job), (job.outputs || []).map((output) => output.url || "")]);
     }
@@ -3679,6 +3738,10 @@
         ".job-meter { position: relative; height: 3px; border-radius: 3px; overflow: hidden;",
         "  background: var(--border-color-primary, transparent); }",
         ".job-fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",
+        // Only the time is known (a WanGP that reports no steps): a short bar that moves.
+        ".job-meter.waiting .job-fill { width: 30%; animation: mc-plus-meter 1.6s ease-in-out infinite; }",
+        "@keyframes mc-plus-meter { from { transform: translateX(-100%); } to { transform: translateX(340%); } }",
+        "@media (prefers-reduced-motion: reduce) { .job-meter.waiting .job-fill { animation: none; } }",
         ".job-error { font-size: 0.88em; color: var(--color-orange-600, inherit); }",
         ".job-acts { display: flex; flex-wrap: wrap; gap: 6px; }",
         ".job-act { min-height: 30px; padding: 2px 14px; font: inherit; font-size: 0.9em; color: inherit;",
@@ -3894,7 +3957,12 @@
                 extras.push(macro.size.mode === "picture" ? "Its picture's shape at " + macro.size.width
                     + "×" + macro.size.height + "'s area" : macro.size.width + "×" + macro.size.height);
             }
-            if (macro.loras && macro.loras.length) extras.push(macro.loras.length + " LoRA" + (macro.loras.length === 1 ? "" : "s"));
+            if (macro.loras && macro.loras.length) {
+                // "2 LoRAs, 1 scheduled": a WanGP LoRA whose strength changes by phase or step.
+                const scheduled = macro.loras.filter((item) => /[,;:]/.test(String(item.multiplier || ""))).length;
+                extras.push(macro.loras.length + " LoRA" + (macro.loras.length === 1 ? "" : "s")
+                    + (scheduled ? ", " + scheduled + " scheduled" : ""));
+            }
             const literal = macro.literals || {};
             const sides = [literal.positive ? "in front" : "", literal.negative ? "after" : ""].filter(Boolean);
             if (sides.length) extras.push("Literal " + sides.join(" and "));
@@ -4182,13 +4250,29 @@
             loraName.value = String((item && item.name) || "");
             loraName.placeholder = "LoRA name, as its tag writes it";
             loraName.setAttribute("aria-label", "LoRA name");
-            const weight = docMake("input", "mc-plus-number mc-plus-lora-weight");
-            weight.type = "number";
-            weight.step = "0.05";
-            weight.min = "-10";
-            weight.max = "10";
-            weight.value = String(item && item.weight !== undefined ? item.weight : 1);
-            weight.setAttribute("aria-label", "Weight");
+            // A WanGP LoRA's strength is WanGP's own token: one number, or a schedule --
+            // a strength per guidance phase (1;0.5), per step (1,0.8,0.6), per step in each
+            // phase (1,0.8;0.7,0.5) -- as the user's WanGP plugin writes it.
+            const scheduled = model.target === "wangp";
+            const weight = docMake("input", "mc-plus-number mc-plus-lora-weight"
+                + (scheduled ? " mc-plus-lora-schedule" : ""));
+            if (scheduled) {
+                weight.type = "text";
+                weight.spellcheck = false;
+                weight.value = String(item && item.multiplier ? item.multiplier
+                    : item && item.weight !== undefined ? item.weight : 1);
+                weight.placeholder = "1, or 1;0.5, or 1,0.8,0.6";
+                weight.title = "One strength, or WanGP's schedule: 1;0.5 a strength per phase, "
+                    + "1,0.8,0.6 one per step, 1,0.8;0.7,0.5 per step in each phase";
+                weight.setAttribute("aria-label", "Strength or schedule");
+            } else {
+                weight.type = "number";
+                weight.step = "0.05";
+                weight.min = "-10";
+                weight.max = "10";
+                weight.value = String(item && item.weight !== undefined ? item.weight : 1);
+                weight.setAttribute("aria-label", "Weight");
+            }
             const drop = docButton("mc-plus-lora-drop", "Remove", "Take this LoRA out");
             drop.addEventListener("click", () => {
                 row.parentNode.removeChild(row);
@@ -4239,8 +4323,17 @@
             const items = [];
             Array.prototype.forEach.call(loras.querySelectorAll(".mc-plus-lora"), (row) => {
                 const loraName = row.querySelector(".mc-plus-lora-name").value.trim();
-                const weight = Number(row.querySelector(".mc-plus-lora-weight").value);
-                if (loraName) items.push({name: loraName, weight: isFinite(weight) ? weight : 1});
+                const field = row.querySelector(".mc-plus-lora-weight");
+                if (!loraName) return;
+                if (field.classList.contains("mc-plus-lora-schedule")) {
+                    // Kept as written; the server reads it as WanGP does and says when it cannot.
+                    const token = field.value.replace(/\s+/g, "") || "1";
+                    const first = Number(token.split(/[,;:]/)[0]);
+                    items.push({name: loraName, weight: isFinite(first) ? first : 1, multiplier: token});
+                } else {
+                    const weight = Number(field.value);
+                    items.push({name: loraName, weight: isFinite(weight) ? weight : 1});
+                }
             });
             const body = {
                 name: name.value.trim().replace(/^@/, "").toLowerCase(),

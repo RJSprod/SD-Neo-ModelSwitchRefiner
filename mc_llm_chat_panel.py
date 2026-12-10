@@ -2253,6 +2253,13 @@ def _body(message, meta: str = "", thinking: str = "", live: bool = False,
                  # transcript that has lost a picture the file still holds.
                  else f'<img src="{message.image}" alt="{ui.escape(message.image_name or "attached image")}"'
                       f' class="mc-llm-attached">')
+        more = [entry for entry in getattr(message, "more_images", None) or ()
+                if isinstance(entry, dict) and entry.get("path")] if message.image_path else []
+        if more:
+            # A message of several pictures: each, side by side, first to last.
+            shown = ('<div class="mc-llm-attached-many">' + shown + "".join(
+                mc_llm_attachments.markup(entry["path"], str(entry.get("name") or ""))
+                for entry in more) + "</div>")
         body = f"{shown}\n\n{body}" if body else shown
     folded = _folded_thinking(thinking, live)
     if folded:
@@ -4475,7 +4482,8 @@ def _cache_status(who, identifier):
         yield gr.update()
         return
     found = cache_update.progress(name)
-    yield ui.updating(cache_update.line(found), progress=_reading_share(found))
+    yield ui.updating(cache_update.line(found, cache_update.lead(name)),
+                      progress=_reading_share(found))
     shown = found
     quiet_since = said = time.monotonic()
     while cache_update.pending(name) and time.monotonic() - quiet_since < cache_update.WAIT_LIMIT:
@@ -4489,7 +4497,8 @@ def _cache_status(who, identifier):
             quiet_since = now
             if now - said >= cache_update.TELL_EVERY:
                 shown, said = found, now
-                yield ui.updating(cache_update.line(found), progress=_reading_share(found))
+                yield ui.updating(cache_update.line(found, cache_update.lead(name)),
+                                  progress=_reading_share(found))
     yield gr.update() if _replying(who, identifier) else ui.notice("Ready.")
 
 
@@ -5514,6 +5523,11 @@ def _commit_edit(who, identifier, index, text, picture, revision=None):
         # A video's message, its chip still showing the clip's contact sheet:
         # the clip stays. Replaced by a picture of its sheet it would be gone.
         shown = False
+    if shown and picture is not None and getattr(message, "more_images", None) \
+            and _same_as_kept(message.image_path, picture):
+        # A message of several pictures, its chip still showing the first: they all
+        # stay. Replaced, the chip's one picture would be the message's only one.
+        shown = False
     if shown:
         payload["image_action"] = service.REMOVE if picture is None else service.REPLACE
         if picture is not None:
@@ -5540,19 +5554,31 @@ def _shows_its_clip(message, picture) -> bool:
 
         if not mc_llm_video.is_video(message):
             return False
+    except Exception:
+        logger.debug("Model Chain: could not compare the edit's picture with its clip",
+                     exc_info=True)
+        return False
+    return _same_as_kept(getattr(message, "image_path", "") or "", picture)
+
+
+def _same_as_kept(record: str, picture) -> bool:
+    """Whether ``picture`` -- the edit chip's -- is the picture kept as ``record``,
+    pixel for pixel: the chip was given the kept file as it is, and Gradio hands
+    back what it was given."""
+    try:
         from PIL import Image, ImageChops
 
-        found = mc_llm_attachments.locate(getattr(message, "image_path", "") or "")
+        found = mc_llm_attachments.locate(record or "")
         if found is None:
             return False
         with Image.open(found) as opened:
-            sheet = opened.convert("RGB")
+            kept = opened.convert("RGB")
         shown = picture.convert("RGB")
-        if sheet.size != shown.size:
+        if kept.size != shown.size:
             return False
-        return ImageChops.difference(sheet, shown).getbbox() is None
+        return ImageChops.difference(kept, shown).getbbox() is None
     except Exception:
-        logger.debug("Model Chain: could not compare the edit's picture with its clip",
+        logger.debug("Model Chain: could not compare the edit's picture with the kept one",
                      exc_info=True)
         return False
 
@@ -6125,6 +6151,12 @@ def _read_back(message, how):
         message.image = mc_llm_video.request_url(message.image_path, how)
         return how
     message.image = mc_llm_attachments.data_url(message.image_path)
+    # A message's second and later pictures go with its first (Message.more_images);
+    # one whose file is gone is left out, as the first would be.
+    more = [mc_llm_attachments.data_url(entry.get("path") or "")
+            for entry in (getattr(message, "more_images", None) or ())
+            if isinstance(entry, dict)] if message.image else []
+    message.more_urls = [url for url in more if url]
     return how
 
 

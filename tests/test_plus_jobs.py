@@ -596,6 +596,10 @@ class TestThePromptWrittenAgain:
     def test_what_the_model_puts_round_a_prompt_is_taken_off(self):
         assert jobs.clean_prompt('Prompt: "a cat on a mat"', False) == "a cat on a mat"
         assert jobs.clean_prompt('<macro name="x">  a dog </macro>', False) == "a dog"
+        # A call with nothing in it is no prompt, and markup is never one.
+        assert jobs.clean_prompt('<macro name="x"></macro>', False) == ""
+        assert jobs.clean_prompt('A dog. <macro name="x"/>', False) == "A dog."
+        assert jobs.clean_prompt("a dog</macro>", False) == "a dog"
         assert jobs.clean_prompt("```\nline one\nline two\n```", False) == "line one\nline two"
         assert jobs.clean_prompt("Final prompt: one\n\ntwo", True) == "one two"
         assert jobs.clean_prompt("“curly”", False) == "curly"
@@ -731,7 +735,8 @@ class TestAWanGPJob:
                                  "model": "ltx23"}
         assert sent["prompt"] == "it walks" and sent["size"] == {"width": 832, "height": 480}
         assert sent["images"]["start"].size == (64, 64) and "end" not in sent["images"]
-        assert sent["loras"] == [{"name": "Slow", "weight": 1.0}]
+        # Not the snapshot's own LoRAs, so every one goes with its token (2026-12-10).
+        assert sent["loras"] == [{"name": "Slow", "weight": 1.0, "multiplier": "1"}]
         assert done["outputs"] == [{"kind": "video", "number": 1, "width": 832, "height": 480,
                                     "type": "mp4"}]
         assert mc_plus.state(key)["videos"] == {"plus:" + found["id"] + ":1": 1}

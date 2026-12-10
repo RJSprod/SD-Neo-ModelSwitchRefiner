@@ -804,33 +804,44 @@ def _plan_send(store, envelope) -> dict:
     import mc_llm_conversation_service as service
 
     text = (envelope.payload.get("text") or "").strip()
-    token = envelope.payload.get("attachment_token") or ""
-    staged = None
-    if token:
+    tokens = _tokens_of(envelope.payload)
+    uploads = []
+    if tokens:
         import mc_llm_attachment_staging as staging
 
-        staged = staging.resolve(token)
-        if staged is None:
-            raise service.Refused(service.ATTACHMENT_EXPIRED, "Attach this image again.")
-        if not staged.ready:
-            raise service.Refused(service.ATTACHMENT_NOT_READY,
-                                  "That picture is still being prepared.")
-    attached = _attached_media(envelope.payload.get("media"))
-    if attached is not None and token:
-        raise service.Refused(service.INVALID_INPUT,
-                              "A message carries one picture or video. Take one of them off.")
-    if not text and staged is None and attached is None:
+        for token in tokens:
+            staged = staging.resolve(token)
+            if staged is None:
+                raise service.Refused(service.ATTACHMENT_EXPIRED, "Attach this image again.")
+            if not staged.ready:
+                raise service.Refused(service.ATTACHMENT_NOT_READY,
+                                      "That picture is still being prepared.")
+            uploads.append(staged)
+    held = _held_media(envelope.payload.get("media"))
+    if not text and not uploads and not held:
         raise service.Refused(service.INVALID_INPUT, "Write a message first.")
     key = envelope.conversation
-    # One of the thread's own, attached by a long press or a right click on it (the
-    # page's `media`), or -- for a message with no picture of its own -- the first one
-    # it names: @image.N, @video.N, @video.N.again (mc_llm_media).
-    if attached is not None:
-        found = _resolved_media(key, attached, "attached to it")
-    else:
-        found = _named_media(key, text) if staged is None else None
+    # Pictures of yours uploaded for it, then the thread's own attached by a long press
+    # or a right click on each (the page's `media`), then those its words name:
+    # @image.N, @video.N, @video.N.again (mc_llm_media). Up to MAX_PICTURES of them,
+    # and a video alone (2026-12-10: several pictures in one message).
+    found_all = []
+    try:
+        for reference in held:
+            found_all.append(_resolved_media(key, reference, "attached to it"))
+        found_all.extend(_named_all(key, text, bool(uploads) or bool(found_all), found_all))
+        _one_video_alone(uploads, found_all)
+        if len(uploads) + len(found_all) > MAX_PICTURES:
+            raise service.Refused(service.INVALID_INPUT,
+                                  f"A message carries at most {MAX_PICTURES} pictures.")
+    except BaseException:
+        for found in found_all:
+            _let_go(found)
+        raise
+    staged = uploads[0] if uploads else None
+    found = found_all[0] if found_all and not uploads else None
     # A picture or video a macro made brings the prompt it was made from with it.
-    made = _made_by(key, found)
+    made_all = [_made_by(key, each) for each in found_all]
     video = getattr(staged, "video", None) if staged is not None else None
     meta = video.meta() if video is not None else (found.meta if found is not None else None)
     # How a video goes, chosen now and kept with the message: looked at, or the
@@ -844,10 +855,12 @@ def _plan_send(store, envelope) -> dict:
         # Its description is words, which any model reads.
         said = "" if shown_as == "description" else _video_refusal()
         if said:
-            _let_go(found)
+            for each in found_all:
+                _let_go(each)
             raise service.Refused(service.VISION_UNAVAILABLE, said)
-    elif (staged is not None or found is not None) and not _sees():
-        _let_go(found)
+    elif (uploads or found_all) and not _sees():
+        for each in found_all:
+            _let_go(each)
         raise service.Refused(service.VISION_UNAVAILABLE,
                               "The model running has no vision projector, so the attached "
                               "image cannot be sent to it. Choose one in Setup, or remove "
@@ -863,25 +876,32 @@ def _plan_send(store, envelope) -> dict:
     def change(conversation):
         import mc_llm_attachments
 
-        kept, name = "", ""
+        # (record, name, made) for each picture, first to last.
+        pictures = []
         if video is not None:
             import mc_llm_video
 
-            kept = mc_llm_video.keep(video, conversation.character)
-            name = staged.name
-        elif staged is not None:
-            kept = mc_llm_attachments.store(staged.image, conversation.character)
-            name = staged.name
-            _plus_original(key, kept, staged.image)
-        elif found is not None:
+            pictures.append((mc_llm_video.keep(video, conversation.character), staged.name,
+                             None))
+        else:
+            for upload in uploads:
+                kept = mc_llm_attachments.store(upload.image, conversation.character)
+                _plus_original(key, kept, upload.image)
+                pictures.append((kept, upload.name, None))
+        if video is None and found_all:
             import mc_llm_media
 
-            kept = mc_llm_media.keep(found, key, conversation.character)
-            name = found.word
-        if kept:
-            _number_media(key, kept, meta is not None)
-        conversation.append(USER, text, image_name=name, image_path=kept, shown_as=shown_as,
-                            made_from=made if kept else None)
+            for each, made in zip(found_all, made_all):
+                pictures.append((mc_llm_media.keep(each, key, conversation.character), each.word,
+                                 made))
+        pictures = [picture for picture in pictures if picture[0]]
+        for record, _name, _made in pictures:
+            _number_media(key, record, meta is not None)
+        first = pictures[0] if pictures else ("", "", None)
+        conversation.append(USER, text, image_name=first[1], image_path=first[0],
+                            shown_as=shown_as, made_from=first[2] if first[0] else None,
+                            more_images=[{"path": record, "name": name, "made_from": made}
+                                         for record, name, made in pictures[1:]])
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
         captured["prefix"] = conversation.response_prefix
@@ -891,30 +911,94 @@ def _plan_send(store, envelope) -> dict:
         committed = store_module.transaction(store, key, envelope.expected_revision, change,
                                              receipt=receipt)
     finally:
-        _let_go(found)
-    if token:
+        for each in found_all:
+            _let_go(each)
+    if tokens:
         import mc_llm_attachment_staging as staging
 
-        staging.consume(token)
+        for token in tokens:
+            staging.consume(token)
+    if len(uploads) + len(found_all) > 1:
+        logger.info("Model Chain: LLM conversation — a message is sent with %d pictures",
+                    len(uploads) + len(found_all))
     service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
     return _capture(envelope, key, captured["target_index"], APPEND, 0, committed.revision,
                     captured["history"], captured["prefix"], persisted=True,
                     result_revision=committed.revision)
 
 
-def _named_media(key: Key, text: str):
-    """The picture or video a message names (:func:`mc_llm_media.resolve`), or
-    ``None`` when it names none. Refused in the page's words for a name the thread
-    has not given."""
+MAX_PICTURES = 8
+"""The most pictures one message carries (``prompt_master.chat.history.MAX_PICTURES``)."""
+
+
+def _tokens_of(payload) -> list:
+    """The staged uploads a send carries, in order, each once: ``attachment_token`` and
+    then ``attachment_tokens``."""
+    found = []
+    for token in [payload.get("attachment_token") or ""] + list(
+            payload.get("attachment_tokens") or ()):
+        if token and token not in found:
+            found.append(token)
+    return found
+
+
+def _held_media(value) -> list:
+    """The page's ``media`` -- one of the thread's own, or several, each attached by a
+    hold on it -- as :func:`_attached_media` gives each, in order, each once."""
+    found = []
+    for each in value if isinstance(value, list) else [value]:
+        reference = _attached_media(each)
+        if reference is None:
+            continue
+        if any(reference["kind"] == kept["kind"] and reference["number"] == kept["number"]
+               for kept in found):
+            continue
+        found.append(reference)
+    return found
+
+
+def _named_all(key: Key, text: str, has_own: bool, attached: list) -> list:
+    """What a message's words attach (:func:`mc_llm_media.references`), after what it
+    carries already (``attached``): every picture it names, in order, each once; or --
+    for a message with nothing of its own whose first name is a video's -- that video,
+    alone, as it always was. A video named after anything else is words alone.
+    Refused in the page's words for a name the thread has not given."""
     try:
         import mc_llm_media
     except Exception:
         logger.debug("Model Chain: the conversation's media could not be read", exc_info=True)
-        return None
-    reference = mc_llm_media.named(text)
-    if reference is None:
-        return None
-    return _resolved_media(key, reference, "which it names")
+        return []
+    named = mc_llm_media.references(text)
+    if not named:
+        return []
+    if not has_own and named[0]["kind"] == "video":
+        return [_resolved_media(key, named[0], "which it names")]
+    taken = {(each.kind, each.number) for each in attached}
+    found = []
+    try:
+        for reference in named:
+            if reference["kind"] != "image" or ("image", reference["number"]) in taken:
+                continue
+            taken.add(("image", reference["number"]))
+            found.append(_resolved_media(key, reference, "which it names"))
+    except BaseException:
+        for each in found:
+            _let_go(each)
+        raise
+    return found
+
+
+def _one_video_alone(uploads, found_all) -> None:
+    """A video goes alone in its message: refused beside anything else."""
+    import mc_llm_conversation_service as service
+
+    items = len(uploads) + len(found_all)
+    videos = sum(1 for upload in uploads if getattr(upload, "video", None) is not None) \
+        + sum(1 for each in found_all if getattr(each, "video", False))
+    if videos and items > 1:
+        raise service.Refused(service.INVALID_INPUT,
+                              "A video goes alone in its message: send the pictures in "
+                              "another one.")
 
 
 def _attached_media(value) -> dict | None:
@@ -1306,7 +1390,7 @@ def _plus_plan(key: Key, history, target_kind: str) -> dict:
     return found
 
 
-def plus_request(key: Key, instruction: str, max_tokens: int):
+def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", prefill=None):
     """The thread as it stands, and one more message of yours: what Conversation+'s
     refine pass asks (:mod:`mc_plus_jobs`) -- the final prompt for a macro the model
     chose, written with its guide. ``None`` for a thread with nothing in it.
@@ -1314,7 +1398,17 @@ def plus_request(key: Key, instruction: str, max_tokens: int):
     Built as the thread's own next prompt is, under the same window and system
     prompt, so llama-server reads only the question. Asked as a prefilled request
     is, which is what keeps its slot from being saved over the conversation's: the
-    question is never part of the thread."""
+    question is never part of the thread.
+
+    A re-rolled prompt (2026-12-10: "I want for the exact same message to generate a
+    brand new prompt ... with the same information that would have been used to
+    generate the prompt in the first place, and then just a different seed") asks it
+    of the thread as it was then: ``upto`` is the digest of the reply the call was
+    made in (:func:`mc_plus.digest`), and the thread ends with that reply, the version
+    of it that made the call showing -- or, with ``prefill``, before it, the reply's
+    own words up to the call's prompt being the start of the answer, so the model
+    writes the call's prompt again where it first wrote it. ``None`` when that reply
+    is gone. Every one is asked with a seed of its own."""
     from prompt_master.chat.characters import DEFAULT_TEMPERATURE, DEFAULT_TOP_P
     from prompt_master.chat.prompt import build, needs_vision
     from prompt_master.core.models import draw_seed
@@ -1329,6 +1423,14 @@ def plus_request(key: Key, instruction: str, max_tokens: int):
     persona = _persona()
     every = _every_picture(key)
     history = list(conversation.messages)
+    if upto:
+        history = _cut_at(history, upto)
+        if not history:
+            return None
+        if prefill is not None:
+            history = history[:-1]
+            if not history:
+                return None
     state = _thread_state(key)
     chosen = state.values if state is not None else _generation_of(key)
     tokens = _reply_tokens(chosen)
@@ -1340,7 +1442,13 @@ def plus_request(key: Key, instruction: str, max_tokens: int):
                              context_size=_context_size(), reply_tokens=tokens,
                              every_picture=every, system_extra=extra, trim=False))
     wire = _with_thinking(wire, reasoning)
-    wire.append({"role": "user", "content": str(instruction or "")})
+    if prefill is not None:
+        # The model's own words up to the call: it writes on from there, as it did,
+        # without thinking first -- it is in the middle of its answer.
+        wire.append({"role": "assistant", "content": str(prefill)})
+        thinking = {}
+    else:
+        wire.append({"role": "user", "content": str(instruction or "")})
     return sessions.ChatRequest(
         messages=wire, needs_vision=needs_vision(wire), needs_video=_carries_video(wire),
         max_tokens=_reply_budget(int(max_tokens), thinking, _context_size()),
@@ -1349,6 +1457,25 @@ def plus_request(key: Key, instruction: str, max_tokens: int):
         top_p=_fraction(chosen.get("top_p"), DEFAULT_TOP_P),
         sampling=_sampling_of(chosen, {}, state), thinking=thinking,
         conversation=service.conversation_name(key), prefilled=True)
+
+
+def _cut_at(history, digest: str) -> list:
+    """``history`` up to and with the reply that has a version of ``digest``
+    (:func:`mc_plus.digest`), that version showing on a copy of it -- the thread as it
+    was when the reply was written -- or ``[]`` when no reply has it."""
+    import copy
+
+    import mc_plus
+
+    for index, message in enumerate(history):
+        if getattr(message, "role", "") != "assistant":
+            continue
+        for at, version in enumerate(getattr(message, "versions", None) or ()):
+            if mc_plus.digest(version) == digest:
+                kept = copy.deepcopy(message)
+                kept.show(at)
+                return list(history[:index]) + [kept]
+    return []
 
 
 def _note_pictures(history, window, every: bool, wire) -> None:
@@ -1373,8 +1500,12 @@ def _note_pictures(history, window, every: bool, wire) -> None:
         return
     front = max(int(getattr(window, "front", 0) or 0), 0)
     sight = max(int(getattr(window, "sight", 0) or 0), 0)
+    # Pictures, not messages: a message of several goes with every one of them.
+    each = {index: 1 + len(getattr(history[index], "more_images", None) or ())
+            for index in pictured}
     meant = [index for index in mc_llm_window.stills(history, every, sight)
              if index >= front and index in pictured]
+    meant_count = sum(each[index] for index in meant)
     # A video's frames sent as pictures (mc_llm_video.frame_parts) are the video's,
     # not pictures of the thread's.
     framed = _frames_in(wire)
@@ -1385,8 +1516,8 @@ def _note_pictures(history, window, every: bool, wire) -> None:
                 for part in message["content"]
                 if isinstance(part, dict) and part.get("type") == "input_video")
     going = mc_llm_media.carried(history)
-    hidden = sum(1 for index in pictured if index < sight)
-    behind = sum(1 for index in pictured if sight <= index < front)
+    hidden = sum(each[index] for index in pictured if index < sight)
+    behind = sum(each[index] for index in pictured if sight <= index < front)
     # A video goes with its own message alone: a sheet sent in its place (a model
     # shown no pictures is sent none) is a picture in the wire, not one of the
     # thread's.
@@ -1395,16 +1526,17 @@ def _note_pictures(history, window, every: bool, wire) -> None:
                else "as its sheet")
     where = [f"{hidden} out of view" if hidden else "",
              f"{behind} before the window's front" if behind else "",
-             f"{len(meant) - (sent - sheets)} not found in the attachments folder"
-             if sent - sheets < len(meant) else "",
+             f"{meant_count - (sent - sheets)} not found in the attachments folder"
+             if sent - sheets < meant_count else "",
              f"the video your message carries {carries}"
              if going is not None and going >= front else "",
              f"{len(videos) - (1 if going is not None else 0)} earlier video"
              f"{'' if len(videos) - (1 if going is not None else 0) == 1 else 's'} as "
              "what was written down about them"
              if len(videos) - (1 if going is not None else 0) > 0 else ""]
+    total = sum(each.values())
     logger.info("Model Chain: LLM conversation reply — %d of the thread's %d picture%s sent "
-                "(%s)%s", sent - sheets, len(pictured), "" if len(pictured) == 1 else "s",
+                "(%s)%s", sent - sheets, total, "" if total == 1 else "s",
                 "every one" if every else "the last one",
                 "".join(f"; {part}" for part in where if part))
 
@@ -1740,19 +1872,20 @@ def _emotion_note(emotion: str, character, persona, steer: str = _SYSTEM) -> str
     return mc_llm_emotions.system_note(emotion, character.name, persona.display)
 
 
-def rewarm(key: Key) -> bool:
+def rewarm(key: Key, said: str = "") -> bool:
     """Read the thread's conversation again in the background, under the system
     prompt it has now: after its emotion or the way emotions steer changed, the
     front of every later prompt did, and the next message would otherwise read
     the whole conversation before its first word (mc_llm_cache_update). Only on
-    a server that is running -- with none there is no cache to keep. Never
-    raises."""
+    a server that is running -- with none there is no cache to keep. ``said``:
+    the pages' line while it reads (the update after a re-rolled prompt says so).
+    Never raises."""
     try:
         import mc_llm_cache_update
 
         if not mc_llm_cache_update.warm():
             return False
-        return mc_llm_cache_update.schedule(key, lambda: _thread_request(key))
+        return mc_llm_cache_update.schedule(key, lambda: _thread_request(key), said=said)
     except Exception:
         logger.debug("Model Chain: could not start the cache update", exc_info=True)
         return False

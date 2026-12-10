@@ -437,6 +437,15 @@ def _payload(raw, action: str) -> dict:
     if "attachment_token" in raw:
         found["attachment_token"] = _identifier(raw.get("attachment_token"),
                                                 "attachment_token", required=False)
+    if "attachment_tokens" in raw:
+        # Several pictures uploaded for one message (Message.more_images).
+        tokens = raw.get("attachment_tokens")
+        if not isinstance(tokens, list):
+            raise Refused(INVALID_INPUT, "attachment_tokens must be a list.")
+        if len(tokens) > MAX_PICTURES:
+            raise Refused(INVALID_INPUT, f"A message carries at most {MAX_PICTURES} pictures.")
+        found["attachment_tokens"] = [_identifier(token, "attachment_tokens", required=True)
+                                      for token in tokens]
     if "image_action" in raw:
         chosen = _text(raw.get("image_action"), "image_action", 16)
         if chosen not in IMAGE_ACTIONS:
@@ -501,13 +510,24 @@ def _payload(raw, action: str) -> dict:
     if "settings" in raw:
         found["settings"] = _settings(raw.get("settings"))
     if "media" in raw:
-        found["media"] = _media(raw.get("media"))
+        media = raw.get("media")
+        if isinstance(media, list):
+            # Several of the thread's own, each attached by a hold on it.
+            if len(media) > MAX_PICTURES:
+                raise Refused(INVALID_INPUT, f"A message carries at most {MAX_PICTURES} pictures.")
+            found["media"] = [_media(each) for each in media]
+        else:
+            found["media"] = _media(media)
     unknown = set(raw) - set(found) - {"settings"}
     if unknown:
         raise Refused(INVALID_INPUT,
                       f"payload carried fields this server does not understand: "
                       f"{', '.join(sorted(unknown))}.")
     return found
+
+
+MAX_PICTURES = 8
+"""The most pictures one message carries (``prompt_master.chat.history.MAX_PICTURES``)."""
 
 
 def _media(raw) -> dict:
@@ -923,8 +943,10 @@ def _edit(envelope: Envelope, conversation) -> dict:
 
     wanted = envelope.payload.get("image_action", KEEP)
     if wanted in (REMOVE, REPLACE):
-        # What made the picture goes with it (Message.made_from).
+        # What made the picture goes with it (Message.made_from), and so do the
+        # message's other pictures: an edit's picture is the message's one.
         message.made_from = None
+        message.more_images = []
     if wanted == REMOVE:
         message.image_path, message.image, message.image_name = "", "", ""
     elif wanted == REPLACE:
@@ -1432,6 +1454,12 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
                 view["plus_video"] = videos[record]
             elif record and record in numbers:
                 view["plus_picture"] = numbers[record]
+                # Each later picture's number, in order: 0 where none was given.
+                more = [numbers.get(str(entry.get("path") or ""), 0)
+                        for entry in getattr(message, "more_images", None) or ()
+                        if isinstance(entry, dict)]
+                if more:
+                    view["plus_more"] = more
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
         return {"on": True, "ask_first": settings["ask_first"], "pin": settings["pin"],
                 "batch_size": settings["batch_size"], "batch_count": settings["batch_count"],
@@ -1629,11 +1657,15 @@ def _cache_reading(key: Key) -> dict | None:
         import mc_llm_cache_update
         import mc_llm_reading
 
-        found = mc_llm_cache_update.progress(conversation_name(key))
+        name = conversation_name(key)
+        found = mc_llm_cache_update.progress(name)
+        said = mc_llm_cache_update.lead(name)
         shown = mc_llm_reading.view(found)
         if shown is None:
-            return None
-        shown["line"] = mc_llm_cache_update.line(found)
+            # Before llama-server has said how far: the update after a re-roll says
+            # what it is doing from its start, the pages' own line otherwise.
+            return {"line": said} if said and said != mc_llm_cache_update.LINE else None
+        shown["line"] = mc_llm_cache_update.line(found, said)
         return shown
     except Exception:
         logger.debug("Model Chain: could not ask how far the cache update has read",
@@ -1662,6 +1694,10 @@ def _message_view(index: int, message) -> dict:
                       "inline": bool(message.image and not message.image_path)}
         if message.image_path:
             attachment["url"] = mc_llm_attachments.serving_url(message.image_path)
+        # A message's second and later pictures, drawn after its first.
+        more = _more_views(message)
+        if more:
+            attachment["more"] = more
     view = {"index": index, "role": message.role, "versions": list(message.versions),
             "active": message.active, "text": message.text, "attachment": attachment}
     # The prompt a macro made its picture from, which goes with it (Message.made_from):
@@ -1671,6 +1707,29 @@ def _message_view(index: int, message) -> dict:
         view["made"] = {"word": made.get("word") or "", "macro": made.get("macro") or "",
                         "prompt": made["prompt"]}
     return view
+
+
+def _more_views(message) -> list:
+    """``{url, available, name}`` -- and ``made`` when a macro made it -- for each of
+    a message's second and later pictures (``Message.more_images``)."""
+    import mc_llm_attachments
+
+    views = []
+    for entry in getattr(message, "more_images", None) or ():
+        if not isinstance(entry, dict) or not entry.get("path"):
+            continue
+        try:
+            available = mc_llm_attachments.locate(entry["path"]) is not None
+        except Exception:
+            available = False
+        view = {"url": mc_llm_attachments.serving_url(entry["path"]),
+                "available": bool(available), "name": str(entry.get("name") or "")}
+        made = entry.get("made_from")
+        if isinstance(made, dict) and made.get("prompt"):
+            view["made"] = {"word": made.get("word") or "", "macro": made.get("macro") or "",
+                            "prompt": made["prompt"]}
+        views.append(view)
+    return views
 
 
 def _with_thinking(views: list, conversation) -> None:

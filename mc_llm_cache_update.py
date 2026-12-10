@@ -95,6 +95,16 @@ waiting for it: llama-server reports once a batch, which on a fast card is many
 times a second."""
 
 LINE = "Updating cache…"
+
+RESTORE = "Bringing the conversation back after the re-roll…"
+"""The line of the update a re-rolled prompt leaves behind (:mod:`mc_plus_jobs`): the
+re-roll read the conversation only up to the call it wrote again, so llama-server's
+cache no longer holds the rest, and it is read again at once, saying so (2026-12-10:
+"I'm okay with this reload. I just want it to be very explicitly shown within the
+progress dialog")."""
+
+RESTORE_WAITING = "Waiting for the conversation to come back after the re-roll…"
+"""What a reply waiting for that update says."""
 """The pages' quiet line while the update reads, before how far it has got."""
 
 RENDER_TIMEOUT = 15.0
@@ -120,6 +130,10 @@ class _Update:
         self.replaced = False
         self.again = None
         self.key = None
+        # What the pages say while it reads: LINE, or RESTORE after a re-roll --
+        # and what they say while it reads ``again``, the build that came meanwhile.
+        self.lead = LINE
+        self.again_lead = LINE
         # How far llama-server has read the conversation (mc_llm_reading), the
         # count of its reports, and when the pages were last told.
         self.progress = None
@@ -147,11 +161,20 @@ def progress(conversation: str) -> dict | None:
     return dict(found) if found else None
 
 
-def line(found: dict | None) -> str:
-    """The pages' quiet line: *Updating cache…*, and how far once it is known."""
+def lead(conversation: str) -> str:
+    """What this conversation's update says it is doing -- :data:`LINE`, or
+    :data:`RESTORE` for the one a re-roll left -- or ``""`` when there is none."""
+    with _guard:
+        update = _pending.get(str(conversation or ""))
+        return update.lead if update is not None and not update.done.is_set() else ""
+
+
+def line(found: dict | None, said: str = "") -> str:
+    """The pages' quiet line: *Updating cache…* (or ``said``), and how far once it is
+    known."""
     import mc_llm_reading
 
-    return mc_llm_reading.said(LINE, found)
+    return mc_llm_reading.said(said or LINE, found)
 
 
 def wait(conversation: str, cancel):
@@ -209,11 +232,15 @@ def _told(update: _Update):
     with _guard:
         found, reports = update.progress, update.reports
     shown = mc_llm_reading.view(found)
-    return mc_llm_reading.said(WAITING, found), ({"progress": shown} if shown else None), reports
+    waiting = RESTORE_WAITING if update.lead == RESTORE else WAITING
+    return mc_llm_reading.said(waiting, found), ({"progress": shown} if shown else None), reports
 
 
-def schedule(key, build) -> bool:
+def schedule(key, build, said: str = "") -> bool:
     """Read this conversation again, on a thread of its own.
+
+    ``said``: what the pages say while it reads, :data:`LINE` unless given --
+    :data:`RESTORE` after a re-roll.
 
     ``build`` makes the request -- the conversation as the next prompt will have
     it, or ``None`` for nothing to read -- once the update's turn has come.
@@ -227,16 +254,25 @@ def schedule(key, build) -> bool:
     name = service.conversation_name(key)
     update = _Update()
     update.key = key
+    update.lead = said or LINE
     with _guard:
         running = _pending.get(name)
         if running is not None and not running.done.is_set():
             if running.reading:
+                # Read once more when this reading is done, saying then what that
+                # reading is for; this one goes on saying what it is.
                 running.again = build
+                running.again_lead = said or LINE
                 return False
             running.cancel.cancel()
             running.replaced = True
         _pending[name] = update
-    service.publish(service.CACHE_UPDATE, key, updating=True)
+    # The pages say what it is for from its start, before llama-server says how far
+    # (a re-roll's: *Bringing the conversation back after the re-roll…*).
+    if said and said != LINE:
+        service.publish(service.CACHE_UPDATE, key, updating=True, line=said)
+    else:
+        service.publish(service.CACHE_UPDATE, key, updating=True)
     worker = threading.Thread(target=_run, args=(key, name, build, update),
                               name="model-chain-cache-update", daemon=True)
     worker.start()
@@ -256,8 +292,12 @@ def _run(key, name: str, build, update: _Update) -> None:
                 if build is None or update.cancel.is_set():
                     break
                 update.reading = False
-                # The next reading starts from nothing, not from the last's end.
+                # The next reading starts from nothing, not from the last's end,
+                # and says what it is for.
                 update.progress = None
+                update.lead, update.again_lead = update.again_lead, LINE
+                lead = update.lead
+            service.publish(service.CACHE_UPDATE, key, updating=True, line=lead)
     except Exception:
         logger.debug("Model Chain: the cache update failed", exc_info=True)
     finally:
@@ -335,7 +375,8 @@ def _heard(update: _Update):
                 import mc_llm_conversation_service as service
 
                 service.publish(service.CACHE_UPDATE, update.key, updating=True,
-                                progress=mc_llm_reading.view(found), line=line(found))
+                                progress=mc_llm_reading.view(found),
+                                line=line(found, update.lead))
             except Exception:
                 logger.debug("Model Chain: could not tell the pages how far the cache update "
                              "has read", exc_info=True)
@@ -465,5 +506,5 @@ def reset() -> None:
         _pending.clear()
 
 
-__all__ = ["LABEL", "LINE", "PROBE", "TELL_EVERY", "WAITING", "WAIT_LIMIT", "continues", "line",
-           "pending", "progress", "reset", "schedule", "wait", "warm"]
+__all__ = ["LABEL", "LINE", "PROBE", "RESTORE", "RESTORE_WAITING", "TELL_EVERY", "WAITING", "WAIT_LIMIT",
+           "continues", "lead", "line", "pending", "progress", "reset", "schedule", "wait", "warm"]

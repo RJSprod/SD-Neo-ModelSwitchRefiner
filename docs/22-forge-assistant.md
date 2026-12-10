@@ -5874,19 +5874,25 @@ the other scripts here:
 
 - `attach(box, {whose, holder, fixed})` wires one text box. Typing `@media`,
   `@image` or `@video` -- after a space, a bracket or a quote, or at the start --
-  opens a list of the thread's pictures and videos, newest first, each with its
-  picture (fetched behind the conversation's key and shown as a blob address),
-  its name and a line saying what it is. A number begun after the dot narrows it.
+  opens a list of the thread's pictures and videos, the oldest at the top and the
+  newest at the bottom, where it opens (since 2026-12-10, docs/07 §68.6), each with
+  its picture (fetched behind the conversation's key and shown as a blob address),
+  its name and a line saying what it is -- as rows, or as a grid of the pictures
+  with a scrubber down its side, as the browser keeps the choice. A number begun
+  after the dot narrows it.
   The list is asked for when it opens and kept four seconds; every request has a
   deadline.
 - **Its keys come before the box's.** Its `keydown` listener is the capture
   phase's on the box itself, which runs before the box's own listeners at the
   target, and it stops the event there (`stopImmediatePropagation`) and cancels it,
-  which also keeps Gradio's `keypress` from sending (docs/07 §60's trap). ↑ ↓ move,
-  Enter and Tab choose, Escape closes; with the list shut, nothing is taken.
+  which also keeps Gradio's `keypress` from sending (docs/07 §60's trap). ↑ ↓ move
+  (and ← → in the grid), Enter and Tab choose, Escape closes; with the list shut,
+  nothing is taken.
 - **A choice** puts the name in place of the word with a space after it, the caret
-  past that space so the list does not open again, and dispatches `input` as a key
-  would. A press in the list keeps the keyboard in the box. A described video's row
+  past that space, and dispatches `input` as a key would; the list stays open for
+  more, each one chosen ticked and the next going after it, and a second press on a
+  ticked one takes it back out (docs/07 §68.6). A press in the list keeps the
+  keyboard in the box. A described video's row
   has Watch again, which puts in `@video.N.again`; the list's foot opens the
   library.
 - `sawFold(doc, saw, {prefix, changed, failed})` draws *What Ada saw* folded, with

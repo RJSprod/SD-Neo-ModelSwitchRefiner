@@ -7966,7 +7966,8 @@ all."
   (`number_history`); a message sent since is numbered as it is saved
   (`_number_media`).
 - **A message with no picture of its own that names one is sent with it**
-  (`_plan_send`, `_named_media`, `resolve`): the first name in it. `@image.N` is a
+  (`_plan_send`, `_named_media`, `resolve`): the first name in it -- since 2026-12-10
+  every picture it names, beside its own, up to eight, and a video alone (§70). `@image.N` is a
   picture of yours, or a picture a macro made, kept with your pictures as the
   message is saved; `@video.N` a video of yours, or a video a macro made, cut as
   it is first named (its first `DEFAULT_SECONDS`, `_cut_output`) and kept under
@@ -8109,6 +8110,97 @@ all."
   code changed since, once a test was written for each or, for one, tightened (the
   studio's box went with a delete only because a new revision made its bubble again).
 
+### 68.6 The list the other way up, as a grid, and several at once (10 December 2026)
+
+> "i want ability to change how the @image gallery renders. its should be newest on
+> bottom, oldest on top. Also option to not only list view, but gallery thumbs with
+> scrubber style we talk about."
+
+> "I can upload multiple by attach, or @image to select from gallery."
+
+All of it is the page's (`javascript/mc_media.js`): the `/media` route, its order
+and the sixty it answers are as they were, no route was added, and nothing is held
+open.
+
+- **The other way up.** The server answers newest first and `update()` draws the
+  answer reversed: the oldest at the top, the newest at the bottom, next to the box.
+  Rows drawn new (`show()`'s `fresh`: the list opened, or a different set, as a
+  narrower number gives) open on the newest, scrolled to the end; the same rows drawn
+  again keep the row the keys are on. ↑ is the older and ↓ the newer, wrapping at
+  either end as before, and only the list's own scroller moves to keep that row in
+  sight (`reveal`), never the page.
+- **List or Grid** (`VIEWS`, `viewOf`, `keepView`): two buttons with `aria-pressed` in
+  a head over the rows, there while there are rows; the choice is kept by the browser
+  (`localStorage["mc-media:view"]`, one for every view) and drawn at once, the box
+  keeping the keyboard. Both views draw the same row (`row()`), so a press, the tick
+  and Watch again are one path: the grid hides what each one is (the row's `title`
+  says it) and draws the picture square, `object-fit: contain`, in
+  `repeat(auto-fill, minmax(96px, 1fr))` columns -- four in a 460 px panel -- with the
+  name under it. `grid-auto-rows: max-content` is not decoration: in a scroller given
+  a height, `auto` rows share that height, and every picture overflowed a 38 px row.
+  In the grid ← and → move a picture and ↑ and ↓ a row, stopping at the ends
+  (`target`, `columns`), ↓ onto a short last row landing on its last picture; those
+  keys are the grid's while it is open, where in the list ← and → stay the caret's.
+- **The scrubber** (`scrubber`, `drawScrubber`), the Clipboard's and Again's row's
+  drawn upright: a rail down the grid's right side, there only in the grid and only
+  while the grid holds more than it shows; a handle as tall as the share in view (at
+  least 32 px), where the view is; a drag with the pointer captured scrolls the grid
+  however far the pointer drifts sideways; a press on the rail puts the handle's
+  middle there and drags on; while held, *12–20 of 30* beside the handle -- the
+  pictures whose middles are in view, of those listed (at most `ROWS_MOST`). It asks
+  the server nothing.
+- **Several at once.** A press or Enter puts the name in (`add`) and leaves the list
+  open, the row ticked (`aria-selected` and ✓; in the grid a badge and a ring on the
+  picture). The first goes in place of the `@` word and each one after it after the
+  last: `held` is the box as the list's last choice left it, so its own `input`
+  event and a click that moves nothing keep the list as it is, and anything else --
+  typed, or the caret moved -- is the choosing over, the list following the word
+  under the caret again or put away. A second press on a ticked row takes its name
+  back out with the space after it (`remove`). Enter on a ticked row ends the
+  choosing, so Enter, Enter never takes a name out by accident; Tab puts in the row
+  it is on if it is not in, and puts the list away; Escape and a tap outside put it
+  away. The ticks are read from the box every time (`mark`, `named`), never kept, so
+  a list opened again ticks what the message names. Watch again puts in
+  `@video.N.again` on a video not yet named, makes a plain name `.again`, and takes
+  out a name that is so already (`again`). The list only writes names; what a
+  message that names several carries is the server's (§68.1).
+- **A key the list took** (`taken`): its keyup would read as the caret moving and ask
+  for the list again once the four seconds are up, so it is ignored -- and every
+  keydown clears it first, so a keyup lost with the focus swallows no later key.
+- **On the page's body** (LLM Studio's send box), a name that makes the box grow has
+  the list placed again over it (`write` places it, and again on the next frame).
+
+**Verified.**
+
+- `tests/test_media_list_page.py` (45, 20 more, Chromium), on thirty pictures where
+  it needs a grid that scrolls:
+  - the order: opened on the newest at the bottom and in view; ↑ the older, its row
+    kept in view; a narrower number opening on its own newest;
+  - the grid: the switch, kept across a reload and back; square pictures with names
+    under, ▶ on a video's, what it is in its title; four columns, opened at the end;
+    its keys by a picture and a row with the box untouched; the keys it takes asking
+    the server nothing, and a keyup lost with the focus swallowing no later key; a
+    picture chosen and taken back out, and Watch again, in the grid;
+  - the scrubber: the grid's alone; only while the grid holds more than it shows; its
+    handle the share in view, a drag moving the grid by the handle's travel with its
+    label, to the top and back, the keyboard kept in the box; a press on the rail;
+  - several at once: presses adding two and a second press taking one back out, one
+    `input` event each and no blur; Enter adding and Enter on one added ending it;
+    Tab; typing on, a name taken out first, and Backspace with nothing added; a tap
+    outside; Watch again on a video already named; the list on the page's body placed
+    again over a box that grew.
+- Translated, not loosened, from newest first:
+  `test_at_media_lists_the_threads_pictures_and_videos_oldest_at_the_top`,
+  `test_image_and_video_list_one_kind_and_a_number_narrows_it`,
+  `test_the_keys_choose_and_enter_sends_nothing_while_it_is_open` (Enter adds and the
+  list stays open), `test_a_press_chooses_and_the_keyboard_stays_in_the_box` and
+  `test_words_after_the_caret_keep_their_place_and_the_list_stays_shut`; and in
+  `tests/test_media_in_the_views_page.py`, LLM Studio's list, where a second Enter
+  puts the list away and a third sends.
+- 46 mutations of `mc_media.js` each fail a test, the last two made for the keyup's
+  bookkeeping once its tests were written. Not run in a Gecko build or on the user's
+  machine.
+
 ## 69. A video to any model that reads pictures, and @video by its first frame (10 December 2026)
 
 > "wan2gp video file was not read! I think we need a converter to convert first so
@@ -8204,3 +8296,104 @@ a ▶ over it (`mc_media.js`):
   reading the frames, nor on the user's machine: if a video is still not read, the
   log's pictures line says how it went, and a *could not read the video* line says the
   server refused it.
+
+## 70. Several pictures in one message (10 December 2026)
+
+> "I can upload multiple by attach, or @image to select from gallery."
+
+A message carried one picture or video. It carries up to eight pictures now
+(`MAX_PICTURES`, in `prompt_master/chat/history.py` and the conversation service and
+operations), or one video alone.
+
+### 70.1 Kept (`Message.more_images`)
+
+- **The first picture stays where a picture always was** (`image_path`, `image_name`,
+  `made_from`), so a reader of the file from before -- and everything that asks only
+  for "the message's picture" -- reads the first. The rest are `more_images`, each
+  `{path, name, made_from?}`, written only when there are some (`to_dict`), read back
+  capped at seven with a path required (`more_images_of`), carried by a branch.
+- `records`, `picture_count` and `_records(message)` (`mc_llm_media`) give every
+  picture of a message, first to last; `more_urls` is a request's own copy of the rest,
+  read back as data addresses (`mc_llm_chat_panel._read_back`), never written.
+
+### 70.2 Sent (`_plan_send`)
+
+- **In order**: the pictures uploaded for it (`attachment_token`, then
+  `attachment_tokens`, each once), then the thread's own held on (`media`, one or a
+  list), then those its words name (`_named_all`): every `@image.N`, in order, each
+  once and never one already there. A message with nothing of its own whose first name
+  is a video's goes with that video alone, as before; a video named after anything else
+  is words.
+- **Refused in a sentence, before anything is kept**: more than eight (*A message
+  carries at most 8 pictures.*, the page's list checked before any upload is resolved),
+  a video beside anything else (*A video goes alone in its message: send the pictures
+  in another one.*), an `attachment_tokens` that is not a list. Everything resolved
+  for it is let go on a refusal, and every token is spent on a send.
+- **Numbered** in the thread one by one (`_number_media`), so `@image.4` and
+  `@image.5` are a message's second and third.
+- **The log** says *a message is sent with 3 pictures* for more than one, and a
+  reply's pictures line counts pictures, not messages.
+
+### 70.3 What the model is shown
+
+- Every picture of a message is an image part, in order, after its words
+  (`prompt._content`); under *The last one* the message with the newest pictures shows
+  them all, and the rest are notes, one a picture: `[image: a.png] [image: b.png]`.
+- The window and the meter charge each picture (`IMAGE_TOKENS` each: `mc_llm_window.costs`,
+  `prompt._cost`), and LLM Studio's own copies keep up to sixteen fitted pictures
+  (`FITTED_KEPT`, from eight).
+- Conversation+ labels every picture a message carries (`[@image.4] [@image.5] …`,
+  `mc_plus.labelled`), so a macro is given any of them by its number, and a picture's
+  prompt goes with each one a macro made (`made_lines`).
+
+### 70.4 Shown and edited
+
+- A message's view carries the rest as `attachment.more`, each `{url, available, name,
+  made?}`, and Conversation+'s numbers as `plus_more`; LLM Studio draws them in a row
+  (`mc-llm-attached-many`).
+- An edit that removes the picture, or replaces it, takes the rest with it. LLM Studio's
+  Edit keeps them while its chip shows the first picture unchanged
+  (`_same_as_kept`), since its chip holds one.
+- LLM Studio's paperclip and chip hold one picture, as before: several go from there by
+  naming them (`@image`, whose list now picks several, §68.6). The Forge Assistant's
+  panel, the WanGP studio and Conversation+'s room attach several (docs/22 §3.77).
+
+### 70.5 Verified
+
+`tests/test_several_pictures.py` (43): kept and read back, capped, a branch; the prompt,
+under either choice, and the window's cost; sent -- uploads, their numbers, an old
+thread's numbering, a token twice, holds, names, a name already held, the cap and its
+refusal before anything is resolved, every item let go past eight, a list that is not
+one and entries that are not pictures, the log, and the last or every picture; a video
+alone, named first and named after; the view's `more` and `plus_more`; an edit, and LLM
+Studio's chip the same and another of the same size. Translated, not loosened:
+`tests/test_plus_attach.py`'s upload and hold together, refused before, now both go.
+
+## 71. The status line while the conversation comes back after a re-roll (10 December 2026)
+
+A re-rolled prompt (docs/28 §24) reads the thread as it was when the prompt was first
+written, which sets the conversation's reading aside in llama-server's slot; the
+conversation is then read again in the background, and says so (2026-12-10: "I just
+want it to be very explicitly shown within the progress dialog").
+
+- **Its own words from its start.** The cache update takes a lead (`schedule(key,
+  build, said)`; `lead(conversation)`): `LINE`, *Updating cache…*, or `RESTORE`,
+  *Bringing the conversation back after the re-roll…*. A lead other than `LINE` is on
+  the pages before llama-server has said anything (`CACHE_UPDATE {updating, line}`, and
+  the snapshot's `cache_reading` `{line}` alone), then with how far
+  (`line(found, said)`): *Bringing the conversation back after the re-roll… 40% of
+  2,000 tokens, about 3 s left*.
+- **Everywhere the cache's line is drawn**: LLM Studio's quiet line (`_cache_status`),
+  the Forge Assistant's status line, the WanGP studio's and Conversation+'s room's,
+  from the store's `cacheReading()`, which keeps a line before any progress
+  (`{line}`).
+- **A message sent meanwhile** waits for it, saying *Waiting for the conversation to
+  come back after the re-roll…* and how far (`RESTORE_WAITING`, `_told`).
+- **One asked while another reads** reads next, saying what it is for when its reading
+  starts (`again_lead`): a plain reading after a re-roll's says *Updating cache…*, and a
+  re-roll's after a plain one says it is bringing the conversation back.
+
+Verified: `tests/test_plus_progress.py`'s `TestTheCacheLine` (the first line, how far
+after its words, a plain update, the wait, one asked while another reads in either
+order, the reading asked for saying so, LLM Studio's quiet line, the snapshot before and
+after llama-server says) and the store's in `tests/test_plus_progress_js.py`.

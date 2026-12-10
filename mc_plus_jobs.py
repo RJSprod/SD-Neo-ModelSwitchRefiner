@@ -79,6 +79,21 @@ FORGE = "forge"
 WANGP = "wangp"
 LANES = (FORGE, WANGP)
 
+WROTE_REPLY = "reply"
+WROTE_REFINE = "refine"
+WROTE_FIXED = "fixed"
+"""Where a job's prompt was first written: in its reply's own call, by the refine pass
+with the macro's guide, or not at all (a fixed prompt). A job from before this was
+kept is read by :func:`wrote`."""
+
+REROLL_READING = "Re-rolling its prompt: setting the conversation aside, reading it up to this call…"
+REROLL_WRITING = "Re-rolling its prompt: writing it again…"
+"""What a re-rolled job's card says while its prompt is written again: the
+conversation's cache is set aside for the thread as it was at the call, which
+llama-server reads -- how far, once it says -- and then the prompt is written with a
+new seed. The conversation is brought back after it, on the status line
+(:data:`mc_llm_cache_update.RESTORE`)."""
+
 WANGP_POLL_SECONDS = 2.0
 WANGP_LIMIT_SECONDS = 4 * 3600.0
 """How long a WanGP job is followed before it is called failed."""
@@ -372,6 +387,9 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
                 job["fixed"] = True
             else:
                 job["refine"] = chosen or bool(call.get("added")) or not job["draft"].strip()
+            # Where its prompt is written: the refine pass, or the reply's own call --
+            # where a re-roll writes it again (:func:`again`).
+            job["wrote"] = WROTE_FIXED if job["fixed"] else (WROTE_REFINE if job["refine"] else WROTE_REPLY)
             if call.get("added"):
                 job["note"] = ("The reply did not call it, so it ran from your message"
                                + ("." if job["fixed"] else ": your words were its draft."))
@@ -491,9 +509,27 @@ def _allowed(record: dict, changes) -> dict:
     return {key: value for key, value in (changes or {}).items() if key in allowed}
 
 
-def again(job_id: str) -> dict:
+def wrote(job: dict) -> str:
+    """Where ``job``'s prompt was first written (:data:`WROTE_REPLY`, :data:`WROTE_REFINE`
+    or :data:`WROTE_FIXED`); a job kept from before it was recorded is read by how its
+    prompt would have been written."""
+    if job.get("fixed"):
+        return WROTE_FIXED
+    if job.get("wrote") in (WROTE_REPLY, WROTE_REFINE):
+        return job["wrote"]
+    return WROTE_REFINE if job.get("chosen") or not str(job.get("draft") or "").strip() else WROTE_REPLY
+
+
+def again(job_id: str, reroll: bool = False) -> dict:
     """Run a job's call once more: a new job on the same reply, with the prompt the
-    last one ran (or its draft, written again, when it never got one)."""
+    last one ran (or its draft, written again, when it never got one).
+
+    ``reroll``: with its prompt written again instead (2026-12-10: "I want for the
+    exact same message to generate a brand new prompt ... the cache up to the point of
+    creating the prompt ... and then just a different seed"): where it was first
+    written -- the reply's own call, continued from the reply's words before it, or
+    the refine pass -- from the thread as it was then, with a new seed
+    (:func:`_reroll`). A fixed prompt has nothing to re-roll."""
     import mc_llm_conversation_service as service
     from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
 
@@ -504,6 +540,9 @@ def again(job_id: str) -> dict:
         old = _own(job_id)
         if old["state"] not in OVER:
             raise Refused("That job has not finished.")
+        if reroll and wrote(old) == WROTE_FIXED:
+            raise Refused(f"@{old['macro']} always runs the prompt it was given: there is no "
+                          "prompt to re-roll.")
         fresh = copy.deepcopy(old)
     record = macros.get(old.get("macro_id")) or macros.get(old.get("macro"))
     if record is not None:
@@ -513,7 +552,10 @@ def again(job_id: str) -> dict:
         fresh["batch"] = mc_plus.batch_for(_key(old), record)
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "", "note": "",
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
-                  "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1})
+                  "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1,
+                  "progress": None, "reroll": None, "wrote": wrote(old)})
+    if reroll:
+        fresh.update({"prompt": "", "refine": True, "reroll": {"how": wrote(old), "of": old["id"]}})
     # A job that ran has its prompt and no refine left; one that never got a prompt
     # keeps its own: written again when the model chose it.
     key = _key(old)
@@ -538,7 +580,8 @@ def again(job_id: str) -> dict:
         _jobs[fresh["id"]] = fresh
         _save_locked()
     service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
-    logger.info("Model Chain: Conversation+ job for @%s run again", fresh["macro"])
+    logger.info("Model Chain: Conversation+ job for @%s %s", fresh["macro"],
+                "run again with its prompt re-rolled" if reroll else "run again")
     _wake()
     return describe(fresh)
 
@@ -677,6 +720,16 @@ def _touch(job: dict) -> None:
     job["seq"] = int(job.get("seq") or 0) + 1
 
 
+def _live(job: dict, **changes) -> None:
+    """What a job says while it works -- its line and its progress, which change twice
+    a second -- changed for the pages without writing the file each time: a job taken
+    up again after a restart starts its saying afresh. Its ``seq`` is left as it is, so
+    a page paints the change into the card it has (``paintLive``) rather than making
+    the card again."""
+    with _lock:
+        job.update(changes)
+
+
 def _set(job: dict, state: str = "", **changes) -> None:
     with _lock:
         if state:
@@ -691,6 +744,7 @@ def _end_locked(job: dict, state: str, error: str = "") -> None:
     job["state"] = state
     job["error"] = str(error or "")[:400]
     job["status"] = ""
+    job["progress"] = None
     job["finished"] = time.time()
     job["task"] = ""
     _save_locked()
@@ -721,7 +775,13 @@ def _work(job: dict) -> None:
     try:
         pictures = _inputs(job, record)
         prompt = job.get("prompt") or ""
-        if job.get("refine"):
+        if job.get("refine") and job.get("reroll"):
+            prompt = _reroll(job, record, held.get("model"), stop)
+            if stop is not None and stop.is_set():
+                raise _Cancelled()
+            _set(job, prompt=prompt, refine=False, progress=None,
+                 note="Its prompt was re-rolled: written again with a new seed.")
+        elif job.get("refine"):
             _set(job, WRITING, status="Writing its prompt…")
             prompt, note = _refine(job, record, held.get("model"))
             if stop is not None and stop.is_set():
@@ -882,6 +942,10 @@ def clean_prompt(text: str, one_line: bool) -> str:
     found = mc_plus.calls(written)
     if found and found[0]["prompt"]:
         written = found[0]["prompt"]
+    else:
+        # A call with nothing in it -- a re-roll the model closed at once -- or markup
+        # left about: the words without it, never the markup as a prompt.
+        written = mc_plus.CLOSE.sub("", mc_plus.TAG.sub("", written)).strip()
     written = re.sub(r"^(?:final\s+)?prompt\s*:\s*", "", written, flags=re.IGNORECASE).strip()
     for left, right in (("```", "```"), ('"', '"'), ("“", "”"), ("'", "'")):
         if len(written) > len(left) + len(right) and written.startswith(left) and written.endswith(right):
@@ -927,6 +991,152 @@ def _refine(job: dict, record: dict, token):
     if final:
         return final, ""
     return draft, failure or "the model wrote nothing"
+
+
+def progress_of(raw, elapsed=None) -> dict | None:
+    """A job's progress as its card draws it -- ``{fraction, step, steps, text,
+    elapsed, left}`` -- from what a lane says: Mini Paint NEO's ``status()`` of a
+    WanGP job (bridge 1.22.0), or how far llama-server has read for a re-rolled
+    prompt. None for nothing to draw. ``left`` is worked out from the time so far
+    once a twentieth is done."""
+    if not isinstance(raw, dict):
+        return None
+
+    def whole(value):
+        if isinstance(value, bool):
+            return None
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return None
+        return number if 0 <= number <= 1_000_000 else None
+
+    def amount(value):
+        if isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) else None
+
+    step, steps = whole(raw.get("step")), whole(raw.get("steps"))
+    if steps is not None and (steps <= 0 or step is None or step > steps):
+        step = steps = None
+    fraction = amount(raw.get("fraction"))
+    if fraction is None and steps:
+        fraction = step / steps
+    if fraction is not None:
+        fraction = min(max(fraction, 0.0), 1.0)
+    text = " ".join(str(raw.get("text") or "").split())[:160]
+    took = amount(raw.get("elapsed") if elapsed is None else elapsed)
+    took = took if took is not None and took >= 0 else None
+    left = amount(raw.get("left"))
+    if left is None and took is not None and fraction is not None and 0.05 <= fraction < 1.0:
+        left = took * (1.0 - fraction) / fraction
+    left = round(left, 1) if left is not None and left >= 0 else None
+    if fraction is None and not text and took is None:
+        return None
+    return {"fraction": None if fraction is None else round(fraction, 4), "step": step, "steps": steps,
+            "text": text, "elapsed": None if took is None else round(took, 1), "left": left}
+
+
+def _reroll(job: dict, record: dict, token, stop=None) -> str:
+    """The call's prompt written again (:func:`again`'s ``reroll``), returned; Refused
+    when it cannot be.
+
+    The thread is read as it was when the prompt was first written -- up to its reply's
+    words before the call, written on from there (a prompt the reply wrote), or up to
+    the reply with the refine pass's question (one the refine pass wrote) -- with a
+    seed of its own (:func:`mc_llm_conversation_ops.plus_request`). llama-server's
+    cache holds the conversation as it stands; this reading sets it aside, and the
+    card says so, and how far it has read. After it the conversation is read again in
+    the background, saying so on the status line (:data:`mc_llm_cache_update.RESTORE`),
+    so a message sent next waits for that reading, said, rather than for a silent one."""
+    import mc_llm_cache_update
+    import mc_llm_conversation_ops as ops
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store
+    import mc_llm_sessions as sessions
+    import mc_plus
+    import mc_plus_macros as macros
+
+    key = _key(job)
+    _set(job, WRITING, status=REROLL_READING, progress=None)
+    try:
+        conversation, _ = store.read(service.chats(), key)
+    except Exception:
+        logger.debug("Model Chain: a re-rolled prompt's conversation could not be read", exc_info=True)
+        raise Refused("Its prompt could not be re-rolled: the conversation could not be read.")
+    found = _locate(conversation, job["id"])
+    if found is None:
+        raise Refused("Its prompt could not be re-rolled: the reply that made it is gone.")
+    text = found[2]
+    prefill = None
+    if (job.get("reroll") or {}).get("how") == WROTE_REPLY:
+        # A reply whose call is not written as asked, with its prompt between its tags,
+        # has its prompt written again by the refine pass instead.
+        prefill = mc_plus.before_call(text, job.get("step") or 0)
+    try:
+        if prefill is not None:
+            request = ops.plus_request(key, None, REFINE_TOKENS, upto=mc_plus.digest(text), prefill=prefill)
+        else:
+            request = ops.plus_request(key, mc_plus.refine_instruction(record, job.get("draft") or ""),
+                                       REFINE_TOKENS, upto=mc_plus.digest(text))
+    except Exception:
+        logger.debug("Model Chain: a re-rolled prompt's request could not be built", exc_info=True)
+        raise Refused("Its prompt could not be re-rolled: the conversation could not be read.")
+    if request is None:
+        raise Refused("Its prompt could not be re-rolled: the reply that made it is gone.")
+    token = token or sessions.Cancellation()
+    timer = threading.Timer(REFINE_LIMIT_SECONDS, token.cancel)
+    timer.daemon = True
+    timer.start()
+    written, failure, closed, pieces = "", "", False, []
+    logger.info("Model Chain: Conversation+ job for @%s: its prompt is re-rolled from %s", job.get("macro"),
+                "its reply's call" if prefill is not None else "the refine pass")
+    try:
+        for event in sessions.conversation(request, token):
+            if event.kind == sessions.STATUS:
+                said = str(event.text or "")
+                if said.startswith(sessions.READING):
+                    said = REROLL_READING + said[len(sessions.READING):]
+                shown = ((event.data or {}).get("progress") or {}) if isinstance(event.data, dict) else {}
+                _live(job, status=said[:240],
+                      progress=progress_of({"fraction": shown.get("share"), "left": shown.get("left")}))
+            elif event.kind == sessions.CHUNK:
+                if not pieces:
+                    _live(job, status=REROLL_WRITING, progress=None)
+                pieces.append(str(event.text or ""))
+                # Written on from the reply's words: the call's prompt ends where the
+                # call closes, and nothing after it is wanted.
+                if prefill is not None and not closed and mc_plus.CLOSE.search("".join(pieces)):
+                    closed = True
+                    token.cancel()
+            elif event.kind == sessions.DONE:
+                written = event.text or ""
+            elif event.kind == sessions.FAILED:
+                failure = event.text or "the model failed"
+            elif event.kind == sessions.CANCELLED:
+                written = event.text or "".join(pieces)
+                if not closed:
+                    failure = "the model took too long"
+    finally:
+        timer.cancel()
+        # The cache was set aside for the call's moment: the conversation is read again.
+        ops.rewarm(key, said=mc_llm_cache_update.RESTORE)
+    if stop is not None and stop.is_set():
+        raise _Cancelled()
+    if failure and not closed:
+        raise Refused(f"Its prompt could not be re-rolled: {failure}.")
+    one_line = record["kind"] in macros.MAKES_VIDEO
+    if prefill is not None:
+        opening = mc_plus.TAG.match(prefill, prefill.rfind("<"))
+        written = (opening.group(0) if opening else "") + written
+    final = clean_prompt(written, one_line)
+    if not final:
+        raise Refused("Its prompt could not be re-rolled: the model wrote nothing.")
+    return final
 
 
 # -------------------------------------------------------------------- Forge --
@@ -1043,6 +1253,7 @@ def _keep_outputs(job: dict, images: list, start: int = 1) -> list:
 
 def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop) -> list:
     import mc_plus
+    import mc_plus_macros as macros
     import mc_wangp
 
     mini = mc_wangp.macros_module()
@@ -1057,7 +1268,10 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         images["end"] = pictures["last"]
     answer = mini.submit({"snapshot": changed_snapshot(settings.get("snapshot"), record, job.get("changes")),
                           "target": settings.get("target"), "model": settings.get("model")},
-                         prompt, images=images or None, size=size, loras=record.get("loras") or [])
+                         prompt, images=images or None, size=size,
+                         # None while they are the snapshot's own: WanGP then runs its
+                         # recorded multipliers, a schedule per phase or step included.
+                         loras=macros.wangp_loras_to_send(record))
     if not isinstance(answer, dict) or not answer.get("ok"):
         said = (answer or {}).get("message") if isinstance(answer, dict) else ""
         raise Refused(said or "WanGP did not take the job.")
@@ -1084,8 +1298,13 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
             raise Refused("WanGP's queue no longer has the job.")
         stage = " ".join(str(found.get("stage") or "").split())[:160]
         status = stage or ("WanGP is making it…" if phase == "running" else "In WanGP's queue")
+        # How far WanGP has got, while it makes it (Mini Paint NEO's bridge 1.22.0):
+        # its steps, its own status line and the time it has taken, drawn as Forge's is.
+        progress = progress_of(found.get("progress")) if phase == "running" else None
         if status != job.get("status"):
-            _set(job, status=status)
+            _set(job, status=status, progress=progress)
+        else:
+            _live(job, progress=progress)
         if time.monotonic() > deadline:
             raise Refused("WanGP had not finished after four hours.")
         if stop is not None:

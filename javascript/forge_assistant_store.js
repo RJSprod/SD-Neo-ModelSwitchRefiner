@@ -1077,6 +1077,11 @@
                 } else if (reading) {
                     shown.conversation.cache_reading = Object.assign(
                         reading, {line: String(payload.line || "")});
+                } else if (payload.line) {
+                    // A reading starting, and what it is for, before llama-server says
+                    // how far (a re-roll's *Bringing the conversation back…*): the line
+                    // alone, nothing of the last reading's bar.
+                    shown.conversation.cache_reading = {line: String(payload.line)};
                 }
             }
             break;
@@ -1899,9 +1904,13 @@
         if (!this.updatingCache()) return null;
         const key = conversationKey(this.selection.character, this.selection.thread);
         const shown = this.snapshots.get(key);
-        const found = readingOf(shown && shown.conversation && shown.conversation.cache_reading);
-        if (!found) return null;
-        found.line = String(shown.conversation.cache_reading.line || "");
+        const raw = shown && shown.conversation && shown.conversation.cache_reading;
+        const line = raw && typeof raw === "object" ? String(raw.line || "") : "";
+        const found = readingOf(raw);
+        // Before llama-server has said how far, the line alone: what the reading is
+        // for (the cache update after a re-roll), with no bar.
+        if (!found) return line ? {line} : null;
+        found.line = line;
         return found;
     };
 

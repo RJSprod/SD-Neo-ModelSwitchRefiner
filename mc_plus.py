@@ -361,6 +361,15 @@ def _is_video_record(record: str) -> bool:
         return False
 
 
+def _records_of(message) -> list:
+    """Every picture a message of yours keeps, first to last, or none."""
+    if getattr(message, "role", "") != "user" or not getattr(message, "image_path", ""):
+        return []
+    more = getattr(message, "more_images", None) or ()
+    return [message.image_path] + [str(entry.get("path") or "") for entry in more
+                                   if isinstance(entry, dict) and entry.get("path")]
+
+
 def picture_record(key, number: int) -> str:
     """The record of picture ``@image.number`` in a thread, or ``""``."""
     for record, found in state(key)["pictures"].items():
@@ -377,20 +386,22 @@ def labelled(key, history) -> list:
     changed."""
     if not is_plus(key):
         return list(history)
-    records = [message.image_path for message in history
-               if getattr(message, "role", "") == "user" and getattr(message, "image_path", "")]
+    records = [record for message in history for record in _records_of(message)]
     videos = [record for record in records if _is_video_record(record)]
     pictures = [record for record in records if record not in videos]
     numbers = number_pictures(key, pictures) if pictures else {}
     video_numbers = number_videos(key, videos) if videos else {}
     shown = []
     for message in history:
-        record = getattr(message, "image_path", "") if getattr(message, "role", "") == "user" else ""
+        found = _records_of(message)
+        record = found[0] if found else ""
         label = ""
         if record and record in video_numbers:
             label = VIDEO_LABEL.format(n=video_numbers[record])
         elif record and record in numbers:
-            label = PICTURE_LABEL.format(n=numbers[record])
+            # A message of several pictures names each of them, first to last.
+            label = " ".join(PICTURE_LABEL.format(n=numbers[each])
+                             for each in found if each in numbers)
         if label:
             copied = copy.copy(message)
             copied.versions = list(message.versions)
@@ -1309,6 +1320,42 @@ def with_result(text: str, step: int, line: str, prompt: str = "") -> str:
     if after and not after.startswith("\n"):
         joined += "\n"
     return text[:start] + piece + joined + after
+
+
+def before_call(text, step) -> str | None:
+    """A reply's words up to its ``step``-th call's prompt, the call's opening tag
+    included, as the model wrote them: the result lines written after earlier calls
+    (:data:`RESULT`) taken out, which it had not seen when it wrote this call. What a
+    re-rolled prompt (``mc_plus_jobs``) continues from, to write the call's prompt
+    again. None for a reply without that call, or a call with no prompt between its
+    tags."""
+    text = str(text or "")
+    found = calls(text)
+    try:
+        step = int(step)
+    except (TypeError, ValueError):
+        return None
+    if not 1 <= step <= len(found):
+        return None
+    call = found[step - 1]
+    if call["fixed"] or call["form"] != "macro":
+        return None
+    # A call written as asked starts with its opening tag (:func:`calls`).
+    tag = TAG.match(text, call["span"][0])
+    pieces, at = [], 0
+    for earlier in found[:step - 1]:
+        end = earlier["span"][1]
+        pieces.append(text[at:end])
+        taken = end
+        while True:
+            gap = re.match(r"[ \t]*\n?[ \t]*", text[taken:])
+            following = RESULT.match(text, taken + (gap.end() if gap else 0))
+            if not following:
+                break
+            taken = following.end()
+        at = taken
+    pieces.append(text[at:tag.end()])
+    return "".join(pieces)
 
 
 # --------------------------------------------------------- what is spoken --

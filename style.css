@@ -4496,6 +4496,19 @@
     object-fit: contain;
 }
 
+/* A message of several pictures: side by side, smaller, wrapping. */
+#mc-llm-studio .mc-llm-transcript .mc-llm-attached-many {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35em;
+    margin: 0 0 0.5em;
+}
+#mc-llm-studio .mc-llm-transcript .mc-llm-attached-many img.mc-llm-attached {
+    margin: 0;
+    max-height: 9em;
+    max-width: min(48%, 12em);
+}
+
 #mc-llm-studio .mc-llm-composer {
     align-items: end;
     flex-wrap: nowrap;
@@ -15984,6 +15997,11 @@ div.form > div.mc-lv-launch {
 .mc-sheet-plus .mc-plus-lora { align-self: stretch; }
 .mc-sheet-plus .mc-plus-lora .mc-plus-lora-name { flex: 1 1 14em; min-width: 0; }
 .mc-sheet-plus .mc-plus-lora .mc-plus-lora-weight { width: 6em; }
+/* A WanGP LoRA's schedule (1,0.8;0.7,0.5) is read whole: wider, in figures of one width. */
+.mc-sheet-plus .mc-plus-lora .mc-plus-lora-schedule {
+    width: 11em;
+    font-variant-numeric: tabular-nums;
+}
 .mc-sheet-plus .mc-plus-by { color: var(--body-text-color-subdued, inherit); }
 /* A macro's settings, as PNG Info would show them, each with the model's tick. */
 .mc-sheet-plus .mc-plus-settings {
