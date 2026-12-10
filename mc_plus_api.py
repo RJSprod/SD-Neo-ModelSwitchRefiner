@@ -31,6 +31,8 @@ wrote into it), each a request and its answer -- nothing is held open
                                              a small copy, for a tile
     POST   {PREFIX}/output/{id}/{n}/save    ``{to}``: ``folder`` (the Gallery Quadrant's)
                                             or ``forge`` (Forge's Save folder)
+    GET    {PREFIX}/guide                   Learn's guide, ``guides/conversation-plus.md``,
+                                            as written: ``{ok, text}``
 
 What blocks -- a file read, a snapshot that waits for its values -- runs off the event
 loop. Nothing here logs a prompt, a value or a path.
@@ -43,6 +45,7 @@ import logging
 import secrets
 import threading
 import time
+from pathlib import Path
 
 logger = logging.getLogger("model_chain")
 
@@ -65,8 +68,14 @@ JOBS_ROUTE = f"{PREFIX}/jobs"
 JOB_ROUTE = f"{PREFIX}/jobs/{{job}}/{{action}}"
 OUTPUT_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}"
 SAVE_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}/save"
+GUIDE_ROUTE = f"{PREFIX}/guide"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
-          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE)
+          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE)
+
+GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
+"""Learn's guide: Conversation+ in plain words, what Learn in the room shows
+(2026-12-10: "create a FAQ/tutorial/wiki type section for Conversation Plus. All these
+new features and functions, I don't want any of it to get lost")."""
 
 MAX_JSON = 64 * 1024
 CAPTURE_WAIT = 12.0
@@ -514,6 +523,17 @@ def output_save(job_id: str, index, body: dict) -> tuple:
         return _error("It could not be saved; the log says why.", 500, "failed")
 
 
+def guide() -> tuple:
+    """Learn's guide as written, for the page to draw: ``(status, body)``. Read at
+    every ask, so an edit of the file shows at the next Learn without a restart."""
+    try:
+        raw = GUIDE_FILE.read_bytes()
+    except OSError:
+        logger.warning("Model Chain: Conversation+'s guide could not be read")
+        return _error("The guide could not be read; the log says so.", 500, "unreadable")
+    return 200, {"ok": True, "text": raw.decode("utf-8", "replace")}
+
+
 # ---------------------------------------------------------------- the routes --
 
 
@@ -657,6 +677,12 @@ def install(_demo=None, app=None) -> bool:
         return answered(await _offload(output_save, request.path_params.get("job", ""),
                                        request.path_params.get("index", ""), body))
 
+    async def guide_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(guide))
+
     try:
         for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
                                        (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
@@ -666,7 +692,8 @@ def install(_demo=None, app=None) -> bool:
                                        (JOBS_ROUTE, jobs_route, ["GET"]),
                                        (JOB_ROUTE, job_route, ["POST"]),
                                        (OUTPUT_ROUTE, output_route, ["GET"]),
-                                       (SAVE_ROUTE, save_route, ["POST"])):
+                                       (SAVE_ROUTE, save_route, ["POST"]),
+                                       (GUIDE_ROUTE, guide_route, ["GET"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -675,8 +702,9 @@ def install(_demo=None, app=None) -> bool:
     return True
 
 
-__all__ = ["JOBS_ROUTE", "JOB_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "OUTPUT_ROUTE", "PREFIX",
-           "ROUTES", "SAVE_ROUTE", "SNAPSHOT_ROUTE", "THREADS_ROUTE", "THREAD_ROUTE", "install",
+__all__ = ["GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
+           "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_ROUTE", "SNAPSHOT_ROUTE", "THREADS_ROUTE",
+           "THREAD_ROUTE", "guide", "install",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",
            "where_now"]

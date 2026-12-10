@@ -626,7 +626,7 @@ def test_with_no_threads_of_its_own_the_room_offers_a_new_one(page):
         words: $$(".bubble").length})""")
     assert found["moves"] == [["Ada", ""]]
     assert found["banner"].startswith("No Conversation+ threads with Ada yet.")
-    assert found["offers"] == ["New thread"]
+    assert found["offers"] == ["New thread", "Learn"]
     assert found["threads"] == ["No Conversation+ threads yet"]
     assert found["words"] == 0
     page.evaluate("[...$$('.banner .banner-act')].find((n) => !n.hidden).click()")
@@ -1339,7 +1339,7 @@ def test_with_no_macros_the_banner_says_how_to_make_one(page):
     found = page.evaluate("""() => ({text: $(".banner").hidden ? "" : $(".banner-text").textContent,
         offers: $$(".banner .banner-act").filter((n) => !n.hidden).map((n) => n.textContent)})""")
     assert found["text"].startswith("No macros yet.")
-    assert found["offers"] == ["Macros…"]
+    assert found["offers"] == ["Macros…", "Learn"]
 
 
 EDIT_SNAPSHOT = dict(SNAPSHOT, kinds=[{"value": "edit", "label": "Picture edit"}], kind="edit",

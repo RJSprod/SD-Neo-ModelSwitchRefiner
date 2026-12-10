@@ -5063,6 +5063,9 @@ in Forge and videos in WanGP with your **macros**, and brings them back into the
 thread. It runs on the same local model, and Conversation works as it always
 did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
 
+**Learn**, beside **New thread** in Conversation+, has all of it in plain words: a
+short guide with a box to find a topic, and answers to common questions.
+
 **A very short tutorial**
 
 1. **Make a macro.** Load Krea 2 or MOSS-Image on **Txt2Img** and set the tab

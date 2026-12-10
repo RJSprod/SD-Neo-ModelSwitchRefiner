@@ -3022,7 +3022,18 @@
 
             const head = nodes.who.parentNode;
             const macros = button(doc, "new macros", "Macros…", "Your macros: edit, delete or make one");
-            head.appendChild(macros);
+            // Learn: Conversation+ in plain words, beside New thread (2026-12-10: "a FAQ/
+            // tutorial/wiki type section for Conversation Plus ... a button somewhere that
+            // says learn ... exactly where we have the same section as that new thread
+            // button").
+            const learn = button(doc, "new learn", "Learn", "How Conversation+ works, in short: "
+                + "every part of it, and answers to common questions");
+            // The two go to a line of their own, at its end, where the room is too narrow
+            // for them beside the thread list (ROOM_STYLE's `.head`).
+            const extras = make(doc, "span", "extras");
+            extras.appendChild(macros);
+            extras.appendChild(learn);
+            head.appendChild(extras);
 
             // Every thread here is a Conversation+ thread (its bank, docs/28 §19):
             // what is left to switch is whether it asks first, and its pin.
@@ -3058,9 +3069,11 @@
             const bannerText = make(doc, "span", "banner-text");
             const freshPlus = button(doc, "banner-act", "New thread");
             const openMacros = button(doc, "banner-act", "Macros…");
+            const bannerLearn = button(doc, "banner-act", "Learn", "How Conversation+ works, in short");
             banner.appendChild(bannerText);
             banner.appendChild(freshPlus);
             banner.appendChild(openMacros);
+            banner.appendChild(bannerLearn);
 
             head.parentNode.insertBefore(plusbar, head.nextSibling);
             head.parentNode.insertBefore(banner, plusbar.nextSibling);
@@ -3085,9 +3098,9 @@
             composer.appendChild(file);
             nodes.input.placeholder = "Message…  @ for a macro";
 
-            Object.assign(nodes, {head, macros, plusbar, ask: ask.input, askNode: ask.node,
+            Object.assign(nodes, {head, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
                                   pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
-                                  openMacros, list, composer, clip, file});
+                                  openMacros, bannerLearn, list, composer, clip, file});
             this.wirePlus();
         };
 
@@ -3095,6 +3108,8 @@
             const nodes = this.nodes;
             this.on(nodes.macros, "click", () => openManager());
             this.on(nodes.openMacros, "click", () => openManager());
+            this.on(nodes.learn, "click", () => openLearn());
+            this.on(nodes.bannerLearn, "click", () => openLearn());
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
             this.on(nodes.batchSize, "change", () => this.setThread({batch_size: Number(nodes.batchSize.value)}));
@@ -3334,6 +3349,8 @@
             }
             nodes.banner.hidden = !text;
             if (nodes.bannerText.textContent !== text) nodes.bannerText.textContent = text;
+            // Learn is offered with either, and nothing pending keeps it from opening:
+            // it reads the guide alone.
             ["freshPlus", "openMacros"].forEach((name) => {
                 nodes[name].hidden = offer.indexOf(name) === -1;
                 nodes[name].disabled = !!this.pending || !view.ready;
@@ -3678,6 +3695,11 @@
 
     const ROOM_STYLE = [
         ".studio.plus { gap: 6px; }",
+        // The head wraps rather than squeeze the thread list to a letter: the list keeps
+        // 140 px beside New thread, and Macros… and Learn go under them, at the end.
+        ".head { flex-wrap: wrap; }",
+        ".head .threads { flex: 1 1 140px; }",
+        ".head .extras { display: flex; gap: 6px; margin-left: auto; }",
         ".head .macros { height: 32px; }",
         ".plusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 0 0 auto;",
         "  font-size: 0.9em; }",
@@ -3983,6 +4005,175 @@
         loadCatalog(true).then(draw, (error) => {
             list.textContent = "";
             sheet.say(failure(error, "Your macros could not be read."), "warn");
+        });
+        return sheet;
+    }
+
+    // -- Learn: the guide, in plain words (docs/28 §26) ----------------------------- //
+    //
+    // guides/conversation-plus.md, read from the server at every open (one request with a
+    // deadline, nothing held open) and drawn on the pop-over: what comes before its first
+    // "## " heading at the top, then one fold a section, the first open, with a box that
+    // finds a topic by its words.
+
+    let learning = null;
+
+    // A line that starts a block of its own in Markdown: a heading, a list item, a
+    // table row, a quote or a rule (a fence is read before this is asked). Any other
+    // line after a line of words is the same paragraph's, or the same list item's.
+    const BLOCK_START = /^(#{1,6}(\s|$)|[-*+]\s|\d{1,9}[.)]\s|\||>|([-*_])(\s*\3){2,}\s*$)/;
+    // A block no line after it joins: a heading, a table row, a rule.
+    const BLOCK_WHOLE = /^(#{1,6}(\s|$)|\||([-*_])(\s*\3){2,}\s*$)/;
+
+    /** The guide as Markdown reads it: a line break inside a paragraph or a list item
+     *  is a space, unless the line ends in two spaces. The panel's renderer, made
+     *  for chat, keeps every line break, and the guide is written in lines of a
+     *  readable length -- without this, every paragraph broke where the file did. */
+    function unwrapped(text) {
+        const out = [];
+        let fenced = false;
+        let joins = false;
+        String(text || "").split("\n").forEach((line) => {
+            const bare = line.trim();
+            if (/^(```|~~~)/.test(bare)) {
+                fenced = !fenced;
+                joins = false;
+                out.push(line);
+                return;
+            }
+            if (fenced || !bare) {
+                joins = false;
+                out.push(line);
+                return;
+            }
+            if (joins && !BLOCK_START.test(bare)) {
+                out[out.length - 1] += " " + bare;
+            } else {
+                out.push(line);
+            }
+            joins = !BLOCK_WHOLE.test(bare) && !/ {2,}$/.test(line);
+        });
+        return out.join("\n");
+    }
+
+    /** The guide's Markdown in its parts: its "# " title, what comes before the first
+     *  "## " heading, and one section a "## " heading, each with the lines under it,
+     *  unwrapped. A heading inside a fenced block of code is a line of it. */
+    function guideParts(text) {
+        const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+        const intro = [];
+        const sections = [];
+        let title = "";
+        let into = intro;
+        let fenced = false;
+        lines.forEach((line) => {
+            if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+            const section = fenced ? null : /^##\s+(.+?)\s*#*\s*$/.exec(line);
+            const top = fenced ? null : /^#\s+(.+?)\s*#*\s*$/.exec(line);
+            if (section) {
+                sections.push({title: section[1], lines: []});
+                into = sections[sections.length - 1].lines;
+            } else if (top && !title && !sections.length) {
+                title = top[1];
+            } else {
+                into.push(line);
+            }
+        });
+        return {title, intro: unwrapped(intro.join("\n")).trim(),
+                sections: sections.map((one) => ({title: one.title,
+                                                  body: unwrapped(one.lines.join("\n")).trim()}))};
+    }
+
+    /** Markdown drawn as the Forge Assistant draws a reply's words, else as plain text. */
+    function drawMarkdown(node, text) {
+        if (typeof NS.renderMarkdown === "function") {
+            node.innerHTML = NS.renderMarkdown(text);
+        } else {
+            node.textContent = text;
+            node.style.whiteSpace = "pre-wrap";
+        }
+    }
+
+    /** Whether every word looked for is in the section, its title or its words. */
+    function inSection(section, words) {
+        const said = (section.title + "\n" + section.body).toLowerCase();
+        return words.every((word) => said.indexOf(word) !== -1);
+    }
+
+    /** The guide drawn in `box`, and `find` made to find a topic: while it holds words,
+     *  only the sections holding all of them show, each open; emptied, every section
+     *  shows again, open or shut as it was before the finding began. */
+    function drawGuide(sheet, box, find, found) {
+        while (box.firstChild) box.removeChild(box.firstChild);
+        if (found.title) sheet.setTitle(found.title, "How everything works, in short");
+        const intro = docMake("div", "mc-plus-learn-intro");
+        drawMarkdown(intro, found.intro);
+        intro.hidden = !found.intro;
+        box.appendChild(intro);
+        const folds = found.sections.map((section, at) => {
+            const fold = docMake("details", "mc-plus-learn-section");
+            fold.appendChild(docMake("summary", "mc-plus-learn-title", section.title));
+            const body = docMake("div", "mc-plus-learn-body");
+            drawMarkdown(body, section.body);
+            fold.appendChild(body);
+            fold.open = at === 0;
+            box.appendChild(fold);
+            return {fold, section};
+        });
+        const none = docMake("p", "mc-plus-note mc-plus-learn-none", "Nothing in the guide matches that.");
+        none.hidden = true;
+        box.appendChild(none);
+        let before = null;
+        const look = () => {
+            const words = String(find.value || "").toLowerCase().split(/\s+/).filter(Boolean);
+            if (words.length && !before) before = folds.map((one) => one.fold.open);
+            let shown = 0;
+            folds.forEach((one, at) => {
+                const hit = !words.length || inSection(one.section, words);
+                one.fold.hidden = !hit;
+                if (words.length) one.fold.open = hit;
+                else if (before) one.fold.open = before[at];
+                if (hit) shown += 1;
+            });
+            if (!words.length) before = null;
+            intro.hidden = !found.intro || words.length > 0;
+            none.hidden = shown > 0;
+        };
+        find.addEventListener("input", look);
+        find.disabled = false;
+    }
+
+    /** Learn: the guide on the pop-over, read afresh; the one open already when it is. */
+    function openLearn() {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so the guide cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (learning && !learning.closed) return learning;
+        const sheet = sheets.open({name: "plus-learn", title: "Learn Conversation+",
+                                   subtitle: "How everything works, in short", kind: "plus"});
+        learning = sheet;
+        const find = docMake("input", "mc-plus-learn-find");
+        find.type = "search";
+        find.placeholder = "Find a topic: macro, video, re-roll…";
+        find.setAttribute("aria-label", "Find a topic in the guide");
+        find.disabled = true;
+        // The box stays at the top of the sheet's scroll, so a topic can be looked
+        // for again from anywhere in the guide.
+        const bar = docMake("div", "mc-plus-learn-bar");
+        bar.appendChild(find);
+        const box = docMake("div", "mc-plus-learn");
+        box.appendChild(docMake("p", "mc-plus-note", "Loading the guide…"));
+        sheet.body.appendChild(bar);
+        sheet.body.appendChild(box);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+        api("/guide").then((found) => drawGuide(sheet, box, find, guideParts(found.text)), (error) => {
+            if (sheet.closed) return;
+            while (box.firstChild) box.removeChild(box.firstChild);
+            sheet.say(failure(error, "The guide could not be read."), "warn");
         });
         return sheet;
     }
@@ -4785,6 +4976,8 @@
         threadItem,
         snapshot,
         openManager,
+        openLearn,
+        guideParts,
         current,
         look,
         Cards,

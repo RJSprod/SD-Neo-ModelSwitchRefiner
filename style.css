@@ -16131,6 +16131,78 @@ div.form > div.mc-lv-launch {
 }
 .mc-sheet-plus [hidden] { display: none; }
 
+/* -- Learn: the guide on the pop-over (docs/28 §26) --------------------------- */
+
+.mc-sheet-plus .mc-plus-learn-bar {
+    position: sticky;
+    top: 0;
+    padding-bottom: 10px;
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-learn-find {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 36px;
+    margin: 0;
+    padding: 6px 10px;
+    font: inherit;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--input-background-fill, transparent);
+    color: inherit;
+}
+.mc-sheet-plus .mc-plus-learn {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    line-height: 1.5;
+}
+.mc-sheet-plus .mc-plus-learn-section {
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--background-fill-secondary, transparent);
+}
+.mc-sheet-plus .mc-plus-learn-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+/* A flex summary has no marker of its own: a chevron says a heading opens, and
+   turns down while its section is open. */
+.mc-sheet-plus .mc-plus-learn-title::before {
+    content: "\203A";
+    flex: 0 0 1em;
+    text-align: center;
+    font-size: 1.2em;
+    line-height: 1;
+}
+.mc-sheet-plus .mc-plus-learn-section[open] > .mc-plus-learn-title::before { transform: rotate(90deg); }
+.mc-sheet-plus .mc-plus-learn-body {
+    padding: 0 14px 10px;
+    overflow-wrap: anywhere;
+}
+.mc-sheet-plus .mc-plus-learn-intro > :first-child,
+.mc-sheet-plus .mc-plus-learn-body > :first-child { margin-top: 0; }
+.mc-sheet-plus .mc-plus-learn-body ul,
+.mc-sheet-plus .mc-plus-learn-body ol { padding-left: 1.4em; }
+.mc-sheet-plus .mc-plus-learn-body li { margin: 0.2em 0; }
+.mc-sheet-plus .mc-plus-learn-body table { border-collapse: collapse; }
+.mc-sheet-plus .mc-plus-learn-body th,
+.mc-sheet-plus .mc-plus-learn-body td {
+    padding: 4px 10px;
+    text-align: left;
+    border: 1px solid var(--border-color-primary, currentColor);
+}
+.mc-sheet-plus .mc-plus-learn-body code {
+    padding: 0 4px;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--background-fill-primary, transparent);
+}
+
 /* ==========================================================================
    Voice Box
    ==========================================================================

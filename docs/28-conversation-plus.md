@@ -23,9 +23,13 @@ Conversation+ thread the model can make pictures in Forge and videos in WanGP
 (the macros), `mc_plus_jobs.py` (the runs), `mc_plus_forge.py` (Forge's half),
 `mc_plus_api.py` (the routes), `mc_plus_panel.py` (the workspace in LLM Studio),
 `javascript/forge_assistant_plus.js` (the page) and a section of `style.css`.
-WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8).
+WanGP's half is Mini Paint NEO's `minipaint_neo.wangp.macros` (§8). The user's own
+guide to all of it, which **Learn** shows, is `guides/conversation-plus.md` (§26).
 
 ## A very short tutorial
+
+**Learn**, beside **New thread** in Conversation+, has all of it in plain words: a
+short guide with a box to find a topic, and answers to common questions.
 
 1. **Make a macro.** Load Krea 2 or MOSS-Image on **Txt2Img** and set the tab
    up the way you like it. Then open the Forge Assistant's **⋯** menu and
@@ -1681,3 +1685,51 @@ job's card through its run, none while queued, and the cache's lines: what the u
 after a re-roll says from its start and with how far, a plain one, the wait for it, one
 asked while another reads either way round, the reading asked for saying so, LLM
 Studio's quiet line, and the snapshot before and after llama-server says).
+
+## 26. Learn: Conversation+ in plain words (2026-12-10)
+
+> "Just create a FAQ/tutorial/wiki type section for Conversation Plus. All these new
+> features and functions, I don't want any of it to get lost. And the writing should
+> be very simplistic and summarize how to use these features. I'm thinking about just
+> having a button somewhere that says learn or something like that, and it can be
+> exactly where we have the same section as that new thread button"
+
+- **Where.** **Learn** is in the room's head beside **New thread** and **Macros…**, and
+  in the banner a room with no threads or no macros shows, where nothing waiting keeps
+  it from opening. On a narrow room the head wraps rather than squeeze the thread list
+  to a letter: the list keeps 140 px beside New thread, and Macros… and Learn go under
+  them, at the end of their line (the room's `.head`, `.extras`).
+- **The guide** is `guides/conversation-plus.md`, Markdown in plain words: a `# ` title
+  and a few words, then a `## ` section a topic -- the first picture, what a macro is,
+  making and changing one, literals, LoRA schedules, the settings the model may change,
+  asking, the bar's switches, the cards, full screen, attaching, videos, threads, the
+  waiting lines -- and *Questions*, a `### ` heading each.
+- **Served** at every ask by `GET {PREFIX}/guide` (`mc_plus_api.guide`): `{ok, text}`,
+  behind the conversation's key, read off the event loop and never kept, so an edit of
+  the file shows at the next Learn without a restart. A file that cannot be read is
+  `unreadable`, in a sentence on the sheet, and a warning in the log with no path.
+- **Drawn** on the pop-over (`openLearn`): the guide's own title, a box to find a topic
+  that stays at the top of the sheet's scroll, the words before the first section, and
+  a fold a section with a chevron that turns, the first open. Each is drawn by the
+  panel's Markdown renderer, as a reply's words are, after the guide's soft line breaks
+  are read as spaces (`unwrapped`): that renderer, made for chat, keeps every line
+  break, and the guide is written in lines of a readable length. A heading, a list
+  item, a table row, a quote, a rule, a fence and a line ending in two spaces keep
+  their breaks, as Markdown keeps them.
+- **Finding.** Words typed in the box keep the sections holding every one of them, in
+  the title or the words, each open; the rest and the opening words hide, and nothing
+  found says so. Emptied, every section shows again, open or shut as it was before this
+  finding began.
+- **One at a time.** Learn while the guide shows brings nothing new; shut and opened
+  again, it is read afresh.
+- **Kept true.** `tests/test_plus_guide.py` holds every label the guide tells you to
+  press against the file that draws it -- a button renamed there fails until the guide
+  says the new word -- and every waiting line it explains against the words the pages
+  show, and keeps it plain: no sentence over 25 words, nothing of the code named.
+  Whoever changes what Conversation+ does changes the guide in the same commit
+  (CLAUDE.md's conventions).
+
+Checks: `tests/test_plus_guide.py` (the route on its own and through FastAPI; what the
+guide says), `tests/test_plus_learn_page.py` (Learn beside New thread, the sheet and its
+sections, finding, the line breaks, the parts, a guide that cannot be read and one
+refused after it shut, the banner, a phone's head, the pinned box and the chevrons).
