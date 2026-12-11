@@ -53,9 +53,9 @@ def test_the_bar_has_batch_size_times_count_from_one_to_ten(page):
     assert found["options"] == [str(n) for n in range(1, 11)]
     assert found["words"].startswith("Batch") and "×" in found["words"]
     assert found["disabled"] == [False, False]
-    # Beside Ask first and Pin.
+    # Beside Ask first, BBox and Pin.
     assert page.evaluate("[...$('.plusbar').children].map((n) => n.className.split(' ')[0])") == \
-        ["switch", "pin", "batch"]
+        ["switch", "switch", "pin", "batch"]
 
 
 def test_a_choice_is_the_threads_and_the_bar_shows_what_the_thread_keeps(page):

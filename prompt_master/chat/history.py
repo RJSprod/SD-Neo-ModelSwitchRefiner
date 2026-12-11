@@ -94,6 +94,13 @@ class Message:
     prompt the model wrote for it, without the macro's literals (the extension's
     ``mc_llm_media.made_by``). Kept with the turn when it is sent, so every prompt
     the thread builds says the same about it; ``None`` for anything else."""
+    drawn: list = field(default_factory=list)
+    """The lines this turn's ``@wildcard.NAME`` names drew when it was sent:
+    ``{name, place, line}`` each, in the order the names stand in its words --
+    ``place`` ``""`` for a line the model is given, ``"before"`` or ``"after"`` for
+    one put in front of or after the prompt (the extension's ``mc_plus``). Kept with
+    the turn, so every prompt the thread builds reads the same line where the name
+    stands; empty for a turn that names none."""
     more_images: list = field(default_factory=list)
     """This turn's second and later pictures, in the order they were attached:
     ``{path, name}`` each -- and ``made_from`` when a macro made it -- kept on disk
@@ -169,6 +176,9 @@ class Message:
         more = more_images_of(self.more_images) if self.image_path else []
         if more:
             written["more_images"] = more
+        drawn = drawn_of(self.drawn)
+        if drawn:
+            written["drawn"] = drawn
         return written
 
     @classmethod
@@ -189,7 +199,8 @@ class Message:
                    image_name=str(data.get("image_name", "")),
                    shown_as=shown_as if shown_as in SHOWN_AS else "",
                    made_from=made_from_of(data.get("made_from")),
-                   more_images=more_images_of(data.get("more_images")) if image_path else [])
+                   more_images=more_images_of(data.get("more_images")) if image_path else [],
+                   drawn=drawn_of(data.get("drawn")))
 
 
 MADE_FROM_PROMPT = 6000
@@ -209,6 +220,35 @@ def made_from_of(value) -> dict | None:
     return {"word": word[:24] if isinstance(word, str) else "",
             "macro": macro[:64] if isinstance(macro, str) else "",
             "prompt": prompt.strip()[:MADE_FROM_PROMPT]}
+
+
+MAX_DRAWN = 8
+"""The most ``@wildcard`` names one turn keeps lines for."""
+
+DRAWN_PLACES = ("", "before", "after")
+
+DRAWN_LINE = 2000
+"""The longest line a turn keeps of what a wildcard drew."""
+
+
+def drawn_of(value) -> list:
+    """``value`` as :attr:`Message.drawn` keeps it: ``{name, place, line}`` for each
+    entry with a name, a known place and a line, at most :data:`MAX_DRAWN`."""
+    if not isinstance(value, list):
+        return []
+    kept = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            continue
+        name, place, line = entry.get("name"), entry.get("place", ""), entry.get("line")
+        if not isinstance(name, str) or not name.strip() or place not in DRAWN_PLACES:
+            continue
+        if not isinstance(line, str):
+            continue
+        kept.append({"name": name.strip()[:120], "place": place, "line": line[:DRAWN_LINE]})
+        if len(kept) >= MAX_DRAWN:
+            break
+    return kept
 
 
 def more_images_of(value) -> list:
@@ -340,12 +380,13 @@ class Conversation:
 
     def append(self, role: str, text: str = "", image: str = "", image_name: str = "",
                image_path: str = "", shown_as: str = "", made_from=None,
-               more_images=None) -> Message:
+               more_images=None, drawn=None) -> Message:
         message = Message(role=role, versions=[text], image=image, image_name=image_name,
                           image_path=image_path,
                           shown_as=shown_as if shown_as in SHOWN_AS else "",
                           made_from=made_from_of(made_from),
-                          more_images=more_images_of(more_images) if image_path else [])
+                          more_images=more_images_of(more_images) if image_path else [],
+                          drawn=drawn_of(drawn))
         self.messages.append(message)
         self.retitle()
         return message

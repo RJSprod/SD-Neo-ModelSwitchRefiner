@@ -68,7 +68,9 @@
     const TOOL_OPEN = /<tool_call>/i;
     const OPEN_TAG = /<macro\b([^<>]*?)\/?>/gi;
     const RESULT_LINE = /^[ \t]*\[(?:@image\.\d+|@video\.\d+|@[a-z0-9][a-z0-9._-]*)\b[^\]\n]{0,400}\][ \t]*$/gim;
-    const AT_QUERY = /(^|[\s(["'“])@([a-z0-9._-]{0,48})$/i;
+    // A wildcard's name may hold a folder: @wildcard.camera/angles.
+    const AT_QUERY = /(^|[\s(["'“])@([a-z0-9._\/-]{0,96})$/i;
+    const WILDCARD_WORD = "wildcard";
     const SVG_NS = "http://www.w3.org/2000/svg";
     // Again's runs of one call, one card a call, swiped through (2026-12-10: "I want
     // to be able to swipe left and right so I can see that content of the again and
@@ -689,6 +691,58 @@
             if (!wanted || reference.name.indexOf(wanted) === 0) rows.push(reference);
         });
         return rows.slice(0, AT_MOST);
+    }
+
+    /** The @ list's rows for your wildcards (2026-12-11: "@wildcard.kangles tells the LLM
+     *  a wildcard is in play"): for "@", "@w" or "@wild", the word itself, to go on to a
+     *  name; after "@wildcard." the names that start with what follows, then those that
+     *  hold it, and for a name written in full its ``.before`` and ``.after`` after it. */
+    function wildcardMatches(query, names) {
+        const wanted = String(query || "").toLowerCase();
+        const prefix = WILDCARD_WORD + ".";
+        if (wanted.indexOf(prefix) !== 0) {
+            return WILDCARD_WORD.indexOf(wanted) === 0
+                ? [{name: prefix, kind: "wildcard-word", detail: "A line from your Wildcards folder"}] : [];
+        }
+        const rest = wanted.slice(prefix.length).replace(/\.$/, "");
+        const starts = [];
+        const holds = [];
+        (names || []).forEach((name) => {
+            const lower = String(name).toLowerCase();
+            if (!rest || lower.indexOf(rest) === 0) starts.push(String(name));
+            else if (lower.indexOf(rest) !== -1) holds.push(String(name));
+        });
+        const rows = [];
+        starts.concat(holds).forEach((name) => {
+            rows.push({name: prefix + name, kind: "wildcard", detail: "A line the model is given"});
+            if (rest && name.toLowerCase() === rest) {
+                rows.push({name: prefix + name + ".before", kind: "wildcard",
+                           detail: "A line put in front of the prompt"});
+                rows.push({name: prefix + name + ".after", kind: "wildcard",
+                           detail: "A line put after the prompt"});
+            }
+        });
+        return rows.slice(0, AT_MOST);
+    }
+
+    // The wildcards a message can name: asked for when the @ list needs them and has not
+    // asked for a while, so a file added in the Wildcards manager is offered soon after.
+    const wildcardNames = {names: [], at: 0, loading: null};
+
+    function loadWildcards() {
+        if (wildcardNames.loading) return wildcardNames.loading;
+        wildcardNames.loading = api("/wildcards").then((found) => {
+            wildcardNames.names = Array.isArray(found && found.names) ? found.names.map(String) : [];
+            wildcardNames.at = Date.now();
+            return wildcardNames;
+        }).catch(() => {
+            // Asked again a while after an answer that did not come.
+            wildcardNames.at = Date.now();
+            return wildcardNames;
+        }).finally(() => {
+            wildcardNames.loading = null;
+        });
+        return wildcardNames.loading;
     }
 
     /** The conversation's pictures and videos by number, newest first. With the
@@ -3445,7 +3499,14 @@
             batchNode.appendChild(batchSize);
             batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
             batchNode.appendChild(batchCount);
+            // BBox: a Krea 2 or MOSS-Image macro is called with a layout, a box for each
+            // thing that matters, and a wildcard's .before and .after draw one line a roll
+            // (2026-12-11: "when BBOX is on, its just one wildcard selection as input").
+            const bbox = switchNode(doc, "BBox", "Krea 2 and MOSS-Image macros are called with a "
+                + "layout: where each thing goes, in boxes. A @wildcard's .before or .after draws one "
+                + "line for every picture of a run");
             plusbar.appendChild(ask.node);
+            plusbar.appendChild(bbox.node);
             plusbar.appendChild(pinLabel);
             plusbar.appendChild(batchNode);
 
@@ -3496,7 +3557,7 @@
             nodes.input.placeholder = "Message…  @ for a macro";
 
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
-                                  pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
+                                  bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
                                   openMacros, bannerLearn, list, composer, clip, file});
             this.wirePlus();
         };
@@ -3509,6 +3570,7 @@
             this.on(nodes.gallery, "click", () => openGallery(this));
             this.on(nodes.bannerLearn, "click", () => openLearn());
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
+            this.on(nodes.bbox, "change", () => this.setThread({bbox: nodes.bbox.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
             this.on(nodes.batchSize, "change", () => this.setThread({batch_size: Number(nodes.batchSize.value)}));
             this.on(nodes.batchCount, "change", () => this.setThread({batch_count: Number(nodes.batchCount.value)}));
@@ -3689,6 +3751,10 @@
             nodes.ask.setAttribute("aria-checked", String(!!plus.ask_first));
             nodes.ask.disabled = !thread || busy;
             nodes.askNode.classList.toggle("off", !thread);
+            if (nodes.bbox.checked !== !!plus.bbox) nodes.bbox.checked = !!plus.bbox;
+            nodes.bbox.setAttribute("aria-checked", String(!!plus.bbox));
+            nodes.bbox.disabled = !thread || busy;
+            nodes.bboxNode.classList.toggle("off", !thread);
             this.renderPin(plus, thread && !busy);
             this.renderBatch(plus, thread && !busy);
             this.renderBanner(view, plus, thread);
@@ -4165,8 +4231,15 @@
                 return;
             }
             if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
-            const rows = atMatches(found.query, catalog.macros,
-                                   referencesOf(this.view, this.cards ? this.cards.jobs : new Map()));
+            const wild = wildcardMatches(found.query, wildcardNames.names);
+            if (found.query.indexOf(WILDCARD_WORD + ".") === 0
+                && Date.now() - wildcardNames.at >= CATALOG_FRESH_MS) {
+                loadWildcards().then(() => this.updateAt()).catch(() => null);
+            }
+            const rows = found.query.indexOf(WILDCARD_WORD + ".") === 0 ? wild
+                : atMatches(found.query, catalog.macros,
+                            referencesOf(this.view, this.cards ? this.cards.jobs : new Map()))
+                    .slice(0, AT_MOST - wild.length).concat(wild);
             if (!rows.length) {
                 this.closeAt();
                 return;
@@ -4240,13 +4313,16 @@
             const caret = input.selectionStart === undefined || input.selectionStart === null
                 ? input.value.length : input.selectionStart;
             const after = input.value.slice(caret);
-            const word = "@" + row.name + (after.charAt(0) === " " ? "" : " ");
+            // "@wildcard." goes on to a name: no space after it, and the list stays.
+            const going = row.kind === "wildcard-word";
+            const word = "@" + row.name + (going || after.charAt(0) === " " ? "" : " ");
             input.value = input.value.slice(0, found.start) + word + after;
             const at = found.start + word.length;
             try {
                 input.setSelectionRange(at, at);
             } catch (error) { /* fine */ }
             this.closeAt();
+            // The input event draws the list again: after "@wildcard.", the names.
             input.dispatchEvent(new Event("input", {bubbles: true}));
             try {
                 input.focus({preventScroll: true});

@@ -20,7 +20,9 @@ wrote into it), each a request and its answer -- nothing is held open
                                             it shows and a ``preview`` to save it by
     GET    {PREFIX}/thread?character&thread a thread's switches
     POST   {PREFIX}/thread                  ``{character, thread, on, ask_first, pin,
-                                             batch_size, batch_count}``
+                                             batch_size, batch_count, bbox}``
+    GET    {PREFIX}/wildcards               the wildcards a message can name, for the
+                                            ``@wildcard.`` list: ``{ok, names}``
     GET    {PREFIX}/threads?character       a character's Conversation+ threads: ids, and
                                             ``listed`` with their titles, newest first
     GET    {PREFIX}/jobs?character&thread   a thread's jobs
@@ -73,8 +75,9 @@ OUTPUT_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}"
 SAVE_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}/save"
 GUIDE_ROUTE = f"{PREFIX}/guide"
 GALLERY_ROUTE = f"{PREFIX}/gallery"
+WILDCARDS_ROUTE = f"{PREFIX}/wildcards"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
-          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE)
+          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -417,7 +420,8 @@ def thread_state(query: dict) -> tuple:
 
 def _thread_answer(found: dict) -> dict:
     return {"ok": True, "on": found["on"], "ask_first": found["ask_first"], "pin": found["pin"],
-            "batch_size": found["batch_size"], "batch_count": found["batch_count"]}
+            "batch_size": found["batch_size"], "batch_count": found["batch_count"],
+            "bbox": found["bbox"]}
 
 
 def thread_set(body: dict) -> tuple:
@@ -429,7 +433,7 @@ def thread_set(body: dict) -> tuple:
     except Refused as said:
         return _error(str(said))
     changes = {}
-    for name in ("on", "ask_first"):
+    for name in ("on", "ask_first", "bbox"):
         if name in body:
             changes[name] = bool(body.get(name))
     if "pin" in body:
@@ -444,11 +448,25 @@ def thread_set(body: dict) -> tuple:
     # Its system prompt ends otherwise now: the next message reads it again.
     service.publish(service.CONVERSATION_CHANGED, key)
     batch = found["batch_size"] * found["batch_count"]
-    logger.info("Model Chain: Conversation+ %s for a thread%s%s%s",
+    logger.info("Model Chain: Conversation+ %s for a thread%s%s%s%s",
                 "on" if found["on"] else "off", ", asking first" if found["ask_first"] else "",
                 f", @{found['pin']} pinned" if found["pin"] else "",
-                f", {found['batch_size']} x {found['batch_count']} pictures a Forge macro" if batch > 1 else "")
+                f", {found['batch_size']} x {found['batch_count']} pictures a Forge macro" if batch > 1 else "",
+                ", BBox on" if found["bbox"] else "")
     return 200, _thread_answer(found)
+
+
+def wildcards(query: dict) -> tuple:
+    """The wildcards a message can name, ``@wildcard.NAME``: every one in the Wildcards
+    folder, as ``__NAME__`` names it (:mod:`mc_wildcards`)."""
+    try:
+        import mc_wildcards
+
+        names = mc_wildcards.names()
+    except Exception:
+        logger.warning("Model Chain: the Wildcards folder could not be read for the @wildcard list")
+        return _error("The Wildcards folder could not be read.")
+    return 200, {"ok": True, "names": list(names)[:2000]}
 
 
 def threads(query: dict) -> tuple:
@@ -704,6 +722,12 @@ def install(_demo=None, app=None) -> bool:
             return refused
         return answered(await _offload(gallery, dict(request.query_params)))
 
+    async def wildcards_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(wildcards, dict(request.query_params)))
+
     try:
         for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
                                        (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
@@ -715,7 +739,8 @@ def install(_demo=None, app=None) -> bool:
                                        (OUTPUT_ROUTE, output_route, ["GET"]),
                                        (SAVE_ROUTE, save_route, ["POST"]),
                                        (GUIDE_ROUTE, guide_route, ["GET"]),
-                                       (GALLERY_ROUTE, gallery_route, ["GET"])):
+                                       (GALLERY_ROUTE, gallery_route, ["GET"]),
+                                       (WILDCARDS_ROUTE, wildcards_route, ["GET"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:

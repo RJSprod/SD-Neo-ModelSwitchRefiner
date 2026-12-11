@@ -821,6 +821,11 @@ def _plan_send(store, envelope) -> dict:
     if not text and not uploads and not held:
         raise service.Refused(service.INVALID_INPUT, "Write a message first.")
     key = envelope.conversation
+    # A wildcard a Conversation+ message names has to have lines to draw from
+    # (2026-12-11: "@wildcard.kangles tells the LLM a wildcard is in play").
+    said = _wildcard_refusal(envelope, key, text)
+    if said:
+        raise service.Refused(service.INVALID_INPUT, said)
     # Pictures of yours uploaded for it, then the thread's own attached by a long press
     # or a right click on each (the page's `media`), then those its words name:
     # @image.N, @video.N, @video.N.again (mc_llm_media). Up to MAX_PICTURES of them,
@@ -872,6 +877,9 @@ def _plan_send(store, envelope) -> dict:
     # Before the message is kept: a thread it makes Conversation+ keeps its
     # picture whole for its macros (_plus_original).
     _plus_adopt(envelope, key, (), text=text)
+    # The lines its wildcards draw, kept with it: every prompt the thread builds reads
+    # the same one where each name stands (mc_plus.drawn_history).
+    drawn = _wildcards_drawn(key, text)
 
     def change(conversation):
         import mc_llm_attachments
@@ -901,7 +909,8 @@ def _plan_send(store, envelope) -> dict:
         conversation.append(USER, text, image_name=first[1], image_path=first[0],
                             shown_as=shown_as, made_from=first[2] if first[0] else None,
                             more_images=[{"path": record, "name": name, "made_from": made}
-                                         for record, name, made in pictures[1:]])
+                                         for record, name, made in pictures[1:]],
+                            drawn=drawn)
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
         captured["prefix"] = conversation.response_prefix
@@ -1091,6 +1100,33 @@ def _plus_adopt(envelope, key: Key, history, text=None) -> None:
     except Exception:
         logger.debug("Model Chain: could not ask whether a message makes a Conversation+ "
                      "thread", exc_info=True)
+
+
+def _wildcard_refusal(envelope, key: Key, text) -> str:
+    """Why a message naming a wildcard with no lines cannot go, or ``""``
+    (:func:`mc_plus.wildcard_refusal`). Never raises."""
+    try:
+        import mc_plus
+
+        return mc_plus.wildcard_refusal(key, text,
+                                        asked=(envelope.payload or {}).get("plus") is True)
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message's wildcards have lines",
+                     exc_info=True)
+        return ""
+
+
+def _wildcards_drawn(key: Key, text) -> list:
+    """The lines a Conversation+ message's wildcards draw as it is sent, or ``[]``
+    (:func:`mc_plus.drawn_for`). Never raises."""
+    try:
+        import mc_plus
+
+        return mc_plus.drawn_for(text) if mc_plus.is_plus(key) else []
+    except Exception:
+        logger.warning("Model Chain: a message's wildcards could not be drawn as it was sent",
+                       exc_info=True)
+        return []
 
 
 def _plus_original(key: Key, record: str, picture) -> None:
@@ -1408,7 +1444,8 @@ def _plus_plan(key: Key, history, target_kind: str) -> dict:
     return found
 
 
-def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", prefill=None):
+def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", prefill=None,
+                 draws=None):
     """The thread as it stands, and one more message of yours: what Conversation+'s
     refine pass asks (:mod:`mc_plus_jobs`) -- the final prompt for a macro the model
     chose, written with its guide. ``None`` for a thread with nothing in it.
@@ -1426,7 +1463,9 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
     of it that made the call showing -- or, with ``prefill``, before it, the reply's
     own words up to the call's prompt being the start of the answer, so the model
     writes the call's prompt again where it first wrote it. ``None`` when that reply
-    is gone. Every one is asked with a seed of its own."""
+    is gone. Every one is asked with a seed of its own. ``draws``: the lines the
+    message's wildcards are read with instead of those it drew (:func:`_sent`), which
+    a re-rolled prompt draws again."""
     from prompt_master.chat.characters import DEFAULT_TEMPERATURE, DEFAULT_TOP_P
     from prompt_master.chat.prompt import build, needs_vision
     from prompt_master.core.models import draw_seed
@@ -1456,7 +1495,7 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
     window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
                                  every=every, emotion=_emotion_of(key),
                                  steer=_emotion_mode(), reasoning=reasoning, persist=False)
-    wire = _video_wire(build(character, persona, _sent(history, window, every, key),
+    wire = _video_wire(build(character, persona, _sent(history, window, every, key, draws=draws),
                              context_size=_context_size(), reply_tokens=tokens,
                              every_picture=every, system_extra=extra, trim=False))
     wire = _with_thinking(wire, reasoning)
@@ -2530,7 +2569,9 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
         mc_plus_jobs.create(operation.key, plan["plus_calls"], plan["plus_ids"],
                             named=(plan.get("plus") or {}).get("named") or (),
                             ask_first=settings["ask_first"], given=given,
-                            runs=plan.get("plus_runs") or {})
+                            runs=plan.get("plus_runs") or {},
+                            wildcards=(plan.get("plus") or {}).get("wildcards") or [],
+                            bbox=bool((plan.get("plus") or {}).get("bbox")))
     except Exception:
         logger.warning("Model Chain: a Conversation+ reply's jobs could not be made",
                        exc_info=True)
@@ -3069,14 +3110,16 @@ def _with_pictures(messages, every_picture: bool = False, sight: int = 0):
     return mc_llm_chat_panel._with_pictures(messages, every_picture, sight)
 
 
-def _sent(history, window, every: bool, key: Key | None = None, spent: bool = False):
+def _sent(history, window, every: bool, key: Key | None = None, spent: bool = False,
+          draws=None):
     """What a request sends of ``history``: the messages from the window's start
     (``window`` is :class:`mc_llm_window.Plan`), the pictures in view read back
     off disk and those out of view left out. In a Conversation+ thread each of
     your messages with a picture begins with the picture's number (:mod:`mc_plus`).
     A video goes with your last message alone; every other is what the character
     wrote down about it (:func:`_as_sent`) -- and so is that one when ``spent``,
-    for the prompt your next message will begin with."""
+    for the prompt your next message will begin with. ``draws``: the lines your last
+    message's wildcards are read with instead of its own -- a re-rolled prompt's."""
     history = list(history)
     if key is not None:
         try:
@@ -3086,16 +3129,27 @@ def _sent(history, window, every: bool, key: Key | None = None, spent: bool = Fa
         except Exception:
             logger.debug("Model Chain: could not number a Conversation+ thread's pictures",
                          exc_info=True)
-        history = _as_sent(key, history, spent=spent)
+        history = _as_sent(key, history, spent=spent, draws=draws)
     return _with_pictures(history[window.front:], every,
                           max(int(getattr(window, "sight", 0) or 0) - window.front, 0))
 
 
-def _as_sent(key: Key, history, spent: bool = False):
+def _as_sent(key: Key, history, spent: bool = False, draws=None):
     """``history`` with each video as the thread's prompts send it
-    (:func:`mc_llm_media.as_sent`): every prompt the thread builds goes through here
-    -- its replies, its window, its cache updates, its meter -- so they all begin the
-    same, and llama-server's cache of one serves the next. Never raises."""
+    (:func:`mc_llm_media.as_sent`), and in a Conversation+ thread each wildcard your
+    messages name as the line it drew (:func:`mc_plus.drawn_history`; ``draws`` for
+    your last message's instead, a re-rolled prompt's): every prompt the thread builds
+    goes through here -- its replies, its window, its cache updates, its meter -- so
+    they all begin the same, and llama-server's cache of one serves the next. Never
+    raises."""
+    try:
+        import mc_plus
+
+        history = mc_plus.drawn_history(key, history, last=draws)
+    except Exception:
+        logger.debug("Model Chain: could not put a message's wildcard lines in their place",
+                     exc_info=True)
+        history = list(history)
     try:
         import mc_llm_media
 

@@ -56,7 +56,7 @@ NOTES_KEY = "plus_notes"
 sentence by the digest of its text, as its jobs are, which the page shows where its
 cards would be (:func:`keep_note`)."""
 
-RESERVED = ("image", "video", "output", "step", "media")
+RESERVED = ("image", "video", "output", "step", "media", "wildcard")
 """First parts that name no macro, being the conversation's own words: as
 :data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
 macro saved before one was reserved is never what ``@media`` names."""
@@ -128,7 +128,7 @@ def _write(data: dict) -> None:
 
 def _blank() -> dict:
     return {"on": False, "ask_first": False, "pin": "", "pictures": {}, "next": 1, "videos": {},
-            "next_video": 1, "kept_off": False, "batch_size": 1, "batch_count": 1}
+            "next_video": 1, "kept_off": False, "batch_size": 1, "batch_count": 1, "bbox": False}
 
 
 def _batch_value(value) -> int:
@@ -159,7 +159,8 @@ def state(key) -> dict:
     """``{on, ask_first, pin}`` for a thread, and its pictures' numbers. ``kept_off``:
     its switch was last turned off by hand, which a message sent from Conversation+'s
     room respects (:func:`adopt`). ``batch_size`` and ``batch_count``: how many pictures
-    each run of a Forge macro makes in the thread, as Generate's two sliders say it."""
+    each run of a Forge macro makes in the thread, as Generate's two sliders say it.
+    ``bbox``: a Krea 2 or MOSS-Image macro is called with a layout (:mod:`mc_plus_layout`)."""
     with _lock:
         found = _read()["threads"].get(thread_key(key.character, key.thread_id))
     shown = _blank()
@@ -172,7 +173,8 @@ def state(key) -> dict:
                       "next_video": int(found.get("next_video") or 1),
                       "kept_off": bool(found.get("kept_off")),
                       "batch_size": _batch_value(found.get("batch_size", 1)),
-                      "batch_count": _batch_value(found.get("batch_count", 1))})
+                      "batch_count": _batch_value(found.get("batch_count", 1)),
+                      "bbox": bool(found.get("bbox"))})
     return shown
 
 
@@ -210,7 +212,8 @@ def is_plus(key) -> bool:
         return False
 
 
-def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_count=None) -> dict:
+def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_count=None,
+              bbox=None) -> dict:
     """Change a thread's Conversation+ switches. No revision: a thread file is not
     written, so a reply streaming meanwhile still saves (the emotions' rule)."""
     import mc_plus_macros
@@ -236,6 +239,8 @@ def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_
             found["batch_size"] = batch_size
         if batch_count is not None:
             found["batch_count"] = batch_count
+        if bbox is not None:
+            found["bbox"] = bool(bbox)
         data["threads"][name] = found
         _write(data)
     return state(key)
@@ -465,6 +470,244 @@ def your_words(text) -> str:
     words = MENTION.sub(named, words)
     words = re.sub(r"[ \t]{2,}", " ", words)
     return re.sub(r"^[\s,:;.\-–—]+", "", words).strip()[:6000]
+
+
+# ----------------------------------------------------------------- wildcards --
+
+WILDCARD_REF = re.compile(r"(?<![\w@.])@wildcard\.([\w\-/.]+)", re.IGNORECASE)
+"""``@wildcard.NAME``, ``@wildcard.NAME.before``, ``@wildcard.NAME.after`` in a message:
+a wildcard file of the user's (:mod:`mc_wildcards`), ``NAME`` as it is written in
+``__NAME__`` -- its path in the Wildcards folder without ``.txt``."""
+
+PLACES = ("before", "after")
+MAX_WILDCARDS = 8
+
+
+def wildcard_refs(text) -> list:
+    """The wildcards a message names, in order: ``{name, place, span}`` each, ``place``
+    ``""`` for a line the model is given (the bare name), ``"before"`` or ``"after"`` for
+    one put in front of or after the prompt. A sentence's full stop is no part of a name."""
+    found = []
+    for match in WILDCARD_REF.finditer(str(text or "")):
+        name = match.group(1).rstrip(".")
+        place = ""
+        for word in PLACES:
+            if name.lower().endswith("." + word):
+                name, place = name[:-len(word) - 1], word
+                break
+        name = name.strip("/").rstrip(".")
+        if not name:
+            continue
+        end = match.start(1) + len(match.group(1).rstrip("."))
+        found.append({"name": name, "place": place, "span": (match.start(), end)})
+        if len(found) >= MAX_WILDCARDS:
+            break
+    return found
+
+
+def missing_wildcards(text) -> list:
+    """The wildcards a message names that have no lines in the Wildcards folder."""
+    refs = wildcard_refs(text)
+    if not refs:
+        return []
+    import mc_wildcards
+
+    library = mc_wildcards.Library()
+    missing = []
+    for ref in refs:
+        if not library.values(ref["name"]) and ref["name"] not in missing:
+            missing.append(ref["name"])
+    return missing
+
+
+def draw_wildcards(refs, seed: int) -> list:
+    """A line for each of ``refs``, drawn from one ``random.Random(seed)`` in order, as
+    ``__NAME__`` would be drawn: ``{name, place, line}`` each, ``""`` for one with no
+    lines."""
+    import random
+
+    import mc_wildcards
+
+    library = mc_wildcards.Library()
+    rng = random.Random(int(seed))
+    drawn = []
+    for ref in refs or ():
+        line = library.draw(ref["name"], rng)
+        drawn.append({"name": ref["name"], "place": ref.get("place") or "",
+                      "line": line if line is not None else ""})
+    return drawn
+
+
+def drawn_for(text) -> list:
+    """What a message's wildcards draw when it is sent (:attr:`Message.drawn`), from a
+    new seed; ``[]`` for a message that names none."""
+    import random
+
+    refs = wildcard_refs(text)
+    return draw_wildcards(refs, random.SystemRandom().randrange(2 ** 32)) if refs else []
+
+
+def becomes_plus(key, text, *, asked: bool = False) -> bool:
+    """Whether a thread is Conversation+, or is made one by this message
+    (:func:`adopt`), changing nothing."""
+    try:
+        if key is None or not key.valid:
+            return False
+        settings = state(key)
+        return bool(settings["on"] or mentions(text) or (asked and not settings["kept_off"]))
+    except Exception:
+        logger.debug("Model Chain: could not read whether a thread is Conversation+", exc_info=True)
+        return False
+
+
+def wildcard_refusal(key, text, *, asked: bool = False) -> str:
+    """The sentence a message is refused with when it names a wildcard the Wildcards
+    folder has no lines for, in a thread that is Conversation+ or that this message
+    makes one; ``""`` when it may go. A name is quoted, so the log leaves it out."""
+    if not wildcard_refs(text) or not becomes_plus(key, text, asked=asked):
+        return ""
+    try:
+        missing = missing_wildcards(text)
+    except Exception:
+        logger.debug("Model Chain: could not read the Wildcards folder", exc_info=True)
+        return ""
+    if not missing:
+        return ""
+    if len(missing) == 1:
+        return f'The Wildcards folder has no lines for "@wildcard.{missing[0]}".'
+    named = ", ".join(f'"@wildcard.{name}"' for name in missing[:3])
+    return f"The Wildcards folder has no lines for {named}."
+
+
+_LABELS = re.compile(r"^(?:\[@(?:image|video)\.\d{1,4}\]\s*)+")
+
+
+def _seed_text(text) -> str:
+    """A message's words without the numbers a Conversation+ thread puts in front of
+    them (:func:`labelled`): what its wildcards' own seed is taken from, so a reading
+    with the numbers and one without draw the same."""
+    return _LABELS.sub("", str(text or "")).strip()
+
+
+def _drawn_of(message, refs) -> list:
+    """The lines a message's wildcards drew: those it kept when it was sent, when they
+    are for the names it holds now; else drawn from its words' own seed, the same at
+    every reading -- a message kept before there were wildcards, or one edited since."""
+    kept = list(getattr(message, "drawn", None) or [])
+    if [(entry.get("name"), entry.get("place")) for entry in kept] == \
+            [(ref["name"], ref["place"]) for ref in refs]:
+        return kept
+    import zlib
+
+    return draw_wildcards(refs, zlib.crc32(_seed_text(getattr(message, "text", "")).encode("utf-8")))
+
+
+def wildcard_words(entry: dict, bbox: bool) -> str:
+    """What the model reads where a message names a wildcard: the line it drew, and
+    for one put in front of or after the prompt, that it is put there."""
+    name, line = entry["name"], str(entry.get("line") or "").strip()
+    if not line:
+        return f"[wildcard {name}: it has no lines]"
+    place = entry.get("place") or ""
+    if not place:
+        return f"[wildcard {name}: {line}]"
+    where = "in front of" if place == "before" else "at the end of"
+    if bbox:
+        return f"[wildcard {name}, put {where} your caption for you: {line}]"
+    return (f"[wildcard {name}: a line of it is put {where} your prompt for you, a new one "
+            f"for each picture, such as: {line}]")
+
+
+def with_wildcards(text, entries, bbox: bool) -> str:
+    """``text`` with each wildcard it names as the model reads it (:func:`wildcard_words`)."""
+    refs = wildcard_refs(text)
+    if not refs:
+        return str(text or "")
+    out, last = [], 0
+    for ref, entry in zip(refs, entries):
+        start, end = ref["span"]
+        out.append(text[last:start])
+        out.append(wildcard_words(entry, bbox))
+        last = end
+    out.append(text[last:])
+    return "".join(out)
+
+
+def drawn_history(key, history, last=None) -> list:
+    """``history`` as the model reads it, each wildcard a message of yours names in its
+    place (:func:`with_wildcards`), the lines each message drew (:func:`_drawn_of`) --
+    or, for your last message, ``last`` when given: a re-rolled prompt's own. Copies:
+    the thread's own messages are never changed."""
+    history = list(history)
+    if not is_plus(key):
+        # Elsewhere a message is sent as it was typed: a wildcard is Conversation+'s.
+        return history
+    try:
+        bbox = bool(state(key)["bbox"])
+    except Exception:
+        bbox = False
+    final = max((at for at, message in enumerate(history)
+                 if getattr(message, "role", "") == "user"), default=-1)
+    shown = []
+    for at, message in enumerate(history):
+        text = str(getattr(message, "text", "") or "")
+        refs = wildcard_refs(text) if getattr(message, "role", "") == "user" else []
+        if not refs:
+            shown.append(message)
+            continue
+        entries = list(last) if (last is not None and at == final) else _drawn_of(message, refs)
+        if len(entries) != len(refs):
+            entries = _drawn_of(message, refs)
+        copied = copy.copy(message)
+        copied.versions = list(message.versions)
+        copied.text = with_wildcards(text, entries, bbox)
+        shown.append(copied)
+    return shown
+
+
+def message_wildcards(message) -> list:
+    """``{name, place, line}`` for each wildcard a message of yours names, as it drew."""
+    text = str(getattr(message, "text", "") or "")
+    refs = wildcard_refs(text)
+    return _drawn_of(message, refs) if refs else []
+
+
+def redrawn(entries, seed: int) -> list:
+    """``entries`` drawn again from ``seed``: a re-rolled prompt's lines."""
+    return draw_wildcards([{"name": entry["name"], "place": entry.get("place") or ""}
+                           for entry in entries or ()], seed)
+
+
+def redraft(draft, old, new) -> str:
+    """``draft`` with each line a bare wildcard drew in ``old`` replaced by the one it
+    drew in ``new``, where the draft holds it word for word -- your words as a draft
+    hold it (:func:`spoken`): a re-rolled prompt's draft. A line the model wrote in its
+    own words is left; the conversation it reads carries the new one."""
+    text = str(draft or "")
+    for was, now in zip(old or (), new or ()):
+        if (was.get("place") or "") or (now.get("place") or ""):
+            continue
+        line, fresh = str(was.get("line") or ""), str(now.get("line") or "")
+        if line and line in text:
+            text = text.replace(line, fresh, 1)
+    return text
+
+
+def spoken(text, entries) -> str:
+    """``text`` as a macro's draft: a bare wildcard's line where it stands, and a name
+    whose line is put in front of or after the prompt taken out."""
+    refs = wildcard_refs(text)
+    if not refs:
+        return str(text or "")
+    out, last = [], 0
+    for ref, entry in zip(refs, entries):
+        start, end = ref["span"]
+        out.append(text[last:start])
+        if not (entry.get("place") or ""):
+            out.append(str(entry.get("line") or ""))
+        last = end
+    out.append(text[last:])
+    return "".join(out)
 
 
 def _attributes(text) -> tuple:
@@ -731,7 +974,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     return text, found, notes
 
 
-def kind_line(kind: str, records: list) -> str:
+def kind_line(kind: str, records: list, layouts: bool = False) -> str:
+    import mc_plus_layout
     import mc_plus_macros
 
     label = mc_plus_macros.KIND_LABELS[kind].lower()
@@ -746,6 +990,8 @@ def kind_line(kind: str, records: list) -> str:
             words += ": " + record["label"]
         if record["prompt"]["mode"] == mc_plus_macros.FIXED:
             words += "; fixed prompt"
+        elif layouts and mc_plus_layout.takes_layout(record):
+            words += "; layout"
         if record.get("editable"):
             words += "; you may set " + ", ".join(record["editable"][:10])
         shown.append(f"@{record['name']} ({words})")
@@ -759,9 +1005,11 @@ def plus_note(key) -> str:
     never a guide: see the module docstring."""
     if not is_plus(key):
         return ""
+    import mc_plus_layout
     import mc_plus_macros
 
     catalog = mc_plus_macros.catalog()
+    layouts = bool(state(key)["bbox"])
     # Said plainly (2026-12-09): "write a plain description" alone read as "describe
     # the picture in words", and four replies on the user's machine called nothing.
     example = next((record["name"] for record in catalog if record["kind"] == mc_plus_macros.IMAGE
@@ -803,13 +1051,22 @@ def plus_note(key) -> str:
         "The four kinds of request, and the macros for each:",
     ]
     for kind in mc_plus_macros.KINDS:
-        lines.append(kind_line(kind, [record for record in catalog if record["kind"] == kind]))
+        lines.append(kind_line(kind, [record for record in catalog if record["kind"] == kind],
+                               layouts))
     lines.append(
         "When no macro fits what is asked, say so in a sentence and suggest making one: "
         "Snapshot as macro, in the Forge Assistant's menu on Txt2Img, Img2Img or WanGP. "
         "Never invent a macro or call one that is not listed. When a macro needs a picture "
         "and none was given or named, ask for one instead of calling it. Otherwise reply "
         "as you always do.")
+    # 2026-12-11: "@wildcard.kangles tells the LLM a wildcard is in play".
+    lines.append(
+        "A [wildcard NAME: ...] in a message is a line drawn from the user's wildcard file "
+        "NAME for what is made now: use it in what you make. Where it says the line is put "
+        "in front of or at the end of your prompt or caption for you, do not write it again, "
+        "and do not contradict it.")
+    if layouts:
+        lines.append(mc_plus_layout.NOTE)
     return "\n".join(lines)
 
 
@@ -866,12 +1123,17 @@ def guide_block(record: dict, settings: bool = True) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def refine_instruction(record: dict, draft: str) -> str:
-    """The refine pass's question: the macro's guide, and the prompt drafted without it."""
-    return (guide_block(record, settings=False).rsplit("\n", 1)[0]
-            + "\n\nYour first draft of its prompt was:\n" + str(draft or "").strip()
-            + "\n\nWrite the final prompt for @" + record["name"] + ", following that guide. "
-            "Reply with the prompt alone: no call, no quotes, nothing before or after it.")
+def refine_instruction(record: dict, draft: str, layout: bool = False) -> str:
+    """The refine pass's question: the macro's guide, and the prompt drafted without it.
+    ``layout``: the thread's BBox is on and the macro takes a layout, which is asked for."""
+    question = (guide_block(record, settings=False).rsplit("\n", 1)[0]
+                + "\n\nYour first draft of its prompt was:\n" + str(draft or "").strip()
+                + "\n\nWrite the final prompt for @" + record["name"] + ", following that guide. ")
+    if layout:
+        import mc_plus_layout
+
+        return question + mc_plus_layout.REFINE
+    return question + "Reply with the prompt alone: no call, no quotes, nothing before or after it."
 
 
 # --------------------------------------------------------------- asked again --
@@ -997,11 +1259,12 @@ def decide(key, history, target_kind: str) -> dict:
 
     found = {"plus": False, "named": [], "guides": "", "canned": None, "refine": False,
              "propose": False, "mentioned": [], "pinned": "", "words": "", "picture": "",
-             "check": False}
+             "check": False, "wildcards": [], "bbox": False}
     if not is_plus(key):
         return found
     settings = state(key)
     found["plus"] = True
+    found["bbox"] = bool(settings["bbox"])
     last = history[-1] if history else None
     if last is None or getattr(last, "role", "") != "user":
         found["refine"] = True
@@ -1011,7 +1274,9 @@ def decide(key, history, target_kind: str) -> dict:
     picture = ""
     if getattr(last, "image_path", "") and not _is_video_record(last.image_path):
         picture = "@image.%d" % number_pictures(key, [last.image_path])[last.image_path]
-    found.update(mentioned=list(named), words=your_words(last.text), picture=picture)
+    drawn = message_wildcards(last)
+    found.update(mentioned=list(named), words=your_words(spoken(last.text, drawn)),
+                 picture=picture, wildcards=drawn)
     if not named and settings["pin"] and mc_plus_macros.get(settings["pin"]) is not None:
         named = [settings["pin"]]
         found["pinned"] = settings["pin"]

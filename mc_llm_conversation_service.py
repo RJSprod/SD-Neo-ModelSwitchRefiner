@@ -1366,6 +1366,18 @@ def _branch(envelope: Envelope) -> dict:
     return _accepted(envelope, made, committed.revision)
 
 
+def _drawn_for(text) -> list:
+    """The lines an edited message's wildcards draw (``mc_plus.drawn_for``), or ``[]``.
+    Never raises."""
+    try:
+        import mc_plus
+
+        return mc_plus.drawn_for(text)
+    except Exception:
+        logger.debug("Model Chain: an edited message's wildcards could not be drawn", exc_info=True)
+        return []
+
+
 def _branch_from(store, key: Key, expected, index: int, operation_id: str,
                  issued_at: str, digest: str, edit: str | None = None):
     """The shared half of every branching action. Returns the new conversation.
@@ -1399,12 +1411,17 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     made = Key(character=key.character, thread_id=identifier)
     receipt = Receipt(operation_id=operation_id, action=BRANCH, issued_at=issued_at,
                       payload_digest=digest, resulting_conversation=identifier)
+    # An edited message's wildcards draw again, as a message sent anew does
+    # (mc_plus.drawn_for); a branch otherwise keeps every message's own lines.
+    drawn = _drawn_for(edit) if edit is not None else None
+
     def branch():
         copy = source.branch(index, identifier)
         if edit is not None and copy.messages:
             edited = copy.messages[-1]
             edited.versions = [edit]
             edited.active = 0
+            edited.drawn = list(drawn or [])
         return copy
 
     committed = store_module.create(store, made, branch, receipt=receipt)
@@ -1476,6 +1493,7 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
         return {"on": True, "ask_first": settings["ask_first"], "pin": settings["pin"],
                 "batch_size": settings["batch_size"], "batch_count": settings["batch_count"],
+                "bbox": settings["bbox"],
                 "jobs": {job["id"]: job for job in mc_plus_jobs.for_ids(ids)},
                 "busy": mc_plus_jobs.busy(key)}
     except Exception:

@@ -272,7 +272,7 @@ def test_the_room_draws_its_own_thread_with_conversation_pluss_controls(page):
     assert found["who"] == "Ada"
     assert found["macros"] == "Macros…"
     # Every thread here is Conversation+'s: there is no switch to turn it on.
-    assert found["switches"] == ["Ask first"]
+    assert found["switches"] == ["Ask first", "BBox"]
     assert found["banner"] == ""
     # Its own bank alone: Dogs is an ordinary conversation's, LLM Studio's to list.
     assert found["threads"] == ["Cats"]
