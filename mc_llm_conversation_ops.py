@@ -1201,6 +1201,14 @@ def _plan_resend(store, envelope) -> dict:
     written at acceptance, and the reply is appended under the same revision
     guard every completion has. This is what the flyout's SEND AGAIN is, and
     the tab's "Send again from here" on a last message does the same.
+
+    With ``text`` in the payload it is an edit of that message, and always a
+    branch, the last message's too (Conversation+'s Edit, 2026-12-11: "If I edit
+    my message, then I should see a pop-up or something that instructs me that
+    this could cause a branch. And if I agree, then a branch is created and I
+    arrive at that new branch. The old thread stays as is"): the branch holds
+    everything before the message, the message with these words and its own
+    pictures, and the reply written to it.
     """
     from prompt_master.chat.history import USER
 
@@ -1219,6 +1227,16 @@ def _plan_resend(store, envelope) -> dict:
         raise service.Refused(service.INVALID_INPUT,
                               "Send again from here applies to one of your own messages. "
                               "For a reply, use Regenerate.")
+    edited = envelope.payload.get("text") if "text" in envelope.payload else None
+    if edited is not None:
+        edited = str(edited).strip()
+        if not edited and not conversation.messages[index].attached:
+            raise service.Refused(service.INVALID_INPUT,
+                                  "Your message needs words or a picture.")
+        made, revision = _branched(store, envelope, index, edit=edited)
+        return _capture(envelope, _key_of(made), len(made.messages), APPEND, 0, revision,
+                        list(made.messages), made.response_prefix, persisted=True,
+                        result_revision=revision)
 
     if index == len(conversation.messages) - 1:
         return _capture(envelope, envelope.conversation, len(conversation.messages),
@@ -1232,13 +1250,13 @@ def _plan_resend(store, envelope) -> dict:
                     result_revision=revision)
 
 
-def _branched(store, envelope, index: int):
+def _branched(store, envelope, index: int, edit: str | None = None):
     import mc_llm_conversation_service as service
 
     committed = service._branch_from(store, envelope.conversation,
                                      envelope.expected_revision, index,
                                      envelope.operation_id, envelope.issued_at,
-                                     envelope.digest())
+                                     envelope.digest(), edit=edit)
     made = committed.conversation
     service.publish(service.THREAD_CREATED, _key_of(made), revision=committed.revision,
                     branched_from=envelope.conversation.thread_id)

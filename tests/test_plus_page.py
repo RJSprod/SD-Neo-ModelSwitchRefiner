@@ -705,13 +705,13 @@ def test_a_message_shows_its_actions_only_once_it_is_tapped(page):
     tap(page, ".bubble.reply")
     settle(page, 80)
     assert page.evaluate("$$('.bubble.reply .actions button').map((b) => b.textContent)") == [
-        "Continue", "Branch", "New thread", "Copy", "Delete", "Delete from here"]
-    # A message of yours has no Continue; one tapped puts the other's away.
+        "Retry", "Continue", "Branch", "New thread", "Copy", "Delete", "Delete from here"]
+    # A message of yours has Edit for Retry and Continue; one tapped puts the other's away.
     tap(page, ".bubble.mine")
     settle(page, 80)
     found = page.evaluate("""() => ({mine: $$('.bubble.mine .actions button').map((b) => b.textContent),
         reply: $$('.bubble.reply .actions').length})""")
-    assert found["mine"] == ["Branch", "New thread", "Copy", "Delete", "Delete from here"]
+    assert found["mine"] == ["Edit", "Branch", "New thread", "Copy", "Delete", "Delete from here"]
     assert found["reply"] == 0
     # Tapped again, put away.
     tap(page, ".bubble.mine")

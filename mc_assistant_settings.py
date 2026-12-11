@@ -54,6 +54,9 @@ COLUMN_DEFAULT = "medium"
 conversation on a wide monitor rather than a regression: a transcript stretched
 to 2,560 pixels is a transcript nobody can follow from one line to the next.
 Never applied to the flyout, which is 360 pixels wide and has no such problem.
+Conversation+ is drawn in the same column since 2026-12-11 ("why is the
+conversation+ view so wide? Let's make it the same width as the normal
+conversation view").
 """
 
 BUBBLE_MIN, BUBBLE_MAX, BUBBLE_STEP = 60, 100, 5
@@ -81,6 +84,23 @@ TEXT_SIZE_DEFAULT = 0
 
 DENSITIES = ("comfortable", "compact")
 DENSITY_DEFAULT = "comfortable"
+
+DENSITY_SPACING = {
+    "compact": (("--forge-assistant-message-gap", "0.25em"),
+                ("--forge-assistant-bubble-padding", "0.3em 0.7em")),
+}
+"""What each density draws: the room between two messages, and inside a bubble.
+
+Stored and offered since the panel's first settings, and drawn by nothing until
+2026-12-11, when the user asked what had become of "the development we did to
+make the conversation view with a controllable value" and wanted it in
+Conversation+ too. Comfortable writes nothing, so every view keeps the spacing it
+was drawn with -- the panel's, the Conversation tab's and Conversation+'s each a
+little different. Compact writes two custom properties they all read: about half
+the room between messages, and less inside each bubble. Spacing only: no button,
+row or other touch target gets smaller, and the ones drawn at 44 pixels stay at
+44.
+"""
 
 
 def _one_of(value, allowed, default: str) -> str:
@@ -169,7 +189,10 @@ def style() -> str:
 
     A handful of custom properties rather than a class per value: changing the
     column reloads nothing, resets no scroll and interrupts no reply, because
-    all it does is give one variable a different number.
+    all it does is give one variable a different number. They are on the page's
+    root, so they reach the Conversation tab, the panel and Conversation+'s room
+    alike -- the room through its shadow root, which a custom property crosses
+    and a stylesheet rule does not.
     """
     width = column_pixels()
     size = text_size()
@@ -177,6 +200,7 @@ def style() -> str:
              f"--mc-llm-column: {width}px;" if width else "--mc-llm-column: none;"]
     if size:
         rules.append(f"--forge-assistant-text: {size}px;")
+    rules.extend(f"{name}: {value};" for name, value in DENSITY_SPACING.get(density(), ()))
     css = ":root{" + "".join(rules) + "}"
     if size:
         # The Conversation tab's half of "in the transcript and the composer",

@@ -862,8 +862,8 @@ shared.options_templates.update(
                  "maximum": mc_assistant_settings.BUBBLE_MAX,
                  "step": mc_assistant_settings.BUBBLE_STEP},
             ).info(
-                "How much of the transcript's width one message may take, in both views. "
-                "Below 480 pixels wide at least 90% is used"
+                "How much of the transcript's width one message may take, in the Conversation "
+                "tab, Conversation+ and the panel. Below 480 pixels wide at least 90% is used"
             ),
             mc_assistant_settings.OPT_COLUMN: shared.OptionInfo(
                 mc_assistant_settings.COLUMN_DEFAULT,
@@ -871,8 +871,8 @@ shared.options_templates.update(
                 gr.Radio,
                 {"choices": [name for name, _ in mc_assistant_settings.COLUMNS]},
             ).info(
-                "How wide the transcript and composer may grow in the Conversation tab. The "
-                "floating panel ignores it"
+                "How wide the transcript and composer may grow in the Conversation tab and in "
+                "Conversation+. The floating panel ignores it"
             ),
             mc_assistant_settings.OPT_TEXT_SIZE: shared.OptionInfo(
                 mc_assistant_settings.TEXT_SIZE_DEFAULT,
@@ -886,8 +886,9 @@ shared.options_templates.update(
                 gr.Radio,
                 {"choices": list(mc_assistant_settings.DENSITIES)},
             ).info(
-                "Room around each message. Compact tightens the spacing; touch targets stay "
-                "at least 44 pixels"
+                "Room between and inside the messages, in the Conversation tab, Conversation+ "
+                "and the panel. Compact tightens the spacing; no button or touch target gets "
+                "smaller"
             ),
             mc_assistant_settings.OPT_AVATARS: shared.OptionInfo(
                 True,

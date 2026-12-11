@@ -503,10 +503,11 @@ def test_the_scrubber_seeks_near_while_held_and_exactly_where_let_go(page):
         scrub.dispatchEvent(new Event('change')); return true; })()""")
     assert page.evaluate("window.sought") == [["near", 2], ["near", 4], ["exact", 4]]
     assert in_view(page, "root.querySelector('.time').textContent") == "0:04 / 0:08"
-    # And the keys: the arrows five seconds, held to the video's length.
-    page.keyboard.press("ArrowRight")
-    page.keyboard.press("ArrowLeft")
-    page.keyboard.press("ArrowLeft")
+    # And the keys: Shift with the arrows five seconds, held to the video's length
+    # (2026-12-11: the arrows alone move to the next or the one before).
+    page.keyboard.press("Shift+ArrowRight")
+    page.keyboard.press("Shift+ArrowLeft")
+    page.keyboard.press("Shift+ArrowLeft")
     assert page.evaluate("window.sought.slice(3)") == [["exact", 8], ["exact", 3], ["exact", 0]]
 
 

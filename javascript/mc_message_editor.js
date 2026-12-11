@@ -41,7 +41,8 @@
 // The contract with whoever opens it
 // ----------------------------------
 //   window.mcMessageEditor.open({title, text, placeholder, done, cancel,
-//                                picture, textSize})
+//                                picture, textSize, warning, doneLabel,
+//                                doneTitle})
 //
 // `picture` is the message's picture, shown above the words (2026-12-06:
 // "add the attached image to the edit pop up when i edit a message i
@@ -53,6 +54,14 @@
 // anything; and `alt`, if the opener has better words than "This message’s
 // picture". Leave it out for a message without one. It is only shown: the
 // picture stays the message's whatever Done or Cancel does.
+//
+// `warning` is a line over the words saying what Done will do when it is more
+// than a change of words, and `doneLabel` and `doneTitle` name Done for it:
+// Conversation+'s Edit makes a branch (2026-12-11: "If I edit my message, then
+// I should see a pop-up or something that instructs me that this could cause
+// a branch. And if I agree, then a branch is created and I arrive at that new
+// branch"), and its Done is "Branch and send". The hint under the box names
+// the same word. Left out, the dialog is as it always was.
 //
 // `textSize` is the size, in pixels, the words are typed at -- the
 // conversation's own typing size, so the box an edit is typed in is the box
@@ -146,6 +155,14 @@
         c.text.value = String(options.text === undefined || options.text === null
             ? "" : options.text);
         c.text.placeholder = options.placeholder || "";
+        // What Done does, when the opener says it is more than new words.
+        const warning = String(options.warning || "");
+        c.warning.textContent = warning;
+        c.warning.hidden = !warning;
+        const label = String(options.doneLabel || "Done");
+        c.done.textContent = label;
+        c.done.title = String(options.doneTitle || "Replace the message with these words");
+        c.hint.textContent = "Enter is " + label + ". Shift+Enter starts a new line.";
         this.setTextSize(options.textSize);
         this.showPicture(options.picture);
         this.note("", "info");
@@ -412,6 +429,12 @@
         heading.id = HEADING_ID;
         sheet.appendChild(heading);
 
+        // What Done will do, when the opener says it is more than new words
+        // (`warning`): over the words, so it is read before them.
+        const warning = make("p", "mc-message-editor-warning");
+        warning.hidden = true;
+        sheet.appendChild(warning);
+
         // The message's picture, when it has one: above the words, as it sits
         // above them in the bubble.
         const figure = make("figure", "mc-message-editor-figure");
@@ -472,7 +495,7 @@
             this.cancel();
         });
 
-        Object.assign(c, {heading, figure, picture, text, hint, note, cancel, done});
+        Object.assign(c, {heading, warning, figure, picture, text, hint, note, cancel, done});
         document.body.appendChild(dialog);
         this.dialog = dialog;
     };
