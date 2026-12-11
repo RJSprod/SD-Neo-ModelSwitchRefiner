@@ -2420,7 +2420,7 @@ stands, given to the model in its place.
 Each in a sentence, in amber on the page and in the log, the message left in its box:
 a name the folder does not hold (or no folder), a file of no kind, a kind switched off,
 `@object.info` of a text file, a picture or video for a model that sees none, more than
-eight, a text file too large or not text, a picture this machine cannot open, a video it
+eight pictures in one message, a text file too large or not text, a picture this machine cannot open, a video it
 cannot read or cut, and objects that together take more than their share of the context
 window, each one's size said. A clip cut for a message refused after it is let go of.
 A video goes alone, as any message's does.

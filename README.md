@@ -5223,7 +5223,8 @@ ignored, and a name ends at a space, a mark or a sentence's full stop.
   after it, reaches it as a reference you did not finish.
 - **Refused at Send, kept in its box.** A name the folder does not hold, a kind
   switched off (*Text files*, *Pictures*, *Videos*), `@object.info` of a text file, a
-  picture or a video for a model that sees none, more than eight, or objects that take
+  picture or a video for a model that sees none, more than eight pictures in one
+  message, or objects that take
   more than their share of the context window (*Most of the context window one
   message's objects may take*, 25% by default, each object's size said) -- each in a
   sentence, in amber and in the log, the message left in the box to put right.

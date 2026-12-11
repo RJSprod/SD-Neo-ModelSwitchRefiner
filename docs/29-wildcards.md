@@ -320,7 +320,13 @@ extension's scripts by their own folder. One log line says the order was changed
   never by folder), the wrapper on Forge's own keywords and categories, its install
   and unload from the wildcards script.
 - `tests/test_saved_prompt.py`, `tests/test_krea_literals.py` and
-  `tests/test_wildcards_fill.py`, translated where they wrote or read `Template`.
+  `tests/test_wildcards_fill.py`, translated where they wrote or read `Template`. The
+  last's four checks of the setting that wrote it are two: the fill writes nothing into
+  the infotext, and the setting is gone.
+- `tests/test_krea_creative.py`, `tests/test_krea_neutralizer.py` and
+  `tests/test_krea_spatial.py`, translated where they held that a generation writes
+  nothing into the infotext: every picture whose boxes held words now records them,
+  so those checks set the four keys aside (`typed_aside`) and hold the rest as before.
 
 Every check was put to the mutation that must break it: 34, each failing a test but two
 -- one took out a guard that changed nothing (a transformed picture was already left by
