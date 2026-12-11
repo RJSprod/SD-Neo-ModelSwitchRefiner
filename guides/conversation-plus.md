@@ -189,7 +189,8 @@ Each macro that runs is a card under the reply.
 ## Wildcards in your message
 
 A wildcard is a text file of lines in the **Wildcards** folder. Type
-`@wildcard.` for a list of yours.
+`@wildcard.` for a list of yours. **Wildcards…** at its foot opens the folder's
+manager, to add, see and change them.
 
 - `@wildcard.kangles`: one line is picked when you send. The model reads it and
   uses it in the prompt it writes.

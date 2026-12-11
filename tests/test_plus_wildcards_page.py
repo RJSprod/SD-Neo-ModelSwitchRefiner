@@ -154,3 +154,84 @@ def test_a_file_added_since_is_offered_once_a_while_has_passed(room):
     settle(room, 200)
     assert rows(room) == ["@wildcard.weather"]
     assert room.evaluate("requests('GET', '/plus/wildcards').length") == 2
+
+
+MANAGER = """() => {
+    window.managerOpened = 0;
+    window.mcWildcards = {open() { window.managerOpened += 1; }};
+}"""
+
+
+def test_the_manager_is_the_last_row_after_the_names_and_opens_over_the_room(room):
+    room.evaluate(MANAGER)
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.type("a knight @wildcard.")
+    settle(room, 200)
+    assert rows(room) == ["@wildcard.cam/lens", "@wildcard.kangles", "@wildcard.light", "Wildcards…"]
+    detail = room.evaluate("$$('.atlist .at-row').at(-1).querySelector('.at-detail').textContent")
+    assert detail == "See, add and change your wildcard files"
+    assert room.evaluate("$$('.atlist .at-row').at(-1).classList.contains('manage')")
+    room.keyboard.press("ArrowUp")
+    room.keyboard.press("Enter")
+    settle(room, 100)
+    assert room.evaluate("window.managerOpened") == 1
+    # What is typed stays as it was, and the list is put away.
+    assert box.input_value() == "a knight @wildcard."
+    assert room.evaluate("$('.atlist').hidden")
+    assert not room.evaluate("calls.filter((c) => c[0] === 'submit')")
+
+
+def test_after_the_manager_the_names_are_asked_for_again(room):
+    room.evaluate(MANAGER)
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.type("@wildcard.")
+    settle(room, 200)
+    assert room.evaluate("requests('GET', '/plus/wildcards').length") == 1
+    room.evaluate("$$('.atlist .at-row').at(-1).click()")
+    settle(room, 100)
+    assert room.evaluate("window.managerOpened") == 1
+    # A file added there is offered at once, not after the while.
+    room.evaluate(SERVE_NAMES, NAMES + ["weather"])
+    box.type("w")
+    settle(room, 200)
+    assert room.evaluate("requests('GET', '/plus/wildcards').length") == 2
+    assert rows(room) == ["@wildcard.weather", "Wildcards…"]
+
+
+def test_with_no_files_the_manager_says_so_and_without_it_nothing_is_offered(room):
+    room.evaluate(SERVE_NAMES, [])
+    room.evaluate(MANAGER)
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.type("@wildcard.")
+    settle(room, 200)
+    assert rows(room) == ["Wildcards…"]
+    detail = room.evaluate("$$('.atlist .at-row')[0].querySelector('.at-detail').textContent")
+    assert detail == "Your Wildcards folder has no files yet: add one"
+    # Without the manager on the page, no row of it.
+    room.evaluate("delete window.mcWildcards")
+    box.press("Backspace")
+    box.type(".")
+    settle(room, 150)
+    assert room.evaluate("$('.atlist').hidden")
+
+
+def test_the_manager_is_never_offered_beside_the_macros(room):
+    room.evaluate(MANAGER)
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.type("@")
+    settle(room, 150)
+    assert "Wildcards…" not in rows(room)
+    assert rows(room)[-1] == "@wildcard."
+
+
+def test_a_page_whose_manager_cannot_open_offers_no_row_of_it(room):
+    room.evaluate("window.mcWildcards = {}")
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.type("@wildcard.")
+    settle(room, 200)
+    assert rows(room) == ["@wildcard.cam/lens", "@wildcard.kangles", "@wildcard.light"]

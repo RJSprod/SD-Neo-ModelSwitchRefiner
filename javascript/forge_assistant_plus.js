@@ -725,6 +725,21 @@
         return rows.slice(0, AT_MOST);
     }
 
+    /** The Wildcards manager on this page (javascript/mc_wildcards.js), or null. */
+    function wildcardManager() {
+        const manager = window.mcWildcards;
+        return manager && typeof manager.open === "function" ? manager : null;
+    }
+
+    /** The @ list's last row after "@wildcard." while the Wildcards manager is on the
+     *  page: it opens the manager, where a file is added, seen and changed (2026-12-11:
+     *  "A wildcard manager where i can upload, view, edit, and refresh"). */
+    function wildcardManageRow(names) {
+        return {name: "", kind: "wildcard-manage", label: "Wildcards…",
+                detail: (names || []).length ? "See, add and change your wildcard files"
+                    : "Your Wildcards folder has no files yet: add one"};
+    }
+
     // The wildcards a message can name: asked for when the @ list needs them and has not
     // asked for a while, so a file added in the Wildcards manager is offered soon after.
     const wildcardNames = {names: [], at: 0, loading: null};
@@ -4236,7 +4251,9 @@
                 && Date.now() - wildcardNames.at >= CATALOG_FRESH_MS) {
                 loadWildcards().then(() => this.updateAt()).catch(() => null);
             }
-            const rows = found.query.indexOf(WILDCARD_WORD + ".") === 0 ? wild
+            const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
+            const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
+            const rows = naming ? wild.slice(0, AT_MOST - manage.length).concat(manage)
                 : atMatches(found.query, catalog.macros,
                             referencesOf(this.view, this.cards ? this.cards.jobs : new Map()))
                     .slice(0, AT_MOST - wild.length).concat(wild);
@@ -4255,11 +4272,12 @@
             const doc = this.doc;
             while (list.firstChild) list.removeChild(list.firstChild);
             this.atRows.forEach((row, at) => {
-                const node = make(doc, "div", "at-row" + (row.kind === "reference" ? " reference" : ""));
+                const node = make(doc, "div", "at-row" + (row.kind === "reference" ? " reference" : "")
+                    + (row.kind === "wildcard-manage" ? " manage" : ""));
                 node.setAttribute("role", "option");
                 node.setAttribute("data-at", String(at));
                 node.setAttribute("aria-selected", String(at === this.atIndex));
-                node.appendChild(make(doc, "span", "at-name", "@" + row.name));
+                node.appendChild(make(doc, "span", "at-name", row.label || "@" + row.name));
                 if (row.detail) node.appendChild(make(doc, "span", "at-detail", row.detail));
                 list.appendChild(node);
             });
@@ -4310,6 +4328,16 @@
             const found = this.at;
             const input = this.nodes.input;
             if (!row || !found || !input) return;
+            if (row.kind === "wildcard-manage") {
+                // The manager opens over the room; what is typed stays as it is, and the
+                // names are asked for again at the next "@wildcard.", so a file added
+                // there is offered at once.
+                this.closeAt();
+                wildcardNames.at = 0;
+                const manager = wildcardManager();
+                if (manager) manager.open();
+                return;
+            }
             const caret = input.selectionStart === undefined || input.selectionStart === null
                 ? input.value.length : input.selectionStart;
             const after = input.value.slice(caret);
@@ -4572,6 +4600,9 @@
         "  box-shadow: inset 3px 0 0 var(--color-accent, currentColor); }",
         ".at-name { font-weight: 600; white-space: nowrap; }",
         ".at-row.reference .at-name { font-weight: 500; }",
+        // The Wildcards manager's row stands apart from the names it lists.
+        ".at-row.manage { border-top: 1px solid var(--border-color-primary, currentColor); }",
+        ".at-row.manage .at-name { font-weight: 500; color: var(--color-accent, inherit); }",
         ".at-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
         "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         // Any message is tapped for its actions here, and the two that lose

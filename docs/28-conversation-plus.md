@@ -2110,10 +2110,15 @@ names (`GET …/plus/wildcards`, at most 2,000), those that start with what foll
 before those that hold it, and an exact name its `.before` and `.after`; the word
 `wildcard.` is offered with the macros, after them, for a query it begins. The names are
 asked for again once fifteen seconds have passed (`CATALOG_FRESH_MS`), so a file added
-since is offered.
+since is offered. While the Wildcards manager is on the page (`window.mcWildcards`,
+docs/29), the names end with **Wildcards…** (`wildcardManageRow`), which opens it over the
+room: what is typed stays as it was, and the names are asked for again at the next
+`@wildcard.`, so a file added there is offered at once. With no files yet it is the one
+row, and says so.
 
 Checks: `tests/test_plus_wildcards.py` (what a message names, a draw, what the model reads,
 a macro's draft, a refused Send, the plan's lines, the switch, the note, the message's own
 lines, the routes), `tests/test_plus_wildcards_conversation.py` (a message's lines through
 the conversation, a run with BBox off and on, a roll, the refine pass) and
-`tests/test_plus_wildcards_page.py` (the @ list's names, their order and their freshness).
+`tests/test_plus_wildcards_page.py` (the @ list's names, their order and their freshness,
+and the manager's row).

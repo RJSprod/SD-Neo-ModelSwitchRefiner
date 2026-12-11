@@ -38,6 +38,7 @@ LABELS = (
     # Where Conversation+ is, and the room's head and bar.
     ("studio", "☰"), ("studio", "Conversation+"), ("room", "New thread"), ("room", "Macros…"),
     ("room", "Learn"), ("room", "Ask first"), ("room", "Pin"), ("room", "Batch"), ("room", "BBox"),
+    ("room", "Wildcards…"),
     # Making and changing a macro.
     ("room", "Snapshot as macro"), ("room", "Save macro"), ("room", "New from"), ("room", "Edit"),
     ("room", "Delete"), ("room", "Retake snapshot"), ("room", "Name"), ("room", "About"),
