@@ -1447,9 +1447,10 @@ carried one picture or video, and an upload and a hold together were refused.
 
 A call that has run more than once has **▦** beside *‹ Run N of M ›* on its card
 (`paintGallery`, `strip`). Pressed, the card's picture gives way to one sideways row of
-every run's outputs, the oldest on the left:
+every run's outputs, the oldest on the left -- from the first since §32, where ▦ turns a
+card to one run at a time instead:
 
-- **Pictures in view**, a slider over the row, sizes it: 1 to as many as fit at 72 px
+- **In view**, a slider over the row, sizes it: 1 to as many as fit at 72 px
   each (`GALLERY_MIN_TILE`), 3 until changed, kept by this browser
   (`plus-gallery-in-view`);
 - the row is moved by the Clipboard's scrubber laid on its side (`drawScrubber`): a
@@ -1882,3 +1883,54 @@ tap and a double tap, full view through the Gallery, Escape and a double tap out
 thread, nothing yet, a failure, a closed sheet's failure, no character, the muted
 fallback, a tile whose file cannot be had, a modal under the sheets) and the server's in
 `tests/test_llm_media.py` and `tests/test_plus_api.py`.
+
+## 32. A card's runs in one row from the first (2026-12-11)
+
+> "lets make the gallery of reponse media in conversation default to gallery view. right
+> now it defaults to single and i dont like that."
+
+The row of §21.2 is what a card shows once its call has run more than once -- Again's
+runs, a count's (§27) -- with nothing pressed, in the room, the Forge Assistant's panel and
+the WanGP studio alike (`ROW_FIRST`, `rowOpen`). **▦** turns that card to one run at a time
+and back; the choice is the card's call's, for as long as the page lives (`galleries`),
+and a new run of it keeps it. A call that ran once has no row and no ▦.
+
+What one run at a time did by itself, the row does too:
+
+- **It opens on the card's run.** A row drawn for the first time puts the run its card
+  shows -- the newest that has started (§27), or one turned to -- in view, by as little as
+  it must, every picture of the run's batch that fits (`revealRun`); the newest at the far
+  end is the row scrolled to its end.
+- **It follows the card's run.** When the card's run changes -- the next run of a count
+  starts, ‹ › turns to another -- or the row is drawn again, the run is brought into view
+  the same way.
+- **Until the reader moves it.** A scroll that comes with the reader's hand on the row --
+  a wheel turned over it, a finger on it, its scrubber held, or within `ROW_HAND_MS` of
+  any of them -- moves it by hand (`moved`, `moving`), and a fling's scrolls stay the
+  reader's as long as they go on. From then the row stays where it was put, drawn again or
+  not, and its mark says where the card's run is; the mark, or a turn by ‹ ›, brings the
+  run into view and has the row follow it again (`letGo`). A script's scroll is no hand.
+- **The run being made** shows Forge's live preview in its own place in the row, as tall
+  as a picture's, the words under it giving way (`runTile`, `paintLive`); turned to one run
+  at a time, the preview is the card's picture again, and only ever in one place.
+- **A run that ended with nothing made** says *Nothing made* as soon as it ends: the row is
+  drawn again when a run's pictures change and when a run ends (`isOver` in its key).
+
+**Found on the way.** The room draws a reply again for each new revision -- a message, a
+reply saved, Again's runs written with their reply -- and puts its cards into the new
+bubble: a row moved in the page loses its scroll without a scroll event, so the row went
+back to its start on every revision since §21.2. Every scroll the page makes is kept at
+once (`kept.scroll`), and after each paint a row that lost its place is put back where it
+was, unless the reader's hand is on it (`settleStrips`).
+
+Checks: `tests/test_plus_row_first_page.py` (Again lays a card out as its row; the row
+opens on the card's run, or at its start; each run of a count that starts, by as little as
+it takes; each of five hands -- a wheel, a press on the rail, the handle held, a flick, a
+finger held -- keeps the row where it was put until the mark; a turn from the right and
+from the left, and one made in the hand's moment and drawn again at once; the live preview
+in its place, as tall as a picture's, and in one place only; *Nothing made*; one run at a
+time kept for that card alone; a whole batch in view; out of sight and shown again; a new
+revision, a redraw in the same moment, a redraw under the reader's hand, and a fling that
+outlasts the hand's moment), and the checks of §19 and §21, which turn a card to one run
+at a time first where they are about it (`one_at_a_time` in
+`tests/test_plus_versions_page.py`).

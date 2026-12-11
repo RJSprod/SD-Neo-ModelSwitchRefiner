@@ -116,7 +116,8 @@ many of its LoRAs are scheduled.
 - **Batch** (size × count): how many pictures each Forge macro makes, up to
   10 × 10. WanGP makes one video a run.
 - A count above 1 makes that many runs, all on one card. The first uses the
-  model's prompt. Each one after it writes a new prompt. Swipe through them.
+  model's prompt. Each one after it writes a new prompt. The card shows them all
+  in one row.
 - A macro with a fixed prompt makes its whole count at once.
 
 ## The cards
@@ -126,10 +127,15 @@ Each macro that runs is a card under the reply.
 - **Progress:** Forge shows its progress and a live preview. WanGP shows the
   step, what it is doing and the time.
 - **Cancel** stops a run.
-- **Again** runs it once more on the same card. Swipe left and right, or press
-  **‹ ›**, to see every run.
-- **▦** shows every run in one row. Drag the scrubber to move along it. **In
-  view** sets how many show at once.
+- **Again** runs it once more on the same card.
+- A card with more than one run shows every run in one row. Swipe the row, or
+  drag the scrubber under it, to move along it. **In view** sets how many show
+  at once.
+- The row keeps the run being made in view, with Forge's live preview in its
+  place. Once you move the row yourself, it stays where you put it. The mark on
+  the scrubber brings the card's run back.
+- **▦** switches a card to one run at a time, and back. One at a time, swipe the
+  picture or press **‹ ›** to see each run.
 - **Re-roll prompt** writes a brand new prompt from the same message, and runs
   it.
 - **⬇ Download** saves the picture or video to your downloads. It says **⬇

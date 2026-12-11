@@ -5118,8 +5118,9 @@ short guide with a box to find a topic, and answers to common questions.
 6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
    from here.
 7. **More at once.** **Batch size** and **Batch count** on the bar make up to
-   10 × 10 pictures for every Forge macro's run in the thread, and **▦** on a card
-   lays every run out in one row.
+   10 × 10 pictures for every Forge macro's run in the thread, and a card that has
+   run more than once lays every run out in one row (**▦** turns it to one at a
+   time).
 
 **Macros…** lists every macro. Edit one there (its name, what it is for, its
 prompt, size, LoRAs, a Forge macro's literals, guide and which settings the model
@@ -5275,19 +5276,30 @@ written again in a branch of its own, which opens. A retried reply's macros run
 again ([docs/28 §30](docs/28-conversation-plus.md)).
 
 **Again's runs, on one card.** Again does not add a card: the new run is another run
-of the same card, which shows the newest and says *Run 2 of 3* between ‹ and ›.
-Swipe what the card made to the left for the next run and to the right for the one
+of the same card, which says *Run 2 of 3* between ‹ and › and lays every run out in
+one row (below). Turned to one run at a time by **▦**, it shows the newest: swipe
+what the card made to the left for the next run and to the right for the one
 before; a swipe more up or down than along scrolls the page.
 
-**Again's runs in one row** (2026-12-10). A card that has run more than once has
-**▦** beside *‹ Run N of M ›*. Pressed, the card's picture gives way to one row of
-every run's pictures, the oldest on the left, moved sideways by the Clipboard's
-scrubber laid on its side: a rail with a handle to drag or press along, *Run N of M*
-over it while it is held, and a mark where the card's own run is. **Pictures in
-view**, a slider over the row, says how many show at once, from 1 to as many as fit,
-3 until you change it, kept by this browser. A wheel moves the row along too. A tap
-on a picture makes its run the card's, a double tap shows it full screen, and a hold
-attaches it. The row's pictures are small copies, asked for only as they come near.
+**Again's runs in one row** (2026-12-10; from the first since 2026-12-11). A card
+that has run more than once -- Again, a count -- shows one row of every run's
+pictures in place of its picture, the oldest on the left, moved sideways by the
+Clipboard's scrubber laid on its side: a rail with a handle to drag or press along,
+*Run N of M* over it while it is held, and a mark where the card's own run is. **▦**
+beside *‹ Run N of M ›* turns that card to one run at a time, and back, while the
+page is open. **In view**, a slider over the row, says how many show at once, from
+1 to as many as fit, 3 until you change it, kept by this browser. A wheel moves the
+row along too. A tap on a picture makes its run the card's, a double tap shows it
+full screen, and a hold attaches it. The row's pictures are small copies, asked for
+only as they come near.
+
+The row opens on the card's run, and brings it into view whenever it changes -- the
+next run of a count starts, ‹ › turns to another -- by as little as it must, until
+you move the row yourself (a wheel, a finger, the scrubber): then it stays where you
+put it, and its mark brings the card's run back and has the row follow it again. The
+run being made shows Forge's live preview in its own place, and a run that ended with
+nothing made says *Nothing made*. A reply drawn again for a new revision keeps its
+row where it was ([docs/28 §32](docs/28-conversation-plus.md)).
 
 **A hold attaches it** (2026-12-10). Hold a picture or a video a macro made for half
 a second, or right-click it, and it goes with your next message -- in Conversation+,
@@ -5324,9 +5336,9 @@ model reads as one range: *[@image.5 to @image.12 made by @krea.cat]*.
 **Count re-rolls the prompt** (2026-12-11). Where the model writes a Forge macro's
 prompt, Batch count is that many runs on one card: the first with the prompt the
 reply wrote, and each after it with the prompt re-rolled -- written again, with a
-seed of its own, as Re-roll prompt does (below) -- each a batch of Batch size. Swipe
-the card, or press ‹ ›, to go from one to another; it shows the newest that has
-started. They run one after another, every run of a call before the next call.
+seed of its own, as Re-roll prompt does (below) -- each a batch of Batch size. The
+card lays them out in one row, with the newest that has started in view; one run at
+a time (**▦**), swipe the card or press ‹ › to go from one to another. They run one after another, every run of a call before the next call.
 Under Ask first they wait with their call, and Run runs as many as the bar says
 then; Not now ends them all, and Cancel on a run ends the ones after it that have
 not started. Again makes as many runs again. A fixed prompt has nothing to re-roll,
