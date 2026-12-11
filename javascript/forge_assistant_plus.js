@@ -5048,11 +5048,15 @@
     }
 
     /** A video played in its tile, or full screen: with sound when the browser lets it,
-     *  else without -- the tap that asked can have passed while its file came. */
+     *  else without -- the tap that asked can have passed while its file came. Only the
+     *  browser's refusal of sound is tried again muted: a play cut short by a pause --
+     *  the next tap, while its file was still coming -- stays paused, or a tap that
+     *  paused it would set it playing again. */
     function playIn(video) {
         const played = video.play();
         if (played && typeof played.catch === "function") {
-            played.catch(() => {
+            played.catch((error) => {
+                if (!error || error.name !== "NotAllowedError") return;
                 video.muted = true;
                 const again = video.play();
                 if (again && typeof again.catch === "function") again.catch(() => null);
