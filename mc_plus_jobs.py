@@ -231,6 +231,13 @@ def output_url(job_id: str, index: int) -> str:
     return f"{OUTPUT_ROUTE}/{job_id}/{int(index)}"
 
 
+def _logged(name) -> str:
+    """A macro's name as a log line carries it (:func:`mc_plus.logged`)."""
+    import mc_plus
+
+    return mc_plus.logged(name)
+
+
 def describe(job: dict) -> dict:
     """A job as a page may see it: no file, no path, no WanGP job id."""
     shown = {key: copy.deepcopy(value) for key, value in job.items()
@@ -400,7 +407,8 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     made = []
     named = {str(name).lower() for name in named or ()}
     for step, (call, job_id) in enumerate(zip(calls, ids), start=1):
-        record = macros.get(call["name"]) or mc_plus.resolve(call["name"])
+        record = (macros.get(call["name"]) or mc_plus.resolve(call["name"])
+                  or _object_macro(key, call["name"]))
         chosen = (record["name"] if record else call["name"]) not in named
         job = {
             "id": job_id,
@@ -494,7 +502,7 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
         if job.get("count_of"):
             continue
         runs = 1 + sum(1 for other in made if other.get("count_of") == job["id"])
-        logger.info("Model Chain: Conversation+ reply called @%s (%s%s)", job["macro"],
+        logger.info("Model Chain: Conversation+ reply called @%s (%s%s)", _logged(job["macro"]),
                     STATE_TEXT[job["state"]].lower(),
                     f", {runs} runs, each after the first with its prompt re-rolled" if runs > 1 else "")
     _wake()
@@ -502,6 +510,17 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
 
 
 # ------------------------------------------------------------- what a page does --
+
+
+def _object_macro(key, name) -> dict | None:
+    """The thread's macro of an object a call names (``@object.info``), or None."""
+    try:
+        import mc_plus_objects
+
+        return mc_plus_objects.temporary(key, name)
+    except Exception:
+        logger.debug("Model Chain: a thread's macros of objects could not be read", exc_info=True)
+        return None
 
 
 def _own(job_id: str) -> dict:
@@ -565,7 +584,7 @@ def run(job_id: str, prompt: str | None = None) -> dict:
         job["status"] = ""
         _touch(job)
         _save_locked()
-    logger.info("Model Chain: Conversation+ job for @%s run", job["macro"])
+    logger.info("Model Chain: Conversation+ job for @%s run", _logged(job["macro"]))
     _wake()
     return describe(job)
 
@@ -592,7 +611,7 @@ def _keep_with_reply(job: dict, ids: list) -> bool:
                                 receipt=Receipt(operation_id=f"plus-{ids[0]}-count", action="plus_count"))
     except (ThreadBusy, StoreRefusal, Refused):
         logger.info("Model Chain: Conversation+ job for @%s: the rest of its count runs on one "
-                    "prompt, its conversation being written", job.get("macro"))
+                    "prompt, its conversation being written", _logged(job.get("macro")))
         return False
     service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
     return True
@@ -732,7 +751,7 @@ def again(job_id: str, reroll: bool = False) -> dict:
             _jobs[one["id"]] = one
         _save_locked()
     service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
-    logger.info("Model Chain: Conversation+ job for @%s %s%s", fresh["macro"],
+    logger.info("Model Chain: Conversation+ job for @%s %s%s", _logged(fresh["macro"]),
                 "run again with its prompt re-rolled" if reroll else "run again",
                 f", {len(made)} runs, each after the first with its prompt re-rolled" if len(made) > 1 else "")
     _wake()
@@ -903,7 +922,7 @@ def _end_locked(job: dict, state: str, error: str = "") -> None:
     _save_locked()
     _writes.notify_all()
     _lanes.notify_all()
-    logger.info("Model Chain: Conversation+ job for @%s %s", job.get("macro"),
+    logger.info("Model Chain: Conversation+ job for @%s %s", _logged(job.get("macro")),
                 STATE_TEXT.get(state, state).lower())
 
 
@@ -976,6 +995,10 @@ def _inputs(job: dict, record: dict) -> dict:
     kind = record["kind"]
     refs = dict(job.get("inputs") or {})
     wanted = {macros.EDIT: ("picture",), macros.FRAME_VIDEO: ("first", "last")}.get(kind, ())
+    if record.get("optional_picture") and refs.get("picture"):
+        # A Txt2Img macro of an object's settings given a picture: ImageStitch takes it
+        # as a reference (mc_plus_objects); given none, it makes a picture of words.
+        return {"picture": _picture(job, refs["picture"])}
     if kind == macros.FRAME_VIDEO and "first" not in refs and refs.get("picture"):
         refs["first"] = refs["picture"]
     if kind == macros.EDIT and "picture" not in refs and refs.get("first"):
@@ -1261,7 +1284,7 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
     timer.daemon = True
     timer.start()
     written, failure, closed, pieces = "", "", False, []
-    logger.info("Model Chain: Conversation+ job for @%s: its prompt is re-rolled from %s", job.get("macro"),
+    logger.info("Model Chain: Conversation+ job for @%s: its prompt is re-rolled from %s", _logged(job.get("macro")),
                 "its reply's call" if prefill is not None else "the refine pass")
     try:
         for event in sessions.conversation(request, token):
@@ -1392,6 +1415,15 @@ def _for_forge(job: dict, record: dict, prompt: str, size) -> tuple:
 def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop) -> list:
     import mc_plus_forge as forge
 
+    if record.get("temporary"):
+        # A macro of an object's settings whose checkpoint, VAE/TE or LoRA has gone since
+        # (2026-12-11: "If a macro from an object tries to recall a LoRa or a model
+        # checkpoint that doesn't exist, I should get an error").
+        import mc_plus_objects
+
+        said = mc_plus_objects.run_refusal(record)
+        if said:
+            raise Refused(said)
     tab = record["target"]
     if not forge.wired(tab):
         raise Refused(f"Generate on {tab.capitalize()} was not found when LLM Studio was "
@@ -1541,7 +1573,7 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
             said = mini.cancel(wangp_job)
             if isinstance(said, dict) and not said.get("ok"):
                 logger.info("Model Chain: WanGP had begun a Conversation+ job for @%s; it runs "
-                            "on in WanGP's queue", job.get("macro"))
+                            "on in WanGP's queue", _logged(job.get("macro")))
             raise _Cancelled()
         found = mini.status(wangp_job) or {}
         phase = found.get("phase")
@@ -1864,7 +1896,7 @@ def _write_result(job: dict) -> str:
         return "busy"
     except StoreRefusal:
         logger.info("Model Chain: what a Conversation+ job for @%s did could not be written "
-                    "into its reply", job.get("macro"))
+                    "into its reply", _logged(job.get("macro")))
         return "gone"
     except Exception:
         logger.warning("Model Chain: what a Conversation+ job did could not be written into "

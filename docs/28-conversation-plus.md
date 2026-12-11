@@ -2287,3 +2287,196 @@ its tokens (Generation → Reply tokens) -- and **Cancel** on a card.
 Checks: `tests/test_plus.py` (twelve calls read in order, each where it was written; a
 named macro called after four the reply wrote) and `tests/test_plus_conversation.py` (a
 reply asked for six dogs leaves six jobs). Put back, the cap fails all three.
+
+## 37. @object: a file of yours, read once (2026-12-11)
+
+> "let's create a new @object ... to a folder directory on my computer ... I'm actually
+> referencing something. So its placement within my prompt matters"; "We need the real
+> name and extension for objects"; "just text, picture, and videos"; "objects should
+> always require the extra time when i put them in my prompt. Following messages should
+> not waste round with my previous prompts objects"; "the model should not search!";
+> "it should fail gracefully with messaging"; "If a macro from an object tries to recall
+> a LoRa or a model checkpoint that doesn't exist, I should get an error."
+
+### 37.1 The folder and its names
+
+`mc_plus_objects`. The folder is Settings → *Model Chain: Objects*'s *Objects folder*
+(`model_chain_objects_folder`): empty, the `objects` folder in this extension's own
+folder, which the repository holds with its README alone (`.gitignore` keeps the rest
+out, and `listing` leaves that README out of the default folder's files); a relative
+path is taken inside the extension's folder. Three switches, *Text files*, *Pictures*
+and *Videos* (on), and a slider, *Most of the context window one message's objects may
+take (%)* (`model_chain_objects_share`, 25, held to its range).
+
+`listing` walks the folder for every file -- hidden files and folders left out, eight
+folders deep, 5,000 at most, a name with `/` between folders -- and is kept two seconds
+(`fresh` asks again). `path_of` answers only a name the listing holds whose file
+resolves inside the folder, so neither `../x` nor a link to a file outside is ever read.
+
+A message names a file by its whole name after `@object.` (`references`): the longest
+name of the folder's that the words begin with, case ignored, that ends where a name can
+end -- a space, a mark, Markdown's `` ` `` and `*`, or a full stop that ends a sentence
+-- so `@object.manual.txtx` is unknown rather than `manual.txt` and an `x`. `@object.`
+or `@object.info` with nothing after it is unfinished; `@object.wildcard.` is left to
+the wildcards (§37.5); a word the folder does not hold is unknown. Kinds by extension
+(`kind_of`): text (`.txt`, `.md`, `.json`, `.csv`, code and the like, never `.pdf`),
+pictures (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`), videos (`.mp4`, `.webm`, `.mkv`,
+`.mov`, `.avi`, `.m4v`, `.gif`).
+
+### 37.2 Read at Send, once
+
+`mc_llm_conversation_ops._objects_planned`, before anything is stored, only in a thread
+that is Conversation+ or that this message makes one (elsewhere a message goes as
+typed): `plan` reads every object the message names -- a text file's words (UTF-8 with
+its mark or without, UTF-16 with its mark as Windows' Notepad saves "Unicode", else
+Windows' code page; 8 MB at most; a NUL in its first 8 KiB is no text), counted by the
+running server's tokenizer, a picture's bytes, a video probed and its first 20 seconds
+cut as a clip -- and refuses, in a sentence, the message that cannot go (§37.6). A text
+object's words are kept under their digest (`keep_text`) as they were sent; the
+message keeps, beside its words, what each object was (`Message.objects`: kind, name,
+as written, its digest and tokens, the record its picture or video is kept under, its
+macro and what the model was told of it). A picture or a video is the message's own,
+numbered as one (`found_of`).
+
+Every prompt the thread builds reads the history through `as_sent`: your last message
+with each object in its place -- *[object 1: manual.txt, a text file: its words follow
+this message]* -- and, after its words, each text object's words and each macro's
+account, for the reply to that message alone; every earlier message with a line in each
+object's place (*[object manual.txt: a text file the user showed you earlier, read once;
+to read it again the user names it again]*) and its objects' pictures left out. The
+thread's own messages are never changed; a copy is marked so a second reading changes
+nothing. The read ahead after a reply reads the last message as an earlier one
+(`spent`), so the next prompt begins with what will be sent. Named again, a file is read
+again, as it is then.
+
+### 37.3 What the model is told
+
+`mc_plus_objects.NOTE`, in every Conversation+ prompt after the macros (`plus_note`),
+the same in each so llama-server's cache of one serves the next: what `@object.FILE`
+hands it and for how long, that it cannot list, search or open objects or read one
+again, what `@object.info.FILE` and `@object.wildcard.FILE.txt` are, and that a bare
+`@object` is a reference the user did not finish. Nothing lists the folder to the model;
+the room's @ list is the user's.
+
+### 37.4 @object.info: the settings as a macro
+
+`info_macro` makes a macro for the thread (`macros.temporary`: never in the user's
+list, the model writing its prompt, nothing ticked, an id beginning `o`), named
+`object.info.` and the file's name in lower case with a `-` for anything a macro's name
+does not take (`macro_name`), and kept in `plus-object-macros.json` by thread: named
+again it keeps its id, so a card's Again runs the settings read last; a branch carries
+them, a deleted thread forgets them (`carry`, `forget`, from `mc_plus`'s). A reply calls
+it by name though no list names it (`mc_plus.settle`'s `extra`); a job finds it by name
+(`mc_plus_jobs._object_macro`) and by its id (`mc_plus_macros.get`).
+
+**A Forge picture**: its infotext read as Send to txt2img reads it -- Forge's
+`parse_generation_parameters`, then every extension's paste hook, this one's last, which
+puts the prompt back as typed (docs/29 §8) -- and its last line read as written
+(`raw_pairs`), because Forge's reading drops a VAE/TE module it does not have. The
+checkpoint by its name, else its hash (`_checkpoint`); every `Module N` against Forge's
+module list by its name with or without its extension (`_modules`); the family by the
+checkpoint file's header, else, for a header that says nothing (a GGUF), the loaded
+model's when it is that checkpoint, else a word in its name -- MOSS-Image or Krea 2
+alone (`family_of`). Txt2Img's, unless the picture was an Img2Img edit (a *Denoising
+strength* with no Hires. fix keys), the tab's Generate found as for a snapshot
+(`mc_plus_forge.wired`); Generate's values from the infotext (`frozen_from`), its LoRAs
+looked up in Forge's LoRA folders after one rescan (`missing_loras`), the Settings
+page's infotext settings at the picture's values (`options_now`, each read as its own
+kind), the reference settings, and the prompt's wildcards moved to the Negative Literal
+to be drawn again (`take_wildcards`). A Txt2Img one may be given a picture, which
+ImageStitch takes as a reference. The model is told where it was made, its prompt as
+typed, its wildcards, its literal, its LoRAs and how to call it.
+
+**A WanGP video** (or a picture with no Forge infotext): Mini Paint NEO's
+`snapshot_of_file(path)` (bridge 1.23.0) reads it with WanGP's own reader over the
+file's model's defaults and answers a snapshot's keys; a family other than MiniMax H3,
+LTX 2.3 or LTX 2.5 is refused, and a refusal of Mini Paint's is said in its own words.
+
+**Missing things are errors.** At Send a checkpoint, VAE/TE module or LoRA the picture
+names that this Forge does not have refuses the message, naming it (four LoRAs named,
+then *and N more*); a WanGP LoRA its folder lacks is Mini Paint's
+`SETTINGS_LORA_MISSING`. At a run, before Forge is asked anything, `run_refusal` asks
+again of a Forge macro of an object: a checkpoint, module or LoRA gone since fails the
+job with the same sentence, *now* at its end.
+
+**Asked for, as a saved macro is.** A message naming `@object.info.FILE` asks for that
+macro: `mc_plus.decide` reads the thread's macros of the objects the message names
+(`_object_macros_named`) and treats them as the saved macros it names -- *mentioned*,
+so a reply that did not call one is given its call with your words as its draft and the
+refine pass writes its prompt; *named*, so its call runs at once whatever Ask first
+says, the model is told how to prompt it, and no check question follows a reply that
+called nothing; and ahead of the thread's pin. Every run has a new seed: the user's
+word was "My goal is not to recreate the exact image or video, but to get something
+like it if i want."
+
+### 37.5 @object.wildcard
+
+`@object.wildcard.FILE.txt` is a line of the Wildcards folder's `FILE.txt`, read by
+`mc_plus.wildcard_refs` as a bare `@wildcard.FILE` is (§34): drawn once a roll where it
+stands, given to the model in its place.
+
+### 37.6 Refused at Send
+
+Each in a sentence, in amber on the page and in the log, the message left in its box:
+a name the folder does not hold (or no folder), a file of no kind, a kind switched off,
+`@object.info` of a text file, a picture or video for a model that sees none, more than
+eight, a text file too large or not text, a picture this machine cannot open, a video it
+cannot read or cut, and objects that together take more than their share of the context
+window, each one's size said. A clip cut for a message refused after it is let go of.
+A video goes alone, as any message's does.
+
+### 37.7 The page
+
+The room's @ list (`objectMatches`): for `@`, `@o` and `@obj` the word `@object.`; after
+it the folder's files of a kind switched on, by their whole names -- those that start
+with what is typed, then those that hold it, eight at most -- a picture and a video with
+a small copy of itself (`GET …/plus/objects/picture?name=`, from `mc_plus_api.object_picture`:
+a JPEG kept by the file's size and time, only for a file the listing holds), and the
+words `@object.info.` (only with a picture or video in the folder) and
+`@object.wildcard.`, which go on without a space. After `@object.info.` the pictures and
+videos; after `@object.wildcard.` the Wildcards folder's files by their file names. The
+folder is asked for when the list needs it and not again for a while (one request at a
+time, a failure marked so it is not asked again at once), and `@object.wildcard.` asks
+nothing of it. A Send refused over an object keeps the message and says why.
+
+### 37.8 The log
+
+A message's objects are counted by kind (*sent with 2 object(s): text, image and its
+settings*), never named. A macro of an object is named by the user's file, so wherever a
+log line would name a macro it says `@object.info` for one (`mc_plus.logged`): a reply's
+calls and their notes, a job's lines, a named macro that turned a thread on, the check's
+choice, the prompt a picture brings. The sentences of the refusals quote the file's name
+between double quotation marks, which the page's log line leaves out (docs/07 §55).
+
+### 37.9 Checks
+
+`tests/test_plus_objects.py` (122): the settings, the folder and its listing, names as
+written, reading and its refusals, the share, reading once, the note, `@object.info`
+for Forge and WanGP, its refusals at Send and at a run, the thread's macros, `decide`,
+the list's route, and a log that names no file. `tests/test_plus_objects_conversation.py`
+(15): the real conversation service, store and job runner -- the words with their
+message and a line after, a picture as the message's own, refusals kept in the box, a
+clip let go of, a macro of a picture's settings called, run and failed with its reason,
+and run with your words when the reply did not call it. `tests/test_plus_objects_page.py`
+(16): the room in Chromium. `tests/test_plus_guide.py`: Learn's *Objects in your
+message* and its question, in the words the code uses.
+
+Every check was put to the mutation that must break it: 103 on the server's side
+(`mc_plus_objects`, where it joins `mc_plus`, `mc_plus_jobs`, `mc_plus_macros`,
+`mc_plus_api` and the conversation, and the log), 25 on the page's, and 5 on the guide's,
+each failing a test -- 20, 6 and 2 only once a test was written or made exact for each.
+Three of them found defects: a text file saved by Notepad as "Unicode" refused as not
+text (the NUL check ran before the UTF-16 reading); a named `@object.info` macro the
+reply did not call never ran, the model asked the check question instead (it was
+*named* in `decide` but neither *mentioned* nor among its records); and a macro of an
+object put the user's file name in a dozen log lines.
+
+### 37.10 Not run here, and what to look at first
+
+Not run on the user's machine, against a real Forge or WanGP, or with llama-server
+reading an object. If `@object.info` of a picture is refused as holding no settings, the
+picture's PNG Info is the first thing to look at: a Forge infotext with *Steps* in it is
+what is read. If a named file is unknown, Settings → *Model Chain: Objects* names the
+folder, and the @ list shows what it holds. If the model seems not to see a file, the
+log's *Conversation+ message sent with N object(s)* line says whether it went.
+

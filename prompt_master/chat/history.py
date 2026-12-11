@@ -101,6 +101,12 @@ class Message:
     one put in front of or after the prompt (the extension's ``mc_plus``). Kept with
     the turn, so every prompt the thread builds reads the same line where the name
     stands; empty for a turn that names none."""
+    objects: list = field(default_factory=list)
+    """The files of the user's objects folder this turn names (``@object.NAME``, the
+    extension's ``mc_plus_objects``): ``{kind, name, info, digest, tokens, record,
+    macro}`` each, in the order they stand in its words. Read for this turn's own reply
+    alone: every later prompt carries a line saying each was shown. Kept as the turn
+    is sent, so every prompt the thread builds says the same about it."""
     more_images: list = field(default_factory=list)
     """This turn's second and later pictures, in the order they were attached:
     ``{path, name}`` each -- and ``made_from`` when a macro made it -- kept on disk
@@ -179,6 +185,9 @@ class Message:
         drawn = drawn_of(self.drawn)
         if drawn:
             written["drawn"] = drawn
+        objects = objects_of(self.objects)
+        if objects:
+            written["objects"] = objects
         return written
 
     @classmethod
@@ -200,7 +209,8 @@ class Message:
                    shown_as=shown_as if shown_as in SHOWN_AS else "",
                    made_from=made_from_of(data.get("made_from")),
                    more_images=more_images_of(data.get("more_images")) if image_path else [],
-                   drawn=drawn_of(data.get("drawn")))
+                   drawn=drawn_of(data.get("drawn")),
+                   objects=objects_of(data.get("objects")))
 
 
 MADE_FROM_PROMPT = 6000
@@ -229,6 +239,36 @@ DRAWN_PLACES = ("", "before", "after")
 
 DRAWN_LINE = 2000
 """The longest line a turn keeps of what a wildcard drew."""
+
+
+MAX_OBJECTS = 16
+OBJECT_KINDS = ("text", "image", "video")
+
+
+def objects_of(value) -> list:
+    """``value`` as :attr:`Message.objects` keeps it: each entry with a known kind and a
+    name, its other keys plain text and whole numbers, at most :data:`MAX_OBJECTS`."""
+    if not isinstance(value, list):
+        return []
+    kept = []
+    for entry in value:
+        if not isinstance(entry, dict) or entry.get("kind") not in OBJECT_KINDS:
+            continue
+        name = entry.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        tokens = entry.get("tokens")
+        kept.append({"kind": entry["kind"], "name": name.strip()[:400],
+                     "written": str(entry.get("written") or "")[:420],
+                     "info": bool(entry.get("info")),
+                     "digest": str(entry.get("digest") or "")[:64],
+                     "tokens": int(tokens) if isinstance(tokens, int) and tokens >= 0 else 0,
+                     "record": str(entry.get("record") or "")[:400],
+                     "macro": str(entry.get("macro") or "")[:120],
+                     "about": str(entry.get("about") or "")[:4000]})
+        if len(kept) >= MAX_OBJECTS:
+            break
+    return kept
 
 
 def drawn_of(value) -> list:
@@ -380,13 +420,13 @@ class Conversation:
 
     def append(self, role: str, text: str = "", image: str = "", image_name: str = "",
                image_path: str = "", shown_as: str = "", made_from=None,
-               more_images=None, drawn=None) -> Message:
+               more_images=None, drawn=None, objects=None) -> Message:
         message = Message(role=role, versions=[text], image=image, image_name=image_name,
                           image_path=image_path,
                           shown_as=shown_as if shown_as in SHOWN_AS else "",
                           made_from=made_from_of(made_from),
                           more_images=more_images_of(more_images) if image_path else [],
-                          drawn=drawn_of(drawn))
+                          drawn=drawn_of(drawn), objects=objects_of(objects))
         self.messages.append(message)
         self.retitle()
         return message

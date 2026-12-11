@@ -61,6 +61,9 @@ kept), never raises -- a failure is one log line with its kind, and the generati
 goes on with its prompts as Forge built them -- and changes nothing until everything
 is worked out, then assigns the lists.
 
+Since 2026-12-11 Style Variables' `process` runs before either of this extension's
+drawing scripts, as it ran before Dynamic Prompts' (§8.3).
+
 ## 3. What is drawn, and where it differs from Dynamic Prompts
 
 The same:
@@ -69,8 +72,9 @@ The same:
   (`p.all_seeds[i]`, else `p.seed + i`); the negatives from a `Random(seed_i)` of
   their own;
 - Hires. fix by `_get_hr_fix_prompts`'s rule, picture by picture;
-- the infotext's `Template` and `Negative Template` keys, behind a setting that is
-  off, *Write the prompt as typed into the infotext*.
+- the prompt as typed in the infotext -- since 2026-12-11 under this extension's own
+  keys, for every picture (§8), where Dynamic Prompts wrote `Template` and `Negative
+  Template` behind a setting that was off.
 
 Deliberately different:
 
@@ -81,9 +85,8 @@ Deliberately different:
   again, to the same values in its default mode);
 - **`p.prompt` is left as typed** (Dynamic Prompts set it to the styled template);
 - **a prompt with no wildcard is not touched at all**, the same list object left;
-- the `Template` keys are written per picture, and only for a picture whose prompt
-  held a wildcard (a string where every picture's is the same, a list by picture
-  otherwise, which Forge reads by index);
+- the prompt as typed is written for every picture, wildcard or not, under keys of
+  this extension's own, the Literal boxes with it (§8);
 - **only `__name__` is read**: `{a|b}`, `${...}`, `%{...}`, Jinja and the JSON and
   YAML wildcard files are left as written, which also lets a wildcard sit in a
   layout's JSON, where Dynamic Prompts refused the whole prompt at its first brace;
@@ -112,8 +115,12 @@ Quadrant's, its own section:
 | Key | Default | |
 |---|---|---|
 | `model_chain_wildcards` | `True` | *Fill __wildcards__ in prompts* |
-| `model_chain_wildcards_template` | `False` | *Write the prompt as typed into the infotext* |
 | `model_chain_wildcards_manager` | -- | the manager's row: Forge's `OptionHTML` (`do_not_save`), the markup `manager_markup()` |
+
+*Write the prompt as typed into the infotext* (`model_chain_wildcards_template`, off),
+which wrote Dynamic Prompts' `Template` keys, was taken out on 2026-12-11: the four keys
+of §8 are written for every picture. A value saved for it stays in the settings file and
+is read by nothing.
 
 Forge draws an HTML row as a dotted box 48 em wide (`#settings .settings-info`), on
 the block and again on the `.prose` inside it, and colours every `span` of the page
@@ -200,7 +207,7 @@ Forge's document it is Generate.
   every one drawn the same, prompts with comments compared as a tokenizer reads them.
   The tool makes the fixture again byte for byte.
 - `tests/test_wildcards_fill.py`: the draw in a generation, batches of the fixture's
-  prompts through the hook, the negatives, Hires. fix, the Template, once a run,
+  prompts through the hook, the negatives, Hires. fix, no `Template` written, once a run,
   what is said and logged, the script, Model Chain's `process` recording the drawn
   prompt, and a Literal box's wildcard drawn after Creative Mode's hook has put the
   box in the prompt.
@@ -230,3 +237,93 @@ bundle and on Forge's patched one -- the row as wide as its column with no dotte
 box, Gradio's button rules passed, nothing asked before the row was seen, a save by
 Ctrl+Enter that Forge's Generate never heard, and the pop-over opened from another
 tab on a file and put away by Escape.
+
+## 8. The prompt as typed, and Style Variables first (2026-12-11)
+
+> "I want sv_prompt as a fallback. From now on, when user creates an image, our extension
+> should add its own field ... maybe better yet msr_prompt_positive, msr_prompt_negative,
+> and two more for literals!"
+
+> "i have older picture that use this feature ... i expect those old picture to be able
+> to read to recreate exactly in forge."
+
+### 8.1 Four keys in every picture
+
+A picture's `Prompt:` line is the prompt the model was given: every `__wildcard__`
+drawn, the Literal boxes merged in (Creative Mode's hook puts them round the prompt in
+`before_process`). Pasted back, it makes the same picture only by luck and never another
+of its kind. So `mc_raw_prompt.record` writes the four boxes exactly as typed into
+`p.extra_generation_params`, called from the Krea script's `before_process` on Txt2Img,
+which holds the Literal boxes, and from the wildcards script's on both tabs:
+
+| Key | The box |
+|---|---|
+| `msr_prompt_positive` | Prompt |
+| `msr_prompt_negative` | Negative Prompt |
+| `msr_literal_positive` | the Literal box put in front of the prompt |
+| `msr_literal_negative` | the Literal box put after it |
+
+Each only when its box held more than spaces, so an ordinary picture says nothing of a
+box it left empty, and a picture that has any of the four is one of ours: a box it does
+not name was empty. The first write of a key wins, so the wildcards script's call, after
+the Krea script has merged the literals into the prompt, changes nothing already written.
+
+### 8.2 Read back on a paste
+
+`mc_saved_prompt.on_infotext_pasted`, which runs after every other extension's paste
+hook, calls `mc_raw_prompt.on_paste`: each of the four goes back into its own box
+(`Prompt`, `Negative prompt`, and the Krea panel's two Literal boxes), so the seed draws
+the same lines again and a new seed draws new ones. A picture whose prompt Creative
+Mode, Spatial Layout or Neutralize Prompt wrote keeps the rule it always had
+(`mc_infotext`): its finished prompt comes back and the feature is switched off, because
+writing it again would not write the same words.
+
+Img2Img has no Literal boxes, so its Prompt is the prompt as typed with the literals
+round it, as Txt2Img's hook put them, and its own `[[...]]` commands resolved as that
+hook resolved them (`prompt_without_boxes`, from `mc_saved_prompt`'s wrapper of Forge's
+`connect_paste` for that tab): Send to img2img gives the words the picture was made
+with, as it always did, with its wildcards to be drawn again.
+
+A picture made before has none of the four. Its prompt as typed is read
+(`mc_raw_prompt.read`) from Style Variables' `sv_prompt` and `sv_negative`, then Dynamic
+Prompts' `Template` and `Negative Template`, else the prompt recorded. One line in the
+log says which, with no words of the prompt.
+
+### 8.3 Style Variables before the draw
+
+SirVeggie's Style Variables (`extension-style-vars`) puts a saved text in place of
+`$name` in its `process` and records the prompt it was handed as `sv_prompt`. Forge runs
+the extensions' `process` in the order of their folders' names, so on the user's machine
+`extension-style-vars` ran before `sd-dynamic-prompts`: a `$name` was put in, then any
+wildcard it held was drawn, and `sv_prompt` kept the wildcards as written. This
+extension's folder sorts before both, so its draw ran first: a wildcard inside a `$name`
+was never drawn, and `sv_prompt` held lines already drawn.
+
+`mc_script_order` wraps Forge's `script_callbacks.sort_callbacks` (installed by
+`scripts/model_chain_wildcards.py`, put back on its unload): for the `script_process`
+list alone, where Style Variables' callback would run after the first of this
+extension's two drawing scripts (Model Chain's own `process`, which draws first on a
+chained generation, and the wildcards script's), it is moved to run just before it.
+Nothing else moves; nothing moves without Style Variables or when it already runs first;
+a user's own order from Settings → Callbacks is applied by Forge before this. Style
+Variables is found by its script's file name and class (`style_vars.py`, `StyleVars`),
+never by its folder's name, which a user may have cloned under another; this
+extension's scripts by their own folder. One log line says the order was changed.
+
+### 8.4 Checks
+
+- `tests/test_raw_prompt.py`: the four keys written as typed and only for a box that
+  held something, the first record kept, the paste on both tabs, Creative, Spatial and
+  Neutralize pictures left to their rule, the fallback order, Img2Img's prompt with its
+  literals round it.
+- `tests/test_script_order.py`: the order (moved, not moved, found by file and class,
+  never by folder), the wrapper on Forge's own keywords and categories, its install
+  and unload from the wildcards script.
+- `tests/test_saved_prompt.py`, `tests/test_krea_literals.py` and
+  `tests/test_wildcards_fill.py`, translated where they wrote or read `Template`.
+
+Every check was put to the mutation that must break it: 34, each failing a test but two
+-- one took out a guard that changed nothing (a transformed picture was already left by
+the reading), and its code was removed; the other, the wildcards script's install, was
+caught once its test asked for the wrapper itself.
+

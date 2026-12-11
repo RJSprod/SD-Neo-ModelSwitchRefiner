@@ -71,6 +71,10 @@
     // A wildcard's name may hold a folder: @wildcard.camera/angles.
     const AT_QUERY = /(^|[\s(["'“])@([a-z0-9._\/-]{0,96})$/i;
     const WILDCARD_WORD = "wildcard";
+    // A file of your objects folder (mc_plus_objects): @object.manual.txt, and its two
+    // forms, @object.info.cary.png and @object.wildcard.colors.txt.
+    const OBJECT_WORD = "object";
+    const INFO_WORD = "info";
     const SVG_NS = "http://www.w3.org/2000/svg";
     // Again's runs of one call, one card a call, swiped through (2026-12-10: "I want
     // to be able to swipe left and right so I can see that content of the again and
@@ -758,6 +762,102 @@
             wildcardNames.loading = null;
         });
         return wildcardNames.loading;
+    }
+
+    /** Of `items`, those whose name (`nameOf`) starts with `wanted`, then those that hold
+     *  it, ignoring case. */
+    function byName(wanted, items, nameOf) {
+        const starts = [];
+        const holds = [];
+        (items || []).forEach((item) => {
+            const lower = String(nameOf ? nameOf(item) : item).toLowerCase();
+            if (!wanted || lower.indexOf(wanted) === 0) starts.push(item);
+            else if (lower.indexOf(wanted) !== -1) holds.push(item);
+        });
+        return starts.concat(holds);
+    }
+
+    const OBJECT_DETAIL = {
+        text: "Text, read for this reply",
+        image: "A picture, shown for this reply",
+        video: "A video's first 20 seconds, shown for this reply",
+    };
+
+    /** The @ list's rows for your objects folder (2026-12-11: "let's create a new @object
+     *  ... to a folder directory on my computer ... I'm actually referencing something"):
+     *  for "@", "@o" or "@obj", the word itself, to go on to a file. After "@object."
+     *  the files of a kind switched on, by their full names, a picture and a video with
+     *  a small copy of it; and the two words that go on, "info." to a picture's or a
+     *  video's settings as a macro, "wildcard." to a line of a wildcard file. After
+     *  "@object.info." the pictures and videos, and after "@object.wildcard." your
+     *  wildcard files, each by its file's name. */
+    function objectMatches(query, objects, wildcards) {
+        const wanted = String(query || "").toLowerCase();
+        const prefix = OBJECT_WORD + ".";
+        if (wanted.indexOf(prefix) !== 0) {
+            return OBJECT_WORD.indexOf(wanted) === 0
+                ? [{name: prefix, kind: "object-word", detail: "A file from your objects folder"}] : [];
+        }
+        const rest = wanted.slice(prefix.length);
+        const info = INFO_WORD + ".";
+        const wild = WILDCARD_WORD + ".";
+        const files = Array.isArray(objects) ? objects : [];
+        const rows = [];
+        if (rest.indexOf(wild) === 0) {
+            byName(rest.slice(wild.length).replace(/\.txt$/, ""), wildcards).forEach((name) => {
+                rows.push({name: prefix + wild + name + ".txt", kind: "object",
+                           detail: "A line of your Wildcards folder's file, drawn where it stands"});
+            });
+            return rows.slice(0, AT_MOST);
+        }
+        const pictures = files.filter((file) => file.kind === "image" || file.kind === "video");
+        if (rest.indexOf(info) === 0) {
+            byName(rest.slice(info.length), pictures, (file) => file.name).forEach((file) => {
+                rows.push({name: prefix + info + file.name, kind: "object", picture: file.url || "",
+                           detail: "Its settings, as a macro for this conversation"});
+            });
+        } else {
+            if (pictures.length && rest && info.indexOf(rest) === 0) {
+                rows.push({name: prefix + info, kind: "object-word",
+                           detail: "A picture's or a video's settings, as a macro"});
+            }
+            if (rest && wild.indexOf(rest) === 0) {
+                rows.push({name: prefix + wild, kind: "object-word", detail: "A line of a wildcard file"});
+            }
+        }
+        byName(rest, files, (file) => file.name).forEach((file) => {
+            rows.push({name: prefix + file.name, kind: "object", picture: file.url || "",
+                       detail: OBJECT_DETAIL[file.kind] || ""});
+        });
+        if (!rest) {
+            if (pictures.length) {
+                rows.push({name: prefix + info, kind: "object-word",
+                           detail: "A picture's or a video's settings, as a macro"});
+            }
+            rows.push({name: prefix + wild, kind: "object-word", detail: "A line of a wildcard file"});
+        }
+        return rows.slice(0, AT_MOST);
+    }
+
+    // The files a message can name: asked for when the @ list needs them and has not
+    // asked for a while, so a file put in the folder is offered soon after.
+    const objectFiles = {objects: [], at: 0, loading: null};
+
+    function loadObjects() {
+        if (objectFiles.loading) return objectFiles.loading;
+        objectFiles.loading = api("/objects").then((found) => {
+            objectFiles.objects = (Array.isArray(found && found.objects) ? found.objects : [])
+                .filter((one) => one && one.name)
+                .map((one) => ({name: String(one.name), kind: String(one.kind || ""), url: String(one.url || "")}));
+            objectFiles.at = Date.now();
+            return objectFiles;
+        }).catch(() => {
+            objectFiles.at = Date.now();
+            return objectFiles;
+        }).finally(() => {
+            objectFiles.loading = null;
+        });
+        return objectFiles.loading;
     }
 
     /** The conversation's pictures and videos by number, newest first. With the
@@ -4267,16 +4367,23 @@
             }
             if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
             const wild = wildcardMatches(found.query, wildcardNames.names);
-            if (found.query.indexOf(WILDCARD_WORD + ".") === 0
+            const objecting = found.query.indexOf(OBJECT_WORD + ".") === 0;
+            const objectWildcards = found.query.indexOf(OBJECT_WORD + "." + WILDCARD_WORD + ".") === 0;
+            if ((found.query.indexOf(WILDCARD_WORD + ".") === 0 || objectWildcards)
                 && Date.now() - wildcardNames.at >= CATALOG_FRESH_MS) {
                 loadWildcards().then(() => this.updateAt()).catch(() => null);
             }
+            if (objecting && !objectWildcards && Date.now() - objectFiles.at >= CATALOG_FRESH_MS) {
+                loadObjects().then(() => this.updateAt()).catch(() => null);
+            }
+            const things = objectMatches(found.query, objectFiles.objects, wildcardNames.names);
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
-            const rows = naming ? wild.slice(0, AT_MOST - manage.length).concat(manage)
-                : atMatches(found.query, catalog.macros,
-                            referencesOf(this.view, this.cards ? this.cards.jobs : new Map()))
-                    .slice(0, AT_MOST - wild.length).concat(wild);
+            const rows = objecting ? things
+                : naming ? wild.slice(0, AT_MOST - manage.length).concat(manage)
+                    : atMatches(found.query, catalog.macros,
+                                referencesOf(this.view, this.cards ? this.cards.jobs : new Map()))
+                        .slice(0, AT_MOST - wild.length - things.length).concat(things, wild);
             if (!rows.length) {
                 this.closeAt();
                 return;
@@ -4297,6 +4404,21 @@
                 node.setAttribute("role", "option");
                 node.setAttribute("data-at", String(at));
                 node.setAttribute("aria-selected", String(at === this.atIndex));
+                if (row.picture) {
+                    // A small copy of an object's picture, or of a video's first frame,
+                    // fetched with the conversation's key and kept by its store.
+                    const thumb = make(doc, "img", "at-thumb");
+                    thumb.alt = "";
+                    node.appendChild(thumb);
+                    const store = this.store();
+                    if (store && typeof store.picture === "function") {
+                        Promise.resolve(store.picture(row.picture)).then((made) => {
+                            if (thumb.parentNode) thumb.src = made;
+                        }, () => {
+                            if (thumb.parentNode) thumb.parentNode.removeChild(thumb);
+                        });
+                    }
+                }
                 node.appendChild(make(doc, "span", "at-name", row.label || "@" + row.name));
                 if (row.detail) node.appendChild(make(doc, "span", "at-detail", row.detail));
                 list.appendChild(node);
@@ -4361,8 +4483,9 @@
             const caret = input.selectionStart === undefined || input.selectionStart === null
                 ? input.value.length : input.selectionStart;
             const after = input.value.slice(caret);
-            // "@wildcard." goes on to a name: no space after it, and the list stays.
-            const going = row.kind === "wildcard-word";
+            // "@wildcard." and "@object." go on to a name: no space after them, and the
+            // list stays. An object's name is put in whole, spaces and all.
+            const going = row.kind === "wildcard-word" || row.kind === "object-word";
             const word = "@" + row.name + (going || after.charAt(0) === " " ? "" : " ");
             input.value = input.value.slice(0, found.start) + word + after;
             const at = found.start + word.length;
@@ -4625,6 +4748,9 @@
         ".at-row[aria-selected=\"true\"] { background: var(--background-fill-secondary, transparent);",
         "  box-shadow: inset 3px 0 0 var(--color-accent, currentColor); }",
         ".at-name { font-weight: 600; white-space: nowrap; }",
+        // An object's small picture, before its name.
+        ".at-thumb { flex: 0 0 auto; align-self: center; width: 28px; height: 28px; object-fit: cover;",
+        "  border-radius: 6px; background: var(--background-fill-secondary, transparent); }",
         ".at-row.reference .at-name { font-weight: 500; }",
         // The Wildcards manager's row stands apart from the names it lists.
         ".at-row.manage { border-top: 1px solid var(--border-color-primary, currentColor); }",

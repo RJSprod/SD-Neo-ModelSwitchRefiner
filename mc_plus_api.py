@@ -39,6 +39,9 @@ wrote into it), each a request and its answer -- nothing is held open
     GET    {PREFIX}/gallery?character       the Gallery: every picture and video of the
                                             character's Conversation+ threads, a group a
                                             thread (``mc_llm_media.gallery``)
+    GET    {PREFIX}/objects                 the files a message can name, ``@object.NAME``:
+                                            ``{name, kind}`` each (``mc_plus_objects``)
+    GET    {PREFIX}/objects/picture?name    a small picture of one of them, for its row
 
 What blocks -- a file read, a snapshot that waits for its values -- runs off the event
 loop. Nothing here logs a prompt, a value or a path.
@@ -77,8 +80,11 @@ SAVE_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}/save"
 GUIDE_ROUTE = f"{PREFIX}/guide"
 GALLERY_ROUTE = f"{PREFIX}/gallery"
 WILDCARDS_ROUTE = f"{PREFIX}/wildcards"
+OBJECTS_ROUTE = f"{PREFIX}/objects"
+OBJECT_PICTURE_ROUTE = f"{PREFIX}/objects/picture"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
-          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE)
+          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
+          OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -470,6 +476,77 @@ def wildcards(query: dict) -> tuple:
     return 200, {"ok": True, "names": list(names)[:2000]}
 
 
+THUMB_SIDE = 128
+
+
+def objects(query: dict) -> tuple:
+    """The files a message can name, ``@object.NAME``: every file of the objects folder
+    of a kind switched on, ``{name, kind}`` each, in the folder's order
+    (:mod:`mc_plus_objects`), a picture and a video with the ``url`` of its small copy
+    (:func:`object_picture`)."""
+    from urllib.parse import quote
+
+    import mc_plus_objects
+
+    try:
+        names = mc_plus_objects.listing(fresh=True)
+    except Exception:
+        logger.warning("Model Chain: the objects folder could not be read for the @object list")
+        return _error("The objects folder could not be read.")
+    found = []
+    for name in names:
+        kind = mc_plus_objects.kind_of(name)
+        if kind and mc_plus_objects.switched_on(kind):
+            entry = {"name": name, "kind": kind}
+            if kind in (mc_plus_objects.IMAGE, mc_plus_objects.VIDEO):
+                entry["url"] = f"{OBJECT_PICTURE_ROUTE}?name={quote(name, safe='')}"
+            found.append(entry)
+    return 200, {"ok": True, "objects": found[:2000]}
+
+
+def object_picture(name: str):
+    """A small copy of an object's picture, or a video's first frame: ``(path, type)`` of
+    a file kept for it, or None. Only a file the folder's listing holds is ever read."""
+    import hashlib
+
+    import mc_plus_objects
+
+    path = mc_plus_objects.path_of(str(name or ""))
+    kind = mc_plus_objects.kind_of(str(name or "")) if path is not None else ""
+    if kind not in (mc_plus_objects.IMAGE, mc_plus_objects.VIDEO):
+        return None
+    try:
+        stamp = path.stat()
+    except OSError:
+        return None
+    key = hashlib.sha256(f"{path}|{stamp.st_size}|{stamp.st_mtime_ns}".encode("utf-8")).hexdigest()[:32]
+    target = mc_plus_objects.store_root() / "pictures" / f"{key}.jpg"
+    if target.is_file():
+        return target, "image/jpeg"
+    try:
+        from PIL import Image
+
+        if kind == mc_plus_objects.IMAGE:
+            with Image.open(path) as opened:
+                picture = opened.convert("RGB")
+        else:
+            import mc_llm_video
+
+            picture = mc_llm_video.first_picture(path)
+            if picture is None:
+                return None
+        picture = picture.convert("RGB")
+        picture.thumbnail((THUMB_SIDE, THUMB_SIDE))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(target.name + ".part")
+        picture.save(partial, "JPEG", quality=85)
+        partial.replace(target)
+    except Exception:
+        logger.debug("Model Chain: an object's small picture could not be made", exc_info=True)
+        return None
+    return target, "image/jpeg"
+
+
 def threads(query: dict) -> tuple:
     """A character's Conversation+ threads: their ids, and ``listed`` -- each with its
     title, when it last changed, its star and its ``revision``, the starred first and
@@ -745,6 +822,23 @@ def install(_demo=None, app=None) -> bool:
             return refused
         return answered(await _offload(wildcards, dict(request.query_params)))
 
+    async def objects_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(objects, dict(request.query_params)))
+
+    async def object_picture_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        found = await _offload(object_picture, request.query_params.get("name", ""))
+        if found is None or FileResponse is None:
+            return answered(_error("That is no longer here.", 404, "not_found"))
+        path, media = found
+        return FileResponse(str(path), media_type=media,
+                            headers={"Cache-Control": "private, max-age=600"})
+
     try:
         for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
                                        (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
@@ -757,7 +851,9 @@ def install(_demo=None, app=None) -> bool:
                                        (SAVE_ROUTE, save_route, ["POST"]),
                                        (GUIDE_ROUTE, guide_route, ["GET"]),
                                        (GALLERY_ROUTE, gallery_route, ["GET"]),
-                                       (WILDCARDS_ROUTE, wildcards_route, ["GET"])):
+                                       (WILDCARDS_ROUTE, wildcards_route, ["GET"]),
+                                       (OBJECTS_ROUTE, objects_route, ["GET"]),
+                                       (OBJECT_PICTURE_ROUTE, object_picture_route, ["GET"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:

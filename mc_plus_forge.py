@@ -393,6 +393,79 @@ def _default(component):
         return value
 
 
+PREPROCESSED = ("Dropdown", "Radio", "Slider", "Number", "Checkbox", "CheckboxGroup", "Textbox")
+
+
+def _pasted(component, key, params: dict):
+    """What Send to txt2img puts in ``component`` for ``params`` -- Forge's own
+    ``_parse_info`` where it has one, else the same conversion -- or :data:`SKIP` for a
+    control it leaves alone."""
+    try:
+        from modules import infotext_utils
+
+        parse = getattr(infotext_utils, "_parse_info", None)
+    except Exception:
+        parse = None
+    if callable(parse):
+        try:
+            update = parse(component, key, params)
+        except Exception:
+            return SKIP
+        if isinstance(update, dict) and "value" in update:
+            return update["value"]
+        return SKIP
+    try:
+        found = key(params) if callable(key) else params.get(key)
+    except Exception:
+        return SKIP
+    if found is None:
+        return SKIP
+    if isinstance(found, dict):
+        return found["value"] if "value" in found else SKIP
+    current = getattr(component, "value", None)
+    try:
+        if isinstance(current, bool) and found == "False":
+            return False
+        if isinstance(current, int) and not isinstance(current, bool):
+            return float(found)
+        return type(current)(found) if current is not None and not callable(current) else found
+    except Exception:
+        return SKIP
+
+
+def frozen_from(tab: str, params: dict) -> dict:
+    """Generate's values on ``tab`` for a picture's infotext ``params``, as Send to
+    txt2img fills them -- each control a paste field of Forge's reads from its key, the
+    rest at their defaults -- in the shape a snapshot keeps (``{values, descriptors}``):
+    what ``@object.info`` makes a macro of (:mod:`mc_plus_objects`)."""
+    inputs = list((_wired.get(tab) or {}).get("inputs") or [])
+    try:
+        from modules import infotext_utils
+
+        fields = list(((infotext_utils.paste_fields or {}).get(tab) or {}).get("fields") or [])
+    except Exception:
+        fields = []
+    keys = {}
+    for each in fields:
+        try:
+            keys.setdefault(id(each[0]), each[1])
+        except (TypeError, IndexError, KeyError):
+            continue
+    values = []
+    for component in inputs:
+        value = _default(component)
+        if id(component) in keys:
+            pasted = _pasted(component, keys[id(component)], params)
+            if pasted is not SKIP and not _skipped(pasted):
+                try:
+                    value = component.preprocess(pasted) if type(component).__name__ in PREPROCESSED \
+                        else pasted
+                except Exception:
+                    value = pasted
+        values.append(_plain(value))
+    return {"values": values, "descriptors": describe(tab, inputs)}
+
+
 def rebuild(tab: str, frozen: dict) -> list:
     """The values for the inputs Generate has now, from a snapshot's ``frozen``."""
     return laid_out(tab, frozen)[0]

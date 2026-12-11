@@ -56,7 +56,7 @@ NOTES_KEY = "plus_notes"
 sentence by the digest of its text, as its jobs are, which the page shows where its
 cards would be (:func:`keep_note`)."""
 
-RESERVED = ("image", "video", "output", "step", "media", "wildcard")
+RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object")
 """First parts that name no macro, being the conversation's own words: as
 :data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
 macro saved before one was reserved is never what ``@media`` names."""
@@ -269,7 +269,7 @@ def adopt(key, text, *, asked: bool = False) -> bool:
         if named:
             set_state(key, on=True)
             logger.info("Model Chain: Conversation+ on for a thread: its message names @%s",
-                        named[0])
+                        logged(named[0]))
             return True
         if asked and not settings["kept_off"]:
             set_state(key, on=True)
@@ -283,21 +283,34 @@ def adopt(key, text, *, asked: bool = False) -> bool:
 
 
 def forget(key) -> None:
-    """A thread deleted: its switches and numbers go with it."""
+    """A thread deleted: its switches, numbers and macros of objects go with it."""
     with _lock:
         data = _read()
         if data["threads"].pop(thread_key(key.character, key.thread_id), None) is not None:
             _write(data)
+    try:
+        import mc_plus_objects
+
+        mc_plus_objects.forget(key)
+    except Exception:
+        logger.debug("Model Chain: a deleted thread's macros of objects were not removed",
+                     exc_info=True)
 
 
 def carry(source, target) -> None:
-    """A branch keeps its thread's Conversation+ switches and numbers."""
+    """A branch keeps its thread's Conversation+ switches, numbers and macros of objects."""
     with _lock:
         data = _read()
         found = data["threads"].get(thread_key(source.character, source.thread_id))
         if found:
             data["threads"][thread_key(target.character, target.thread_id)] = copy.deepcopy(found)
             _write(data)
+    try:
+        import mc_plus_objects
+
+        mc_plus_objects.carry(source, target)
+    except Exception:
+        logger.debug("Model Chain: a branch's macros of objects were not carried", exc_info=True)
 
 
 # ----------------------------------------------------------- picture numbers --
@@ -426,14 +439,31 @@ def resolve(name, catalog=None) -> dict | None:
     import mc_plus_macros
 
     wanted = str(name or "").strip().lstrip("@").rstrip(".").lower()
+    every = mc_plus_macros.catalog() if catalog is None else catalog
+    if wanted.startswith("object.info."):
+        # A thread's macro of an object (mc_plus_objects), by its exact name or id: it
+        # is in ``catalog`` only where its thread handed it in.
+        return next((record for record in every if record.get("temporary")
+                     and wanted in (record["name"], record["id"])), None)
     if not wanted or wanted.split(".", 1)[0] in RESERVED:
         return None
-    every = mc_plus_macros.catalog() if catalog is None else catalog
     for record in every:
         if record["name"] == wanted or record["id"] == wanted:
             return record
     started = [record for record in every if record["name"].startswith(wanted + ".")]
     return started[0] if len(started) == 1 else None
+
+
+OBJECT_MACRO_PREFIX = "object.info."
+"""The names of the macros ``@object.info`` makes (:data:`mc_plus_objects.MACRO_PREFIX`)."""
+
+
+def logged(name) -> str:
+    """A macro's name as a log line carries it. A macro of an object's settings is named
+    by the user's file (``object.info.FILE``), and a log line names no file of the
+    user's: it is ``object.info`` alone."""
+    text = str(name or "")
+    return "object.info" if text.lower().startswith(OBJECT_MACRO_PREFIX) else text
 
 
 def mentions(text) -> list:
@@ -482,11 +512,24 @@ PLACES = ("before", "after")
 MAX_WILDCARDS = 8
 
 
+OBJECT_WILDCARD_REF = re.compile(r"(?<![\w@.])@object\.wildcard\.([\w\-/.]+?)\.txt(?![\w-]|\.[\w-])",
+                                 re.IGNORECASE)
+"""``@object.wildcard.FILE.txt``: a line of the Wildcards folder's ``FILE.txt``, read where
+it stands as a bare ``@wildcard.FILE`` is (2026-12-11: "Object.wildcard should read from
+wildcard folder"); the full file name, as every object is named."""
+
+
 def wildcard_refs(text) -> list:
     """The wildcards a message names, in order: ``{name, place, span}`` each, ``place``
     ``""`` for a line the model is given (the bare name), ``"before"`` or ``"after"`` for
-    one put in front of or after the prompt. A sentence's full stop is no part of a name."""
+    one put in front of or after the prompt. A sentence's full stop is no part of a name.
+    ``@object.wildcard.FILE.txt`` is a bare name too (:data:`OBJECT_WILDCARD_REF`)."""
     found = []
+    for match in OBJECT_WILDCARD_REF.finditer(str(text or "")):
+        name = match.group(1).strip("/").rstrip(".")
+        if name:
+            found.append({"name": name, "place": "", "span": (match.start(), match.end()),
+                          "written": match.group(0)})
     for match in WILDCARD_REF.finditer(str(text or "")):
         name = match.group(1).rstrip(".")
         place = ""
@@ -499,9 +542,8 @@ def wildcard_refs(text) -> list:
             continue
         end = match.start(1) + len(match.group(1).rstrip("."))
         found.append({"name": name, "place": place, "span": (match.start(), end)})
-        if len(found) >= MAX_WILDCARDS:
-            break
-    return found
+    found.sort(key=lambda ref: ref["span"][0])
+    return found[:MAX_WILDCARDS]
 
 
 def missing_wildcards(text) -> list:
@@ -572,9 +614,12 @@ def wildcard_refusal(key, text, *, asked: bool = False) -> str:
         return ""
     if not missing:
         return ""
+    written = {}
+    for ref in wildcard_refs(text):
+        written.setdefault(ref["name"], ref.get("written") or f"@wildcard.{ref['name']}")
     if len(missing) == 1:
-        return f'The Wildcards folder has no lines for "@wildcard.{missing[0]}".'
-    named = ", ".join(f'"@wildcard.{name}"' for name in missing[:3])
+        return f'The Wildcards folder has no lines for "{written.get(missing[0], "@wildcard." + missing[0])}".'
+    named = ", ".join(f'"{written.get(name, "@wildcard." + name)}"' for name in missing[:3])
     return f"The Wildcards folder has no lines for {named}."
 
 
@@ -870,7 +915,7 @@ def _settings_kept(record, settings) -> tuple:
 
 
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
-           said: list | None = None) -> tuple:
+           said: list | None = None, extra=()) -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
 
     Added on 2026-12-09, when a reply to a message naming a macro called nothing the
@@ -894,12 +939,14 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     ``calls``: as :func:`calls` reads the settled text, those added last marked
     ``added``, and those that set what their macro does not let them ``refused``.
     ``notes``: what was done, in a few words each, for the log -- never the reply's
-    text or a prompt."""
+    text, a prompt or the file a macro of an object was made of (:func:`logged`)."""
     import mc_plus_macros
 
     text = str(text or "")
     notes = []
-    every = mc_plus_macros.catalog()
+    # ``extra``: the thread's macros of objects (mc_plus_objects), which a reply may call
+    # by name though no list names them.
+    every = mc_plus_macros.catalog() + [record for record in extra or () if isinstance(record, dict)]
     pieces = []
     for match in TOOL_CALL.finditer(text):
         call = _from_tool(match.group("body"), every)
@@ -908,7 +955,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
             continue
         pieces.append((match.span(), written(call["name"], call["prompt"], call["inputs"],
                                              call["fixed"], call.get("settings"))))
-        notes.append(f"a tool call of @{call['name']} was written as a macro call")
+        notes.append(f"a tool call of @{logged(call['name'])} was written as a macro call")
     for (start, end), piece in reversed(pieces):
         text = text[:start] + piece + text[end:]
     refused = {}
@@ -922,10 +969,10 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
             refused[index] = dropped
             named = [key for key in dropped if key in {row["key"] for row in record["sheet"]}]
             if named:
-                notes.append(f"the call of @{name} set {', '.join(named)}, which the macro does "
+                notes.append(f"the call of @{logged(name)} set {', '.join(named)}, which the macro does "
                              "not let the model change: left out, it runs as the macro has it")
             if len(dropped) > len(named):
-                notes.append(f"the call of @{name} had {len(dropped) - len(named)} word(s) that "
+                notes.append(f"the call of @{logged(name)} had {len(dropped) - len(named)} word(s) that "
                              "name no setting of its, left out")
         if call["form"] == "macro" and name == call["name"] and not dropped:
             continue
@@ -935,8 +982,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         if call["form"] == "macro" and name == call["name"]:
             continue
         reason = {"quotes": "written in other quotes", "prompt": "with its prompt in an attribute",
-                  "open": "left open"}.get(call["form"], f"named @{call['name']}")
-        notes.append(f"a call of @{name} {reason} was written as asked")
+                  "open": "left open"}.get(call["form"], f"named @{logged(call['name'])}")
+        notes.append(f"a call of @{logged(name)} {reason} was written as asked")
     found = calls(text)
     called = {call["name"] for call in found}
     added = 0
@@ -951,7 +998,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         inputs = {}
         if record["kind"] in mc_plus_macros.NEEDS_PICTURE:
             if not picture:
-                notes.append(f"the reply did not call @{record['name']}, which {why}; it "
+                notes.append(f"the reply did not call @{logged(record['name'])}, which {why}; it "
                              "needs a picture and your message carries none, so nothing ran")
                 if said is not None:
                     said.append(f"Nothing was made: @{record['name']} needs a picture, and "
@@ -961,7 +1008,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else words, inputs, fixed)
         called.add(record["name"])
         added += 1
-        notes.append(f"the reply did not call @{record['name']}, which {why}; "
+        notes.append(f"the reply did not call @{logged(record['name'])}, which {why}; "
                      + ("it was called with its fixed prompt" if fixed
                         else "it was called with your words as its draft"))
     found = calls(text)
@@ -1068,6 +1115,11 @@ def plus_note(key) -> str:
         "NAME for what is made now: use it in what you make. Where it says the line is put "
         "in front of or at the end of your prompt or caption for you, do not write it again, "
         "and do not contradict it.")
+    # 2026-12-11: "This @object tool should be defined somewhere teh same as the other in
+    # the hidden system prompt."
+    import mc_plus_objects
+
+    lines.append(mc_plus_objects.NOTE)
     if layouts:
         lines.append(mc_plus_layout.NOTE)
     return "\n".join(lines)
@@ -1280,11 +1332,21 @@ def decide(key, history, target_kind: str) -> dict:
     drawn = message_wildcards(last)
     found.update(mentioned=list(named), words=your_words(spoken(last.text, drawn)),
                  picture=picture, wildcards=drawn)
-    if not named and settings["pin"] and mc_plus_macros.get(settings["pin"]) is not None:
+    # A macro of an object the message names (@object.info, mc_plus_objects) is one the
+    # user asked for, as a saved macro it names is: a call of it runs at once, one the
+    # reply does not make is made with your words, the model is told how to prompt it,
+    # and the thread's pin stands aside for it.
+    objects_named = _object_macros_named(key, last.text)
+    if (not named and not objects_named and settings["pin"]
+            and mc_plus_macros.get(settings["pin"]) is not None):
         named = [settings["pin"]]
         found["pinned"] = settings["pin"]
     records = [mc_plus_macros.get(name) for name in named]
     records = [record for record in records if record is not None]
+    records += [record for record in objects_named
+                if record["name"] not in {each["name"] for each in records}]
+    found["mentioned"] += [record["name"] for record in objects_named
+                           if record["name"] not in found["mentioned"]]
     found["named"] = [record["name"] for record in records]
     if not records:
         found["refine"] = True
@@ -1302,6 +1364,21 @@ def decide(key, history, target_kind: str) -> dict:
     found["guides"] = "\n\n".join(guide_block(record) for record in records
                                   if record["prompt"]["mode"] != mc_plus_macros.FIXED)
     return found
+
+
+def _object_macros_named(key, text) -> list:
+    """The thread's macros of the objects ``text`` names with ``@object.info``
+    (:func:`mc_plus_objects.named_macros`), as kept when the message was sent. Never
+    raises."""
+    try:
+        import mc_plus_objects
+
+        found = [mc_plus_objects.temporary(key, name)
+                 for name in mc_plus_objects.named_macros(text)]
+    except Exception:
+        logger.debug("Model Chain: could not read the objects a message names", exc_info=True)
+        return []
+    return [record for record in found if record is not None]
 
 
 def with_guides(wire: list, guides: str) -> list:

@@ -151,7 +151,7 @@ WANGP_NAMES = {"num_inference_steps": "steps", "video_length": "frames", "guidan
 """A word for the model beside some of WanGP's keys."""
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
-RESERVED = ("image", "video", "output", "step", "media", "wildcard")
+RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object")
 """First parts a name may not have, being the conversation's own words: ``@image.N``,
 ``@video.N``, ``@output.last``, ``@step.K``, ``@media``, the list of the thread's
 pictures and videos (:mod:`mc_llm_media`), and ``@wildcard.NAME``, a line of the user's
@@ -761,7 +761,63 @@ def get(name_or_id: str) -> dict | None:
     for record in catalog():
         if record["name"] == wanted or record["id"] == wanted:
             return record
+    if wanted.startswith("o"):
+        # A thread's macro of an object, by its id: what a job keeps (mc_plus_objects).
+        try:
+            import mc_plus_objects
+
+            return mc_plus_objects.temporary_by_id(wanted)
+        except Exception:
+            return None
     return None
+
+
+def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
+              label: str = "", size: dict | None = None, loras: list | None = None,
+              sheet: list | None = None, literals: dict | None = None,
+              optional_picture: bool = False, source: str = "") -> dict:
+    """A macro for one thread alone, made of a picture's or a video's own settings by
+    ``@object.info`` (:mod:`mc_plus_objects`): checked as a saved one is, never in the
+    user's list of macros, the model writing its prompt, nothing it may change ticked.
+    ``optional_picture``: a Txt2Img one may be given a picture, which ImageStitch takes as
+    a reference; ``source``: the object's name, for what is said of it."""
+    if target not in TARGETS or family not in FAMILIES:
+        raise Refused("That picture's or video's settings are of no macro this extension makes.")
+    if kind not in kinds_for(target, False):
+        raise Refused("A snapshot of that tab cannot make that kind of thing.")
+    if not isinstance(settings, dict) or not settings:
+        raise Refused("The settings hold nothing to run.")
+    now = time.time()
+    record = {
+        "id": "o" + secrets.token_hex(6),
+        "name": str(name)[:120],
+        "label": "",
+        "kind": kind,
+        "family": family,
+        "target": target,
+        "stitch": False,
+        "guide": default_guide(family, kind),
+        "prompt": {"mode": MODEL_WRITES, "text": ""},
+        "size": None,
+        "loras": [],
+        "settings": settings,
+        "sheet": _clean_sheet(sheet),
+        "editable": [],
+        "literals": None,
+        "created": now,
+        "updated": now,
+        "temporary": True,
+        "optional_picture": bool(optional_picture) and target == TXT2IMG,
+        "source": str(source)[:400],
+    }
+    changes = {"label": label}
+    if _clean_size(size) is not None:
+        changes["size"] = size
+    if loras is not None:
+        changes["loras"] = list(loras)[:MAX_LORAS]
+    if literals is not None:
+        changes["literals"] = literals
+    return _edited(record, {key: value for key, value in changes.items() if value is not None})
 
 
 def fingerprint() -> str:

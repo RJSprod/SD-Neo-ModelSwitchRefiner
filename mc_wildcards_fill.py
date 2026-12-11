@@ -20,10 +20,10 @@ What is drawn, as Dynamic Prompts 2.x drew it, with one library a run:
   the two were the same, and otherwise is left as it is (Dynamic Prompts'
   ``_get_hr_fix_prompts``); the hires negative prompt likewise.
 
-Seeds are never changed, a prompt with no wildcard is never touched, and with the
-Template setting on (:data:`mc_wildcards_api.OPT_TEMPLATE`) the prompts as typed go
-into the infotext under Dynamic Prompts' keys, ``Template`` and ``Negative
-Template``, for the pictures whose prompt held a wildcard. A wildcard with no lines
+Seeds are never changed and a prompt with no wildcard is never touched. The prompts
+as typed go into every picture's infotext as this extension's own keys
+(:mod:`mc_raw_prompt`), which replaced, on 2026-12-11, a setting that wrote them
+under Dynamic Prompts' ``Template`` and ``Negative Template``. A wildcard with no lines
 stays as written, and the result's comments say which (the comment, under the
 picture, is the user's own page; the log line is counts only). Nothing raises out of
 :func:`fill`: a failure is one line in the log, and the generation goes on with its
@@ -45,11 +45,6 @@ MARK = "_mc_wildcards_drawn"
 call sees the same list and returns. A run of its own (a loopback's next pass) builds
 a new list, and is drawn again."""
 
-TEMPLATE = "Template"
-NEGATIVE_TEMPLATE = "Negative Template"
-"""Dynamic Prompts' own infotext keys for the prompts as typed."""
-
-
 def _list(p, name: str):
     found = getattr(p, name, None)
     return found if isinstance(found, list) else None
@@ -69,17 +64,6 @@ def seed_of(p, index: int) -> int:
     except (TypeError, ValueError):
         base = 0
     return base + index
-
-
-def _per_picture(values: list):
-    """An infotext value: one string where every picture has the same, a list by
-    picture where they differ (Forge reads a list by the picture's index), None where
-    no picture has one."""
-    if not any(value is not None for value in values):
-        return None
-    if all(value is not None for value in values) and len(set(values)) == 1:
-        return values[0]
-    return list(values)
 
 
 def fill(p, opts=None, root=None):
@@ -134,19 +118,6 @@ def _fill(p, opts, root):
     if hires_on and drawn_negatives is not None:
         drawn_hires_negatives = _hires(_list(p, "all_hr_negative_prompts"), negatives,
                                        drawn_negatives, negative)
-
-    if mc_wildcards_api.writes_template(opts):
-        params = getattr(p, "extra_generation_params", None)
-        if isinstance(params, dict):
-            typed = _per_picture([text if positive[index] else None
-                                  for index, text in enumerate(prompts)])
-            if typed is not None:
-                params[TEMPLATE] = typed
-            if negatives is not None:
-                typed = _per_picture([text if negative[index] else None
-                                      for index, text in enumerate(negatives)])
-                if typed is not None:
-                    params[NEGATIVE_TEMPLATE] = typed
 
     names = []
     for found in positive + negative:

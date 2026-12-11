@@ -9,18 +9,28 @@ draws a wildcard inside a comment, as Dynamic Prompts' parser never reached one.
 
 The work is :func:`mc_wildcards_fill.fill`'s, which never raises; Model Chain's own
 ``process`` calls it first on a chained generation, and the second call returns at
-once. The switch, the Template switch and the folder's manager are the Settings
-section *Model Chain: Wildcards* (:mod:`mc_wildcards_api`).
+once. The switch and the folder's manager are the Settings section *Model Chain:
+Wildcards* (:mod:`mc_wildcards_api`).
+
+Since 2026-12-11 Style Variables' ``process`` runs before either of them
+(:mod:`mc_script_order`), as it ran before Dynamic Prompts, and ``before_process``
+records the prompt boxes as typed on Img2Img, where the Krea script that records
+them on Txt2Img is not (:mod:`mc_raw_prompt`).
 """
 
 from __future__ import annotations
 
 import logging
 
+import mc_raw_prompt
+import mc_script_order
 import mc_wildcards_fill
-from modules import scripts
+from modules import script_callbacks, scripts
 
 logger = logging.getLogger("model_chain")
+
+mc_script_order.install()
+script_callbacks.on_script_unloaded(mc_script_order.uninstall)
 
 
 class ScriptModelChainWildcards(scripts.Script):
@@ -32,6 +42,11 @@ class ScriptModelChainWildcards(scripts.Script):
 
     def ui(self, is_img2img):
         return []
+
+    def before_process(self, p, *args):
+        # The boxes as typed; the Krea script wrote them first on Txt2Img, with the
+        # Literal boxes, and a key already written is kept (mc_raw_prompt.record).
+        mc_raw_prompt.record(p)
 
     def process(self, p, *args):
         try:

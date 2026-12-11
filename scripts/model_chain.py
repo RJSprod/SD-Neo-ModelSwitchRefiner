@@ -1252,6 +1252,17 @@ except Exception:
     errors.report("Model Chain: could not register the Wildcards settings section",
                   exc_info=True)
 
+# Objects: the folder Conversation+'s @object reads, its kinds and their share of the
+# context window (mc_plus_objects).
+try:
+    import mc_plus_objects
+
+    shared.options_templates.update(
+        shared.options_section(mc_plus_objects.SECTION, mc_plus_objects.settings(shared)))
+except Exception:
+    errors.report("Model Chain: could not register the Objects settings section",
+                  exc_info=True)
+
 # LoRA Details, carried in from the user's standalone extension: the dialog,
 # the CSV library and the gallery images; the Civitai fetch; the extra-network
 # browsers' folder filter and folder buttons; and one hidden option, the record

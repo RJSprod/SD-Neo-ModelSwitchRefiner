@@ -1596,14 +1596,16 @@ class TestSettingsRegistration:
         # at the user's word, because one section of sixty was unreadable.
         import mc_gallery_quadrant
         import mc_lora_settings
+        import mc_plus_objects
         import mc_theme
         import mc_wildcards_api
 
-        # Wildcards too: the switch, the Template switch and the folder's manager.
+        # Wildcards too: the switch and the folder's manager; and Conversation+'s
+        # objects: the folder, its kinds and their share of the context window.
         known = {*model_chain.SECTIONS, model_chain.VOICE_SECTION, mc_theme.SECTION,
                  mc_gallery_quadrant.SECTION, mc_lora_settings.SECTION,
                  mc_lora_settings.FETCH_SECTION, mc_lora_settings.NETWORKS_SECTION,
-                 mc_wildcards_api.SECTION}
+                 mc_wildcards_api.SECTION, mc_plus_objects.SECTION}
         # The deliberate uses of the host's hidden idiom: the record of the
         # one-time import of the user's Lobe settings, the record of the
         # one-time default sort of the extra networks (newest created first,
