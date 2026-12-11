@@ -8397,3 +8397,28 @@ Verified: `tests/test_plus_progress.py`'s `TestTheCacheLine` (the first line, ho
 after its words, a plain update, the wait, one asked while another reads in either
 order, the reading asked for saying so, LLM Studio's quiet line, the snapshot before and
 after llama-server says) and the store's in `tests/test_plus_progress_js.py`.
+
+## 72. A reply's steps, named on the status line (11 December 2026)
+
+The round's approved list: "Name each step on the status line" -- *Loading Qwen4 onto
+the RTX 5090…*, *Restoring this conversation's saved cache…*, *Reading the
+conversation… 45%*, *Thinking…*, *Writing…*.
+
+- **Loading.** A conversation's reply that starts its server says which model goes where
+  (`mc_llm_sessions._loading`): the catalogue's name for a model of the catalogue, else
+  the name its header gives, onto the card the runtime names (*the NVIDIA GeForce RTX
+  5090*), or with no card on the processor. A warm server says *Preparing…*, an update of
+  llama.cpp says itself, and a model it cannot name *Starting llama-server…*.
+- **Restoring.** A saved prompt cache read back says so while it is
+  (`RESTORING`, from `mc_llm_slot_cache.stream_conversation`'s report before
+  `restore`, `saved`), then how far the rest is read (§62.4).
+- **Thinking… and Writing…** A reply that thinks says *Thinking…* at its first thought
+  (`THINKING_TEXT`), and *Writing…* from its first word (`PHASE_TEXT[GENERATING]`,
+  *Generating…* until now), and the panel's line when a reply has said nothing yet
+  (`progressLine`). Waiting for a turn says *Waiting for its turn…* (*Waiting for
+  resources…* until now).
+- **Kept as they were**: the writers', Prompt Studio's and Krea's *Starting
+  llama-server…* and the GPU's waits (*Waiting for image generation on GPU 1…*): Krea's
+  progress reads its phases from those words (`mc_progress`).
+
+Checks: `tests/test_llm_step_names.py`.

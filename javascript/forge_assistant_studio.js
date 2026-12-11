@@ -858,10 +858,12 @@
         image.addEventListener("error", missing);
         figure.appendChild(image);
         // A double tap shows it full screen, as a macro's picture is
-        // (forge_assistant_plus.js, `fullScreen`).
+        // (forge_assistant_plus.js, `fullScreen`), and there it moves on through
+        // the conversation's other pictures and videos (2026-12-11).
         const plus = NS.plus;
         if (plus && typeof plus.whenDoubleTapped === "function" && typeof plus.fullScreen === "function") {
-            plus.whenDoubleTapped(figure, () => plus.fullScreen(image));
+            plus.whenDoubleTapped(figure, () => plus.fullScreen(image, {cards: this.plusCards(),
+                                                                       url: attachment.url}));
         }
         store.picture(attachment.url).then((made) => {
             if (image.parentNode) image.src = made;

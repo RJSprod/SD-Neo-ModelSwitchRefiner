@@ -753,6 +753,104 @@ class TestTheList:
         assert media.character_of("") == ""
 
 
+class TestTheGallery:
+    """Conversation+'s Gallery, 2026-12-11: "a media gallery view for all the media
+    grouped by its thread ... a mixed gallery of both images and videos ... if I tap on
+    one, I should see the video start playing. Otherwise, it's the first frame." Each
+    item says what a full view shows (``url``), a small copy for its tile (``tile``) and
+    whether it plays (``playable``)."""
+
+    def test_each_item_says_what_it_shows_full_small_and_whether_it_plays(self, monkeypatch):
+        import mc_plus_jobs
+
+        mine, clip = still(), fake_video()
+        thread_with([user("look", mine), reply(), user("watch", clip), reply("done")])
+        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key: [
+            {"id": "j0123456789abcdef", "macro": "krea.cat", "outputs": [
+                {"number": 2, "kind": "image", "url": "/made/picture"},
+                {"number": 2, "kind": "video", "url": "/made/video"}]}])
+        found = {item["name"]: item for item in media.listing(KEY)}
+        served = mc_llm_attachments.serving_url(mine)
+        assert {key: found["image.1"][key] for key in ("url", "tile", "playable")} == {
+            "url": served, "tile": served, "playable": False}
+        # A clip of yours is kept for the model as frames, which no browser plays: it is
+        # shown as its first frame.
+        first = mc_llm_attachments.serving_url(clip) + "?first=1"
+        assert {key: found["video.1"][key] for key in ("url", "tile", "playable")} == {
+            "url": first, "tile": first, "playable": False}
+        assert {key: found["image.2"][key] for key in ("url", "tile", "playable")} == {
+            "url": "/made/picture", "tile": "/made/picture?small=1", "playable": False}
+        assert {key: found["video.2"][key] for key in ("url", "tile", "playable")} == {
+            "url": "/made/video", "tile": "/made/video?small=1", "playable": True}
+
+    def test_a_macros_video_sent_again_is_shown_from_what_the_macro_made(self, monkeypatch):
+        import mc_plus_jobs
+
+        clip = fake_video()
+        thread_with([user("make one"), reply("made it"), user("this again", clip), reply()])
+        mc_plus.alias(KEY, "video", clip, 1)
+        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key: [
+            {"id": "j0123456789abcdef", "macro": "ltx.move", "outputs": [
+                {"number": 1, "kind": "video", "url": "/made/video?x=1"}]}])
+        (item,) = media.listing(KEY)
+        assert (item["name"], item["url"], item["tile"], item["playable"]) == (
+            "video.1", "/made/video?x=1", "/made/video?x=1&small=1", True)
+
+    def test_a_characters_threads_each_a_group_newest_first_its_media_oldest_first(self):
+        older = thread_with([user("a", still((1, 1, 1))), reply(), user("b", still((2, 2, 2))),
+                             reply()], identifier="t1")
+        newer = thread_with([user("c", still((3, 3, 3))), reply()], identifier="t2")
+        thread_with([user("d", still((4, 4, 4))), reply()], identifier="t3")
+        thread_with([user("e", still((5, 5, 5), "Bea")), reply()], character="Bea",
+                    identifier="t4")
+        empty = thread_with([user("nothing"), reply()], identifier="t5")
+        for conversation in (older, newer, empty):
+            mc_plus.set_state(store_module.Key(character="Ada", thread_id=conversation.identifier),
+                              on=True)
+        mc_plus.set_state(store_module.Key(character="Bea", thread_id="t4"), on=True)
+        import os
+        import time
+
+        # The newer thread was written last: it comes first, as the room lists them.
+        stamp = time.time()
+        for conversation, at in ((older, stamp - 60), (newer, stamp)):
+            path = mc_llm_paths.data_root() / "chats"
+            for found in path.rglob(conversation.identifier + "*"):
+                os.utime(found, (at, at))
+        service.reset()
+        groups = media.gallery("Ada")
+        # t3 is not a Conversation+ thread, t4 is Bea's, and t5 has nothing to show.
+        assert [group["thread_id"] for group in groups] == ["t2", "t1"]
+        assert [item["name"] for item in groups[1]["items"]] == ["image.1", "image.2"]
+        assert groups[1]["title"] == next(thread["title"] for thread in service.threads("Ada")
+                                          if thread["thread_id"] == "t1")
+        assert media.gallery("") == []
+
+    def test_a_thread_that_cannot_be_read_is_left_out(self, monkeypatch):
+        thread_with([user("a", still()), reply()], identifier="t1")
+        thread_with([user("b", still((7, 7, 7))), reply()], identifier="t2")
+        for identifier in ("t1", "t2"):
+            mc_plus.set_state(store_module.Key(character="Ada", thread_id=identifier), on=True)
+        listing = media.listing
+
+        def refuses(key, most=media.MOST_LISTED):
+            if key.thread_id == "t1":
+                raise store_module.StoreRefusal("damaged")
+            return listing(key, most=most)
+
+        monkeypatch.setattr(media, "listing", refuses)
+        assert [group["thread_id"] for group in media.gallery("Ada")] == ["t2"]
+
+    def test_a_thread_shows_its_newest_up_to_the_gallerys_most(self, monkeypatch):
+        records = [still((index * 50, 0, 0)) for index in range(5)]
+        assert len(set(records)) == 5
+        thread_with([user(str(index), record) for index, record in enumerate(records)])
+        mc_plus.set_state(KEY, on=True)
+        monkeypatch.setattr(media, "GALLERY_MOST", 3)
+        (group,) = media.gallery("Ada")
+        assert [item["name"] for item in group["items"]] == ["image.3", "image.4", "image.5"]
+
+
 class TestConversationPlusCountsAVideoAsOne:
     """A Conversation+ thread numbers what you send for its model to read: a video is
     ``[@video.N]`` on a count of its own, never one of the ``@image.N`` its macros are

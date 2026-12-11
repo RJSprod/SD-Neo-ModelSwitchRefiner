@@ -1,0 +1,273 @@
+# Learn Conversation+
+
+Conversation+ is a chat that makes pictures and videos. You save your favourite
+Forge or WanGP settings as **macros**, then ask for what you want in plain words.
+The model picks a macro, writes its prompt, and the picture or video shows up in
+the chat.
+
+Type in the box above to find a topic. Tap a heading to open or close it.
+
+## Start here: your first picture
+
+1. Open **Txt2Img** and set it up the way you like it: model, size, steps, LoRAs.
+2. Open the Forge Assistant's **⋯** menu and choose **Snapshot as macro**.
+3. Give it a short name, like `krea.portrait`, and press **Save macro**.
+4. In LLM Studio, press **☰**, choose **Conversation+**, then **New thread**.
+5. Ask for something: "a fox asleep in the snow". The picture shows up on a card
+   under the reply.
+
+## What a macro is
+
+- A macro is a saved copy of a tab's settings: the model, size, steps, LoRAs and
+  everything else Generate uses.
+- It always runs with those saved settings, whatever the tab shows now.
+- The model only writes the prompt. It changes nothing else unless you let it
+  (see *Settings the model may change*).
+
+A macro makes one of these:
+
+| Kind | Made from |
+|---|---|
+| New image | Txt2Img |
+| Image edit | Img2Img |
+| Reference to image | Txt2Img with ImageStitch on |
+| New video | WanGP |
+| First frame to video | WanGP |
+
+## Making a macro
+
+- Set the tab up first, then take its snapshot: **Snapshot as macro** in the
+  Forge Assistant's **⋯** menu, or **Macros…** → **New from** in Conversation+.
+- **Txt2Img** and **Img2Img** macros use Krea 2 or MOSS-Image.
+- For **reference to image**, turn ImageStitch on in Txt2Img before the
+  snapshot. The picture comes from your message. Turn on the model's reference
+  setting on the Settings page first (MOSS-Image's Reference Method, Krea 2's
+  Enable Reference).
+- **WanGP** macros use MiniMax H3, LTX 2.3 or LTX 2.5. WanGP must be running,
+  with Mini Paint NEO up to date.
+- Use short, clear names. A macro is called by its name: `@krea.portrait`.
+
+## Changing a macro
+
+Press **Macros…** to see every macro. **Edit** opens one:
+
+- **Name**: what you and the model call it.
+- **About**: what it is for, in a few words. The model reads this to choose a
+  macro.
+- **Prompt**: the model writes it, or it always runs the same words.
+- **Positive Literal** and **Negative Literal** (Forge macros): see *Literals*.
+- **Size**: leave it unset to use the snapshot's size.
+- **LoRAs**: each LoRA's name and strength.
+- **Settings**: tick what the model may change.
+- **How to prompt it**: tips the model follows when it writes this macro's
+  prompt. **Default guide** puts the first tips back.
+
+**Retake snapshot** in the editor takes the tab's settings again and keeps
+everything else. When an older macro asks for it, press it once.
+
+**Delete** in **Macros…** removes a macro. What it made stays in the chat.
+
+## Literals: words always added
+
+A Forge macro has a **Positive Literal** and a **Negative Literal**.
+
+- The Positive Literal goes **in front of** the model's prompt, and the Negative
+  Literal goes **after** it, exactly as you typed them.
+- Use them for a LoRA's trigger words, or a `__wildcard__`.
+- The model never sees them and can't leave them out.
+- A `__wildcard__` in the tab's prompt moves to the Negative Literal when you take
+  the snapshot.
+
+## LoRA schedules (WanGP)
+
+A WanGP macro's LoRA strength can change during the run. Write it the way WanGP
+does:
+
+- `0.8`: the same strength all the way;
+- `1;0.5`: one strength for each phase;
+- `1,0.8,0.6`: one strength for each step;
+- `1,0.8;0.7,0.5`: one for each step, in each phase.
+
+Type it in the LoRA's strength box when you edit the macro. **Macros…** says how
+many of its LoRAs are scheduled.
+
+## Settings the model may change
+
+- At first the model changes **nothing** but the prompt.
+- Tick a setting in the macro's **Settings** list to let the model change it.
+- It changes a ticked setting only when you ask: "use 40 steps", "seed 1234".
+- The card says what changed, like *Changed: steps 40*.
+- The model and the VAE can never be changed.
+
+## Asking for pictures and videos
+
+- **Just ask** in plain words: "a fox in the snow, then make it wake up". The
+  model picks your macros and runs them in order, up to four in one reply.
+- **Pick the macro yourself:** type `@` and choose one: `@krea.portrait a fox`.
+- **A macro with a fixed prompt** runs straight away when you name it.
+- **An edit, or a video from a picture,** needs a picture: attach one, hold one,
+  or name one (`@image.3`). See *Pictures and videos in your message*.
+
+## The switches on the bar
+
+- **Ask first:** a macro the model picks waits for you. Change its prompt if you
+  like, then press **Run**, or **Not now** to skip it.
+- **Pin:** one macro used for every message in this thread.
+- **Batch** (size × count): how many pictures each Forge macro makes, up to
+  10 × 10. WanGP makes one video a run.
+- A count above 1 makes that many runs, all on one card. The first uses the
+  model's prompt. Each one after it writes a new prompt. Swipe through them.
+- A macro with a fixed prompt makes its whole count at once.
+
+## The cards
+
+Each macro that runs is a card under the reply.
+
+- **Progress:** Forge shows its progress and a live preview. WanGP shows the
+  step, what it is doing and the time.
+- **Cancel** stops a run.
+- **Again** runs it once more on the same card. Swipe left and right, or press
+  **‹ ›**, to see every run.
+- **▦** shows every run in one row. Drag the scrubber to move along it. **In
+  view** sets how many show at once.
+- **Re-roll prompt** writes a brand new prompt from the same message, and runs
+  it.
+- **⬇ Download** saves the picture or video to your downloads. It says **⬇
+  Folder** when the Gallery Quadrant setting saves to a folder instead.
+- **💾 Save** saves a picture the way Forge's Save button does.
+- The cards show in Conversation+, in the Forge Assistant's panel and in the
+  WanGP studio.
+
+## Full screen
+
+- **Double tap** a picture or a video to see it full screen. Double tap again,
+  or press **✕** or **Escape**, to leave.
+- **Swipe**, press **← →**, or press **‹ ›** to move to the next or the one
+  before. It goes through every picture and video in the chat, in order. The
+  corner says where you are, like *3 of 17*.
+- A video in full screen plays or pauses with a tap. Its bar has a scrubber and
+  the sound. **Hide controls** puts the bar away.
+- Keys for a video: **Space** plays or pauses, **Shift + ← →** jump five
+  seconds, **M** mutes.
+
+## The Gallery
+
+- **Gallery**, beside **New thread** and **Macros…**, shows every picture and
+  video of your Conversation+ threads, a thread at a time.
+- **Per row** sets how many show in a row. Your choice is kept.
+- A video shows its first frame and **▶**. Tap it to play it right there. Tap
+  again to pause.
+- A video you attached shows **Clip**. It shows its first frame.
+- Tap a picture, or double tap anything, to see it full screen. Swipe or press
+  **← →** to move through the whole Gallery. **Escape** takes you back to it.
+- **Open thread** takes you to that thread.
+
+## Pictures and videos in your message
+
+- **Paperclip:** pick one or several pictures (up to 8 a message), or one video.
+- **Paste** pictures into the box.
+- **Hold** a picture or video in the chat for half a second, or right-click it,
+  to attach it. It gets an outline. Hold it again to take it off.
+- Each picture you attach has its own **✕** to take it off.
+- Type **@image**, **@video** or **@media** for a list of this thread's pictures
+  and videos. The newest is at the bottom. **List** or **Grid** changes how it
+  looks. Tap one to add it, and tap it again to take it off.
+- Every picture has a number, like `@image.3`. Type it to send that picture.
+- A video goes on its own, never with pictures.
+- A picture a macro made brings its prompt along, so the model knows how it was
+  made.
+
+## Videos
+
+- Attach a video with the paperclip. A **trimmer** opens: choose the part the
+  model sees, from 1 second to 1 minute. It starts with the first 20 seconds.
+- The model watches a video once, with its message. Then it writes down what it
+  saw, and that note stands in for the video afterwards.
+- **What Ada saw** (your character's name) under the reply shows the note, with
+  **Edit** and **Delete**.
+- **Watch it again** in the trimmer, or `@video.2.again`, has it watched again.
+- **Video descriptions…** at the foot of the @media list shows every note.
+- On Windows, video needs ffmpeg: LLM Studio → **Setup** → **Advanced** →
+  **Video** → **Install ffmpeg**.
+- A model that can't watch video is shown the video's frames as pictures.
+
+## Threads
+
+- Conversation+ keeps its own list of threads. **New thread** starts one.
+- Naming one of your macros in any other chat turns that thread into a
+  Conversation+ thread.
+- In the Forge Assistant's panel, **⋯** → **Conversation+** turns the open thread
+  on or off.
+- **Tap a message** for its buttons. A reply has Retry, Continue, Branch, New
+  thread, Copy, Delete and Delete from here. Yours has Edit and the same, without
+  Retry and Continue. The two deletes need a second press.
+- **Retry** writes the newest reply again, in its place. **‹ ›** under it turns
+  between the old and the new. On an earlier reply, Retry makes a branch.
+- A reply written again runs its macros again.
+- **Edit** your message to change its words. A note says this makes a branch.
+  **Branch and send** makes a new thread with your new words and a new reply.
+  The old thread stays as it is.
+
+## Reading size
+
+- Conversation+ is as wide as the Conversation tab. It follows the same
+  settings: Settings → **Model Chain: Forge Assistant**. There you set the width,
+  how wide a message may be, the text size and the spacing.
+- **Aa**, beside the paperclip, sets the size of the messages and of what you
+  type, for Conversation+ alone.
+
+## What the waiting messages mean
+
+- *Checking whether to make something…*: the model is asked once more whether you
+  wanted a picture or a video.
+- *Re-rolling its prompt…*, on a card: a new prompt is being written.
+- *Bringing the conversation back after the re-roll…*: the chat's memory is being
+  read again. A message you send meanwhile waits: *Waiting for the conversation to
+  come back after the re-roll…*.
+- *Describing the video…*: the model is writing down what it saw.
+- *Waiting for the cache update…*: the chat's memory is being brought up to date
+  first.
+- *Loading* a model *onto* your card: the model is being started. This can take
+  a minute.
+- *Restoring this conversation's saved cache…*: the chat's memory is being read
+  back from disk, so the chat does not have to be read again.
+- *Thinking…*, then *Writing…*: the model is thinking, then writing its reply.
+
+## Questions
+
+### Nothing was made. Why?
+
+The reply says why, under it. Most often:
+
+- no macro fits: make one with **Snapshot as macro**;
+- the macro needs a picture you didn't attach;
+- **Ask first** is on, and it is waiting for **Run**.
+
+### It asks me to retake the snapshot.
+
+The macro is from an older version. Open it from **Macros…** and press **Retake
+snapshot** once.
+
+### A video card shows no progress.
+
+Update the bridge: Settings → **WanGP** → **Install or update it**, then restart
+WanGP.
+
+### My LoRA schedule ran as one strength.
+
+Update both ModelSwitchRefiner and Mini Paint NEO, then restart Forge.
+
+### The model changed a setting I didn't want changed.
+
+It may change only ticked settings, and only when you ask. Untick it in the
+macro's **Settings** list.
+
+### A WanGP macro won't save or run.
+
+WanGP must be running, on MiniMax H3, LTX 2.3 or LTX 2.5, with that model
+downloaded and Mini Paint NEO up to date.
+
+### Where are my pictures?
+
+In the chat, numbered `@image.N`. Forge also saves them as Generate does. Use **⬇
+Download** or **💾 Save** to keep one somewhere else.

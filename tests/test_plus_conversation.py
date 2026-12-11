@@ -228,6 +228,27 @@ class TestWhatAReplyLeaves:
             ("krea.cat", "queued", False, "a grey cat")
         assert found["plus"]["busy"] is True and found["plus"]["on"] is True
 
+    def test_a_reply_written_again_runs_its_macros_again(self, plus, monkeypatch):
+        # Retry (2026-12-11: "retry an LLM message"): the newest reply is written again
+        # in place, the one it replaced kept as a version with its own cards.
+        macro("krea.cat")
+        model = Model(monkeypatch, reply='Here.\n<macro name="krea.cat">a grey cat</macro>')
+        send(plus, "@krea.cat a grey cat")
+        (first,) = snapshot(plus)["messages"][-1]["plus_jobs"]
+        model.reply = 'Again.\n<macro name="krea.cat">a black cat</macro>'
+
+        run("regenerate", current(plus), index=len(current(plus).messages) - 1,
+            operation_id="op-again")
+
+        found = snapshot(plus)
+        reply = found["messages"][-1]
+        assert reply["active"] == 1 and len(reply["versions"]) == 2
+        (second,) = reply["plus_jobs"]
+        assert second != first
+        assert found["plus"]["jobs"][second]["draft"] == "a black cat"
+        kept = mc_plus.kept_jobs(current(plus))
+        assert kept[mc_plus.digest(reply["versions"][0])] == [first]
+
     def test_what_the_model_chose_itself_waits_for_run_under_ask_first(self, plus, monkeypatch):
         macro("krea.cat")
         mc_plus.set_state(key_of(plus), ask_first=True)

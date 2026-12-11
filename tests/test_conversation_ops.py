@@ -268,6 +268,127 @@ class TestSendingAgainTheLastMessageAnswersInPlace:
                 chats.load("Ada", thread.identifier).messages][-1] == "reply 2"
 
 
+class TestEditingYourMessageBranches:
+    """Conversation+'s Edit, 2026-12-11: "If I edit my message, then I should see a
+    pop-up or something that instructs me that this could cause a branch. And if I
+    agree, then a branch is created and I arrive at that new branch. The old thread
+    stays as is. The new thread takes place in a new branch."
+
+    Send again from here with ``text``: always a branch -- the last message's too --
+    holding everything before the message, the message with the new words, and a
+    reply written to them."""
+
+    def test_the_edited_words_are_answered_in_a_branch(self, chats, thread, monkeypatch):
+        replies(monkeypatch)
+
+        outcome = run("resend_from_user", thread, index=2, payload={"text": "ask 1, edited"})
+
+        assert outcome["ok"] is True, outcome
+        made = outcome["resulting_conversation"]["thread_id"]
+        assert made != thread.identifier
+        assert [message.text for message in chats.load("Ada", made).messages] == [
+            "ask 0", "reply 0", "ask 1, edited", "A new reply"]
+
+    def test_the_thread_it_came_from_stays_as_it_is(self, chats, thread, monkeypatch):
+        replies(monkeypatch)
+
+        run("resend_from_user", thread, index=2, payload={"text": "ask 1, edited"})
+
+        kept = chats.load("Ada", thread.identifier)
+        assert [message.text for message in kept.messages] == [
+            "ask 0", "reply 0", "ask 1", "reply 1", "ask 2", "reply 2"]
+
+    def test_the_last_message_edited_branches_too(self, chats, unanswered, monkeypatch):
+        """Sent again unedited, the last message is answered in place. Edited, it is a
+        branch like any other: the thread keeps the words it had."""
+        replies(monkeypatch)
+        before = {entry.identifier for entry in chats.listing("Ada")}
+
+        outcome = run("resend_from_user", unanswered, index=4, payload={"text": "ask 2, edited"})
+
+        made = outcome["resulting_conversation"]["thread_id"]
+        assert made != unanswered.identifier
+        assert {entry.identifier for entry in chats.listing("Ada")} == before | {made}
+        assert [message.text for message in
+                chats.load("Ada", unanswered.identifier).messages][-1] == "ask 2"
+        assert [message.text for message in chats.load("Ada", made).messages][-2:] == [
+            "ask 2, edited", "A new reply"]
+
+    def test_the_model_is_asked_the_edited_words(self, chats, thread, monkeypatch):
+        asked = []
+        events = [sessions.Event(sessions.CHUNK, "ok"), sessions.Event(sessions.DONE, "ok")]
+
+        def conversation(request, cancel):
+            asked.append(request)
+            return iter(events)
+
+        monkeypatch.setattr(sessions, "conversation", conversation)
+
+        run("resend_from_user", thread, index=2, payload={"text": "ask 1, edited"})
+
+        last = asked[-1].messages[-1]
+        spoken = last["content"] if isinstance(last["content"], str) else str(last["content"])
+        assert last["role"] == "user"
+        assert "ask 1, edited" in spoken
+        assert not any("reply 1" in str(message.get("content")) for message in asked[-1].messages)
+
+    def test_the_edited_message_is_its_one_version(self, chats, thread, monkeypatch):
+        """A message of several versions -- edited in place before -- is the new words
+        alone in the branch, never the others it had."""
+        thread.messages[2].versions = ["ask 1", "ask 1, first try"]
+        thread.messages[2].active = 1
+        chats.save(thread)
+        replies(monkeypatch)
+
+        outcome = run("resend_from_user", chats.load("Ada", thread.identifier), index=2,
+                      payload={"text": "ask 1, edited"})
+
+        made = chats.load("Ada", outcome["resulting_conversation"]["thread_id"])
+        assert made.messages[2].versions == ["ask 1, edited"]
+        assert made.messages[2].active == 0
+        assert chats.load("Ada", thread.identifier).messages[2].versions == [
+            "ask 1", "ask 1, first try"]
+
+    def test_an_empty_edit_of_words_alone_is_refused_and_makes_no_thread(self, chats, thread,
+                                                                          monkeypatch):
+        replies(monkeypatch)
+        before = {entry.identifier for entry in chats.listing("Ada")}
+
+        outcome = run("resend_from_user", thread, index=2, payload={"text": "   "})
+
+        assert outcome["ok"] is False
+        assert outcome["error"]["code"] == service.INVALID_INPUT
+        assert {entry.identifier for entry in chats.listing("Ada")} == before
+
+    def test_a_message_with_a_picture_may_lose_its_words_and_keeps_its_picture(
+            self, chats, thread, monkeypatch):
+        import mc_llm_attachments
+        from PIL import Image
+
+        thread.messages[2].image_path = mc_llm_attachments.store(
+            Image.new("RGB", (32, 24), (10, 90, 200)), "Ada")
+        chats.save(thread)
+        replies(monkeypatch)
+        monkeypatch.setattr(ops, "_sees", lambda: True)
+
+        outcome = run("resend_from_user", chats.load("Ada", thread.identifier), index=2,
+                      payload={"text": ""})
+
+        assert outcome["ok"] is True, outcome.get("error")
+        made = chats.load("Ada", outcome["resulting_conversation"]["thread_id"])
+        assert made.messages[2].text == ""
+        assert made.messages[2].image_path == thread.messages[2].image_path
+        assert made.messages[-1].text == "A new reply"
+
+    def test_it_applies_to_your_own_message_only(self, thread, monkeypatch):
+        replies(monkeypatch)
+
+        outcome = run("resend_from_user", thread, index=1, payload={"text": "a reply, edited"})
+
+        assert outcome["ok"] is False
+        assert outcome["error"]["code"] == service.INVALID_INPUT
+
+
 class TestContinueOnAnEarlierReplyBranches:
     """Specification S8, second half. Continuing in place mutated a message
     with descendants, and nothing recorded that it had changed."""

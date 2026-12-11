@@ -135,7 +135,11 @@ class TestAJobRecordsIt:
             jobs._end_locked(job(first), jobs.DONE)
         mc_plus.set_state(conversation.key, batch_size=10, batch_count=10)
         fresh = jobs.again(first)
-        assert fresh["batch"] == {"size": 10, "count": 10}
+        # Each of the count a run of its own, its prompt re-rolled after the first
+        # (2026-12-11: "Count re-rolls the prompt"), every one at the bar's size.
+        assert fresh["batch"] == {"size": 10, "count": 1}
+        runs = [one for one in jobs._jobs.values() if one.get("count_of") == fresh["id"]]
+        assert len(runs) == 9 and all(one["batch"] == {"size": 10, "count": 1} for one in runs)
         # The run it is again of keeps what it ran with.
         assert job(first)["batch"] == {"size": 1, "count": 1}
 

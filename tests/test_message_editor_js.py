@@ -328,6 +328,47 @@ class TestKeys:
                          "open": False, "log": [["done", "make it top down view"]]}
 
 
+class TestWhatDoneDoes:
+    """Conversation+'s Edit makes a branch (2026-12-11: "If I edit my message, then I
+    should see a pop-up or something that instructs me that this could cause a
+    branch"): its opener says so over the words and names Done for it. An opener that
+    says neither -- the panel's -- has the dialog as it always was."""
+
+    def test_a_warning_over_the_words_and_a_word_for_done(self):
+        found = run_dialog("""
+            editor.open(request({warning: "Editing makes a branch.", doneLabel: "Branch and send",
+                                 doneTitle: "Make a branch with these words"}));
+            const sheet = it().dialog.children[0];
+            console.log(JSON.stringify({warning: c().warning.textContent, hidden: c().warning.hidden,
+                done: c().done.textContent, title: c().done.title, hint: c().hint.textContent,
+                at: sheet.children.indexOf(c().warning), heading: sheet.children.indexOf(c().heading),
+                box: sheet.children.indexOf(c().text)}));
+        """)
+
+        assert found["warning"] == "Editing makes a branch." and found["hidden"] is False
+        assert found["done"] == "Branch and send"
+        assert found["title"] == "Make a branch with these words"
+        assert found["hint"] == "Enter is Branch and send. Shift+Enter starts a new line."
+        # Read before the words: under the heading, over the box.
+        assert found["heading"] < found["at"] < found["box"]
+
+    def test_an_opener_that_says_neither_has_the_dialog_as_it_was(self):
+        found = run_dialog("""
+            editor.open(request({warning: "Editing makes a branch.", doneLabel: "Branch and send",
+                                 doneTitle: "Make a branch"}));
+            editor.open(request());
+            console.log(JSON.stringify({warning: c().warning.textContent, hidden: c().warning.hidden,
+                done: c().done.textContent, title: c().done.title, hint: c().hint.textContent}));
+        """)
+
+        assert found == {"warning": "", "hidden": True, "done": "Done",
+                         "title": "Replace the message with these words",
+                         "hint": "Enter is Done. Shift+Enter starts a new line."}
+
+    def test_a_hidden_warning_stays_hidden_whatever_a_theme_says(self):
+        assert "display: none !important" in rule(".mc-message-editor-warning[hidden]")
+
+
 class TestFittingTheGlass:
     """"Responsive to the browser available space so it also looks good on
     mobile": sized from the visual viewport, never wider than 560, never

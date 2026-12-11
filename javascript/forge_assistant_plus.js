@@ -131,6 +131,18 @@
     const SEEK_STEP_S = 5;
     // The room's open thread, per character, kept by this browser (its bank).
     const ROOM_THREAD_KEY = "plus-room-thread:";
+    // What the room says once a command has taken it to a branch of its own.
+    const BRANCHED = {
+        branch: "A branch of the thread, from that message.",
+        continue: "Carried on in a branch of its own.",
+        regenerate: "Written again in a branch of its own.",
+        resend_from_user: "Your edited message, in a branch of its own.",
+    };
+    // What an edit of your message does, said before it is done (2026-12-11).
+    const EDIT_WARNING = "Editing makes a branch: a new thread with everything before this message, "
+        + "your message with these words, and a new reply. This thread stays as it is.";
+    // The room's text sizes, as its Aa keeps them (mc_text_size.js).
+    const TEXT_SIZE_VIEW = "plus";
     const CLIP_PATH = "M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9";
 
     // -- small helpers ---------------------------------------------------------- //
@@ -788,6 +800,13 @@
     // leaves its own full screen and never the page's (CLAUDE.md, "`document.
     // fullscreenElement` is not necessarily yours"). To the Forge Assistant it is a
     // dialog, so a tap on it is never a tap outside the panel.
+    //
+    // 2026-12-11: "full-page image switching by swipe, D-pad or arrow buttons". The view
+    // moves through every picture and video of the conversation it was opened in, in its
+    // order (`Cards.mediaList`): a swipe to the left, → or › for the next, a swipe to the
+    // right, ← or ‹ for the one before -- a TV remote's or a phone's D-pad sends the
+    // arrows -- never past either end, and "3 of 17" beside its ✕. On a video, Shift with
+    // the arrows is its five seconds. A hold attaches what it shows, whichever it is.
 
     let viewing = null;
 
@@ -804,10 +823,25 @@
         return hours ? hours + ":" + String(minutes).padStart(2, "0") + ":" + rest : minutes + ":" + rest;
     }
 
-    function Viewer(source) {
+    function Viewer(source, from) {
         this.source = source;
         this.doc = source.ownerDocument;
         this.video = source.tagName === "VIDEO";
+        // Where it was opened (`openViewer`): what it moves through -- the cards of the
+        // conversation it is in, or the Gallery's own list -- how one of them is fetched,
+        // and the address of the one it was opened on, shown first, from the element it
+        // was opened from.
+        this.cards = from && from.cards && typeof from.cards.mediaList === "function" ? from.cards : null;
+        this.list = from && typeof from.list === "function" ? from.list
+            : (this.cards ? () => this.cards.mediaList() : null);
+        this.load = from && typeof from.load === "function" ? from.load
+            : (this.cards ? (url) => this.cards.store().picture(url) : null);
+        this.first = {kind: this.video ? "video" : "image", url: (from && from.url) || "", opened: true};
+        this.items = [this.first];
+        this.at = 0;
+        this.item = null;
+        // The sound as the view's own button left it: a video shown by moving keeps it.
+        this.muted = this.video && !!source.muted;
         this.host = null;
         this.nodes = {};
         this.entered = false;
@@ -832,7 +866,6 @@
         const host = make(doc, "div", "mc-plus-viewer");
         host.setAttribute("role", "dialog");
         host.setAttribute("aria-modal", "true");
-        host.setAttribute("aria-label", this.video ? "The video, full screen" : "The picture, full screen");
         host.tabIndex = -1;
         host.style.cssText = "position: fixed; inset: 0; z-index: " + VIEWER_LAYER + "; margin: 0; padding: 0;"
             + " border: 0; background: #000; touch-action: none;";
@@ -841,70 +874,190 @@
         style.textContent = VIEWER_STYLE;
         root.appendChild(style);
         const viewer = make(doc, "div", "viewer");
-        viewer.setAttribute("data-kind", this.video ? "video" : "image");
         viewer.setAttribute("data-bar", stored(VIEWER_BAR_KEY, "shown") === "hidden" ? "hidden" : "shown");
         const stage = make(doc, "div", "stage");
-        const media = make(doc, this.video ? "video" : "img", "media");
-        if (this.video) {
-            media.playsInline = true;
-            media.loop = true;
-            media.preload = "auto";
-            media.muted = !!source.muted;
-        } else {
-            media.alt = source.getAttribute("alt") || "";
-        }
-        media.src = src;
-        // A tile shows a small copy: the whole picture, once it is here.
-        const whole = wholes.get(source);
-        if (whole) {
-            Promise.resolve().then(whole).then((found) => {
-                if (!this.closed && found && media.getAttribute("src") !== found) media.src = found;
-            }, () => null);
-        }
-        stage.appendChild(media);
         const tap = make(doc, "div", "tap");
         stage.appendChild(tap);
         viewer.appendChild(stage);
+        // The one before and the next, at the view's sides, half way down: clear of a
+        // video's bar along its foot.
+        const back = button(doc, "move back", "‹", "The one before (←, or swipe right)");
+        back.setAttribute("aria-label", "The one before");
+        const next = button(doc, "move next", "›", "The next one (→, or swipe left)");
+        next.setAttribute("aria-label", "The next one");
+        viewer.appendChild(back);
+        viewer.appendChild(next);
         const corner = make(doc, "div", "corner");
-        let toggle = null;
-        if (this.video) {
-            toggle = button(doc, "toggle", "", "Show or hide the controls over the video");
-            corner.appendChild(toggle);
-        }
+        // Where it is among them, beside the ✕: "3 of 17".
+        const count = make(doc, "span", "count");
+        count.setAttribute("aria-live", "polite");
+        corner.appendChild(count);
         const close = button(doc, "close", "✕", "Leave full screen: a double tap does too, and Escape");
         close.setAttribute("aria-label", "Leave full screen");
         corner.appendChild(close);
         viewer.appendChild(corner);
-        const nodes = {host, viewer, stage, media, tap, toggle, close};
-        if (this.video) {
-            const bar = make(doc, "div", "bar");
-            const play = button(doc, "play", "", "Play or pause (Space)");
-            const time = make(doc, "span", "time", "0:00 / 0:00");
-            const scrub = make(doc, "input", "scrub");
-            scrub.type = "range";
-            scrub.min = "0";
-            scrub.max = "1000";
-            scrub.step = "1";
-            scrub.value = "0";
-            scrub.setAttribute("aria-label", "Where in the video");
-            const sound = button(doc, "sound", "", "Sound on or off (M)");
-            [play, time, scrub, sound].forEach((node) => bar.appendChild(node));
-            viewer.appendChild(bar);
-            Object.assign(nodes, {bar, play, time, scrub, sound});
-        }
         root.appendChild(viewer);
         this.host = host;
-        this.nodes = nodes;
+        this.nodes = {host, viewer, stage, tap, back, next, corner, count, close};
         this.before = doc.activeElement;
         (doc.body || doc.documentElement).appendChild(host);
+        this.readList();
         this.wire();
         this.enter();
         try {
             close.focus({preventScroll: true});
         } catch (error) { /* fine */ }
-        if (this.video) this.start();
-        this.paint();
+        this.show(this.items[this.at], true);
         return true;
+    };
+
+    /** The conversation's pictures and videos as its cards have them now, and where
+     *  among them the view is: the one it shows, else the one it was opened on, found
+     *  by its address. One that is not among them is shown alone. */
+    Viewer.prototype.readList = function () {
+        const shown = this.item || this.first;
+        const items = (this.list ? this.list() : []).map((item) => (item.url === this.first.url
+            ? Object.assign({}, item, {opened: true}) : item));
+        const at = items.findIndex((item) => item.url === shown.url);
+        this.items = at === -1 ? [shown] : items;
+        this.at = Math.max(at, 0);
+    };
+
+    /** A run that came or went: ‹ ›, and where it is, as the conversation is now. */
+    Viewer.prototype.refresh = function () {
+        this.readList();
+        this.paint();
+    };
+
+    /** The next of the conversation's pictures and videos (`step` 1), or the one
+     *  before (-1); none past either end. True when it moved. */
+    Viewer.prototype.move = function (step) {
+        if (this.closed) return false;
+        this.readList();
+        const next = this.at + step;
+        if (next < 0 || next >= this.items.length) return false;
+        this.at = next;
+        this.show(this.items[next], false);
+        return true;
+    };
+
+    /** Whether `media` is what the view shows now: never once it has moved on, or
+     *  closed. */
+    Viewer.prototype.showing = function (media) {
+        return !this.closed && this.nodes.media === media;
+    };
+
+    /** `item` in the view -- its picture, or its video with the bar -- in place of
+     *  what it showed, which is paused and lets its file go. `opening`: the one it
+     *  was opened on, from the element it was opened from, a video from where that
+     *  was; one shown by moving plays from its start, with the sound as it was. */
+    Viewer.prototype.show = function (item, opening) {
+        const doc = this.doc;
+        const nodes = this.nodes;
+        const video = item.kind === "video";
+        // The one it was opened on, from the element it was opened from -- unless that
+        // shows something else: a gallery's tile shows a video's first frame until it
+        // is played, and the video is fetched.
+        const fromSource = opening && (this.source.tagName === "VIDEO") === video;
+        const was = nodes.media;
+        if (was) {
+            if (was.tagName === "VIDEO") {
+                was.pause();
+                was.removeAttribute("src");
+                was.load();
+            }
+            was.parentNode.removeChild(was);
+        }
+        if (nodes.missing && nodes.missing.parentNode) nodes.missing.parentNode.removeChild(nodes.missing);
+        this.item = item;
+        this.video = video;
+        nodes.viewer.setAttribute("data-kind", video ? "video" : "image");
+        nodes.host.setAttribute("aria-label", video ? "The video, full screen" : "The picture, full screen");
+        const media = make(doc, video ? "video" : "img", "media");
+        nodes.media = media;
+        if (video) {
+            media.playsInline = true;
+            media.loop = true;
+            media.preload = "auto";
+            media.muted = this.muted;
+            media.autoplay = !fromSource;
+            ["timeupdate", "play", "pause", "durationchange", "loadedmetadata", "volumechange", "ended"]
+                .forEach((type) => media.addEventListener(type, () => this.paint()));
+            media.addEventListener("volumechange", () => {
+                if (this.showing(media)) this.muted = media.muted;
+            });
+            this.buildBar();
+            if (nodes.toggle.parentNode !== nodes.corner) nodes.corner.insertBefore(nodes.toggle, nodes.count);
+            if (nodes.bar.parentNode !== nodes.viewer) nodes.viewer.appendChild(nodes.bar);
+        } else {
+            media.alt = opening ? (this.source.getAttribute("alt") || "") : (item.ref ? mediaWord(item.ref) : "");
+            [nodes.toggle, nodes.bar].forEach((node) => {
+                if (node && node.parentNode) node.parentNode.removeChild(node);
+            });
+        }
+        nodes.stage.insertBefore(media, nodes.tap);
+        // The one it was opened on, at once, and a tile's whole picture once it is here;
+        // any other as the conversation's store hands it over.
+        const first = fromSource ? this.source.currentSrc || this.source.getAttribute("src") : "";
+        if (first) media.src = first;
+        const load = this.load;
+        const whole = fromSource ? wholes.get(this.source) : (load ? () => load(item.url) : null);
+        if (whole) {
+            Promise.resolve().then(whole).then((found) => {
+                if (this.showing(media) && found && media.getAttribute("src") !== found) media.src = found;
+            }, () => {
+                if (this.showing(media) && !first) this.missing();
+            });
+        }
+        if (video && fromSource) this.start();
+        this.paint();
+    };
+
+    /** What it shows could not be had: said where it would be. */
+    Viewer.prototype.missing = function () {
+        const nodes = this.nodes;
+        if (!nodes.missing) nodes.missing = make(this.doc, "div", "missing");
+        nodes.missing.textContent = this.video ? "Video unavailable" : "Picture unavailable";
+        nodes.stage.insertBefore(nodes.missing, nodes.tap);
+    };
+
+    /** A video's bar, and the button that puts it away: made the first time a video
+     *  shows, and taken out while a picture does. */
+    Viewer.prototype.buildBar = function () {
+        const nodes = this.nodes;
+        if (nodes.bar) return;
+        const doc = this.doc;
+        const toggle = button(doc, "toggle", "", "Show or hide the controls over the video");
+        const bar = make(doc, "div", "bar");
+        const play = button(doc, "play", "", "Play or pause (Space)");
+        const time = make(doc, "span", "time", "0:00 / 0:00");
+        const scrub = make(doc, "input", "scrub");
+        scrub.type = "range";
+        scrub.min = "0";
+        scrub.max = "1000";
+        scrub.step = "1";
+        scrub.value = "0";
+        scrub.setAttribute("aria-label", "Where in the video");
+        const sound = button(doc, "sound", "", "Sound on or off (M)");
+        [play, time, scrub, sound].forEach((node) => bar.appendChild(node));
+        Object.assign(nodes, {toggle, bar, play, time, scrub, sound});
+        toggle.addEventListener("click", () => this.toggleBar());
+        play.addEventListener("click", () => this.playPause());
+        sound.addEventListener("click", () => {
+            nodes.media.muted = !nodes.media.muted;
+        });
+        scrub.addEventListener("pointerdown", () => {
+            this.scrubbing = true;
+        });
+        // Near while it is held (a browser with fastSeek), exactly where it is let go.
+        scrub.addEventListener("input", () => {
+            this.scrubbing = true;
+            this.seekTo(Number(scrub.value) / 1000, true);
+        });
+        scrub.addEventListener("change", () => {
+            this.seekTo(Number(scrub.value) / 1000, false);
+            this.scrubbing = false;
+        });
     };
 
     Viewer.prototype.wire = function () {
@@ -912,33 +1065,13 @@
         const doc = this.doc;
         const win = doc.defaultView || window;
         // A tap pauses or plays a video; a double tap leaves, on either; a hold
-        // attaches it to your next message, as on its card.
-        const attacher = attachers.get(this.source);
-        onTaps(nodes.tap, {single: this.video ? () => this.playPause() : null, double: () => this.close(),
-                           hold: attacher ? () => this.attach() : null});
+        // attaches what it shows to your next message, as on its card.
+        onTaps(nodes.tap, {single: () => this.playPause(), double: () => this.close(),
+                           hold: () => this.attach()});
         nodes.close.addEventListener("click", () => this.close());
-        if (this.video) {
-            nodes.toggle.addEventListener("click", () => this.toggleBar());
-            nodes.play.addEventListener("click", () => this.playPause());
-            nodes.sound.addEventListener("click", () => {
-                nodes.media.muted = !nodes.media.muted;
-            });
-            const scrub = nodes.scrub;
-            scrub.addEventListener("pointerdown", () => {
-                this.scrubbing = true;
-            });
-            // Near while it is held (a browser with fastSeek), exactly where it is let go.
-            scrub.addEventListener("input", () => {
-                this.scrubbing = true;
-                this.seekTo(Number(scrub.value) / 1000, true);
-            });
-            scrub.addEventListener("change", () => {
-                this.seekTo(Number(scrub.value) / 1000, false);
-                this.scrubbing = false;
-            });
-            ["timeupdate", "play", "pause", "durationchange", "loadedmetadata", "volumechange", "ended"]
-                .forEach((type) => nodes.media.addEventListener(type, () => this.paint()));
-        }
+        nodes.back.addEventListener("click", () => this.move(-1));
+        nodes.next.addEventListener("click", () => this.move(1));
+        this.wireSwipe();
         // Nothing behind it moves while it shows.
         nodes.host.addEventListener("wheel", (event) => event.preventDefault(), {passive: false});
         this.on(win, "keydown", (event) => this.key(event), true);
@@ -947,10 +1080,64 @@
         });
     };
 
+    /** A swipe along the view moves: to the left the next, to the right the one
+     *  before -- more along than across, SWIPE_PX or more. What it shows follows the
+     *  finger while there is another to go to, and goes back when it is let go. */
+    Viewer.prototype.wireSwipe = function () {
+        const tap = this.nodes.tap;
+        let start = null;
+        const follow = (dx) => {
+            this.nodes.media.style.transform = dx ? "translateX(" + Math.round(dx) + "px)" : "";
+        };
+        const mine = (event) => !!start && event.pointerId === start.id;
+        tap.addEventListener("pointerdown", (event) => {
+            start = event.button ? null : {id: event.pointerId, x: event.clientX, y: event.clientY};
+            // Let go anywhere -- over ‹ ›, off the window -- it is still the swipe's.
+            try {
+                tap.setPointerCapture(event.pointerId);
+            } catch (error) { /* followed without it */ }
+        });
+        tap.addEventListener("pointermove", (event) => {
+            if (mine(event) && this.items.length > 1) follow(event.clientX - start.x);
+        });
+        tap.addEventListener("pointerup", (event) => {
+            if (!mine(event)) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            start = null;
+            follow(0);
+            if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy)) this.move(dx < 0 ? 1 : -1);
+        });
+        tap.addEventListener("pointercancel", () => {
+            start = null;
+            follow(0);
+        });
+    };
+
+    /** What a hold does to `item` (`attachers`): what the element it was opened on
+     *  does; a message's picture's where it is drawn; and what a card made, by its
+     *  number, whether or not its run is drawn on the page. Null when it does nothing. */
+    Viewer.prototype.attacherOf = function (item) {
+        if (item.opened) return attachers.get(this.source) || null;
+        const cards = this.cards;
+        if (item.own) {
+            const drawn = cards.ownPicture(item.url);
+            return (drawn && attachers.get(drawn)) || null;
+        }
+        const ref = item.ref;
+        if (!ref) return null;
+        return {
+            word: mediaWord(ref),
+            attach: () => cards.attach(ref, this.nodes.media, item.made),
+            attached: () => cards.attachedRefs().some((one) => one.kind === ref.kind
+                                                     && Number(one.number) === ref.number),
+        };
+    };
+
     /** A hold: what it shows attached to your next message, or taken off it, as a
      *  hold on its card does, and said over it for a moment. */
     Viewer.prototype.attach = function () {
-        const attacher = attachers.get(this.source);
+        const attacher = this.attacherOf(this.item);
         if (!attacher || this.closed) return "";
         const done = attacher.attach();
         if (done) {
@@ -1012,16 +1199,28 @@
             this.close();
             return;
         }
-        if (!this.video || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
         const key = event.key;
+        // ← and → move (2026-12-11) -- a TV remote's or a phone's D-pad sends them,
+        // some as Left and Right -- and with Shift they are a video's five seconds.
+        // The scrubber's own while it has the keyboard.
+        const step = key === "ArrowLeft" || key === "Left" ? -1 : (key === "ArrowRight" || key === "Right" ? 1 : 0);
+        if (step) {
+            if (event.target === this.nodes.scrub || (this.host && this.host.shadowRoot
+                && this.host.shadowRoot.activeElement === this.nodes.scrub)) return;
+            if (!event.shiftKey) {
+                take();
+                this.move(step);
+            } else if (this.video) {
+                take();
+                this.seekBy(step * SEEK_STEP_S);
+            }
+            return;
+        }
+        if (!this.video) return;
         if (key === " " || key === "k" || key === "K") {
             take();
             this.playPause();
-        } else if (key === "ArrowLeft" || key === "ArrowRight") {
-            if (event.target === this.nodes.scrub || (this.host && this.host.shadowRoot
-                && this.host.shadowRoot.activeElement === this.nodes.scrub)) return;
-            take();
-            this.seekBy(key === "ArrowLeft" ? -SEEK_STEP_S : SEEK_STEP_S);
         } else if (key === "m" || key === "M") {
             take();
             this.nodes.media.muted = !this.nodes.media.muted;
@@ -1091,8 +1290,18 @@
     Viewer.prototype.paint = function () {
         if (this.closed) return;
         const nodes = this.nodes;
+        // Where it is among the conversation's pictures and videos: ‹ › stop at either
+        // end, and with nothing to move to neither they nor the count show.
+        const count = this.items.length;
+        const where = (this.at + 1) + " of " + count;
+        if (nodes.count.textContent !== where) nodes.count.textContent = where;
+        [nodes.back, nodes.next, nodes.count].forEach((node) => {
+            node.hidden = count < 2;
+        });
+        nodes.back.disabled = this.at === 0;
+        nodes.next.disabled = this.at === count - 1;
         // Marked as its card is while it is attached to your next message.
-        const attacher = attachers.get(this.source);
+        const attacher = this.attacherOf(this.item);
         const attached = !!(attacher && attacher.attached());
         if (nodes.viewer && (nodes.viewer.getAttribute("data-attached") === "true") !== attached) {
             nodes.viewer.setAttribute("data-attached", String(attached));
@@ -1122,8 +1331,8 @@
     };
 
     /** Put away: its own full screen left -- never the page's -- and a video's
-     *  place handed back to the one it came from. `byBrowser`: the browser has
-     *  already left it. */
+     *  place handed back to the one it came from, while that is the one shown.
+     *  `byBrowser`: the browser has already left it. */
     Viewer.prototype.close = function (byBrowser) {
         if (this.closed) return;
         this.closed = true;
@@ -1132,7 +1341,7 @@
         const media = this.nodes.media;
         if (this.video && media) {
             const at = Number(media.currentTime);
-            if (isFinite(at) && this.source.isConnected) {
+            if (this.item.opened && isFinite(at) && this.source.isConnected) {
                 try {
                     this.source.currentTime = at;
                 } catch (error) { /* not seekable yet */ }
@@ -1184,11 +1393,15 @@
         }
     };
 
-    /** `media` -- a card's picture or video, or a message's picture -- full screen. */
-    function openViewer(media) {
+    /** `media` -- a card's picture or video, a message's picture or a Gallery's tile --
+     *  full screen. `from`: `{cards, url}`, the cards of the conversation it is in and
+     *  its address, to move from it through the conversation's others; or `{list, load,
+     *  url}`, the Gallery's -- what it moves through (`[{kind, url}]`), how one is
+     *  fetched, and its address. Without, it alone. */
+    function openViewer(media, from) {
         if (!media || (media.tagName !== "IMG" && media.tagName !== "VIDEO")) return null;
         if (viewing && !viewing.closed) viewing.close();
-        const made = new Viewer(media);
+        const made = new Viewer(media, from);
         if (!made.open()) return null;
         viewing = made;
         return made;
@@ -1648,6 +1861,50 @@
         this.settleStrips();
         this.markAttached();
         if (moved) this.ask("drawn");
+        // A view full screen of this conversation moves through what it has now.
+        if (viewing && viewing.cards === this) viewing.refresh();
+    };
+
+    /** Every picture and video of the conversation this place draws, in its order:
+     *  what the full-screen view moves through (2026-12-11). Each message's own
+     *  pictures, its first and then the rest (`attachment.more`), and each reply's
+     *  cards: every run of each call -- Again's too, not only the one its card shows
+     *  -- and every picture of a run's batch. `{kind, url, own}` for a message's,
+     *  `{kind, url, ref, made}` for what a card made. */
+    Cards.prototype.mediaList = function () {
+        const view = this.view;
+        const rows = (view && view.conversation && view.conversation.messages) || [];
+        const items = [];
+        rows.forEach((row) => {
+            const attachment = row.attachment;
+            if (attachment) {
+                [attachment].concat(attachment.more || []).forEach((one) => {
+                    if (one.url && one.available) items.push({kind: "image", url: one.url, own: true});
+                });
+            }
+            this.groupsOf(row.plus_jobs || []).forEach((group) => group.ids.forEach((id) => {
+                const job = this.jobs.get(id);
+                if (!job) return;
+                const made = {macro: job.macro, prompt: job.prompt};
+                (job.outputs || []).forEach((output) => {
+                    if (!output.url) return;
+                    const kind = output.kind === "video" ? "video" : "image";
+                    const number = Number(output.number) || 0;
+                    items.push({kind, url: output.url, ref: number ? {kind, number} : null, made});
+                });
+            }));
+        });
+        return items;
+    };
+
+    /** The element showing a picture of a message where this place draws it -- one a
+     *  hold on it attaches (`paintBadge`) -- by its address; null where there is none. */
+    Cards.prototype.ownPicture = function (url) {
+        let found = null;
+        this.figures.forEach((entry, figure) => {
+            if (entry.url === url) found = figure.querySelector("img, video");
+        });
+        return found;
     };
 
     /** A reply's jobs as calls: `[{call, ids}]` in the order the reply made them,
@@ -1677,14 +1934,25 @@
     };
 
     /** The run of a call its card shows: the one the reader turned to, else the
-     *  newest -- and the newest again once another run comes. */
+     *  newest -- and the newest again once another run comes. A run of a count that
+     *  has not started (docs/28 §27: waiting its turn, or ended before it) is never the
+     *  newest: its card shows the run before it until it starts, and ‹ › turn to it. */
     Cards.prototype.versionOf = function (group) {
         const count = group.ids.length;
         const before = this.counts.get(group.call);
         this.counts.set(group.call, count);
         if (before !== undefined && count > before) this.chosen.delete(group.call);
         const kept = this.chosen.get(group.call);
-        return kept && group.ids.indexOf(kept) !== -1 ? kept : group.ids[count - 1];
+        if (kept && group.ids.indexOf(kept) !== -1) return kept;
+        let at = count - 1;
+        while (at > 0 && this.notStartedInCount(group.ids[at])) at -= 1;
+        return group.ids[at];
+    };
+
+    /** A run after the first of a count that the lane has not taken on. */
+    Cards.prototype.notStartedInCount = function (id) {
+        const job = this.jobs.get(id);
+        return Boolean(job && job.count_of && !(Number(job.started) > 0));
     };
 
     /** "‹ Run 2 of 3 ›" under a card's head while its call has run more than once. */
@@ -2251,13 +2519,15 @@
         const made = [row.made || null].concat(others.map((one) => (one && one.made) || null));
         if (this.paintMade(place.box, words.map((word, at) => ({word, made: made[at]})), doc,
                            words.length > 1)) moved = true;
+        // And each one's address, by which the full-screen view finds it (`ownPicture`).
+        const urls = [row.attachment && row.attachment.url].concat(others.map((one) => one.url));
         // A hold on each picture attaches it again, to the next message.
         ownFigures(node, place).forEach((figure, at) => {
             const number = numbers[at] || 0;
             const picture = figure.querySelector("img, video");
             if (!number || !picture) return;
             const ref = {kind, number};
-            this.figures.set(figure, {name: kind + "." + number, ref, made: made[at] || null});
+            this.figures.set(figure, {name: kind + "." + number, ref, made: made[at] || null, url: urls[at]});
             pressHolds(figure, () => {
                 const found = this.figures.get(figure);
                 if (found) this.attach(found.ref, picture, found.made);
@@ -2511,6 +2781,8 @@
             attachers.set(shown, {word: mediaWord(ref), attach: hold,
                                   attached: () => figure.classList.contains("is-attached")});
         }
+        // Full screen, from where it moves through the conversation's others.
+        const full = () => openViewer(shown, {cards: this, url: output.url});
         if (video) {
             // Over the video but its own controls along its foot: a tap here plays
             // or pauses it -- in the row of runs, makes its run the card's -- a
@@ -2528,11 +2800,11 @@
                         shown.pause();
                     }
                 }),
-                double: () => openViewer(shown),
+                double: full,
                 hold,
             });
         } else {
-            onTaps(frame, {single: chosen, double: () => openViewer(shown), hold});
+            onTaps(frame, {single: chosen, double: full, hold});
         }
         if (job && index) frame.appendChild(this.saves(output, doc, job, index, video));
         const tag = make(doc, "span", "job-attached", "Attached");
@@ -2781,7 +3053,10 @@
     }
 
     /** A time as a clock: "0:42", "12:05". */
-    function clock(seconds) {
+    // A name of its own: this file is one scope, and a function declared twice in it is
+    // the later one everywhere -- this was `clock` until 2026-12-11, and the full-screen
+    // player's time, `clock` above, had been this one since it came.
+    function progressClock(seconds) {
         const whole = Math.max(Math.round(Number(seconds) || 0), 0);
         return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
     }
@@ -2797,8 +3072,8 @@
         if (progress.text) parts.push(String(progress.text));
         if (typeof progress.fraction === "number") parts.push(Math.round(progress.fraction * 100) + "%");
         if (typeof progress.elapsed === "number") {
-            parts.push(clock(progress.elapsed) + (typeof progress.left === "number"
-                ? ", about " + clock(progress.left) + " left" : ""));
+            parts.push(progressClock(progress.elapsed) + (typeof progress.left === "number"
+                ? ", about " + progressClock(progress.left) + " left" : ""));
         }
         return parts.length ? parts.join(" \u00b7 ") : String(job.status || "");
     }
@@ -3022,7 +3297,25 @@
 
             const head = nodes.who.parentNode;
             const macros = button(doc, "new macros", "Macros…", "Your macros: edit, delete or make one");
-            head.appendChild(macros);
+            // Learn: Conversation+ in plain words, beside New thread (2026-12-10: "a FAQ/
+            // tutorial/wiki type section for Conversation Plus ... a button somewhere that
+            // says learn ... exactly where we have the same section as that new thread
+            // button").
+            const learn = button(doc, "new learn", "Learn", "How Conversation+ works, in short: "
+                + "every part of it, and answers to common questions");
+            // Gallery: every picture and video of the character's Conversation+ threads, a
+            // group a thread (2026-12-11: "a media gallery view for all the media grouped
+            // by its thread. Gallery could be a button right next to new thread and
+            // macros").
+            const gallery = button(doc, "new gallery", "Gallery", "Every picture and video of your "
+                + "Conversation+ threads, a thread at a time");
+            // They go to a line of their own, at its end, where the room is too narrow for
+            // them beside the thread list (ROOM_STYLE's `.head`).
+            const extras = make(doc, "span", "extras");
+            extras.appendChild(gallery);
+            extras.appendChild(macros);
+            extras.appendChild(learn);
+            head.appendChild(extras);
 
             // Every thread here is a Conversation+ thread (its bank, docs/28 §19):
             // what is left to switch is whether it asks first, and its pin.
@@ -3041,11 +3334,12 @@
             // image only, up to a 10 x 10").
             const batchNode = make(doc, "span", "batch");
             batchNode.title = "How many pictures a Forge macro makes in this thread: Batch size, made "
-                + "together (more VRAM), times Batch count, made one after another. WanGP's videos are "
-                + "one a call.";
+                + "together (more VRAM), times Batch count, made one after another. Where the model "
+                + "writes the prompt, each run after the first re-rolls it. WanGP's videos are one a call.";
             batchNode.appendChild(make(doc, "span", "", "Batch"));
             const batchSize = batchSelect(doc, "Batch size: pictures made together");
-            const batchCount = batchSelect(doc, "Batch count: batches made one after another");
+            const batchCount = batchSelect(doc, "Batch count: runs made one after another, on one "
+                + "card; each after the first re-rolls the prompt the model wrote");
             batchNode.appendChild(batchSize);
             batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
             batchNode.appendChild(batchCount);
@@ -3058,9 +3352,11 @@
             const bannerText = make(doc, "span", "banner-text");
             const freshPlus = button(doc, "banner-act", "New thread");
             const openMacros = button(doc, "banner-act", "Macros…");
+            const bannerLearn = button(doc, "banner-act", "Learn", "How Conversation+ works, in short");
             banner.appendChild(bannerText);
             banner.appendChild(freshPlus);
             banner.appendChild(openMacros);
+            banner.appendChild(bannerLearn);
 
             head.parentNode.insertBefore(plusbar, head.nextSibling);
             head.parentNode.insertBefore(banner, plusbar.nextSibling);
@@ -3082,12 +3378,24 @@
             file.multiple = true;
             file.hidden = true;
             composer.insertBefore(clip, nodes.input);
+            // Aa after the paperclip: the room's own two text sizes (2026-12-11: "text
+            // resize sliders (conversation text and input text)"), as the panel's Aa is
+            // in its composer's row. The sizes this browser keeps are on the room from
+            // the start (`applyTextSizes`).
+            this.textSizes = null;
+            const textSize = button(doc, "text-size", "Aa", "Text size");
+            textSize.setAttribute("aria-label", "Text size");
+            textSize.setAttribute("aria-expanded", "false");
+            composer.insertBefore(textSize, nodes.input);
+            nodes.textSize = textSize;
+            this.on(textSize, "click", () => this.toggleTextSizes());
+            this.applyTextSizes();
             composer.appendChild(file);
             nodes.input.placeholder = "Message…  @ for a macro";
 
-            Object.assign(nodes, {head, macros, plusbar, ask: ask.input, askNode: ask.node,
+            Object.assign(nodes, {head, gallery, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
                                   pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
-                                  openMacros, list, composer, clip, file});
+                                  openMacros, bannerLearn, list, composer, clip, file});
             this.wirePlus();
         };
 
@@ -3095,6 +3403,9 @@
             const nodes = this.nodes;
             this.on(nodes.macros, "click", () => openManager());
             this.on(nodes.openMacros, "click", () => openManager());
+            this.on(nodes.learn, "click", () => openLearn());
+            this.on(nodes.gallery, "click", () => openGallery(this));
+            this.on(nodes.bannerLearn, "click", () => openLearn());
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
             this.on(nodes.batchSize, "change", () => this.setThread({batch_size: Number(nodes.batchSize.value)}));
@@ -3334,6 +3645,8 @@
             }
             nodes.banner.hidden = !text;
             if (nodes.bannerText.textContent !== text) nodes.bannerText.textContent = text;
+            // Learn is offered with either, and nothing pending keeps it from opening:
+            // it reads the guide alone.
             ["freshPlus", "openMacros"].forEach((name) => {
                 nodes[name].hidden = offer.indexOf(name) === -1;
                 nodes[name].disabled = !!this.pending || !view.ready;
@@ -3364,8 +3677,12 @@
                 bar.appendChild(node);
             };
             if (reply) {
+                add("retry", "Retry", "Write this reply again. The newest reply keeps the one it replaces "
+                    + "behind ‹ ›; an earlier one is written again in a branch of its own");
                 add("continue", "Continue", "Carry this reply on. An earlier reply is carried on in a branch "
                     + "of its own");
+            } else {
+                add("edit", "Edit", "Change your message and send it again, in a branch of its own");
             }
             add("branch", "Branch", "A new thread of everything up to and including this message");
             add("new", "New thread", "Start a new Conversation+ thread");
@@ -3381,6 +3698,12 @@
             if (name === "new") return this.newThread();
             if (name === "continue") return this.command("continue", row, {}, true);
             if (name === "branch") return this.command("branch", row, {}, true);
+            // The newest reply is written again in place, the one it replaces kept
+            // behind ‹ ›; an earlier one in a branch (2026-12-11: "retry an LLM
+            // message"). A Conversation+ reply's macros run again with it.
+            if (name === "retry") return this.command("regenerate", row, {}, true);
+            if (name === "edit") return this.editMessage(row);
+            if (name === "version") return this.turnVersion(row, Number(node && node.dataset.version));
             if (name !== "delete" && name !== "delete_from") return Promise.resolve(false);
             const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
             const count = name === "delete" ? 1 : Math.max(messages.length - row.index, 1);
@@ -3403,55 +3726,213 @@
             return this.command("delete_from", row, {confirm_count: count});
         };
 
-        /** A command on a message of the thread on screen, against the revision it
-         *  was drawn from. A branch -- asked for, or an earlier reply carried on -- is
-         *  a thread of the room's own, and the room goes to it. */
-        Plus.prototype.command = function (action, row, payload, moves) {
+        /** The envelope of a command on a message of the thread on screen, against
+         *  the revision it was drawn from: about the message's showing version, or
+         *  `version` when one is named (a turn of ‹ ›). Null with no thread drawn. */
+        Plus.prototype.envelopeFor = function (action, row, payload, version) {
             const store = this.store();
             const view = this.view;
-            if (!store || typeof store.envelope !== "function" || !view || !view.conversation) {
-                return Promise.resolve(false);
-            }
+            if (!store || typeof store.envelope !== "function" || !view || !view.conversation) return null;
             const about = view.conversation.conversation || {};
             const revision = about.revision;
             const envelope = store.envelope(action, {
-                target: {index: row.index, version: row.active},
+                target: {index: row.index, version: version === undefined ? row.active : version},
                 expected_revision: revision === undefined || revision === null ? null
                     : (typeof revision === "number" ? {kind: "revision", value: revision}
                         : {kind: "legacy", fingerprint: String(revision)}),
             });
             envelope.payload = Object.assign({}, payload || {});
+            return envelope;
+        };
+
+        /** A command on a message of the thread on screen, against the revision it
+         *  was drawn from. A branch -- asked for, an earlier reply carried on or
+         *  written again -- is a thread of the room's own, and the room goes to it. */
+        Plus.prototype.command = function (action, row, payload, moves, version) {
+            const store = this.store();
+            const view = this.view;
+            const envelope = this.envelopeFor(action, row, payload, version);
+            if (!envelope) return Promise.resolve(false);
             const character = String((view.selection && view.selection.character) || "");
             const here = String((view.selection && view.selection.thread) || "");
-            this.opened = -1;
-            if (this.view) this.render(this.view);
+            // A turn of a reply's versions leaves its actions where they are; anything
+            // else puts them away.
+            if (action !== "select_version") {
+                this.opened = -1;
+                if (this.view) this.render(this.view);
+            }
             return Promise.resolve(store.send(envelope)).then((outcome) => {
                 if (!outcome || !outcome.ok) {
                     this.tell((outcome && outcome.error && outcome.error.message) || "That could not be done.",
                               "warn");
                     return false;
                 }
-                const made = outcome.resulting_conversation || {};
-                const thread = String(made.thread_id || "");
-                if (moves && thread && thread !== here) {
-                    this.plusThreads.add(thread);
-                    keep(ROOM_THREAD_KEY + character, thread);
-                    this.loadPlusThreads(true);
-                    this.tell(action === "branch" ? "A branch of the thread, from that message."
-                        : "Carried on in a branch of its own.", "info");
-                    return Promise.resolve(store.select(String(made.character || character), thread))
-                        .then(() => true);
-                }
-                if (action === "delete_message") this.tell("Deleted.", "info");
-                else if (action === "delete_from") {
-                    const removed = Number(payload && payload.confirm_count) || 1;
-                    this.tell("Deleted " + removed + " message" + (removed === 1 ? "" : "s") + ".", "info");
-                }
-                return true;
+                return this.arrived(outcome, action, payload, moves, character, here);
             }).catch((error) => {
                 this.tell(failure(error, "That could not be done."), "warn");
                 return false;
             });
+        };
+
+        /** Where a command that was done leaves the room: on the thread it was on, or
+         *  on the branch it made, which is one of the room's own threads. */
+        Plus.prototype.arrived = function (outcome, action, payload, moves, character, here) {
+            const store = this.store();
+            const made = (outcome && outcome.resulting_conversation) || {};
+            const thread = String(made.thread_id || "");
+            if (moves && thread && thread !== here) {
+                this.plusThreads.add(thread);
+                keep(ROOM_THREAD_KEY + character, thread);
+                this.loadPlusThreads(true);
+                this.tell(BRANCHED[action] || BRANCHED.branch, "info");
+                if (!store || typeof store.select !== "function") return Promise.resolve(true);
+                return Promise.resolve(store.select(String(made.character || character), thread))
+                    .then(() => true);
+            }
+            if (action === "delete_message") this.tell("Deleted.", "info");
+            else if (action === "delete_from") {
+                const removed = Number(payload && payload.confirm_count) || 1;
+                this.tell("Deleted " + removed + " message" + (removed === 1 ? "" : "s") + ".", "info");
+            }
+            return Promise.resolve(true);
+        };
+
+        // -- your message edited, in a branch of its own (2026-12-11: "If I edit my
+        //    message, then I should see a pop-up or something that instructs me that
+        //    this could cause a branch. And if I agree, then a branch is created and I
+        //    arrive at that new branch. The old thread stays as is. The new thread
+        //    takes place in a new branch.") ------------------------------------------ //
+
+        /** The message editor -- the one the Forge Assistant's panel opens -- on one of
+         *  your messages, saying first that it makes a branch. Branch and send makes it:
+         *  everything before the message, the message with its new words and its own
+         *  pictures, and a reply written to it; the room goes there. This thread stays
+         *  as it is. */
+        Plus.prototype.editMessage = function (row) {
+            const editor = window.mcMessageEditor;
+            if (!editor || typeof editor.open !== "function") {
+                this.tell("The message editor is not loaded. Reload the page to edit.", "warn");
+                return Promise.resolve(false);
+            }
+            const view = this.view || {};
+            const character = String((view.selection && view.selection.character) || "");
+            const thread = String((view.selection && view.selection.thread) || "");
+            const before = String(row.text || "");
+            this.opened = -1;
+            if (this.view) this.render(this.view);
+            editor.open({
+                title: "Edit your message",
+                warning: EDIT_WARNING,
+                doneLabel: "Branch and send",
+                doneTitle: "Make a branch with these words, and send them",
+                text: before,
+                placeholder: "Your message’s new words…",
+                picture: this.editPicture(row),
+                textSize: this.typingSize(),
+                done: (text) => this.sendEdit(row, text, before, character, thread),
+            });
+            return Promise.resolve(true);
+        };
+
+        /** Branch and send: refused in the dialog, which stays open, when there is
+         *  nothing to send, nothing changed or the thread is no longer the one on
+         *  screen; else sent, and the room goes to the branch once it is made. */
+        Plus.prototype.sendEdit = function (row, text, before, character, thread) {
+            const words = String(text || "").trim();
+            if (!words && !row.attachment) return {ok: false, message: "Your message needs words or a picture."};
+            if (words === before.trim()) {
+                return {ok: false, message: "These are the words it has. Change them, or press Cancel."};
+            }
+            const view = this.view || {};
+            const now = String((view.selection && view.selection.thread) || "");
+            if (!thread || now !== thread) return {ok: false, message: "That thread is not on screen any more."};
+            const envelope = this.envelopeFor("resend_from_user", row, {text: words});
+            const store = this.store();
+            if (!envelope || !store) return {ok: false, message: "That thread is not on screen any more."};
+            return Promise.resolve(store.send(envelope)).then((outcome) => {
+                if (!outcome || !outcome.ok) {
+                    return {ok: false, message: (outcome && outcome.error && outcome.error.message)
+                        || "That could not be sent."};
+                }
+                this.arrived(outcome, "resend_from_user", {}, true, character, thread);
+                return {ok: true};
+            }, (error) => ({ok: false, message: failure(error, "That could not be sent.")}));
+        };
+
+        /** The edited message's picture for the dialog, fetched with the page's key as
+         *  the bubble's is, or the frame saying it is gone; null without one. */
+        Plus.prototype.editPicture = function (row) {
+            const attachment = row && row.attachment;
+            if (!attachment) return null;
+            const store = this.store();
+            if (!attachment.url || !attachment.available || !store || typeof store.picture !== "function") {
+                return {missing: true, alt: "This message’s picture"};
+            }
+            return {alt: "This message’s picture", load: () => store.picture(attachment.url)};
+        };
+
+        /** The room's typing size, as its Aa keeps it; 0 for the page's own. */
+        Plus.prototype.typingSize = function () {
+            const sizes = window.mcTextSize;
+            if (!sizes || typeof sizes.kept !== "function") return 0;
+            try {
+                return Number(sizes.kept(TEXT_SIZE_VIEW, "typing")) || 0;
+            } catch (error) {
+                return 0;
+            }
+        };
+
+        // -- a reply's versions: Retry keeps the one it replaced behind ‹ › ----------- //
+
+        // Drawn with the bubble alone: a bubble is updated in place only while its
+        // revision and its version are the ones it was made for (the studio's `key`),
+        // and a reply's versions change only with a new revision.
+        Plus.prototype.bubble = function (row, acts) {
+            const node = base.bubble.call(this, row, acts);
+            this.paintVersions(node, row);
+            return node;
+        };
+
+        /** ‹ n / m › under a reply's words when it has more than one version -- one
+         *  written again by Retry keeps the one it replaced -- never on a reply being
+         *  written. A turn shows that version, and its cards with it. */
+        Plus.prototype.paintVersions = function (node, row) {
+            const count = row && row.role === "assistant" && !row.provisional
+                ? ((row.versions && row.versions.length) || 0) : 0;
+            let pager = Array.prototype.find.call(node.children || [], (child) =>
+                child.classList && child.classList.contains("versions")) || null;
+            if (count < 2) {
+                if (pager) node.removeChild(pager);
+                return;
+            }
+            const active = Math.max(0, Math.min(Number(row.active) || 0, count - 1));
+            const doc = this.doc;
+            if (!pager) {
+                pager = make(doc, "div", "versions");
+                pager.appendChild(button(doc, "turn back", "‹", "The version before"));
+                pager.appendChild(make(doc, "span", "count"));
+                pager.appendChild(button(doc, "turn next", "›", "The version after"));
+                const text = node.querySelector(".text");
+                node.insertBefore(pager, text ? text.nextSibling : null);
+            }
+            const back = pager.querySelector(".back");
+            const next = pager.querySelector(".next");
+            [[back, active - 1], [next, active + 1]].forEach(([turn, wanted]) => {
+                turn.dataset.act = "version";
+                turn.dataset.index = String(row.index);
+                turn.dataset.version = String(wanted);
+                turn.disabled = wanted < 0 || wanted >= count;
+            });
+            const said = (active + 1) + " / " + count;
+            const label = pager.querySelector(".count");
+            if (label.textContent !== said) label.textContent = said;
+            pager.setAttribute("aria-label", "Version " + (active + 1) + " of " + count);
+        };
+
+        /** Show one of a reply's versions, as the thread keeps them: the one before or
+         *  after the showing one, from ‹ ›, which turn no further than either end. */
+        Plus.prototype.turnVersion = function (row, wanted) {
+            return this.command("select_version", row, {}, false, wanted);
         };
 
         Plus.prototype.use = function () {
@@ -3670,6 +4151,138 @@
             } catch (error) { /* fine */ }
         };
 
+        // -- the conversation's text sizes ------------------------------------------- //
+        //
+        // The room's Aa, as the panel's (2026-12-11: "text resize sliders (conversation
+        // text and input text)" for Conversation+): two sliders drawn by
+        // javascript/mc_text_size.js, Messages and Typing, 12 to 40 pixels, kept in this
+        // browser for the room alone -- view "plus", beside the panel's and LLM Studio's.
+        // Each is a custom property on the room's shell that ROOM_STYLE reads over the
+        // Settings page's Conversation text size, and that over the theme's; a size not
+        // chosen writes nothing. They are drawn between the messages and the composer, in
+        // the room's flow, so both follow them as they move, and put away by Aa again, a
+        // press anywhere else, or Escape.
+
+        const SIZE_VIEW = "plus";
+        const SIZE_KINDS = ["messages", "typing"];
+        const SIZE_VARIABLE = {messages: "--mc-plus-message-size", typing: "--mc-plus-typing-size"};
+
+        function textSizer() {
+            const sizes = window.mcTextSize;
+            return sizes && typeof sizes.kept === "function" && typeof sizes.rows === "function"
+                ? sizes : null;
+        }
+
+        /** One size onto the room; 0 gives it back to the Settings page, then the theme. */
+        Plus.prototype.applyTextSize = function (kind, size) {
+            const shell = this.nodes.shell;
+            const name = SIZE_VARIABLE[kind];
+            if (!shell || !name) return;
+            if (size) shell.style.setProperty(name, size + "px");
+            else shell.style.removeProperty(name);
+        };
+
+        /** The sizes this browser keeps for the room, as the room is built. Nothing is
+         *  fitted here: a room built out of sight has no height to fit to. */
+        Plus.prototype.applyTextSizes = function () {
+            const sizes = textSizer();
+            if (!sizes) return;
+            SIZE_KINDS.forEach((kind) => this.applyTextSize(kind, sizes.kept(SIZE_VIEW, kind)));
+        };
+
+        /** A slider moved, or Reset: the size, and a box as tall as its words at it. */
+        Plus.prototype.resizeText = function (kind, size) {
+            this.applyTextSize(kind, size);
+            if (kind === "typing") this.grow();
+        };
+
+        /** What the room shows now, for a slider with nothing kept. */
+        Plus.prototype.drawnTextSize = function (kind) {
+            const nodes = this.nodes;
+            const node = kind === "typing" ? nodes.input
+                : (nodes.transcript && nodes.transcript.querySelector(".bubble")) || nodes.transcript;
+            const win = (this.doc && this.doc.defaultView) || window;
+            if (!node || typeof win.getComputedStyle !== "function") return 0;
+            return Math.round(parseFloat(win.getComputedStyle(node).fontSize)) || 0;
+        };
+
+        /** Aa: the sliders shown, or put away. */
+        Plus.prototype.toggleTextSizes = function () {
+            if (this.textSizes) {
+                this.closeTextSizes(true);
+                return false;
+            }
+            return this.openTextSizes();
+        };
+
+        Plus.prototype.openTextSizes = function () {
+            const sizes = textSizer();
+            const nodes = this.nodes;
+            const doc = this.doc;
+            const aa = nodes.textSize;
+            if (!sizes || !doc || !aa || !nodes.composer || this.textSizes) return false;
+            const box = make(doc, "div", "text-sizes");
+            box.setAttribute("role", "dialog");
+            box.setAttribute("aria-label", "Text size");
+            box.appendChild(sizes.rows({
+                view: SIZE_VIEW, kinds: SIZE_KINDS,
+                apply: (kind, size) => this.resizeText(kind, size),
+                drawn: (kind) => this.drawnTextSize(kind),
+            }));
+            nodes.composer.parentNode.insertBefore(box, nodes.composer);
+            // Heard on the page, as the room's own presses reach it: a press's path says
+            // whether it was on the sliders or on Aa, where its target is only the room.
+            const along = (event) => (typeof event.composedPath === "function"
+                ? event.composedPath() : [event.target]);
+            const outside = (event) => {
+                const path = along(event);
+                if (path.indexOf(box) === -1 && path.indexOf(aa) === -1) this.closeTextSizes(false);
+            };
+            // Escape, while the keyboard is in the room: the keyboard back on Aa when it
+            // was on the sliders. A sheet over the page and the @ list take theirs first.
+            const keyed = (event) => {
+                if (event.key !== "Escape" || event.isComposing || !this.room) return;
+                if (along(event).indexOf(this.room) === -1) return;
+                const sheets = window.mcSheet;
+                if (sheets && typeof sheets.isOpen === "function" && sheets.isOpen()) return;
+                if (this.at) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const active = this.root && this.root.activeElement;
+                this.closeTextSizes(!!active && (box.contains(active) || active === aa));
+            };
+            doc.addEventListener("pointerdown", outside, true);
+            doc.addEventListener("keydown", keyed, true);
+            const undo = () => {
+                doc.removeEventListener("pointerdown", outside, true);
+                doc.removeEventListener("keydown", keyed, true);
+            };
+            // The room's close takes them away with the rest of its listeners.
+            this.listeners.push(undo);
+            this.textSizes = {box, undo};
+            aa.setAttribute("aria-expanded", "true");
+            const first = box.querySelector("input");
+            if (first && typeof first.focus === "function") first.focus();
+            return true;
+        };
+
+        /** Put the sliders away; `refocus` when the keyboard was on them, so it goes back
+         *  to Aa. */
+        Plus.prototype.closeTextSizes = function (refocus) {
+            const shown = this.textSizes;
+            if (!shown) return false;
+            this.textSizes = null;
+            shown.undo();
+            this.listeners = this.listeners.filter((undo) => undo !== shown.undo);
+            if (shown.box.parentNode) shown.box.parentNode.removeChild(shown.box);
+            const aa = this.nodes.textSize;
+            if (aa) {
+                aa.setAttribute("aria-expanded", "false");
+                if (refocus && typeof aa.focus === "function") aa.focus();
+            }
+            return true;
+        };
+
         PlusClass = Plus;
         return Plus;
     }
@@ -3678,6 +4291,59 @@
 
     const ROOM_STYLE = [
         ".studio.plus { gap: 6px; }",
+        // In the Conversation tab's column, drawn as it draws its messages, from the
+        // Settings page's Model Chain: Forge Assistant (2026-12-11: "why is the
+        // conversation+ view so wide? Let's make it the same width as the normal
+        // conversation view"): its column width, message bubble width, text size and
+        // density, each a custom property on the page's root -- which crosses this shadow
+        // root where the stylesheet's rules do not -- and the Conversation tab's own
+        // numbers where the page has none. All of the room is in the column, centred:
+        // its head, the bar, the banner, the transcript, the @ list and the composer.
+        ".studio.plus { width: 100%; max-width: var(--mc-llm-column, 820px); margin-left: auto;",
+        "  margin-right: auto; }",
+        ".studio.plus .transcript { gap: var(--forge-assistant-message-gap, 8px); }",
+        ".studio.plus .bubble { max-width: var(--forge-assistant-bubble, 75%);",
+        "  padding: var(--forge-assistant-bubble-padding, 0.5em 0.85em);",
+        "  font-size: var(--mc-plus-message-size, var(--forge-assistant-text, inherit)); }",
+        "@media (max-width: 480px) {",
+        "  .studio.plus .bubble { max-width: max(var(--forge-assistant-bubble, 75%), 90%); } }",
+        // What you type: the room's own size (Aa) over the Settings page's, and at the
+        // page's own size never under 16 pixels, because a phone zooms the page for a
+        // smaller box -- the panel's rule, and LLM Studio's.
+        ".studio.plus .input { font-size: var(--mc-plus-typing-size,",
+        "  var(--forge-assistant-text, max(16px, 1em))); }",
+        // Aa after the paperclip, lit while its sliders are up, and the sliders between
+        // the messages and the composer: their rows are javascript/mc_text_size.js's,
+        // whose rules in the stylesheet cannot reach in here, so they are said again.
+        ".text-size { flex: 0 0 auto; width: 38px; height: 38px; padding: 0; font-weight: 600;",
+        "  cursor: pointer; border-radius: 999px; border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".text-size[aria-expanded=\"true\"] { border-color: var(--color-accent, currentColor);",
+        "  box-shadow: inset 0 0 0 1px var(--color-accent, currentColor); }",
+        ".text-sizes { flex: 0 0 auto; padding: 0.45em 0.65em; border-radius: var(--radius-lg, 10px);",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--background-fill-primary, transparent); }",
+        ".mc-text-size { display: flex; flex-direction: column; gap: 0.25em; }",
+        ".mc-text-size-row { display: grid; grid-template-columns: 5.2em auto minmax(0, 1fr) auto 4.2em;",
+        "  align-items: center; gap: 0.45em; min-height: 40px; margin: 0; cursor: pointer; user-select: none; }",
+        ".mc-text-size-name { font-weight: 600; }",
+        ".mc-text-size-small, .mc-text-size-large, .mc-text-size-value {",
+        "  color: var(--body-text-color-subdued, inherit); line-height: 1; }",
+        ".mc-text-size-small { font-size: 11px; }",
+        ".mc-text-size-large { font-size: 18px; }",
+        ".mc-text-size-range { width: 100%; min-width: 0; margin: 0; cursor: pointer;",
+        "  accent-color: var(--color-accent, currentColor); }",
+        ".mc-text-size-value { font-size: 0.85em; font-variant-numeric: tabular-nums; text-align: end; }",
+        ".mc-text-size-reset { align-self: flex-end; min-height: 36px; padding: 0 0.9em; font-size: 0.85em;",
+        "  cursor: pointer; border-radius: 999px; border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--background-fill-secondary, transparent); }",
+        "@media (pointer: coarse) {",
+        "  .mc-text-size-row { min-height: 44px; } .mc-text-size-range { height: 32px; } }",
+        // The head wraps rather than squeeze the thread list to a letter: the list keeps
+        // 140 px beside New thread, and Macros… and Learn go under them, at the end.
+        ".head { flex-wrap: wrap; }",
+        ".head .threads { flex: 1 1 140px; }",
+        ".head .extras { display: flex; gap: 6px; margin-left: auto; }",
         ".head .macros { height: 32px; }",
         ".plusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 0 0 auto;",
         "  font-size: 0.9em; }",
@@ -3737,6 +4403,12 @@
         ".act.danger + .act.danger { margin-left: 0; }",
         ".act.danger[data-armed=\"1\"] { color: var(--color-orange-600, #c2410c);",
         "  border-color: var(--color-orange-600, #c2410c); }",
+        // A reply written again keeps the one it replaced: ‹ n / m › under its words.
+        ".versions { display: flex; align-items: center; gap: 4px; margin-top: 0.4em;",
+        "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
+        ".versions .turn { min-width: 30px; min-height: 30px; padding: 0 8px; font-size: 1.1em;",
+        "  line-height: 1; }",
+        ".versions .count { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }",
     ].join("\n");
 
     // -- the cards' style: in the room's shadow root, the studio's, and one of each
@@ -3917,6 +4589,19 @@
         "  border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(0, 0, 0, 0.55); }",
         "button:focus-visible, .scrub:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }",
         ".close { width: 40px; padding: 0; font-size: 18px; }",
+        // The one before and the next, at the sides half way down -- clear of a video's
+        // bar -- and where it is among them beside the ✕.
+        ".move { position: absolute; z-index: 2; top: 50%; transform: translateY(-50%); width: 48px;",
+        "  min-width: 48px; height: 72px; padding: 0; border-radius: 12px; font-size: 34px; line-height: 1; }",
+        ".back { left: max(10px, env(safe-area-inset-left)); }",
+        ".next { right: max(10px, env(safe-area-inset-right)); }",
+        ".move:disabled { opacity: 0.3; cursor: default; }",
+        ".count { display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px;",
+        "  font-size: 0.9em; font-variant-numeric: tabular-nums; white-space: nowrap;",
+        "  background: rgba(0, 0, 0, 0.55); }",
+        ".move[hidden], .count[hidden] { display: none; }",
+        ".missing { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);",
+        "  text-align: center; color: rgba(255, 255, 255, 0.75); }",
         ".bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center;",
         "  gap: 10px; padding: 22px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))",
         "  max(14px, env(safe-area-inset-left)); background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.75)); }",
@@ -3983,6 +4668,381 @@
         loadCatalog(true).then(draw, (error) => {
             list.textContent = "";
             sheet.say(failure(error, "Your macros could not be read."), "warn");
+        });
+        return sheet;
+    }
+
+    // -- Learn: the guide, in plain words (docs/28 §26) ----------------------------- //
+    //
+    // guides/conversation-plus.md, read from the server at every open (one request with a
+    // deadline, nothing held open) and drawn on the pop-over: what comes before its first
+    // "## " heading at the top, then one fold a section, the first open, with a box that
+    // finds a topic by its words.
+
+    let learning = null;
+
+    // A line that starts a block of its own in Markdown: a heading, a list item, a
+    // table row, a quote or a rule (a fence is read before this is asked). Any other
+    // line after a line of words is the same paragraph's, or the same list item's.
+    const BLOCK_START = /^(#{1,6}(\s|$)|[-*+]\s|\d{1,9}[.)]\s|\||>|([-*_])(\s*\3){2,}\s*$)/;
+    // A block no line after it joins: a heading, a table row, a rule.
+    const BLOCK_WHOLE = /^(#{1,6}(\s|$)|\||([-*_])(\s*\3){2,}\s*$)/;
+
+    /** The guide as Markdown reads it: a line break inside a paragraph or a list item
+     *  is a space, unless the line ends in two spaces. The panel's renderer, made
+     *  for chat, keeps every line break, and the guide is written in lines of a
+     *  readable length -- without this, every paragraph broke where the file did. */
+    function unwrapped(text) {
+        const out = [];
+        let fenced = false;
+        let joins = false;
+        String(text || "").split("\n").forEach((line) => {
+            const bare = line.trim();
+            if (/^(```|~~~)/.test(bare)) {
+                fenced = !fenced;
+                joins = false;
+                out.push(line);
+                return;
+            }
+            if (fenced || !bare) {
+                joins = false;
+                out.push(line);
+                return;
+            }
+            if (joins && !BLOCK_START.test(bare)) {
+                out[out.length - 1] += " " + bare;
+            } else {
+                out.push(line);
+            }
+            joins = !BLOCK_WHOLE.test(bare) && !/ {2,}$/.test(line);
+        });
+        return out.join("\n");
+    }
+
+    /** The guide's Markdown in its parts: its "# " title, what comes before the first
+     *  "## " heading, and one section a "## " heading, each with the lines under it,
+     *  unwrapped. A heading inside a fenced block of code is a line of it. */
+    function guideParts(text) {
+        const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+        const intro = [];
+        const sections = [];
+        let title = "";
+        let into = intro;
+        let fenced = false;
+        lines.forEach((line) => {
+            if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+            const section = fenced ? null : /^##\s+(.+?)\s*#*\s*$/.exec(line);
+            const top = fenced ? null : /^#\s+(.+?)\s*#*\s*$/.exec(line);
+            if (section) {
+                sections.push({title: section[1], lines: []});
+                into = sections[sections.length - 1].lines;
+            } else if (top && !title && !sections.length) {
+                title = top[1];
+            } else {
+                into.push(line);
+            }
+        });
+        return {title, intro: unwrapped(intro.join("\n")).trim(),
+                sections: sections.map((one) => ({title: one.title,
+                                                  body: unwrapped(one.lines.join("\n")).trim()}))};
+    }
+
+    /** Markdown drawn as the Forge Assistant draws a reply's words, else as plain text. */
+    function drawMarkdown(node, text) {
+        if (typeof NS.renderMarkdown === "function") {
+            node.innerHTML = NS.renderMarkdown(text);
+        } else {
+            node.textContent = text;
+            node.style.whiteSpace = "pre-wrap";
+        }
+    }
+
+    /** Whether every word looked for is in the section, its title or its words. */
+    function inSection(section, words) {
+        const said = (section.title + "\n" + section.body).toLowerCase();
+        return words.every((word) => said.indexOf(word) !== -1);
+    }
+
+    /** The guide drawn in `box`, and `find` made to find a topic: while it holds words,
+     *  only the sections holding all of them show, each open; emptied, every section
+     *  shows again, open or shut as it was before the finding began. */
+    function drawGuide(sheet, box, find, found) {
+        while (box.firstChild) box.removeChild(box.firstChild);
+        if (found.title) sheet.setTitle(found.title, "How everything works, in short");
+        const intro = docMake("div", "mc-plus-learn-intro");
+        drawMarkdown(intro, found.intro);
+        intro.hidden = !found.intro;
+        box.appendChild(intro);
+        const folds = found.sections.map((section, at) => {
+            const fold = docMake("details", "mc-plus-learn-section");
+            fold.appendChild(docMake("summary", "mc-plus-learn-title", section.title));
+            const body = docMake("div", "mc-plus-learn-body");
+            drawMarkdown(body, section.body);
+            fold.appendChild(body);
+            fold.open = at === 0;
+            box.appendChild(fold);
+            return {fold, section};
+        });
+        const none = docMake("p", "mc-plus-note mc-plus-learn-none", "Nothing in the guide matches that.");
+        none.hidden = true;
+        box.appendChild(none);
+        let before = null;
+        const look = () => {
+            const words = String(find.value || "").toLowerCase().split(/\s+/).filter(Boolean);
+            if (words.length && !before) before = folds.map((one) => one.fold.open);
+            let shown = 0;
+            folds.forEach((one, at) => {
+                const hit = !words.length || inSection(one.section, words);
+                one.fold.hidden = !hit;
+                if (words.length) one.fold.open = hit;
+                else if (before) one.fold.open = before[at];
+                if (hit) shown += 1;
+            });
+            if (!words.length) before = null;
+            intro.hidden = !found.intro || words.length > 0;
+            none.hidden = shown > 0;
+        };
+        find.addEventListener("input", look);
+        find.disabled = false;
+    }
+
+    // -- the Gallery: every picture and video of the character's Conversation+ threads,
+    //    a group a thread (docs/28 §31) ------------------------------------------------ //
+    //
+    // 2026-12-11: "a media gallery view for all the media grouped by its thread ... a
+    // controller that lets me see the number of images or video thumbs per row, just as
+    // the clipboard view does. And I should see stills with some sort of indicator that
+    // it's a video ... if I tap on one, I should see the video start playing. Otherwise,
+    // it's the first frame. And then I can go into full view from those. And the full
+    // view lets me swipe left and right and have the same playback controls". On the
+    // pop-over, read at each open (one request, nothing held open); a tile asks for its
+    // small copy once it is near the view, and a video for its file once it is played.
+
+    const GALLERY_ROW_KEY = "plus-gallery-per-row";
+    const GALLERY_ROW_MIN = 1;
+    const GALLERY_ROW_MAX = 10;
+    const GALLERY_ROW_DEFAULT = 4;
+
+    let galleryOpen = null;
+
+    /** How many tiles a row, as this browser keeps it. */
+    function galleryPerRow() {
+        // The slider it is given to keeps it between its own two ends.
+        const found = Math.round(Number(stored(GALLERY_ROW_KEY, String(GALLERY_ROW_DEFAULT))));
+        return isFinite(found) ? found : GALLERY_ROW_DEFAULT;
+    }
+
+    /** A video played in its tile, or full screen: with sound when the browser lets it,
+     *  else without -- the tap that asked can have passed while its file came. */
+    function playIn(video) {
+        const played = video.play();
+        if (played && typeof played.catch === "function") {
+            played.catch(() => {
+                video.muted = true;
+                const again = video.play();
+                if (again && typeof again.catch === "function") again.catch(() => null);
+            });
+        }
+    }
+
+    /** One tile: a picture's small copy, or a video's first frame marked ▶ -- a clip of
+     *  yours, kept for the model as frames no browser plays, its first frame marked
+     *  Clip. A tap plays a video in its tile and pauses it again; a tap on a picture,
+     *  and a double tap on either, shows it full screen, from where a swipe, ‹ › or the
+     *  arrows move through the whole Gallery. */
+    // Not `galleryTile`: that is the size of Again's row's pictures, above, and a second
+    // declaration of a name in this one scope is the one every caller gets.
+    function galleryItem(item, store, list) {
+        const playable = !!item.playable;
+        const tile = docMake("figure", "mc-plus-gallery-tile");
+        tile.setAttribute("data-kind", playable ? "video" : (item.kind === "video" ? "clip" : "image"));
+        tile.setAttribute("data-name", String(item.name || ""));
+        tile.title = [item.label, item.name ? "@" + item.name : ""].filter(Boolean).join(" · ");
+        const still = docMake("img", "mc-plus-gallery-still");
+        still.alt = String(item.label || "");
+        still.draggable = false;
+        tile.appendChild(still);
+        if (item.kind === "video") tile.appendChild(docMake("span", "mc-plus-gallery-mark", playable ? "▶" : "Clip"));
+        // Full screen shows the whole picture, not the tile's small copy.
+        wholes.set(still, () => store.picture(item.url));
+        let video = null;
+        // Whether its video is to play once its file is here: a tap's, until another
+        // tap or the full view takes it back -- never behind the full view.
+        let wanted = false;
+        const full = () => {
+            wanted = false;
+            // Its video goes on full screen from where it is, and waits in its tile.
+            const shown = video && video.getAttribute("src") ? video : still;
+            return openViewer(shown, {list, load: (url) => store.picture(url), url: item.url});
+        };
+        const play = () => {
+            if (!video) {
+                wanted = true;
+                video = docMake("video", "mc-plus-gallery-video");
+                video.playsInline = true;
+                video.loop = true;
+                video.preload = "auto";
+                // Its first frame while its file comes, never a black box.
+                if (still.getAttribute("src")) video.poster = still.getAttribute("src");
+                tile.insertBefore(video, still.nextSibling);
+                tile.setAttribute("data-playing", "loading");
+                video.addEventListener("play", () => tile.setAttribute("data-playing", "true"));
+                video.addEventListener("pause", () => tile.setAttribute("data-playing", "false"));
+                store.picture(item.url).then((made) => {
+                    if (!video.isConnected) return;
+                    video.src = made;
+                    if (wanted) playIn(video);
+                    else tile.setAttribute("data-playing", "false");
+                }, () => {
+                    tile.setAttribute("data-playing", "failed");
+                    tile.classList.add("missing");
+                });
+                return;
+            }
+            if (!video.getAttribute("src")) {
+                // A second tap while its file comes takes the first back.
+                wanted = !wanted;
+                tile.setAttribute("data-playing", wanted ? "loading" : "false");
+                return;
+            }
+            if (video.paused || video.ended) playIn(video);
+            else video.pause();
+        };
+        onTaps(tile, {single: playable ? play : full, double: full});
+        whenNear(tile, () => store.picture(item.tile || item.url).then((made) => {
+            still.src = made;
+        }, () => tile.classList.add("missing")));
+        return tile;
+    }
+
+    /** The Gallery's groups on its sheet: a thread's title, how many, Open thread, and
+     *  its tiles, in the order they came. */
+    function drawGallery(sheet, box, groups, room) {
+        while (box.firstChild) box.removeChild(box.firstChild);
+        const store = room.store();
+        const items = [];
+        groups.forEach((group) => (group.items || []).forEach((item) => items.push(item)));
+        if (!items.length || !store) {
+            box.appendChild(docMake("p", "mc-plus-note", "No pictures or videos yet. What your macros make, "
+                + "and the pictures you send, show here, a thread at a time."));
+            return;
+        }
+        // What the full view moves through: every one, a thread after another.
+        const list = () => items.map((item) => ({kind: item.playable ? "video" : "image", url: item.url}));
+        groups.forEach((group) => {
+            const shown = group.items || [];
+            if (!shown.length) return;
+            const section = docMake("section", "mc-plus-gallery-group");
+            const head = docMake("div", "mc-plus-gallery-head");
+            head.appendChild(docMake("b", "mc-plus-gallery-title", group.title || "Untitled thread"));
+            const pictures = shown.filter((item) => item.kind !== "video").length;
+            const videos = shown.length - pictures;
+            head.appendChild(docMake("span", "mc-plus-gallery-count", [
+                pictures ? pictures + " picture" + (pictures === 1 ? "" : "s") : "",
+                videos ? videos + " video" + (videos === 1 ? "" : "s") : ""].filter(Boolean).join(", ")));
+            const open = docButton("mc-plus-gallery-open", "Open thread", "Go to this thread in the room");
+            open.addEventListener("click", () => {
+                sheet.close("open");
+                room.chooseThread(String(group.thread_id || ""));
+            });
+            head.appendChild(open);
+            section.appendChild(head);
+            const grid = docMake("div", "mc-plus-gallery-grid");
+            shown.forEach((item) => grid.appendChild(galleryItem(item, store, list)));
+            section.appendChild(grid);
+            box.appendChild(section);
+        });
+    }
+
+    /** Gallery: every picture and video of the character's Conversation+ threads on the
+     *  pop-over, read afresh; the one open already when it is. */
+    function openGallery(room) {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so the Gallery cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (galleryOpen && !galleryOpen.closed) return galleryOpen;
+        const view = room.view || {};
+        const character = String((view.selection && view.selection.character) || "");
+        if (!character) {
+            room.tell("Choose who you are talking to in LLM Studio's Conversation first.", "warn");
+            return null;
+        }
+        const sheet = sheets.open({name: "plus-gallery", title: "Gallery",
+                                   subtitle: character + "’s pictures and videos, a thread at a time",
+                                   kind: "plus"});
+        galleryOpen = sheet;
+        // How many a row: the Clipboard's control, kept by this browser.
+        const bar = docMake("div", "mc-plus-gallery-bar");
+        const label = docMake("label", "mc-plus-gallery-per");
+        label.appendChild(docMake("span", "", "Per row"));
+        const range = docMake("input", "mc-plus-gallery-range");
+        range.type = "range";
+        range.min = String(GALLERY_ROW_MIN);
+        range.max = String(GALLERY_ROW_MAX);
+        range.step = "1";
+        range.value = String(galleryPerRow());
+        range.setAttribute("aria-label", "Pictures and videos per row");
+        label.appendChild(range);
+        const said = docMake("span", "mc-plus-gallery-value", range.value);
+        label.appendChild(said);
+        bar.appendChild(label);
+        const box = docMake("div", "mc-plus-gallery");
+        box.style.setProperty("--mc-plus-gallery-per-row", range.value);
+        box.appendChild(docMake("p", "mc-plus-note", "Loading the Gallery…"));
+        range.addEventListener("input", () => {
+            const value = Math.max(GALLERY_ROW_MIN, Math.min(GALLERY_ROW_MAX, Math.round(Number(range.value)) || 1));
+            box.style.setProperty("--mc-plus-gallery-per-row", String(value));
+            said.textContent = String(value);
+            keep(GALLERY_ROW_KEY, value);
+        });
+        sheet.body.appendChild(bar);
+        sheet.body.appendChild(box);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+        api("/gallery?character=" + encodeURIComponent(character)).then((found) => {
+            drawGallery(sheet, box, (found && found.groups) || [], room);
+        }, (error) => {
+            if (sheet.closed) return;
+            while (box.firstChild) box.removeChild(box.firstChild);
+            sheet.say(failure(error, "The Gallery could not be read."), "warn");
+        });
+        return sheet;
+    }
+
+    /** Learn: the guide on the pop-over, read afresh; the one open already when it is. */
+    function openLearn() {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so the guide cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (learning && !learning.closed) return learning;
+        const sheet = sheets.open({name: "plus-learn", title: "Learn Conversation+",
+                                   subtitle: "How everything works, in short", kind: "plus"});
+        learning = sheet;
+        const find = docMake("input", "mc-plus-learn-find");
+        find.type = "search";
+        find.placeholder = "Find a topic: macro, video, re-roll…";
+        find.setAttribute("aria-label", "Find a topic in the guide");
+        find.disabled = true;
+        // The box stays at the top of the sheet's scroll, so a topic can be looked
+        // for again from anywhere in the guide.
+        const bar = docMake("div", "mc-plus-learn-bar");
+        bar.appendChild(find);
+        const box = docMake("div", "mc-plus-learn");
+        box.appendChild(docMake("p", "mc-plus-note", "Loading the guide…"));
+        sheet.body.appendChild(bar);
+        sheet.body.appendChild(box);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+        api("/guide").then((found) => drawGuide(sheet, box, find, guideParts(found.text)), (error) => {
+            if (sheet.closed) return;
+            while (box.firstChild) box.removeChild(box.firstChild);
+            sheet.say(failure(error, "The guide could not be read."), "warn");
         });
         return sheet;
     }
@@ -4785,6 +5845,9 @@
         threadItem,
         snapshot,
         openManager,
+        openLearn,
+        openGallery,
+        guideParts,
         current,
         look,
         Cards,

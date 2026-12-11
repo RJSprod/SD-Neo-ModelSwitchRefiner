@@ -6141,3 +6141,15 @@ failed a check except four, which tests were then added or tightened for:
 - the others beside the first, in the studio and in the panel;
 - only the first of two pictures added while Send was in flight kept for the next
   message.
+
+## 3.78 Full screen moves, and a reply's steps named (2026-12-11)
+
+- **The studio's message picture**, double tapped, opens full screen with the studio's
+  cards (`plus.fullScreen(image, {cards, url})`), so it moves through the conversation's
+  pictures and videos as the room's does (docs/28 §28).
+- **The status line** says a reply's steps as LLM Studio's does (docs/07 §72):
+  *Writing…* where it said *Generating…* -- the panel's own fallback too -- and *Waiting
+  for its turn…*.
+- **The Conversation tab's density** (*Comfortable*, *Compact*) is drawn at last, in the
+  panel too: *Compact* puts about half the room between messages and less inside a
+  bubble (docs/28 §29; `tests/test_assistant_density.py`).

@@ -697,7 +697,7 @@ class TestTheFeedOpensOnlyWhileSomethingIsComing:
         found = run(self.READY + """
             answers = {"/subscribe": [200, {feed: "f", stream_cursor: 1}],
                        "/snapshot": [200, {operation: {operation_id: "op9", phase: "generating",
-                                                       status: "Generating…", generated_text: "Once",
+                                                       status: "Writing…", generated_text: "Once",
                                                        operation_seq: 3, elapsed: 40},
                                            messages: []}]};
             store.selection = {character: "c", thread: "t", epoch: "e"};
@@ -946,7 +946,7 @@ class TestAReplyIsAskedAfterUntilItsFirstWord:
                                                              elapsed: 12}}],
                        "/subscribe": [200, {feed: "f", stream_cursor: 1}],
                        "/snapshot": [200, {operation: {operation_id: "op1", phase: "generating",
-                                                       status: "Generating…", generated_text: "Hel",
+                                                       status: "Writing…", generated_text: "Hel",
                                                        operation_seq: 1, elapsed: 14},
                                            messages: []}]};
             store.review();
@@ -958,7 +958,7 @@ class TestAReplyIsAskedAfterUntilItsFirstWord:
                                 since: Date.now() - store.operations.get("op1").since};
                 answers["/operations/op1"] = [200, {operation: {operation_id: "op1",
                                                                 phase: "generating",
-                                                                status: "Generating…",
+                                                                status: "Writing…",
                                                                 generated_text: "Hel",
                                                                 operation_seq: 1, elapsed: 14}}];
                 fire(2000);
@@ -1309,7 +1309,7 @@ class TestTheWaitIsShownWithItsLength:
         assert found["writing"] == "Replying…", "words coming are the progress"
         assert found["young"] == "Preparing model…", "a count under ten seconds reads as nerves"
         assert found["stalled"] == "Replying… 1:35 The server has not answered lately; still asking."
-        assert found["bare"] == "Generating…"
+        assert found["bare"] == "Writing…"
 
     def test_the_status_line_shows_it(self):
         found = run("""

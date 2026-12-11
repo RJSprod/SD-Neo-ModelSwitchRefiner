@@ -324,7 +324,7 @@ class TestTheAnswerToAPressStaysReadable:
         shell.renderStatus(idle);
         const held = shell.nodes.status.textContent;
         shell.renderStatus(Object.assign({}, idle, {operation: {terminal: false,
-                                                                status: "Generating…"}}));
+                                                                status: "Writing…"}}));
         const busy = shell.nodes.status.textContent;
         shell.renderStatus(Object.assign({}, idle, {error: "Gone."}));
         const failed = shell.nodes.status.textContent;
@@ -338,7 +338,7 @@ class TestTheAnswerToAPressStaysReadable:
         found = run(self.SCENARIO)
 
         assert found["held"] == "Prompt sent to txt2img."
-        assert found["busy"] == "Generating…", "a reply on its way must still show"
+        assert found["busy"] == "Writing…", "a reply on its way must still show"
         assert found["failed"] == "Gone.", "an error must still show"
         assert found["later"] == "Ready."
 

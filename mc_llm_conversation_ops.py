@@ -81,9 +81,9 @@ THINKING_TEXT = "Thinking…"
 
 PHASE_TEXT = {
     ACCEPTED: "Starting…",
-    WAITING: "Waiting for resources…",
+    WAITING: "Waiting for its turn…",
     PREPARING: "Preparing model…",
-    GENERATING: "Generating…",
+    GENERATING: "Writing…",
     SAVING: "Saving…",
     COMPLETED: "Reply complete.",
     STOPPING: "Stopping…",
@@ -1201,6 +1201,14 @@ def _plan_resend(store, envelope) -> dict:
     written at acceptance, and the reply is appended under the same revision
     guard every completion has. This is what the flyout's SEND AGAIN is, and
     the tab's "Send again from here" on a last message does the same.
+
+    With ``text`` in the payload it is an edit of that message, and always a
+    branch, the last message's too (Conversation+'s Edit, 2026-12-11: "If I edit
+    my message, then I should see a pop-up or something that instructs me that
+    this could cause a branch. And if I agree, then a branch is created and I
+    arrive at that new branch. The old thread stays as is"): the branch holds
+    everything before the message, the message with these words and its own
+    pictures, and the reply written to it.
     """
     from prompt_master.chat.history import USER
 
@@ -1219,6 +1227,16 @@ def _plan_resend(store, envelope) -> dict:
         raise service.Refused(service.INVALID_INPUT,
                               "Send again from here applies to one of your own messages. "
                               "For a reply, use Regenerate.")
+    edited = envelope.payload.get("text") if "text" in envelope.payload else None
+    if edited is not None:
+        edited = str(edited).strip()
+        if not edited and not conversation.messages[index].attached:
+            raise service.Refused(service.INVALID_INPUT,
+                                  "Your message needs words or a picture.")
+        made, revision = _branched(store, envelope, index, edit=edited)
+        return _capture(envelope, _key_of(made), len(made.messages), APPEND, 0, revision,
+                        list(made.messages), made.response_prefix, persisted=True,
+                        result_revision=revision)
 
     if index == len(conversation.messages) - 1:
         return _capture(envelope, envelope.conversation, len(conversation.messages),
@@ -1232,13 +1250,13 @@ def _plan_resend(store, envelope) -> dict:
                     result_revision=revision)
 
 
-def _branched(store, envelope, index: int):
+def _branched(store, envelope, index: int, edit: str | None = None):
     import mc_llm_conversation_service as service
 
     committed = service._branch_from(store, envelope.conversation,
                                      envelope.expected_revision, index,
                                      envelope.operation_id, envelope.issued_at,
-                                     envelope.digest())
+                                     envelope.digest(), edit=edit)
     made = committed.conversation
     service.publish(service.THREAD_CREATED, _key_of(made), revision=committed.revision,
                     branched_from=envelope.conversation.thread_id)
@@ -2319,6 +2337,7 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
     nothing when the choice was the model's is followed by the check
     (:func:`_plus_check`). Any other reply is saved as it was written."""
     plan["plus_calls"], plan["plus_ids"], plan["plus_said"] = [], [], ""
+    plan["plus_runs"] = {}
     plus = plan.get("plus") or {}
     if not plus.get("plus"):
         return whole
@@ -2342,6 +2361,9 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                     said.append(checked)
         plan["plus_calls"] = found
         plan["plus_ids"] = [mc_plus_jobs.new_id() for _ in found]
+        # The bar's Count, a run each with the prompt re-rolled after the first: kept with
+        # the reply as its calls' own ids are (2026-12-11: "Count re-rolls the prompt").
+        plan["plus_runs"] = mc_plus_jobs.count_runs(operation.key, found, plan["plus_ids"])
         plan["plus_said"] = " ".join(said)
         return settled
     except Exception:
@@ -2507,7 +2529,8 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
                 break
         mc_plus_jobs.create(operation.key, plan["plus_calls"], plan["plus_ids"],
                             named=(plan.get("plus") or {}).get("named") or (),
-                            ask_first=settings["ask_first"], given=given)
+                            ask_first=settings["ask_first"], given=given,
+                            runs=plan.get("plus_runs") or {})
     except Exception:
         logger.warning("Model Chain: a Conversation+ reply's jobs could not be made",
                        exc_info=True)
@@ -2686,7 +2709,8 @@ def _commit(operation: Operation, plan: dict, whole: str) -> int:
         if plan.get("plus_ids"):
             import mc_plus
 
-            mc_plus.keep_jobs(conversation, whole, plan["plus_ids"])
+            mc_plus.keep_jobs(conversation, whole, list(plan["plus_ids"]) + [
+                run for runs in (plan.get("plus_runs") or {}).values() for run in runs])
         if plan.get("plus_said"):
             import mc_plus
 

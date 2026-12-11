@@ -9869,6 +9869,25 @@
     overflow-wrap: anywhere;
 }
 
+/* What Done will do when it is more than new words -- Conversation+'s Edit
+   makes a branch (2026-12-11) -- over the words, in the accent's edge so it is
+   read first and is not taken for a refusal. A note the script hides stays
+   hidden whatever a theme says about paragraphs. */
+.mc-message-editor-warning {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 6px 10px;
+    border-left: 3px solid var(--color-accent, #2563eb);
+    border-radius: 6px;
+    background: var(--background-fill-secondary, transparent);
+    font-size: 0.9em;
+    line-height: 1.45;
+}
+
+.mc-message-editor-warning[hidden] {
+    display: none !important;
+}
+
 /* The message's picture, above its words as in the bubble (2026-12-06: "I
    should see that message image in the edit pop up"). Shown whole, never
    cropped; its height at most is the script's, a share of the room the glass
@@ -10547,11 +10566,16 @@
    was 48vh, so two thirds of the panel it was leaves the transcript
    32vh - 89px: 167px of messages in an 800px window, 257px in 1080. The floor
    is for a short window, where a third off would leave a slot. It scrolls and
-   follows the latest message exactly as before. */
+   follows the latest message exactly as before.
+
+   The room between two messages is the Settings page's Conversation density
+   (mc_assistant_settings `DENSITY_SPACING`, a variable on the page's root
+   that compact writes and comfortable does not), as is the padding inside a
+   bubble below: spacing only, so nothing a finger presses gets smaller. */
 .forge-assistant-transcript {
     display: flex;
     flex-direction: column;
-    gap: 0.5em;
+    gap: var(--forge-assistant-message-gap, 0.5em);
     min-height: 0;
     max-height: max(120px, calc(32vh - 89px));
     overflow-y: auto;
@@ -10569,7 +10593,7 @@
    app's tail is, and the line height a little more open. */
 .forge-assistant-bubble {
     max-width: var(--forge-assistant-bubble, 75%);
-    padding: 0.5em 0.85em;
+    padding: var(--forge-assistant-bubble-padding, 0.5em 0.85em);
     border: 1px solid var(--border-color-primary);
     border-radius: 1.15em;
     background: var(--background-fill-secondary, transparent);
@@ -12717,11 +12741,16 @@ body.forge-assistant-focused[data-forge-assistant-focus-rail="right"] .forge-ass
 
    The column applies to the transcript AND the composer so they share an edge.
    The page never scrolls sideways at any setting: the limit is a max-width, so
-   as the window narrows the column narrows with it. */
-#mc-llm-studio .mc-llm-chat-stage {
-    --mc-llm-column: 820px;
-}
+   as the window narrows the column narrows with it.
 
+   The Settings page's choice is on the page's root (mc_assistant_settings
+   `style()`), and 820 is only the fallback below. Until 2026-12-11 the stage
+   declared the variable itself, at 820: the nearer declaration is the one a
+   descendant inherits, so the tab was 820 pixels whatever the setting said --
+   found when the user asked what had become of "the conversation view with a
+   controllable value", to put Conversation+ in the same column. Nothing
+   between the root and the transcript declares it now, but the phone's rule
+   below, which is meant to win. */
 #mc-llm-studio .mc-llm-transcript,
 #mc-llm-studio .mc-llm-composer,
 #mc-llm-studio .mc-llm-chat-status {
@@ -12887,9 +12916,13 @@ body.forge-assistant-focused[data-forge-assistant-focus-rail="right"] .forge-ass
    the rule the transcript keeps since the theme that painted one side white
    (above), and both readable under the body text by construction, because
    each is the page's own background moved at most a few percent. Your
-   bubble's edge carries the accent, which an edge may. */
+   bubble's edge carries the accent, which an edge may.
+
+   The room between the rows and inside a bubble follows the Settings page's
+   Conversation density, as the panel's and Conversation+'s do: compact writes
+   the two variables on the page's root, comfortable leaves these numbers. */
 #mc-llm-studio .mc-llm-transcript .message-wrap {
-    gap: 0.55em;
+    gap: var(--forge-assistant-message-gap, 0.55em);
 }
 
 #mc-llm-studio .mc-llm-transcript .message-row.bubble {
@@ -12905,7 +12938,7 @@ body.forge-assistant-focused[data-forge-assistant-focus-rail="right"] .forge-ass
     border-radius: 1.15em;
     box-shadow: none;
     line-height: 1.45;
-    padding: 0.5em 0.85em;
+    padding: var(--forge-assistant-bubble-padding, 0.5em 0.85em);
 }
 
 #mc-llm-studio .mc-llm-transcript .message-row.user-row > .flex-wrap {
@@ -15930,7 +15963,10 @@ div.form > div.mc-lv-launch {
    in a shadow root of its own: its look is the script's. What is here is the
    room's height -- the one LLM Studio's own fit publishes on it, as it does on
    the Conversation workspace -- and the macros' form on the pop-over, which is
-   drawn in the page. Colours are the host's variables, nothing of its own. */
+   drawn in the page. Colours are the host's variables, nothing of its own. Its
+   column, bubble width, text size and density are the Settings page's, which
+   reach in as the page root's custom properties (mc_assistant_settings
+   `style()`) and are read by the script's own rules (its ROOM_STYLE). */
 
 #mc-plus-room {
     display: flex;
@@ -16130,6 +16166,187 @@ div.form > div.mc-lv-launch {
     color: var(--body-text-color-subdued, inherit);
 }
 .mc-sheet-plus [hidden] { display: none; }
+
+/* -- Learn: the guide on the pop-over (docs/28 §26) --------------------------- */
+
+.mc-sheet-plus .mc-plus-learn-bar {
+    position: sticky;
+    top: 0;
+    padding-bottom: 10px;
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-learn-find {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 36px;
+    margin: 0;
+    padding: 6px 10px;
+    font: inherit;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--input-background-fill, transparent);
+    color: inherit;
+}
+.mc-sheet-plus .mc-plus-learn {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    line-height: 1.5;
+}
+.mc-sheet-plus .mc-plus-learn-section {
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--background-fill-secondary, transparent);
+}
+.mc-sheet-plus .mc-plus-learn-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+/* A flex summary has no marker of its own: a chevron says a heading opens, and
+   turns down while its section is open. */
+.mc-sheet-plus .mc-plus-learn-title::before {
+    content: "\203A";
+    flex: 0 0 1em;
+    text-align: center;
+    font-size: 1.2em;
+    line-height: 1;
+}
+.mc-sheet-plus .mc-plus-learn-section[open] > .mc-plus-learn-title::before { transform: rotate(90deg); }
+.mc-sheet-plus .mc-plus-learn-body {
+    padding: 0 14px 10px;
+    overflow-wrap: anywhere;
+}
+.mc-sheet-plus .mc-plus-learn-intro > :first-child,
+.mc-sheet-plus .mc-plus-learn-body > :first-child { margin-top: 0; }
+.mc-sheet-plus .mc-plus-learn-body ul,
+.mc-sheet-plus .mc-plus-learn-body ol { padding-left: 1.4em; }
+.mc-sheet-plus .mc-plus-learn-body li { margin: 0.2em 0; }
+.mc-sheet-plus .mc-plus-learn-body table { border-collapse: collapse; }
+.mc-sheet-plus .mc-plus-learn-body th,
+.mc-sheet-plus .mc-plus-learn-body td {
+    padding: 4px 10px;
+    text-align: left;
+    border: 1px solid var(--border-color-primary, currentColor);
+}
+.mc-sheet-plus .mc-plus-learn-body code {
+    padding: 0 4px;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--background-fill-primary, transparent);
+}
+
+/* -- the Gallery: every picture and video of a character's Conversation+ threads,
+   a group a thread (docs/28 §31) ----------------------------------------------- */
+
+.mc-sheet-plus .mc-plus-gallery-bar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-bottom: 10px;
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-gallery-per {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    font-weight: 600;
+}
+.mc-sheet-plus .mc-plus-gallery-range {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 320px;
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--color-accent, currentColor);
+}
+.mc-sheet-plus .mc-plus-gallery-value {
+    min-width: 2ch;
+    font-variant-numeric: tabular-nums;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-gallery {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+.mc-sheet-plus .mc-plus-gallery-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin-bottom: 8px;
+}
+.mc-sheet-plus .mc-plus-gallery-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.mc-sheet-plus .mc-plus-gallery-count {
+    font-size: 0.9em;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-gallery-open {
+    margin-left: auto;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+}
+/* As many a row as the slider says, the tiles square and filling their cells. */
+.mc-sheet-plus .mc-plus-gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--mc-plus-gallery-per-row, 4), minmax(0, 1fr));
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-gallery-tile {
+    position: relative;
+    margin: 0;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--radius-md, 6px);
+    background: var(--background-fill-secondary, transparent);
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.mc-sheet-plus .mc-plus-gallery-still,
+.mc-sheet-plus .mc-plus-gallery-video {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+/* A video is marked as one until it plays in its tile; a clip of yours, which does not
+   play, says Clip. */
+.mc-sheet-plus .mc-plus-gallery-mark {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    line-height: 1.6;
+    pointer-events: none;
+    background: color-mix(in srgb, var(--neutral-950, #0b0f19) 65%, transparent);
+    color: var(--neutral-50, #f9fafb);
+}
+.mc-sheet-plus .mc-plus-gallery-tile[data-playing="true"] .mc-plus-gallery-mark { display: none; }
+.mc-sheet-plus .mc-plus-gallery-tile.missing::after {
+    content: "Unavailable";
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.85em;
+    color: var(--body-text-color-subdued, inherit);
+}
 
 /* ==========================================================================
    Voice Box

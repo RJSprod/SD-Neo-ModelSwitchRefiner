@@ -1,0 +1,215 @@
+"""Learn: Conversation+'s guide, served and kept true (docs/28 §26).
+
+The user, 2026-12-10: "Just create a FAQ/tutorial/wiki type section for Conversation
+Plus. All these new features and functions, I don't want any of it to get lost. And
+the writing should be very simplistic and summarize how to use these features."
+
+So ``guides/conversation-plus.md`` is held three ways here. The route answers it as
+written, at every ask, and says why when it cannot. Every label the guide tells you to
+press is one the page draws: each is looked for in the file that draws it, so a button
+renamed there fails here until the guide says the new word. And it stays plain: short
+sentences, nothing of the code named.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+
+import pytest
+
+import mc_plus_api as api
+
+ROOT = Path(__file__).resolve().parent.parent
+GUIDE_PATH = ROOT / "guides" / "conversation-plus.md"
+GUIDE = GUIDE_PATH.read_text(encoding="utf-8")
+FLAT = " ".join(GUIDE.split())
+"""The guide with its line breaks read as spaces, as the page draws a paragraph."""
+
+SOURCES = {
+    "room": ROOT / "javascript" / "forge_assistant_plus.js",
+    "media": ROOT / "javascript" / "mc_media.js",
+    "trimmer": ROOT / "javascript" / "mc_video_trimmer.js",
+    "studio": ROOT / "mc_llm_studio.py",
+    "setup": ROOT / "mc_llm_setup_panel.py",
+}
+
+LABELS = (
+    # Where Conversation+ is, and the room's head and bar.
+    ("studio", "☰"), ("studio", "Conversation+"), ("room", "New thread"), ("room", "Macros…"),
+    ("room", "Learn"), ("room", "Ask first"), ("room", "Pin"), ("room", "Batch"),
+    # Making and changing a macro.
+    ("room", "Snapshot as macro"), ("room", "Save macro"), ("room", "New from"), ("room", "Edit"),
+    ("room", "Delete"), ("room", "Retake snapshot"), ("room", "Name"), ("room", "About"),
+    ("room", "Prompt"), ("room", "Positive Literal"), ("room", "Negative Literal"), ("room", "Size"),
+    ("room", "LoRAs"), ("room", "Settings"), ("room", "How to prompt it"), ("room", "Default guide"),
+    # The cards and full screen.
+    ("room", "Run"), ("room", "Not now"), ("room", "Cancel"), ("room", "Again"),
+    ("room", "Re-roll prompt"), ("room", "In view"), ("room", "⬇ Download"), ("room", "⬇ Folder"),
+    ("room", "💾 Save"), ("room", "Changed: "), ("room", "Hide controls"),
+    # A tapped message, Edit's branch, and the room's text sizes.
+    ("room", "Continue"), ("room", "Branch"), ("room", "Copy"), ("room", "Delete from here"),
+    ("room", "Retry"), ("room", "Branch and send"), ("room", "Aa"),
+    # The Gallery.
+    ("room", "Gallery"), ("room", "Per row"), ("room", "Open thread"), ("room", "Clip"),
+    # The @ list and videos.
+    ("media", "List"), ("media", "Grid"), ("media", "Video descriptions…"),
+    ("trimmer", "Watch it again"), ("setup", "Install ffmpeg"),
+)
+"""Every label the guide names, and the file that draws it."""
+
+
+def decoded(path: Path) -> str:
+    """A source with its ``\\uXXXX`` escapes read as the characters they write, the two
+    halves of a surrogate pair joined (``\\ud83d\\udcbe`` is 💾)."""
+    text = path.read_text(encoding="utf-8")
+    text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda found: chr(int(found.group(1), 16)), text)
+    return text.encode("utf-16", "surrogatepass").decode("utf-16")
+
+
+# ------------------------------------------------------------------ the route --
+
+
+class TestTheRoute:
+    def test_it_answers_the_file_as_written(self):
+        assert api.GUIDE_FILE.resolve() == GUIDE_PATH.resolve()
+        status, body = api.guide()
+        assert status == 200 and body == {"ok": True, "text": GUIDE}
+
+    def test_an_edit_shows_at_the_next_ask(self, monkeypatch, tmp_path):
+        where = tmp_path / "guide.md"
+        monkeypatch.setattr(api, "GUIDE_FILE", where)
+        where.write_text("# Before\n", encoding="utf-8")
+        assert api.guide()[1]["text"] == "# Before\n"
+        where.write_text("# After\n", encoding="utf-8")
+        assert api.guide()[1]["text"] == "# After\n", "read at every ask, never kept"
+
+    def test_one_that_cannot_be_read_says_so_and_the_log_names_no_path(self, monkeypatch, tmp_path, caplog):
+        monkeypatch.setattr(api, "GUIDE_FILE", tmp_path / "gone" / "guide.md")
+        with caplog.at_level(logging.WARNING, logger="model_chain"):
+            status, body = api.guide()
+        assert status == 500 and body["ok"] is False
+        assert body["error"]["code"] == "unreadable"
+        assert body["error"]["message"] == "The guide could not be read; the log says so."
+        lines = [record.getMessage() for record in caplog.records]
+        assert [line.split("]: ", 1)[-1] for line in lines] == ["Conversation+'s guide could not be read"]
+        assert not any(str(tmp_path) in line for line in lines)
+
+    def test_bytes_that_are_not_utf8_are_shown_as_a_mark_not_a_failure(self, monkeypatch, tmp_path):
+        where = tmp_path / "guide.md"
+        monkeypatch.setattr(api, "GUIDE_FILE", where)
+        where.write_bytes(b"# Hi \xff there")
+        status, body = api.guide()
+        assert status == 200 and body["text"] == "# Hi � there"
+
+    def test_it_is_one_of_the_conversations_routes(self):
+        assert api.GUIDE_ROUTE == api.PREFIX + "/guide"
+        assert api.GUIDE_ROUTE in api.ROUTES
+
+
+class TestTheRouteOnFastAPI:
+    """The gate and the answer through a real FastAPI app, where there is one."""
+
+    @pytest.fixture
+    def http(self, monkeypatch):
+        fastapi = pytest.importorskip("fastapi")
+        testclient = pytest.importorskip("fastapi.testclient")
+        import mc_llm_conversation_api as conversation
+        import mc_plus_jobs as jobs
+
+        # install() starts the job lanes, threads that outlive a test and write into
+        # whatever data folder is current when they wake: never here.
+        monkeypatch.setattr(jobs, "start", lambda: None)
+        app = fastapi.FastAPI()
+        assert api.install(None, app) is True
+        methods = {method for route in app.routes if getattr(route, "path", "") == api.GUIDE_ROUTE
+                   for method in route.methods}
+        assert methods == {"GET"}
+        return testclient.TestClient(app), {conversation.HEADER: conversation.session_token()}
+
+    def test_without_the_pages_key_it_is_refused(self, http):
+        client, _key = http
+        assert client.get(api.GUIDE_ROUTE).status_code == 401
+
+    def test_with_it_the_guide_comes_back_as_written_and_uncached(self, http, monkeypatch):
+        client, key = http
+        offloaded = []
+        offload = api._offload
+
+        async def watched(function, *args):
+            offloaded.append(function)
+            return await offload(function, *args)
+
+        monkeypatch.setattr(api, "_offload", watched)
+        answered = client.get(api.GUIDE_ROUTE, headers=key)
+        assert answered.status_code == 200 and answered.headers["cache-control"] == "no-store"
+        assert answered.json() == {"ok": True, "text": GUIDE}
+        assert offloaded == [api.guide], "the file is read off the event loop"
+
+
+# ------------------------------------------------------------ what it says --
+
+
+class TestWhatTheGuideSays:
+    def test_it_has_a_title_an_introduction_and_its_sections(self):
+        lines = GUIDE.splitlines()
+        assert lines[0] == "# Learn Conversation+"
+        headings = [line[3:].strip() for line in lines if line.startswith("## ")]
+        assert len(headings) == len(set(headings)) >= 10
+        assert headings[0].startswith("Start here") and headings[-1] == "Questions"
+        parts = re.split(r"^## .*$", GUIDE, flags=re.M)
+        assert len(parts[0].split()) > 20, "a few words before the first section"
+        assert all(len(part.split()) > 10 for part in parts[1:]), "every section says something"
+        questions = re.split(r"^## Questions$", GUIDE, flags=re.M)[1]
+        assert len(re.findall(r"^### \S.*$", questions, flags=re.M)) >= 5, "a heading each"
+        assert not re.search(r"^#### ", GUIDE, flags=re.M), "no deeper than a question"
+
+    @pytest.mark.parametrize("where, label", LABELS, ids=[label for _, label in LABELS])
+    def test_every_label_it_names_is_one_the_page_draws(self, where, label):
+        assert label in FLAT, f"the guide does not name {label!r}"
+        assert '"' + label in decoded(SOURCES[where]), (
+            f"{SOURCES[where].name} draws no {label!r}: say the new word in the guide too")
+
+    def test_each_part_of_conversation_plus_is_in_it(self):
+        for words in ("Snapshot as macro", "reference to image", "ImageStitch", "MOSS-Image", "Krea 2",
+                      "MiniMax H3", "LTX 2.3", "LTX 2.5", "__wildcard__", "`1;0.5`", "`1,0.8,0.6`",
+                      "`1,0.8;0.7,0.5`", "up to four", "10 × 10", "▦", "Double tap", "Escape",
+                      "up to 8", "@image", "@video", "@media", "`@image.3`", "`@video.2.again`",
+                      "trimmer", "1 second to 1 minute", "first 20 seconds", "frames as pictures",
+                      "What Ada saw", "brings its prompt along", "Tap a message", "second press",
+                      "Settings → **WanGP**", "Each one after it writes a new prompt", "*3 of 17*",
+                      "**Shift + ← →**", "a thread at a time", "makes a branch",
+                      "**Model Chain: Forge Assistant**"):
+            assert words in FLAT, words
+
+    def test_the_waiting_lines_it_explains_are_the_ones_the_pages_show(self):
+        import mc_llm_cache_update as cache
+        import mc_llm_conversation_ops as ops
+        import mc_plus_jobs as jobs
+
+        import mc_llm_sessions as sessions
+
+        for line in (ops.CHECKING_TEXT, ops.DESCRIBING_TEXT, cache.RESTORE, cache.RESTORE_WAITING,
+                     cache.WAITING, sessions.RESTORING, ops.THINKING_TEXT, ops.PHASE_TEXT[ops.GENERATING]):
+            assert line in FLAT, line
+        for line in (jobs.REROLL_READING, jobs.REROLL_WRITING):
+            assert line.startswith("Re-rolling its prompt")
+        assert "*Re-rolling its prompt…*" in FLAT
+
+    def test_it_names_nothing_of_the_code(self):
+        for pattern in (r"\bmc_\w+", r"\w\.py\b", r"\w\.js\b", r"\bdocs/", "§", r"\bjavascript/",
+                        r"\blocalStorage\b", r"\w+\(\)", "CLAUDE"):
+            assert not re.search(pattern, GUIDE), pattern
+
+    def test_it_is_short_enough_to_read(self):
+        assert len(GUIDE.split()) < 3000
+
+    def test_its_sentences_are_short(self):
+        """Plain words, the user's: a sentence of more than 25 words is two sentences."""
+        prose = re.sub(r"```.*?```", " ", GUIDE, flags=re.S)
+        prose = re.sub(r"^(\||#).*$", " ", prose, flags=re.M)
+        flat = " ".join(prose.split())
+        sentences = [sentence for sentence in re.split(r"(?<=[.!?…])\s+(?=[A-Z*`\-\"])|\s-\s|(?<=;)\s", flat)
+                     if sentence.strip()]
+        longest = max(sentences, key=lambda sentence: len(sentence.split()))
+        assert len(longest.split()) <= 25, longest

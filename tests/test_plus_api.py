@@ -566,6 +566,26 @@ class TestTheJobs:
         assert api.output("j1", "two") is None and api.output("j1", 3) is None
 
 
+class TestTheGallery:
+    def test_a_characters_media_a_group_a_thread(self, monkeypatch):
+        import mc_llm_media
+
+        asked = []
+        monkeypatch.setattr(mc_llm_media, "gallery", lambda character: asked.append(character) or [
+            {"thread_id": "t1", "title": "Cats", "updated": 1, "items": []}])
+        assert api.gallery({"character": " Ada "}) == (200, {"ok": True, "groups": [
+            {"thread_id": "t1", "title": "Cats", "updated": 1, "items": []}]})
+        assert asked == ["Ada"]
+
+    def test_whose_gallery(self):
+        status, found = api.gallery({})
+        assert status == 400 and found["error"]["message"] == "Whose gallery?"
+
+    def test_it_is_a_route_of_its_own(self):
+        assert api.GALLERY_ROUTE in api.ROUTES
+        assert api.GALLERY_ROUTE == api.PREFIX + "/gallery"
+
+
 class TestTheRoutes:
     def test_where_the_other_routes_are(self):
         from pathlib import Path

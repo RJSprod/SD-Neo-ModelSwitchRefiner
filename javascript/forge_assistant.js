@@ -9821,7 +9821,8 @@
      * been answering the questions it asks about the reply. */
     function progressLine(view) {
         const operation = (view && view.operation) || {};
-        let line = operation.status || "Generating…";
+        // A reply's own word while the server has said none (docs/07 §72).
+        let line = operation.status || "Writing…";
         // A reading that says how far it has got says how long is left, and
         // its bar fills: no count beside it.
         if (!(view && view.writing) && operation.since && !operation.progress) {

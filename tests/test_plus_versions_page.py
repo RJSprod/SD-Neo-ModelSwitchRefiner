@@ -129,6 +129,40 @@ def test_again_shows_its_run_on_the_card_at_once(page):
     assert page.evaluate("$('.job-state').textContent") == "Queued"
 
 
+def counted(identifier, at, started):
+    """Run ``at`` of a count whose first is j1: started, or still waiting its turn."""
+    if started:
+        return run(identifier, at, count_of="j1", run=at, started=100.0 + at)
+    return job(id=identifier, call="j1", seq=at, count_of="j1", run=at, state="queued",
+               state_text="Queued", over=False, outputs=[], started=0.0)
+
+
+def test_a_counts_card_shows_its_newest_run_that_has_started(page):
+    # A count of four (docs/28 §27): every run on one card, waiting ones turned to by ‹ ›.
+    jobs = {"j1": run("j1", 1, started=100.0), "j2": counted("j2", 2, False),
+            "j3": counted("j3", 3, False), "j4": counted("j4", 4, False)}
+    shown(page, ["j1", "j2", "j3", "j4"], jobs)
+    assert [(card["job"], card["run"]) for card in page.evaluate(CARDS)] == [("j1", "Run 1 of 4")]
+    # The second starts: the card shows it, the two after it still waiting.
+    page.evaluate("""(j2) => { const plus = fake.view.conversation.plus; plus.jobs.j2 = j2;
+        setPlus(plus); }""", counted("j2", 2, True))
+    settle(page, 150)
+    assert [(card["job"], card["run"]) for card in page.evaluate(CARDS)] == [("j2", "Run 2 of 4")]
+    # A waiting run is there to turn to.
+    press_turn(page, "1")
+    assert page.evaluate(CARDS)[0]["job"] == "j3"
+    assert page.evaluate("$('.job-state').textContent") == "Queued"
+
+
+def test_a_count_cancelled_before_its_runs_started_shows_the_one_that_ran(page):
+    ended = dict(state="cancelled", state_text="Cancelled", over=True)
+    jobs = {"j1": run("j1", 1, started=100.0),
+            "j2": dict(counted("j2", 2, False), **ended), "j3": dict(counted("j3", 3, False), **ended)}
+    shown(page, ["j1", "j2", "j3"], jobs)
+
+    assert [(card["job"], card["run"]) for card in page.evaluate(CARDS)] == [("j1", "Run 1 of 3")]
+
+
 def media_box(page):
     return page.evaluate("""() => { const r = $('.job-media').getBoundingClientRect();
         return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
@@ -503,10 +537,11 @@ def test_the_scrubber_seeks_near_while_held_and_exactly_where_let_go(page):
         scrub.dispatchEvent(new Event('change')); return true; })()""")
     assert page.evaluate("window.sought") == [["near", 2], ["near", 4], ["exact", 4]]
     assert in_view(page, "root.querySelector('.time').textContent") == "0:04 / 0:08"
-    # And the keys: the arrows five seconds, held to the video's length.
-    page.keyboard.press("ArrowRight")
-    page.keyboard.press("ArrowLeft")
-    page.keyboard.press("ArrowLeft")
+    # And the keys: Shift with the arrows five seconds, held to the video's length
+    # (2026-12-11: the arrows alone move to the next or the one before).
+    page.keyboard.press("Shift+ArrowRight")
+    page.keyboard.press("Shift+ArrowLeft")
+    page.keyboard.press("Shift+ArrowLeft")
     assert page.evaluate("window.sought.slice(3)") == [["exact", 8], ["exact", 3], ["exact", 0]]
 
 

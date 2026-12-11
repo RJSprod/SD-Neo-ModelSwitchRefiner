@@ -1367,13 +1367,19 @@ def _branch(envelope: Envelope) -> dict:
 
 
 def _branch_from(store, key: Key, expected, index: int, operation_id: str,
-                 issued_at: str, digest: str):
+                 issued_at: str, digest: str, edit: str | None = None):
     """The shared half of every branching action. Returns the new conversation.
 
     Used by Branch from here, by mid-thread Regenerate, by Continue on an
     earlier reply and by Send again from here -- four buttons that used to be
     four pieces of nearly-identical code, one of which deleted the rest of the
     conversation (specification 6.3).
+
+    ``edit``: the words the branch's last message has instead of its own -- an
+    edited message of yours, sent again in a branch (Conversation+'s Edit,
+    2026-12-11: "If I edit my message ... a branch is created and I arrive at
+    that new branch. The old thread stays as is"). Written in the same write
+    that makes the branch, as the message's one version; its pictures stay.
     """
     source, raw = store_module.read(store, key)
     if source.damaged:
@@ -1393,8 +1399,15 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     made = Key(character=key.character, thread_id=identifier)
     receipt = Receipt(operation_id=operation_id, action=BRANCH, issued_at=issued_at,
                       payload_digest=digest, resulting_conversation=identifier)
-    committed = store_module.create(store, made,
-                                    lambda: source.branch(index, identifier), receipt=receipt)
+    def branch():
+        copy = source.branch(index, identifier)
+        if edit is not None and copy.messages:
+            edited = copy.messages[-1]
+            edited.versions = [edit]
+            edited.active = 0
+        return copy
+
+    committed = store_module.create(store, made, branch, receipt=receipt)
     # A branch carries on from here, and the emotion the replies were being
     # written in is part of what "here" is -- as the response prefix is, and as
     # the settings they were sampled with are.
