@@ -16239,6 +16239,115 @@ div.form > div.mc-lv-launch {
     background: var(--background-fill-primary, transparent);
 }
 
+/* -- Threads…: the room's threads on the pop-over (docs/28 §35) ---------------- */
+
+.mc-sheet-plus .mc-plus-threads-bar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-bottom: 10px;
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-threads-find,
+.mc-sheet-plus .mc-plus-thread-title {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 36px;
+    margin: 0;
+    padding: 6px 10px;
+    font: inherit;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--input-background-fill, transparent);
+    color: inherit;
+}
+.mc-sheet-plus .mc-plus-threads {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.mc-sheet-plus .mc-plus-thread {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 6px 8px;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--background-fill-secondary, transparent);
+}
+/* The thread the room is on: an edge of the accent, and *Open now* in its line. */
+.mc-sheet-plus .mc-plus-thread[aria-current="true"] {
+    border-color: var(--color-accent, currentColor);
+    box-shadow: inset 3px 0 0 var(--color-accent, currentColor);
+}
+.mc-sheet-plus .mc-plus-thread-words {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1 1 10em;
+    min-width: 0;
+}
+.mc-sheet-plus .mc-plus-thread-open {
+    align-self: flex-start;
+    max-width: 100%;
+    min-height: 30px;
+    margin: 0;
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    overflow-wrap: anywhere;
+    color: inherit;
+    cursor: pointer;
+    border: 0;
+    background: none;
+}
+.mc-sheet-plus .mc-plus-thread-when {
+    font-size: 0.85em;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-thread-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-left: auto;
+}
+.mc-sheet-plus .mc-plus-thread-star,
+.mc-sheet-plus .mc-plus-thread-acts button {
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--button-secondary-text-color, inherit);
+    cursor: pointer;
+}
+/* The star, drawn: filled and in the accent while the thread is a favourite. */
+.mc-sheet-plus .mc-plus-thread-star {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 36px;
+    padding: 0;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-thread-star[aria-pressed="true"] { color: var(--color-accent, currentColor); }
+.mc-sheet-plus .mc-plus-thread-delete[data-armed="1"] {
+    color: var(--color-orange-600, currentColor);
+    border-color: var(--color-orange-600, currentColor);
+}
+/* A row whose change is on its way, and a Save with nothing typed. */
+.mc-sheet-plus .mc-plus-thread button[aria-disabled="true"],
+.mc-sheet-plus .mc-plus-thread-acts button:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
 /* -- the Gallery: every picture and video of a character's Conversation+ threads,
    a group a thread (docs/28 §31) ----------------------------------------------- */
 

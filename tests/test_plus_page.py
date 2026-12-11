@@ -356,7 +356,13 @@ def test_a_reply_shows_its_calls_by_name_and_a_card_for_each_job(page):
                 what: card.querySelector(".job-what").textContent,
                 state: card.querySelector(".job-state").textContent,
                 src: card.querySelector(".job-out img").getAttribute("src"),
-                caption: card.querySelector(".job-out figcaption").textContent,
+                // No words under it (2026-12-11, docs/28 §35): its number is said
+                // where it takes no room.
+                caption: !!card.querySelector(".job-out figcaption"),
+                title: card.querySelector(".job-out").title,
+                alt: card.querySelector(".job-out img").alt,
+                tall: card.querySelector(".job-out").getBoundingClientRect().height
+                    - card.querySelector(".job-frame").getBoundingClientRect().height,
                 acts: [...card.querySelectorAll(".job-act")].map((b) => b.textContent),
                 asked: calls.filter((c) => c[0] === "picture").map((c) => c[1])}; }""")
 
@@ -368,7 +374,8 @@ def test_a_reply_shows_its_calls_by_name_and_a_card_for_each_job(page):
     assert found["what"] == "Krea 2 · New picture"
     assert found["state"] == "Done"
     assert found["src"] == GIF
-    assert found["caption"] == "@image.3"
+    assert found["caption"] is False and found["title"] == found["alt"] == "@image.3"
+    assert abs(found["tall"]) < 1, "the picture is all of its figure: nothing under it"
     # A finished card whose prompt the model wrote can re-roll it (docs/28 §24).
     assert found["acts"] == ["Again", "Re-roll prompt"]
     assert found["asked"] == ["/model-chain/conversation/v2/plus/output/j1/1"]

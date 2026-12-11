@@ -435,6 +435,115 @@ class TestThreads:
         assert outcome["error"]["code"] == service.THREAD_BUSY
 
 
+class TestFavourites:
+    """A thread's star, as Conversation+'s Threads sheet sets it (docs/28 §35): kept beside
+    the chats where LLM Studio keeps its own, against no revision, and changing none."""
+
+    @staticmethod
+    def star(conversation, favourite, operation_id="op-star"):
+        return service.submit(envelope("set_favourite", conversation, revision=None,
+                                       operation_id=operation_id, payload={"favourite": favourite}))
+
+    def test_it_stars_a_thread_and_takes_the_star_off_again(self, chats, conversation, monkeypatch):
+        path = chats.path_for("Ada", conversation.identifier)
+        before, token = path.read_bytes(), token_for(conversation)
+        published = []
+        monkeypatch.setattr(service, "publish",
+                            lambda kind, key=None, **payload: published.append((kind, key, payload)))
+
+        outcome = self.star(conversation, True)
+
+        assert outcome["ok"] is True and outcome["favourite"] is True
+        assert outcome["revision"] == token, "the thread's revision is answered back unchanged"
+        assert chats.pinned("Ada") == [conversation.identifier]
+        assert [thread["pinned"] for thread in service.threads("Ada")] == [True]
+        assert path.read_bytes() == before, "nothing is written in the thread"
+        assert published == [(service.CONVERSATION_CHANGED, store_module.key_of(conversation),
+                              {"revision": token, "kind_detail": "favourite"})]
+
+        outcome = self.star(conversation, False, operation_id="op-unstar")
+
+        assert outcome["ok"] is True and outcome["favourite"] is False
+        assert chats.pinned("Ada") == []
+        assert path.read_bytes() == before
+
+    def test_it_is_refused_by_no_reply_being_written(self, chats, conversation):
+        store_module.claim(chats, store_module.key_of(conversation), "op-running")
+
+        outcome = self.star(conversation, True)
+
+        assert outcome["ok"] is True
+        assert chats.pinned("Ada") == [conversation.identifier]
+
+    def test_the_star_is_said_as_true_or_false(self, chats, conversation):
+        for at, wrong in enumerate(("yes", 1, None)):
+            outcome = self.star(conversation, wrong, operation_id=f"op-{at}")
+            assert outcome["error"]["code"] == service.INVALID_INPUT, wrong
+        unsaid = service.submit(envelope("set_favourite", conversation, revision=None,
+                                         operation_id="op-unsaid"))
+        assert unsaid["error"]["code"] == service.INVALID_INPUT
+        assert chats.pinned("Ada") == []
+
+    def test_two_stars_pressed_together_are_both_kept(self, chats, conversation, monkeypatch):
+        """The stars are one file a character, read and written again whole: two presses
+        close together, each slow to write, keep both stars and lose neither."""
+        import threading
+        import time
+
+        import prompt_master.chat.history as history
+        from prompt_master.chat.history import ASSISTANT, USER
+
+        other = chats.new("Ada")
+        other.append(USER, "ask")
+        other.append(ASSISTANT, "reply")
+        chats.save(other)
+        write = history.atomic_write_json
+
+        def slow(path, data):
+            time.sleep(0.15)
+            return write(path, data)
+
+        monkeypatch.setattr(history, "atomic_write_json", slow)
+        outcomes = []
+
+        def press(found, n):
+            outcomes.append(self.star(found, True, operation_id=f"op-together-{n}"))
+
+        pressed = [threading.Thread(target=press, args=(found, n))
+                   for n, found in enumerate((conversation, other))]
+        for thread in pressed:
+            thread.start()
+        for thread in pressed:
+            thread.join(10)
+        assert [outcome["ok"] for outcome in outcomes] == [True, True]
+        assert sorted(chats.pinned("Ada")) == sorted([conversation.identifier, other.identifier])
+
+    def test_a_thread_that_is_gone_is_starred_nowhere(self, chats, conversation):
+        chats.delete("Ada", conversation.identifier)
+
+        outcome = self.star(conversation, True)
+
+        assert outcome["error"]["code"] == service.NOT_FOUND
+        assert chats.pinned("Ada") == []
+
+    def test_a_star_that_cannot_be_saved_says_so_and_the_log_names_no_path(self, chats, conversation,
+                                                                          monkeypatch, caplog, store):
+        from prompt_master.chat.history import ChatStore
+
+        def refused(self, character, identifier, on):
+            raise OSError(f"cannot write {store / 'chats' / '.pins.json'}")
+
+        monkeypatch.setattr(ChatStore, "set_pinned", refused)
+        with caplog.at_level("WARNING", logger="model_chain"):
+            outcome = self.star(conversation, True)
+
+        assert outcome["error"]["code"] == service.SAVE_FAILED
+        assert outcome["error"]["message"] == "The star could not be saved."
+        said = [record.getMessage() for record in caplog.records]
+        assert [line.split("]: ", 1)[-1] for line in said] == ["a thread's star could not be saved"]
+        assert not any(str(store) in line for line in said)
+
+
 class TestSnapshots:
     def test_a_snapshot_carries_no_filesystem_path(self, chats, conversation):
         from prompt_master.chat.history import Message

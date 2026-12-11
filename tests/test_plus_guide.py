@@ -53,6 +53,8 @@ LABELS = (
     ("room", "Retry"), ("room", "Branch and send"), ("room", "Aa"),
     # The Gallery.
     ("room", "Gallery"), ("room", "Per row"), ("room", "Open thread"), ("room", "Clip"),
+    # Threads…: the room's threads, found, opened, starred, renamed and deleted.
+    ("room", "Threads…"), ("room", "Open now"), ("room", "Rename"),
     # The @ list and videos.
     ("media", "List"), ("media", "Grid"), ("media", "Video descriptions…"),
     ("trimmer", "Watch it again"), ("setup", "Install ffmpeg"),
@@ -180,7 +182,8 @@ class TestWhatTheGuideSays:
                       "What Ada saw", "brings its prompt along", "Tap a message", "second press",
                       "Settings → **WanGP**", "Each one after it writes a new prompt", "*3 of 17*",
                       "**Shift + ← →**", "a thread at a time", "makes a branch",
-                      "**Model Chain: Forge Assistant**"):
+                      "**Model Chain: Forge Assistant**", "have no names under them",
+                      "starred threads first", "needs a second press"):
             assert words in FLAT, words
 
     def test_the_waiting_lines_it_explains_are_the_ones_the_pages_show(self):
