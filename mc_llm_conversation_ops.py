@@ -81,9 +81,9 @@ THINKING_TEXT = "Thinking…"
 
 PHASE_TEXT = {
     ACCEPTED: "Starting…",
-    WAITING: "Waiting for resources…",
+    WAITING: "Waiting for its turn…",
     PREPARING: "Preparing model…",
-    GENERATING: "Generating…",
+    GENERATING: "Writing…",
     SAVING: "Saving…",
     COMPLETED: "Reply complete.",
     STOPPING: "Stopping…",
@@ -2337,6 +2337,7 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
     nothing when the choice was the model's is followed by the check
     (:func:`_plus_check`). Any other reply is saved as it was written."""
     plan["plus_calls"], plan["plus_ids"], plan["plus_said"] = [], [], ""
+    plan["plus_runs"] = {}
     plus = plan.get("plus") or {}
     if not plus.get("plus"):
         return whole
@@ -2360,6 +2361,9 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                     said.append(checked)
         plan["plus_calls"] = found
         plan["plus_ids"] = [mc_plus_jobs.new_id() for _ in found]
+        # The bar's Count, a run each with the prompt re-rolled after the first: kept with
+        # the reply as its calls' own ids are (2026-12-11: "Count re-rolls the prompt").
+        plan["plus_runs"] = mc_plus_jobs.count_runs(operation.key, found, plan["plus_ids"])
         plan["plus_said"] = " ".join(said)
         return settled
     except Exception:
@@ -2525,7 +2529,8 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
                 break
         mc_plus_jobs.create(operation.key, plan["plus_calls"], plan["plus_ids"],
                             named=(plan.get("plus") or {}).get("named") or (),
-                            ask_first=settings["ask_first"], given=given)
+                            ask_first=settings["ask_first"], given=given,
+                            runs=plan.get("plus_runs") or {})
     except Exception:
         logger.warning("Model Chain: a Conversation+ reply's jobs could not be made",
                        exc_info=True)
@@ -2704,7 +2709,8 @@ def _commit(operation: Operation, plan: dict, whole: str) -> int:
         if plan.get("plus_ids"):
             import mc_plus
 
-            mc_plus.keep_jobs(conversation, whole, plan["plus_ids"])
+            mc_plus.keep_jobs(conversation, whole, list(plan["plus_ids"]) + [
+                run for runs in (plan.get("plus_runs") or {}).values() for run in runs])
         if plan.get("plus_said"):
             import mc_plus
 

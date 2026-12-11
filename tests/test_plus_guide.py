@@ -47,8 +47,11 @@ LABELS = (
     ("room", "Run"), ("room", "Not now"), ("room", "Cancel"), ("room", "Again"),
     ("room", "Re-roll prompt"), ("room", "In view"), ("room", "⬇ Download"), ("room", "⬇ Folder"),
     ("room", "💾 Save"), ("room", "Changed: "), ("room", "Hide controls"),
-    # A tapped message.
+    # A tapped message, Edit's branch, and the room's text sizes.
     ("room", "Continue"), ("room", "Branch"), ("room", "Copy"), ("room", "Delete from here"),
+    ("room", "Retry"), ("room", "Branch and send"), ("room", "Aa"),
+    # The Gallery.
+    ("room", "Gallery"), ("room", "Per row"), ("room", "Open thread"), ("room", "Clip"),
     # The @ list and videos.
     ("media", "List"), ("media", "Grid"), ("media", "Video descriptions…"),
     ("trimmer", "Watch it again"), ("setup", "Install ffmpeg"),
@@ -174,7 +177,9 @@ class TestWhatTheGuideSays:
                       "up to 8", "@image", "@video", "@media", "`@image.3`", "`@video.2.again`",
                       "trimmer", "1 second to 1 minute", "first 20 seconds", "frames as pictures",
                       "What Ada saw", "brings its prompt along", "Tap a message", "second press",
-                      "Settings → **WanGP**"):
+                      "Settings → **WanGP**", "Each one after it writes a new prompt", "*3 of 17*",
+                      "**Shift + ← →**", "a thread at a time", "makes a branch",
+                      "**Model Chain: Forge Assistant**"):
             assert words in FLAT, words
 
     def test_the_waiting_lines_it_explains_are_the_ones_the_pages_show(self):
@@ -182,8 +187,10 @@ class TestWhatTheGuideSays:
         import mc_llm_conversation_ops as ops
         import mc_plus_jobs as jobs
 
+        import mc_llm_sessions as sessions
+
         for line in (ops.CHECKING_TEXT, ops.DESCRIBING_TEXT, cache.RESTORE, cache.RESTORE_WAITING,
-                     cache.WAITING):
+                     cache.WAITING, sessions.RESTORING, ops.THINKING_TEXT, ops.PHASE_TEXT[ops.GENERATING]):
             assert line in FLAT, line
         for line in (jobs.REROLL_READING, jobs.REROLL_WRITING):
             assert line.startswith("Re-rolling its prompt")

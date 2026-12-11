@@ -843,7 +843,7 @@ class TestLLMStudiosLines:
 
         states = [{"phase": ops.PREPARING, "status": f"{WAITING} {HALFWAY_SAID}",
                    "progress": HALFWAY_VIEW, "generated_text": ""},
-                  {"phase": ops.GENERATING, "status": "Generating…", "progress": None,
+                  {"phase": ops.GENERATING, "status": "Writing…", "progress": None,
                    "generated_text": "Oh"},
                   {"phase": ops.COMPLETED, "status": "Reply complete.", "generated_text": "Oh"}]
         monkeypatch.setattr(ops, "listen", lambda operation_id, *args, **kwargs: iter(states))

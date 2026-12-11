@@ -115,6 +115,9 @@ many of its LoRAs are scheduled.
 - **Pin:** one macro used for every message in this thread.
 - **Batch** (size × count): how many pictures each Forge macro makes, up to
   10 × 10. WanGP makes one video a run.
+- A count above 1 makes that many runs, all on one card. The first uses the
+  model's prompt. Each one after it writes a new prompt. Swipe through them.
+- A macro with a fixed prompt makes its whole count at once.
 
 ## The cards
 
@@ -139,10 +142,25 @@ Each macro that runs is a card under the reply.
 
 - **Double tap** a picture or a video to see it full screen. Double tap again,
   or press **✕** or **Escape**, to leave.
+- **Swipe**, press **← →**, or press **‹ ›** to move to the next or the one
+  before. It goes through every picture and video in the chat, in order. The
+  corner says where you are, like *3 of 17*.
 - A video in full screen plays or pauses with a tap. Its bar has a scrubber and
   the sound. **Hide controls** puts the bar away.
-- Keys for a video: **Space** plays or pauses, **← →** jump five seconds, **M**
-  mutes.
+- Keys for a video: **Space** plays or pauses, **Shift + ← →** jump five
+  seconds, **M** mutes.
+
+## The Gallery
+
+- **Gallery**, beside **New thread** and **Macros…**, shows every picture and
+  video of your Conversation+ threads, a thread at a time.
+- **Per row** sets how many show in a row. Your choice is kept.
+- A video shows its first frame and **▶**. Tap it to play it right there. Tap
+  again to pause.
+- A video you attached shows **Clip**. It shows its first frame.
+- Tap a picture, or double tap anything, to see it full screen. Swipe or press
+  **← →** to move through the whole Gallery. **Escape** takes you back to it.
+- **Open thread** takes you to that thread.
 
 ## Pictures and videos in your message
 
@@ -180,8 +198,23 @@ Each macro that runs is a card under the reply.
   Conversation+ thread.
 - In the Forge Assistant's panel, **⋯** → **Conversation+** turns the open thread
   on or off.
-- **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete from
-  here. The two deletes need a second press.
+- **Tap a message** for its buttons. A reply has Retry, Continue, Branch, New
+  thread, Copy, Delete and Delete from here. Yours has Edit and the same, without
+  Retry and Continue. The two deletes need a second press.
+- **Retry** writes the newest reply again, in its place. **‹ ›** under it turns
+  between the old and the new. On an earlier reply, Retry makes a branch.
+- A reply written again runs its macros again.
+- **Edit** your message to change its words. A note says this makes a branch.
+  **Branch and send** makes a new thread with your new words and a new reply.
+  The old thread stays as it is.
+
+## Reading size
+
+- Conversation+ is as wide as the Conversation tab. It follows the same
+  settings: Settings → **Model Chain: Forge Assistant**. There you set the width,
+  how wide a message may be, the text size and the spacing.
+- **Aa**, beside the paperclip, sets the size of the messages and of what you
+  type, for Conversation+ alone.
 
 ## What the waiting messages mean
 
@@ -194,6 +227,11 @@ Each macro that runs is a card under the reply.
 - *Describing the video…*: the model is writing down what it saw.
 - *Waiting for the cache update…*: the chat's memory is being brought up to date
   first.
+- *Loading* a model *onto* your card: the model is being started. This can take
+  a minute.
+- *Restoring this conversation's saved cache…*: the chat's memory is being read
+  back from disk, so the chat does not have to be read again.
+- *Thinking…*, then *Writing…*: the model is thinking, then writing its reply.
 
 ## Questions
 

@@ -5056,6 +5056,16 @@ says the same and draws the same bar along its foot. Asking for the reports
 costs the reading nothing: they come in the stream the reply already uses, one
 after each batch llama-server reads.
 
+**Each step is named** (2026-12-11). A reply's status line says what it is doing:
+*Loading Qwen4 35B-A3B onto the NVIDIA GeForce RTX 5090…* when its model has to be
+started (*Loading Qwen4 35B-A3B…* on the processor), *Restoring this conversation's
+saved cache…* while a saved cache is read back, *Reading the conversation…* with how
+far, *Waiting for its turn…* behind another job (*Waiting for resources…* until
+now), *Thinking…* at a thinking reply's first thought and *Writing…* from its first
+word (*Generating…* until now). The writers', Prompt
+Studio's and Krea's *Starting llama-server…*, and the waits for image generation,
+keep their words, which Krea's progress reads ([docs/07 §72](docs/07-llm-studio.md)).
+
 ### Conversation+
 
 Conversation+ (2026-12-09) is a conversation in which the model makes pictures
@@ -5234,11 +5244,35 @@ a thread that becomes one -- a message named a macro, or the ⋯ menu turned it 
 moves to Conversation+'s list. Conversation+ opens on the thread you last had open
 there for the character, else on its newest, else it offers **New thread**.
 
-**A message's actions.** Tap a message in Conversation+ for its row: **Continue** (a
-reply; an earlier one is carried on in a branch of its own), **Branch** (a new
-thread of everything up to it), **New thread**, **Copy**, **Delete** and **Delete
-from here**. The two deletes ask for a second press within three seconds (*Delete 2?
-Press again*). Branch, and Continue on an earlier reply, open the new thread.
+**As wide as the conversation** (2026-12-11). Conversation+ is drawn in the
+Conversation tab's column, with its bubble width, text size and density, all from
+Forge's Settings → **Model Chain: Forge Assistant**. *Compact* density, which until
+now changed nothing, puts less room between messages and inside them, in the tab,
+the panel and Conversation+ alike. **Aa** in Conversation+'s composer has its own
+**Messages** and **Typing** sliders, 12 to 40 pixels, kept by this browser
+([docs/28 §29](docs/28-conversation-plus.md)).
+
+**A message's actions.** Tap a message in Conversation+ for its row: **Retry** and
+**Continue** on a reply (an earlier reply is carried on in a branch of its own),
+**Edit** on a message of yours, then **Branch** (a new thread of everything up to
+it), **New thread**, **Copy**, **Delete** and **Delete from here**. The two deletes
+ask for a second press within three seconds (*Delete 2? Press again*). Branch, and
+Continue on an earlier reply, open the new thread.
+
+**Edit makes a branch** (2026-12-11: "If I edit my message, then I should see a
+pop-up or something that instructs me that this could cause a branch. And if I
+agree, then a branch is created and I arrive at that new branch. The old thread
+stays as is."). Edit opens the message editor with your words and, above them,
+*Editing makes a branch: a new thread with everything before this message, your
+message with these words, and a new reply. This thread stays as it is.* **Branch
+and send** makes that branch, sends your new words in it and takes you there;
+Cancel leaves everything as it was. Words left as they were, or no words and no
+picture, keep the editor open with the reason.
+
+**Retry** writes a reply again. The newest is written again where it is, and the
+one it replaced is kept behind ‹ › under the reply (*1 / 2*); an earlier reply is
+written again in a branch of its own, which opens. A retried reply's macros run
+again ([docs/28 §30](docs/28-conversation-plus.md)).
 
 **Again's runs, on one card.** Again does not add a card: the new run is another run
 of the same card, which shows the newest and says *Run 2 of 3* between ‹ and ›.
@@ -5287,6 +5321,18 @@ are the batch's alone -- the grid Forge can put in front of them, and anything a
 script adds after them, are left out -- and they are numbered in a row, which the
 model reads as one range: *[@image.5 to @image.12 made by @krea.cat]*.
 
+**Count re-rolls the prompt** (2026-12-11). Where the model writes a Forge macro's
+prompt, Batch count is that many runs on one card: the first with the prompt the
+reply wrote, and each after it with the prompt re-rolled -- written again, with a
+seed of its own, as Re-roll prompt does (below) -- each a batch of Batch size. Swipe
+the card, or press ‹ ›, to go from one to another; it shows the newest that has
+started. They run one after another, every run of a call before the next call.
+Under Ask first they wait with their call, and Run runs as many as the bar says
+then; Not now ends them all, and Cancel on a run ends the ones after it that have
+not started. Again makes as many runs again. A fixed prompt has nothing to re-roll,
+so its count stays Forge's own Batch count, as above
+([docs/28 §27](docs/28-conversation-plus.md)).
+
 **LoRA schedules in a WanGP macro** (2026-12-10). A WanGP macro keeps each LoRA's
 strength as WanGP writes it: one number, a strength a guidance phase (`1;0.5`), one a
 step (`1,0.8,0.6`), one a step in each phase (`1,0.8;0.7,0.5`), or branches with `:`
@@ -5328,13 +5374,28 @@ Forge's Save folder (Settings → Paths for saving). A video has the first alone
 picture is saved as `<macro>-<job>-1.png`, a video under WanGP's name, and nothing
 is ever written over another file.
 
-**Full screen.** Double tap a picture or a video -- a card's, or a message's picture
-in the WanGP studio -- to see it alone, on the browser's full screen where it allows
-one, and double tap again, press ✕ or Escape to leave. A video there plays and pauses
-by a tap, with Play/Pause, a scrubber, the time and the sound in a bar, and **Hide
-controls** / **Show controls** to put the bar away or back, which the browser
-remembers; ← → move five seconds. On a card, a tap plays or pauses its video, and
-its own controls along its foot are its own.
+**Full screen.** Double tap a picture or a video -- a card's, a picture of yours, or
+a message's picture in the WanGP studio -- to see it alone, on the browser's full
+screen where it allows one, and double tap again, press ✕ or Escape to leave. It
+moves through every picture and video in the conversation, in its order
+(2026-12-11): swipe, press ← or → (a remote's D-pad too), or press ‹ › on the
+screen, and *3 of 17* in the corner says where you are. A video there plays and
+pauses by a tap, with Play/Pause, a scrubber, the time and the sound in a bar, and
+**Hide controls** / **Show controls** to put the bar away or back, which the browser
+remembers; Shift with ← → moves five seconds (the arrows alone used to). On a card,
+a tap plays or pauses its video, and its own controls along its foot are its own
+([docs/28 §28](docs/28-conversation-plus.md)).
+
+**The Gallery** (2026-12-11). **Gallery**, beside New thread and Macros…, shows every
+picture and video of the character's Conversation+ threads, a group a thread: the
+newest thread first, and each thread's oldest first. A group's head says its title,
+how many pictures and videos it has, and **Open thread**, which takes you to it. A
+video is its first frame marked ▶, and a clip of yours is marked *Clip*. **Per row**
+sets how many tiles a row holds, 1 to 10, as the Clipboard's does, and this browser
+keeps it. Tap a video to play it in its tile and again to pause it; tap anything
+else, or double tap anything, for full screen, which moves through the whole Gallery
+with the same controls as every video. Escape, ✕ or a double tap leaves full screen,
+and the Gallery is still there under it ([docs/28 §31](docs/28-conversation-plus.md)).
 
 **Reference to image: ImageStitch and the model's reference setting.** Forge reads
 ImageStitch's picture -- and on Img2Img makes its picture the edit's reference

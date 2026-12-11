@@ -33,6 +33,9 @@ wrote into it), each a request and its answer -- nothing is held open
                                             or ``forge`` (Forge's Save folder)
     GET    {PREFIX}/guide                   Learn's guide, ``guides/conversation-plus.md``,
                                             as written: ``{ok, text}``
+    GET    {PREFIX}/gallery?character       the Gallery: every picture and video of the
+                                            character's Conversation+ threads, a group a
+                                            thread (``mc_llm_media.gallery``)
 
 What blocks -- a file read, a snapshot that waits for its values -- runs off the event
 loop. Nothing here logs a prompt, a value or a path.
@@ -69,8 +72,9 @@ JOB_ROUTE = f"{PREFIX}/jobs/{{job}}/{{action}}"
 OUTPUT_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}"
 SAVE_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}/save"
 GUIDE_ROUTE = f"{PREFIX}/guide"
+GALLERY_ROUTE = f"{PREFIX}/gallery"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
-          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE)
+          JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -462,6 +466,17 @@ def threads(query: dict) -> tuple:
     return 200, {"ok": True, "threads": ids, "listed": listed}
 
 
+def gallery(query: dict) -> tuple:
+    """Every picture and video of a character's Conversation+ threads, a group a thread
+    (:func:`mc_llm_media.gallery`): the room's Gallery."""
+    import mc_llm_media
+
+    character = str(query.get("character") or "").strip()
+    if not character:
+        return _error("Whose gallery?")
+    return 200, {"ok": True, "groups": mc_llm_media.gallery(character)}
+
+
 # ------------------------------------------------------------------ the jobs --
 
 
@@ -683,6 +698,12 @@ def install(_demo=None, app=None) -> bool:
             return refused
         return answered(await _offload(guide))
 
+    async def gallery_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(gallery, dict(request.query_params)))
+
     try:
         for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
                                        (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
@@ -693,7 +714,8 @@ def install(_demo=None, app=None) -> bool:
                                        (JOB_ROUTE, job_route, ["POST"]),
                                        (OUTPUT_ROUTE, output_route, ["GET"]),
                                        (SAVE_ROUTE, save_route, ["POST"]),
-                                       (GUIDE_ROUTE, guide_route, ["GET"])):
+                                       (GUIDE_ROUTE, guide_route, ["GET"]),
+                                       (GALLERY_ROUTE, gallery_route, ["GET"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:

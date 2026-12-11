@@ -280,7 +280,7 @@ def test_a_replys_thinking_is_in_its_box_and_kept_open_when_the_reply_is_drawn_a
 
 def test_a_reply_being_written_shows_its_thinking_live_as_the_reader_last_left_a_box(page):
     page.evaluate("""() => { localStorage.setItem('forge-assistant:thinking-open', 'open');
-        fake.view.operation = {id: "op1", terminal: false, status: "Generating…", text: "",
+        fake.view.operation = {id: "op1", terminal: false, status: "Writing…", text: "",
                                thinking: "Hmm, a hare.", since: Date.now()};
         openStudio(); }""")
     found = page.evaluate("""() => { const bubbles = root().querySelectorAll(".bubble.reply");
@@ -433,7 +433,7 @@ def test_a_model_that_cannot_see_is_sent_no_picture_and_told_so(page):
 
 
 def test_enter_never_stops_a_reply_and_stop_is_the_buttons(page):
-    page.evaluate("""() => { fake.view.operation = {id: "op1", terminal: false, status: "Generating…",
+    page.evaluate("""() => { fake.view.operation = {id: "op1", terminal: false, status: "Writing…",
                                                    text: "partial", since: Date.now()};
         openStudio(); }""")
     frame(page).locator(".input").fill("next")

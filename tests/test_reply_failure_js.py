@@ -232,7 +232,7 @@ class TestTheUnansweredMessage:
             store._expecting = 1;
             const sending = seen().unanswered;
             store._expecting = 0;
-            event("operation_phase", {phase: "generating", status: "Generating…"},
+            event("operation_phase", {phase: "generating", status: "Writing…"},
                   {operation_id: "op-1", operation_seq: 1});
             console.log(JSON.stringify({sending, writing: seen().unanswered}));
         """)

@@ -599,9 +599,15 @@ def let_go(found: Found | None) -> None:
 # ------------------------------------------------------------- the list --
 
 
-def listing(key) -> list:
+def listing(key, most: int = MOST_LISTED) -> list:
     """The thread's pictures and videos as the page lists them, newest first:
-    ``{name, kind, number, label, thumb, seconds, span, tokens, described, cut}``.
+    ``{name, kind, number, label, thumb, seconds, span, tokens, described, cut, url,
+    tile, playable}``, at most ``most``.
+
+    ``url`` is what a full view shows, ``tile`` a small copy for a gallery's tile (a
+    video's first frame), and ``playable`` whether ``url`` is a video a browser plays:
+    one a macro made. A clip of yours is kept for the model as frames two a second,
+    which no browser plays, and shows as its first frame.
 
     ``thumb`` is a route the page asks with the conversation's key: a picture of
     yours (``mc_llm_attachments.serving_url``), a picture a macro made (its card's
@@ -630,7 +636,7 @@ def listing(key) -> list:
         if held is None:
             held = {"name": name, "kind": kind, "number": number, "label": "", "thumb": "",
                     "seconds": 0.0, "span": "", "tokens": 0, "described": None, "cut": False,
-                    "order": order}
+                    "url": "", "tile": "", "playable": False, "order": order}
             items[name] = held
         held["order"] = max(held["order"], order)
         for field_name, value in shown.items():
@@ -646,16 +652,18 @@ def listing(key) -> list:
                     continue
                 found = described_for(character, record)
                 served = mc_llm_attachments.serving_url(record)
-                put(VIDEO, number, index, label="Your video",
-                    thumb=served + "?first=1" if served else "", seconds=meta.get("seconds"),
+                first = served + "?first=1" if served else ""
+                put(VIDEO, number, index, label="Your video", thumb=first, url=first, tile=first,
+                    seconds=meta.get("seconds"),
                     span=_span(meta), tokens=int(meta.get("tokens") or 0), cut=True,
                     described=_described_view(found))
             else:
                 number = pictures.get(record)
                 if not number:
                     continue
-                put(IMAGE, number, index, label="Your picture",
-                    thumb=mc_llm_attachments.serving_url(record))
+                served = mc_llm_attachments.serving_url(record)
+                put(IMAGE, number, index, label="Your picture", thumb=served, url=served,
+                    tile=served)
     replies = _replies_of(conversation)
     for job in mc_plus_jobs.for_thread(key):
         order = replies.get(str(job.get("id") or ""), len(messages))
@@ -666,16 +674,56 @@ def listing(key) -> list:
             kind = IMAGE if output.get("kind") == "image" else VIDEO
             url = str(output.get("url") or "")
             # A video's thumbnail is its first frame: its card's small copy.
-            put(kind, number, order, thumb=url if kind == IMAGE else (
-                url + ("&" if "?" in url else "?") + "small=1" if url else ""))
-            # What a macro made says so, though a message of yours sent it again.
-            items[f"{kind}.{number}"]["label"] = "Made by @" + str(job.get("macro") or "a macro")
+            small = url + ("&" if "?" in url else "?") + "small=1" if url else ""
+            put(kind, number, order, thumb=url if kind == IMAGE else small)
+            # What a macro made says so, though a message of yours sent it again; and
+            # it is shown from what the macro made -- a video as itself, never the
+            # frames a message of yours carried it to the model as.
+            made = items[f"{kind}.{number}"]
+            made["label"] = "Made by @" + str(job.get("macro") or "a macro")
+            if url:
+                made.update(url=url, tile=small, playable=kind == VIDEO)
     shown = sorted(items.values(), key=lambda item: (-item["order"], -item["number"]))
     for item in shown:
         item.pop("order", None)
         if not item["label"]:
             item["label"] = "Your video" if item["kind"] == VIDEO else "Your picture"
-    return shown[:MOST_LISTED]
+    return shown[:most]
+
+
+GALLERY_MOST = 400
+"""The most of one thread's pictures and videos a gallery shows: its newest."""
+
+
+def gallery(character) -> list:
+    """Every picture and video of ``character``'s Conversation+ threads, a group a
+    thread (2026-12-11: "a media gallery view for all the media grouped by its
+    thread"): ``[{thread_id, title, updated, items}]``, the threads newest first as
+    the room lists them, and each one's media in the order they came, oldest first --
+    :func:`listing`'s items. A thread with none is left out, and so is one that
+    cannot be read."""
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
+    import mc_plus
+
+    character = str(character or "").strip()
+    mine = set(mc_plus.threads_of(character))
+    groups = []
+    for thread in service.threads(character):
+        thread_id = str(thread.get("thread_id") or "")
+        if thread_id not in mine:
+            continue
+        try:
+            items = listing(store_module.Key(character=character, thread_id=thread_id),
+                            most=GALLERY_MOST)
+        except Exception:
+            logger.debug("Model Chain: a thread's pictures could not be listed for the gallery",
+                         exc_info=True)
+            continue
+        if items:
+            groups.append({"thread_id": thread_id, "title": str(thread.get("title") or ""),
+                           "updated": thread.get("updated") or 0, "items": items[::-1]})
+    return groups
 
 
 def _replies_of(conversation) -> dict:

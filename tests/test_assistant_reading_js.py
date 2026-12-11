@@ -47,14 +47,14 @@ class TestTheStoreKeepsAReplysReading:
             event("operation_phase", {{phase: "preparing", status: {json.dumps(SAID)},
                                        progress: VIEW}}, {{operation_id: "op-1", operation_seq: 1}});
             const during = store.snapshot().operation;
-            event("operation_phase", {{phase: "generating", status: "Generating…"}},
+            event("operation_phase", {{phase: "generating", status: "Writing…"}},
                   {{operation_id: "op-1", operation_seq: 2}});
             const after = store.snapshot().operation;
             console.log(JSON.stringify({{during: [during.status, during.progress],
                                          after: [after.status, after.progress]}}));
         """)
 
-        assert found == {"during": [SAID, VIEW], "after": ["Generating…", None]}
+        assert found == {"during": [SAID, VIEW], "after": ["Writing…", None]}
 
     def test_an_answer_about_the_reply_carries_it_too(self):
         """The page asks after a reply that has no words yet; the answer is the
@@ -64,7 +64,7 @@ class TestTheStoreKeepsAReplysReading:
                                  status: {json.dumps(SAID)}, progress: VIEW}}, key, false);
             const during = store.snapshot().operation.progress;
             store.noteProgress({{operation_id: "op-1", operation_seq: 4, phase: "generating",
-                                 status: "Generating…", progress: null}}, key, false);
+                                 status: "Writing…", progress: null}}, key, false);
             console.log(JSON.stringify({{during, after: store.snapshot().operation.progress}}));
         """)
 
@@ -170,10 +170,10 @@ class TestTheStatusLine:
             said({{operation: {{terminal: false, status: {json.dumps(SAID)}, since: Date.now(),
                                 progress: VIEW}}}});
             console.log(JSON.stringify(said({{operation: {{terminal: false,
-                status: "Generating…", since: Date.now()}}}})));
+                status: "Writing…", since: Date.now()}}}})));
         """)
 
-        assert found == {"text": "Generating…", "kind": "info", "reading": None,
+        assert found == {"text": "Writing…", "kind": "info", "reading": None,
                          "width": None}
 
     def test_the_cache_update_says_how_far_quietly_and_fills(self):

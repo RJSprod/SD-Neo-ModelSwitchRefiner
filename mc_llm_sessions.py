@@ -531,6 +531,42 @@ def _preparing(role: str = "") -> str:
     return "Starting llama-server…"
 
 
+RESTORING = "Restoring this conversation's saved cache…"
+"""What a reply says while llama-server reads a conversation's saved prompt cache back
+(:mod:`mc_llm_slot_cache`) before it reads what is new (2026-12-11: "Name each step on
+the status line")."""
+
+
+def _loading(role: str = "") -> str:
+    """What a conversation's reply says before asking for its server: :func:`_preparing`'s
+    words, but a cold start named -- "Loading Qwen4 35B-A3B onto the NVIDIA GeForce RTX
+    5090…" -- the model by its catalogue name or its own, and the card it goes to (2026-12-11:
+    "Name each step on the status line"). The writers', Prompt Studio's and Krea's say
+    "Starting llama-server…" still: their progress is read from those words."""
+    said = _preparing(role)
+    if said != "Starting llama-server…":
+        return said
+    try:
+        configuration = _runtime_for(role).configuration
+        name = ""
+        if getattr(configuration, "managed_id", ""):
+            import mc_llm_managed_models
+
+            name = mc_llm_managed_models.entry(configuration.managed_id).label
+        if not name and configuration.model is not None:
+            import mc_gguf
+
+            name = mc_gguf.describe(configuration.model).name
+        if not name:
+            return said
+        if getattr(configuration, "mode", "gpu") == "cpu":
+            return f"Loading {name}…"
+        return f"Loading {name} onto {mc_llm_runtime._where(configuration)}…"
+    except Exception:
+        logger.debug("Model Chain: could not name the model a reply starts", exc_info=True)
+        return said
+
+
 def _measured(role: str = "") -> str:
     """llama.cpp's own timing for the reply that just finished, if it said one.
 
@@ -949,7 +985,7 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
             yield Event(CANCELLED, "Cancelled")
             return
 
-        yield Event(STATUS, _preparing())
+        yield Event(STATUS, _loading())
         client = _client(request.needs_vision or request.needs_video, cancel=cancel.event,
                          **({"needs_video": True} if request.needs_video else {}))
         for event in _placement_notes():
@@ -1019,6 +1055,9 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
             if chunk is None:
                 text = result or ""
             elif isinstance(chunk, _Reading):
+                if isinstance(chunk.report, dict) and chunk.report.get("restoring"):
+                    yield Event(STATUS, RESTORING)
+                    continue
                 status = _read_status(chunk.report, shown)
                 if status is not None:
                     yield status

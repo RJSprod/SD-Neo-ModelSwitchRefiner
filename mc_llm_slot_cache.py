@@ -515,6 +515,14 @@ class Server:
 
     # -- restore ---------------------------------------------------------- #
 
+    def saved(self, conversation) -> bool:
+        """Whether :meth:`restore` would read a saved cache of ``conversation`` back: one
+        this process has not answered yet, with a file."""
+        with self._lock:
+            if _conversation_id(conversation) in self._seen:
+                return False
+        return (self.folder / self.file_name(conversation)).is_file()
+
     def restore(self, conversation, body: dict | None = None) -> int | None:
         """Read this conversation's saved cache into an unused slot, and name it.
 
@@ -1065,6 +1073,9 @@ def _define_client():
             check_messages(messages)
             payload = self.request_body(messages, max_tokens, seed, temperature, top_p,
                                         sampling, logit_bias, fields)
+            # Said while it is read back, which can be most of a minute for a long one.
+            if on_progress is not None and server.saved(conversation):
+                on_progress({"restoring": True})
             pinned = server.restore(conversation, dict(payload))
             payload.update(slot_fields(pinned))
             if on_progress is not None:

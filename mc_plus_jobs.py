@@ -315,9 +315,69 @@ def _lane_of(job: dict) -> str:
 # ------------------------------------------------------------------ creation --
 
 
+def rerolls_its_count(record) -> bool:
+    """Whether a macro's Batch count is runs of their own, each after the first with its
+    prompt re-rolled (2026-12-11: "Count re-rolls the prompt"): a Forge macro whose prompt
+    the model writes. A fixed prompt has nothing to re-roll, and runs the count as Forge's
+    own Batch count; WanGP has no batch."""
+    import mc_plus_macros as macros
+
+    return bool(record) and record.get("target") != macros.WANGP \
+        and (record.get("prompt") or {}).get("mode") != macros.FIXED
+
+
+def count_runs(key, calls: list, ids: list) -> dict:
+    """The runs each call of a reply makes after its first, by the id its reply keeps
+    for it: ``{id: [ids]}``, kept with the reply in the write that saves it, as its own
+    are. A call whose macro re-rolls its count (:func:`rerolls_its_count`) runs once for
+    each of the thread's Batch count, at one batch of its size: the first with the prompt
+    the reply gave it, each after with its prompt re-rolled (:func:`_reroll`), every run
+    on the call's card to swipe through."""
+    import mc_plus
+    import mc_plus_macros as macros
+
+    runs = {}
+    for call, job_id in zip(calls, ids):
+        record = macros.get(call.get("name")) or mc_plus.resolve(call.get("name"))
+        if not rerolls_its_count(record):
+            continue
+        count = int((mc_plus.batch_for(key, record) or {}).get("count") or 1)
+        if count > 1:
+            runs[job_id] = [new_id() for _ in range(count - 1)]
+    return runs
+
+
+def _count_run(job: dict, run: int, job_id: str) -> dict:
+    """Run ``run`` of ``job``'s count (:func:`count_runs`): its call once more, in the
+    state it is in, at its batch -- one of its size, as its first is given -- its prompt
+    re-rolled when its turn comes."""
+    fresh = copy.deepcopy(job)
+    fresh.update({"id": job_id, "status": "", "error": "", "note": "", "started": 0.0,
+                  "finished": 0.0, "task": "", "wangp_job": "", "outputs": [], "size": None,
+                  "written": False, "seq": 1, "progress": None, "prompt": "", "refine": True,
+                  "wrote": wrote(job),
+                  "reroll": {"how": wrote(job), "of": job["id"]}, "count_of": job["id"],
+                  "run": run})
+    if job["state"] in OVER:
+        # A call that could not run: neither can its count.
+        fresh.update(error=job.get("error") or "", finished=job.get("finished") or 0.0)
+    return fresh
+
+
+def _in_count(job: dict, state_in) -> list:
+    """The runs of ``job``'s count after it (:func:`count_runs`) that are in one of
+    ``state_in``, under the lock."""
+    head = job.get("count_of") or job["id"]
+    run = int(job.get("run") or 1)
+    return [other for other in _jobs.values()
+            if other.get("count_of") == head and int(other.get("run") or 1) > run
+            and other["state"] in state_in]
+
+
 def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
-           given: str = "") -> list:
-    """Jobs for the calls a saved reply makes; ``ids`` are the ones kept with it.
+           given: str = "", runs=None) -> list:
+    """Jobs for the calls a saved reply makes; ``ids`` are the ones kept with it, and
+    ``runs`` (:func:`count_runs`) the runs of a call's count after its first.
 
     ``named``: the macros the message named or the thread pins -- run at once, their
     prompts final (A, D, E); any other the model chose itself, so its prompt is written
@@ -409,13 +469,23 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
                 # press Run, a fixed prompt included.
                 job["state"] = PROPOSED
         made.append(job)
+        # Its count's runs, kept with the reply already: each in the state it is in.
+        extra = list((runs or {}).get(job_id) or [])
+        if extra:
+            if job["state"] in (QUEUED, PROPOSED):
+                job["batch"] = {"size": batch_of(job)["size"], "count": 1}
+            made.extend(_count_run(job, run, run_id) for run, run_id in enumerate(extra, start=2))
     with _lock:
         for job in made:
             _jobs[job["id"]] = job
         _save_locked()
     for job in made:
-        logger.info("Model Chain: Conversation+ reply called @%s (%s)", job["macro"],
-                    STATE_TEXT[job["state"]].lower())
+        if job.get("count_of"):
+            continue
+        runs = 1 + sum(1 for other in made if other.get("count_of") == job["id"])
+        logger.info("Model Chain: Conversation+ reply called @%s (%s%s)", job["macro"],
+                    STATE_TEXT[job["state"]].lower(),
+                    f", {runs} runs, each after the first with its prompt re-rolled" if runs > 1 else "")
     _wake()
     return [describe(job) for job in made]
 
@@ -433,7 +503,10 @@ def _own(job_id: str) -> dict:
 
 def run(job_id: str, prompt: str | None = None) -> dict:
     """Run a proposed job (B), with its prompt as changed on its card when it was, at
-    the thread's Batch size and count as they are when Run is pressed."""
+    the thread's Batch size and count as they are when Run is pressed. The count of a
+    macro that re-rolls it (:func:`count_runs`) is that many runs of the call, one batch
+    of the size each: those the reply made for it, one more kept with the reply for
+    each it lacks, and those past the count not run."""
     import mc_plus
     import mc_plus_macros as macros
 
@@ -441,12 +514,36 @@ def run(job_id: str, prompt: str | None = None) -> dict:
         job = _own(job_id)
         if job["state"] != PROPOSED:
             raise Refused("That job is not waiting for Run.")
+        waiting = sorted(_in_count(job, (PROPOSED,)), key=lambda other: int(other.get("run") or 1))
     record = macros.get(job.get("macro_id")) or macros.get(job.get("macro"))
     batch = mc_plus.batch_for(_key(job), record) if record else job.get("batch")
+    more, past = [], []
+    if isinstance(batch, dict) and rerolls_its_count(record):
+        wanted = 1 if job.get("count_of") else int(batch.get("count") or 1)
+        batch = {"size": batch.get("size", 1), "count": 1}
+        if not job.get("count_of"):
+            past = waiting[max(wanted - 1, 0):]
+            waiting = waiting[:max(wanted - 1, 0)]
+            if wanted - 1 > len(waiting):
+                head = dict(job, batch=batch)
+                more = [_count_run(head, run, new_id()) for run in range(len(waiting) + 2, wanted + 1)]
+                if not _keep_with_reply(job, [one["id"] for one in more]):
+                    # The conversation is being written: what the count lacks runs as
+                    # Forge's own Batch count, on the first run's prompt.
+                    batch = {"size": batch["size"], "count": wanted - len(waiting)}
+                    more = []
     with _lock:
         job = _own(job_id)
         if job["state"] != PROPOSED:
             raise Refused("That job is not waiting for Run.")
+        for other in past:
+            if other["state"] == PROPOSED:
+                _end_locked(other, DISMISSED)
+        for other in waiting + more:
+            other["batch"] = {"size": batch_of({"batch": batch})["size"], "count": 1}
+            other["state"] = QUEUED
+            _touch(other)
+            _jobs[other["id"]] = other
         job["batch"] = batch
         if prompt is not None and not job.get("fixed"):
             text = str(prompt).strip()[:MAX_PROMPT]
@@ -462,12 +559,42 @@ def run(job_id: str, prompt: str | None = None) -> dict:
     return describe(job)
 
 
+def _keep_with_reply(job: dict, ids: list) -> bool:
+    """``ids`` kept with the reply that keeps ``job``, in a write of their own; False when
+    the conversation is being written, or could not be changed."""
+    import mc_llm_conversation_service as service
+    from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
+
+    import mc_plus
+
+    key = _key(job)
+
+    def change(conversation):
+        found = _locate(conversation, job["id"])
+        if found is None:
+            raise Refused("The reply that made it is gone.")
+        mc_plus.keep_jobs(conversation, found[2], ids)
+        return True
+
+    try:
+        committed = transaction(service.chats(), key, _unchecked(), change,
+                                receipt=Receipt(operation_id=f"plus-{ids[0]}-count", action="plus_count"))
+    except (ThreadBusy, StoreRefusal, Refused):
+        logger.info("Model Chain: Conversation+ job for @%s: the rest of its count runs on one "
+                    "prompt, its conversation being written", job.get("macro"))
+        return False
+    service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
+    return True
+
+
 def dismiss(job_id: str) -> dict:
     """Do not run a proposed job; its reply says so."""
     with _lock:
         job = _own(job_id)
         if job["state"] != PROPOSED:
             raise Refused("That job is not waiting for Run.")
+        for other in _in_count(job, (PROPOSED,)):
+            _end_locked(other, DISMISSED)
         _end_locked(job, DISMISSED)
     _wake()
     return describe(job)
@@ -483,6 +610,9 @@ def cancel(job_id: str) -> dict:
         job = _own(job_id)
         if job["state"] in OVER:
             return describe(job)
+        # The rest of its count does not run either.
+        for other in _in_count(job, (PROPOSED, QUEUED)):
+            _end_locked(other, CANCELLED)
         if job["state"] in (PROPOSED, QUEUED):
             _end_locked(job, CANCELLED)
             _wake()
@@ -550,12 +680,20 @@ def again(job_id: str, reroll: bool = False) -> dict:
         # As many pictures as the thread's bar says now (2026-12-10: "i want to be able
         # to get lots more results to choose from quickly").
         fresh["batch"] = mc_plus.batch_for(_key(old), record)
+    fresh.pop("count_of", None)
+    fresh.pop("run", None)
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "", "note": "",
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1,
                   "progress": None, "reroll": None, "wrote": wrote(old)})
     if reroll:
         fresh.update({"prompt": "", "refine": True, "reroll": {"how": wrote(old), "of": old["id"]}})
+    # The bar's Count: runs of their own, each after the first re-rolled (count_runs).
+    made = [fresh]
+    count = int((fresh.get("batch") or {}).get("count") or 1) if isinstance(fresh.get("batch"), dict) else 1
+    if count > 1 and rerolls_its_count(record):
+        fresh["batch"] = {"size": batch_of(fresh)["size"], "count": 1}
+        made.extend(_count_run(fresh, run, new_id()) for run in range(2, count + 1))
     # A job that ran has its prompt and no refine left; one that never got a prompt
     # keeps its own: written again when the model chose it.
     key = _key(old)
@@ -565,7 +703,7 @@ def again(job_id: str, reroll: bool = False) -> dict:
         if found is None:
             raise Refused("The reply that made it is gone.")
         _, _, text = found
-        mc_plus.keep_jobs(conversation, text, [fresh["id"]])
+        mc_plus.keep_jobs(conversation, text, [one["id"] for one in made])
         return True
 
     try:
@@ -577,11 +715,13 @@ def again(job_id: str, reroll: bool = False) -> dict:
     except StoreRefusal as refusal:
         raise Refused(str(refusal) or "The conversation could not be changed.")
     with _lock:
-        _jobs[fresh["id"]] = fresh
+        for one in made:
+            _jobs[one["id"]] = one
         _save_locked()
     service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
-    logger.info("Model Chain: Conversation+ job for @%s %s", fresh["macro"],
-                "run again with its prompt re-rolled" if reroll else "run again")
+    logger.info("Model Chain: Conversation+ job for @%s %s%s", fresh["macro"],
+                "run again with its prompt re-rolled" if reroll else "run again",
+                f", {len(made)} runs, each after the first with its prompt re-rolled" if len(made) > 1 else "")
     _wake()
     return describe(fresh)
 
@@ -678,7 +818,7 @@ def _next(lane: str) -> dict | None:
         _load()
         queued = sorted((job for job in _jobs.values()
                          if job["state"] == QUEUED and _lane_of(job) == lane),
-                        key=lambda job: (job["created"], job["step"]))
+                        key=lambda job: (job["created"], job["step"], int(job.get("run") or 1)))
         for job in queued:
             earlier = [_jobs.get(sibling) for sibling in job["siblings"][:max(job["step"] - 1, 0)]]
             if any(sibling is not None and sibling["state"] not in OVER for sibling in earlier):

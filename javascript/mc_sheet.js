@@ -377,6 +377,7 @@ window.mcSheet = window.mcSheet || (function () {
     function onKey(event) {
         const sheet = topSheet();
         if (!sheet) { return; }
+        if (overSheets(event)) { return; }
         if (event.key === "Escape") {
             if (event.isComposing) { return; }
             event.preventDefault();
@@ -407,6 +408,28 @@ window.mcSheet = window.mcSheet || (function () {
                 first.focus();
             }
         }
+    }
+
+    /**
+     * Whether the key is for a modal of its own drawn over the sheets -- Conversation+'s
+     * full view over its Gallery (2026-12-11) -- which has the keyboard: its Escape
+     * leaves it and leaves the sheet under it open, and its arrows and Tab are its own.
+     * The event's target is the element with the keyboard, its shadow host when it is in
+     * a shadow root, as the window hears it. Over means a layer above the top sheet's --
+     * a sheet's own is never above it -- and a modal under the sheets, the Forge
+     * Assistant's panel on a phone, which opened one, leaves the keys to the sheet, as
+     * before.
+     */
+    function overSheets(event) {
+        const target = event.target;
+        if (!target || typeof target.closest !== "function") { return false; }
+        const modal = target.closest('[aria-modal="true"]');
+        if (!modal) { return false; }
+        const layer = function (node) {
+            const found = Number(window.getComputedStyle(node).zIndex);
+            return isFinite(found) ? found : 0;
+        };
+        return layer(modal) > layer(topSheet().layer);
     }
 
     function watchKeys(on) {

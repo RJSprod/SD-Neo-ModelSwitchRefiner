@@ -1733,3 +1733,152 @@ Checks: `tests/test_plus_guide.py` (the route on its own and through FastAPI; wh
 guide says), `tests/test_plus_learn_page.py` (Learn beside New thread, the sheet and its
 sections, finding, the line breaks, the parts, a guide that cannot be read and one
 refused after it shut, the banner, a phone's head, the pinned box and the chevrons).
+
+## 27. A Forge macro's Count re-rolls its prompt (2026-12-11)
+
+> "Count re-rolls the prompt. Forge image macros only. With Count above 1, the first run
+> uses the model's prompt; each further run re-rolls it. All runs land on the same card,
+> to swipe through. Size stays as is." (the round's approved list)
+
+- **Which macros.** A Forge macro whose prompt the model writes
+  (`mc_plus_jobs.rerolls_its_count`). A fixed prompt has nothing to re-roll and runs the
+  bar's Count as Forge's own Batch count, as before; WanGP has no batch.
+- **With the reply.** A reply's calls are given their count's runs when it is saved
+  (`count_runs`, from `mc_llm_conversation_ops._plus_calls`), kept with the reply in
+  the same write as the calls' own ids, so no second write can meet a reply being
+  written. Each run is a job of its own at one batch of the bar's Size
+  (`_count_run`): the first runs the prompt the reply gave, each after it
+  `refine` with `reroll` `{how, of}` -- written again where it was first written, with
+  a seed of its own (§24) -- marked `count_of` (the first's id) and `run` (2, 3, …).
+  They are runs of one call (`call_of`), so the page draws them on one card, ‹ › and a
+  swipe between them, as Again's (§19.1).
+- **In turn.** The lane takes a reply's jobs by `(created, step, run)`: every run of a
+  call before the next call.
+- **Ask first.** The runs wait with their call; **Run** runs them with it, at the Size
+  the bar says then, and at its Count: runs past it are not run, and runs it lacks are
+  kept with the reply in a write of their own (`_keep_with_reply`). A conversation
+  being written then runs what is lacking as Forge's own Batch count on the first
+  run's prompt, and the log says so. **Not now** ends them all.
+- **Cancel** on a run ends the runs after it that have not started; those before it
+  are kept.
+- **Again** makes as many runs as the bar's Count, each after the first re-rolled,
+  kept with the reply in Again's one write; Re-roll prompt re-rolls the first too. Again
+  on a run of a count is a count of its own.
+- **The log** says how many runs a call makes: *Conversation+ reply called @x (queued,
+  4 runs, each after the first with its prompt re-rolled)*.
+- **The card.** The one shown is the newest run that has started; a run still waiting
+  its turn in a count is turned to by ‹ ›, not shown by itself (`versionOf`).
+
+Checks: `tests/test_plus_count.py` (a reply's count, its runs in turn, a fixed prompt,
+WanGP, two calls, the log, Ask first's Run and Not now, Run with the count raised or
+lowered or its reply gone, Cancel, Again and Re-roll prompt), and the card in
+`tests/test_plus_versions_page.py`.
+
+## 28. Full screen moves through the conversation (2026-12-11)
+
+> "Full screen moves between pictures and videos" (the round's approved list): by a
+> swipe, the ← → keys or a remote's D-pad, and ‹ › on the screen, through every picture
+> and video the conversation holds, in its order.
+
+- **What it moves through** (`Cards.mediaList`): the conversation's messages in order --
+  a picture of yours (each of a message's), then each card's pictures and videos, every
+  run of a call in the order it ran. Where it is among them is said in the corner,
+  *3 of 17*; ‹ › stop at either end, and with one there are neither.
+- **How.** ← and → (or *Left* and *Right*, as a remote sends them), ‹ and ›, and a swipe
+  of 48 px or more along the view, more along than across. What it shows follows the
+  finger while there is another to go to, and goes back when it is let go short.
+- **On a video** Shift with an arrow seeks five seconds (the arrows alone used to); the
+  scrubber keeps its own arrows while it has the keyboard. A video moved to plays from
+  its start with the sound as the view's button left it.
+- **A run that comes** while it shows is counted at once (`Viewer.refresh` from
+  `Cards.paint`).
+- **Where.** A card's picture or video, a picture of yours in the room, the panel and the
+  WanGP studio (its message's picture opens with the studio's cards), and the Gallery's
+  tiles (§31), whose full view moves through the whole Gallery.
+
+Checks: `tests/test_plus_viewer_moves_page.py`, and the Gallery's in
+`tests/test_plus_gallery_page.py`.
+
+## 29. The room as wide as the conversation, with its text sizes (2026-12-11)
+
+> "why is the conversation+ view so wide? Let's make it the same width as the normal
+> conversation view"; and the development "to make the conversation view with a
+> controllable value", in Conversation+ too.
+
+- **The column.** The room is drawn in the Conversation tab's column (`--mc-llm-column`,
+  Forge's Settings → *Model Chain: Forge Assistant*'s column width), centred. The tab's
+  own stage no longer pins 820 px over the setting.
+- **Its messages** take the setting's bubble width, text size and density. Density was
+  stored and drawn by nothing until now: *Compact* writes about half the room between
+  two messages and less inside a bubble (`DENSITY_SPACING`), in the tab, the panel and
+  the room; *Comfortable* writes nothing. No touch target gets smaller.
+- **Aa** in the room's composer opens two sliders, *Messages* and *Typing*, 12 to 40 px,
+  the room's own (`mcTextSize`'s view `plus`), kept by this browser, drawn between the
+  messages and the composer and put away by Aa again, a press anywhere else or Escape
+  (the keyboard back on Aa). A size chosen wins over the Settings page's; Reset gives
+  both back.
+
+Checks: `tests/test_assistant_density.py` (what the Settings page writes, and the tab's
+column and the tab's and the panel's density under the real stylesheet, in Chromium)
+and `tests/test_plus_presentation_page.py` (the room's column, bubbles, text, density
+and Aa).
+
+## 30. Edit your message as a branch; Retry a reply (2026-12-11)
+
+> "If I edit my message, then I should see a pop-up or something that instructs me that
+> this could cause a branch. And if I agree, then a branch is created and I arrive at that
+> new branch. The old thread stays as is. The new thread takes place in a new branch."
+
+- **Edit** in a message of yours' row opens the message editor with the warning above its
+  box -- *Editing makes a branch: a new thread with everything before this message, your
+  message with these words, and a new reply. This thread stays as it is.* -- and **Branch
+  and send**. Pressed, the server makes the branch with your new words as the message's
+  only version (`resend_from_user` with `text`; `_branch_from(edit=)`) and writes the
+  reply there; the room goes to the branch and says so. Words left as they were, no words
+  and no picture, a thread no longer on screen, or a refusal of the server's keep the
+  editor open with the reason.
+- **Retry** in a reply's row writes it again: the newest in place, the one it replaced
+  kept behind ‹ › under the reply (*1 / 2*), an earlier one in a branch from it. A retried
+  reply's macros run again: a reply's jobs are kept by its words.
+- **A reply's versions** are turned by its ‹ › (`select_version`) without leaving its row.
+
+Checks: `tests/test_conversation_ops.py`'s `TestEditingYourMessageBranches`,
+`tests/test_plus_conversation.py`, `tests/test_message_editor_js.py` and
+`tests/test_plus_edit_retry_page.py`.
+
+## 31. The Gallery (2026-12-11)
+
+> "a media gallery view for all the media grouped by its thread. Gallery could be a
+> button right next to new thread and macros ... a controller that lets me see the
+> number of images or video thumbs per row, just as the clipboard view does ... stills
+> with some sort of indicator that it's a video ... if I tap on one, I should see the
+> video start playing. Otherwise, it's the first frame. And then I can go into full
+> view from those. And the full view lets me swipe left and right and have the same
+> playback controls ... And the ability to get out of that full view."
+
+- **Where.** **Gallery** in the room's head, before Macros… and Learn.
+- **What.** Every picture and video of the character's Conversation+ threads, a group a
+  thread, newest thread first and each thread's oldest first; a thread with none is left
+  out (`mc_llm_media.gallery`, from `listing`, at most `GALLERY_MOST` of a thread, its
+  newest). Served by `GET {PREFIX}/gallery?character` (`mc_plus_api.gallery`), read at
+  each open, one request, nothing held open. A group's head says its title (*Untitled
+  thread* without one), how many pictures and videos, and **Open thread**, which puts the
+  Gallery away and opens the thread in the room.
+- **Tiles.** A picture's small copy; a video's first frame marked ▶; a clip of yours --
+  kept for the model as frames no browser plays -- its first frame marked *Clip*. Each
+  item says what full view shows (`url`), its tile (`tile`) and whether it plays
+  (`playable`); a tile asks for its copy once it is near the view.
+- **Per row**, 1 to 10, the Clipboard's control, kept by this browser.
+- **Tap** a video to play it in its tile, again to pause; a tap on a picture, and a
+  double tap on either, shows it full screen, where it moves through the whole Gallery
+  (§28) with the same controls as every video, and a double tap, ✕ or Escape leaves.
+  Escape leaves full view alone: the Gallery stays under it (the pop-over leaves a key
+  to a modal drawn over its sheets, `overSheets`).
+- **A video asked for** is never played behind full view: a second tap while its file
+  comes takes the first back, and full view takes it over.
+
+Checks: `tests/test_plus_gallery_page.py` (the head, the groups and tiles, Per row, a
+tap and a double tap, full view through the Gallery, Escape and a double tap out, Open
+thread, nothing yet, a failure, a closed sheet's failure, no character, the muted
+fallback, a tile whose file cannot be had, a modal under the sheets) and the server's in
+`tests/test_llm_media.py` and `tests/test_plus_api.py`.

@@ -78,8 +78,9 @@ def test_learn_is_beside_new_thread_and_opens_the_guide(page):
     serve_guide(page)
     page.evaluate("openPlus()")
     settle(page)
+    # The Gallery (docs/28 §31) is in the head too, before Macros….
     assert page.evaluate("[...$('.head').querySelectorAll('button')].map((b) => b.textContent)") == [
-        "New thread", "Macros…", "Learn"]
+        "New thread", "Gallery", "Macros…", "Learn"]
     assert page.evaluate("requests('GET', '/plus/guide').length") == 0, "nothing is read until it is asked for"
     page.evaluate("$('.head .learn').click()")
     settle(page, 150)

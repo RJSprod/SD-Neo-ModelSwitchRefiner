@@ -827,10 +827,15 @@
         this.source = source;
         this.doc = source.ownerDocument;
         this.video = source.tagName === "VIDEO";
-        // Where it was opened (`openViewer`): the cards of the conversation it is in, to
-        // move through what they have, and the address of the one it was opened on --
-        // shown first, from the element it was opened from.
+        // Where it was opened (`openViewer`): what it moves through -- the cards of the
+        // conversation it is in, or the Gallery's own list -- how one of them is fetched,
+        // and the address of the one it was opened on, shown first, from the element it
+        // was opened from.
         this.cards = from && from.cards && typeof from.cards.mediaList === "function" ? from.cards : null;
+        this.list = from && typeof from.list === "function" ? from.list
+            : (this.cards ? () => this.cards.mediaList() : null);
+        this.load = from && typeof from.load === "function" ? from.load
+            : (this.cards ? (url) => this.cards.store().picture(url) : null);
         this.first = {kind: this.video ? "video" : "image", url: (from && from.url) || "", opened: true};
         this.items = [this.first];
         this.at = 0;
@@ -911,7 +916,7 @@
      *  by its address. One that is not among them is shown alone. */
     Viewer.prototype.readList = function () {
         const shown = this.item || this.first;
-        const items = (this.cards ? this.cards.mediaList() : []).map((item) => (item.url === this.first.url
+        const items = (this.list ? this.list() : []).map((item) => (item.url === this.first.url
             ? Object.assign({}, item, {opened: true}) : item));
         const at = items.findIndex((item) => item.url === shown.url);
         this.items = at === -1 ? [shown] : items;
@@ -950,6 +955,10 @@
         const doc = this.doc;
         const nodes = this.nodes;
         const video = item.kind === "video";
+        // The one it was opened on, from the element it was opened from -- unless that
+        // shows something else: a gallery's tile shows a video's first frame until it
+        // is played, and the video is fetched.
+        const fromSource = opening && (this.source.tagName === "VIDEO") === video;
         const was = nodes.media;
         if (was) {
             if (was.tagName === "VIDEO") {
@@ -971,7 +980,7 @@
             media.loop = true;
             media.preload = "auto";
             media.muted = this.muted;
-            media.autoplay = !opening;
+            media.autoplay = !fromSource;
             ["timeupdate", "play", "pause", "durationchange", "loadedmetadata", "volumechange", "ended"]
                 .forEach((type) => media.addEventListener(type, () => this.paint()));
             media.addEventListener("volumechange", () => {
@@ -989,9 +998,10 @@
         nodes.stage.insertBefore(media, nodes.tap);
         // The one it was opened on, at once, and a tile's whole picture once it is here;
         // any other as the conversation's store hands it over.
-        const first = opening ? this.source.currentSrc || this.source.getAttribute("src") : "";
+        const first = fromSource ? this.source.currentSrc || this.source.getAttribute("src") : "";
         if (first) media.src = first;
-        const whole = opening ? wholes.get(this.source) : () => this.cards.store().picture(item.url);
+        const load = this.load;
+        const whole = fromSource ? wholes.get(this.source) : (load ? () => load(item.url) : null);
         if (whole) {
             Promise.resolve().then(whole).then((found) => {
                 if (this.showing(media) && found && media.getAttribute("src") !== found) media.src = found;
@@ -999,7 +1009,7 @@
                 if (this.showing(media) && !first) this.missing();
             });
         }
-        if (video && opening) this.start();
+        if (video && fromSource) this.start();
         this.paint();
     };
 
@@ -1383,9 +1393,11 @@
         }
     };
 
-    /** `media` -- a card's picture or video, or a message's picture -- full screen.
-     *  `from`, `{cards, url}`: the cards of the conversation it is in and its address,
-     *  to move from it through the conversation's others; without, it alone. */
+    /** `media` -- a card's picture or video, a message's picture or a Gallery's tile --
+     *  full screen. `from`: `{cards, url}`, the cards of the conversation it is in and
+     *  its address, to move from it through the conversation's others; or `{list, load,
+     *  url}`, the Gallery's -- what it moves through (`[{kind, url}]`), how one is
+     *  fetched, and its address. Without, it alone. */
     function openViewer(media, from) {
         if (!media || (media.tagName !== "IMG" && media.tagName !== "VIDEO")) return null;
         if (viewing && !viewing.closed) viewing.close();
@@ -1922,14 +1934,25 @@
     };
 
     /** The run of a call its card shows: the one the reader turned to, else the
-     *  newest -- and the newest again once another run comes. */
+     *  newest -- and the newest again once another run comes. A run of a count that
+     *  has not started (docs/28 §27: waiting its turn, or ended before it) is never the
+     *  newest: its card shows the run before it until it starts, and ‹ › turn to it. */
     Cards.prototype.versionOf = function (group) {
         const count = group.ids.length;
         const before = this.counts.get(group.call);
         this.counts.set(group.call, count);
         if (before !== undefined && count > before) this.chosen.delete(group.call);
         const kept = this.chosen.get(group.call);
-        return kept && group.ids.indexOf(kept) !== -1 ? kept : group.ids[count - 1];
+        if (kept && group.ids.indexOf(kept) !== -1) return kept;
+        let at = count - 1;
+        while (at > 0 && this.notStartedInCount(group.ids[at])) at -= 1;
+        return group.ids[at];
+    };
+
+    /** A run after the first of a count that the lane has not taken on. */
+    Cards.prototype.notStartedInCount = function (id) {
+        const job = this.jobs.get(id);
+        return Boolean(job && job.count_of && !(Number(job.started) > 0));
     };
 
     /** "‹ Run 2 of 3 ›" under a card's head while its call has run more than once. */
@@ -3030,7 +3053,10 @@
     }
 
     /** A time as a clock: "0:42", "12:05". */
-    function clock(seconds) {
+    // A name of its own: this file is one scope, and a function declared twice in it is
+    // the later one everywhere -- this was `clock` until 2026-12-11, and the full-screen
+    // player's time, `clock` above, had been this one since it came.
+    function progressClock(seconds) {
         const whole = Math.max(Math.round(Number(seconds) || 0), 0);
         return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
     }
@@ -3046,8 +3072,8 @@
         if (progress.text) parts.push(String(progress.text));
         if (typeof progress.fraction === "number") parts.push(Math.round(progress.fraction * 100) + "%");
         if (typeof progress.elapsed === "number") {
-            parts.push(clock(progress.elapsed) + (typeof progress.left === "number"
-                ? ", about " + clock(progress.left) + " left" : ""));
+            parts.push(progressClock(progress.elapsed) + (typeof progress.left === "number"
+                ? ", about " + progressClock(progress.left) + " left" : ""));
         }
         return parts.length ? parts.join(" \u00b7 ") : String(job.status || "");
     }
@@ -3277,9 +3303,16 @@
             // button").
             const learn = button(doc, "new learn", "Learn", "How Conversation+ works, in short: "
                 + "every part of it, and answers to common questions");
-            // The two go to a line of their own, at its end, where the room is too narrow
-            // for them beside the thread list (ROOM_STYLE's `.head`).
+            // Gallery: every picture and video of the character's Conversation+ threads, a
+            // group a thread (2026-12-11: "a media gallery view for all the media grouped
+            // by its thread. Gallery could be a button right next to new thread and
+            // macros").
+            const gallery = button(doc, "new gallery", "Gallery", "Every picture and video of your "
+                + "Conversation+ threads, a thread at a time");
+            // They go to a line of their own, at its end, where the room is too narrow for
+            // them beside the thread list (ROOM_STYLE's `.head`).
             const extras = make(doc, "span", "extras");
+            extras.appendChild(gallery);
             extras.appendChild(macros);
             extras.appendChild(learn);
             head.appendChild(extras);
@@ -3301,11 +3334,12 @@
             // image only, up to a 10 x 10").
             const batchNode = make(doc, "span", "batch");
             batchNode.title = "How many pictures a Forge macro makes in this thread: Batch size, made "
-                + "together (more VRAM), times Batch count, made one after another. WanGP's videos are "
-                + "one a call.";
+                + "together (more VRAM), times Batch count, made one after another. Where the model "
+                + "writes the prompt, each run after the first re-rolls it. WanGP's videos are one a call.";
             batchNode.appendChild(make(doc, "span", "", "Batch"));
             const batchSize = batchSelect(doc, "Batch size: pictures made together");
-            const batchCount = batchSelect(doc, "Batch count: batches made one after another");
+            const batchCount = batchSelect(doc, "Batch count: runs made one after another, on one "
+                + "card; each after the first re-rolls the prompt the model wrote");
             batchNode.appendChild(batchSize);
             batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
             batchNode.appendChild(batchCount);
@@ -3359,7 +3393,7 @@
             composer.appendChild(file);
             nodes.input.placeholder = "Message…  @ for a macro";
 
-            Object.assign(nodes, {head, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
+            Object.assign(nodes, {head, gallery, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
                                   pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
                                   openMacros, bannerLearn, list, composer, clip, file});
             this.wirePlus();
@@ -3370,6 +3404,7 @@
             this.on(nodes.macros, "click", () => openManager());
             this.on(nodes.openMacros, "click", () => openManager());
             this.on(nodes.learn, "click", () => openLearn());
+            this.on(nodes.gallery, "click", () => openGallery(this));
             this.on(nodes.bannerLearn, "click", () => openLearn());
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
@@ -3849,15 +3884,13 @@
 
         // -- a reply's versions: Retry keeps the one it replaced behind ‹ › ----------- //
 
+        // Drawn with the bubble alone: a bubble is updated in place only while its
+        // revision and its version are the ones it was made for (the studio's `key`),
+        // and a reply's versions change only with a new revision.
         Plus.prototype.bubble = function (row, acts) {
             const node = base.bubble.call(this, row, acts);
             this.paintVersions(node, row);
             return node;
-        };
-
-        Plus.prototype.updateBubble = function (node, row) {
-            base.updateBubble.call(this, node, row);
-            this.paintVersions(node, row);
         };
 
         /** ‹ n / m › under a reply's words when it has more than one version -- one
@@ -4773,6 +4806,212 @@
         find.disabled = false;
     }
 
+    // -- the Gallery: every picture and video of the character's Conversation+ threads,
+    //    a group a thread (docs/28 §31) ------------------------------------------------ //
+    //
+    // 2026-12-11: "a media gallery view for all the media grouped by its thread ... a
+    // controller that lets me see the number of images or video thumbs per row, just as
+    // the clipboard view does. And I should see stills with some sort of indicator that
+    // it's a video ... if I tap on one, I should see the video start playing. Otherwise,
+    // it's the first frame. And then I can go into full view from those. And the full
+    // view lets me swipe left and right and have the same playback controls". On the
+    // pop-over, read at each open (one request, nothing held open); a tile asks for its
+    // small copy once it is near the view, and a video for its file once it is played.
+
+    const GALLERY_ROW_KEY = "plus-gallery-per-row";
+    const GALLERY_ROW_MIN = 1;
+    const GALLERY_ROW_MAX = 10;
+    const GALLERY_ROW_DEFAULT = 4;
+
+    let galleryOpen = null;
+
+    /** How many tiles a row, as this browser keeps it. */
+    function galleryPerRow() {
+        // The slider it is given to keeps it between its own two ends.
+        const found = Math.round(Number(stored(GALLERY_ROW_KEY, String(GALLERY_ROW_DEFAULT))));
+        return isFinite(found) ? found : GALLERY_ROW_DEFAULT;
+    }
+
+    /** A video played in its tile, or full screen: with sound when the browser lets it,
+     *  else without -- the tap that asked can have passed while its file came. */
+    function playIn(video) {
+        const played = video.play();
+        if (played && typeof played.catch === "function") {
+            played.catch(() => {
+                video.muted = true;
+                const again = video.play();
+                if (again && typeof again.catch === "function") again.catch(() => null);
+            });
+        }
+    }
+
+    /** One tile: a picture's small copy, or a video's first frame marked ▶ -- a clip of
+     *  yours, kept for the model as frames no browser plays, its first frame marked
+     *  Clip. A tap plays a video in its tile and pauses it again; a tap on a picture,
+     *  and a double tap on either, shows it full screen, from where a swipe, ‹ › or the
+     *  arrows move through the whole Gallery. */
+    // Not `galleryTile`: that is the size of Again's row's pictures, above, and a second
+    // declaration of a name in this one scope is the one every caller gets.
+    function galleryItem(item, store, list) {
+        const playable = !!item.playable;
+        const tile = docMake("figure", "mc-plus-gallery-tile");
+        tile.setAttribute("data-kind", playable ? "video" : (item.kind === "video" ? "clip" : "image"));
+        tile.setAttribute("data-name", String(item.name || ""));
+        tile.title = [item.label, item.name ? "@" + item.name : ""].filter(Boolean).join(" · ");
+        const still = docMake("img", "mc-plus-gallery-still");
+        still.alt = String(item.label || "");
+        still.draggable = false;
+        tile.appendChild(still);
+        if (item.kind === "video") tile.appendChild(docMake("span", "mc-plus-gallery-mark", playable ? "▶" : "Clip"));
+        // Full screen shows the whole picture, not the tile's small copy.
+        wholes.set(still, () => store.picture(item.url));
+        let video = null;
+        // Whether its video is to play once its file is here: a tap's, until another
+        // tap or the full view takes it back -- never behind the full view.
+        let wanted = false;
+        const full = () => {
+            wanted = false;
+            // Its video goes on full screen from where it is, and waits in its tile.
+            const shown = video && video.getAttribute("src") ? video : still;
+            return openViewer(shown, {list, load: (url) => store.picture(url), url: item.url});
+        };
+        const play = () => {
+            if (!video) {
+                wanted = true;
+                video = docMake("video", "mc-plus-gallery-video");
+                video.playsInline = true;
+                video.loop = true;
+                video.preload = "auto";
+                // Its first frame while its file comes, never a black box.
+                if (still.getAttribute("src")) video.poster = still.getAttribute("src");
+                tile.insertBefore(video, still.nextSibling);
+                tile.setAttribute("data-playing", "loading");
+                video.addEventListener("play", () => tile.setAttribute("data-playing", "true"));
+                video.addEventListener("pause", () => tile.setAttribute("data-playing", "false"));
+                store.picture(item.url).then((made) => {
+                    if (!video.isConnected) return;
+                    video.src = made;
+                    if (wanted) playIn(video);
+                    else tile.setAttribute("data-playing", "false");
+                }, () => {
+                    tile.setAttribute("data-playing", "failed");
+                    tile.classList.add("missing");
+                });
+                return;
+            }
+            if (!video.getAttribute("src")) {
+                // A second tap while its file comes takes the first back.
+                wanted = !wanted;
+                tile.setAttribute("data-playing", wanted ? "loading" : "false");
+                return;
+            }
+            if (video.paused || video.ended) playIn(video);
+            else video.pause();
+        };
+        onTaps(tile, {single: playable ? play : full, double: full});
+        whenNear(tile, () => store.picture(item.tile || item.url).then((made) => {
+            still.src = made;
+        }, () => tile.classList.add("missing")));
+        return tile;
+    }
+
+    /** The Gallery's groups on its sheet: a thread's title, how many, Open thread, and
+     *  its tiles, in the order they came. */
+    function drawGallery(sheet, box, groups, room) {
+        while (box.firstChild) box.removeChild(box.firstChild);
+        const store = room.store();
+        const items = [];
+        groups.forEach((group) => (group.items || []).forEach((item) => items.push(item)));
+        if (!items.length || !store) {
+            box.appendChild(docMake("p", "mc-plus-note", "No pictures or videos yet. What your macros make, "
+                + "and the pictures you send, show here, a thread at a time."));
+            return;
+        }
+        // What the full view moves through: every one, a thread after another.
+        const list = () => items.map((item) => ({kind: item.playable ? "video" : "image", url: item.url}));
+        groups.forEach((group) => {
+            const shown = group.items || [];
+            if (!shown.length) return;
+            const section = docMake("section", "mc-plus-gallery-group");
+            const head = docMake("div", "mc-plus-gallery-head");
+            head.appendChild(docMake("b", "mc-plus-gallery-title", group.title || "Untitled thread"));
+            const pictures = shown.filter((item) => item.kind !== "video").length;
+            const videos = shown.length - pictures;
+            head.appendChild(docMake("span", "mc-plus-gallery-count", [
+                pictures ? pictures + " picture" + (pictures === 1 ? "" : "s") : "",
+                videos ? videos + " video" + (videos === 1 ? "" : "s") : ""].filter(Boolean).join(", ")));
+            const open = docButton("mc-plus-gallery-open", "Open thread", "Go to this thread in the room");
+            open.addEventListener("click", () => {
+                sheet.close("open");
+                room.chooseThread(String(group.thread_id || ""));
+            });
+            head.appendChild(open);
+            section.appendChild(head);
+            const grid = docMake("div", "mc-plus-gallery-grid");
+            shown.forEach((item) => grid.appendChild(galleryItem(item, store, list)));
+            section.appendChild(grid);
+            box.appendChild(section);
+        });
+    }
+
+    /** Gallery: every picture and video of the character's Conversation+ threads on the
+     *  pop-over, read afresh; the one open already when it is. */
+    function openGallery(room) {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so the Gallery cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (galleryOpen && !galleryOpen.closed) return galleryOpen;
+        const view = room.view || {};
+        const character = String((view.selection && view.selection.character) || "");
+        if (!character) {
+            room.tell("Choose who you are talking to in LLM Studio's Conversation first.", "warn");
+            return null;
+        }
+        const sheet = sheets.open({name: "plus-gallery", title: "Gallery",
+                                   subtitle: character + "’s pictures and videos, a thread at a time",
+                                   kind: "plus"});
+        galleryOpen = sheet;
+        // How many a row: the Clipboard's control, kept by this browser.
+        const bar = docMake("div", "mc-plus-gallery-bar");
+        const label = docMake("label", "mc-plus-gallery-per");
+        label.appendChild(docMake("span", "", "Per row"));
+        const range = docMake("input", "mc-plus-gallery-range");
+        range.type = "range";
+        range.min = String(GALLERY_ROW_MIN);
+        range.max = String(GALLERY_ROW_MAX);
+        range.step = "1";
+        range.value = String(galleryPerRow());
+        range.setAttribute("aria-label", "Pictures and videos per row");
+        label.appendChild(range);
+        const said = docMake("span", "mc-plus-gallery-value", range.value);
+        label.appendChild(said);
+        bar.appendChild(label);
+        const box = docMake("div", "mc-plus-gallery");
+        box.style.setProperty("--mc-plus-gallery-per-row", range.value);
+        box.appendChild(docMake("p", "mc-plus-note", "Loading the Gallery…"));
+        range.addEventListener("input", () => {
+            const value = Math.max(GALLERY_ROW_MIN, Math.min(GALLERY_ROW_MAX, Math.round(Number(range.value)) || 1));
+            box.style.setProperty("--mc-plus-gallery-per-row", String(value));
+            said.textContent = String(value);
+            keep(GALLERY_ROW_KEY, value);
+        });
+        sheet.body.appendChild(bar);
+        sheet.body.appendChild(box);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+        api("/gallery?character=" + encodeURIComponent(character)).then((found) => {
+            drawGallery(sheet, box, (found && found.groups) || [], room);
+        }, (error) => {
+            if (sheet.closed) return;
+            while (box.firstChild) box.removeChild(box.firstChild);
+            sheet.say(failure(error, "The Gallery could not be read."), "warn");
+        });
+        return sheet;
+    }
+
     /** Learn: the guide on the pop-over, read afresh; the one open already when it is. */
     function openLearn() {
         const sheets = sheetApi();
@@ -5607,6 +5846,7 @@
         snapshot,
         openManager,
         openLearn,
+        openGallery,
         guideParts,
         current,
         look,

@@ -280,6 +280,21 @@ def test_a_reply_written_again_shows_which_version_it_is(page):
     assert order.index("versions") == order.index("forge-assistant-text text") + 1
 
 
+def test_a_pager_that_comes_to_a_reply_already_drawn_sits_under_its_words(page):
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.reply")
+    settle(page, 80)
+    page.evaluate("""() => { fake.view.conversation.messages[1] = {index: 1, role: "assistant",
+        text: "Here it is.", versions: ["Here it is.", "Here it is, again."], active: 0};
+        fake.view.conversation.conversation.revision = "r2"; fake.announce(); }""")
+    settle(page, 120)
+    order = page.evaluate("() => [...$('.bubble.reply').children].map((node) => node.className)")
+
+    assert order.index("versions") == order.index("forge-assistant-text text") + 1
+    assert order.index("actions") > order.index("versions"), order
+
+
 def test_a_turn_shows_the_version_before_and_leaves_the_actions_as_they_were(page):
     page.evaluate("""() => { fake.view.conversation.messages[1] = {index: 1, role: "assistant",
         text: "Here it is, again.", versions: ["Here it is.", "Here it is, again."], active: 1}; }""")
@@ -306,6 +321,12 @@ def test_a_turn_shows_the_version_before_and_leaves_the_actions_as_they_were(pag
 
 def test_a_reply_of_one_version_or_being_written_has_no_pager(page):
     page.evaluate("openPlus()")
+    settle(page, 120)
+    assert versions(page) == [None, None]
+    # One version kept is one reply: nothing to turn to.
+    page.evaluate("""() => { fake.view.conversation.messages[1] = {index: 1, role: "assistant",
+        text: "Here it is.", versions: ["Here it is."], active: 0};
+        fake.view.conversation.conversation.revision = "r1b"; fake.announce(); }""")
     settle(page, 120)
     assert versions(page) == [None, None]
     page.evaluate("""() => { fake.view.conversation.messages[1] = {index: 1, role: "assistant",
