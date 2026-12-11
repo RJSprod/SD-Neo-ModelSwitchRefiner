@@ -652,8 +652,9 @@ density and avatars: see [The Forge Assistant](#the-forge-assistant). Turning
 the panel off removes the panel and nothing else.
 
 **Model Chain: Theme**, **Model Chain: Gallery Quadrant**, **Model Chain: LoRA
-Details**, **Model Chain: Civitai fetch**, **Model Chain: Extra networks** and
-**Voice Chat** are sections of their own, described in their chapters.
+Details**, **Model Chain: Civitai fetch**, **Model Chain: Extra networks**,
+**Model Chain: Wildcards** and **Voice Chat** are sections of their own,
+described in their chapters.
 
 ### Progress and ETA
 
@@ -10150,6 +10151,82 @@ widths back; it swaps instead now.
 Page, switched off, draws Forge's order again, on the page, and leaves the double
 tap to Forge; your choice is kept for when it is on again.
 
+## Wildcards
+
+`__name__` in a prompt is filled with one line of `wildcards/name.txt`, drawn
+again for each picture, as the sd-dynamic-prompts extension filled it, so the
+prompts written for that extension go on working without it (since
+2026-12-11). [docs/29](docs/29-wildcards.md) is the record.
+
+- **The files are yours.** They live in the `wildcards` folder in this
+  extension's own folder: one choice a line, blank lines and lines starting with
+  `#` left out, and `people/names.txt` is `__people/names__`. The repository
+  holds that folder's README and nothing else, so a pull or an update never
+  touches a file of yours.
+- **The same lines Dynamic Prompts drew.** Picture *i* is drawn from the seed its
+  infotext records (with a variation seed, the batch's seed), its prompt and its
+  negative prompt each from a draw of their own, so a seed gives the same lines it
+  gave under Dynamic Prompts 0.31 -- checked against that library itself, 504
+  prompts, none different. A name no file at the top has finds that file in any
+  folder, and `*` stands for any part of a name (`__hair/*__` draws from every
+  file in `hair`); a line may hold wildcards of its own, drawn where it goes; a
+  line written twice is drawn as one, so repeating a line does not make it more
+  likely, as there; and a wildcard in a comment is not drawn -- after `#` on its
+  line, and in a `//` or `/* */` comment where one begins the prompt or follows a
+  wildcard, which is where Dynamic Prompts read one -- the comment left for
+  Forge's *Remove Comments from Prompts* (on by default; with it off a comment's
+  words reach the model, where Dynamic Prompts took them out itself).
+- **Each picture's own prompt is filled.** Dynamic Prompts filled the first
+  picture's prompt for every picture of a batch; here a batch whose pictures were
+  given different prompts -- a prompt matrix, an X/Y/Z plot -- keeps each one's.
+- **Hires. fix**: a hires prompt left as the prompt is the prompt as drawn; one
+  of its own keeps its wildcards as written, Dynamic Prompts' rule.
+- **A Literal box's wildcards are drawn too**: the boxes are put in the prompt
+  before each picture's prompt is made from it.
+- **Only `__name__` is read.** Dynamic Prompts' `{a|b}` choices, `${variables}`,
+  its `%{...}` wrap and its JSON and YAML files are not: they stay in the prompt
+  as written, and the manager shows the lines of a file that hold them. A name
+  no file has lines for stays as written too, and the picture's comment under
+  the gallery says which.
+- **A chained generation's Stage 2** records the prompt each picture was drawn,
+  so a refine reads what its picture was given. A wildcard in Stage 2's own
+  prompt box is not drawn.
+
+Settings → Model Chain: Wildcards:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Fill `__wildcards__` in prompts | on | Off, a prompt reaches the model with its `__name__` as written. |
+| Write the prompt as typed into the infotext | off | `Template` and `Negative Template`, the keys Dynamic Prompts wrote, for a picture whose prompt held a wildcard. |
+
+Under them is **the manager of the folder**: a search box over the files'
+names, the list (each name with its number of lines), and **New**, **Upload**
+(several `.txt` files at once; one whose name is there already is left, and
+*Replace them* puts the new one in its place), **Import from Dynamic Prompts**
+(its folder's files copied in under the same names, never over a file here; its
+JSON and YAML files counted and left) and **Refresh** (after a file was changed
+by hand). A file chosen shows its lines in a text box with **Save** (Ctrl+Enter;
+a file changed on disk since it was opened is not saved over without *Save
+anyway*), **Rename** (a `/` in the name moves it into a folder) and **Delete**
+(a second press within four seconds); under it, what is written more than once
+and what is left as written, with the line numbers, a press on one putting the
+caret on that line. **Try** draws a prompt for a seed and up to ten pictures,
+picture *i* from seed + *i*, as a batch draws them -- from the saved files, and
+it says so while the file on screen has changes. A file is not left with
+changes without being asked: Keep editing, Discard or Save.
+
+The same manager opens on the pop-over, from any tab and whether or not the
+Settings page was opened: `window.mcWildcards.open()`, which Conversation+'s @
+list calls (`open({name})` opens a file). It holds nothing open: the list is
+read the first time the manager is seen, every request is one with a deadline,
+and nothing is asked again until you press something.
+
+The log says how many pictures were drawn and how many files were saved,
+uploaded or copied, never a file's name or a prompt's words. With the Dynamic
+Prompts extension enabled as well, and the filling here on, the start writes one
+warning: both fill `__name__`, and a batch would draw what neither would alone,
+so turn one of them off.
+
 ## Layout
 
 ```
@@ -10157,6 +10234,10 @@ mc_arch.py            architecture detection + per-architecture geometry
 mc_theme.py           the theme: palette as a Gradio theme object, settings, the Lobe import
 mc_gallery_quadrant.py the Gallery Quadrant's settings, the picture a gallery URL names,
                       the copy into the folder and the route that makes it
+mc_wildcards.py       wildcards: the folder's files, their names and the draw, as
+                      Dynamic Prompts 0.31 draws
+mc_wildcards_fill.py  each picture's wildcards drawn from its seed, in a generation
+mc_wildcards_api.py   the wildcards' settings, the folder's operations and their routes
 mc_pipeline_panel.py  the Image Pipeline shell: four stage rows, the drawer
                       every disclosure is made with, and the slots they offer
 mc_literal_prompts.py the two Literal Prompt boxes, and the out-of-sight note
@@ -10329,6 +10410,7 @@ prompt_master/models/managed_profiles.py  the hidden per-backbone quality profil
 scripts/model_chain.py                Script class, UI, orchestration
 scripts/model_chain_krea_creative.py  the txt2img Creative Mode panel and its hook
 scripts/model_chain_turns.py          the card's turn gate, on txt2img and img2img
+scripts/model_chain_wildcards.py      each picture's __wildcards__ drawn, on txt2img and img2img
 style.css             progress-bar appearance, LLM Studio, the Image Pipeline, the LoRA dialog,
                       the LoRA viewer
 javascript/           the settings-to-CSS layer, LLM Studio polish, the pipeline,
@@ -10343,12 +10425,15 @@ javascript/model_chain_lora_details.js  the LoRA dialog's chips, clipboard, card
 javascript/model_chain_lora_viewer.js   the LoRA viewer: the Lora Viewer button under the Prompt and the dialog
 javascript/model_chain_settings_manager.js   the settings under the prompts as accordions, and the Settings Manager
 javascript/model_chain_columns.js     Txt2Img's and Img2Img's two columns swapped by a double tap on Forge's divider
+javascript/mc_wildcards.js            the wildcards folder's manager, in Settings and on the pop-over
 tests/                pytest suite (runs without a WebUI)
 pytest.ini            the suite's temporary folders: kept only for failures
 tools/                maintainer scripts; never imported by the extension
 tools/run_tests.py    the suite on every core, or only what a change reaches
 tools/affected_tests.py  which test files a change can reach
 tools/civitai_lora_csv.py  the Civitai fetch from a terminal, into the library
+tools/make_wildcards_fixture.py  records what Dynamic Prompts 0.31 draws, for the equivalence test
+wildcards/            the user's wildcard files; the repository holds only its README
 docs/                 revised specifications for the progress and LLM work
 ```
 
@@ -10506,7 +10591,8 @@ tests/test_vibevoice_upstream.py`; it takes about a minute.
 A passing test's temporary folder is deleted as it passes (`pytest.ini`); a
 failing test's is kept to look at. A test that writes into the extension's own
 data folders (`model_chain_voice/`, `model_chain_llm/` and `model_chain_lora/`,
-where the stand-in host's data path puts them) fails: every test and every run share those
+where the stand-in host's data path puts them), or into the user's `wildcards/`,
+fails: every test and every run share those
 folders, and so do workers running side by side.
 
 The suite stubs the host, so it runs without a WebUI checkout or any model
