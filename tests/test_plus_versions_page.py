@@ -13,6 +13,9 @@ The room of ``tests/test_plus_page.py`` -- its scripts and its stand-ins of the
 store and of Conversation+'s routes -- with Forge's settings as Forge's
 ``script.js`` declares them: a ``let`` every classic script shares, never a
 property of ``window``.
+
+A card shows its runs in one row from the first (docs/28 §32); the checks of
+one run at a time turn its ▦ off first (``one_at_a_time``), as the reader does.
 """
 
 from __future__ import annotations
@@ -29,14 +32,19 @@ def run(identifier, seq, call="j1", **fields):
     return job(id=identifier, call=call, seq=seq, outputs=outputs, **fields)
 
 
-def shown(page, ids, jobs, text='<macro name="krea.cat">A cat</macro>'):
+def shown(page, ids, jobs, text='<macro name="krea.cat">A cat</macro>', one_at_a_time=False):
     page.evaluate("openPlus()")
     page.evaluate("([plus, rows]) => setPlus(plus, rows)", [{"on": True, "jobs": jobs}, reply_with(text, ids)])
     settle(page, 150)
+    if one_at_a_time:
+        # Every card whose runs show as the row, turned to one run at a time by its ▦.
+        page.evaluate("$$('.job-gallery[aria-pressed=\"true\"]').forEach((button) => button.click())")
+        settle(page, 150)
 
 
-def three_runs(page):
-    shown(page, ["j1", "j2", "j3"], {"j1": run("j1", 1), "j2": run("j2", 2), "j3": run("j3", 3)})
+def three_runs(page, one_at_a_time=False):
+    shown(page, ["j1", "j2", "j3"], {"j1": run("j1", 1), "j2": run("j2", 2), "j3": run("j3", 3)},
+          one_at_a_time=one_at_a_time)
 
 
 CARDS = """() => $$('.job').map((card) => { const pager = card.querySelector('.job-pager');
@@ -71,13 +79,13 @@ def test_a_card_of_an_imagestitch_macro_says_it_is_a_reference_to_image_through_
 
 
 def test_the_runs_of_one_call_are_one_card_showing_the_newest(page):
-    three_runs(page)
+    three_runs(page, one_at_a_time=True)
     assert page.evaluate(CARDS) == [{"job": "j3", "pager": True, "run": "Run 3 of 3", "back": True,
                                      "next": False, "picture": "@image.3"}]
 
 
 def test_the_pager_turns_to_each_run_and_stops_at_either_end(page):
-    three_runs(page)
+    three_runs(page, one_at_a_time=True)
     press_turn(page, "-1")
     assert page.evaluate(CARDS)[0] == {"job": "j2", "pager": True, "run": "Run 2 of 3", "back": True,
                                        "next": True, "picture": "@image.2"}
@@ -91,7 +99,7 @@ def test_the_pager_turns_to_each_run_and_stops_at_either_end(page):
 
 
 def test_a_run_turned_to_is_kept_until_a_new_run_comes(page):
-    three_runs(page)
+    three_runs(page, one_at_a_time=True)
     press_turn(page, "-1")
     # Drawn again with nothing new: the run turned to stays.
     page.evaluate("setPlus(fake.view.conversation.plus)")
@@ -181,7 +189,7 @@ def drag(page, dx, dy=0, steps=8, check_midway=False):
 
 
 def test_a_swipe_right_shows_the_run_before_and_left_the_next(page):
-    three_runs(page)
+    three_runs(page, one_at_a_time=True)
     # Following the finger while it goes.
     assert drag(page, 120, check_midway=True) == "translateX(60px)"
     assert page.evaluate(CARDS)[0]["job"] == "j2"
@@ -206,7 +214,7 @@ def path(page, points, steps=8):
 
 
 def test_a_short_or_upright_swipe_turns_nothing(page):
-    three_runs(page)
+    three_runs(page, one_at_a_time=True)
     drag(page, 30)
     assert page.evaluate(CARDS)[0]["job"] == "j3"
     # Up or down is the page's scroll, however far.
@@ -230,7 +238,7 @@ DRAGGED = """() => { const event = new DragEvent('dragstart', {bubbles: true, ca
 def test_a_card_with_runs_to_turn_keeps_a_press_on_its_picture_for_the_swipe(page):
     """A mouse pressed on a picture and moved is the browser's drag of it, which
     takes the pointer away before a swipe is known: the swipe above failed so."""
-    three_runs(page)
+    three_runs(page, one_at_a_time=True)
     assert page.evaluate(DRAGGED) is True
 
 

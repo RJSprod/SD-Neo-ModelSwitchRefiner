@@ -364,9 +364,16 @@ def runs(page, count, call="j1"):
     shown(page, ids, {identifier: run(identifier, n, call=call) for n, identifier in enumerate(ids, start=1)})
 
 
-def open_gallery(page):
+def press_gallery(page):
+    """The card's ▦: one run at a time, or every run in one row again."""
     page.evaluate("$('.job-gallery').click()")
     settle(page, 150)
+
+
+def at_start(page):
+    """The row put back at its start, as a script does: no hand of the reader's."""
+    page.evaluate("$('.strip-row').scrollLeft = 0")
+    settle(page, 60)
 
 
 def test_a_call_that_ran_once_has_no_gallery(room):
@@ -376,7 +383,7 @@ def test_a_call_that_ran_once_has_no_gallery(room):
 
 def test_the_gallery_lays_every_run_out_in_one_row_and_puts_it_away_again(room):
     three_runs(room)
-    open_gallery(room)
+    # From the first (2026-12-11): every run in one row, nothing pressed.
     found = room.evaluate(STRIP)
     assert found["labels"] == ["Run 1 · @image.1", "Run 2 · @image.2", "Run 3 · @image.3"]
     assert found["current"] == ["j3"]
@@ -385,14 +392,17 @@ def test_the_gallery_lays_every_run_out_in_one_row_and_puts_it_away_again(room):
     assert found["scrubber"] is False and found["room"] <= 2
     # The pager still says which run the card's words are.
     assert room.evaluate(CARDS)[0]["run"] == "Run 3 of 3"
-    open_gallery(room)
+    press_gallery(room)
     assert room.evaluate("$('.job-strip')") is None
     assert room.evaluate("!$('.job-media').hidden") is True
+    assert room.evaluate("$('.job-gallery').getAttribute('aria-pressed')") == "false"
+    # And back again.
+    press_gallery(room)
+    assert room.evaluate(STRIP)["labels"] == ["Run 1 · @image.1", "Run 2 · @image.2", "Run 3 · @image.3"]
 
 
 def test_pictures_in_view_sizes_the_row_and_this_browser_keeps_it(room):
     runs(room, 6)
-    open_gallery(room)
     found = room.evaluate(STRIP)
     assert found["count"] == "3"
     assert abs(found["tile"] - (found["width"] - 12) / 3) <= 1.5
@@ -402,14 +412,14 @@ def test_pictures_in_view_sizes_the_row_and_this_browser_keeps_it(room):
     found = room.evaluate(STRIP)
     assert abs(found["tile"] - (found["width"] - 6) / 2) <= 1.5
     assert room.evaluate(KEPT) == ["2"]
-    open_gallery(room)
-    open_gallery(room)
+    press_gallery(room)
+    press_gallery(room)
     assert room.evaluate(STRIP)["count"] == "2"
     # A count kept beyond what the row can show is held to what it can.
     room.evaluate("""() => Object.keys(localStorage).filter((k) => k.endsWith(':plus-gallery-in-view'))
         .forEach((k) => localStorage.setItem(k, '50'))""")
-    open_gallery(room)
-    open_gallery(room)
+    press_gallery(room)
+    press_gallery(room)
     held = room.evaluate(STRIP)
     assert held["count"] == held["most"] and int(held["most"]) < 50
     assert held["tile"] >= 72
@@ -419,7 +429,7 @@ def test_pictures_in_view_sizes_the_row_and_this_browser_keeps_it(room):
 
 def test_the_scrubber_moves_the_row_and_says_where_it_is_while_held(room):
     runs(room, 6)
-    open_gallery(room)
+    at_start(room)
     found = room.evaluate(STRIP)
     assert found["scrubber"] is True and found["room"] > 0
     handle = room.evaluate("""() => { const r = $('.strip-handle').getBoundingClientRect();
@@ -439,7 +449,7 @@ def test_the_scrubber_moves_the_row_and_says_where_it_is_while_held(room):
 
 def test_a_press_on_the_rail_jumps_there(room):
     runs(room, 6)
-    open_gallery(room)
+    at_start(room)
     bar = room.evaluate("""() => { const r = $('.strip-scrubber').getBoundingClientRect();
         return {x: r.right - 3, y: r.top + r.height / 2}; }""")
     room.mouse.click(bar["x"], bar["y"])
@@ -450,9 +460,7 @@ def test_a_press_on_the_rail_jumps_there(room):
 
 def test_the_mark_says_where_the_cards_run_is_and_brings_it_back(room):
     runs(room, 6)
-    open_gallery(room)
-    room.evaluate("$('.strip-row').scrollLeft = 0")
-    settle(room, 60)
+    at_start(room)
     # The newest run, the card's, is at the far end, out of view.
     assert room.evaluate(STRIP)["mark"] is True
     room.evaluate("""() => $('.strip-mark').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true,
@@ -464,7 +472,6 @@ def test_the_mark_says_where_the_cards_run_is_and_brings_it_back(room):
 
 def test_a_tap_in_the_row_makes_its_run_the_cards_and_the_row_stays_where_it_was(room):
     runs(room, 6)
-    open_gallery(room)
     room.evaluate("$('.strip-row').scrollLeft = 120")
     settle(room, 60)
     item = room.evaluate("""() => { const r = $$('.strip-item')[1].querySelector('.job-frame').getBoundingClientRect();
@@ -479,7 +486,7 @@ def test_a_tap_in_the_row_makes_its_run_the_cards_and_the_row_stays_where_it_was
 
 def test_a_new_run_while_it_is_open_is_shown_at_the_end(room):
     runs(room, 6)
-    open_gallery(room)
+    at_start(room)
     room.evaluate("""(j7) => { const plus = fake.view.conversation.plus; plus.jobs.j7 = j7;
         const rows = fake.view.conversation.messages; rows[1].plus_jobs = rows[1].plus_jobs.concat(["j7"]);
         setPlus(plus, rows); }""", run("j7", 7))
@@ -492,7 +499,7 @@ def test_a_new_run_while_it_is_open_is_shown_at_the_end(room):
 
 def test_a_mouse_wheel_moves_the_row_along(room):
     runs(room, 6)
-    open_gallery(room)
+    at_start(room)
     at = centre(room, ".strip-row")
     room.mouse.move(at["x"], at["y"])
     room.mouse.wheel(0, 150)
@@ -502,7 +509,7 @@ def test_a_mouse_wheel_moves_the_row_along(room):
 
 def test_a_hold_in_the_row_attaches_that_runs_picture(room):
     runs(room, 6)
-    open_gallery(room)
+    at_start(room)
     hold(room, ".strip-item .job-frame", 0)
     assert room.evaluate("attachedNow()")["ref"] == {"kind": "image", "number": 1}
     assert room.evaluate("marked()") == ["image.1"]
@@ -510,7 +517,6 @@ def test_a_hold_in_the_row_attaches_that_runs_picture(room):
 
 def test_a_finger_on_the_row_holds_the_browsers_back_swipe_and_gives_it_back(room):
     runs(room, 6)
-    open_gallery(room)
     before = room.evaluate("""() => { document.documentElement.style.setProperty('overscroll-behavior-x', 'auto');
         $('.strip-row').dispatchEvent(new Event('touchstart', {bubbles: true}));
         return document.documentElement.style.getPropertyValue('overscroll-behavior-x'); }""")

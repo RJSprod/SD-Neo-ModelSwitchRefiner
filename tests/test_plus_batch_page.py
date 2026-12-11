@@ -164,8 +164,7 @@ def test_the_row_of_runs_shows_small_copies_of_every_runs_batch(page):
     shown(page, ["j1", "j2"], {"j1": batch("j1", 3, size=(3, 1)), "j2": batch("j2", 3, seq=2, first=4,
                                                                               size=(3, 1))})
     assert page.evaluate(CARDS)[0]["run"] == "Run 2 of 2"
-    page.evaluate("$('.job-gallery').click()")
-    settle(page, 150)
+    # The row of runs, as the card shows it from the first.
     found = page.evaluate("""() => [...$('.job-strip').querySelectorAll('.strip-item')].map((item) =>
         [item.querySelector('.strip-label').textContent, item.querySelector('.job-out').classList.contains('small')])""")
     assert found == [["Run 1 · @image.1", True], ["Run 1 · @image.2", True], ["Run 1 · @image.3", True],

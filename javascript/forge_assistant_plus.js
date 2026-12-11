@@ -112,6 +112,14 @@
     const GALLERY_MIN_TILE = 72;
     const GALLERY_GAP = 6;
     const SCRUB_MIN_HANDLE = 32;
+    // A card shows its runs in that row from the first (2026-12-11: "lets make the
+    // gallery of reponse media in conversation default to gallery view. right now it
+    // defaults to single and i dont like that"): ▦ turns a card to one run at a time,
+    // and back, for as long as the page lives.
+    const ROW_FIRST = true;
+    // A scroll of the row this soon after the reader's hand was on it is the reader's own
+    // -- and so is the next, so a fling stays theirs for as long as it goes on.
+    const ROW_HAND_MS = 400;
     // A video's own controls along its foot: a press there is the browser's.
     const CONTROLS_STRIP_PX = 48;
     // The gallery's two save zones, on what a card made (2026-12-10: "save buttons
@@ -1450,9 +1458,10 @@
         this.chosen = new Map();
         this.counts = new Map();
         this.added = new Map();
-        // Again's runs in one row, by their call: whether the reader opened it and
-        // where it was scrolled to, and the row itself with what it was drawn from,
-        // moved from card to card as the run shown changes (`paintGallery`).
+        // Again's runs in one row, by their call: whether the reader turned it to one
+        // run at a time (`rowOpen`), and the row itself with what it was drawn from and
+        // where it was scrolled to, moved from card to card as the run shown changes
+        // (`paintGallery`).
         this.galleries = new Map();
         this.strips = new Map();
         // Your pictures on your messages, as drawn: each figure's name, so the one
@@ -2001,6 +2010,9 @@
         const next = Math.min(Math.max(at + step, 0), entry.ids.length - 1);
         if (next === at || at === -1) return false;
         this.chosen.set(entry.call, entry.ids[next]);
+        // A run turned to is brought into view in the row, wherever it was moved to.
+        const kept = this.strips.get(entry.call);
+        if (kept) kept.moved = false;
         this.paint();
         return true;
     };
@@ -2065,14 +2077,19 @@
 
     // -- Again's runs in one row ------------------------------------------------------- //
     //
-    // The gallery button on a card's pager lays every run of its call out in one row,
-    // oldest on the left, in place of the run shown: the row scrolls left and right,
-    // under it the scrubber of Mini Paint NEO's Clipboard turned on its side -- a rail,
-    // a handle as wide as the share of the row in view, a bubble saying which run is in
-    // the middle while it is held, and a mark where the card's own run is while it is
-    // out of view, which a press brings back -- and over it how many pictures it shows
-    // at once, kept by this browser. A tap on a picture makes its run the card's, a
-    // double tap shows it full screen, and a hold attaches it to your next message.
+    // A card whose call has run more than once lays every run out in one row, oldest
+    // on the left, in place of the run shown -- from the first (ROW_FIRST); the gallery
+    // button on its pager turns it to one run at a time, and back. The row scrolls left
+    // and right, under it the scrubber of Mini Paint NEO's Clipboard turned on its side
+    // -- a rail, a handle as wide as the share of the row in view, a bubble saying which
+    // run is in the middle while it is held, and a mark where the card's own run is
+    // while it is out of view, which a press brings back -- and over it how many
+    // pictures it shows at once, kept by this browser. It opens with the card's run in
+    // view, and brings the card's run into view whenever it changes -- a run of a count
+    // that starts, one turned to -- or the row is drawn again, until the reader moves
+    // the row by hand; the mark, or a turn, has it do so again. The run being made shows
+    // Forge's live preview in its place. A tap on a picture makes its run the card's, a double tap shows it
+    // full screen, and a hold attaches it to your next message.
 
     /** A row taken out for good: out of its card, and nothing watching it. */
     function dropStrip(kept) {
@@ -2128,10 +2145,14 @@
         return Math.max(1, (Math.max(0, width) - (count - 1) * GALLERY_GAP) / count);
     }
 
+    /** Whether a call's runs show as the row: from the first, until ▦ says otherwise. */
+    Cards.prototype.rowOpen = function (call) {
+        const state = this.galleries.get(call);
+        return state ? !!state.open : ROW_FIRST;
+    };
+
     Cards.prototype.toggleGallery = function (call) {
-        const state = this.galleries.get(call) || {open: false, scroll: 0};
-        state.open = !state.open;
-        this.galleries.set(call, state);
+        this.galleries.set(call, {open: !this.rowOpen(call)});
         this.paint();
         this.ask("drawn");
     };
@@ -2142,8 +2163,7 @@
      *  change. */
     Cards.prototype.paintGallery = function (card, group, id, doc) {
         const call = group.call;
-        const state = this.galleries.get(call);
-        const open = !!(state && state.open) && group.ids.length > 1;
+        const open = this.rowOpen(call) && group.ids.length > 1;
         const media = card.querySelector(".job-media");
         if (card.classList.contains("gallery-open") !== open) card.classList.toggle("gallery-open", open);
         const toggle = card.querySelector(".job-gallery");
@@ -2158,21 +2178,31 @@
             return;
         }
         if (media && !media.hidden) media.hidden = true;
+        // What the row is drawn from: each run's pictures, and whether one that made
+        // none has ended ("Nothing made") or not ("Not yet made").
         const key = JSON.stringify(group.ids.map((runId) => {
             const job = this.jobs.get(runId);
-            return [runId, ((job && job.outputs) || []).map((output) => output.url || "")];
+            return [runId, ((job && job.outputs) || []).map((output) => output.url || ""), isOver(job)];
         }));
         if (!kept || kept.key !== key || kept.node.ownerDocument !== doc) {
             const grew = !!kept && kept.ids.length < group.ids.length;
-            const scroll = kept ? kept.scroll : 0;
+            const before = kept;
             if (kept) dropStrip(kept);
             kept = {node: this.strip(group, doc), key, ids: group.ids.slice(), call,
                     // A run that came while it was open is shown: the row goes to its end.
-                    scroll: grew ? Infinity : scroll, laid: false};
+                    scroll: grew ? Infinity : (before ? before.scroll : 0), laid: false,
+                    // Drawn again, it keeps the reader's hand: a row they moved stays put.
+                    moved: !!(before && before.moved)};
             this.strips.set(call, kept);
             this.wireStrip(kept);
         }
-        kept.current = id;
+        // The row drawn, or another run the card's -- one of a count that started, one
+        // turned to: the row brings the card's run into view, unless the reader has
+        // moved it by hand since (`settleStrips`).
+        if (kept.current !== id) {
+            if (!kept.moved) kept.reveal = true;
+            kept.current = id;
+        }
         if (kept.node.parentNode !== card || kept.node.nextSibling !== media) {
             card.insertBefore(kept.node, media || null);
             kept.laid = false;
@@ -2257,6 +2287,18 @@
         const row = strip.querySelector(".strip-row");
         const size = strip.querySelector(".strip-size-input");
         const bar = strip.querySelector(".strip-scrubber");
+        // The reader's own hand on the row -- a wheel turned over it, a finger on it,
+        // its scrubber held: a scroll while it is there, or that follows it within
+        // ROW_HAND_MS, moves the row by hand, and the row stops bringing the card's run
+        // into view until it is asked to again.
+        let handAt = 0;
+        let touching = false;
+        let held = null;
+        const hand = () => { handAt = Date.now(); };
+        // In the reader's hand, and so left be by `settleStrips`; and let go of when the
+        // row is moved to the card's run (`revealRun`, the mark), which ends the hand's turn.
+        kept.moving = () => !!held || touching || Date.now() - handAt < ROW_HAND_MS;
+        kept.letGo = () => { handAt = 0; };
         size.addEventListener("input", () => {
             const count = Math.max(1, Math.round(Number(size.value) || 1));
             keep(GALLERY_KEY, String(count));
@@ -2264,10 +2306,15 @@
         });
         row.addEventListener("scroll", () => {
             if (row.isConnected && row.clientWidth > 0) kept.scroll = row.scrollLeft;
+            if (kept.moving()) {
+                kept.moved = true;
+                hand();
+            }
             this.drawScrubber(kept);
         }, {passive: true});
         // A mouse's wheel turned over the row moves it along, until either end.
         row.addEventListener("wheel", (event) => {
+            if (!event.ctrlKey && !event.metaKey) hand();
             if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
             const room = row.scrollWidth - row.clientWidth;
             if (room <= 1) return;
@@ -2286,11 +2333,15 @@
             kept.watch.observe(row);
         }
         // A finger's swipe past either end of the row is not the browser's Back.
-        row.addEventListener("touchstart", () => holdHistorySwipe(row.ownerDocument, true), {passive: true});
+        row.addEventListener("touchstart", () => {
+            touching = true;
+            holdHistorySwipe(row.ownerDocument, true);
+        }, {passive: true});
         ["touchend", "touchcancel"].forEach((type) => row.addEventListener(type, () => {
+            touching = false;
+            hand();
             holdHistorySwipe(row.ownerDocument, false);
         }, {passive: true}));
-        let held = null;
         const handleBox = () => {
             const width = bar.clientWidth || 0;
             const whole = row.scrollWidth || 0;
@@ -2339,6 +2390,7 @@
             try {
                 bar.releasePointerCapture(held.pointer);
             } catch (error) { /* released already */ }
+            hand();
             held = null;
             bar.classList.remove("scrubbing");
             this.drawScrubber(kept);
@@ -2351,12 +2403,14 @@
         kept.scrubbing = () => !!held;
     };
 
-    /** Every open row of this place laid out once it is in the page, and scrolled
-     *  to where it was -- to its end when a run came while it was open. */
+    /** Every row of this place in the page -- one turned to one run at a time is
+     *  out of it (`paintGallery`) -- laid out once it is there, and scrolled to where
+     *  it was: to its end when a run came while it was open, back to where it was
+     *  when it was moved in the page; and then the card's run brought into view where
+     *  it is to be. */
     Cards.prototype.settleStrips = function () {
-        this.strips.forEach((kept, call) => {
-            const state = this.galleries.get(call);
-            if (!state || !state.open || !kept.node.isConnected) return;
+        this.strips.forEach((kept) => {
+            if (!kept.node.isConnected) return;
             this.fitStrip(kept);
             const row = kept.node.querySelector(".strip-row");
             if (!kept.laid && row.clientWidth > 0) {
@@ -2365,9 +2419,38 @@
                 const wanted = Math.min(room, Math.max(0, kept.scroll === Infinity ? room : kept.scroll || 0));
                 if (Math.abs(row.scrollLeft - wanted) >= 1) row.scrollLeft = wanted;
                 kept.scroll = wanted;
+            } else if (row.clientWidth > 0 && !kept.moving()) {
+                // A row moved in the page -- its reply drawn again, for a new revision --
+                // loses its scroll and says nothing: it goes back to where it was.
+                const room = Math.max(0, row.scrollWidth - row.clientWidth);
+                const wanted = Math.min(room, Math.max(0, kept.scroll || 0));
+                if (Math.abs(row.scrollLeft - wanted) >= 1) row.scrollLeft = wanted;
+            }
+            if (kept.reveal && kept.laid) {
+                kept.reveal = false;
+                this.revealRun(kept);
             }
             this.drawScrubber(kept);
         });
+    };
+
+    /** The card's run in the row brought into view -- every picture of it that fits,
+     *  else its first -- by as little as the row has to move. */
+    Cards.prototype.revealRun = function (kept) {
+        const row = kept.node.querySelector(".strip-row");
+        const items = row ? row.querySelectorAll(".strip-item.current") : [];
+        if (!items.length || !row.clientWidth) return;
+        const start = items[0].offsetLeft;
+        const last = items[items.length - 1];
+        // Within a pixel is in view: offsets are rounded, the row's tiles are not.
+        let to = row.scrollLeft;
+        if (last.offsetLeft + last.offsetWidth > to + row.clientWidth + 1) {
+            to = last.offsetLeft + last.offsetWidth - row.clientWidth;
+        }
+        if (start < to - 1) to = start;
+        if (Math.abs(row.scrollLeft - to) >= 1) row.scrollLeft = to;
+        kept.scroll = row.scrollLeft;
+        kept.letGo();
     };
 
     /** The row's pictures sized to show as many at once as this browser keeps, within
@@ -2447,12 +2530,16 @@
         bubble.style.left = Math.round(left + size / 2) + "px";
     };
 
-    /** The card's own run brought into the middle of the row. */
+    /** The card's own run brought into the middle of the row, which brings it into
+     *  view again as it changes. */
     Cards.prototype.showCurrent = function (kept) {
+        kept.moved = false;
         const row = kept.node.querySelector(".strip-row");
         const current = row && row.querySelector(".strip-item.current");
         if (!current) return;
         row.scrollLeft = Math.max(0, current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2);
+        kept.scroll = row.scrollLeft;
+        kept.letGo();
         this.drawScrubber(kept);
     };
 
@@ -2927,11 +3014,16 @@
         }
         const running = !!job && job.state === "running";
         const meter = card.querySelector(".job-meter");
-        const media = card.querySelector(".job-media");
-        let preview = media && media.querySelector(".job-preview");
+        // Where the picture being made shows: the run's place in the row while the row
+        // shows, else what the card made -- and nowhere else in the card.
+        const place = this.runTile(card, id) || card.querySelector(".job-media");
+        let preview = null;
+        Array.prototype.forEach.call(card.querySelectorAll(".job-preview"), (one) => {
+            if (!preview && live && running && one.parentNode === place) preview = one;
+            else one.parentNode.removeChild(one);
+        });
         if (!live || !running) {
             if (meter) meter.hidden = true;
-            if (preview) preview.parentNode.removeChild(preview);
             return;
         }
         if (meter && typeof live.share === "number") {
@@ -2947,14 +3039,24 @@
             }
             if (text && state.textContent !== text) state.textContent = text;
         }
-        if (live.preview && media && !(job.outputs || []).length) {
+        if (live.preview && place && !(job.outputs || []).length) {
             if (!preview) {
                 preview = make(card.ownerDocument, "img", "job-preview");
                 preview.alt = "Forge's live preview";
-                media.appendChild(preview);
+                place.insertBefore(preview, place.firstChild);
             }
             if (preview.getAttribute("src") !== live.preview) preview.setAttribute("src", live.preview);
         }
+    };
+
+    /** A run's empty place in its card's row, while the row shows -- one turned to one
+     *  run at a time is out of the card (`paintGallery`); null otherwise. */
+    Cards.prototype.runTile = function (card, id) {
+        const items = card.querySelectorAll(".job-strip .strip-item.empty");
+        for (let at = 0; at < items.length; at += 1) {
+            if (items[at].getAttribute("data-run") === id) return items[at];
+        }
+        return null;
     };
 
     /** A job's own progress in its card: the bar filled to its share -- or moving, while
@@ -4549,6 +4651,12 @@
         "  max-height: none; object-fit: contain; }",
         ".strip-item.empty { height: calc(var(--strip-tile) + 1.4em); justify-content: center; align-items: center;",
         "  border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor); cursor: pointer; }",
+        // The picture being made, in its run's place, as tall as a picture's: the words
+        // under it give way, and the place is as tall as what it holds.
+        ".strip-item.empty .job-preview { width: 100%; height: var(--strip-tile);",
+        "  max-height: none; object-fit: contain; border-radius: 8px; }",
+        ".strip-item.empty .job-preview ~ .strip-note { display: none; }",
+        ".strip-item.empty:has(> .job-preview) { height: auto; }",
         ".strip-note { font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
         ".strip-label { font-size: 0.78em; color: var(--body-text-color-subdued, inherit); white-space: nowrap;",
         "  overflow: hidden; text-overflow: ellipsis; padding-top: 2px; border-top: 2px solid transparent; }",
