@@ -53,7 +53,9 @@ CARDS = """() => $$('.job').map((card) => { const pager = card.querySelector('.j
             run: pager && !pager.hidden ? pager.querySelector('.job-run').textContent : '',
             back: turns.length ? !turns[0].disabled : false,
             next: turns.length ? !turns[1].disabled : false,
-            picture: (card.querySelector('.job-out figcaption') || {}).textContent || ''}; })"""
+            // Which picture shows: its number, said by its title (no words under it).
+            picture: (card.querySelector('.job-media .job-out') || {}).title || '',
+            caption: !!card.querySelector('.job-out figcaption')}; })"""
 
 
 def press_turn(page, which):
@@ -81,14 +83,15 @@ def test_a_card_of_an_imagestitch_macro_says_it_is_a_reference_to_image_through_
 def test_the_runs_of_one_call_are_one_card_showing_the_newest(page):
     three_runs(page, one_at_a_time=True)
     assert page.evaluate(CARDS) == [{"job": "j3", "pager": True, "run": "Run 3 of 3", "back": True,
-                                     "next": False, "picture": "@image.3"}]
+                                     "next": False, "picture": "@image.3",
+                                     "caption": False}]
 
 
 def test_the_pager_turns_to_each_run_and_stops_at_either_end(page):
     three_runs(page, one_at_a_time=True)
     press_turn(page, "-1")
     assert page.evaluate(CARDS)[0] == {"job": "j2", "pager": True, "run": "Run 2 of 3", "back": True,
-                                       "next": True, "picture": "@image.2"}
+                                       "next": True, "picture": "@image.2", "caption": False}
     press_turn(page, "-1")
     assert page.evaluate(CARDS)[0]["run"] == "Run 1 of 3"
     assert page.evaluate(CARDS)[0]["back"] is False
@@ -110,7 +113,7 @@ def test_a_run_turned_to_is_kept_until_a_new_run_comes(page):
         setPlus(plus, rows); }""", run("j4", 4))
     settle(page, 150)
     assert page.evaluate(CARDS)[0] == {"job": "j4", "pager": True, "run": "Run 4 of 4", "back": True,
-                                       "next": False, "picture": "@image.4"}
+                                       "next": False, "picture": "@image.4", "caption": False}
 
 
 def test_each_call_keeps_a_card_of_its_own(page):
@@ -474,7 +477,11 @@ def test_a_cards_video_plays_by_a_tap_and_its_own_controls_stay_its_own(page):
     with_a_video(page)
     found = page.evaluate("""() => { const frame = $('.job-frame'); const tap = frame.querySelector('.job-tap');
         return {controls: $('.job-out video').controls, gap: frame.getBoundingClientRect().bottom
-                - tap.getBoundingClientRect().bottom}; }""")
+                - tap.getBoundingClientRect().bottom,
+                named: [$('.job-out').title, $('.job-out video').getAttribute('aria-label'),
+                        $$('.job-out figcaption').length]}; }""")
+    # No words under it: its number is its title, and what a screen reader says (docs/28 §35).
+    assert found["named"] == ["@video.1", "@video.1", 0]
     # The video's own controls along its foot are left uncovered.
     assert found["controls"] is True
     assert found["gap"] == 48

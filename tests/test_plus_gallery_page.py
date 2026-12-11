@@ -100,13 +100,13 @@ def shown_url(page):
     return in_view(page, "root.querySelector('.media').getAttribute('src')")
 
 
-def test_gallery_is_beside_new_thread_macros_and_learn(page):
+def test_gallery_is_beside_threads_macros_and_learn(page):
     serve_gallery(page)
     page.evaluate("openPlus()")
     settle(page)
     found = page.evaluate("""() => ({head: $$('.head button').map((node) => node.textContent),
         title: $('.head .gallery').title})""")
-    assert found["head"] == ["New thread", "Gallery", "Macros…", "Learn"]
+    assert found["head"] == ["New thread", "Threads…", "Gallery", "Macros…", "Learn"]
     assert "a thread at a time" in found["title"]
 
 
@@ -443,3 +443,44 @@ def test_a_modal_under_the_sheets_leaves_their_keys_to_them(page):
         const inside = document.createElement('button'); low.appendChild(inside); document.body.appendChild(low);
         inside.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, composed: true})); }""")
     page.wait_for_function(f"!{LAYER}")
+
+
+PLAY_STUB = """(refusal) => {
+    // Each play() a tile's video is asked for, and whether it was muted then; the
+    // first answered with ``refusal``, as the browser answers it, and the rest played.
+    const own = HTMLMediaElement.prototype.play;
+    window.plays = [];
+    HTMLMediaElement.prototype.play = function () {
+        window.plays.push(this.muted);
+        if (window.plays.length === 1) {
+            return Promise.reject(new DOMException('refused', refusal));
+        }
+        return own.call(this);
+    };
+}"""
+
+
+def test_a_play_cut_short_by_a_pause_stays_paused(page):
+    """A tap that pauses a video while its play is still on its way is not answered by a
+    play: the browser cuts that play short with an AbortError, which is not its refusal
+    of sound (the race behind a tile that played again, muted, after it was paused)."""
+    serve_gallery(page)
+    gallery(page)
+    page.evaluate(PLAY_STUB, "AbortError")
+    spot = tile(page, 1)
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function(f"!!{TILES}[1].querySelector('video') && window.plays.length > 0")
+    settle(page, 300)
+    assert page.evaluate("window.plays") == [False]
+    assert page.evaluate(f"{TILES}[1].querySelector('video').muted") is False
+
+
+def test_a_video_the_browser_will_not_play_with_sound_plays_muted(page):
+    serve_gallery(page)
+    gallery(page)
+    page.evaluate(PLAY_STUB, "NotAllowedError")
+    spot = tile(page, 1)
+    page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function(f"window.plays.length > 1 && !{TILES}[1].querySelector('video').paused")
+    assert page.evaluate("window.plays") == [False, True]
+    assert page.evaluate(f"{TILES}[1].querySelector('video').muted") is True

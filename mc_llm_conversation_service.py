@@ -156,11 +156,17 @@ SET_CONTROL_VECTOR = "set_control_vector"
 a thread like the emotion's way, it asks for no revision and changes none. The
 model is started again with it when nothing is being written."""
 
+SET_FAVOURITE = "set_favourite"
+"""Star this thread as a favourite, or take its star off: ``favourite``, true or
+false. Kept beside the chats where LLM Studio's star is (``ChatStore.set_pinned``),
+so it asks for no revision and changes none, and is refused by no reply being
+written. Conversation+'s Threads sheet stars its threads with it (2026-12-11)."""
+
 ACTIONS = (CREATE_THREAD, SEND, EDIT_MESSAGE, REGENERATE, CONTINUE, RESEND_FROM_USER,
            BRANCH, SELECT_VERSION, DROP_VERSION, DELETE_MESSAGE, DELETE_FROM,
            RENAME_THREAD, SET_RESPONSE_PREFIX, DELETE_THREAD, RESTORE_TO_DRAFT, STOP,
            SET_EMOTION, SET_START_WITH, SET_EMOTION_MODE, SET_WINDOW, COMPACT, CLEAR_WINDOW,
-           CANCEL_COMPACT, SET_INJECTION, SET_CONTROL_VECTOR, SET_PICTURES)
+           CANCEL_COMPACT, SET_INJECTION, SET_CONTROL_VECTOR, SET_PICTURES, SET_FAVOURITE)
 """Every command, and nothing else is one.
 
 Adding to this tuple is a compatible change; renaming anything in it is not,
@@ -392,7 +398,7 @@ def _expected(raw, action: str):
     if raw is None:
         if action in (CREATE_THREAD, STOP, SET_EMOTION, SET_START_WITH, SET_EMOTION_MODE,
                       SET_WINDOW, COMPACT, CLEAR_WINDOW, CANCEL_COMPACT, SET_INJECTION,
-                      SET_CONTROL_VECTOR, SET_PICTURES):
+                      SET_CONTROL_VECTOR, SET_PICTURES, SET_FAVOURITE):
             return None
         raise Refused(INVALID_INPUT, "expected_revision is required.")
     if not isinstance(raw, dict):
@@ -464,8 +470,9 @@ def _payload(raw, action: str) -> dict:
     if "words" in raw:
         found["words"] = _text(raw.get("words"), "words", 16 * 1024)
     # ``plus``: the message was sent from Conversation+'s room, which makes its thread
-    # Conversation+ unless it was turned off by hand (mc_plus.adopt).
-    for name in ("odds", "prompt", "plus"):
+    # Conversation+ unless it was turned off by hand (mc_plus.adopt). ``favourite``:
+    # the thread's star (SET_FAVOURITE).
+    for name in ("odds", "prompt", "plus", "favourite"):
         if name in raw:
             if not isinstance(raw.get(name), bool):
                 raise Refused(INVALID_INPUT, f"{name} must be true or false.")
@@ -806,6 +813,8 @@ def _dispatch(envelope: Envelope, scope: str) -> dict:
         return _set_control_vector(envelope)
     if envelope.action == SET_PICTURES:
         return _set_pictures(envelope)
+    if envelope.action == SET_FAVOURITE:
+        return _set_favourite(envelope)
     if envelope.action in GENERATING:
         import mc_llm_conversation_ops as ops
 
@@ -1127,6 +1136,37 @@ def _set_emotion(envelope: Envelope) -> dict:
     return _accepted(envelope, key, revision, extra={"emotion": chosen})
 
 
+_FAVOURITES = threading.Lock()
+"""One star written at a time: the stars are one file a character, read and written
+again whole (``ChatStore.set_pinned``), and two presses close together must not
+lose one of them."""
+
+
+def _set_favourite(envelope: Envelope) -> dict:
+    """Star this thread as a favourite, or take its star off. Writes nothing in the
+    thread.
+
+    The star is kept beside the chats, where LLM Studio keeps its own, so a reply
+    being written refuses nothing and the thread's revision is answered back
+    unchanged. The thread is read only to say a missing one is missing.
+    """
+    wanted = envelope.payload.get("favourite")
+    if not isinstance(wanted, bool):
+        raise Refused(INVALID_INPUT, "favourite must be true or false.")
+    store = chats()
+    key = envelope.conversation
+    conversation, raw = store_module.read(store, key)
+    try:
+        with _FAVOURITES:
+            starred = store.set_pinned(key.character, key.thread_id, wanted)
+    except OSError:
+        logger.warning("Model Chain: a thread's star could not be saved")
+        raise Refused(SAVE_FAILED, "The star could not be saved.")
+    revision = store_module.token_of(conversation, raw)
+    publish(CONVERSATION_CHANGED, key, revision=revision, kind_detail="favourite")
+    return _accepted(envelope, key, revision, extra={"favourite": starred})
+
+
 def _set_injection(envelope: Envelope) -> dict:
     """Keep this thread's injected words and how they steer. Writes nothing in the
     thread; its revision is answered back unchanged.
@@ -1366,6 +1406,18 @@ def _branch(envelope: Envelope) -> dict:
     return _accepted(envelope, made, committed.revision)
 
 
+def _drawn_for(text) -> list:
+    """The lines an edited message's wildcards draw (``mc_plus.drawn_for``), or ``[]``.
+    Never raises."""
+    try:
+        import mc_plus
+
+        return mc_plus.drawn_for(text)
+    except Exception:
+        logger.debug("Model Chain: an edited message's wildcards could not be drawn", exc_info=True)
+        return []
+
+
 def _branch_from(store, key: Key, expected, index: int, operation_id: str,
                  issued_at: str, digest: str, edit: str | None = None):
     """The shared half of every branching action. Returns the new conversation.
@@ -1399,12 +1451,17 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     made = Key(character=key.character, thread_id=identifier)
     receipt = Receipt(operation_id=operation_id, action=BRANCH, issued_at=issued_at,
                       payload_digest=digest, resulting_conversation=identifier)
+    # An edited message's wildcards draw again, as a message sent anew does
+    # (mc_plus.drawn_for); a branch otherwise keeps every message's own lines.
+    drawn = _drawn_for(edit) if edit is not None else None
+
     def branch():
         copy = source.branch(index, identifier)
         if edit is not None and copy.messages:
             edited = copy.messages[-1]
             edited.versions = [edit]
             edited.active = 0
+            edited.drawn = list(drawn or [])
         return copy
 
     committed = store_module.create(store, made, branch, receipt=receipt)
@@ -1476,6 +1533,7 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
         return {"on": True, "ask_first": settings["ask_first"], "pin": settings["pin"],
                 "batch_size": settings["batch_size"], "batch_count": settings["batch_count"],
+                "bbox": settings["bbox"],
                 "jobs": {job["id"]: job for job in mc_plus_jobs.for_ids(ids)},
                 "busy": mc_plus_jobs.busy(key)}
     except Exception:

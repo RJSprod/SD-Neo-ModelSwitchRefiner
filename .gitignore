@@ -30,3 +30,9 @@ voice/managed-sopro-models.local.json
 voice/managed-pocket-models.local.json
 voice/managed-vibevoice-models.local.json
 voice/managed-breeze-models.local.json
+
+# The user's wildcard files (mc_wildcards): theirs, never the repository's, so
+# a pull or an update never touches them. The folder's README is the one file
+# of the extension's own in it.
+wildcards/*
+!wildcards/README.md

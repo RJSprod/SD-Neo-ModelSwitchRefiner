@@ -506,11 +506,12 @@ class TestAThreadsSwitches:
     def test_read_and_changed(self, published):
         macro("krea.cat")
         assert api.thread_state({"character": "Ada", "thread": "t1"}) == \
-            (200, {"ok": True, "on": False, "ask_first": False, "pin": "", "batch_size": 1, "batch_count": 1})
+            (200, {"ok": True, "on": False, "ask_first": False, "pin": "", "batch_size": 1, "batch_count": 1,
+                   "bbox": False})
         status, found = api.thread_set({"character": "Ada", "thread": "t1", "on": True,
                                         "ask_first": 1, "pin": "@krea.cat"})
         assert (status, found) == (200, {"ok": True, "on": True, "ask_first": True, "pin": "krea.cat",
-                                         "batch_size": 1, "batch_count": 1})
+                                         "batch_size": 1, "batch_count": 1, "bbox": False})
         # The system prompt ends otherwise now: the page reads the thread again.
         assert published == [(service.CONVERSATION_CHANGED, Key("Ada", "t1"))]
         # No thread file for t1: its id is listed, and nothing with a title.

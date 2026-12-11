@@ -102,7 +102,7 @@ many of its LoRAs are scheduled.
 ## Asking for pictures and videos
 
 - **Just ask** in plain words: "a fox in the snow, then make it wake up". The
-  model picks your macros and runs them in order, up to four in one reply.
+  model picks your macros and runs them in order, as many as you ask for.
 - **Pick the macro yourself:** type `@` and choose one: `@krea.portrait a fox`.
 - **A macro with a fixed prompt** runs straight away when you name it.
 - **An edit, or a video from a picture,** needs a picture: attach one, hold one,
@@ -113,6 +113,9 @@ many of its LoRAs are scheduled.
 - **Ask first:** a macro the model picks waits for you. Change its prompt if you
   like, then press **Run**, or **Not now** to skip it.
 - **Pin:** one macro used for every message in this thread.
+- **BBox:** Krea 2 and MOSS-Image macros get a layout. The model gives each
+  person, thing or word in the picture a box, and the picture follows it.
+  MOSS-Image does this for new pictures only.
 - **Batch** (size × count): how many pictures each Forge macro makes, up to
   10 × 10. WanGP makes one video a run.
 - A count above 1 makes that many runs, all on one card. The first uses the
@@ -128,9 +131,12 @@ Each macro that runs is a card under the reply.
   step, what it is doing and the time.
 - **Cancel** stops a run.
 - **Again** runs it once more on the same card.
+- Pictures and videos on a card have no names under them, to keep the chat
+  compact. Point at one to see its number, like `@image.3`, or open the
+  **@image** list.
 - A card with more than one run shows every run in one row. Swipe the row, or
   drag the scrubber under it, to move along it. **In view** sets how many show
-  at once.
+  at once. A short bar under a run marks the one the card is on.
 - The row keeps the run being made in view, with Forge's live preview in its
   place. Once you move the row yourself, it stays where you put it. The mark on
   the scrubber brings the card's run back.
@@ -158,7 +164,7 @@ Each macro that runs is a card under the reply.
 
 ## The Gallery
 
-- **Gallery**, beside **New thread** and **Macros…**, shows every picture and
+- **Gallery**, beside **Threads…** and **Macros…**, shows every picture and
   video of your Conversation+ threads, a thread at a time.
 - **Per row** sets how many show in a row. Your choice is kept.
 - A video shows its first frame and **▶**. Tap it to play it right there. Tap
@@ -183,6 +189,22 @@ Each macro that runs is a card under the reply.
 - A picture a macro made brings its prompt along, so the model knows how it was
   made.
 
+## Wildcards in your message
+
+A wildcard is a text file of lines in the **Wildcards** folder. Type
+`@wildcard.` for a list of yours. **Wildcards…** at its foot opens the folder's
+manager, to add, see and change them.
+
+- `@wildcard.kangles`: one line is picked when you send. The model reads it and
+  uses it in the prompt it writes.
+- `@wildcard.kangles.before` puts a line in front of the prompt, and
+  `@wildcard.kangles.after` puts one at the end. The model doesn't write these.
+- With **BBox** off, each picture gets a line of its own. With **BBox** on, one
+  line goes into the layout's description for the whole run.
+- **Re-roll prompt**, and each run of a count after the first, picks new lines.
+  **Again** keeps the lines it had.
+- A wildcard with no lines stops your message, and says which one.
+
 ## Videos
 
 - Attach a video with the paperclip. A **trimmer** opens: choose the part the
@@ -200,6 +222,14 @@ Each macro that runs is a card under the reply.
 ## Threads
 
 - Conversation+ keeps its own list of threads. **New thread** starts one.
+- **Threads…** shows them all: starred threads first, then the newest. Type in
+  its box to find one by the words of its title.
+- Tap a title to open that thread. The one you are on says **Open now**.
+- The **star** keeps a thread at the top. Tap it again to take the star off.
+- **Rename** changes a title right there. **Enter** saves it, and **Escape**
+  keeps the old one.
+- **Delete** needs a second press. Delete the thread you are on, and you go to
+  the next one, or to a new one when none is left.
 - Naming one of your macros in any other chat turns that thread into a
   Conversation+ thread.
 - In the Forge Assistant's panel, **⋯** → **Conversation+** turns the open thread
@@ -267,6 +297,11 @@ Update both ModelSwitchRefiner and Mini Paint NEO, then restart Forge.
 
 It may change only ticked settings, and only when you ask. Untick it in the
 macro's **Settings** list.
+
+### My @wildcard was refused.
+
+The **Wildcards** folder has no lines for that name. The name is the file's
+place in the folder, without `.txt`: `@wildcard.angles/kangles`.
 
 ### A WanGP macro won't save or run.
 

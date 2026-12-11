@@ -37,7 +37,8 @@ SOURCES = {
 LABELS = (
     # Where Conversation+ is, and the room's head and bar.
     ("studio", "☰"), ("studio", "Conversation+"), ("room", "New thread"), ("room", "Macros…"),
-    ("room", "Learn"), ("room", "Ask first"), ("room", "Pin"), ("room", "Batch"),
+    ("room", "Learn"), ("room", "Ask first"), ("room", "Pin"), ("room", "Batch"), ("room", "BBox"),
+    ("room", "Wildcards…"),
     # Making and changing a macro.
     ("room", "Snapshot as macro"), ("room", "Save macro"), ("room", "New from"), ("room", "Edit"),
     ("room", "Delete"), ("room", "Retake snapshot"), ("room", "Name"), ("room", "About"),
@@ -52,6 +53,8 @@ LABELS = (
     ("room", "Retry"), ("room", "Branch and send"), ("room", "Aa"),
     # The Gallery.
     ("room", "Gallery"), ("room", "Per row"), ("room", "Open thread"), ("room", "Clip"),
+    # Threads…: the room's threads, found, opened, starred, renamed and deleted.
+    ("room", "Threads…"), ("room", "Open now"), ("room", "Rename"),
     # The @ list and videos.
     ("media", "List"), ("media", "Grid"), ("media", "Video descriptions…"),
     ("trimmer", "Watch it again"), ("setup", "Install ffmpeg"),
@@ -173,13 +176,14 @@ class TestWhatTheGuideSays:
     def test_each_part_of_conversation_plus_is_in_it(self):
         for words in ("Snapshot as macro", "reference to image", "ImageStitch", "MOSS-Image", "Krea 2",
                       "MiniMax H3", "LTX 2.3", "LTX 2.5", "__wildcard__", "`1;0.5`", "`1,0.8,0.6`",
-                      "`1,0.8;0.7,0.5`", "up to four", "10 × 10", "▦", "Double tap", "Escape",
+                      "`1,0.8;0.7,0.5`", "as many as you ask for", "10 × 10", "▦", "Double tap", "Escape",
                       "up to 8", "@image", "@video", "@media", "`@image.3`", "`@video.2.again`",
                       "trimmer", "1 second to 1 minute", "first 20 seconds", "frames as pictures",
                       "What Ada saw", "brings its prompt along", "Tap a message", "second press",
                       "Settings → **WanGP**", "Each one after it writes a new prompt", "*3 of 17*",
                       "**Shift + ← →**", "a thread at a time", "makes a branch",
-                      "**Model Chain: Forge Assistant**"):
+                      "**Model Chain: Forge Assistant**", "have no names under them",
+                      "starred threads first", "needs a second press"):
             assert words in FLAT, words
 
     def test_the_waiting_lines_it_explains_are_the_ones_the_pages_show(self):
@@ -213,3 +217,29 @@ class TestWhatTheGuideSays:
                      if sentence.strip()]
         longest = max(sentences, key=lambda sentence: len(sentence.split()))
         assert len(longest.split()) <= 25, longest
+
+
+class TestWildcardsAndLayouts:
+    """@wildcard and BBox (docs/28 §33 and §34), in the words the room and the server use."""
+
+    def test_it_says_how_to_name_a_wildcard_and_where_its_line_goes(self):
+        for words in ("`@wildcard.`", "`@wildcard.kangles`", "`@wildcard.kangles.before`",
+                      "`@wildcard.kangles.after`", "**Wildcards** folder", "each picture gets a line of its own",
+                      "one line goes into the layout's description", "picks new lines",
+                      "**Again** keeps the lines it had", "MOSS-Image does this for new pictures only"):
+            assert words in FLAT, words
+
+    def test_the_names_it_gives_are_ones_a_message_is_read_by(self):
+        import mc_plus
+
+        refs = mc_plus.wildcard_refs("`@wildcard.kangles` `@wildcard.kangles.before` "
+                                     "`@wildcard.kangles.after` `@wildcard.angles/kangles`")
+        assert [(ref["name"], ref["place"]) for ref in refs] == [
+            ("kangles", ""), ("kangles", "before"), ("kangles", "after"), ("angles/kangles", "")]
+
+    def test_the_layout_kinds_it_names_are_the_ones_a_layout_is_written_for(self):
+        import mc_plus_layout as layout
+
+        assert layout.LAYOUT_KINDS == {layout.KREA2: (layout.IMAGE, layout.EDIT), layout.MOSS: (layout.IMAGE,)}
+        assert "@wildcard." in decoded(SOURCES["room"]), "the room offers the wildcards after @wildcard."
+

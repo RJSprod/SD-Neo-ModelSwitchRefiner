@@ -53,9 +53,9 @@ def test_the_bar_has_batch_size_times_count_from_one_to_ten(page):
     assert found["options"] == [str(n) for n in range(1, 11)]
     assert found["words"].startswith("Batch") and "×" in found["words"]
     assert found["disabled"] == [False, False]
-    # Beside Ask first and Pin.
+    # Beside Ask first, BBox and Pin.
     assert page.evaluate("[...$('.plusbar').children].map((n) => n.className.split(' ')[0])") == \
-        ["switch", "pin", "batch"]
+        ["switch", "switch", "pin", "batch"]
 
 
 def test_a_choice_is_the_threads_and_the_bar_shows_what_the_thread_keeps(page):
@@ -166,7 +166,7 @@ def test_the_row_of_runs_shows_small_copies_of_every_runs_batch(page):
     assert page.evaluate(CARDS)[0]["run"] == "Run 2 of 2"
     # The row of runs, as the card shows it from the first.
     found = page.evaluate("""() => [...$('.job-strip').querySelectorAll('.strip-item')].map((item) =>
-        [item.querySelector('.strip-label').textContent, item.querySelector('.job-out').classList.contains('small')])""")
+        [item.querySelector('.job-out').title, item.querySelector('.job-out').classList.contains('small')])""")
     assert found == [["Run 1 · @image.1", True], ["Run 1 · @image.2", True], ["Run 1 · @image.3", True],
                      ["Run 2 · @image.4", True], ["Run 2 · @image.5", True], ["Run 2 · @image.6", True]]
     page.wait_for_function("asked('small').length >= 3")

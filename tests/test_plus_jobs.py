@@ -358,7 +358,9 @@ class TestAForgeJob:
                                    # A macro of no literals of its own, its snapshot no boxes.
                                    "literals": {"positive": "", "negative": ""},
                                    # The thread's batch: one picture until its bar says more.
-                                   "batch": {"size": 1, "count": 1}}]
+                                   "batch": {"size": 1, "count": 1},
+                                   # Words, not a layout: the thread's BBox is off.
+                                   "layout": False}]
         assert forge.runs[0][:2] == ("txt2img", "task(plus-1)")
         assert done["outputs"] == [{"kind": "image", "number": 2, "width": 80, "height": 64,
                                     "file": found["id"] + "-1.png"}]

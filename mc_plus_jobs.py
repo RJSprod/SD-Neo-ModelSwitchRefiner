@@ -375,7 +375,7 @@ def _in_count(job: dict, state_in) -> list:
 
 
 def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
-           given: str = "", runs=None) -> list:
+           given: str = "", runs=None, wildcards=None, bbox: bool = False) -> list:
     """Jobs for the calls a saved reply makes; ``ids`` are the ones kept with it, and
     ``runs`` (:func:`count_runs`) the runs of a call's count after its first.
 
@@ -385,11 +385,17 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     ``given``: the picture a call that needs one and names none is given -- the newest
     of yours when the reply was written. A call marked ``added`` is one the reply did
     not make for a macro your message named (:func:`mc_plus.settle`): your words are
-    its draft, written into its prompt with its guide, and its card says so."""
+    its draft, written into its prompt with its guide, and its card says so.
+    ``wildcards``: the lines your message's ``@wildcard.NAME`` names drew
+    (:func:`mc_plus.message_wildcards`), which a call's ``.before`` and ``.after`` put
+    round its prompt (:func:`_placed`); ``bbox``: the thread's BBox when the reply was
+    written, which has a macro that takes a layout run one (:mod:`mc_plus_layout`)."""
     import mc_plus
     import mc_plus_macros as macros
 
     _load()
+    wildcards = [dict(entry) for entry in (wildcards or []) if isinstance(entry, dict)]
+    wildcards = wildcards[:mc_plus.MAX_WILDCARDS]
     now = time.time()
     made = []
     named = {str(name).lower() for name in named or ()}
@@ -433,6 +439,11 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             # How many pictures it makes: the thread's Batch size and count as they are
             # when it is made, Again or Run is pressed (mc_plus.batch_for); None for WanGP.
             "batch": mc_plus.batch_for(key, record) if record else None,
+            # The lines its message's wildcards drew, and whether the thread's BBox was
+            # on: a re-roll draws them again (_reroll); a run places them (_placed).
+            "wildcards": copy.deepcopy(wildcards),
+            "bbox": bool(bbox),
+            "layout": False,
             "note": "",
             "written": False,
             "seq": 1,
@@ -688,6 +699,8 @@ def again(job_id: str, reroll: bool = False) -> dict:
                   "progress": None, "reroll": None, "wrote": wrote(old)})
     if reroll:
         fresh.update({"prompt": "", "refine": True, "reroll": {"how": wrote(old), "of": old["id"]}})
+        # Written anew, so in the shape the thread's BBox asks for now.
+        fresh["bbox"] = bool(mc_plus.state(_key(old))["bbox"])
     # The bar's Count: runs of their own, each after the first re-rolled (count_runs).
     made = [fresh]
     count = int((fresh.get("batch") or {}).get("count") or 1) if isinstance(fresh.get("batch"), dict) else 1
@@ -1106,7 +1119,8 @@ def _refine(job: dict, record: dict, token):
     draft = job.get("draft") or ""
     token = token or sessions.Cancellation()
     try:
-        request = ops.plus_request(_key(job), mc_plus.refine_instruction(record, draft),
+        request = ops.plus_request(_key(job), mc_plus.refine_instruction(record, draft,
+                                                                         layout=layout_for(job, record)),
                                    REFINE_TOKENS)
     except Exception as exc:
         logger.debug("Model Chain: Conversation+'s refine pass could not be built", exc_info=True)
@@ -1217,12 +1231,26 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
         # A reply whose call is not written as asked, with its prompt between its tags,
         # has its prompt written again by the refine pass instead.
         prefill = mc_plus.before_call(text, job.get("step") or 0)
+    # A re-roll draws your message's wildcards again (2026-12-11: "a re-roll should mean
+    # new wildcard"): the model reads the new lines where their names stand, and a
+    # .before or .after puts the new line round the prompt.
+    drawn = list(job.get("wildcards") or [])
+    draft = job.get("draft") or ""
+    if drawn:
+        import random
+
+        fresh = mc_plus.redrawn(drawn, random.SystemRandom().randrange(2 ** 32))
+        draft = mc_plus.redraft(draft, drawn, fresh)
+        _set(job, wildcards=fresh)
+        drawn = fresh
     try:
         if prefill is not None:
-            request = ops.plus_request(key, None, REFINE_TOKENS, upto=mc_plus.digest(text), prefill=prefill)
+            request = ops.plus_request(key, None, REFINE_TOKENS, upto=mc_plus.digest(text), prefill=prefill,
+                                       draws=drawn or None)
         else:
-            request = ops.plus_request(key, mc_plus.refine_instruction(record, job.get("draft") or ""),
-                                       REFINE_TOKENS, upto=mc_plus.digest(text))
+            request = ops.plus_request(key, mc_plus.refine_instruction(record, draft,
+                                                                       layout=layout_for(job, record)),
+                                       REFINE_TOKENS, upto=mc_plus.digest(text), draws=drawn or None)
     except Exception:
         logger.debug("Model Chain: a re-rolled prompt's request could not be built", exc_info=True)
         raise Refused("Its prompt could not be re-rolled: the conversation could not be read.")
@@ -1279,6 +1307,85 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
     return final
 
 
+# ------------------------------------------------------ wildcards and layouts --
+
+
+def layout_for(job: dict, record: dict) -> bool:
+    """Whether ``job``'s prompt is written as a layout: its thread's BBox was on and
+    its macro takes one (:func:`mc_plus_layout.takes_layout`)."""
+    import mc_plus_layout
+
+    return bool(job.get("bbox")) and mc_plus_layout.takes_layout(record)
+
+
+def _placed(job: dict) -> tuple:
+    """``(before, after)``: the lines the job's ``.before`` and ``.after`` wildcards drew
+    for its roll, in the order they were named."""
+    entries = [entry for entry in job.get("wildcards") or [] if isinstance(entry, dict)]
+    lines = lambda place: [str(entry.get("line") or "").strip() for entry in entries
+                           if entry.get("place") == place and str(entry.get("line") or "").strip()]
+    return lines("before"), lines("after")
+
+
+def _tokens(job: dict) -> tuple:
+    """``(before, after)``: a ``__NAME__`` for each of the job's ``.before`` and ``.after``
+    wildcards, which Forge draws for every picture as it draws one typed in the prompt."""
+    entries = [entry for entry in job.get("wildcards") or [] if isinstance(entry, dict)]
+    tokens = lambda place: [f"__{entry['name']}__" for entry in entries
+                            if entry.get("place") == place and str(entry.get("name") or "").strip()]
+    return tokens("before"), tokens("after")
+
+
+def _joined(before, prompt: str, after) -> str:
+    """``prompt`` with ``before`` in front of it and ``after`` after it, joined as a
+    prompt's words are, by commas."""
+    parts = [str(part or "").strip() for part in list(before or ()) + [prompt] + list(after or ())]
+    return ", ".join(part.rstrip(" ,") for part in parts if part.strip(" ,"))
+
+
+def _engine_draws() -> bool:
+    """Whether Forge draws a ``__NAME__`` in a prompt itself: this extension's wildcard
+    engine is on (Settings -> Model Chain: Wildcards)."""
+    try:
+        from modules import shared
+
+        return bool(getattr(shared.opts, "model_chain_wildcards", True))
+    except Exception:
+        return False
+
+
+def _for_forge(job: dict, record: dict, prompt: str, size) -> tuple:
+    """``(words, layout, note)``: what a Forge run of ``job`` is handed for ``prompt``.
+
+    BBox on, for a macro that takes a layout (2026-12-11: "We have BBOX for krea 2
+    already, and need to recreate the moss bbox"): the model's layout made Krea 2's
+    Spatial Layout or MOSS-Image's (:func:`mc_plus_layout.prompt_for`), the roll's
+    ``.before`` and ``.after`` lines and the macro's literals in its description, word
+    for word. A prompt that is no layout runs as words, said on the card. BBox on, any
+    other macro: the roll's lines round the words, one for every picture ("when BBOX is
+    on, its just one wildcard selection"). BBox off: a ``__NAME__`` round the words for
+    each, which Forge draws for every picture ("batch size 3, create 3 images, with 3
+    different wildcard selections") -- the roll's lines when the engine is off."""
+    import mc_plus_forge as forge
+    import mc_plus_layout
+
+    before, after = _placed(job)
+    if layout_for(job, record):
+        draft = mc_plus_layout.read(prompt)
+        if draft is not None:
+            settings = record.get("settings") or {}
+            run = size or forge.run_size(record["target"], settings.get("frozen") or {}) \
+                or {"width": 1024, "height": 1024}
+            return (mc_plus_layout.prompt_for(record.get("family") or "", draft, int(run["width"]),
+                                              int(run["height"]), before=before, after=after,
+                                              literals=job.get("literals")), True, "")
+        return _joined(before, prompt, after), False, "Its prompt was not a layout, so it ran as words."
+    if job.get("bbox") or not _engine_draws():
+        return _joined(before, prompt, after), False, ""
+    tokens_before, tokens_after = _tokens(job)
+    return _joined(tokens_before, prompt, tokens_after), False, ""
+
+
 # -------------------------------------------------------------------- Forge --
 
 
@@ -1291,13 +1398,22 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                       "built, so a macro cannot run there. Restart Forge.")
     settings = record.get("settings") or {}
     batch = batch_of(job)
+    words, layout, note = _for_forge(job, record, prompt, size)
+    # Whether this run is a layout, on every run: an Again of one copies the last's.
+    _set(job, layout=layout, **({"note": " ".join(part for part in (job.get("note") or "", note) if part)}
+                                if note else {}))
+    if layout:
+        logger.info("Model Chain: Conversation+ macro @%s runs a layout", record.get("name"))
     try:
-        args = forge.prepared(tab, settings.get("frozen") or {}, prompt=prompt, size=size,
+        # A layout carries the macro's literals in its description (mc_plus_layout.described):
+        # the Literal boxes are left empty, or they would stand outside its JSON.
+        args = forge.prepared(tab, settings.get("frozen") or {}, prompt=words, size=size,
                               loras=record.get("loras") or [], picture=pictures.get("picture"),
                               checkpoint=str(settings.get("checkpoint") or ""),
                               modules=settings.get("modules"), options=settings.get("options"),
                               changes=job.get("changes"), sheet=record.get("sheet"),
-                              literals=job.get("literals"), batch=batch)
+                              literals={"positive": "", "negative": ""} if layout else job.get("literals"),
+                              batch=batch, layout=layout)
     except forge.Stale as said:
         logger.info("Model Chain: Conversation+ macro @%s's snapshot does not hold Generate's own "
                     "settings; it is to be taken again", record.get("name"))
@@ -1310,7 +1426,7 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
     literals = job.get("literals") or {}
     sides = [where for side, where in (("positive", "in front of"), ("negative", "after"))
              if str(literals.get(side) or "").strip()]
-    if sides:
+    if sides and not layout:
         logger.info("Model Chain: Conversation+ macro @%s puts its literals %s its prompt", record.get("name"),
                     " and ".join(sides))
     references = settings.get("references")
@@ -1328,11 +1444,12 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         logger.info("Model Chain: Conversation+ macro @%s makes %d x %d pictures", record.get("name"),
                     batch["size"], batch["count"])
     _set(job, task=task, status="Running in Forge…")
+    handed = forge.run_settings(references, job.get("changes"), record.get("sheet"))
+    if layout:
+        # A "#" or "//" in a description would cut the layout's one line short.
+        handed[forge.COMMENTS_OPTION] = False
     try:
-        images = forge.run(tab, args, task, stop,
-                           settings=forge.run_settings(references, job.get("changes"),
-                                                       record.get("sheet")),
-                           wanted=wanted)
+        images = forge.run(tab, args, task, stop, settings=handed, wanted=wanted)
     except Exception as exc:
         if stop is not None and stop.is_set():
             raise _Cancelled()
@@ -1406,9 +1523,10 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         images["start"] = pictures["first"]
     if pictures.get("last") is not None:
         images["end"] = pictures["last"]
+    before, after = _placed(job)
     answer = mini.submit({"snapshot": changed_snapshot(settings.get("snapshot"), record, job.get("changes")),
                           "target": settings.get("target"), "model": settings.get("model")},
-                         prompt, images=images or None, size=size,
+                         _joined(before, prompt, after), images=images or None, size=size,
                          # None while they are the snapshot's own: WanGP then runs its
                          # recorded multipliers, a schedule per phase or step included.
                          loras=macros.wangp_loras_to_send(record))

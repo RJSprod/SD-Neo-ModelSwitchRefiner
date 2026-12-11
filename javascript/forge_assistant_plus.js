@@ -68,7 +68,9 @@
     const TOOL_OPEN = /<tool_call>/i;
     const OPEN_TAG = /<macro\b([^<>]*?)\/?>/gi;
     const RESULT_LINE = /^[ \t]*\[(?:@image\.\d+|@video\.\d+|@[a-z0-9][a-z0-9._-]*)\b[^\]\n]{0,400}\][ \t]*$/gim;
-    const AT_QUERY = /(^|[\s(["'“])@([a-z0-9._-]{0,48})$/i;
+    // A wildcard's name may hold a folder: @wildcard.camera/angles.
+    const AT_QUERY = /(^|[\s(["'“])@([a-z0-9._\/-]{0,96})$/i;
+    const WILDCARD_WORD = "wildcard";
     const SVG_NS = "http://www.w3.org/2000/svg";
     // Again's runs of one call, one card a call, swiped through (2026-12-10: "I want
     // to be able to swipe left and right so I can see that content of the again and
@@ -689,6 +691,73 @@
             if (!wanted || reference.name.indexOf(wanted) === 0) rows.push(reference);
         });
         return rows.slice(0, AT_MOST);
+    }
+
+    /** The @ list's rows for your wildcards (2026-12-11: "@wildcard.kangles tells the LLM
+     *  a wildcard is in play"): for "@", "@w" or "@wild", the word itself, to go on to a
+     *  name; after "@wildcard." the names that start with what follows, then those that
+     *  hold it, and for a name written in full its ``.before`` and ``.after`` after it. */
+    function wildcardMatches(query, names) {
+        const wanted = String(query || "").toLowerCase();
+        const prefix = WILDCARD_WORD + ".";
+        if (wanted.indexOf(prefix) !== 0) {
+            return WILDCARD_WORD.indexOf(wanted) === 0
+                ? [{name: prefix, kind: "wildcard-word", detail: "A line from your Wildcards folder"}] : [];
+        }
+        const rest = wanted.slice(prefix.length).replace(/\.$/, "");
+        const starts = [];
+        const holds = [];
+        (names || []).forEach((name) => {
+            const lower = String(name).toLowerCase();
+            if (!rest || lower.indexOf(rest) === 0) starts.push(String(name));
+            else if (lower.indexOf(rest) !== -1) holds.push(String(name));
+        });
+        const rows = [];
+        starts.concat(holds).forEach((name) => {
+            rows.push({name: prefix + name, kind: "wildcard", detail: "A line the model is given"});
+            if (rest && name.toLowerCase() === rest) {
+                rows.push({name: prefix + name + ".before", kind: "wildcard",
+                           detail: "A line put in front of the prompt"});
+                rows.push({name: prefix + name + ".after", kind: "wildcard",
+                           detail: "A line put after the prompt"});
+            }
+        });
+        return rows.slice(0, AT_MOST);
+    }
+
+    /** The Wildcards manager on this page (javascript/mc_wildcards.js), or null. */
+    function wildcardManager() {
+        const manager = window.mcWildcards;
+        return manager && typeof manager.open === "function" ? manager : null;
+    }
+
+    /** The @ list's last row after "@wildcard." while the Wildcards manager is on the
+     *  page: it opens the manager, where a file is added, seen and changed (2026-12-11:
+     *  "A wildcard manager where i can upload, view, edit, and refresh"). */
+    function wildcardManageRow(names) {
+        return {name: "", kind: "wildcard-manage", label: "Wildcards…",
+                detail: (names || []).length ? "See, add and change your wildcard files"
+                    : "Your Wildcards folder has no files yet: add one"};
+    }
+
+    // The wildcards a message can name: asked for when the @ list needs them and has not
+    // asked for a while, so a file added in the Wildcards manager is offered soon after.
+    const wildcardNames = {names: [], at: 0, loading: null};
+
+    function loadWildcards() {
+        if (wildcardNames.loading) return wildcardNames.loading;
+        wildcardNames.loading = api("/wildcards").then((found) => {
+            wildcardNames.names = Array.isArray(found && found.names) ? found.names.map(String) : [];
+            wildcardNames.at = Date.now();
+            return wildcardNames;
+        }).catch(() => {
+            // Asked again a while after an answer that did not come.
+            wildcardNames.at = Date.now();
+            return wildcardNames;
+        }).finally(() => {
+            wildcardNames.loading = null;
+        });
+        return wildcardNames.loading;
     }
 
     /** The conversation's pictures and videos by number, newest first. With the
@@ -2213,7 +2282,10 @@
         });
     };
 
-    /** The row of a call's runs: each run's pictures and videos, with its number. */
+    /** The row of a call's runs: each run's pictures and videos. Which run a tile is,
+     *  and its number, are its `title` and `aria-label`, never words under it (the view
+     *  kept compact, as a card's picture is: `output`); the card's own run is marked by
+     *  a bar under its tiles (`.current`). */
     Cards.prototype.strip = function (group, doc) {
         const strip = make(doc, "div", "job-strip");
         const head = make(doc, "div", "strip-head");
@@ -2239,22 +2311,25 @@
             };
             if (!outputs.length) {
                 const empty = make(doc, "div", "strip-item empty");
+                const note = isOver(job) ? "Nothing made" : "Not yet made";
                 empty.setAttribute("data-run", runId);
                 empty.setAttribute("role", "listitem");
-                empty.appendChild(make(doc, "span", "strip-note", isOver(job) ? "Nothing made" : "Not yet made"));
-                empty.appendChild(make(doc, "span", "strip-label", "Run " + (at + 1)));
+                empty.title = "Run " + (at + 1) + " \u00b7 " + note;
+                empty.setAttribute("aria-label", empty.title);
+                empty.appendChild(make(doc, "span", "strip-note", note));
                 onTaps(empty, {single: choose});
                 row.appendChild(empty);
                 return;
             }
             outputs.forEach((output, index) => {
                 const item = make(doc, "div", "strip-item");
+                const named = "Run " + (at + 1) + " \u00b7 @"
+                    + (output.kind === "video" ? "video." : "image.") + (output.number || "?");
                 item.setAttribute("data-run", runId);
                 item.setAttribute("data-at", String(at + 1));
                 item.setAttribute("role", "listitem");
-                item.appendChild(this.output(output, doc, job, index + 1, {chosen: choose, small: true}));
-                item.appendChild(make(doc, "span", "strip-label", "Run " + (at + 1) + " \u00b7 @"
-                    + (output.kind === "video" ? "video." : "image.") + (output.number || "?")));
+                item.setAttribute("aria-label", named);
+                item.appendChild(this.output(output, doc, job, index + 1, {chosen: choose, small: true, title: named}));
                 row.appendChild(item);
             });
         });
@@ -2822,13 +2897,20 @@
     /** What a job made, its `index`th: a picture, or a video to play here -- a
      *  double tap shows it full screen, a hold attaches it to your next message --
      *  with the gallery's two saves over it. `options.chosen`: a tap on it, in the
-     *  row of Again's runs, makes its run the card's. */
+     *  row of Again's runs, makes its run the card's; `options.title`: what a pointer
+     *  resting on it is told, its number when none is given.
+     *
+     *  No words under it: the view is kept compact, at the user's word ("I need my
+     *  view to be compact, so i cannot waste space on titles / name spamming"). Its
+     *  number -- `@image.3`, what a message names it by -- is its `title`, and its
+     *  `alt` or `aria-label`, which take no room. */
     Cards.prototype.output = function (output, doc, job, index, options) {
         const video = output.kind === "video";
         // A tile of a batch or of the row of runs: a small copy, asked for once it is near.
         const small = !video && !!(options && options.small);
         const figure = make(doc, "figure", "job-out" + (video ? " video" : "") + (small ? " small" : ""));
-        const caption = make(doc, "figcaption", "", "@" + (video ? "video." : "image.") + (output.number || "?"));
+        const word = "@" + (video ? "video." : "image.") + (output.number || "?");
+        figure.title = (options && options.title) || word;
         const ref = {kind: video ? "video" : "image", number: Number(output.number) || 0};
         if (ref.number) figure.setAttribute("data-media", ref.kind + "." + ref.number);
         const chosen = options && typeof options.chosen === "function" ? options.chosen : null;
@@ -2837,7 +2919,6 @@
             figure.classList.add("missing");
             while (figure.firstChild) figure.removeChild(figure.firstChild);
             figure.appendChild(make(doc, "span", "note", video ? "Video unavailable" : "Picture unavailable"));
-            figure.appendChild(caption);
         };
         const store = this.store();
         if (!output.url || !store || typeof store.picture !== "function") {
@@ -2850,8 +2931,9 @@
             shown.preload = "metadata";
             shown.playsInline = true;
             shown.loop = true;
+            shown.setAttribute("aria-label", word);
         } else {
-            shown.alt = "@image." + (output.number || "");
+            shown.alt = word;
         }
         if (output.width && output.height) {
             shown.setAttribute("width", String(output.width));
@@ -2898,7 +2980,6 @@
         tag.setAttribute("aria-hidden", "true");
         frame.appendChild(tag);
         figure.appendChild(frame);
-        figure.appendChild(caption);
         const shownAs = (made) => {
             if (shown.parentNode) shown.src = made;
         };
@@ -3411,9 +3492,17 @@
             // macros").
             const gallery = button(doc, "new gallery", "Gallery", "Every picture and video of your "
                 + "Conversation+ threads, a thread at a time");
+            // Threads…: the room's threads on the pop-over -- find, open, star, rename and
+            // delete them (2026-12-11: "I also need the ability to manage conversation+
+            // threads in the conversation+ view").
+            const manage = button(doc, "new manage-threads", "Threads…", "Your Conversation+ threads: "
+                + "find, open, star, rename or delete them");
+            nodes.manage = manage;
+            this.on(manage, "click", () => openThreads(this));
             // They go to a line of their own, at its end, where the room is too narrow for
             // them beside the thread list (ROOM_STYLE's `.head`).
             const extras = make(doc, "span", "extras");
+            extras.appendChild(manage);
             extras.appendChild(gallery);
             extras.appendChild(macros);
             extras.appendChild(learn);
@@ -3445,7 +3534,14 @@
             batchNode.appendChild(batchSize);
             batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
             batchNode.appendChild(batchCount);
+            // BBox: a Krea 2 or MOSS-Image macro is called with a layout, a box for each
+            // thing that matters, and a wildcard's .before and .after draw one line a roll
+            // (2026-12-11: "when BBOX is on, its just one wildcard selection as input").
+            const bbox = switchNode(doc, "BBox", "Krea 2 and MOSS-Image macros are called with a "
+                + "layout: where each thing goes, in boxes. A @wildcard's .before or .after draws one "
+                + "line for every picture of a run");
             plusbar.appendChild(ask.node);
+            plusbar.appendChild(bbox.node);
             plusbar.appendChild(pinLabel);
             plusbar.appendChild(batchNode);
 
@@ -3496,7 +3592,7 @@
             nodes.input.placeholder = "Message…  @ for a macro";
 
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
-                                  pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
+                                  bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
                                   openMacros, bannerLearn, list, composer, clip, file});
             this.wirePlus();
         };
@@ -3509,6 +3605,7 @@
             this.on(nodes.gallery, "click", () => openGallery(this));
             this.on(nodes.bannerLearn, "click", () => openLearn());
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
+            this.on(nodes.bbox, "change", () => this.setThread({bbox: nodes.bbox.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
             this.on(nodes.batchSize, "change", () => this.setThread({batch_size: Number(nodes.batchSize.value)}));
             this.on(nodes.batchCount, "change", () => this.setThread({batch_count: Number(nodes.batchCount.value)}));
@@ -3689,6 +3786,10 @@
             nodes.ask.setAttribute("aria-checked", String(!!plus.ask_first));
             nodes.ask.disabled = !thread || busy;
             nodes.askNode.classList.toggle("off", !thread);
+            if (nodes.bbox.checked !== !!plus.bbox) nodes.bbox.checked = !!plus.bbox;
+            nodes.bbox.setAttribute("aria-checked", String(!!plus.bbox));
+            nodes.bbox.disabled = !thread || busy;
+            nodes.bboxNode.classList.toggle("off", !thread);
             this.renderPin(plus, thread && !busy);
             this.renderBatch(plus, thread && !busy);
             this.renderBanner(view, plus, thread);
@@ -4165,8 +4266,17 @@
                 return;
             }
             if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
-            const rows = atMatches(found.query, catalog.macros,
-                                   referencesOf(this.view, this.cards ? this.cards.jobs : new Map()));
+            const wild = wildcardMatches(found.query, wildcardNames.names);
+            if (found.query.indexOf(WILDCARD_WORD + ".") === 0
+                && Date.now() - wildcardNames.at >= CATALOG_FRESH_MS) {
+                loadWildcards().then(() => this.updateAt()).catch(() => null);
+            }
+            const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
+            const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
+            const rows = naming ? wild.slice(0, AT_MOST - manage.length).concat(manage)
+                : atMatches(found.query, catalog.macros,
+                            referencesOf(this.view, this.cards ? this.cards.jobs : new Map()))
+                    .slice(0, AT_MOST - wild.length).concat(wild);
             if (!rows.length) {
                 this.closeAt();
                 return;
@@ -4182,11 +4292,12 @@
             const doc = this.doc;
             while (list.firstChild) list.removeChild(list.firstChild);
             this.atRows.forEach((row, at) => {
-                const node = make(doc, "div", "at-row" + (row.kind === "reference" ? " reference" : ""));
+                const node = make(doc, "div", "at-row" + (row.kind === "reference" ? " reference" : "")
+                    + (row.kind === "wildcard-manage" ? " manage" : ""));
                 node.setAttribute("role", "option");
                 node.setAttribute("data-at", String(at));
                 node.setAttribute("aria-selected", String(at === this.atIndex));
-                node.appendChild(make(doc, "span", "at-name", "@" + row.name));
+                node.appendChild(make(doc, "span", "at-name", row.label || "@" + row.name));
                 if (row.detail) node.appendChild(make(doc, "span", "at-detail", row.detail));
                 list.appendChild(node);
             });
@@ -4237,16 +4348,29 @@
             const found = this.at;
             const input = this.nodes.input;
             if (!row || !found || !input) return;
+            if (row.kind === "wildcard-manage") {
+                // The manager opens over the room; what is typed stays as it is, and the
+                // names are asked for again at the next "@wildcard.", so a file added
+                // there is offered at once.
+                this.closeAt();
+                wildcardNames.at = 0;
+                const manager = wildcardManager();
+                if (manager) manager.open();
+                return;
+            }
             const caret = input.selectionStart === undefined || input.selectionStart === null
                 ? input.value.length : input.selectionStart;
             const after = input.value.slice(caret);
-            const word = "@" + row.name + (after.charAt(0) === " " ? "" : " ");
+            // "@wildcard." goes on to a name: no space after it, and the list stays.
+            const going = row.kind === "wildcard-word";
+            const word = "@" + row.name + (going || after.charAt(0) === " " ? "" : " ");
             input.value = input.value.slice(0, found.start) + word + after;
             const at = found.start + word.length;
             try {
                 input.setSelectionRange(at, at);
             } catch (error) { /* fine */ }
             this.closeAt();
+            // The input event draws the list again: after "@wildcard.", the names.
             input.dispatchEvent(new Event("input", {bubbles: true}));
             try {
                 input.focus({preventScroll: true});
@@ -4441,6 +4565,12 @@
         "  background: var(--background-fill-secondary, transparent); }",
         "@media (pointer: coarse) {",
         "  .mc-text-size-row { min-height: 44px; } .mc-text-size-range { height: 32px; } }",
+        // Threads… and Gallery go under the thread list with Macros… and Learn, the four a
+        // little tighter than New thread so they keep one line on a phone; and that line
+        // wraps at its end rather than run out of the room where even that is too narrow
+        // (docs/28 §35).
+        ".head .extras { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }",
+        ".head .extras .new { padding: 0 10px; }",
         // The head wraps rather than squeeze the thread list to a letter: the list keeps
         // 140 px beside New thread, and Macros… and Learn go under them, at the end.
         ".head { flex-wrap: wrap; }",
@@ -4496,6 +4626,9 @@
         "  box-shadow: inset 3px 0 0 var(--color-accent, currentColor); }",
         ".at-name { font-weight: 600; white-space: nowrap; }",
         ".at-row.reference .at-name { font-weight: 500; }",
+        // The Wildcards manager's row stands apart from the names it lists.
+        ".at-row.manage { border-top: 1px solid var(--border-color-primary, currentColor); }",
+        ".at-row.manage .at-name { font-weight: 500; color: var(--color-accent, inherit); }",
         ".at-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
         "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         // Any message is tapped for its actions here, and the two that lose
@@ -4569,7 +4702,6 @@
         ".job-out { margin: 0; display: flex; flex-direction: column; gap: 2px; max-width: 100%; }",
         ".job-out img, .job-out video, .job-preview { display: block; max-width: 100%; height: auto;",
         "  max-height: 22em; border-radius: 8px; object-fit: contain; }",
-        ".job-out figcaption { font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
         ".job-out.missing .note { opacity: 0.7; font-size: 0.9em; }",
         ".job-preview { max-height: 14em; opacity: 0.9; }",
         ".job-meter { position: relative; height: 3px; border-radius: 3px; overflow: hidden;",
@@ -4619,7 +4751,6 @@
         ".job-out.is-attached .job-attached { display: block; }",
         ".job-out.is-attached .job-frame { border-radius: 8px;",
         "  box-shadow: 0 0 0 3px var(--color-accent, #2563eb); }",
-        ".job-out.is-attached figcaption { color: var(--color-accent, inherit); font-weight: 600; }",
         // What a macro made a picture of yours from: folded under its number.
         ".made { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
         ".made summary { cursor: pointer; }",
@@ -4641,15 +4772,14 @@
         ".strip-row { position: relative; display: flex; gap: " + GALLERY_GAP + "px; overflow-x: auto;",
         "  overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }",
         ".strip-row::-webkit-scrollbar { display: none; }",
-        ".strip-item { flex: 0 0 var(--strip-tile); width: var(--strip-tile); min-width: 0;",
-        "  display: flex; flex-direction: column; gap: 2px; }",
+        ".strip-item { position: relative; flex: 0 0 var(--strip-tile); width: var(--strip-tile); min-width: 0;",
+        "  display: flex; flex-direction: column; gap: 2px; padding-bottom: 5px; }",
         ".strip-item .job-out { width: 100%; }",
-        ".strip-item .job-out figcaption { display: none; }",
         ".strip-item .job-frame { width: 100%; height: var(--strip-tile); border-radius: 8px;",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
         ".strip-item .job-out img, .strip-item .job-out video { width: 100%; height: 100%;",
         "  max-height: none; object-fit: contain; }",
-        ".strip-item.empty { height: calc(var(--strip-tile) + 1.4em); justify-content: center; align-items: center;",
+        ".strip-item.empty { height: calc(var(--strip-tile) + 5px); justify-content: center; align-items: center;",
         "  border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor); cursor: pointer; }",
         // The picture being made, in its run's place, as tall as a picture's: the words
         // under it give way, and the place is as tall as what it holds.
@@ -4658,10 +4788,10 @@
         ".strip-item.empty .job-preview ~ .strip-note { display: none; }",
         ".strip-item.empty:has(> .job-preview) { height: auto; }",
         ".strip-note { font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
-        ".strip-label { font-size: 0.78em; color: var(--body-text-color-subdued, inherit); white-space: nowrap;",
-        "  overflow: hidden; text-overflow: ellipsis; padding-top: 2px; border-top: 2px solid transparent; }",
-        ".strip-item.current .strip-label { color: var(--body-text-color, inherit); font-weight: 600;",
-        "  border-top-color: var(--color-accent, currentColor); }",
+        // The card's own run: a bar under its tiles. No words under a tile: which run it
+        // is, and its number, are its title (`strip`).
+        ".strip-item.current::after { content: \"\"; position: absolute; left: 12%; right: 12%; bottom: 0;",
+        "  height: 3px; border-radius: 2px; background: var(--color-accent, currentColor); }",
 
         ".strip-scrubber { position: relative; height: 14px; touch-action: none; cursor: pointer;",
         "  -webkit-user-select: none; user-select: none; }",
@@ -4914,6 +5044,463 @@
         find.disabled = false;
     }
 
+    // -- Threads…: the room's threads on the pop-over (docs/28 §35) ------------------------ //
+    //
+    // 2026-12-11: "I also need the ability to manage conversation+ threads in the
+    // conversation+ view." The character's Conversation+ threads -- the room's bank, and
+    // no other thread -- read afresh at each open and after each change (one request with
+    // a deadline: nothing is held open or asked again on a clock), the starred first and
+    // then the newest, as the head's list has them: a box that finds a thread by the words
+    // of its title, and a row a thread -- its star, its title (a tap opens it), when it last
+    // changed, Rename in place and Delete, which asks a second press. A change is one of
+    // the conversation's own commands, sent against the revision the room or this list
+    // read: one the thread has moved past is refused, said, and the list read again --
+    // never sent again by itself. The head's own list asks nothing more: the store reads
+    // the room's thread again after every command it accepts, and that reading holds the
+    // character's threads, which the head draws (`bankOf`).
+
+    const THREAD_ARM_MS = 3000;
+    const THREAD_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    // LLM Studio's star (mc_llm_chat_panel.STAR), drawn and never typed: the host's
+    // theme swaps an emoji in a button for an icon and takes the button's words with it.
+    const STAR_POINTS = "12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 "
+        + "8.91 8.26 12 2";
+
+    let threadsOpen = null;
+
+    /** When a thread last changed, as LLM Studio's lists say it (its `_when`): "today
+     *  14:05", "yesterday", "3 Dec", "3 Dec 2025"; nothing for a thread with no time. */
+    function threadWhen(updated) {
+        const stamp = Number(updated) || 0;
+        if (stamp <= 0) return "";
+        const moment = new Date(stamp * 1000);
+        const today = new Date();
+        const dayOf = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+        const days = Math.round((dayOf(today) - dayOf(moment)) / 86400000);
+        if (days === 0) {
+            return "today " + String(moment.getHours()).padStart(2, "0") + ":"
+                + String(moment.getMinutes()).padStart(2, "0");
+        }
+        if (days === 1) return "yesterday";
+        const said = moment.getDate() + " " + THREAD_MONTHS[moment.getMonth()];
+        return moment.getFullYear() === today.getFullYear() ? said : said + " " + moment.getFullYear();
+    }
+
+    function starIcon(on) {
+        const svg = document.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", "18");
+        svg.setAttribute("height", "18");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("focusable", "false");
+        const shape = document.createElementNS(SVG_NS, "polygon");
+        shape.setAttribute("points", STAR_POINTS);
+        shape.setAttribute("fill", on ? "currentColor" : "none");
+        shape.setAttribute("stroke", "currentColor");
+        shape.setAttribute("stroke-width", "2");
+        shape.setAttribute("stroke-linejoin", "round");
+        svg.appendChild(shape);
+        return svg;
+    }
+
+    /** A revision as a command is sent against it: a number, or an older file's
+     *  fingerprint; null when there is none to send. */
+    function revisionToken(revision) {
+        if (revision === undefined || revision === null || revision === "") return null;
+        return typeof revision === "number" ? {kind: "revision", value: revision}
+            : {kind: "legacy", fingerprint: String(revision)};
+    }
+
+    /** Threads…: the room's threads on the pop-over, read afresh; the one open already
+     *  when it is. */
+    function openThreads(room) {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so your threads cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (threadsOpen && !threadsOpen.closed) return threadsOpen;
+        const selection = () => (room.view && room.view.selection) || {};
+        const character = String(selection().character || "");
+        if (!character) {
+            room.tell("Choose who you are talking to in LLM Studio's Conversation first.", "warn");
+            return null;
+        }
+        // What the list shows, and what it is in the middle of: the thread whose title is
+        // being changed (and the words typed), the one whose Delete waits for its second
+        // press, and the ones whose change is on its way.
+        const state = {rows: [], asked: 0, renaming: "", typed: null, armed: "", lapse: 0, busy: new Set()};
+        const roomThread = () => String(selection().thread || "");
+        let sheet = null;
+        sheet = sheets.open({
+            name: "plus-threads", title: "Threads", subtitle: character + "’s Conversation+ threads",
+            kind: "plus",
+            // Escape, while a title is being changed, puts the change away and leaves the
+            // list open; Ctrl+Enter saves it.
+            request: (reason) => {
+                if (reason === "escape" && state.renaming) {
+                    const thread = state.renaming;
+                    state.renaming = "";
+                    state.typed = null;
+                    draw({thread, act: "rename"});
+                    return false;
+                }
+                return sheet.close(reason);
+            },
+            submit: () => {
+                const row = state.rows.find((one) => one.thread_id === state.renaming);
+                if (row) rename(row, state.typed === null ? row.title : state.typed);
+            },
+        });
+        threadsOpen = sheet;
+        const find = docMake("input", "mc-plus-threads-find");
+        find.type = "search";
+        find.placeholder = "Find a thread by its title";
+        find.setAttribute("aria-label", "Find a thread by the words of its title");
+        // The box stays at the top of the sheet's scroll.
+        const bar = docMake("div", "mc-plus-threads-bar");
+        bar.appendChild(find);
+        const note = docMake("p", "mc-plus-note mc-plus-threads-note", "Loading your threads…");
+        const list = docMake("ul", "mc-plus-threads");
+        list.setAttribute("aria-label", character + "’s Conversation+ threads");
+        const none = docMake("p", "mc-plus-note mc-plus-threads-none", "No thread's title holds those words.");
+        none.hidden = true;
+        sheet.body.appendChild(bar);
+        sheet.body.appendChild(note);
+        sheet.body.appendChild(list);
+        sheet.body.appendChild(none);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+
+        /** The rows that hold every word typed in the find box, the rest hidden. */
+        const look = () => {
+            const words = String(find.value || "").toLowerCase().split(/\s+/).filter(Boolean);
+            let shown = 0;
+            Array.prototype.forEach.call(list.children, (item) => {
+                const named = String(item.getAttribute("data-title") || "").toLowerCase();
+                const hit = words.every((word) => named.indexOf(word) !== -1);
+                item.hidden = !hit;
+                if (hit) shown += 1;
+            });
+            none.hidden = !state.rows.length || shown > 0;
+        };
+        find.addEventListener("input", look);
+
+        /** The list drawn again from `state.rows`. The keyboard goes to `focus`,
+         *  `{thread, act}`, when it is given -- a control of the row just pressed -- else
+         *  back to the control it was on, in the same thread's row (a box's caret kept);
+         *  a row that has gone leaves it on the row now in its place, else the find box. */
+        const draw = (focus) => {
+            if (sheet.closed) return;
+            const active = document.activeElement;
+            const was = active && list.contains(active) ? active.closest(".mc-plus-thread") : null;
+            const back = focus || (was ? {thread: was.getAttribute("data-thread"),
+                                          act: active.getAttribute("data-act") || ""} : null);
+            const at = was ? Array.prototype.indexOf.call(list.children, was) : -1;
+            const caret = !focus && was && typeof active.selectionStart === "number"
+                ? [active.selectionStart, active.selectionEnd] : null;
+            while (list.firstChild) list.removeChild(list.firstChild);
+            // Drawn only once the list has been read: "Loading…" until then.
+            note.hidden = state.rows.length > 0;
+            note.textContent = "No Conversation+ threads yet. New thread starts one.";
+            state.rows.forEach((row) => list.appendChild(rowFor(row)));
+            look();
+            if (!back) return;
+            const item = Array.prototype.find.call(list.children,
+                (node) => node.getAttribute("data-thread") === back.thread);
+            const instead = !item && at >= 0 ? list.children[Math.min(at, list.children.length - 1)] : null;
+            const target = item ? item.querySelector("[data-act=\"" + back.act + "\"]")
+                : (instead ? instead.querySelector("[data-act=\"open\"]") : find);
+            if (!target) return;
+            try {
+                target.focus({preventScroll: true});
+            } catch (error) { /* fine */ }
+            if (back.act !== "title" || typeof target.setSelectionRange !== "function") return;
+            // A title box shown for a change: all of it chosen, to be typed over; drawn
+            // again while it is typed in, the caret where it was.
+            if (caret) target.setSelectionRange(caret[0], caret[1]);
+            else if (state.typed === null) target.select();
+        };
+
+        /** One thread's row: its star, its title (a tap opens it), when it last changed,
+         *  Rename and Delete -- or, while its title is changed, a box with Save and Cancel. */
+        const rowFor = (row) => {
+            // Never empty: a thread with no title of its own is listed as LLM Studio names it.
+            const named = row.title;
+            const here = roomThread() === row.thread_id;
+            const busy = state.busy.has(row.thread_id);
+            const item = docMake("li", "mc-plus-thread");
+            item.setAttribute("data-thread", row.thread_id);
+            item.setAttribute("data-title", named);
+            if (here) item.setAttribute("aria-current", "true");
+            if (busy) item.setAttribute("aria-busy", "true");
+            const star = docButton("mc-plus-thread-star", undefined,
+                row.pinned ? "Remove from favourites" : "Add to favourites: it stays at the top");
+            star.setAttribute("data-act", "star");
+            star.setAttribute("aria-label", "Favourite: " + named);
+            star.setAttribute("aria-pressed", row.pinned ? "true" : "false");
+            star.appendChild(starIcon(row.pinned));
+            star.addEventListener("click", () => setStar(row));
+            item.appendChild(star);
+            const words = docMake("div", "mc-plus-thread-words");
+            const acts = docMake("div", "mc-plus-thread-acts");
+            if (state.renaming === row.thread_id) {
+                const box = docMake("input", "mc-plus-thread-title");
+                box.type = "text";
+                box.value = state.typed === null ? row.title : state.typed;
+                box.setAttribute("data-act", "title");
+                box.setAttribute("aria-label", "New title for " + named);
+                box.readOnly = busy;
+                words.appendChild(box);
+                const save = docButton("mc-plus-thread-save", "Save", "Save the new title (Enter)");
+                save.setAttribute("data-act", "save");
+                save.disabled = !box.value.trim();
+                const cancel = docButton("mc-plus-thread-cancel", "Cancel", "Keep the title as it was (Escape)");
+                cancel.setAttribute("data-act", "cancel");
+                box.addEventListener("input", () => {
+                    state.typed = box.value;
+                    save.disabled = !box.value.trim();
+                });
+                // Enter saves (Ctrl+Enter is the sheet's, which saves too); an Enter that
+                // ends an input method's composition is the composition's. Its key press
+                // is taken from the browser: by the time it lands, a save that was answered
+                // at once has put the keyboard on Rename, which it would press.
+                box.addEventListener("keydown", (event) => {
+                    if (event.key !== "Enter" || event.isComposing) return;
+                    event.preventDefault();
+                    rename(row, box.value);
+                });
+                save.addEventListener("click", () => rename(row, box.value));
+                cancel.addEventListener("click", () => {
+                    if (state.busy.has(row.thread_id)) return;
+                    state.renaming = "";
+                    state.typed = null;
+                    draw({thread: row.thread_id, act: "rename"});
+                });
+                acts.appendChild(save);
+                acts.appendChild(cancel);
+            } else {
+                const open = docButton("mc-plus-thread-open", named,
+                    here ? "The thread the room is on" : "Open this thread in the room");
+                open.setAttribute("data-act", "open");
+                open.addEventListener("click", () => openRow(row));
+                words.appendChild(open);
+                const when = threadWhen(row.updated);
+                const said = [when ? "Changed " + when : "", here ? "Open now" : ""].filter(Boolean).join(" · ");
+                if (said) words.appendChild(docMake("span", "mc-plus-thread-when", said));
+                const renaming = docButton("mc-plus-thread-rename", "Rename", "Change this thread's title");
+                renaming.setAttribute("data-act", "rename");
+                renaming.addEventListener("click", () => {
+                    if (state.busy.has(row.thread_id)) return;
+                    state.renaming = row.thread_id;
+                    state.typed = null;
+                    draw({thread: row.thread_id, act: "title"});
+                });
+                const armed = state.armed === row.thread_id;
+                const remove = docButton("mc-plus-thread-delete", armed ? "Delete? Press again" : "Delete",
+                    armed ? "Press again to delete this thread" : "Delete this thread: it asks a second press");
+                remove.setAttribute("data-act", "delete");
+                if (armed) remove.setAttribute("data-armed", "1");
+                remove.addEventListener("click", () => pressDelete(row));
+                acts.appendChild(renaming);
+                acts.appendChild(remove);
+            }
+            item.appendChild(words);
+            item.appendChild(acts);
+            // While its change is on its way, its presses do nothing; said, never
+            // `disabled`, which would take the keyboard off the control it was on.
+            if (busy) {
+                Array.prototype.forEach.call(item.querySelectorAll("button"), (node) => {
+                    node.setAttribute("aria-disabled", "true");
+                });
+            }
+            return item;
+        };
+
+        /** The list as the server has it now: at the open and after every change. An
+         *  answer to an earlier reading that lands after a later one, or after the list is
+         *  put away, is not drawn and says nothing. */
+        const read = () => {
+            state.asked += 1;
+            const asked = state.asked;
+            const stale = () => sheet.closed || asked !== state.asked;
+            return api("/threads?character=" + encodeURIComponent(character)).then((found) => {
+                if (stale()) return false;
+                state.rows = (Array.isArray(found && found.listed) ? found.listed : []).map((one) => ({
+                    thread_id: String((one && one.thread_id) || ""), title: String((one && one.title) || ""),
+                    updated: Number(one && one.updated) || 0, pinned: !!(one && one.pinned),
+                    revision: one && one.revision !== undefined ? one.revision : null,
+                })).filter((one) => one.thread_id);
+                // A thread gone from the list is no longer being renamed: Escape is the
+                // list's again.
+                if (state.renaming && !state.rows.some((one) => one.thread_id === state.renaming)) {
+                    state.renaming = "";
+                    state.typed = null;
+                }
+                draw();
+                return true;
+            }, (error) => {
+                if (stale()) return false;
+                note.hidden = true;
+                sheet.say(failure(error, "Your threads could not be read."), "warn");
+                return false;
+            });
+        };
+
+        /** What a change to `row` is sent against: the newer of the room's reading of
+         *  it -- replies are written there while the sheet is over it -- and this list's. */
+        const revisionOf = (row) => {
+            const conversation = room.view && room.view.conversation;
+            const about = conversation && conversation.conversation;
+            const mine = about && String(about.thread_id || "") === row.thread_id ? about.revision : null;
+            if (mine === null || mine === undefined) return row.revision;
+            if (typeof mine === "number" && typeof row.revision === "number") return Math.max(mine, row.revision);
+            return mine;
+        };
+
+        /** One of the conversation's commands on `row`'s thread, against `expected`: its
+         *  outcome when it was done, else null, its refusal said and the list read again. */
+        const send = (row, action, payload, expected) => {
+            const store = room.store();
+            if (!store || typeof store.envelope !== "function" || typeof store.send !== "function") {
+                sheet.say("The conversation is not connected yet.", "warn");
+                return Promise.resolve(null);
+            }
+            state.busy.add(row.thread_id);
+            draw();
+            const envelope = store.envelope(action, {conversation: {character, thread_id: row.thread_id},
+                                                     expected_revision: expected, payload: payload || {}});
+            const settle = () => {
+                state.busy.delete(row.thread_id);
+                draw();
+            };
+            return Promise.resolve(store.send(envelope)).then((outcome) => {
+                settle();
+                if (outcome && outcome.ok) return outcome;
+                sheet.say(outcome && outcome.lost ? "No answer came, so your threads are read again. Look "
+                    + "at the list before you press again."
+                    : (outcome && outcome.error && outcome.error.message) || "That could not be done.", "warn");
+                read();
+                return null;
+            }, (error) => {
+                settle();
+                sheet.say(failure(error, "That could not be done."), "warn");
+                read();
+                return null;
+            });
+        };
+
+        /** The star: drawn as asked while the answer is on its way, and the list read
+         *  again once it lands -- the starred come first. */
+        const setStar = (row) => {
+            if (state.busy.has(row.thread_id)) return Promise.resolve(false);
+            const wanted = !row.pinned;
+            row.pinned = wanted;
+            return send(row, "set_favourite", {favourite: wanted}, null).then((outcome) => {
+                if (!outcome) {
+                    row.pinned = !wanted;
+                    draw();
+                    return false;
+                }
+                return read();
+            });
+        };
+
+        const rename = (row, text) => {
+            const title = String(text || "").trim();
+            if (!title || state.busy.has(row.thread_id)) return Promise.resolve(false);
+            if (title === row.title) {
+                state.renaming = "";
+                state.typed = null;
+                draw({thread: row.thread_id, act: "rename"});
+                return Promise.resolve(false);
+            }
+            const expected = revisionToken(revisionOf(row));
+            if (!expected) {
+                sheet.say("That thread could not be read just now, so its title was not changed. Try again.",
+                          "warn");
+                read();
+                return Promise.resolve(false);
+            }
+            return send(row, "rename_thread", {title}, expected).then((outcome) => {
+                // Refused: the box keeps what was typed, for another press once the list
+                // is read again.
+                if (!outcome) return false;
+                state.renaming = "";
+                state.typed = null;
+                sheet.say("Renamed to “" + title + "”.");
+                draw({thread: row.thread_id, act: "rename"});
+                return read();
+            });
+        };
+
+        /** Delete asks a second press within THREAD_ARM_MS; the first only says so. */
+        const pressDelete = (row) => {
+            if (state.busy.has(row.thread_id)) return Promise.resolve(false);
+            window.clearTimeout(state.lapse);
+            if (state.armed !== row.thread_id) {
+                state.armed = row.thread_id;
+                // One timer, cleared at every press: it is always the armed row's.
+                state.lapse = window.setTimeout(() => {
+                    state.armed = "";
+                    draw();
+                }, THREAD_ARM_MS);
+                draw({thread: row.thread_id, act: "delete"});
+                return Promise.resolve(false);
+            }
+            state.armed = "";
+            return remove(row);
+        };
+
+        /** A thread deleted, against the revision and the title this list shows. The
+         *  room, when it was on it, goes to the next thread in the list -- the one before
+         *  it when it was the last -- or to a new one when none is left. */
+        const remove = (row) => {
+            const expected = revisionToken(revisionOf(row));
+            if (!expected) {
+                sheet.say("That thread could not be read just now, so it was not deleted. Try again.", "warn");
+                read();
+                return Promise.resolve(false);
+            }
+            const at = state.rows.indexOf(row);
+            const rest = state.rows.filter((one) => one !== row);
+            const next = rest.length ? rest[Math.min(Math.max(at, 0), rest.length - 1)] : null;
+            const payload = {confirm_title: row.title};
+            // Whether the room was on it is asked as it is sent: a reading that lands
+            // meanwhile may already have moved the room off a thread that is gone.
+            const wasHere = roomThread() === row.thread_id;
+            return send(row, "delete_thread", payload, expected).then((outcome) => {
+                if (!outcome) return false;
+                const was = wasHere && String(selection().character || "") === character;
+                state.rows = state.rows.filter((one) => one.thread_id !== row.thread_id);
+                sheet.say("“" + row.title + "” is deleted.");
+                draw();
+                let moved = Promise.resolve(null);
+                if (was) {
+                    if (next) {
+                        room.chooseThread(next.thread_id);
+                    } else {
+                        moved = room.newThread();
+                    }
+                }
+                return Promise.resolve(moved).catch(() => null).then(read);
+            });
+        };
+
+        /** A thread opened in the room, and the list put away; not one whose change is
+         *  on its way -- it may be being deleted. */
+        const openRow = (row) => {
+            if (state.busy.has(row.thread_id)) return;
+            sheet.close("open");
+            if (String(selection().character || "") !== character) return;
+            room.chooseThread(row.thread_id);
+        };
+
+        read();
+        return sheet;
+    }
+
     // -- the Gallery: every picture and video of the character's Conversation+ threads,
     //    a group a thread (docs/28 §31) ------------------------------------------------ //
     //
@@ -4941,11 +5528,15 @@
     }
 
     /** A video played in its tile, or full screen: with sound when the browser lets it,
-     *  else without -- the tap that asked can have passed while its file came. */
+     *  else without -- the tap that asked can have passed while its file came. Only the
+     *  browser's refusal of sound is tried again muted: a play cut short by a pause --
+     *  the next tap, while its file was still coming -- stays paused, or a tap that
+     *  paused it would set it playing again. */
     function playIn(video) {
         const played = video.play();
         if (played && typeof played.catch === "function") {
-            played.catch(() => {
+            played.catch((error) => {
+                if (!error || error.name !== "NotAllowedError") return;
                 video.muted = true;
                 const again = video.play();
                 if (again && typeof again.catch === "function") again.catch(() => null);

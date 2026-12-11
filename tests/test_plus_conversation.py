@@ -228,6 +228,19 @@ class TestWhatAReplyLeaves:
             ("krea.cat", "queued", False, "a grey cat")
         assert found["plus"]["busy"] is True and found["plus"]["on"] is True
 
+    def test_every_call_a_reply_writes_becomes_a_job(self, plus, monkeypatch):
+        # 2026-12-11: "I told the LLM to create me 5 images of a dog in different
+        # environments, but it ran the image creation only for 4?" Every call runs.
+        macro("krea.dog")
+        places = ["a beach", "a forest", "a city at night", "the snow", "a desert", "a kitchen"]
+        Model(monkeypatch, reply="Here they are.\n" + "\n".join(
+            f'<macro name="krea.dog">a dog on {place}</macro>' for place in places))
+        send(plus, "Make me 6 images of a dog in different environments")
+        found = snapshot(plus)
+        made = found["messages"][-1]["plus_jobs"]
+        assert [found["plus"]["jobs"][job]["draft"] for job in made] == [
+            f"a dog on {place}" for place in places]
+
     def test_a_reply_written_again_runs_its_macros_again(self, plus, monkeypatch):
         # Retry (2026-12-11: "retry an LLM message"): the newest reply is written again
         # in place, the one it replaced kept as a version with its own cards.

@@ -261,11 +261,12 @@ def test_the_run_being_made_shows_forges_live_preview_in_its_place(page):
                 wide: Math.round(tile.getBoundingClientRect().width)}; }""")
     assert found["src"] == WIDE and found["inMedia"] is False
     # The words under it give way, and it fills its run's place, wide as it is; the
-    # place holds it and the run's name under it.
+    # place holds it -- and nothing else, its run said by its title (docs/28 §35).
     assert found["note"] == "none" and abs(found["tall"] - found["wide"]) <= 2
     assert page.evaluate("""() => { const tile = $$('.strip-item').find((item) => item.dataset.run === 'j3');
-        return tile.querySelector('.strip-label').getBoundingClientRect().bottom
-            <= tile.getBoundingClientRect().bottom + 1; }""") is True
+        return [tile.querySelector('.job-preview').getBoundingClientRect().bottom
+                    <= tile.getBoundingClientRect().bottom + 1,
+                !tile.querySelector('.strip-label'), tile.title]; }""") == [True, True, "Run 3 · Not yet made"]
     # One run at a time, it is the card's own picture again -- and back in the row.
     press_gallery(page)
     assert page.evaluate("$('.job-media .job-preview').getAttribute('src')") == WIDE
@@ -301,6 +302,17 @@ def test_a_run_that_ends_with_nothing_says_so_in_the_row(page):
     assert page.evaluate(ROW, 0)["notes"] == ["", "Not yet made", "Not yet made"]
     jobs_now(page, j2=dict(making("j2", 2), state="failed", state_text="Failed", over=True))
     assert page.evaluate(ROW, 0)["notes"] == ["", "Nothing made", "Not yet made"]
+    # A run with nothing to show keeps a place as tall as a picture's -- the picture and
+    # the 5 px its bar is drawn in, no more, so the row is no taller than its pictures --
+    # and says which run it is by its title, to a pointer and to a screen reader alike
+    # (docs/28 §35).
+    tiles = page.evaluate("""() => { const card = $$('.job')[0];
+        const frame = card.querySelector('.strip-item:not(.empty) .job-frame').getBoundingClientRect().height;
+        return [...card.querySelectorAll('.strip-item')].map((item) =>
+            [item.getBoundingClientRect().height - frame, item.title, item.getAttribute('aria-label')]); }""")
+    assert all(4 <= tile[0] <= 6 for tile in tiles), tiles
+    assert [tile[1:] for tile in tiles[1:]] == [["Run 2 · Nothing made", "Run 2 · Nothing made"],
+                                                ["Run 3 · Not yet made", "Run 3 · Not yet made"]]
 
 
 # -- one run at a time ------------------------------------------------------------- #

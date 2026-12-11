@@ -652,8 +652,9 @@ density and avatars: see [The Forge Assistant](#the-forge-assistant). Turning
 the panel off removes the panel and nothing else.
 
 **Model Chain: Theme**, **Model Chain: Gallery Quadrant**, **Model Chain: LoRA
-Details**, **Model Chain: Civitai fetch**, **Model Chain: Extra networks** and
-**Voice Chat** are sections of their own, described in their chapters.
+Details**, **Model Chain: Civitai fetch**, **Model Chain: Extra networks**,
+**Model Chain: Wildcards** and **Voice Chat** are sections of their own,
+described in their chapters.
 
 ### Progress and ETA
 
@@ -5104,6 +5105,8 @@ short guide with a box to find a topic, and answers to common questions.
    - For an edit, or a video from a picture, attach the picture with the
      paperclip, hold one the conversation already has (a long press, or a right
      click), or name it (`@image.3`).
+   - Name one of your wildcards: `@wildcard.kangles` gives the model a line of
+     it, and `.before` or `.after` puts one round the prompt.
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
    stops a run and **Again** runs it once more on the same card: swipe it left
@@ -5111,10 +5114,12 @@ short guide with a box to find a topic, and answers to common questions.
    save it as the gallery's two buttons do. Double tap a picture or a video to
    see it full screen, and double tap again to leave. The cards are in the Forge
    Assistant's panel and the WanGP studio too.
-5. **Two switches over the conversation.**
+5. **Switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
    - **Pin:** one macro, used for every message in the thread.
+   - **BBox:** Krea 2 and MOSS-Image macros are called with a layout, a box for
+     each person, thing or text in the picture.
 6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
    from here.
 7. **More at once.** **Batch size** and **Batch count** on the bar make up to
@@ -5145,8 +5150,8 @@ rest is the snapshot's.
 **Negative Literal** in its editor, as Txt2Img has under its prompt. The Positive
 Literal goes in front of the prompt the model writes and the Negative Literal after
 it, exactly as written: the model never sees them and cannot leave them out. Put a
-LoRA's trigger words there, or a `__wildcard__`, which the wildcard extension
-expands at every run. The Negative Literal is not Forge's Negative Prompt: it goes
+LoRA's trigger words there, or a `__wildcard__`, which the Wildcards engine
+draws for every picture (*Wildcards*). The Negative Literal is not Forge's Negative Prompt: it goes
 after the prompt, as the box of that name does. A snapshot starts them from what
 Txt2Img's two Literal boxes hold, and every `__wildcard__` standing on its own in
 the tab's prompt goes to the Negative Literal (one inside brackets, such as
@@ -5156,6 +5161,53 @@ Img2Img, which has no such boxes, they go round the prompt itself. The card show
 them round the prompt it ran. A macro saved before this runs as it always did, with
 what the Literal boxes held when it was taken, which its editor now shows, until
 you edit them ([docs/28 §20](docs/28-conversation-plus.md)).
+
+**@wildcard** (2026-12-11). In a Conversation+ thread a message names a wildcard file
+of the Wildcards folder (*Wildcards*) as `@wildcard.NAME`: the name `__NAME__` would
+use, the file's place in the folder without `.txt` (`@wildcard.angles/kangles`). Type
+`@wildcard.` and the room's @ list offers yours. When the message is sent each name
+draws one line, kept with the message, so every prompt the thread builds reads the same
+line in its place and the conversation stays cached:
+- `@wildcard.kangles`: the line is given to the model where the name stands
+  (*[wildcard kangles: from a low angle]*), the context for that roll whatever the batch
+  size or seed, and the model writes its prompt with it;
+- `@wildcard.kangles.before` and `.after`: a line goes in front of or after the prompt
+  the model writes. The model is told so and does not write it. With **BBox** off that
+  is a `__kangles__` round the prompt, which the Wildcards engine draws for every
+  picture, so a batch of three has three picks. With **BBox** on it is the roll's one
+  line, in a layout's description (below) or round another macro's words. A WanGP
+  macro gets the roll's line.
+
+**Re-roll prompt**, and every run of a count after the first, draws new lines; Again
+keeps its run's, Retry the message's, and an edited message draws new ones. A name the
+folder has no lines for keeps the message from being sent, in a sentence that quotes
+it (*The Wildcards folder has no lines for "@wildcard.kangle".*). Outside Conversation+
+a message is sent as it was typed. A message names up to eight, and `wildcard` is no
+macro's name ([docs/28 §34](docs/28-conversation-plus.md)).
+
+**BBox** (2026-12-11). The bar's **BBox**, after Ask first, is the thread's, off until
+you turn it on. While it is on, a Krea 2 or MOSS-Image macro is called with a layout as
+its prompt -- one line of JSON, the same for both models: the whole picture described,
+what is behind, and a box for each person, thing or text that matters, four whole
+numbers from 0 to 1000 across and down the picture, at most twelve. The model is told
+the shape, and each macro that takes a layout is marked so in its list. The run hands
+the image model a layout of its own:
+- **Krea 2**: the Spatial Layout Txt2Img's editor makes, written by that editor's own
+  composer with its position hints, for new pictures and for edits (Img2Img and
+  ImageStitch);
+- **MOSS-Image**: the layout OpenMOSS documents for MOSS-Image (its guide's *Layout
+  Prompts* and its compiler, Apache-2.0): the boxes in pixels of the run's own size,
+  from the picture's centre, top and left before bottom and right (`yxyx`). OpenMOSS
+  calls layouts experimental and for text to image only, so a MOSS-Image edit macro is
+  called with words.
+
+A macro's literals and the roll's `.before` / `.after` lines go into the layout's
+description word for word. For that run the Literal boxes are left empty, Creative Mode,
+Spatial Layout and Neutralize are off (the layout is the prompt already), and so is
+Forge's *Remove Comments from Prompts*, which would read a `#` in a description as a
+comment. A call whose prompt is not a layout runs as words, and its card says so. Again
+keeps its run's BBox, and Re-roll prompt writes in the shape the switch asks for now
+([docs/28 §33](docs/28-conversation-plus.md)).
 
 **Settings the model may change.** None, until you tick one. A macro runs at
 the settings it was saved with: the model writes its prompt and gives it a
@@ -5209,7 +5261,7 @@ itself.
 - name a macro with `@`, and it runs -- with your words as its draft if the
   model's reply does not call it;
 - **Ask first**;
-- plain words, where the model picks and chains up to four calls a reply -- and,
+- plain words, where the model picks and chains as many calls a reply as you ask for -- and,
   when its reply calls none, is asked once more whether your message wanted
   something made;
 - a fixed-prompt macro named alone, which is run without asking the model;
@@ -5244,6 +5296,19 @@ is on). A thread started in Conversation+ is one of its threads from the start, 
 a thread that becomes one -- a message named a macro, or the ⋯ menu turned it on --
 moves to Conversation+'s list. Conversation+ opens on the thread you last had open
 there for the character, else on its newest, else it offers **New thread**.
+
+**Threads…** (2026-12-11: "I also need the ability to manage conversation+ threads in
+the conversation+ view"). **Threads…**, after New thread in Conversation+'s head, lists the
+character's Conversation+ threads on the pop-over -- the starred first, then the newest, as
+the head's list has them -- each with when it last changed, under a box that finds one by
+the words of its title. A tap on a title opens it (*Open now* marks the one you are on); the
+star keeps a thread at the top, or takes it off; **Rename** changes a title in place (Enter
+saves, Escape keeps the old one); **Delete** asks for a second press within three seconds,
+and deleting the thread you are on takes Conversation+ to the next one in the list, or to a
+new thread when none is left. Each change is sent against what the list or the room last
+read: a thread that changed meanwhile is refused with the reason and the list is read
+again, and nothing is sent again by itself. Nothing is held open: the list is read when it
+opens and after each change ([docs/28 §35](docs/28-conversation-plus.md)).
 
 **As wide as the conversation** (2026-12-11). Conversation+ is drawn in the
 Conversation tab's column, with its bubble width, text size and density, all from
@@ -5300,6 +5365,14 @@ put it, and its mark brings the card's run back and has the row follow it again.
 run being made shows Forge's live preview in its own place, and a run that ended with
 nothing made says *Nothing made*. A reply drawn again for a new revision keeps its
 row where it was ([docs/28 §32](docs/28-conversation-plus.md)).
+
+**No names under pictures** (2026-12-11: "I need my view to be compact, so i cannot waste
+space on titles / name spamming"). What a card made has no words under it -- in
+Conversation+, the Forge Assistant's panel and the WanGP studio, and in a row of a card's
+runs -- and its number is kept where it takes no room: what a pointer resting on it is told
+(`@image.3`; *Run 2 · @image.5* in a row) and what a screen reader says. A picture attached
+by a hold keeps its outline and its *Attached* pill, and the run a card is on has a short
+bar in the accent under its tiles in the row ([docs/28 §35](docs/28-conversation-plus.md)).
 
 **A hold attaches it** (2026-12-10). Hold a picture or a video a macro made for half
 a second, or right-click it, and it goes with your next message -- in Conversation+,
@@ -5398,7 +5471,7 @@ remembers; Shift with ← → moves five seconds (the arrows alone used to). On 
 a tap plays or pauses its video, and its own controls along its foot are its own
 ([docs/28 §28](docs/28-conversation-plus.md)).
 
-**The Gallery** (2026-12-11). **Gallery**, beside New thread and Macros…, shows every
+**The Gallery** (2026-12-11). **Gallery**, beside Threads… and Macros…, shows every
 picture and video of the character's Conversation+ threads, a group a thread: the
 newest thread first, and each thread's oldest first. A group's head says its title,
 how many pictures and videos it has, and **Open thread**, which takes you to it. A
@@ -10099,6 +10172,82 @@ widths back; it swaps instead now.
 Page, switched off, draws Forge's order again, on the page, and leaves the double
 tap to Forge; your choice is kept for when it is on again.
 
+## Wildcards
+
+`__name__` in a prompt is filled with one line of `wildcards/name.txt`, drawn
+again for each picture, as the sd-dynamic-prompts extension filled it, so the
+prompts written for that extension go on working without it (since
+2026-12-11). [docs/29](docs/29-wildcards.md) is the record.
+
+- **The files are yours.** They live in the `wildcards` folder in this
+  extension's own folder: one choice a line, blank lines and lines starting with
+  `#` left out, and `people/names.txt` is `__people/names__`. The repository
+  holds that folder's README and nothing else, so a pull or an update never
+  touches a file of yours.
+- **The same lines Dynamic Prompts drew.** Picture *i* is drawn from the seed its
+  infotext records (with a variation seed, the batch's seed), its prompt and its
+  negative prompt each from a draw of their own, so a seed gives the same lines it
+  gave under Dynamic Prompts 0.31 -- checked against that library itself, 504
+  prompts, none different. A name no file at the top has finds that file in any
+  folder, and `*` stands for any part of a name (`__hair/*__` draws from every
+  file in `hair`); a line may hold wildcards of its own, drawn where it goes; a
+  line written twice is drawn as one, so repeating a line does not make it more
+  likely, as there; and a wildcard in a comment is not drawn -- after `#` on its
+  line, and in a `//` or `/* */` comment where one begins the prompt or follows a
+  wildcard, which is where Dynamic Prompts read one -- the comment left for
+  Forge's *Remove Comments from Prompts* (on by default; with it off a comment's
+  words reach the model, where Dynamic Prompts took them out itself).
+- **Each picture's own prompt is filled.** Dynamic Prompts filled the first
+  picture's prompt for every picture of a batch; here a batch whose pictures were
+  given different prompts -- a prompt matrix, an X/Y/Z plot -- keeps each one's.
+- **Hires. fix**: a hires prompt left as the prompt is the prompt as drawn; one
+  of its own keeps its wildcards as written, Dynamic Prompts' rule.
+- **A Literal box's wildcards are drawn too**: the boxes are put in the prompt
+  before each picture's prompt is made from it.
+- **Only `__name__` is read.** Dynamic Prompts' `{a|b}` choices, `${variables}`,
+  its `%{...}` wrap and its JSON and YAML files are not: they stay in the prompt
+  as written, and the manager shows the lines of a file that hold them. A name
+  no file has lines for stays as written too, and the picture's comment under
+  the gallery says which.
+- **A chained generation's Stage 2** records the prompt each picture was drawn,
+  so a refine reads what its picture was given. A wildcard in Stage 2's own
+  prompt box is not drawn.
+
+Settings → Model Chain: Wildcards:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Fill `__wildcards__` in prompts | on | Off, a prompt reaches the model with its `__name__` as written. |
+| Write the prompt as typed into the infotext | off | `Template` and `Negative Template`, the keys Dynamic Prompts wrote, for a picture whose prompt held a wildcard. |
+
+Under them is **the manager of the folder**: a search box over the files'
+names, the list (each name with its number of lines), and **New**, **Upload**
+(several `.txt` files at once; one whose name is there already is left, and
+*Replace them* puts the new one in its place), **Import from Dynamic Prompts**
+(its folder's files copied in under the same names, never over a file here; its
+JSON and YAML files counted and left) and **Refresh** (after a file was changed
+by hand). A file chosen shows its lines in a text box with **Save** (Ctrl+Enter;
+a file changed on disk since it was opened is not saved over without *Save
+anyway*), **Rename** (a `/` in the name moves it into a folder) and **Delete**
+(a second press within four seconds); under it, what is written more than once
+and what is left as written, with the line numbers, a press on one putting the
+caret on that line. **Try** draws a prompt for a seed and up to ten pictures,
+picture *i* from seed + *i*, as a batch draws them -- from the saved files, and
+it says so while the file on screen has changes. A file is not left with
+changes without being asked: Keep editing, Discard or Save.
+
+The same manager opens on the pop-over, from any tab and whether or not the
+Settings page was opened: `window.mcWildcards.open()`, which Conversation+'s @
+list calls (`open({name})` opens a file). It holds nothing open: the list is
+read the first time the manager is seen, every request is one with a deadline,
+and nothing is asked again until you press something.
+
+The log says how many pictures were drawn and how many files were saved,
+uploaded or copied, never a file's name or a prompt's words. With the Dynamic
+Prompts extension enabled as well, and the filling here on, the start writes one
+warning: both fill `__name__`, and a batch would draw what neither would alone,
+so turn one of them off.
+
 ## Layout
 
 ```
@@ -10106,6 +10255,10 @@ mc_arch.py            architecture detection + per-architecture geometry
 mc_theme.py           the theme: palette as a Gradio theme object, settings, the Lobe import
 mc_gallery_quadrant.py the Gallery Quadrant's settings, the picture a gallery URL names,
                       the copy into the folder and the route that makes it
+mc_wildcards.py       wildcards: the folder's files, their names and the draw, as
+                      Dynamic Prompts 0.31 draws
+mc_wildcards_fill.py  each picture's wildcards drawn from its seed, in a generation
+mc_wildcards_api.py   the wildcards' settings, the folder's operations and their routes
 mc_pipeline_panel.py  the Image Pipeline shell: four stage rows, the drawer
                       every disclosure is made with, and the slots they offer
 mc_literal_prompts.py the two Literal Prompt boxes, and the out-of-sight note
@@ -10278,6 +10431,7 @@ prompt_master/models/managed_profiles.py  the hidden per-backbone quality profil
 scripts/model_chain.py                Script class, UI, orchestration
 scripts/model_chain_krea_creative.py  the txt2img Creative Mode panel and its hook
 scripts/model_chain_turns.py          the card's turn gate, on txt2img and img2img
+scripts/model_chain_wildcards.py      each picture's __wildcards__ drawn, on txt2img and img2img
 style.css             progress-bar appearance, LLM Studio, the Image Pipeline, the LoRA dialog,
                       the LoRA viewer
 javascript/           the settings-to-CSS layer, LLM Studio polish, the pipeline,
@@ -10292,12 +10446,15 @@ javascript/model_chain_lora_details.js  the LoRA dialog's chips, clipboard, card
 javascript/model_chain_lora_viewer.js   the LoRA viewer: the Lora Viewer button under the Prompt and the dialog
 javascript/model_chain_settings_manager.js   the settings under the prompts as accordions, and the Settings Manager
 javascript/model_chain_columns.js     Txt2Img's and Img2Img's two columns swapped by a double tap on Forge's divider
+javascript/mc_wildcards.js            the wildcards folder's manager, in Settings and on the pop-over
 tests/                pytest suite (runs without a WebUI)
 pytest.ini            the suite's temporary folders: kept only for failures
 tools/                maintainer scripts; never imported by the extension
 tools/run_tests.py    the suite on every core, or only what a change reaches
 tools/affected_tests.py  which test files a change can reach
 tools/civitai_lora_csv.py  the Civitai fetch from a terminal, into the library
+tools/make_wildcards_fixture.py  records what Dynamic Prompts 0.31 draws, for the equivalence test
+wildcards/            the user's wildcard files; the repository holds only its README
 docs/                 revised specifications for the progress and LLM work
 ```
 
@@ -10455,7 +10612,8 @@ tests/test_vibevoice_upstream.py`; it takes about a minute.
 A passing test's temporary folder is deleted as it passes (`pytest.ini`); a
 failing test's is kept to look at. A test that writes into the extension's own
 data folders (`model_chain_voice/`, `model_chain_llm/` and `model_chain_lora/`,
-where the stand-in host's data path puts them) fails: every test and every run share those
+where the stand-in host's data path puts them), or into the user's `wildcards/`,
+fails: every test and every run share those
 folders, and so do workers running side by side.
 
 The suite stubs the host, so it runs without a WebUI checkout or any model

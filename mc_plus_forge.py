@@ -114,6 +114,14 @@ LITERAL_IDS = {"positive": "mc-krea-creative-literal-positive",
                "negative": "mc-krea-creative-literal-negative"}
 """Txt2Img's two Literal Prompt boxes, by element id (``scripts/model_chain_krea_creative.py``):
 where a macro's own literals go on Txt2Img."""
+KREA_SWITCHES = ("mc-krea-creative-toggle", "mc-krea-creative-spatial-toggle",
+                 "mc-krea-creative-neutralize")
+"""The Krea hook's three stages by element id -- Creative Mode, Spatial Layout and Neutralize
+(``scripts/model_chain_krea_creative.py``): off for a run whose prompt is a layout already,
+which any of them would write over."""
+COMMENTS_OPTION = "enable_prompt_comments"
+"""Forge's *Remove Comments from Prompts* (``modules/processing_scripts/comments.py``): off for
+a layout's run, whose JSON a ``#`` or ``//`` in a description would cut short."""
 WILDCARD = re.compile(r"(?<!\w)__(?:[^\W_]|\*)(?:[\w\-./*]*?(?:[^\W_]|\*))??__(?!\w)")
 """A ``__wildcard__`` as the wildcard extensions write one: a name of letters, digits and
 ``_ - . / *`` between two pairs of underscores, the shortest that closes."""
@@ -1027,7 +1035,7 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
              picture=None, checkpoint: str = "", modules: list | None = None,
              options: dict | None = None, changes: dict | None = None,
              sheet: list | None = None, literals: dict | None = None,
-             batch: dict | None = None) -> list:
+             batch: dict | None = None, layout: bool = False) -> list:
     """Generate's values for one run: the snapshot's, with the run's own put in.
 
     ``options``: the Settings page's infotext settings the snapshot kept, ``{name:
@@ -1041,8 +1049,10 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     infotext; where there are no such boxes (Img2Img) round the prompt itself. None
     leaves the boxes as the snapshot held them. ``batch``: ``{size, count}``, Generate's
     Batch size and Batch count for this run -- the thread's (mc_plus.batch_for) -- one
-    picture when None, whatever the snapshot's two sliders held. Raises :class:`Stale`
-    for a snapshot that does not hold Generate's own values."""
+    picture when None, whatever the snapshot's two sliders held. ``layout``: ``prompt``
+    is a layout already (``mc_plus_layout``), so the Krea hook's stages are off for the
+    run (:data:`KREA_SWITCHES`). Raises :class:`Stale` for a snapshot that does not hold
+    Generate's own values."""
     if not covers(tab, frozen):
         raise Stale(STALE)
     args, where = laid_out(tab, frozen)
@@ -1099,6 +1109,8 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     for at, descriptor in enumerate(descriptors):
         if descriptor.get("elem_id") == SEED_IDS.get(tab):
             args[at] = seed
+        if layout and descriptor.get("elem_id") in KREA_SWITCHES:
+            args[at] = False
         if descriptor.get("script") == STITCH_TITLE and tab == "txt2img":
             if descriptor.get("arg") == 0:
                 args[at] = picture is not None
@@ -1109,6 +1121,19 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
         put("init_img", picture)
         put("selected_scale_tab", 0)
     return args
+
+
+def run_size(tab: str, frozen: dict) -> dict | None:
+    """The size a run of the snapshot ``frozen`` makes when nothing changes it: its own
+    Width and Height, where they are among Generate's inputs now; None when they cannot
+    be read."""
+    try:
+        args, _ = laid_out(tab, frozen)
+        place = positions(tab)
+        width, height = int(args[place["width"]]), int(args[place["height"]])
+    except Exception:
+        return None
+    return {"width": width, "height": height} if width > 0 and height > 0 else None
 
 
 def run_settings(references, changes=None, sheet=None) -> dict:

@@ -16239,6 +16239,115 @@ div.form > div.mc-lv-launch {
     background: var(--background-fill-primary, transparent);
 }
 
+/* -- Threads…: the room's threads on the pop-over (docs/28 §35) ---------------- */
+
+.mc-sheet-plus .mc-plus-threads-bar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-bottom: 10px;
+    background: var(--background-fill-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-threads-find,
+.mc-sheet-plus .mc-plus-thread-title {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 36px;
+    margin: 0;
+    padding: 6px 10px;
+    font: inherit;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--input-background-fill, transparent);
+    color: inherit;
+}
+.mc-sheet-plus .mc-plus-threads {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.mc-sheet-plus .mc-plus-thread {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 6px 8px;
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--background-fill-secondary, transparent);
+}
+/* The thread the room is on: an edge of the accent, and *Open now* in its line. */
+.mc-sheet-plus .mc-plus-thread[aria-current="true"] {
+    border-color: var(--color-accent, currentColor);
+    box-shadow: inset 3px 0 0 var(--color-accent, currentColor);
+}
+.mc-sheet-plus .mc-plus-thread-words {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1 1 10em;
+    min-width: 0;
+}
+.mc-sheet-plus .mc-plus-thread-open {
+    align-self: flex-start;
+    max-width: 100%;
+    min-height: 30px;
+    margin: 0;
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    overflow-wrap: anywhere;
+    color: inherit;
+    cursor: pointer;
+    border: 0;
+    background: none;
+}
+.mc-sheet-plus .mc-plus-thread-when {
+    font-size: 0.85em;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-thread-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-left: auto;
+}
+.mc-sheet-plus .mc-plus-thread-star,
+.mc-sheet-plus .mc-plus-thread-acts button {
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color-primary, currentColor);
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--button-secondary-text-color, inherit);
+    cursor: pointer;
+}
+/* The star, drawn: filled and in the accent while the thread is a favourite. */
+.mc-sheet-plus .mc-plus-thread-star {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 36px;
+    padding: 0;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-thread-star[aria-pressed="true"] { color: var(--color-accent, currentColor); }
+.mc-sheet-plus .mc-plus-thread-delete[data-armed="1"] {
+    color: var(--color-orange-600, currentColor);
+    border-color: var(--color-orange-600, currentColor);
+}
+/* A row whose change is on its way, and a Save with nothing typed. */
+.mc-sheet-plus .mc-plus-thread button[aria-disabled="true"],
+.mc-sheet-plus .mc-plus-thread-acts button:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
 /* -- the Gallery: every picture and video of a character's Conversation+ threads,
    a group a thread (docs/28 §31) ----------------------------------------------- */
 
@@ -16346,6 +16455,375 @@ div.form > div.mc-lv-launch {
     justify-content: center;
     font-size: 0.85em;
     color: var(--body-text-color-subdued, inherit);
+}
+
+/* ==========================================================================
+   Wildcards
+   ==========================================================================
+
+   The wildcards folder's manager, javascript/mc_wildcards.js, drawn into its
+   row of Settings -> Model Chain: Wildcards and on the shared pop-over. Every
+   rule starts at .mc-wildcards[data-view], which only the script puts on the
+   page; that weight passes Gradio's rules about what sits inside an HTML
+   block (.prose: every element's colour, a button's and a box's margin) and
+   Forge's about the Settings page's spans, and its own colours are on the
+   element they colour, never inherited. Every colour is the host's variable.
+   The list's entries are not buttons, so a theme's rule about every button's
+   width does not reach them, and [hidden] stays hidden whatever a theme says
+   about display. */
+
+/* Forge draws an HTML row of the Settings page as a dotted box 48 em wide, on
+   the block and again on the prose inside it; this row is a tool, the width of
+   the page. */
+#settings #setting_model_chain_wildcards_manager,
+#settings #setting_model_chain_wildcards_manager .settings-info {
+    max-width: none;
+    border: 0;
+    padding: 0;
+}
+.mc-wildcards-host[data-mc-wildcards] .mc-wildcards-waiting {
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-wildcards[data-view] [hidden] { display: none !important; }
+.mc-wildcards[data-view] {
+    --mc-wildcards-primary: var(--background-fill-secondary, transparent);
+    container: mc-wildcards / inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    color: var(--body-text-color, inherit);
+    line-height: 1.45;
+}
+@supports (color: color-mix(in srgb, red 50%, transparent)) {
+    .mc-wildcards[data-view] {
+        --mc-wildcards-primary: color-mix(in srgb, var(--color-accent, currentColor) 22%, transparent);
+    }
+}
+.mc-wildcards[data-view="sheet"] {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+.mc-wildcards[data-view] .mc-wildcards-bar,
+.mc-wildcards[data-view] .mc-wildcards-actions,
+.mc-wildcards[data-view] .mc-wildcards-try-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.mc-wildcards[data-view] .mc-wildcards-button {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    min-height: 32px;
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid var(--button-secondary-border-color, var(--border-color-primary, currentColor));
+    border-radius: var(--button-small-radius, var(--radius-md, 6px));
+    background: var(--button-secondary-background-fill, transparent);
+    color: var(--button-secondary-text-color, var(--body-text-color, inherit));
+    font: inherit;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.mc-wildcards[data-view] .mc-wildcards-button:hover,
+.mc-wildcards[data-view] .mc-wildcards-button:focus-visible {
+    background: var(--button-secondary-background-fill-hover, var(--background-fill-secondary, transparent));
+}
+.mc-wildcards[data-view] .mc-wildcards-button[disabled] {
+    opacity: 0.5;
+    cursor: default;
+}
+.mc-wildcards[data-view] .mc-wildcards-save {
+    border-color: var(--color-accent, currentColor);
+    background: var(--mc-wildcards-primary);
+    color: var(--body-text-color, inherit);
+    font-weight: 600;
+}
+.mc-wildcards[data-view][data-dirty="true"] .mc-wildcards-save {
+    box-shadow: 0 0 0 2px var(--color-accent-soft, var(--border-color-accent, transparent));
+}
+.mc-wildcards[data-view] .mc-wildcards-delete[data-armed="true"] {
+    border-color: var(--error-border-color, var(--error-text-color, currentColor));
+    color: var(--error-text-color, var(--body-text-color, inherit));
+}
+.mc-wildcards[data-view] .mc-wildcards-search,
+.mc-wildcards[data-view] .mc-wildcards-naming-input,
+.mc-wildcards[data-view] .mc-wildcards-try-prompt,
+.mc-wildcards[data-view] .mc-wildcards-try-seed,
+.mc-wildcards[data-view] .mc-wildcards-try-count,
+.mc-wildcards[data-view] .mc-wildcards-text {
+    box-sizing: border-box;
+    min-height: 32px;
+    margin: 0;
+    padding: 4px 8px;
+    border: 1px solid var(--input-border-color, var(--border-color-primary, currentColor));
+    border-radius: var(--input-radius, var(--radius-md, 6px));
+    background: var(--input-background-fill, transparent);
+    color: var(--body-text-color, inherit);
+    font: inherit;
+}
+.mc-wildcards[data-view] .mc-wildcards-search:focus-visible,
+.mc-wildcards[data-view] .mc-wildcards-naming-input:focus-visible,
+.mc-wildcards[data-view] .mc-wildcards-try-prompt:focus-visible,
+.mc-wildcards[data-view] .mc-wildcards-try-seed:focus-visible,
+.mc-wildcards[data-view] .mc-wildcards-try-count:focus-visible,
+.mc-wildcards[data-view] .mc-wildcards-text:focus-visible {
+    outline: 2px solid var(--color-accent, currentColor);
+    outline-offset: -1px;
+}
+.mc-wildcards[data-view] .mc-wildcards-search {
+    flex: 1 1 12em;
+    min-width: 8em;
+}
+.mc-wildcards[data-view] .mc-wildcards-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-left: 3px solid var(--border-color-primary, currentColor);
+    border-radius: var(--radius-sm, 4px);
+    background: var(--background-fill-secondary, transparent);
+}
+.mc-wildcards[data-view] .mc-wildcards-status-text {
+    flex: 1 1 16em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.mc-wildcards[data-view] .mc-wildcards-status[data-kind="warn"] {
+    border-left-color: var(--error-text-color, var(--color-accent, currentColor));
+}
+.mc-wildcards[data-view] .mc-wildcards-status[data-kind="warn"] .mc-wildcards-status-text {
+    color: var(--error-text-color, var(--body-text-color, inherit));
+}
+
+/* The list beside the file; one above the other where the manager is narrow. */
+.mc-wildcards[data-view] .mc-wildcards-body {
+    display: flex;
+    gap: 12px;
+    min-height: 0;
+}
+.mc-wildcards[data-view="settings"] .mc-wildcards-body { height: min(72vh, 680px); }
+.mc-wildcards[data-view="sheet"] .mc-wildcards-body { flex: 1 1 auto; }
+.mc-wildcards[data-view] .mc-wildcards-side {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 0 0 clamp(200px, 30%, 320px);
+    min-width: 0;
+    min-height: 0;
+}
+.mc-wildcards[data-view] .mc-wildcards-count {
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.9em;
+}
+.mc-wildcards[data-view] .mc-wildcards-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border-color-primary, currentColor);
+    border-radius: var(--radius-md, 6px);
+    background: var(--input-background-fill, transparent);
+}
+.mc-wildcards[data-view] .mc-wildcards-item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 10px;
+    border-left: 3px solid transparent;
+    cursor: pointer;
+    user-select: none;
+}
+.mc-wildcards[data-view] .mc-wildcards-item:hover,
+.mc-wildcards[data-view] .mc-wildcards-item:focus-visible {
+    background: var(--background-fill-secondary, transparent);
+    outline: none;
+}
+.mc-wildcards[data-view] .mc-wildcards-item[aria-selected="true"] {
+    border-left-color: var(--color-accent, currentColor);
+    background: var(--background-fill-secondary, transparent);
+}
+.mc-wildcards[data-view] .mc-wildcards-item .mc-wildcards-item-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--body-text-color, inherit);
+    overflow-wrap: anywhere;
+}
+.mc-wildcards[data-view] .mc-wildcards-item .mc-wildcards-item-lines {
+    flex: 0 0 auto;
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.85em;
+    white-space: nowrap;
+}
+.mc-wildcards[data-view] .mc-wildcards-none,
+.mc-wildcards[data-view] .mc-wildcards-more,
+.mc-wildcards[data-view] .mc-wildcards-pane-empty {
+    padding: 8px 10px;
+    color: var(--body-text-color-subdued, inherit);
+}
+
+/* The file on screen, and Try under it. */
+.mc-wildcards[data-view] .mc-wildcards-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.mc-wildcards[data-view] .mc-wildcards-naming,
+.mc-wildcards[data-view] .mc-wildcards-leave {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md, 6px);
+    background: var(--background-fill-secondary, transparent);
+}
+.mc-wildcards[data-view] .mc-wildcards-leave {
+    border-left: 3px solid var(--error-text-color, var(--color-accent, currentColor));
+}
+.mc-wildcards[data-view] .mc-wildcards-naming-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 16em;
+    min-width: 0;
+    margin: 0;
+}
+.mc-wildcards[data-view] .mc-wildcards-naming-input { flex: 1 1 auto; min-width: 6em; }
+.mc-wildcards[data-view] .mc-wildcards-leave-text { flex: 1 1 14em; min-width: 0; }
+.mc-wildcards[data-view] .mc-wildcards-file {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1 0 auto;
+}
+.mc-wildcards[data-view] .mc-wildcards-file-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+}
+.mc-wildcards[data-view] .mc-wildcards-file-head .mc-wildcards-file-name {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--body-text-color, inherit);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 1em;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.mc-wildcards[data-view] .mc-wildcards-file-head .mc-wildcards-file-counts {
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.9em;
+}
+/* One choice a line, so a line is never wrapped -- a wrapped line would read as
+   two: the script draws the box with wrap="off", and it scrolls sideways. */
+.mc-wildcards[data-view] .mc-wildcards-text {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 12em;
+    padding: 8px 10px;
+    resize: vertical;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.95em;
+    line-height: 1.5;
+    overflow: auto;
+    tab-size: 4;
+}
+.mc-wildcards[data-view="settings"] .mc-wildcards-text { height: 18em; }
+.mc-wildcards[data-view] .mc-wildcards-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.mc-wildcards[data-view] .mc-wildcards-notes:empty { display: none; }
+.mc-wildcards[data-view] .mc-wildcards-notes .mc-wildcards-note {
+    padding: 4px 10px;
+    border-left: 3px solid var(--border-color-primary, currentColor);
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.92em;
+}
+.mc-wildcards[data-view] .mc-wildcards-notes .mc-wildcards-note[data-kind="warn"] {
+    border-left-color: var(--error-text-color, var(--color-accent, currentColor));
+    color: var(--body-text-color, inherit);
+}
+.mc-wildcards[data-view] .mc-wildcards-note .mc-wildcards-line {
+    min-height: 0;
+    padding: 0 3px;
+    border: 0;
+    border-radius: var(--radius-sm, 4px);
+    background: none;
+    color: var(--link-text-color, var(--color-accent, inherit));
+    text-decoration: underline;
+}
+.mc-wildcards[data-view] .mc-wildcards-try {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-color-primary, currentColor);
+}
+.mc-wildcards[data-view] .mc-wildcards-try-head { font-weight: 600; }
+.mc-wildcards[data-view] .mc-wildcards-try-prompt { flex: 1 1 14em; min-width: 8em; }
+.mc-wildcards[data-view] .mc-wildcards-try-seed-label,
+.mc-wildcards[data-view] .mc-wildcards-try-count-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+}
+.mc-wildcards[data-view] .mc-wildcards-try-seed { width: 9em; }
+.mc-wildcards[data-view] .mc-wildcards-try-count { width: 4.5em; }
+.mc-wildcards[data-view] .mc-wildcards-try-note {
+    color: var(--body-text-color-subdued, inherit);
+    font-size: 0.9em;
+}
+.mc-wildcards[data-view] .mc-wildcards-tried {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.mc-wildcards[data-view] .mc-wildcards-tried-item {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--background-fill-secondary, transparent);
+}
+.mc-wildcards[data-view] .mc-wildcards-tried-item .mc-wildcards-tried-seed {
+    flex: 0 0 auto;
+    color: var(--body-text-color-subdued, inherit);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.85em;
+}
+.mc-wildcards[data-view] .mc-wildcards-tried-item .mc-wildcards-tried-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--body-text-color, inherit);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+@container mc-wildcards (max-width: 640px) {
+    .mc-wildcards[data-view] .mc-wildcards-body { flex-direction: column; }
+    .mc-wildcards[data-view="settings"] .mc-wildcards-body { height: auto; }
+    .mc-wildcards[data-view="sheet"] .mc-wildcards-body { overflow: auto; overscroll-behavior: contain; }
+    .mc-wildcards[data-view] .mc-wildcards-side { flex: 0 0 auto; }
+    .mc-wildcards[data-view] .mc-wildcards-list { flex: 0 1 auto; max-height: 38vh; }
+    .mc-wildcards[data-view] .mc-wildcards-pane { flex: 0 0 auto; overflow: visible; }
+}
+@media (pointer: coarse) {
+    .mc-wildcards[data-view] .mc-wildcards-button { min-height: 40px; }
+    .mc-wildcards[data-view] .mc-wildcards-item { padding: 10px 12px; }
 }
 
 /* ==========================================================================

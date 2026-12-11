@@ -78,9 +78,9 @@ def test_learn_is_beside_new_thread_and_opens_the_guide(page):
     serve_guide(page)
     page.evaluate("openPlus()")
     settle(page)
-    # The Gallery (docs/28 §31) is in the head too, before Macros….
+    # Threads… (docs/28 §35) and the Gallery (docs/28 §31) are in the head too, before Macros….
     assert page.evaluate("[...$('.head').querySelectorAll('button')].map((b) => b.textContent)") == [
-        "New thread", "Gallery", "Macros…", "Learn"]
+        "New thread", "Threads…", "Gallery", "Macros…", "Learn"]
     assert page.evaluate("requests('GET', '/plus/guide').length") == 0, "nothing is read until it is asked for"
     page.evaluate("$('.head .learn').click()")
     settle(page, 150)
@@ -264,8 +264,10 @@ def test_on_a_phone_macros_and_learn_go_under_the_thread_list(page):
         return page.evaluate("""() => { const at = (n) => n.getBoundingClientRect();
             const box = at($('.head')), threads = at($('.threads')), fresh = at($('.head > .new'));
             const macros = at($('.head .macros')), learn = at($('.head .learn'));
+            const manage = at($('.head .manage-threads'));
             return {right: box.right, threads: threads.width, top: threads.top, fresh: fresh.top,
                     macros: [macros.top, macros.right], learn: [learn.top, learn.left, learn.right],
+                    manage: manage.top,
                     wide: $('.head').scrollWidth <= $('.head').clientWidth}; }""")
     page.evaluate("openPlus()")
     settle(page)
@@ -274,10 +276,18 @@ def test_on_a_phone_macros_and_learn_go_under_the_thread_list(page):
     assert narrow["threads"] >= 140, "the thread list keeps its room"
     assert abs(narrow["fresh"] - narrow["top"]) < 8, "New thread stays beside it"
     assert narrow["learn"][0] > narrow["top"] + 20 and narrow["macros"][0] == narrow["learn"][0]
+    # Threads… (docs/28 §35) on the same one line under it: the head is no taller for it.
+    assert narrow["manage"] == narrow["learn"][0]
     assert abs(narrow["learn"][2] - narrow["right"]) <= 1, "at the end of their line"
     assert 5 <= narrow["learn"][1] - narrow["macros"][1] < 10 and narrow["wide"]
     wide = head(760)
-    assert wide["learn"][0] == wide["macros"][0] and abs(wide["learn"][0] - wide["top"]) < 8, "one line"
+    assert wide["learn"][0] == wide["macros"][0] == wide["manage"], "one line"
+    assert abs(wide["learn"][0] - wide["top"]) < 8, "one line"
+    # Narrower than the four on one line: their line wraps at its end, and nothing runs
+    # out of the room (docs/28 §35).
+    narrower = head(270)
+    assert narrower["threads"] >= 140 and narrower["wide"], narrower
+    assert narrower["learn"][2] <= narrower["right"] + 1 and narrower["macros"][1] <= narrower["right"] + 1
 
 
 def test_the_find_box_stays_in_view_and_a_heading_says_whether_it_is_open(page):

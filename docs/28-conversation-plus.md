@@ -47,26 +47,32 @@ short guide with a box to find a topic, and answers to common questions.
      tab's prompt starts in the Negative Literal.
 2. **Open Conversation+.** In LLM Studio, press **☰** and choose **Conversation+**.
    Its threads are its own, kept apart from Conversation's: **New thread** starts
-   one. In any other view, naming one of your macros makes that thread a
-   Conversation+ thread, and the ⋯ menu's **Conversation+** turns it on or off.
+   one, and **Threads…** lists them to find, open, star, rename or delete. In any
+   other view, naming one of your macros makes that thread a Conversation+ thread,
+   and the ⋯ menu's **Conversation+** turns it on or off.
 3. **Ask for what you want.** For example, "a fox asleep in the snow, then make
    it wake up". The model picks your macros and runs them in order.
    - To pick the macro yourself, type `@` and choose one:
      `@krea.portrait a fox asleep in the snow`.
    - For an edit, or a video from a picture, attach the picture with the
      paperclip, or name one the conversation already has (`@image.3`).
+   - Name one of your wildcards: `@wildcard.kangles` gives the model a line of
+     it, and `.before` or `.after` puts one round the prompt (§34).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
    stops a run and **Again** runs it once more on the same card: swipe it left
    and right, or press **‹ ›**, to see every run. **⬇** and **💾** on a picture
-   save it as the gallery's two buttons do. Double tap a picture or a video to
+   save it as the gallery's two buttons do. No names are written under them:
+   point at one to see its number. Double tap a picture or a video to
    see it full screen, and double tap again to leave. The cards are in the Forge
    Assistant's panel and the WanGP studio too. A reply that made nothing,
    though you asked for something, says why where its cards would be.
-5. **Two switches over the conversation.**
+5. **Switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
    - **Pin:** one macro, used for every message in the thread.
+   - **BBox:** Krea 2 and MOSS-Image macros are called with a layout, a box for
+     each person, thing or text in the picture (§33).
 6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
    from here.
 
@@ -249,7 +255,8 @@ not the conversation's smaller copy.
   its card for **Run**. A fixed prompt waits too. The prompt can be changed
   first; changed, it runs as you typed it. **Not now** leaves it unrun, and the
   model reads that it was not run.
-- **C. Plain words.** The model picks from your macros, up to four calls a reply,
+- **C. Plain words.** The model picks from your macros, as many calls a reply as you ask
+  for (four at most until 2026-12-11, §36),
   and chains them ("make a picture, then animate it"). The refine pass writes
   each final prompt with its guide. A reply that calls none is followed by the
   check: the model is asked whether your message wanted something made, and the
@@ -1934,3 +1941,349 @@ revision, a redraw in the same moment, a redraw under the reader's hand, and a f
 outlasts the hand's moment), and the checks of §19 and §21, which turn a card to one run
 at a time first where they are about it (`one_at_a_time` in
 `tests/test_plus_versions_page.py`).
+
+## 33. BBox: a layout for Krea 2 and MOSS-Image (2026-12-11)
+
+> "We have BBOX for krea 2 already, and need to recreate the moss bbox from the repo
+> reference. ... I want to start both MOSS and KREA 2 for the same PR, so the PR should
+> contain both."
+
+**BBox** is the room's third switch, after Ask first: the thread's, kept with its other
+choices in `plus-threads.json` (`mc_plus.state`'s `bbox`, `set_state(bbox=)`, the thread
+route's `bbox`), off until turned on, carried by a branch and forgotten with the thread.
+While it is on, a Krea 2 or MOSS-Image macro that takes a layout is called with one as its
+prompt (`mc_plus_layout.py`).
+
+**Which macros take one** (`LAYOUT_KINDS`, `takes_layout`): Krea 2's new image and edit
+macros -- Img2Img, and Txt2Img with ImageStitch, as Txt2Img's Spatial Layout works beside
+ImageStitch -- and MOSS-Image's new image macros alone: OpenMOSS's guide calls layouts
+"experimental and text to image only", so a MOSS-Image edit macro is called with words.
+Every other macro is called as before.
+
+**What the model writes.** One line of JSON, the same for both models, which is all the
+model has to learn:
+
+```
+{"caption": "the whole picture: subject, setting, style, light and camera",
+ "background": "what is behind",
+ "items": [{"label": "character", "caption": "who or what is in this box, and how they look",
+            "box": [left, top, right, bottom]}]}
+```
+
+-- each box four whole numbers from 0 to 1000 across and down the picture; `label` one of
+object, character and text, a text item with `text`, the exact words to show; at most
+twelve items, which may overlap. While BBox is on the thread's note ends with `NOTE`
+(`[Layouts]`, the shape and the rule for boxes), and each macro that takes one is marked
+*layout* in the list of macros (`kind_line(..., layouts=True)`); the note is the same for
+every message while the switch is, so the cache's front stays. A macro the model picks
+itself has its prompt refined by its guide (§5): then the refine pass asks for the layout,
+the JSON alone (`refine_instruction(..., layout=True)`, `REFINE`).
+
+**What is read** (`read`): the first JSON object in what the call carried -- in a code
+fence, or between its first `{` and the `}` that closes it, a trailing comma forgiven
+once. A box is clamped to 0--1000, its edges put in order, and kept only with an area; a
+label is read leniently (*person* is a character, *title* a text, an unknown word an
+object), a text box without its words is an object, an item that says nothing is left
+out. A caption alone is a layout without boxes, boxes alone describe the whole. A prompt
+with no such object is no layout: the run goes on with its words, and the card says *Its
+prompt was not a layout, so it ran as words.*
+
+**What the image model is given** (`prompt_for`):
+
+- **Krea 2:** the Spatial Layout Txt2Img's editor makes, written by that editor's own
+  parser and composer (`prompt_master.krea.spatial`'s `parse` and `compose`, direct, its
+  position hints on), so a layout from Conversation+ is the editor's JSON, regions and
+  all.
+- **MOSS-Image:** the model-facing layout OpenMOSS documents for MOSS-Image -- its guide's
+  *Layout Prompts* and its `compile_prompt.py`, both Apache-2.0, read and written again
+  here; nothing of eduardoabreu81's AGPL extension was read into this code. Each box in
+  pixels of the run's own size, the canvas's centre as the origin, `yxyx`: a fractional
+  edge enclosed -- top and left floored, bottom and right raised, each after rounding to
+  nine places -- before half the canvas is taken off (`moss_box`; the guide's own example,
+  [176,224,800,864] on 1536×1024, gives [-288,-592,352,32]). Written compactly, the keys
+  in the guide's order: `{"summary": {"caption"}, "items": [{label, caption, text?,
+  bbox}], "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"}`; the background
+  is said in the summary's caption (*… . Background: …*). The run's size is the call's,
+  else the macro's own (`mc_plus_forge.run_size`, from its snapshot as Generate lays it
+  out), else 1024 square.
+
+Both text encoders read a prompt with its weights off (`disable_weights=True`, no
+emphasis), so the JSON's brackets reach the model as written.
+
+**The description.** A macro's Positive and Negative Literal (§20) and the roll's
+`.before` and `.after` lines (§34) go into the layout's caption, word for word and in that
+order -- the Positive Literal, the lines in front, the caption, the lines after, the
+Negative Literal (`described`) -- never round the JSON, where they would make it no
+layout.
+
+**The run** (`mc_plus_jobs._for_forge`, `layout_for`): a layout's run hands Forge the
+layout as the prompt with the Literal boxes empty, the Krea hook's three switches --
+Creative Mode, Spatial Layout, Neutralize -- off for that run alone (`KREA_SWITCHES`,
+`prepared(..., layout=True)`), since the layout is the prompt already, and Forge's *Remove
+Comments from Prompts* off for it (`COMMENTS_OPTION` among the run's own settings), which
+would read a `#` in a description as a comment and cut the JSON. The job records
+`layout`, and the log says `Conversation+ macro @NAME runs a layout`. A job keeps the
+switch it was made under (`bbox`): Again runs as its run ran, and Re-roll prompt -- and
+every run of a count after the first -- writes in the shape the switch asks for now.
+
+Checks: `tests/test_plus_layout.py` (MOSS-Image's boxes against the guide's own example
+and the guide's rule for every edge, its layout as the guide writes it, Krea 2's as the
+editor's own composer writes it, what the model wrote read leniently, the description's
+order, which macros take one, what the model is asked), `tests/test_plus_layout_forge.py`
+(the Krea hook's stages off for a layout alone, a run's size its snapshot's own, the ids
+the hook's), `tests/test_plus_wildcards_conversation.py` (`TestARunWithBBoxOn`,
+`TestTheRefinePass`) and `tests/test_plus_wildcards_page.py` (the switch, the thread it
+follows, held while its answer is on its way).
+
+## 34. @wildcard: a line of yours, drawn once a roll (2026-12-11)
+
+> "I need the ability to specify the wildcard in my reply / prompt. I'm thinking, we need
+> a new syntax, something like @wildcard ... When BBOX is off, i want the wildcard to be
+> applied the saem way as now. So a batch size 3, create 3 images, with 3 different
+> wildcard selections. But when BBOX is on, its just one wildcard selection as input ...
+> a re-roll should mean new wildcard when bbox is on."
+
+> "With bbox off, @wildcard.kangles than it should be treated as context for that single
+> roll (regardless of batch size or seed). Just select one wildcard and insert it into
+> context before the model generates its prompt. If i instead do
+> @wildcard.kangles.before, or @wildcard.kangles.after, it is applied before or after the
+> generated prompt."
+
+**The names** (`mc_plus.wildcard_refs`): `@wildcard.NAME`, `@wildcard.NAME.before` and
+`@wildcard.NAME.after` in a message of yours, `NAME` as `__NAME__` writes it -- the file's
+place in the Wildcards folder without `.txt`, `/` between folders -- its case kept, a
+sentence's full stop no part of it, up to eight a message (`MAX_WILDCARDS`). `wildcard` is
+reserved, so no macro is called `wildcard` or `wildcard.anything` (`RESERVED` in both
+modules). They are Conversation+'s: a thread that is not Conversation+, and that the
+message does not make one (`becomes_plus`), sends `@wildcard` as typed and draws nothing.
+
+**Drawn once, when the message is sent** (`drawn_for`, from a new seed; `draw_wildcards`
+draws a line as the engine draws `__NAME__`, `mc_wildcards.Library.draw`, a line's own
+wildcards included), and kept with the message (`Message.drawn`: `{name, place, line}`,
+at most eight, a line at most 2,000 characters; written only when there is one). So every
+prompt the thread builds reads the same line in the name's place, and the conversation
+stays cached. A message kept before there were wildcards, or one whose names no longer
+match the lines it kept, draws from its own words' seed (CRC-32 of its words, the numbers
+a Conversation+ thread puts in front of them taken off), the same at every reading
+(`_drawn_of`). A branch keeps a message's lines; an edited message draws new ones in its
+branch (`_branch_from(edit=)`); Regenerate and Retry keep the message's.
+
+**Refused at Send** when the Wildcards folder has no lines for a name, in a Conversation+
+thread or one the message makes one, from Conversation+'s room as from anywhere else:
+*The Wildcards folder has no lines for "@wildcard.kangle".* (`wildcard_refusal`) -- the
+name quoted, so the log leaves it out.
+
+**What the model reads** (`drawn_history`, `with_wildcards`, `wildcard_words`): each name
+in its place in every prompt the thread builds, a copy only -- the thread's own messages
+are never changed, and only your messages are read for names:
+
+| In your message | The model reads |
+|---|---|
+| `@wildcard.kangles` | `[wildcard kangles: from a low angle]` |
+| `.before` / `.after`, BBox off | `[wildcard kangles: a line of it is put in front of your prompt for you, a new one for each picture, such as: from a low angle]` |
+| `.before` / `.after`, BBox on | `[wildcard kangles, put in front of your caption for you: from a low angle]` |
+| a name with no lines | `[wildcard kangles: it has no lines]` |
+
+The thread's note says what such a line is and that the model does not write it again or
+contradict it (`plus_note`); it is in every Conversation+ thread's note, so it never moves
+the cache's front. A macro that runs with your words as its draft -- named, pinned, fixed
+-- has each bare name's line where the name stood and the placed names taken out
+(`spoken`).
+
+**At the run** (`mc_plus_jobs._for_forge`), the job's own lines (`wildcards`, given by the
+reply's plan):
+
+- **a bare name** goes nowhere of itself: the model wrote its prompt with the line;
+- **`.before` / `.after`, BBox off:** a `__NAME__` in front of or after the model's prompt
+  (`_tokens`), which the Wildcards engine draws for every picture -- a batch of three,
+  three picks, each picture's from its own seed as Dynamic Prompts draws them. With the
+  engine off (Settings → Model Chain: Wildcards, `_engine_draws`) the roll's lines go in;
+- **`.before` / `.after`, BBox on:** the roll's one line, in the layout's description for a
+  layout (§33), joined by commas round the words for any other macro (`_joined`);
+- **a WanGP macro:** the roll's lines round its prompt, since WanGP has no wildcard engine.
+
+**A roll draws new lines** (`redrawn`, from a new seed): Re-roll prompt (§24) and every run
+of a count after the first (§27) -- each writes its prompt from the conversation with the
+new lines in your message's place (`plus_request(..., draws=)`, `_sent`'s `draws`), puts
+the new line in a draft where the old one stood (`redraft`), and keeps them on the job.
+Again keeps its job's lines.
+
+**The @ list** (`forge_assistant_plus.js`): `@wildcard.` offers the Wildcards folder's
+names (`GET …/plus/wildcards`, at most 2,000), those that start with what follows the dot
+before those that hold it, and an exact name its `.before` and `.after`; the word
+`wildcard.` is offered with the macros, after them, for a query it begins. The names are
+asked for again once fifteen seconds have passed (`CATALOG_FRESH_MS`), so a file added
+since is offered. While the Wildcards manager is on the page (`window.mcWildcards`,
+docs/29), the names end with **Wildcards…** (`wildcardManageRow`), which opens it over the
+room: what is typed stays as it was, and the names are asked for again at the next
+`@wildcard.`, so a file added there is offered at once. With no files yet it is the one
+row, and says so.
+
+Checks: `tests/test_plus_wildcards.py` (what a message names, a draw, what the model reads,
+a macro's draft, a refused Send, the plan's lines, the switch, the note, the message's own
+lines, the routes), `tests/test_plus_wildcards_conversation.py` (a message's lines through
+the conversation, a run with BBox off and on, a roll, the refine pass) and
+`tests/test_plus_wildcards_page.py` (the @ list's names, their order and their freshness,
+and the manager's row).
+
+## 35. Pictures with no names under them, and Threads… (2026-12-11)
+
+> "I noticed that image in the response have their titles in beneath them, like @image.22
+> for example, lets remove that. I need my view to be compact, so i cannot waste space on
+> titles / name spamming."
+>
+> "I also need the ability to manage conversation+ threads in the conversation+ view."
+
+### 35.1 No words under what a card made
+
+- What a reply's card made has nothing under it, in the room, the Forge Assistant's panel
+  and the WanGP studio alike (one `Cards`, one `CARD_STYLE`): the `figcaption` that said
+  `@image.22` is gone (`Cards.output`). Its number, which a message names it by, is kept
+  where it takes no room: the figure's `title` (what a pointer resting on it is told), the
+  picture's `alt` and the video's `aria-label`.
+- The row of a card's runs (§21.2, §32) had a line under each tile, *Run 2 · @image.5*. It
+  is gone too: the tile's `title` and its item's `aria-label` say it (`strip`). A run that
+  made nothing still says so in its own tile (*Not yet made*, *Nothing made*), and
+  *Run 3 · Not yet made* is its `title` and its `aria-label`. Its place is as tall as a
+  picture's: the picture and the five pixels under it, where it was the picture and a
+  line of words, which made every tile of its row that much taller.
+- The card's own run in the row was marked by that line's accent. It is marked by a short
+  bar in the accent under its tiles now (`.strip-item.current::after`), in the five pixels
+  each tile keeps under its picture for it.
+- A picture attached by a hold keeps its outline in the accent and its *Attached* pill: the
+  caption's accent was a third sign, and nothing relied on it alone.
+- Left as they were: the badge on a message of yours (`@image.2`: what that message carries,
+  and its name to the model), the @ list's names (a list to choose from), the Gallery's
+  tiles (no words under them already, only ▶ and *Clip*), and every control.
+
+### 35.2 Threads…
+
+- **Where.** **Threads…** in the room's head, after New thread. On a narrow room Threads…,
+  Gallery, Macros… and Learn go under the thread list, a little tighter than New thread so
+  the four keep one line at 320 px; narrower still, their line wraps at its end rather
+  than run out of the room (`.head .extras`). The thread list keeps its 140 px either way
+  (§26).
+- **What it lists.** The character's Conversation+ threads -- the room's bank (§19.4), and
+  no other thread -- on the pop-over (`openThreads`, the sheet `plus-threads`), the starred
+  first and then the newest, as the head's list has them. `GET {PREFIX}/threads` says each
+  thread's `revision` now (`mc_plus_api._revision`: what it compares as, read fresh, or
+  `None` when it cannot be read).
+- **A row.** A star, drawn and never typed (the host's theme swaps an emoji in a button for
+  an icon, and the button's words with it); the title, a tap on which opens the thread in
+  the room and puts the list away; when the thread last changed, in LLM Studio's words
+  (*today 14:05*, *yesterday*, *3 Dec*, *3 Dec 2025*), and *Open now* on the room's own;
+  **Rename** and **Delete**. The room's own row has an edge of the accent too.
+- **Finding.** A box over the list keeps the rows whose title holds every word typed, in
+  any order and case, and stays at the top of the sheet's scroll. What is found stays found
+  when the list is read again.
+- **The star** is a new command of the conversation's, `set_favourite` (`{favourite}`,
+  true or false). It is kept beside the chats, where LLM Studio's star is
+  (`ChatStore.set_pinned`), so it asks for no revision and changes none, and a reply being
+  written refuses nothing. One star is written at a time (`_FAVOURITES`): the stars are one
+  file a character, and two presses close together keep both. The star is drawn as pressed
+  at once, drawn back at once if refused, and the list is read again: the starred come
+  first.
+- **Rename** puts a box in the title's place, its words chosen to be typed over. Enter,
+  Ctrl+Enter or **Save** saves it as `rename_thread`; Escape or **Cancel** puts it away and
+  leaves the list open, and so does Rename on another row, whose box starts from its own
+  title. An empty title cannot be saved, an unchanged one sends nothing, and an Enter that
+  ends an input method's composition is the composition's. Enter's key press is taken from
+  the browser: a save answered at once has put the keyboard on Rename by the time it lands,
+  and it would press it.
+- **Delete** asks a second press within three seconds (*Delete? Press again*), as a
+  message's Delete does, and each press starts the three seconds again. It is sent as
+  `delete_thread` with the title the list shows (`confirm_title`), and the row leaves the
+  list at once. Deleting the thread the room is on moves the room to the thread after it in
+  the list, or the one before it when it was the last, which the room then remembers as it
+  remembers any of its threads it is on (`keepToBank`); with none left, the room starts a
+  new thread, and the list is read again once it has. A room LLM Studio's tab moved to
+  another character meanwhile is left where it is.
+- **The head follows by itself.** The room's own list of threads asks nothing more: the
+  store reads the room's thread again after every command it accepts (its `after`), that
+  reading holds the character's threads, and the head draws them (`bankOf`) -- a new title,
+  a star's new order, a thread gone.
+- **Against what was read.** A rename or a delete is sent against the revision the list
+  read; for the room's own thread, against the newer of that and the room's reading, since
+  a reply may be written under the sheet. A thread that changed meanwhile is refused
+  (*This conversation changed since you last saw it.*, *This thread was renamed. Look again
+  before deleting it.*), said in amber and so in the log, and the list is read again.
+  Nothing is sent again by itself, and a refused rename keeps what was typed for another
+  press. A thread whose revision could not be read is neither renamed nor deleted, in a
+  sentence. An answer lost on its way says so and reads the list again; one that fails on
+  its way is said, and its row let go.
+- **One change a row.** While a row's change is on its way its other presses do nothing,
+  said with `aria-disabled` rather than `disabled`, which would take the keyboard off the
+  control it was on; its title box is read-only. The keyboard goes to the control of the row
+  just pressed, back to the one it was on when the list is drawn again (a box's caret
+  kept), and to the row now in its place when its own has gone, else to the find box.
+- **Nothing held open.** One request with a deadline when the list opens and after each
+  change, nothing on a clock. An answer to an earlier reading that lands after a later one,
+  or after the list is put away, is not drawn and says nothing. **Threads…** while the list
+  is up brings nothing new; put away and opened again, it is read afresh. With no character
+  chosen it says so on the room's line and opens nothing.
+
+### 35.3 Checks
+
+- `tests/test_plus_threads_page.py` (Chromium, 38): the list, its order, stars and lines,
+  the room's own; no time, no threads; a time today to the minute; finding, and found again
+  after a reading; a tap; Threads… again; *Loading…*; no character; an earlier reading
+  landing late; another character; the star on and off, while on its way, refused (drawn
+  back while the list's reading is held); Rename in place, the keyboard and the caret,
+  Rename on another row, the room's newer reading and the list's, Escape and Cancel, empty
+  and unchanged titles, Ctrl+Enter and a composing Enter, a title on its way, a thread
+  renamed that leaves the list, an older file's fingerprint, a stale rename; Delete's second
+  press and its lapse, a title renamed since, the room's thread and the last one (the new
+  thread listed once it is made), a room moved meanwhile, the row gone at once; the head
+  following a rename, a star and a delete with no listing of its own; no revision; lost,
+  failed and late answers; the find box's place and the accent's marks. Its stand-in of
+  the store reads the room's thread again after a command it accepts, as the store does.
+- `tests/test_conversation_service.py`'s `TestFavourites` (6): a star on and off against
+  no revision and changing none, while a reply is claimed, true or false, a thread that is
+  gone, two presses together, and a save that fails with no path in the log.
+- `tests/test_plus_banks.py` (2): the listing's revision, and a rename and a delete against
+  it; a thread that cannot be read lists none.
+- The caption's tests translated, not deleted: `tests/test_plus_page.py`,
+  `tests/test_plus_cards_page.py`, `tests/test_plus_versions_page.py` (a video's
+  `aria-label` too), `tests/test_plus_attach_page.py` (the row's labels and titles, the room
+  under each tile and the bar), `tests/test_plus_batch_page.py` and
+  `tests/test_plus_row_first_page.py` (an empty tile's title, `aria-label` and height); the
+  head in `tests/test_plus_learn_page.py`, at 320, 270 and 760 px; the guide's new labels
+  in `tests/test_plus_guide.py`.
+
+Mutations: 14 of the server's half, each failing a test. 119 of the page's in a first run,
+105 failing a test; of the other 14, six failed one once a check was written or tightened
+for each -- an empty tile's `aria-label` and its height, the head's line wrapping at
+270 px, Rename on another row, a refused star drawn back while the list's reading is
+held, minutes in two figures -- and eight took out code that changed nothing, which was
+taken out: two fallbacks for the keyboard no path reaches, the typed words kept a second
+time, the room's own reading of its list after each change (three), the room's bank told
+of a delete, and the deleted thread's successor remembered by the sheet. Four more each
+fail a test: the list not read again after a delete, or read before the room has its new
+thread (once the stand-in made the thread when the command's answer came), and the head's
+own `bankOf` and `renderHead` keyed as if the snapshot's list were not its source.
+
+### 35.4 Not run here, and what to look at first
+
+Run in Chromium against stand-ins of the conversation's commands, never on the user's
+machine or in LibreWolf. If a star, a rename or a delete does nothing there, the sheet's
+amber line says why, and the same words are in `model_chain.log`. A star that is kept
+but does not move its thread up is LLM Studio's own file beside the chats
+(`.pins.json`), which LLM Studio's Favourites read too.
+
+## 36. Every call a reply writes runs (2026-12-11)
+
+> "I noticed that i cannot get the image LLM to create more than 4 image request in one
+> response? ... I told the LLM to create me 5 images of a dog in different environments,
+> but it ran the image creation only for 4? I need it to run however many i told it to!"
+
+Since §4 a reply's calls were read four at most (`mc_plus.MAX_CALLS`): the parser stopped
+at the fourth, so a fifth call was saved in the reply as written and never ran, and a
+macro your message named was not called at all once the reply had four. Nothing said so:
+not the card, not the log. The cap is gone. `calls` reads every call in the order it was
+written, `settle` calls a named or pinned macro whatever the reply already calls, and each
+call is a job of its own as before. What bounds a reply's calls now is the reply itself --
+its tokens (Generation → Reply tokens) -- and **Cancel** on a card.
+
+Checks: `tests/test_plus.py` (twelve calls read in order, each where it was written; a
+named macro called after four the reply wrote) and `tests/test_plus_conversation.py` (a
+reply asked for six dogs leaves six jobs). Put back, the cap fails all three.
