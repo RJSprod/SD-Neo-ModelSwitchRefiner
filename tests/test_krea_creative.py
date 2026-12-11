@@ -46,6 +46,14 @@ from prompt_master.krea import library as library_module
 LIBRARY = Path(__file__).resolve().parent.parent / "prompt_master" / "krea" / "creativity"
 
 
+def typed_aside(params: dict) -> dict:
+    """An infotext's keys less the four boxes as typed, which every generation records
+    since 2026-12-11 (``mc_raw_prompt``): what a feature wrote, and nothing else."""
+    import mc_raw_prompt
+
+    return {key: value for key, value in params.items() if key not in mc_raw_prompt.FIELDS}
+
+
 class FakeClient:
     """A llama.cpp client that answers instantly and remembers the asking."""
 
@@ -985,7 +993,7 @@ class TestTheProcessingHook:
         p = generate(script, "car", enabled=False)
 
         assert p.prompt == "car"
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
         assert client.calls == []
 
     def test_the_generation_is_given_the_expansion(self, script, client):
@@ -1116,7 +1124,7 @@ class TestTheProcessingHook:
         p = generate(script, "car")
 
         assert p.prompt == "car"
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
 
     def test_a_roll_that_fails_says_so_on_the_result(self, script, client,
                                                      monkeypatch):
@@ -2576,7 +2584,7 @@ class TestOrdinaryPasteReproducesTheImage:
 
         assert again.prompt == p.prompt
         assert len(client.calls) == before
-        assert again.extra_generation_params == {}
+        assert typed_aside(again.extra_generation_params) == {}
 
     def test_an_ordinary_image_leaves_the_toggle_where_it_is(self, built):
         """An image made without Creative Mode should not be able to switch a

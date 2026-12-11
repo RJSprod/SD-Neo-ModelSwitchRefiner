@@ -579,7 +579,9 @@ def keep(found: Found, key, character: str) -> str:
         record = mc_llm_attachments.store(found.picture, character)
     elif found.clip is not None:
         record = mc_llm_video.keep(found.clip, character)
-    if found.picture is not None or found.clip is not None:
+    if (found.picture is not None or found.clip is not None) and found.number:
+        # Number 0 is a picture or video new to the thread (an object, mc_plus_objects),
+        # numbered as the message is kept, never an alias.
         mc_plus.alias(key, VIDEO if found.video else IMAGE, record, found.number)
     return record
 

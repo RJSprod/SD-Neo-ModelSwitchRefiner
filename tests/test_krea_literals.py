@@ -564,8 +564,13 @@ class TestTheWriterNeverSeesAPayload:
 
         assert recorded[mc_infotext.LITERAL_COUNT] == 2
         assert recorded[mc_infotext.LITERAL_VERSION] == literals.SYNTAX_VERSION
+        # The prompt as typed is recorded on its own (mc_raw_prompt, 2026-12-11): it is
+        # what the user wrote, not a payload copied out of the parse.
+        import mc_raw_prompt
+
+        assert recorded[mc_raw_prompt.POSITIVE] == "[[<lora:krea2_edit:1>]] -[[__grain__]] a quiet street"
         assert not any("lora" in str(value) for key, value in recorded.items()
-                       if key != mc_infotext.CREATIVE_SOURCE)
+                       if key != mc_infotext.CREATIVE_SOURCE and key not in mc_raw_prompt.FIELDS)
 
     def test_an_ordinary_generation_records_no_literal_keys(self, script, client):
         p = generate(script, "a quiet street")
@@ -597,7 +602,8 @@ class TestWithNeitherFeatureOn:
         p = generate(script, "a quiet street,  with  odd   spacing", enabled=False)
 
         assert p.prompt == "a quiet street,  with  odd   spacing"
-        assert p.extra_generation_params == {}
+        # Nothing but the prompt as typed (mc_raw_prompt, every picture since 2026-12-11).
+        assert p.extra_generation_params == {"msr_prompt_positive": "a quiet street,  with  odd   spacing"}
 
     def test_the_negative_prompt_is_unwrapped_too(self, script, client):
         """No language model has ever seen it; what it needs is the same syntax."""
@@ -1152,6 +1158,21 @@ class TestTheFieldsAreRecorded:
         assert p.extra_generation_params[mc_infotext.LITERAL_POSITIVE] == \
             "<lora:realfilter:1>"
         assert p.extra_generation_params[mc_infotext.LITERAL_NEGATIVE] == "blue hat"
+
+    def test_the_boxes_are_recorded_as_typed_before_the_merge(self, script, store, host):
+        """mc_raw_prompt (2026-12-11): the four boxes exactly as typed, before this hook
+        merges the Literal boxes in, so a paste puts each back in its own box."""
+        import mc_raw_prompt
+
+        p = generate(script, "a __colour__ street", enabled=False,
+                     literal_positive=" <lora:realfilter:1>, $style ",
+                     literal_negative="blue hat")
+
+        assert p.extra_generation_params[mc_raw_prompt.POSITIVE] == "a __colour__ street"
+        assert p.extra_generation_params[mc_raw_prompt.LITERAL_POSITIVE] == \
+            " <lora:realfilter:1>, $style "
+        assert p.extra_generation_params[mc_raw_prompt.LITERAL_NEGATIVE] == "blue hat"
+        assert "blue hat" in p.prompt and "realfilter" in p.prompt
 
     def test_an_empty_box_records_nothing(self, script, store, host):
         """An ordinary image should say nothing about a feature it did not

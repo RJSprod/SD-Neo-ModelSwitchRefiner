@@ -46,6 +46,14 @@ from prompt_master.krea import library as library_module
 # --------------------------------------------------------------------------- #
 
 
+def typed_aside(params: dict) -> dict:
+    """An infotext's keys less the four boxes as typed, which every generation records
+    since 2026-12-11 (``mc_raw_prompt``): what a feature wrote, and nothing else."""
+    import mc_raw_prompt
+
+    return {key: value for key, value in params.items() if key not in mc_raw_prompt.FIELDS}
+
+
 class FakeClient:
     """A llama.cpp client that answers instantly and remembers the asking."""
 
@@ -952,7 +960,7 @@ class TestFailureFallsBackAndSaysSo:
         p = generate(script, "a quiet street")
 
         assert p.prompt == "a quiet street"
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
 
 
 def p_said(result, text) -> bool:
@@ -983,7 +991,7 @@ class TestTheSixCombinations:
         p = generate(script, "a quiet street", enabled=False, spatial_on=False)
 
         assert p.prompt == "a quiet street"
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
         assert client.calls == []
 
     def test_b_creative_only_is_one_request_and_no_layout(self, script, client, store):
@@ -1060,7 +1068,7 @@ class TestTheSixCombinations:
 
         assert client.calls == []
         assert p.prompt == "a quiet street"
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
 
 
 class TestSpatialOnlyRecordsItself:
@@ -1156,7 +1164,7 @@ class TestFallingBackWithoutCreative:
                      compose="direct", layout=document())
 
         assert p.prompt == "a quiet street"
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
 
     def test_the_result_says_the_boxes_were_composed_around_the_typed_prompt(
             self, script, client, store, monkeypatch):
@@ -1184,7 +1192,7 @@ class TestTheCheckpointGuardCoversSpatialToo:
                      compose="direct", layout=document())
 
         assert p.prompt == "a quiet street"
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
         assert client.calls == []
 
     def test_it_says_so_on_the_result(self, script, client, store, monkeypatch):
@@ -1210,7 +1218,7 @@ class TestTheCheckpointGuardCoversSpatialToo:
                      compose="direct", layout=document())
 
         assert p.prompt == "a quiet street"
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
         assert client.calls == []
 
     def test_the_result_names_both_refused_stages(self, script, client, store,

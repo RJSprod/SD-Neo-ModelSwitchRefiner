@@ -4,9 +4,10 @@ The engine is :mod:`mc_wildcards` (how ``__name__`` is drawn) and the generation
 hook :mod:`mc_wildcards_fill`. This is what the user touches around them:
 
 * **the section** *Model Chain: Wildcards* (:data:`SECTION`): the switch that fills
-  wildcards (:data:`OPT_ENABLED`, on), the one that writes the prompt as typed into
-  the infotext under Dynamic Prompts' own keys (:data:`OPT_TEMPLATE`, off), and a row
-  the page draws the manager into (:data:`OPT_MANAGER`, ``javascript/mc_wildcards.js``);
+  wildcards (:data:`OPT_ENABLED`, on) and a row the page draws the manager into
+  (:data:`OPT_MANAGER`, ``javascript/mc_wildcards.js``). The prompt as typed goes into
+  every picture on its own since 2026-12-11 (:mod:`mc_raw_prompt`), and the switch
+  that wrote it under Dynamic Prompts' keys is gone;
 * **the folder's operations** -- list, read, write, upload, delete, rename, refresh,
   import from Dynamic Prompts, try -- each a plain function that answers a dict or
   raises :class:`Refused` with the status and a sentence;
@@ -74,7 +75,6 @@ except Exception:  # pragma: no cover - a host without FastAPI
 SECTION = ("model_chain_wildcards", "Model Chain: Wildcards")
 
 OPT_ENABLED = "model_chain_wildcards"
-OPT_TEMPLATE = "model_chain_wildcards_template"
 OPT_MANAGER = "model_chain_wildcards_manager"
 
 MANAGER_ID = "mc-wildcards-settings"
@@ -180,13 +180,6 @@ def settings(shared) -> dict:
             "picture's own seed the way Dynamic Prompts drew: the same prompt and seed pick "
             "the same line. Only __name__ is read; {a|b} and the rest stay as written"
         ),
-        OPT_TEMPLATE: OptionInfo(
-            False,
-            "Write the prompt as typed into the infotext",
-        ).info(
-            "as Template and Negative Template, the keys Dynamic Prompts wrote, for a "
-            "picture whose prompt held a wildcard"
-        ),
         OPT_MANAGER: _manager_option(shared),
     }
 
@@ -199,16 +192,6 @@ def enabled(opts) -> bool:
         return bool(getattr(opts, OPT_ENABLED, True))
     except Exception:
         return True
-
-
-def writes_template(opts) -> bool:
-    """Whether the prompt as typed goes into the infotext: off unless chosen."""
-    if opts is None:
-        return False
-    try:
-        return bool(getattr(opts, OPT_TEMPLATE, False))
-    except Exception:
-        return False
 
 
 def _opts():

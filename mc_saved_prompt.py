@@ -382,10 +382,63 @@ def _pasted(_module):
     return make
 
 
+LITERAL_BOX_API = "krea_literal_positive"
+"""The api name of the Krea panel's Literal Positive box's paste field
+(:func:`mc_infotext.build_creative_paste_fields`): a tab whose paste fields hold it has
+the Literal boxes."""
+
+
+def _with_target(field, target):
+    """``field`` -- Forge's ``PasteField`` or a plain pair -- pasting ``target`` instead."""
+    component = field[0]
+    if type(field) is not tuple:
+        try:
+            return type(field)(component, target, api=getattr(field, "api", None))
+        except Exception:
+            pass
+    return (component, target)
+
+
+def prompt_for_a_tab_without_boxes(params):
+    """The Prompt box's paste on a tab with no Literal boxes (:mod:`mc_raw_prompt`),
+    its LoRA tags at the end as on every paste."""
+    import mc_raw_prompt
+
+    prompt = mc_raw_prompt.prompt_without_boxes(params)
+    moved = recalled(prompt)
+    return moved if isinstance(moved, str) else prompt
+
+
+def without_boxes(paste_fields) -> list:
+    """A tab's paste fields with its Prompt box read by
+    :func:`prompt_for_a_tab_without_boxes` when the tab has no Literal boxes; as they
+    were on one that has them."""
+    fields = list(paste_fields or ())
+    if any(getattr(field, "api", None) == LITERAL_BOX_API for field in fields):
+        return fields
+    return [_with_target(field, prompt_for_a_tab_without_boxes)
+            if isinstance(field, tuple) and len(field) >= 2 and field[1] == "Prompt" else field
+            for field in fields]
+
+
+def _per_tab(_module):
+    def make(original):
+        def connect_paste(button, paste_fields, *args, **kwargs):
+            try:
+                paste_fields = without_boxes(paste_fields)
+            except Exception:
+                logger.debug("Model Chain: a tab's paste reads the Prompt as Forge does",
+                             exc_info=True)
+            return original(button, paste_fields, *args, **kwargs)
+        return connect_paste
+    return make
+
+
 READERS = (
     ("extras", "run_pnginfo", _pnginfo, "PNG Info"),
     ("images", "image_data", _dropped, "an image dropped on the prompt box"),
     ("script_callbacks", "infotext_pasted_callback", _pasted, "Forge's paste"),
+    ("infotext_utils", "connect_paste", _per_tab, "the paste into Img2Img"),
 )
 """Where Forge reads an image's text back: its module, its function, the
 wrapper, and what a log line calls it."""
@@ -448,6 +501,14 @@ def on_infotext_pasted(_infotext, params) -> None:
     these hooks calls it again after all of them (:data:`READERS`).
     """
     try:
+        if isinstance(params, dict):
+            # The boxes as typed first, when the picture holds them (mc_raw_prompt):
+            # the LoRA tags are then moved in the prompt that was typed. On every
+            # call, the last one after every other extension's hook included, so a
+            # hook that wrote the prompt again in between is undone.
+            import mc_raw_prompt
+
+            mc_raw_prompt.on_paste(params)
         prompt = params.get("Prompt") if isinstance(params, dict) else None
         moved = recalled(prompt)
         if isinstance(moved, str) and moved != prompt:

@@ -539,16 +539,24 @@ def forges_paste(callbacks, text):
     return params
 
 
+def connect_paste(button, paste_fields, input_comp, override_settings_component, tabname, *,
+                  negative_prompt_component=None):
+    """Forge's ``infotext_utils.connect_paste``'s shape: what binds a tab's paste."""
+    return paste_fields
+
+
 def hosts(saved=SAVED, items=ITEMS, *hooks):
     return {"extras": extras_module(saved, items),
             "images": types.SimpleNamespace(image_data=lambda data: (saved, None)),
-            "script_callbacks": callbacks_module(mc_saved_prompt.on_infotext_pasted, *hooks)}
+            "script_callbacks": callbacks_module(mc_saved_prompt.on_infotext_pasted, *hooks),
+            "infotext_utils": types.SimpleNamespace(connect_paste=connect_paste)}
 
 
 def only(**named):
     """``install_readers``' arguments with every host not named standing in empty."""
     return {"extras": types.SimpleNamespace(), "images": types.SimpleNamespace(),
-            "script_callbacks": types.SimpleNamespace(), **named}
+            "script_callbacks": types.SimpleNamespace(),
+            "infotext_utils": types.SimpleNamespace(), **named}
 
 
 @pytest.fixture

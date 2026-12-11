@@ -5107,6 +5107,9 @@ short guide with a box to find a topic, and answers to common questions.
      click), or name it (`@image.3`).
    - Name one of your wildcards: `@wildcard.kangles` gives the model a line of
      it, and `.before` or `.after` puts one round the prompt.
+   - Name a file of your objects folder: `@object.manual.txt` hands the model its
+     words, `@object.cars/cary.png` shows it the picture, and
+     `@object.info.cars/cary.png` hands it that picture's settings as a macro.
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
    stops a run and **Again** runs it once more on the same card: swipe it left
@@ -5184,6 +5187,54 @@ folder has no lines for keeps the message from being sent, in a sentence that qu
 it (*The Wildcards folder has no lines for "@wildcard.kangle".*). Outside Conversation+
 a message is sent as it was typed. A message names up to eight, and `wildcard` is no
 macro's name ([docs/28 §34](docs/28-conversation-plus.md)).
+
+**@object** (2026-12-11). A Conversation+ message can hand the model a file of yours:
+a text file, a picture or a video from your **objects** folder -- `objects` in this
+extension's own folder until Settings → *Model Chain: Objects* names another; the
+repository holds its README and nothing else -- named by its whole name, extension and
+all: `@object.manual.txt`, `@object.cars/cary.png`. Type `@object.` and the room's @
+list offers the folder's files, a picture and a video with a small copy. Where a name
+stands in the message says what it is for; the longest name that fits is the one, case
+ignored, and a name ends at a space, a mark or a sentence's full stop.
+- **Read once.** A text file's words come after your message, a picture is the
+  message's picture, a video its first 20 seconds -- for the reply to that message
+  alone. Every later prompt has a line in its place (*[object manual.txt: a text file
+  the user showed you earlier, read once ...]*), so the conversation stays cached and
+  the file's tokens are spent once. Name it again to show it again: it is read again,
+  as it is then.
+- **`@object.info.FILE`** hands the model the settings a picture or a video was made
+  with, as a macro for this thread named `object.info.FILE` (in lower case, a `-` for
+  anything a macro's name does not take), which it may call though no list names it:
+  with a prompt of its own, with the picture's own (its wildcards drawn again), or
+  with another picture of yours as `picture="@image.N"`. A Forge picture's macro is its
+  infotext read as Send to txt2img reads it -- the prompt as typed, its checkpoint, its
+  VAE/TE modules, its LoRAs, the Settings page's infotext settings -- for MOSS-Image or
+  Krea 2 alone, Txt2Img's unless it was an Img2Img edit; its wildcards go to the macro's
+  Negative Literal to be drawn again. A WanGP video's is read by Mini Paint NEO
+  (`snapshot_of_file`, its bridge 1.23.0). Every run has a new seed: something like the
+  original, never the same. A checkpoint, VAE/TE module or LoRA it names that this Forge
+  (or WanGP) does not have refuses the message at Send, naming it, and a run whose
+  checkpoint, module or LoRA has gone since fails with the same sentence.
+- **`@object.wildcard.FILE.txt`** is a line of the Wildcards folder's `FILE.txt`, drawn
+  where it stands as `@wildcard.FILE` is.
+- **Nothing to search.** The model is told what `@object` is in the thread's system
+  prompt, and is never given a list: it cannot list, search or open a file, and asks you
+  to name one again when it needs it. A bare `@object`, or `@object.info` with nothing
+  after it, reaches it as a reference you did not finish.
+- **Refused at Send, kept in its box.** A name the folder does not hold, a kind
+  switched off (*Text files*, *Pictures*, *Videos*), `@object.info` of a text file, a
+  picture or a video for a model that sees none, more than eight pictures in one
+  message, or objects that take
+  more than their share of the context window (*Most of the context window one
+  message's objects may take*, 25% by default, each object's size said) -- each in a
+  sentence, in amber and in the log, the message left in the box to put right.
+
+Outside Conversation+ a message is sent as it was typed. Text is `.txt`, `.md`, `.json`,
+`.csv`, code and the like (never a PDF), up to 8 MB; pictures `.png`, `.jpg`, `.webp` and
+`.bmp`; videos `.mp4`, `.webm`, `.mkv`, `.mov`, `.avi`, `.m4v` and `.gif`. A text file
+saved as "Unicode" by Notepad is read too. The log says what kinds a message carried,
+never a file's name or its words, and a macro of an object is `@object.info` there
+([docs/28 §37](docs/28-conversation-plus.md)).
 
 **BBox** (2026-12-11). The bar's **BBox**, after Ask first, is the thread's, off until
 you turn it on. While it is on, a Krea 2 or MOSS-Image macro is called with a layout as
@@ -10212,13 +10263,34 @@ prompts written for that extension go on working without it (since
 - **A chained generation's Stage 2** records the prompt each picture was drawn,
   so a refine reads what its picture was given. A wildcard in Stage 2's own
   prompt box is not drawn.
+- **Style Variables first.** With SirVeggie's Style Variables extension
+  installed, its `$variables` are put in before a wildcard is drawn, so a
+  wildcard a variable holds is drawn too, as under Dynamic Prompts, which ran
+  after it. Forge's callback order is the extensions' folder order; this
+  extension moves Style Variables' `process` in front of its own drawing alone,
+  and says so once in the log.
 
 Settings → Model Chain: Wildcards:
 
 | Setting | Default | What it does |
 |---|---|---|
 | Fill `__wildcards__` in prompts | on | Off, a prompt reaches the model with its `__name__` as written. |
-| Write the prompt as typed into the infotext | off | `Template` and `Negative Template`, the keys Dynamic Prompts wrote, for a picture whose prompt held a wildcard. |
+
+**The prompt as typed, in every picture** (2026-12-11). A picture's `Prompt:` line is
+the prompt the model was given: its wildcards drawn, the Literal boxes merged in. So
+every generation also records the four boxes as they were typed --
+`msr_prompt_positive`, `msr_prompt_negative`, `msr_literal_positive` and
+`msr_literal_negative`, each only when its box held something -- and a paste (PNG
+Info's Send to, the paste button, a picture dropped on the prompt) puts each back in
+its own box: its seed draws the same lines again, a new seed new ones. A picture whose
+prompt Creative Mode, Spatial Layout or Neutralize Prompt wrote keeps its old rule: the
+finished prompt comes back and the feature is switched off. Img2Img has no Literal
+boxes, so there the literals go round the prompt as Txt2Img's hook put them. A picture
+made before has none of the four: its prompt as typed is read from Style Variables'
+`sv_prompt` and `sv_negative`, else Dynamic Prompts' `Template` and `Negative Template`,
+else the prompt it recorded. The setting that wrote `Template` (*Write the prompt as
+typed into the infotext*, off by default) is gone: the four keys are written for every
+picture.
 
 Under them is **the manager of the folder**: a search box over the files'
 names, the list (each name with its number of lines), and **New**, **Upload**
@@ -10259,6 +10331,11 @@ mc_wildcards.py       wildcards: the folder's files, their names and the draw, a
                       Dynamic Prompts 0.31 draws
 mc_wildcards_fill.py  each picture's wildcards drawn from its seed, in a generation
 mc_wildcards_api.py   the wildcards' settings, the folder's operations and their routes
+mc_raw_prompt.py      the four boxes as typed, written into every picture's infotext and
+                      put back on a paste
+mc_script_order.py    Style Variables' process before this extension draws a wildcard
+mc_plus_objects.py    @object: the objects folder, what a message names, reading once,
+                      @object.info's macros
 mc_pipeline_panel.py  the Image Pipeline shell: four stage rows, the drawer
                       every disclosure is made with, and the slots they offer
 mc_literal_prompts.py the two Literal Prompt boxes, and the out-of-sight note

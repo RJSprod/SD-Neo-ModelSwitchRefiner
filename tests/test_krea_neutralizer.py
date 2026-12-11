@@ -75,6 +75,14 @@ NEUTRAL = "a woman, smiling"
 # --------------------------------------------------------------------------- #
 
 
+def typed_aside(params: dict) -> dict:
+    """An infotext's keys less the four boxes as typed, which every generation records
+    since 2026-12-11 (``mc_raw_prompt``): what a feature wrote, and nothing else."""
+    import mc_raw_prompt
+
+    return {key: value for key, value in params.items() if key not in mc_raw_prompt.FIELDS}
+
+
 class FakeClient:
     """A llama.cpp client that answers instantly and remembers the asking."""
 
@@ -847,7 +855,7 @@ class TestTheCombinations:
         p = generate(script, enabled=False, neutralize=False)
 
         assert p.prompt == SOURCE
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
         assert client.calls == []
 
     def test_the_layout_is_refused_by_the_checkpoint_and_the_neutralizer_is_not(
@@ -974,7 +982,7 @@ class TestFailureAndStop:
 
         assert client.calls == []
         assert p.prompt == SOURCE
-        assert p.extra_generation_params == {}
+        assert typed_aside(p.extra_generation_params) == {}
         assert "Neutralize Prompt did not run" not in said_on_the_result(script, p)
         assert shared.state.interrupted is True
 

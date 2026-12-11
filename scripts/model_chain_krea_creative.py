@@ -3021,6 +3021,14 @@ class ScriptKreaCreative(scripts.Script):
         self._reroll = None
         self._batch_notes = []
 
+        # The four boxes as typed, before anything here changes the prompt: a
+        # paste puts them back (mc_raw_prompt), so the same seed draws the same
+        # wildcard lines and the Literal boxes are filled again, not merged twice.
+        import mc_raw_prompt
+
+        typed_before, typed_after = _literals_for(args)
+        mc_raw_prompt.record(p, typed_before, typed_after)
+
         # The negative prompt first, and on its own. No language model in this
         # extension has ever seen it, so there is nothing to protect it from --
         # what it needs is the same syntax honoured in the same way, so that a

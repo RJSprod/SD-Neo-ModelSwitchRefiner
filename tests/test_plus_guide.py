@@ -219,6 +219,43 @@ class TestWhatTheGuideSays:
         assert len(longest.split()) <= 25, longest
 
 
+class TestObjects:
+    """@object (docs/28 §37), in the words the room and the server use."""
+
+    def test_it_says_how_to_name_an_object_and_what_goes_with_it(self):
+        for words in ("`@object.`", "`@object.manual.txt`", "`@object.cars/cary.png`",
+                      "`@object.info.cars/cary.png`", "`@object.wildcard.colors.txt`",
+                      "with that one message only", "each run has a new seed",
+                      "can't search them", "It starts at 25%", "### My @object was refused.",
+                      "if one of them goes later"):
+            assert words in FLAT, words
+
+    def test_the_names_it_gives_are_ones_a_message_is_read_by(self):
+        import mc_plus_objects as objects
+
+        refs = objects.references("`@object.manual.txt` `@object.cars/cary.png` "
+                                  "`@object.info.cars/cary.png` `@object.wildcard.colors.txt`",
+                                  names=["manual.txt", "cars/cary.png"])
+        assert [(ref.name, ref.info, ref.status) for ref in refs] == [
+            ("manual.txt", False, objects.OK), ("cars/cary.png", False, objects.OK),
+            ("cars/cary.png", True, objects.OK)]
+        import mc_plus
+
+        assert [(ref["name"], ref["place"]) for ref in mc_plus.wildcard_refs(
+            "`@object.wildcard.colors.txt`")] == [("colors", "")]
+
+    def test_the_settings_it_names_are_the_sections_own(self):
+        import mc_plus_objects as objects
+        from modules import shared
+
+        assert f"**{objects.SECTION[1]}**" in FLAT
+        options = objects.settings(shared)
+        labels = [option.label for option in options.values()]
+        for label in ("Text files", "Pictures", "Videos"):
+            assert label in labels and f"**{label}**" in FLAT, label
+        assert options[objects.OPT_SHARE].default == objects.DEFAULT_SHARE == 25
+
+
 class TestWildcardsAndLayouts:
     """@wildcard and BBox (docs/28 §33 and §34), in the words the room and the server use."""
 

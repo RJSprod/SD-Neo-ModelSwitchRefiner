@@ -205,6 +205,27 @@ manager, to add, see and change them.
   **Again** keeps the lines it had.
 - A wildcard with no lines stops your message, and says which one.
 
+## Objects in your message
+
+An object is a file in your **objects** folder: words, a picture or a video. Choose
+the folder in Settings → **Model Chain: Objects**. Type `@object.` for a list of yours.
+
+- Name a file by its whole name: `@object.manual.txt` or `@object.cars/cary.png`.
+  Where it stands in your message says what it is for.
+- A text file is read as words. A picture is shown. A video is shown as its first 20
+  seconds.
+- An object goes with that one message only. Later messages just say it was shown.
+  Name it again to show it again.
+- `@object.info.cars/cary.png` also hands the model that picture's settings, as a
+  macro for this thread. It makes something like it, never the same: each run has a new
+  seed.
+- A WanGP video's settings work the same way, read by Mini Paint NEO.
+- `@object.wildcard.colors.txt` puts one line of that file from the **Wildcards**
+  folder where it stands.
+- The model never sees a list of your objects, and can't search them.
+- **Text files**, **Pictures** and **Videos** can each be switched off in Settings.
+- One message's objects may take a share of the context window. It starts at 25%.
+
 ## Videos
 
 - Attach a video with the paperclip. A **trimmer** opens: choose the part the
@@ -302,6 +323,13 @@ macro's **Settings** list.
 
 The **Wildcards** folder has no lines for that name. The name is the file's
 place in the folder, without `.txt`: `@wildcard.angles/kangles`.
+
+### My @object was refused.
+
+The sentence says why. The folder may have no file of that name, or that kind is
+switched off, or the objects take more than their share. An `@object.info` picture
+needs the checkpoint, VAE/TE module and LoRAs it was made with. A macro of it stops
+the same way if one of them goes later.
 
 ### A WanGP macro won't save or run.
 

@@ -28,12 +28,8 @@ import mc_wildcards_fill
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "wildcards_dp031.json"
 RECORDED = json.loads(FIXTURE.read_text(encoding="utf-8"))
 
-ON = types.SimpleNamespace(**{mc_wildcards_api.OPT_ENABLED: True,
-                              mc_wildcards_api.OPT_TEMPLATE: False})
-TEMPLATE_ON = types.SimpleNamespace(**{mc_wildcards_api.OPT_ENABLED: True,
-                                       mc_wildcards_api.OPT_TEMPLATE: True})
-OFF = types.SimpleNamespace(**{mc_wildcards_api.OPT_ENABLED: False,
-                               mc_wildcards_api.OPT_TEMPLATE: True})
+ON = types.SimpleNamespace(**{mc_wildcards_api.OPT_ENABLED: True})
+OFF = types.SimpleNamespace(**{mc_wildcards_api.OPT_ENABLED: False})
 
 
 class Generation:
@@ -128,7 +124,7 @@ class TestEachPicture:
                   p.all_hr_negative_prompts)
         snapshot = [list(entry) for entry in before]
         with caplog.at_level(logging.INFO, logger="model_chain"):
-            assert mc_wildcards_fill.fill(p, opts=TEMPLATE_ON) is None
+            assert mc_wildcards_fill.fill(p, opts=ON) is None
         after = (p.all_prompts, p.all_negative_prompts, p.all_hr_prompts,
                  p.all_hr_negative_prompts)
         assert all(a is b for a, b in zip(after, before))
@@ -193,26 +189,21 @@ class TestHiresFix:
 
 
 class TestTheTemplate:
-    def test_off_by_default_nothing_is_written(self, folder):
-        p = Generation(["a __animal__"] * 2, negatives=["__weather__"] * 2)
+    """The prompt as typed is mc_raw_prompt's since 2026-12-11: the fill writes nothing
+    into the infotext, and the setting that wrote Dynamic Prompts' keys is gone."""
+
+    def test_the_fill_writes_nothing_into_the_infotext(self, folder):
+        p = Generation(["a __animal__"] * 2, negatives=["__weather__ haze"] * 2)
         mc_wildcards_fill.fill(p, opts=ON)
+        assert p.all_prompts != ["a __animal__"] * 2
         assert p.extra_generation_params == {}
 
-    def test_on_the_prompt_as_typed_goes_under_dynamic_prompts_keys(self, folder):
-        p = Generation(["a __animal__"] * 2, negatives=["__weather__ haze"] * 2)
-        mc_wildcards_fill.fill(p, opts=TEMPLATE_ON)
-        assert p.extra_generation_params == {"Template": "a __animal__",
-                                             "Negative Template": "__weather__ haze"}
+    def test_the_setting_is_gone(self, host):
+        import model_chain  # noqa: F401 -- registers the settings
 
-    def test_only_for_the_pictures_whose_prompt_held_a_wildcard(self, folder):
-        p = Generation(["a __animal__", "a castle", "b __color__"], negatives=["lowres"] * 3)
-        mc_wildcards_fill.fill(p, opts=TEMPLATE_ON)
-        assert p.extra_generation_params == {"Template": ["a __animal__", None, "b __color__"]}
-
-    def test_a_negative_without_a_wildcard_writes_no_negative_template(self, folder):
-        p = Generation(["a __animal__"], negatives=["lowres"])
-        mc_wildcards_fill.fill(p, opts=TEMPLATE_ON)
-        assert "Negative Template" not in p.extra_generation_params
+        assert not hasattr(mc_wildcards_api, "OPT_TEMPLATE")
+        assert not hasattr(mc_wildcards_api, "writes_template")
+        assert "model_chain_wildcards_template" not in host.shared.options_templates
 
 
 class TestOncePerRun:
@@ -220,11 +211,11 @@ class TestOncePerRun:
         """Model Chain's process draws first on a chained generation; the
         wildcards script's own call then returns at once."""
         p = Generation(["__scene/full__"] * 3, seed=11)
-        first = mc_wildcards_fill.fill(p, opts=TEMPLATE_ON)
+        first = mc_wildcards_fill.fill(p, opts=ON)
         prompts = list(p.all_prompts)
         params = dict(p.extra_generation_params)
         assert first and first["drawn"] == 3
-        assert mc_wildcards_fill.fill(p, opts=TEMPLATE_ON) is None
+        assert mc_wildcards_fill.fill(p, opts=ON) is None
         assert p.all_prompts == prompts and p.extra_generation_params == params
 
     def test_a_second_call_does_not_say_again_what_the_first_left_as_written(self, folder, caplog):
@@ -274,7 +265,7 @@ class TestWhatIsSaid:
         p = Generation(["portrait of __people/names__, __color__ eyes"] * 3,
                        negatives=["__weather__"] * 3)
         with caplog.at_level(logging.INFO, logger="model_chain"):
-            mc_wildcards_fill.fill(p, opts=TEMPLATE_ON)
+            mc_wildcards_fill.fill(p, opts=ON)
         lines = [record.getMessage() for record in caplog.records]
         assert len(lines) == 1 and lines[0].endswith("wildcards drawn for 3 of 3 pictures")
         for prompt in p.all_prompts:
@@ -291,7 +282,7 @@ class TestWhatIsSaid:
         prompts, negatives = p.all_prompts, p.all_negative_prompts
         monkeypatch.setattr(mc_wildcards.Library, "expand", broken)
         with caplog.at_level(logging.INFO, logger="model_chain"):
-            assert mc_wildcards_fill.fill(p, opts=TEMPLATE_ON) is None
+            assert mc_wildcards_fill.fill(p, opts=ON) is None
         assert p.all_prompts is prompts and prompts == ["a __animal__"] * 2
         assert p.all_negative_prompts is negatives and negatives == ["__weather__"] * 2
         assert p.extra_generation_params == {}
@@ -408,16 +399,17 @@ def krea_store(tmp_path, monkeypatch):
 
 
 class TestTheSettings:
-    def test_the_section_holds_the_two_switches_and_the_manager(self, host):
+    def test_the_section_holds_the_switch_and_the_manager(self, host):
         import model_chain  # noqa: F401 -- registers the settings
 
         templates = host.shared.options_templates
-        for key in (mc_wildcards_api.OPT_ENABLED, mc_wildcards_api.OPT_TEMPLATE,
-                    mc_wildcards_api.OPT_MANAGER):
+        for key in (mc_wildcards_api.OPT_ENABLED, mc_wildcards_api.OPT_MANAGER):
             assert templates[key].section == mc_wildcards_api.SECTION, key
         assert mc_wildcards_api.SECTION == ("model_chain_wildcards", "Model Chain: Wildcards")
         assert templates[mc_wildcards_api.OPT_ENABLED].default is True
-        assert templates[mc_wildcards_api.OPT_TEMPLATE].default is False
+        assert [key for key, option in templates.items()
+                if option.section == mc_wildcards_api.SECTION] == [
+            mc_wildcards_api.OPT_ENABLED, mc_wildcards_api.OPT_MANAGER]
 
     def test_the_manager_row_is_drawn_and_never_saved(self, host):
         import model_chain  # noqa: F401 -- registers the settings
@@ -446,7 +438,7 @@ class TestTheSettings:
 
         import model_chain  # noqa: F401 -- registers the settings
 
-        for key in (mc_wildcards_api.OPT_ENABLED, mc_wildcards_api.OPT_TEMPLATE):
+        for key in (mc_wildcards_api.OPT_ENABLED,):
             text = re.sub(r"<[^>]+>", "", host.shared.options_templates[key].comment_after)
             assert 0 < len(text) <= 400 and text.count(". ") <= 3, text
 

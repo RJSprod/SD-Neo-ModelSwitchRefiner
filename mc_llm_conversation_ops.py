@@ -826,15 +826,22 @@ def _plan_send(store, envelope) -> dict:
     said = _wildcard_refusal(envelope, key, text)
     if said:
         raise service.Refused(service.INVALID_INPUT, said)
+    # The files of the objects folder it names (2026-12-11, mc_plus_objects): read now,
+    # for this message's reply alone, and refused here in a sentence when one cannot go.
+    planned = _objects_planned(envelope, key, text)
     # Pictures of yours uploaded for it, then the thread's own attached by a long press
     # or a right click on each (the page's `media`), then those its words name:
-    # @image.N, @video.N, @video.N.again (mc_llm_media). Up to MAX_PICTURES of them,
-    # and a video alone (2026-12-10: several pictures in one message).
+    # @image.N, @video.N, @video.N.again (mc_llm_media), then its objects' own. Up to
+    # MAX_PICTURES of them, and a video alone (2026-12-10: several pictures in one message).
     found_all = []
     try:
         for reference in held:
             found_all.append(_resolved_media(key, reference, "attached to it"))
         found_all.extend(_named_all(key, text, bool(uploads) or bool(found_all), found_all))
+        if planned is not None:
+            import mc_plus_objects
+
+            found_all.extend(mc_plus_objects.found_of(planned))
         _one_video_alone(uploads, found_all)
         if len(uploads) + len(found_all) > MAX_PICTURES:
             raise service.Refused(service.INVALID_INPUT,
@@ -842,6 +849,7 @@ def _plan_send(store, envelope) -> dict:
     except BaseException:
         for found in found_all:
             _let_go(found)
+        _objects_released(planned)
         raise
     staged = uploads[0] if uploads else None
     found = found_all[0] if found_all and not uploads else None
@@ -900,8 +908,14 @@ def _plan_send(store, envelope) -> dict:
             import mc_llm_media
 
             for each, made in zip(found_all, made_all):
-                pictures.append((mc_llm_media.keep(each, key, conversation.character), each.word,
-                                 made))
+                kept = mc_llm_media.keep(each, key, conversation.character)
+                item = getattr(each, "object_item", None)
+                if item is not None:
+                    # An object's picture: kept whole for the thread's macros too.
+                    item.record = kept
+                    if item.picture is not None:
+                        _plus_original(key, kept, _opened(item.picture))
+                pictures.append((kept, each.word, made))
         pictures = [picture for picture in pictures if picture[0]]
         for record, _name, _made in pictures:
             _number_media(key, record, meta is not None)
@@ -910,7 +924,8 @@ def _plan_send(store, envelope) -> dict:
                             shown_as=shown_as, made_from=first[2] if first[0] else None,
                             more_images=[{"path": record, "name": name, "made_from": made}
                                          for record, name, made in pictures[1:]],
-                            drawn=drawn)
+                            drawn=drawn,
+                            objects=planned.entries() if planned is not None else None)
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
         captured["prefix"] = conversation.response_prefix
@@ -997,6 +1012,75 @@ def _named_all(key: Key, text: str, has_own: bool, attached: list) -> list:
     return found
 
 
+def _objects_planned(envelope, key: Key, text: str):
+    """What a Conversation+ message's objects are (:func:`mc_plus_objects.plan`), read
+    now, or None. Refused in the page's words, the message kept in its box. Only in a
+    thread that is Conversation+ or that this message makes one: anywhere else a
+    message is sent as it was typed."""
+    import mc_llm_conversation_service as service
+
+    try:
+        import mc_plus
+        import mc_plus_objects
+
+        if not mc_plus_objects.names_in(text):
+            return None
+        if not mc_plus.becomes_plus(key, text, asked=(envelope.payload or {}).get("plus") is True):
+            return None
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message names objects", exc_info=True)
+        return None
+    try:
+        import mc_llm_tokens
+
+        kept = None
+        try:
+            import mc_llm_window
+
+            kept = mc_llm_window.for_thread(key.character, key.thread_id)
+        except Exception:
+            kept = None
+        counter = mc_llm_tokens.for_server(getattr(kept, "ratio", 0.0) or 0.0)
+        planned = mc_plus_objects.plan(key, text, sees=_sees(), context=_context_size(),
+                                       counter=counter)
+    except mc_plus_objects.ObjectRefused as refusal:
+        logger.info("Model Chain: LLM conversation — a message was refused for an object it names")
+        raise service.Refused(service.INVALID_INPUT, str(refusal))
+    except service.Refused:
+        raise
+    except Exception:
+        logger.warning("Model Chain: a message's objects could not be read", exc_info=True)
+        raise service.Refused(service.INVALID_INPUT,
+                              "The objects this message names could not be read; the log says why.")
+    if planned is not None:
+        for item in planned.items:
+            mc_plus_objects.keep_text(item)
+    return planned
+
+
+def _objects_released(planned) -> None:
+    try:
+        import mc_plus_objects
+
+        mc_plus_objects.release(planned)
+    except Exception:
+        logger.debug("Model Chain: could not let go of a message's objects", exc_info=True)
+
+
+def _opened(raw: bytes):
+    """A picture's bytes opened, for a thread's macros to be given it whole."""
+    try:
+        import io
+
+        from PIL import Image
+
+        picture = Image.open(io.BytesIO(raw))
+        picture.load()
+        return picture
+    except Exception:
+        return None
+
+
 def _one_video_alone(uploads, found_all) -> None:
     """A video goes alone in its message: refused beside anything else."""
     import mc_llm_conversation_service as service
@@ -1040,7 +1124,7 @@ def _resolved_media(key: Key, reference: dict, how: str):
 def _made_by(key: Key, found) -> dict | None:
     """What made ``found`` when a macro did (:func:`mc_llm_media.made_by`): kept with the
     message it goes with. Never raises."""
-    if found is None:
+    if found is None or not found.number:
         return None
     try:
         import mc_llm_media
@@ -1050,8 +1134,10 @@ def _made_by(key: Key, found) -> dict | None:
         logger.debug("Model Chain: could not read what made a picture", exc_info=True)
         return None
     if made is not None:
+        import mc_plus
+
         logger.info("Model Chain: LLM conversation — @%s.%d goes with the prompt @%s made it "
-                    "from", found.kind, found.number, made.get("macro") or "macro")
+                    "from", found.kind, found.number, mc_plus.logged(made.get("macro") or "macro"))
     return made
 
 
@@ -2389,7 +2475,7 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                                                pinned=plus.get("pinned") or "",
                                                words=plus.get("words") or "",
                                                picture=plus.get("picture") or "",
-                                               said=said)
+                                               said=said, extra=_object_macros(operation.key))
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
         if not found:
@@ -2480,7 +2566,7 @@ def _plus_check(operation: Operation, plan: dict, text: str) -> tuple:
             call["checked"] = True
             break
     logger.info("Model Chain: Conversation+: asked again, the model chose @%s; its call "
-                "was added to the reply", record["name"])
+                "was added to the reply", mc_plus.logged(record["name"]))
     return text, found, ""
 
 
@@ -2547,6 +2633,17 @@ def _ask_check(operation: Operation, request, deadline: float) -> tuple:
     finally:
         done.set()
     return answer, failure, why
+
+
+def _object_macros(key: Key) -> list:
+    """The thread's macros of objects (``@object.info``), callable by name. Never raises."""
+    try:
+        import mc_plus_objects
+
+        return mc_plus_objects.temporaries(key)
+    except Exception:
+        logger.debug("Model Chain: could not read a thread's macros of objects", exc_info=True)
+        return []
 
 
 def _plus_jobs(operation: Operation, plan: dict) -> None:
@@ -3150,6 +3247,14 @@ def _as_sent(key: Key, history, spent: bool = False, draws=None):
         logger.debug("Model Chain: could not put a message's wildcard lines in their place",
                      exc_info=True)
         history = list(history)
+    try:
+        import mc_plus_objects
+
+        # Your last message's objects read, every earlier one's a line (2026-12-11).
+        history = mc_plus_objects.as_sent(key, history, spent=spent)
+    except Exception:
+        logger.debug("Model Chain: could not put a message's objects in their place",
+                     exc_info=True)
     try:
         import mc_llm_media
 

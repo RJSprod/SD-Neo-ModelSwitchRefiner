@@ -2562,9 +2562,10 @@ def _forget_card_turns():
 # or run finds (a pipeline test once wrote "whatever an earlier test left
 # behind" into its own setup), and under parallel workers two tests write the
 # same files at the same time.
-# And the wildcards folder, which is the user's: a test points mc_wildcards.FOLDER at
-# tmp_path, and one that forgot would write beside the folder's README.
-_HOST_DATA_DIRS = ("model_chain_voice", "model_chain_llm", "model_chain_lora", "wildcards")
+# And the wildcards and objects folders, which are the user's: a test points
+# mc_wildcards.FOLDER, or the Objects folder setting, at tmp_path, and one that forgot
+# would write beside the folder's README.
+_HOST_DATA_DIRS = ("model_chain_voice", "model_chain_llm", "model_chain_lora", "wildcards", "objects")
 
 
 def _host_data_stamp(base: Path) -> dict:

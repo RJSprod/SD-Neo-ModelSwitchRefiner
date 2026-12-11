@@ -36,3 +36,8 @@ voice/managed-breeze-models.local.json
 # of the extension's own in it.
 wildcards/*
 !wildcards/README.md
+
+# The user's objects (mc_plus_objects): theirs, never the repository's, as the
+# wildcards are. The folder's README is the one file of the extension's own in it.
+objects/*
+!objects/README.md

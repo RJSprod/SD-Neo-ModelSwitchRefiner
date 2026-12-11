@@ -888,10 +888,22 @@ def build_creative_paste_fields(components: dict, notice=None, view=None,
     if "neutralize" in components:
         fields.append(PasteField(components["neutralize"], neutralize_off,
                                  api="krea_neutralize_enabled"))
-    for name, api in (("literal_positive", "krea_literal_positive"),
-                      ("literal_negative", "krea_literal_negative")):
+    def literal_restored(which):
+        """A Literal box on a paste: as typed when the picture recorded the boxes
+        (:func:`mc_raw_prompt.pasted_literal`: its prompt is put back as typed too,
+        so nothing is inserted twice), else :func:`literals_cleared`'s rule."""
+        def target(params):
+            import mc_raw_prompt
+
+            typed = mc_raw_prompt.pasted_literal(params, which)
+            return typed if typed is not None else literals_cleared(params)
+
+        return target
+
+    for name, which, api in (("literal_positive", "positive", "krea_literal_positive"),
+                             ("literal_negative", "negative", "krea_literal_negative")):
         if name in components:
-            fields.append(PasteField(components[name], literals_cleared, api=api))
+            fields.append(PasteField(components[name], literal_restored(which), api=api))
     if "spatial_enabled" in components:
         fields.append(PasteField(components["spatial_enabled"], spatial_off,
                                  api="krea_spatial_enabled"))
