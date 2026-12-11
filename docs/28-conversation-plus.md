@@ -255,7 +255,8 @@ not the conversation's smaller copy.
   its card for **Run**. A fixed prompt waits too. The prompt can be changed
   first; changed, it runs as you typed it. **Not now** leaves it unrun, and the
   model reads that it was not run.
-- **C. Plain words.** The model picks from your macros, up to four calls a reply,
+- **C. Plain words.** The model picks from your macros, as many calls a reply as you ask
+  for (four at most until 2026-12-11, §36),
   and chains them ("make a picture, then animate it"). The refine pass writes
   each final prompt with its guide. A reply that calls none is followed by the
   check: the model is asked whether your message wanted something made, and the
@@ -2268,3 +2269,21 @@ machine or in LibreWolf. If a star, a rename or a delete does nothing there, the
 amber line says why, and the same words are in `model_chain.log`. A star that is kept
 but does not move its thread up is LLM Studio's own file beside the chats
 (`.pins.json`), which LLM Studio's Favourites read too.
+
+## 36. Every call a reply writes runs (2026-12-11)
+
+> "I noticed that i cannot get the image LLM to create more than 4 image request in one
+> response? ... I told the LLM to create me 5 images of a dog in different environments,
+> but it ran the image creation only for 4? I need it to run however many i told it to!"
+
+Since §4 a reply's calls were read four at most (`mc_plus.MAX_CALLS`): the parser stopped
+at the fourth, so a fifth call was saved in the reply as written and never ran, and a
+macro your message named was not called at all once the reply had four. Nothing said so:
+not the card, not the log. The cap is gone. `calls` reads every call in the order it was
+written, `settle` calls a named or pinned macro whatever the reply already calls, and each
+call is a job of its own as before. What bounds a reply's calls now is the reply itself --
+its tokens (Generation → Reply tokens) -- and **Cancel** on a card.
+
+Checks: `tests/test_plus.py` (twelve calls read in order, each where it was written; a
+named macro called after four the reply wrote) and `tests/test_plus_conversation.py` (a
+reply asked for six dogs leaves six jobs). Put back, the cap fails all three.

@@ -5261,7 +5261,7 @@ itself.
 - name a macro with `@`, and it runs -- with your words as its draft if the
   model's reply does not call it;
 - **Ask first**;
-- plain words, where the model picks and chains up to four calls a reply -- and,
+- plain words, where the model picks and chains as many calls a reply as you ask for -- and,
   when its reply calls none, is asked once more whether your message wanted
   something made;
 - a fixed-prompt macro named alone, which is run without asking the model;

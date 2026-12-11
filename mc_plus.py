@@ -84,7 +84,6 @@ INPUTS = ("picture", "first", "last")
 CALL_WORDS = ("name", "prompt") + INPUTS
 """A call's own attributes; every other is a setting it changes (``steps="40"``)."""
 MAX_SETTINGS = 12
-MAX_CALLS = 4
 MAX_BATCH = 10
 """A thread's Batch size and Batch count, each 1 to this (2026-12-10: "batch size and
 count for forge image only, up to a 10 x 10")."""
@@ -743,8 +742,12 @@ def _call(attrs_text, body, span, closed: bool = True) -> dict | None:
 
 def calls(text) -> list:
     """The calls a reply makes: ``[{name, prompt, inputs, fixed, span, form, settings}]``,
-    at most four; ``settings`` are the attributes that are not the call's own
+    every one, in order; ``settings`` are the attributes that are not the call's own
     (:data:`CALL_WORDS`), each a setting it changes, by its key in the macro's sheet.
+
+    As many as the reply wrote: a reply asked for five pictures runs five (2026-12-11:
+    "I need it to run however many i told it to!"). Until then a reply's fifth call and
+    every one after it were dropped, and nothing said so.
 
     As asked -- ``<macro name="NAME">the prompt</macro>``, or ``<macro name="NAME"/>`` --
     and as models write them otherwise: in other quotes or none (``form`` "quotes"),
@@ -754,7 +757,7 @@ def calls(text) -> list:
     text = str(text or "")
     found = []
     at = 0
-    while len(found) < MAX_CALLS:
+    while True:
         tag = TAG.search(text, at)
         if tag is None:
             break
@@ -942,7 +945,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         wanted.append((pinned, "the thread pins"))
     for name, why in wanted:
         record = resolve(name, every)
-        if record is None or record["name"] in called or len(found) + added >= MAX_CALLS:
+        if record is None or record["name"] in called:
             continue
         fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
         inputs = {}

@@ -102,7 +102,7 @@ many of its LoRAs are scheduled.
 ## Asking for pictures and videos
 
 - **Just ask** in plain words: "a fox in the snow, then make it wake up". The
-  model picks your macros and runs them in order, up to four in one reply.
+  model picks your macros and runs them in order, as many as you ask for.
 - **Pick the macro yourself:** type `@` and choose one: `@krea.portrait a fox`.
 - **A macro with a fixed prompt** runs straight away when you name it.
 - **An edit, or a video from a picture,** needs a picture: attach one, hold one,

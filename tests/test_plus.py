@@ -138,9 +138,16 @@ class TestWhatIsSaid:
         start, end = found[0]["span"]
         assert text[start:end].startswith("<macro") and text[start:end].endswith("</macro>")
 
-    def test_at_most_four_calls_a_reply(self):
-        text = "".join(f'<macro name="m{n}">p</macro>' for n in range(6))
-        assert [call["name"] for call in mc_plus.calls(text)] == ["m0", "m1", "m2", "m3"]
+    def test_every_call_a_reply_writes_is_read_in_order(self):
+        # 2026-12-11: "I told the LLM to create me 5 images of a dog in different
+        # environments, but it ran the image creation only for 4? ... I need it to run
+        # however many i told it to!" -- the fifth and every later call used to be dropped.
+        text = "\n".join(f'<macro name="m{n}">dog {n}</macro>' for n in range(12))
+        found = mc_plus.calls(text)
+        assert [(call["name"], call["prompt"]) for call in found] == [
+            (f"m{n}", f"dog {n}") for n in range(12)]
+        # Each where it was written, so each result goes after its own call.
+        assert [text[call["span"][0]:call["span"][1]] for call in found] == text.split("\n")
 
     def test_a_call_without_a_name_is_no_call(self):
         assert mc_plus.calls('<macro picture="@image.1">x</macro>') == []
@@ -331,10 +338,15 @@ class TestAReplyAsItIsSaved:
                        said=said)
         assert said == []
 
-    def test_no_more_than_four_calls_a_reply(self):
+    def test_a_named_macro_is_called_whatever_the_reply_already_calls(self):
+        # Four calls used to be a reply's last: a macro your message named was then not
+        # called at all.
         macro("moss.image", family="moss")
         text = "".join(f'<macro name="m{n}">p</macro>' for n in range(4))
-        assert mc_plus.settle(text, mentioned=["moss.image"], words="w")[0] == text
+        settled, found, _ = mc_plus.settle(text, mentioned=["moss.image"], words="w")
+        assert settled == text + '\n\n<macro name="moss.image">w</macro>'
+        assert [call["name"] for call in found] == ["m0", "m1", "m2", "m3", "moss.image"]
+        assert found[-1].get("added") is True
 
     def test_a_call_that_could_not_be_read_is_said_without_its_words(self):
         text, found, notes = mc_plus.settle("Here <macro SECRET WORDS> more SECRET")
