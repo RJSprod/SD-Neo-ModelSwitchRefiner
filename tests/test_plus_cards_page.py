@@ -122,7 +122,9 @@ def test_the_panel_shows_a_replys_call_by_name_and_its_card_with_what_it_made(pa
                 name: card.querySelector('.job-name').textContent,
                 state: card.querySelector('.job-state').textContent,
                 src: card.querySelector('.job-out img').getAttribute('src'),
-                caption: card.querySelector('.job-out figcaption').textContent,
+                caption: !!card.querySelector('.job-out figcaption'),
+                title: card.querySelector('.job-out').title,
+                alt: card.querySelector('.job-out img').alt,
                 acts: [...card.querySelectorAll('.job-act')].map((b) => b.textContent),
                 // After the words and before the actions.
                 after: host.previousElementSibling.className,
@@ -133,7 +135,9 @@ def test_the_panel_shows_a_replys_call_by_name_and_its_card_with_what_it_made(pa
     assert "@moss.image" in found["words"] and "[@image.1" not in found["words"]
     assert found["name"] == "@moss.image"
     assert found["state"] == "Done"
-    assert found["src"] == GIF and found["caption"] == "@image.1"
+    # No words under the picture in the panel either: its number is its title and alt.
+    assert found["src"] == GIF and found["caption"] is False
+    assert found["title"] == found["alt"] == "@image.1"
     # A finished card whose prompt the model wrote can re-roll it (docs/28 §24).
     assert found["acts"] == ["Again", "Re-roll prompt"]
     assert "forge-assistant-text" in found["after"]

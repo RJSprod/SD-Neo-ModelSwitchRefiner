@@ -5245,6 +5245,19 @@ a thread that becomes one -- a message named a macro, or the ⋯ menu turned it 
 moves to Conversation+'s list. Conversation+ opens on the thread you last had open
 there for the character, else on its newest, else it offers **New thread**.
 
+**Threads…** (2026-12-11: "I also need the ability to manage conversation+ threads in
+the conversation+ view"). **Threads…**, after New thread in Conversation+'s head, lists the
+character's Conversation+ threads on the pop-over -- the starred first, then the newest, as
+the head's list has them -- each with when it last changed, under a box that finds one by
+the words of its title. A tap on a title opens it (*Open now* marks the one you are on); the
+star keeps a thread at the top, or takes it off; **Rename** changes a title in place (Enter
+saves, Escape keeps the old one); **Delete** asks for a second press within three seconds,
+and deleting the thread you are on takes Conversation+ to the next one in the list, or to a
+new thread when none is left. Each change is sent against what the list or the room last
+read: a thread that changed meanwhile is refused with the reason and the list is read
+again, and nothing is sent again by itself. Nothing is held open: the list is read when it
+opens and after each change ([docs/28 §35](docs/28-conversation-plus.md)).
+
 **As wide as the conversation** (2026-12-11). Conversation+ is drawn in the
 Conversation tab's column, with its bubble width, text size and density, all from
 Forge's Settings → **Model Chain: Forge Assistant**. *Compact* density, which until
@@ -5300,6 +5313,14 @@ put it, and its mark brings the card's run back and has the row follow it again.
 run being made shows Forge's live preview in its own place, and a run that ended with
 nothing made says *Nothing made*. A reply drawn again for a new revision keeps its
 row where it was ([docs/28 §32](docs/28-conversation-plus.md)).
+
+**No names under pictures** (2026-12-11: "I need my view to be compact, so i cannot waste
+space on titles / name spamming"). What a card made has no words under it -- in
+Conversation+, the Forge Assistant's panel and the WanGP studio, and in a row of a card's
+runs -- and its number is kept where it takes no room: what a pointer resting on it is told
+(`@image.3`; *Run 2 · @image.5* in a row) and what a screen reader says. A picture attached
+by a hold keeps its outline and its *Attached* pill, and the run a card is on has a short
+bar in the accent under its tiles in the row ([docs/28 §35](docs/28-conversation-plus.md)).
 
 **A hold attaches it** (2026-12-10). Hold a picture or a video a macro made for half
 a second, or right-click it, and it goes with your next message -- in Conversation+,
@@ -5398,7 +5419,7 @@ remembers; Shift with ← → moves five seconds (the arrows alone used to). On 
 a tap plays or pauses its video, and its own controls along its foot are its own
 ([docs/28 §28](docs/28-conversation-plus.md)).
 
-**The Gallery** (2026-12-11). **Gallery**, beside New thread and Macros…, shows every
+**The Gallery** (2026-12-11). **Gallery**, beside Threads… and Macros…, shows every
 picture and video of the character's Conversation+ threads, a group a thread: the
 newest thread first, and each thread's oldest first. A group's head says its title,
 how many pictures and videos it has, and **Open thread**, which takes you to it. A

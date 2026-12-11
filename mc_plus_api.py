@@ -22,7 +22,8 @@ wrote into it), each a request and its answer -- nothing is held open
     POST   {PREFIX}/thread                  ``{character, thread, on, ask_first, pin,
                                              batch_size, batch_count}``
     GET    {PREFIX}/threads?character       a character's Conversation+ threads: ids, and
-                                            ``listed`` with their titles, newest first
+                                            ``listed`` with their titles, when each last
+                                            changed, its star and its ``revision``
     GET    {PREFIX}/jobs?character&thread   a thread's jobs
     POST   {PREFIX}/jobs/{id}/{action}      ``run`` (with ``{prompt}``), ``dismiss``,
                                             ``cancel``, ``again``, or ``reroll`` (again,
@@ -453,7 +454,9 @@ def thread_set(body: dict) -> tuple:
 
 def threads(query: dict) -> tuple:
     """A character's Conversation+ threads: their ids, and ``listed`` -- each with its
-    title, newest first -- for the room, which lists its own bank and no other."""
+    title, when it last changed, its star and its ``revision``, the starred first and
+    then the newest -- for the room, which lists its own bank and no other. The
+    revision is what the room's Threads sheet renames or deletes a thread against."""
     import mc_llm_conversation_service as service
     import mc_plus
 
@@ -461,9 +464,23 @@ def threads(query: dict) -> tuple:
     ids = mc_plus.threads_of(character)
     mine = set(ids)
     listed = [{"thread_id": thread["thread_id"], "title": thread.get("title") or "",
-               "updated": thread.get("updated") or 0, "pinned": bool(thread.get("pinned"))}
+               "updated": thread.get("updated") or 0, "pinned": bool(thread.get("pinned")),
+               "revision": _revision(character, thread["thread_id"])}
               for thread in service.threads(character) if thread.get("thread_id") in mine]
     return 200, {"ok": True, "threads": ids, "listed": listed}
+
+
+def _revision(character, thread):
+    """What a thread compares as now -- its revision, or an older file's fingerprint --
+    or None when it cannot be read: the sheet then sends it no rename or delete, and
+    says why."""
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
+
+    try:
+        return store_module.token(service.chats(), _key(character, thread))
+    except Exception:
+        return None
 
 
 def gallery(query: dict) -> tuple:

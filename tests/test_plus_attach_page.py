@@ -118,6 +118,9 @@ def test_a_hold_on_a_cards_picture_attaches_it_with_the_prompt_it_was_made_from(
     assert found["copy"] == "data:image/"
     assert room.evaluate("marked()") == ["image.1"]
     assert room.evaluate("getComputedStyle($('.job-attached')).display") == "block"
+    # Said by its outline and its pill, never by words under it (docs/28 §35).
+    assert "rgb(37, 99, 235)" in room.evaluate("getComputedStyle($('.job-out.is-attached .job-frame')).boxShadow")
+    assert room.evaluate("$$('.job-out figcaption').length") == 0
     assert room.evaluate("[$('.status .line').textContent, $('.status').getAttribute('data-kind')]") == [
         "@image.1 is attached to your next message.", "info"]
 
@@ -346,7 +349,16 @@ STRIP = """() => { const strip = $('.job-strip'); if (!strip) return null;
     const row = strip.querySelector('.strip-row');
     const items = [...row.querySelectorAll('.strip-item')];
     const size = strip.querySelector('.strip-size-input');
-    return {labels: items.map((item) => item.querySelector('.strip-label').textContent),
+    // Which run a tile is, and its number: said where it takes no room (docs/28 §35).
+    return {labels: items.map((item) => item.getAttribute('aria-label')),
+            titles: items.map((item) => (item.querySelector('.job-out') || item).title),
+            bare: items.every((item) => !item.querySelector('.strip-label, figcaption')),
+            under: items.map((item) => Math.round(item.getBoundingClientRect().height
+                - (item.querySelector('.job-frame') || item).getBoundingClientRect().height)),
+            bars: items.map((item) => { const bar = getComputedStyle(item, '::after');
+                return bar.content === 'none' ? '' : bar.backgroundColor; }),
+            barWidths: items.map((item) => { const bar = getComputedStyle(item, '::after');
+                return bar.content === 'none' ? 0 : Math.round(parseFloat(bar.width)); }),
             current: items.filter((item) => item.classList.contains('current')).map((item) => item.dataset.run),
             tile: items.length ? Math.round(items[0].getBoundingClientRect().width) : 0,
             width: row.clientWidth, scroll: Math.round(row.scrollLeft), room: row.scrollWidth - row.clientWidth,
@@ -385,8 +397,14 @@ def test_the_gallery_lays_every_run_out_in_one_row_and_puts_it_away_again(room):
     three_runs(room)
     # From the first (2026-12-11): every run in one row, nothing pressed.
     found = room.evaluate(STRIP)
-    assert found["labels"] == ["Run 1 · @image.1", "Run 2 · @image.2", "Run 3 · @image.3"]
+    assert found["labels"] == found["titles"] == ["Run 1 · @image.1", "Run 2 · @image.2", "Run 3 · @image.3"]
     assert found["current"] == ["j3"]
+    # No words under a tile: the room under each picture is the card's own run's bar alone,
+    # drawn under that run only, in the accent.
+    assert found["bare"] is True and all(3 <= under <= 6 for under in found["under"]), found["under"]
+    assert found["bars"] == ["", "", "rgb(37, 99, 235)"]
+    # The bar is its tile's, under the picture and narrower than it.
+    assert 0 < found["barWidths"][2] < found["tile"] and found["barWidths"][:2] == [0, 0], found
     assert found["media"] is False and found["pressed"] == "true"
     # Three in view of three: nothing to move through, so no scrubber.
     assert found["scrubber"] is False and found["room"] <= 2

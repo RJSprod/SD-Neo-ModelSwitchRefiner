@@ -175,8 +175,53 @@ class TestTheTwoBanks:
         assert sorted(answer["threads"]) == sorted([made[0].identifier, made[2].identifier])
         assert [(thread["thread_id"], thread["title"]) for thread in answer["listed"]] == [
             (made[2].identifier, "the last train"), (made[0].identifier, "harbour at night")]
-        assert all(set(thread) == {"thread_id", "title", "updated", "pinned"}
+        assert all(set(thread) == {"thread_id", "title", "updated", "pinned", "revision"}
                    for thread in answer["listed"])
+        # What the Threads sheet renames or deletes a thread against (docs/28 §35): what it
+        # compares as now, read fresh.
+        chats = service.chats()
+        assert [thread["revision"] for thread in answer["listed"]] == [
+            store_module.token(chats, store_module.Key(character="Ada", thread_id=made[n].identifier))
+            for n in (2, 0)]
+
+    def test_the_threads_sheet_renames_and_deletes_against_the_revision_it_lists(self, store):
+        chats, made = threads(store)
+        plus("Ada", made[0])
+        plus("Ada", made[2])
+        listed = {thread["thread_id"]: thread for thread in api.threads({"character": "Ada"})[1]["listed"]}
+
+        def command(action, conversation, revision, payload, operation_id):
+            token = listed[conversation.identifier]["revision"] if revision is None else revision
+            expected = ({"kind": "revision", "value": token} if isinstance(token, int)
+                        else {"kind": "legacy", "fingerprint": token})
+            return service.submit({"protocol_version": service.PROTOCOL_VERSION,
+                                   "server_epoch": service.SERVER_EPOCH, "operation_id": operation_id,
+                                   "action": action,
+                                   "conversation": {"character": "Ada", "thread_id": conversation.identifier},
+                                   "expected_revision": expected, "payload": payload})
+
+        renamed = command("rename_thread", made[2], None, {"title": "the night train"}, "op-rename")
+        assert renamed["ok"] is True
+        # The list read again says the new title, at the revision the rename made.
+        again = {thread["thread_id"]: thread for thread in api.threads({"character": "Ada"})[1]["listed"]}
+        assert again[made[2].identifier]["title"] == "the night train"
+        assert again[made[2].identifier]["revision"] == renamed["revision"] != listed[made[2].identifier]["revision"]
+        # A delete against what the list said before the rename is refused, and nothing goes.
+        stale = command("delete_thread", made[2], None, {"confirm_title": "the last train"}, "op-stale")
+        assert stale["error"]["code"] == service.STALE_REVISION
+        assert chats.path_for("Ada", made[2].identifier).exists()
+        gone = command("delete_thread", made[2], again[made[2].identifier]["revision"],
+                       {"confirm_title": "the night train"}, "op-delete")
+        assert gone["ok"] is True
+        assert [thread["thread_id"] for thread in api.threads({"character": "Ada"})[1]["listed"]] == [
+            made[0].identifier]
+
+    def test_a_thread_that_cannot_be_read_lists_no_revision(self, store, monkeypatch):
+        _chats, made = threads(store)
+        plus("Ada", made[0])
+        monkeypatch.setattr(store_module, "token", lambda store, key: (_ for _ in ()).throw(OSError("gone")))
+        listed = api.threads({"character": "Ada"})[1]["listed"]
+        assert [(thread["thread_id"], thread["revision"]) for thread in listed] == [(made[0].identifier, None)]
 
 
 # -- an ImageStitch macro, said as one ------------------------------------------------ #

@@ -128,9 +128,12 @@ Each macro that runs is a card under the reply.
   step, what it is doing and the time.
 - **Cancel** stops a run.
 - **Again** runs it once more on the same card.
+- Pictures and videos on a card have no names under them, to keep the chat
+  compact. Point at one to see its number, like `@image.3`, or open the
+  **@image** list.
 - A card with more than one run shows every run in one row. Swipe the row, or
   drag the scrubber under it, to move along it. **In view** sets how many show
-  at once.
+  at once. A short bar under a run marks the one the card is on.
 - The row keeps the run being made in view, with Forge's live preview in its
   place. Once you move the row yourself, it stays where you put it. The mark on
   the scrubber brings the card's run back.
@@ -158,7 +161,7 @@ Each macro that runs is a card under the reply.
 
 ## The Gallery
 
-- **Gallery**, beside **New thread** and **Macros…**, shows every picture and
+- **Gallery**, beside **Threads…** and **Macros…**, shows every picture and
   video of your Conversation+ threads, a thread at a time.
 - **Per row** sets how many show in a row. Your choice is kept.
 - A video shows its first frame and **▶**. Tap it to play it right there. Tap
@@ -200,6 +203,14 @@ Each macro that runs is a card under the reply.
 ## Threads
 
 - Conversation+ keeps its own list of threads. **New thread** starts one.
+- **Threads…** shows them all: starred threads first, then the newest. Type in
+  its box to find one by the words of its title.
+- Tap a title to open that thread. The one you are on says **Open now**.
+- The **star** keeps a thread at the top. Tap it again to take the star off.
+- **Rename** changes a title right there. **Enter** saves it, and **Escape**
+  keeps the old one.
+- **Delete** needs a second press. Delete the thread you are on, and you go to
+  the next one, or to a new one when none is left.
 - Naming one of your macros in any other chat turns that thread into a
   Conversation+ thread.
 - In the Forge Assistant's panel, **⋯** → **Conversation+** turns the open thread

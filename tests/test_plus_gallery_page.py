@@ -100,13 +100,13 @@ def shown_url(page):
     return in_view(page, "root.querySelector('.media').getAttribute('src')")
 
 
-def test_gallery_is_beside_new_thread_macros_and_learn(page):
+def test_gallery_is_beside_threads_macros_and_learn(page):
     serve_gallery(page)
     page.evaluate("openPlus()")
     settle(page)
     found = page.evaluate("""() => ({head: $$('.head button').map((node) => node.textContent),
         title: $('.head .gallery').title})""")
-    assert found["head"] == ["New thread", "Gallery", "Macros…", "Learn"]
+    assert found["head"] == ["New thread", "Threads…", "Gallery", "Macros…", "Learn"]
     assert "a thread at a time" in found["title"]
 
 
