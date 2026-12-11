@@ -1,0 +1,1916 @@
+{
+ "library": "dynamicprompts 0.31.0",
+ "drawn_as": "sd-dynamic-prompts 2.x at its defaults: repeats dropped, values sorted, no shuffle, picture i from random seed + i",
+ "files": [
+  {
+   "path": "color.txt",
+   "text": "red\nblue\n# a comment line\n\n  green  \nblue\nteal\nAmber\n__shade__ violet\n"
+  },
+  {
+   "path": "shade.txt",
+   "base64": "bGlnaHQNCmRhcmsNCnBhbGUNCg=="
+  },
+  {
+   "path": "bom.txt",
+   "base64": "77u/emV0YQphbHBoYQpiZXRhCg=="
+  },
+  {
+   "path": "bad.txt",
+   "base64": "b2sK//5icm9rZW4KZmluZQo="
+  },
+  {
+   "path": "animal.txt",
+   "text": "cat\ndog\nfox\nowl\nhare\n__animal__ friend\n"
+  },
+  {
+   "path": "weather.txt",
+   "text": "rain\nsnow\nfog\nsun\nsun\nsun\nstorm\n"
+  },
+  {
+   "path": "hair/style.txt",
+   "text": "braids\nbob\npixie cut\nlong wavy\n"
+  },
+  {
+   "path": "hair/colour.txt",
+   "text": "auburn\nblack\n__color__ dyed\n"
+  },
+  {
+   "path": "deep/er/kangles.txt",
+   "text": "from above\nfrom below\nside on\nhead on\n"
+  },
+  {
+   "path": "people/names.txt",
+   "text": "Ada\nGrace\nAlan\nEdsger\nBarbara\n"
+  },
+  {
+   "path": "people/jobs.txt",
+   "text": "painter\nbaker\npilot\n"
+  },
+  {
+   "path": "scene/full.txt",
+   "text": "a __people/jobs__ named __people/names__ in the __weather__\n__animal__ under a __color__ sky\n"
+  },
+  {
+   "path": "unicode.txt",
+   "text": "café\nnaïve\n東京\nZürich\n"
+  },
+  {
+   "path": "spaces.txt",
+   "text": "   lead\ntrail   \n\tboth\t\n"
+  },
+  {
+   "path": ".hidden/secret.txt",
+   "text": "nope\n"
+  }
+ ],
+ "cases": [
+  {
+   "template": "a __animal__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a fox",
+    "a cat",
+    "a dog friend friend friend"
+   ]
+  },
+  {
+   "template": "a __animal__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a cat",
+    "a dog friend friend friend",
+    "a cat"
+   ]
+  },
+  {
+   "template": "a __animal__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a dog",
+    "a cat",
+    "a fox"
+   ]
+  },
+  {
+   "template": "a __animal__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a owl",
+    "a dog friend",
+    "a fox"
+   ]
+  },
+  {
+   "template": "a __animal__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a fox",
+    "a owl",
+    "a hare"
+   ]
+  },
+  {
+   "template": "a __animal__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a owl friend",
+    "a fox friend",
+    "a dog"
+   ]
+  },
+  {
+   "template": "a __animal__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a hare friend",
+    "a hare friend",
+    "a owl"
+   ]
+  },
+  {
+   "template": "a __animal__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a dog friend",
+    "a fox friend",
+    "a dog"
+   ]
+  },
+  {
+   "template": "a __animal__ with __hair/style__ hair",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a fox with pixie cut hair",
+    "a cat with bob hair",
+    "a dog friend friend friend with braids hair"
+   ]
+  },
+  {
+   "template": "a __animal__ with __hair/style__ hair",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a cat with bob hair",
+    "a dog friend friend friend with braids hair",
+    "a cat with braids hair"
+   ]
+  },
+  {
+   "template": "a __animal__ with __hair/style__ hair",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a dog with braids hair",
+    "a cat with long wavy hair",
+    "a fox with long wavy hair"
+   ]
+  },
+  {
+   "template": "a __animal__ with __hair/style__ hair",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a owl with bob hair",
+    "a dog friend with braids hair",
+    "a fox with bob hair"
+   ]
+  },
+  {
+   "template": "a __animal__ with __hair/style__ hair",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a fox with bob hair",
+    "a owl with pixie cut hair",
+    "a hare with pixie cut hair"
+   ]
+  },
+  {
+   "template": "a __animal__ with __hair/style__ hair",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a owl friend with braids hair",
+    "a fox friend with bob hair",
+    "a dog with bob hair"
+   ]
+  },
+  {
+   "template": "a __animal__ with __hair/style__ hair",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a hare friend with pixie cut hair",
+    "a hare friend with braids hair",
+    "a owl with braids hair"
+   ]
+  },
+  {
+   "template": "a __animal__ with __hair/style__ hair",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a dog friend with braids hair",
+    "a fox friend with bob hair",
+    "a dog with braids hair"
+   ]
+  },
+  {
+   "template": "portrait, __color__ eyes, __color__ dress, __animal__ ears",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "portrait, green eyes, green dress, dog friend ears",
+    "portrait, pale violet eyes, Amber dress, dog ears",
+    "portrait, Amber eyes, Amber dress, dog friend ears"
+   ]
+  },
+  {
+   "template": "portrait, __color__ eyes, __color__ dress, __animal__ ears",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "portrait, pale violet eyes, Amber dress, dog ears",
+    "portrait, Amber eyes, Amber dress, dog friend ears",
+    "portrait, pale violet eyes, red dress, cat ears"
+   ]
+  },
+  {
+   "template": "portrait, __color__ eyes, __color__ dress, __animal__ ears",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "portrait, blue eyes, light violet dress, owl ears",
+    "portrait, light violet eyes, green dress, cat ears",
+    "portrait, green eyes, red dress, dog ears"
+   ]
+  },
+  {
+   "template": "portrait, __color__ eyes, __color__ dress, __animal__ ears",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "portrait, teal eyes, Amber dress, owl friend ears",
+    "portrait, Amber eyes, blue dress, owl ears",
+    "portrait, green eyes, red dress, hare ears"
+   ]
+  },
+  {
+   "template": "portrait, __color__ eyes, __color__ dress, __animal__ ears",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "portrait, green eyes, Amber dress, hare friend friend ears",
+    "portrait, teal eyes, green dress, hare ears",
+    "portrait, red eyes, green dress, owl ears"
+   ]
+  },
+  {
+   "template": "portrait, __color__ eyes, __color__ dress, __animal__ ears",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "portrait, Amber eyes, teal dress, hare ears",
+    "portrait, Amber eyes, green dress, hare friend ears",
+    "portrait, blue eyes, Amber dress, cat friend ears"
+   ]
+  },
+  {
+   "template": "portrait, __color__ eyes, __color__ dress, __animal__ ears",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "portrait, Amber eyes, red dress, owl ears",
+    "portrait, Amber eyes, red dress, owl ears",
+    "portrait, teal eyes, red dress, cat ears"
+   ]
+  },
+  {
+   "template": "portrait, __color__ eyes, __color__ dress, __animal__ ears",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "portrait, Amber eyes, blue dress, hare ears",
+    "portrait, Amber eyes, green dress, owl friend ears",
+    "portrait, blue eyes, light violet dress, owl ears"
+   ]
+  },
+  {
+   "template": "__kangles__, __bom__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "side on, beta",
+    "from below, ﻿zeta",
+    "from above, alpha"
+   ]
+  },
+  {
+   "template": "__kangles__, __bom__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "from below, ﻿zeta",
+    "from above, alpha",
+    "from below, ﻿zeta"
+   ]
+  },
+  {
+   "template": "__kangles__, __bom__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "head on, alpha",
+    "from below, beta",
+    "side on, ﻿zeta"
+   ]
+  },
+  {
+   "template": "__kangles__, __bom__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "from above, alpha",
+    "from above, beta",
+    "side on, ﻿zeta"
+   ]
+  },
+  {
+   "template": "__kangles__, __bom__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "side on, alpha",
+    "side on, ﻿zeta",
+    "side on, ﻿zeta"
+   ]
+  },
+  {
+   "template": "__kangles__, __bom__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "from above, ﻿zeta",
+    "from above, beta",
+    "head on, alpha"
+   ]
+  },
+  {
+   "template": "__kangles__, __bom__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "from above, ﻿zeta",
+    "from above, ﻿zeta",
+    "from below, alpha"
+   ]
+  },
+  {
+   "template": "__kangles__, __bom__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "from above, beta",
+    "from above, beta",
+    "head on, alpha"
+   ]
+  },
+  {
+   "template": "__hair/*__ hair, __*le__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "pixie cut hair, pixie cut",
+    "auburn hair, bob",
+    "pixie cut hair, bob"
+   ]
+  },
+  {
+   "template": "__hair/*__ hair, __*le__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "auburn hair, bob",
+    "pixie cut hair, bob",
+    "auburn hair, braids"
+   ]
+  },
+  {
+   "template": "__hair/*__ hair, __*le__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "black hair, braids",
+    "auburn hair, long wavy",
+    "bob hair, long wavy"
+   ]
+  },
+  {
+   "template": "__hair/*__ hair, __*le__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "long wavy hair, bob",
+    "blue dyed hair, braids",
+    "bob hair, bob"
+   ]
+  },
+  {
+   "template": "__hair/*__ hair, __*le__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "pixie cut hair, pixie cut",
+    "long wavy hair, pixie cut",
+    "braids hair, pixie cut"
+   ]
+  },
+  {
+   "template": "__hair/*__ hair, __*le__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "teal dyed hair, braids",
+    "green dyed hair, bob",
+    "black hair, bob"
+   ]
+  },
+  {
+   "template": "__hair/*__ hair, __*le__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "red dyed hair, pixie cut",
+    "red dyed hair, braids",
+    "long wavy hair, braids"
+   ]
+  },
+  {
+   "template": "__hair/*__ hair, __*le__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "blue dyed hair, braids",
+    "green dyed hair, bob",
+    "black hair, braids"
+   ]
+  },
+  {
+   "template": "__missing__ and __animal__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__missing__ and fox",
+    "__missing__ and cat",
+    "__missing__ and dog friend friend friend"
+   ]
+  },
+  {
+   "template": "__missing__ and __animal__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__missing__ and cat",
+    "__missing__ and dog friend friend friend",
+    "__missing__ and cat"
+   ]
+  },
+  {
+   "template": "__missing__ and __animal__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__missing__ and dog",
+    "__missing__ and cat",
+    "__missing__ and fox"
+   ]
+  },
+  {
+   "template": "__missing__ and __animal__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__missing__ and owl",
+    "__missing__ and dog friend",
+    "__missing__ and fox"
+   ]
+  },
+  {
+   "template": "__missing__ and __animal__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__missing__ and fox",
+    "__missing__ and owl",
+    "__missing__ and hare"
+   ]
+  },
+  {
+   "template": "__missing__ and __animal__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__missing__ and owl friend",
+    "__missing__ and fox friend",
+    "__missing__ and dog"
+   ]
+  },
+  {
+   "template": "__missing__ and __animal__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__missing__ and hare friend",
+    "__missing__ and hare friend",
+    "__missing__ and owl"
+   ]
+  },
+  {
+   "template": "__missing__ and __animal__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__missing__ and dog friend",
+    "__missing__ and fox friend",
+    "__missing__ and dog"
+   ]
+  },
+  {
+   "template": "__secret__ __bad__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__secret__ fine",
+    "__secret__ broken",
+    "__secret__ broken"
+   ]
+  },
+  {
+   "template": "__secret__ __bad__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__secret__ broken",
+    "__secret__ broken",
+    "__secret__ broken"
+   ]
+  },
+  {
+   "template": "__secret__ __bad__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__secret__ fine",
+    "__secret__ broken",
+    "__secret__ fine"
+   ]
+  },
+  {
+   "template": "__secret__ __bad__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__secret__ ok",
+    "__secret__ broken",
+    "__secret__ fine"
+   ]
+  },
+  {
+   "template": "__secret__ __bad__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__secret__ fine",
+    "__secret__ ok",
+    "__secret__ ok"
+   ]
+  },
+  {
+   "template": "__secret__ __bad__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__secret__ broken",
+    "__secret__ broken",
+    "__secret__ fine"
+   ]
+  },
+  {
+   "template": "__secret__ __bad__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__secret__ broken",
+    "__secret__ broken",
+    "__secret__ ok"
+   ]
+  },
+  {
+   "template": "__secret__ __bad__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "__secret__ broken",
+    "__secret__ broken",
+    "__secret__ fine"
+   ]
+  },
+  {
+   "template": "x __ y __ z __animal__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "x __ y __ z fox",
+    "x __ y __ z cat",
+    "x __ y __ z dog friend friend friend"
+   ]
+  },
+  {
+   "template": "x __ y __ z __animal__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "x __ y __ z cat",
+    "x __ y __ z dog friend friend friend",
+    "x __ y __ z cat"
+   ]
+  },
+  {
+   "template": "x __ y __ z __animal__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "x __ y __ z dog",
+    "x __ y __ z cat",
+    "x __ y __ z fox"
+   ]
+  },
+  {
+   "template": "x __ y __ z __animal__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "x __ y __ z owl",
+    "x __ y __ z dog friend",
+    "x __ y __ z fox"
+   ]
+  },
+  {
+   "template": "x __ y __ z __animal__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "x __ y __ z fox",
+    "x __ y __ z owl",
+    "x __ y __ z hare"
+   ]
+  },
+  {
+   "template": "x __ y __ z __animal__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "x __ y __ z owl friend",
+    "x __ y __ z fox friend",
+    "x __ y __ z dog"
+   ]
+  },
+  {
+   "template": "x __ y __ z __animal__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "x __ y __ z hare friend",
+    "x __ y __ z hare friend",
+    "x __ y __ z owl"
+   ]
+  },
+  {
+   "template": "x __ y __ z __animal__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "x __ y __ z dog friend",
+    "x __ y __ z fox friend",
+    "x __ y __ z dog"
+   ]
+  },
+  {
+   "template": "___animal__ and __hair\\style__ and __/hair//style/__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "___animal__ and pixie cut and pixie cut",
+    "___animal__ and braids and bob",
+    "___animal__ and bob and bob"
+   ]
+  },
+  {
+   "template": "___animal__ and __hair\\style__ and __/hair//style/__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "___animal__ and braids and bob",
+    "___animal__ and bob and bob",
+    "___animal__ and braids and braids"
+   ]
+  },
+  {
+   "template": "___animal__ and __hair\\style__ and __/hair//style/__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "___animal__ and long wavy and braids",
+    "___animal__ and braids and long wavy",
+    "___animal__ and pixie cut and long wavy"
+   ]
+  },
+  {
+   "template": "___animal__ and __hair\\style__ and __/hair//style/__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "___animal__ and bob and bob",
+    "___animal__ and bob and long wavy",
+    "___animal__ and pixie cut and bob"
+   ]
+  },
+  {
+   "template": "___animal__ and __hair\\style__ and __/hair//style/__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "___animal__ and pixie cut and bob",
+    "___animal__ and pixie cut and pixie cut",
+    "___animal__ and pixie cut and pixie cut"
+   ]
+  },
+  {
+   "template": "___animal__ and __hair\\style__ and __/hair//style/__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "___animal__ and bob and braids",
+    "___animal__ and bob and pixie cut",
+    "___animal__ and long wavy and bob"
+   ]
+  },
+  {
+   "template": "___animal__ and __hair\\style__ and __/hair//style/__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "___animal__ and bob and pixie cut",
+    "___animal__ and bob and braids",
+    "___animal__ and braids and braids"
+   ]
+  },
+  {
+   "template": "___animal__ and __hair\\style__ and __/hair//style/__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "___animal__ and bob and long wavy",
+    "___animal__ and bob and pixie cut",
+    "___animal__ and long wavy and braids"
+   ]
+  },
+  {
+   "template": "__weather__ over __people/names__, __people/jobs__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "storm over Edsger, baker",
+    "rain over Grace, baker",
+    "fog over Ada, baker"
+   ]
+  },
+  {
+   "template": "__weather__ over __people/names__, __people/jobs__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "rain over Grace, baker",
+    "fog over Ada, baker",
+    "rain over Grace, pilot"
+   ]
+  },
+  {
+   "template": "__weather__ over __people/names__, __people/jobs__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "snow over Alan, painter",
+    "rain over Barbara, painter",
+    "storm over Grace, painter"
+   ]
+  },
+  {
+   "template": "__weather__ over __people/names__, __people/jobs__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "fog over Ada, pilot",
+    "fog over Barbara, pilot",
+    "storm over Grace, pilot"
+   ]
+  },
+  {
+   "template": "__weather__ over __people/names__, __people/jobs__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "storm over Ada, baker",
+    "storm over Grace, pilot",
+    "sun over Edsger, pilot"
+   ]
+  },
+  {
+   "template": "__weather__ over __people/names__, __people/jobs__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "fog over Grace, baker",
+    "fog over Edsger, baker",
+    "snow over Ada, baker"
+   ]
+  },
+  {
+   "template": "__weather__ over __people/names__, __people/jobs__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "fog over Grace, pilot",
+    "fog over Grace, pilot",
+    "sun over Alan, baker"
+   ]
+  },
+  {
+   "template": "__weather__ over __people/names__, __people/jobs__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "fog over Barbara, pilot",
+    "fog over Edsger, baker",
+    "snow over Alan, painter"
+   ]
+  },
+  {
+   "template": "__scene/full__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a painter named Ada in the snow",
+    "hare under a Amber sky",
+    "dog friend friend under a pale violet sky"
+   ]
+  },
+  {
+   "template": "__scene/full__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "hare under a Amber sky",
+    "dog friend friend under a pale violet sky",
+    "hare under a red sky"
+   ]
+  },
+  {
+   "template": "__scene/full__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a baker named Edsger in the fog",
+    "dog under a green sky",
+    "a pilot named Barbara in the snow"
+   ]
+  },
+  {
+   "template": "__scene/full__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "owl friend under a blue sky",
+    "dog under a teal sky",
+    "a pilot named Grace in the fog"
+   ]
+  },
+  {
+   "template": "__scene/full__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "a baker named Ada in the fog",
+    "a pilot named Grace in the storm",
+    "a pilot named Edsger in the snow"
+   ]
+  },
+  {
+   "template": "__scene/full__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "owl under a red sky",
+    "fox under a Amber sky",
+    "a baker named Ada in the rain"
+   ]
+  },
+  {
+   "template": "__scene/full__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "hare under a teal sky",
+    "hare under a teal sky",
+    "cat under a red sky"
+   ]
+  },
+  {
+   "template": "__scene/full__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "dog under a red sky",
+    "fox under a Amber sky",
+    "a baker named Edsger in the rain"
+   ]
+  },
+  {
+   "template": "__people/*__ and __names__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "painter and Edsger",
+    "Barbara and Grace",
+    "Ada and Ada"
+   ]
+  },
+  {
+   "template": "__people/*__ and __names__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Barbara and Grace",
+    "Ada and Ada",
+    "Edsger and Grace"
+   ]
+  },
+  {
+   "template": "__people/*__ and __names__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "baker and Alan",
+    "Edsger and Barbara",
+    "pilot and Grace"
+   ]
+  },
+  {
+   "template": "__people/*__ and __names__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Alan and Ada",
+    "Ada and Barbara",
+    "painter and Grace"
+   ]
+  },
+  {
+   "template": "__people/*__ and __names__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "pilot and Ada",
+    "painter and Grace",
+    "pilot and Edsger"
+   ]
+  },
+  {
+   "template": "__people/*__ and __names__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Ada and Grace",
+    "Ada and Edsger",
+    "Grace and Ada"
+   ]
+  },
+  {
+   "template": "__people/*__ and __names__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Alan and Grace",
+    "Alan and Grace",
+    "Edsger and Alan"
+   ]
+  },
+  {
+   "template": "__people/*__ and __names__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Alan and Barbara",
+    "Alan and Edsger",
+    "Grace and Alan"
+   ]
+  },
+  {
+   "template": "masterpiece, (__color__:1.2) hair, <lora:sketch:0.8>, [__animal__:__weather__:0.5]",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "masterpiece, (green:1.2) hair, <lora:sketch:0.8>, [fox:fog:0.5]",
+    "masterpiece, (pale violet:1.2) hair, <lora:sketch:0.8>, [dog friend:fog:0.5]",
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [dog friend friend:rain:0.5]"
+   ]
+  },
+  {
+   "template": "masterpiece, (__color__:1.2) hair, <lora:sketch:0.8>, [__animal__:__weather__:0.5]",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "masterpiece, (pale violet:1.2) hair, <lora:sketch:0.8>, [dog friend:fog:0.5]",
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [dog friend friend:rain:0.5]",
+    "masterpiece, (pale violet:1.2) hair, <lora:sketch:0.8>, [hare:rain:0.5]"
+   ]
+  },
+  {
+   "template": "masterpiece, (__color__:1.2) hair, <lora:sketch:0.8>, [__animal__:__weather__:0.5]",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "masterpiece, (blue:1.2) hair, <lora:sketch:0.8>, [cat:storm:0.5]",
+    "masterpiece, (light violet:1.2) hair, <lora:sketch:0.8>, [fox:rain:0.5]",
+    "masterpiece, (green:1.2) hair, <lora:sketch:0.8>, [hare:snow:0.5]"
+   ]
+  },
+  {
+   "template": "masterpiece, (__color__:1.2) hair, <lora:sketch:0.8>, [__animal__:__weather__:0.5]",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "masterpiece, (teal:1.2) hair, <lora:sketch:0.8>, [owl friend friend:snow:0.5]",
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [dog:rain:0.5]",
+    "masterpiece, (green:1.2) hair, <lora:sketch:0.8>, [hare:sun:0.5]"
+   ]
+  },
+  {
+   "template": "masterpiece, (__color__:1.2) hair, <lora:sketch:0.8>, [__animal__:__weather__:0.5]",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "masterpiece, (green:1.2) hair, <lora:sketch:0.8>, [hare friend friend friend:fog:0.5]",
+    "masterpiece, (teal:1.2) hair, <lora:sketch:0.8>, [fox:sun:0.5]",
+    "masterpiece, (red:1.2) hair, <lora:sketch:0.8>, [fox:storm:0.5]"
+   ]
+  },
+  {
+   "template": "masterpiece, (__color__:1.2) hair, <lora:sketch:0.8>, [__animal__:__weather__:0.5]",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [owl:sun:0.5]",
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [fox:fog:0.5]",
+    "masterpiece, (blue:1.2) hair, <lora:sketch:0.8>, [cat friend friend:sun:0.5]"
+   ]
+  },
+  {
+   "template": "masterpiece, (__color__:1.2) hair, <lora:sketch:0.8>, [__animal__:__weather__:0.5]",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [hare:storm:0.5]",
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [hare:sun:0.5]",
+    "masterpiece, (teal:1.2) hair, <lora:sketch:0.8>, [hare:rain:0.5]"
+   ]
+  },
+  {
+   "template": "masterpiece, (__color__:1.2) hair, <lora:sketch:0.8>, [__animal__:__weather__:0.5]",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [dog:sun:0.5]",
+    "masterpiece, (Amber:1.2) hair, <lora:sketch:0.8>, [fox:fog:0.5]",
+    "masterpiece, (blue:1.2) hair, <lora:sketch:0.8>, [cat:storm:0.5]"
+   ]
+  },
+  {
+   "template": "__unicode__ __spaces__ end",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "東京 lead end",
+    "café trail end",
+    "Zürich both end"
+   ]
+  },
+  {
+   "template": "__unicode__ __spaces__ end",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "café trail end",
+    "Zürich both end",
+    "café trail end"
+   ]
+  },
+  {
+   "template": "__unicode__ __spaces__ end",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "naïve both end",
+    "café lead end",
+    "東京 trail end"
+   ]
+  },
+  {
+   "template": "__unicode__ __spaces__ end",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Zürich both end",
+    "Zürich lead end",
+    "東京 trail end"
+   ]
+  },
+  {
+   "template": "__unicode__ __spaces__ end",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "東京 both end",
+    "東京 trail end",
+    "東京 trail end"
+   ]
+  },
+  {
+   "template": "__unicode__ __spaces__ end",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Zürich trail end",
+    "Zürich lead end",
+    "naïve both end"
+   ]
+  },
+  {
+   "template": "__unicode__ __spaces__ end",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Zürich trail end",
+    "Zürich trail end",
+    "café both end"
+   ]
+  },
+  {
+   "template": "__unicode__ __spaces__ end",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "Zürich lead end",
+    "Zürich lead end",
+    "naïve both end"
+   ]
+  },
+  {
+   "template": "__hair/colour__, __hair/colour__, __hair/colour__",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "auburn, auburn, blue dyed",
+    "red dyed, blue dyed, green dyed",
+    "Amber dyed, blue dyed, teal dyed"
+   ]
+  },
+  {
+   "template": "__hair/colour__, __hair/colour__, __hair/colour__",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "red dyed, blue dyed, green dyed",
+    "Amber dyed, blue dyed, teal dyed",
+    "red dyed, black, blue dyed"
+   ]
+  },
+  {
+   "template": "__hair/colour__, __hair/colour__, __hair/colour__",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "auburn, green dyed, black",
+    "blue dyed, auburn, pale violet dyed",
+    "auburn, black, auburn"
+   ]
+  },
+  {
+   "template": "__hair/colour__, __hair/colour__, __hair/colour__",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "black, Amber dyed, black",
+    "blue dyed, black, green dyed",
+    "auburn, black, black"
+   ]
+  },
+  {
+   "template": "__hair/colour__, __hair/colour__, __hair/colour__",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "auburn, Amber dyed, red dyed",
+    "black, auburn, black",
+    "black, auburn, black"
+   ]
+  },
+  {
+   "template": "__hair/colour__, __hair/colour__, __hair/colour__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "teal dyed, black, pale violet dyed",
+    "green dyed, red dyed, teal dyed",
+    "auburn, Amber dyed, teal dyed"
+   ]
+  },
+  {
+   "template": "__hair/colour__, __hair/colour__, __hair/colour__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "red dyed, black, auburn",
+    "red dyed, black, black",
+    "black, black, pale violet dyed"
+   ]
+  },
+  {
+   "template": "__hair/colour__, __hair/colour__, __hair/colour__",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "blue dyed, black, black",
+    "green dyed, teal dyed, auburn",
+    "auburn, green dyed, black"
+   ]
+  },
+  {
+   "template": "no wildcard here at all",
+   "seed": 0,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "no wildcard here at all",
+    "no wildcard here at all",
+    "no wildcard here at all"
+   ]
+  },
+  {
+   "template": "no wildcard here at all",
+   "seed": 1,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "no wildcard here at all",
+    "no wildcard here at all",
+    "no wildcard here at all"
+   ]
+  },
+  {
+   "template": "no wildcard here at all",
+   "seed": 7,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "no wildcard here at all",
+    "no wildcard here at all",
+    "no wildcard here at all"
+   ]
+  },
+  {
+   "template": "no wildcard here at all",
+   "seed": 42,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "no wildcard here at all",
+    "no wildcard here at all",
+    "no wildcard here at all"
+   ]
+  },
+  {
+   "template": "no wildcard here at all",
+   "seed": 1234,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "no wildcard here at all",
+    "no wildcard here at all",
+    "no wildcard here at all"
+   ]
+  },
+  {
+   "template": "no wildcard here at all",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "no wildcard here at all",
+    "no wildcard here at all",
+    "no wildcard here at all"
+   ]
+  },
+  {
+   "template": "no wildcard here at all",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "no wildcard here at all",
+    "no wildcard here at all",
+    "no wildcard here at all"
+   ]
+  },
+  {
+   "template": "no wildcard here at all",
+   "seed": 99999,
+   "count": 3,
+   "comments": false,
+   "prompts": [
+    "no wildcard here at all",
+    "no wildcard here at all",
+    "no wildcard here at all"
+   ]
+  },
+  {
+   "template": "a cat # __animal__ never\n__color__ after",
+   "seed": 0,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "a cat  \ngreen after",
+    "a cat  \npale violet after",
+    "a cat  \nAmber after"
+   ]
+  },
+  {
+   "template": "a cat # __animal__ never\n__color__ after",
+   "seed": 1,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "a cat  \npale violet after",
+    "a cat  \nAmber after",
+    "a cat  \npale violet after"
+   ]
+  },
+  {
+   "template": "a cat # __animal__ never\n__color__ after",
+   "seed": 7,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "a cat  \nblue after",
+    "a cat  \nlight violet after",
+    "a cat  \ngreen after"
+   ]
+  },
+  {
+   "template": "a cat # __animal__ never\n__color__ after",
+   "seed": 42,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "a cat  \nteal after",
+    "a cat  \nAmber after",
+    "a cat  \ngreen after"
+   ]
+  },
+  {
+   "template": "a cat # __animal__ never\n__color__ after",
+   "seed": 1234,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "a cat  \ngreen after",
+    "a cat  \nteal after",
+    "a cat  \nred after"
+   ]
+  },
+  {
+   "template": "a cat # __animal__ never\n__color__ after",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "a cat  \nAmber after",
+    "a cat  \nAmber after",
+    "a cat  \nblue after"
+   ]
+  },
+  {
+   "template": "a cat # __animal__ never\n__color__ after",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "a cat  \nAmber after",
+    "a cat  \nAmber after",
+    "a cat  \nteal after"
+   ]
+  },
+  {
+   "template": "a cat # __animal__ never\n__color__ after",
+   "seed": 99999,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "a cat  \nAmber after",
+    "a cat  \nAmber after",
+    "a cat  \nblue after"
+   ]
+  },
+  {
+   "template": "__animal__// gone __color__\n__shade__",
+   "seed": 0,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "fox\nlight",
+    "cat\npale",
+    "dog friend friend friend\ndark"
+   ]
+  },
+  {
+   "template": "__animal__// gone __color__\n__shade__",
+   "seed": 1,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "cat\npale",
+    "dog friend friend friend\ndark",
+    "cat\npale"
+   ]
+  },
+  {
+   "template": "__animal__// gone __color__\n__shade__",
+   "seed": 7,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "dog\ndark",
+    "cat\nlight",
+    "fox\npale"
+   ]
+  },
+  {
+   "template": "__animal__// gone __color__\n__shade__",
+   "seed": 42,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "owl\ndark",
+    "dog friend\npale",
+    "fox\npale"
+   ]
+  },
+  {
+   "template": "__animal__// gone __color__\n__shade__",
+   "seed": 1234,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "fox\ndark",
+    "owl\nlight",
+    "hare\nlight"
+   ]
+  },
+  {
+   "template": "__animal__// gone __color__\n__shade__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "owl friend\npale",
+    "fox friend\ndark",
+    "dog\ndark"
+   ]
+  },
+  {
+   "template": "__animal__// gone __color__\n__shade__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "hare friend\npale",
+    "hare friend\npale",
+    "owl\npale"
+   ]
+  },
+  {
+   "template": "__animal__// gone __color__\n__shade__",
+   "seed": 99999,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "dog friend\npale",
+    "fox friend\ndark",
+    "dog\ndark"
+   ]
+  },
+  {
+   "template": "__animal__ // gone too __color__\n__shade__",
+   "seed": 0,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "fox\nlight",
+    "cat\npale",
+    "dog friend friend friend\ndark"
+   ]
+  },
+  {
+   "template": "__animal__ // gone too __color__\n__shade__",
+   "seed": 1,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "cat\npale",
+    "dog friend friend friend\ndark",
+    "cat\npale"
+   ]
+  },
+  {
+   "template": "__animal__ // gone too __color__\n__shade__",
+   "seed": 7,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "dog\ndark",
+    "cat\nlight",
+    "fox\npale"
+   ]
+  },
+  {
+   "template": "__animal__ // gone too __color__\n__shade__",
+   "seed": 42,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "owl\ndark",
+    "dog friend\npale",
+    "fox\npale"
+   ]
+  },
+  {
+   "template": "__animal__ // gone too __color__\n__shade__",
+   "seed": 1234,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "fox\ndark",
+    "owl\nlight",
+    "hare\nlight"
+   ]
+  },
+  {
+   "template": "__animal__ // gone too __color__\n__shade__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "owl friend\npale",
+    "fox friend\ndark",
+    "dog\ndark"
+   ]
+  },
+  {
+   "template": "__animal__ // gone too __color__\n__shade__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "hare friend\npale",
+    "hare friend\npale",
+    "owl\npale"
+   ]
+  },
+  {
+   "template": "__animal__ // gone too __color__\n__shade__",
+   "seed": 99999,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "dog friend\npale",
+    "fox friend\ndark",
+    "dog\ndark"
+   ]
+  },
+  {
+   "template": "__animal__/* __color__ */__shade__ x /* __color__ */ y",
+   "seed": 0,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "foxlight x /* Amber */ y",
+    "catpale x /* Amber */ y",
+    "dog friend friend frienddark x /* teal */ y"
+   ]
+  },
+  {
+   "template": "__animal__/* __color__ */__shade__ x /* __color__ */ y",
+   "seed": 1,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "catpale x /* Amber */ y",
+    "dog friend friend frienddark x /* teal */ y",
+    "catpale x /* red */ y"
+   ]
+  },
+  {
+   "template": "__animal__/* __color__ */__shade__ x /* __color__ */ y",
+   "seed": 7,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "dogdark x /* green */ y",
+    "catlight x /* green */ y",
+    "foxpale x /* blue */ y"
+   ]
+  },
+  {
+   "template": "__animal__/* __color__ */__shade__ x /* __color__ */ y",
+   "seed": 42,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "owldark x /* Amber */ y",
+    "dog friendpale x /* light violet */ y",
+    "foxpale x /* red */ y"
+   ]
+  },
+  {
+   "template": "__animal__/* __color__ */__shade__ x /* __color__ */ y",
+   "seed": 1234,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "foxdark x /* Amber */ y",
+    "owllight x /* red */ y",
+    "harelight x /* teal */ y"
+   ]
+  },
+  {
+   "template": "__animal__/* __color__ */__shade__ x /* __color__ */ y",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "owl friendpale x /* dark violet */ y",
+    "fox frienddark x /* red */ y",
+    "dogdark x /* Amber */ y"
+   ]
+  },
+  {
+   "template": "__animal__/* __color__ */__shade__ x /* __color__ */ y",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "hare friendpale x /* green */ y",
+    "hare friendpale x /* red */ y",
+    "owlpale x /* dark violet */ y"
+   ]
+  },
+  {
+   "template": "__animal__/* __color__ */__shade__ x /* __color__ */ y",
+   "seed": 99999,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "dog friendpale x /* teal */ y",
+    "fox frienddark x /* teal */ y",
+    "dogdark x /* green */ y"
+   ]
+  },
+  {
+   "template": "  // first line __color__\n# second __color__\n__shade__",
+   "seed": 0,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "\nlight",
+    "\ndark",
+    "\ndark"
+   ]
+  },
+  {
+   "template": "  // first line __color__\n# second __color__\n__shade__",
+   "seed": 1,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "\ndark",
+    "\ndark",
+    "\ndark"
+   ]
+  },
+  {
+   "template": "  // first line __color__\n# second __color__\n__shade__",
+   "seed": 7,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "\nlight",
+    "\ndark",
+    "\nlight"
+   ]
+  },
+  {
+   "template": "  // first line __color__\n# second __color__\n__shade__",
+   "seed": 42,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "\npale",
+    "\ndark",
+    "\nlight"
+   ]
+  },
+  {
+   "template": "  // first line __color__\n# second __color__\n__shade__",
+   "seed": 1234,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "\nlight",
+    "\npale",
+    "\npale"
+   ]
+  },
+  {
+   "template": "  // first line __color__\n# second __color__\n__shade__",
+   "seed": 3053790551,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "\ndark",
+    "\ndark",
+    "\nlight"
+   ]
+  },
+  {
+   "template": "  // first line __color__\n# second __color__\n__shade__",
+   "seed": 4294967293,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "\ndark",
+    "\ndark",
+    "\npale"
+   ]
+  },
+  {
+   "template": "  // first line __color__\n# second __color__\n__shade__",
+   "seed": 99999,
+   "count": 3,
+   "comments": true,
+   "prompts": [
+    "\ndark",
+    "\ndark",
+    "\nlight"
+   ]
+  }
+ ]
+}

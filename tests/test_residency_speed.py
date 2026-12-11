@@ -1597,10 +1597,13 @@ class TestSettingsRegistration:
         import mc_gallery_quadrant
         import mc_lora_settings
         import mc_theme
+        import mc_wildcards_api
 
+        # Wildcards too: the switch, the Template switch and the folder's manager.
         known = {*model_chain.SECTIONS, model_chain.VOICE_SECTION, mc_theme.SECTION,
                  mc_gallery_quadrant.SECTION, mc_lora_settings.SECTION,
-                 mc_lora_settings.FETCH_SECTION, mc_lora_settings.NETWORKS_SECTION}
+                 mc_lora_settings.FETCH_SECTION, mc_lora_settings.NETWORKS_SECTION,
+                 mc_wildcards_api.SECTION}
         # The deliberate uses of the host's hidden idiom: the record of the
         # one-time import of the user's Lobe settings, the record of the
         # one-time default sort of the extra networks (newest created first,

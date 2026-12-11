@@ -27,6 +27,8 @@ import mc_broker
 import mc_gallery_quadrant
 import mc_katex
 import mc_lora_viewer
+import mc_wildcards_api
+import mc_wildcards_fill
 import mc_hint
 import mc_infotext
 import mc_literal_report
@@ -1239,6 +1241,15 @@ try:
         shared.options_section(mc_gallery_quadrant.SECTION, mc_gallery_quadrant.settings(shared)))
 except Exception:
     errors.report("Model Chain: could not register the Gallery Quadrant settings section",
+                  exc_info=True)
+
+# Wildcards: __name__ in a prompt filled from wildcards/name.txt, and the manager
+# of that folder the Settings page draws (mc_wildcards_api).
+try:
+    shared.options_templates.update(
+        shared.options_section(mc_wildcards_api.SECTION, mc_wildcards_api.settings(shared)))
+except Exception:
+    errors.report("Model Chain: could not register the Wildcards settings section",
                   exc_info=True)
 
 # LoRA Details, carried in from the user's standalone extension: the dialog,
@@ -3077,6 +3088,11 @@ class ScriptModelChain(scripts.Script):
         if not self._armed:
             return
 
+        # Wildcards first, so the Stage 2 prompts recorded below are what each
+        # picture was given (mc_wildcards_fill; the wildcards script's own call
+        # then returns at once, and the call never raises).
+        mc_wildcards_fill.fill(p)
+
         # Captured here, while Stage 1's script arguments are live: this is
         # where the user's ImageStitch gallery can still be read, and reading it
         # once means the Stage 2 set cannot drift if the panel changes while the
@@ -4572,6 +4588,10 @@ try:
     # The LoRA viewer's details: a picture and trigger words for each LoRA in
     # the prompt (mc_lora_viewer; the viewer is javascript/model_chain_lora_viewer.js).
     script_callbacks.on_app_started(mc_lora_viewer.install)
+    # The wildcards manager's routes (mc_wildcards_api), and one line at the start
+    # when the Dynamic Prompts extension is enabled too, since both fill wildcards.
+    script_callbacks.on_app_started(mc_wildcards_api.install)
+    script_callbacks.on_app_started(mc_wildcards_api.note_dynamic_prompts)
     # The vendored KaTeX, for the Forge Assistant's panel to typeset math with
     # the same version LLM Studio's Chatbot uses (mc_katex; vendor/katex).
     script_callbacks.on_app_started(mc_katex.install)
