@@ -5104,6 +5104,8 @@ short guide with a box to find a topic, and answers to common questions.
    - For an edit, or a video from a picture, attach the picture with the
      paperclip, hold one the conversation already has (a long press, or a right
      click), or name it (`@image.3`).
+   - Name one of your wildcards: `@wildcard.kangles` gives the model a line of
+     it, and `.before` or `.after` puts one round the prompt.
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
    stops a run and **Again** runs it once more on the same card: swipe it left
@@ -5111,10 +5113,12 @@ short guide with a box to find a topic, and answers to common questions.
    save it as the gallery's two buttons do. Double tap a picture or a video to
    see it full screen, and double tap again to leave. The cards are in the Forge
    Assistant's panel and the WanGP studio too.
-5. **Two switches over the conversation.**
+5. **Switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
    - **Pin:** one macro, used for every message in the thread.
+   - **BBox:** Krea 2 and MOSS-Image macros are called with a layout, a box for
+     each person, thing or text in the picture.
 6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
    from here.
 7. **More at once.** **Batch size** and **Batch count** on the bar make up to
@@ -5145,8 +5149,8 @@ rest is the snapshot's.
 **Negative Literal** in its editor, as Txt2Img has under its prompt. The Positive
 Literal goes in front of the prompt the model writes and the Negative Literal after
 it, exactly as written: the model never sees them and cannot leave them out. Put a
-LoRA's trigger words there, or a `__wildcard__`, which the wildcard extension
-expands at every run. The Negative Literal is not Forge's Negative Prompt: it goes
+LoRA's trigger words there, or a `__wildcard__`, which the Wildcards engine
+draws for every picture (*Wildcards*). The Negative Literal is not Forge's Negative Prompt: it goes
 after the prompt, as the box of that name does. A snapshot starts them from what
 Txt2Img's two Literal boxes hold, and every `__wildcard__` standing on its own in
 the tab's prompt goes to the Negative Literal (one inside brackets, such as
@@ -5156,6 +5160,53 @@ Img2Img, which has no such boxes, they go round the prompt itself. The card show
 them round the prompt it ran. A macro saved before this runs as it always did, with
 what the Literal boxes held when it was taken, which its editor now shows, until
 you edit them ([docs/28 §20](docs/28-conversation-plus.md)).
+
+**@wildcard** (2026-12-11). In a Conversation+ thread a message names a wildcard file
+of the Wildcards folder (*Wildcards*) as `@wildcard.NAME`: the name `__NAME__` would
+use, the file's place in the folder without `.txt` (`@wildcard.angles/kangles`). Type
+`@wildcard.` and the room's @ list offers yours. When the message is sent each name
+draws one line, kept with the message, so every prompt the thread builds reads the same
+line in its place and the conversation stays cached:
+- `@wildcard.kangles`: the line is given to the model where the name stands
+  (*[wildcard kangles: from a low angle]*), the context for that roll whatever the batch
+  size or seed, and the model writes its prompt with it;
+- `@wildcard.kangles.before` and `.after`: a line goes in front of or after the prompt
+  the model writes. The model is told so and does not write it. With **BBox** off that
+  is a `__kangles__` round the prompt, which the Wildcards engine draws for every
+  picture, so a batch of three has three picks. With **BBox** on it is the roll's one
+  line, in a layout's description (below) or round another macro's words. A WanGP
+  macro gets the roll's line.
+
+**Re-roll prompt**, and every run of a count after the first, draws new lines; Again
+keeps its run's, Retry the message's, and an edited message draws new ones. A name the
+folder has no lines for keeps the message from being sent, in a sentence that quotes
+it (*The Wildcards folder has no lines for "@wildcard.kangle".*). Outside Conversation+
+a message is sent as it was typed. A message names up to eight, and `wildcard` is no
+macro's name ([docs/28 §34](docs/28-conversation-plus.md)).
+
+**BBox** (2026-12-11). The bar's **BBox**, after Ask first, is the thread's, off until
+you turn it on. While it is on, a Krea 2 or MOSS-Image macro is called with a layout as
+its prompt -- one line of JSON, the same for both models: the whole picture described,
+what is behind, and a box for each person, thing or text that matters, four whole
+numbers from 0 to 1000 across and down the picture, at most twelve. The model is told
+the shape, and each macro that takes a layout is marked so in its list. The run hands
+the image model a layout of its own:
+- **Krea 2**: the Spatial Layout Txt2Img's editor makes, written by that editor's own
+  composer with its position hints, for new pictures and for edits (Img2Img and
+  ImageStitch);
+- **MOSS-Image**: the layout OpenMOSS documents for MOSS-Image (its guide's *Layout
+  Prompts* and its compiler, Apache-2.0): the boxes in pixels of the run's own size,
+  from the picture's centre, top and left before bottom and right (`yxyx`). OpenMOSS
+  calls layouts experimental and for text to image only, so a MOSS-Image edit macro is
+  called with words.
+
+A macro's literals and the roll's `.before` / `.after` lines go into the layout's
+description word for word. For that run the Literal boxes are left empty, Creative Mode,
+Spatial Layout and Neutralize are off (the layout is the prompt already), and so is
+Forge's *Remove Comments from Prompts*, which would read a `#` in a description as a
+comment. A call whose prompt is not a layout runs as words, and its card says so. Again
+keeps its run's BBox, and Re-roll prompt writes in the shape the switch asks for now
+([docs/28 §33](docs/28-conversation-plus.md)).
 
 **Settings the model may change.** None, until you tick one. A macro runs at
 the settings it was saved with: the model writes its prompt and gives it a

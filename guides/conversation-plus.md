@@ -113,6 +113,9 @@ many of its LoRAs are scheduled.
 - **Ask first:** a macro the model picks waits for you. Change its prompt if you
   like, then press **Run**, or **Not now** to skip it.
 - **Pin:** one macro used for every message in this thread.
+- **BBox:** Krea 2 and MOSS-Image macros get a layout. The model gives each
+  person, thing or word in the picture a box, and the picture follows it.
+  MOSS-Image does this for new pictures only.
 - **Batch** (size × count): how many pictures each Forge macro makes, up to
   10 × 10. WanGP makes one video a run.
 - A count above 1 makes that many runs, all on one card. The first uses the
@@ -182,6 +185,21 @@ Each macro that runs is a card under the reply.
 - A video goes on its own, never with pictures.
 - A picture a macro made brings its prompt along, so the model knows how it was
   made.
+
+## Wildcards in your message
+
+A wildcard is a text file of lines in the **Wildcards** folder. Type
+`@wildcard.` for a list of yours.
+
+- `@wildcard.kangles`: one line is picked when you send. The model reads it and
+  uses it in the prompt it writes.
+- `@wildcard.kangles.before` puts a line in front of the prompt, and
+  `@wildcard.kangles.after` puts one at the end. The model doesn't write these.
+- With **BBox** off, each picture gets a line of its own. With **BBox** on, one
+  line goes into the layout's description for the whole run.
+- **Re-roll prompt**, and each run of a count after the first, picks new lines.
+  **Again** keeps the lines it had.
+- A wildcard with no lines stops your message, and says which one.
 
 ## Videos
 
@@ -267,6 +285,11 @@ Update both ModelSwitchRefiner and Mini Paint NEO, then restart Forge.
 
 It may change only ticked settings, and only when you ask. Untick it in the
 macro's **Settings** list.
+
+### My @wildcard was refused.
+
+The **Wildcards** folder has no lines for that name. The name is the file's
+place in the folder, without `.txt`: `@wildcard.angles/kangles`.
 
 ### A WanGP macro won't save or run.
 

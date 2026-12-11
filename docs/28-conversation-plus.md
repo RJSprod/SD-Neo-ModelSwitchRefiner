@@ -55,6 +55,8 @@ short guide with a box to find a topic, and answers to common questions.
      `@krea.portrait a fox asleep in the snow`.
    - For an edit, or a video from a picture, attach the picture with the
      paperclip, or name one the conversation already has (`@image.3`).
+   - Name one of your wildcards: `@wildcard.kangles` gives the model a line of
+     it, and `.before` or `.after` puts one round the prompt (§34).
 4. **Watch the cards.** Each macro the reply runs is a card under it, with
    Forge's progress and live preview, then the picture or the video. **Cancel**
    stops a run and **Again** runs it once more on the same card: swipe it left
@@ -63,10 +65,12 @@ short guide with a box to find a topic, and answers to common questions.
    see it full screen, and double tap again to leave. The cards are in the Forge
    Assistant's panel and the WanGP studio too. A reply that made nothing,
    though you asked for something, says why where its cards would be.
-5. **Two switches over the conversation.**
+5. **Switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
    - **Pin:** one macro, used for every message in the thread.
+   - **BBox:** Krea 2 and MOSS-Image macros are called with a layout, a box for
+     each person, thing or text in the picture (§33).
 6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
    from here.
 
@@ -1934,3 +1938,182 @@ revision, a redraw in the same moment, a redraw under the reader's hand, and a f
 outlasts the hand's moment), and the checks of §19 and §21, which turn a card to one run
 at a time first where they are about it (`one_at_a_time` in
 `tests/test_plus_versions_page.py`).
+
+## 33. BBox: a layout for Krea 2 and MOSS-Image (2026-12-11)
+
+> "We have BBOX for krea 2 already, and need to recreate the moss bbox from the repo
+> reference. ... I want to start both MOSS and KREA 2 for the same PR, so the PR should
+> contain both."
+
+**BBox** is the room's third switch, after Ask first: the thread's, kept with its other
+choices in `plus-threads.json` (`mc_plus.state`'s `bbox`, `set_state(bbox=)`, the thread
+route's `bbox`), off until turned on, carried by a branch and forgotten with the thread.
+While it is on, a Krea 2 or MOSS-Image macro that takes a layout is called with one as its
+prompt (`mc_plus_layout.py`).
+
+**Which macros take one** (`LAYOUT_KINDS`, `takes_layout`): Krea 2's new image and edit
+macros -- Img2Img, and Txt2Img with ImageStitch, as Txt2Img's Spatial Layout works beside
+ImageStitch -- and MOSS-Image's new image macros alone: OpenMOSS's guide calls layouts
+"experimental and text to image only", so a MOSS-Image edit macro is called with words.
+Every other macro is called as before.
+
+**What the model writes.** One line of JSON, the same for both models, which is all the
+model has to learn:
+
+```
+{"caption": "the whole picture: subject, setting, style, light and camera",
+ "background": "what is behind",
+ "items": [{"label": "character", "caption": "who or what is in this box, and how they look",
+            "box": [left, top, right, bottom]}]}
+```
+
+-- each box four whole numbers from 0 to 1000 across and down the picture; `label` one of
+object, character and text, a text item with `text`, the exact words to show; at most
+twelve items, which may overlap. While BBox is on the thread's note ends with `NOTE`
+(`[Layouts]`, the shape and the rule for boxes), and each macro that takes one is marked
+*layout* in the list of macros (`kind_line(..., layouts=True)`); the note is the same for
+every message while the switch is, so the cache's front stays. A macro the model picks
+itself has its prompt refined by its guide (§5): then the refine pass asks for the layout,
+the JSON alone (`refine_instruction(..., layout=True)`, `REFINE`).
+
+**What is read** (`read`): the first JSON object in what the call carried -- in a code
+fence, or between its first `{` and the `}` that closes it, a trailing comma forgiven
+once. A box is clamped to 0--1000, its edges put in order, and kept only with an area; a
+label is read leniently (*person* is a character, *title* a text, an unknown word an
+object), a text box without its words is an object, an item that says nothing is left
+out. A caption alone is a layout without boxes, boxes alone describe the whole. A prompt
+with no such object is no layout: the run goes on with its words, and the card says *Its
+prompt was not a layout, so it ran as words.*
+
+**What the image model is given** (`prompt_for`):
+
+- **Krea 2:** the Spatial Layout Txt2Img's editor makes, written by that editor's own
+  parser and composer (`prompt_master.krea.spatial`'s `parse` and `compose`, direct, its
+  position hints on), so a layout from Conversation+ is the editor's JSON, regions and
+  all.
+- **MOSS-Image:** the model-facing layout OpenMOSS documents for MOSS-Image -- its guide's
+  *Layout Prompts* and its `compile_prompt.py`, both Apache-2.0, read and written again
+  here; nothing of eduardoabreu81's AGPL extension was read into this code. Each box in
+  pixels of the run's own size, the canvas's centre as the origin, `yxyx`: a fractional
+  edge enclosed -- top and left floored, bottom and right raised, each after rounding to
+  nine places -- before half the canvas is taken off (`moss_box`; the guide's own example,
+  [176,224,800,864] on 1536×1024, gives [-288,-592,352,32]). Written compactly, the keys
+  in the guide's order: `{"summary": {"caption"}, "items": [{label, caption, text?,
+  bbox}], "bbox_coord_space": "abs_centralized", "bbox_format": "yxyx"}`; the background
+  is said in the summary's caption (*… . Background: …*). The run's size is the call's,
+  else the macro's own (`mc_plus_forge.run_size`, from its snapshot as Generate lays it
+  out), else 1024 square.
+
+Both text encoders read a prompt with its weights off (`disable_weights=True`, no
+emphasis), so the JSON's brackets reach the model as written.
+
+**The description.** A macro's Positive and Negative Literal (§20) and the roll's
+`.before` and `.after` lines (§34) go into the layout's caption, word for word and in that
+order -- the Positive Literal, the lines in front, the caption, the lines after, the
+Negative Literal (`described`) -- never round the JSON, where they would make it no
+layout.
+
+**The run** (`mc_plus_jobs._for_forge`, `layout_for`): a layout's run hands Forge the
+layout as the prompt with the Literal boxes empty, the Krea hook's three switches --
+Creative Mode, Spatial Layout, Neutralize -- off for that run alone (`KREA_SWITCHES`,
+`prepared(..., layout=True)`), since the layout is the prompt already, and Forge's *Remove
+Comments from Prompts* off for it (`COMMENTS_OPTION` among the run's own settings), which
+would read a `#` in a description as a comment and cut the JSON. The job records
+`layout`, and the log says `Conversation+ macro @NAME runs a layout`. A job keeps the
+switch it was made under (`bbox`): Again runs as its run ran, and Re-roll prompt -- and
+every run of a count after the first -- writes in the shape the switch asks for now.
+
+Checks: `tests/test_plus_layout.py` (MOSS-Image's boxes against the guide's own example
+and the guide's rule for every edge, its layout as the guide writes it, Krea 2's as the
+editor's own composer writes it, what the model wrote read leniently, the description's
+order, which macros take one, what the model is asked), `tests/test_plus_layout_forge.py`
+(the Krea hook's stages off for a layout alone, a run's size its snapshot's own, the ids
+the hook's), `tests/test_plus_wildcards_conversation.py` (`TestARunWithBBoxOn`,
+`TestTheRefinePass`) and `tests/test_plus_wildcards_page.py` (the switch, the thread it
+follows, held while its answer is on its way).
+
+## 34. @wildcard: a line of yours, drawn once a roll (2026-12-11)
+
+> "I need the ability to specify the wildcard in my reply / prompt. I'm thinking, we need
+> a new syntax, something like @wildcard ... When BBOX is off, i want the wildcard to be
+> applied the saem way as now. So a batch size 3, create 3 images, with 3 different
+> wildcard selections. But when BBOX is on, its just one wildcard selection as input ...
+> a re-roll should mean new wildcard when bbox is on."
+
+> "With bbox off, @wildcard.kangles than it should be treated as context for that single
+> roll (regardless of batch size or seed). Just select one wildcard and insert it into
+> context before the model generates its prompt. If i instead do
+> @wildcard.kangles.before, or @wildcard.kangles.after, it is applied before or after the
+> generated prompt."
+
+**The names** (`mc_plus.wildcard_refs`): `@wildcard.NAME`, `@wildcard.NAME.before` and
+`@wildcard.NAME.after` in a message of yours, `NAME` as `__NAME__` writes it -- the file's
+place in the Wildcards folder without `.txt`, `/` between folders -- its case kept, a
+sentence's full stop no part of it, up to eight a message (`MAX_WILDCARDS`). `wildcard` is
+reserved, so no macro is called `wildcard` or `wildcard.anything` (`RESERVED` in both
+modules). They are Conversation+'s: a thread that is not Conversation+, and that the
+message does not make one (`becomes_plus`), sends `@wildcard` as typed and draws nothing.
+
+**Drawn once, when the message is sent** (`drawn_for`, from a new seed; `draw_wildcards`
+draws a line as the engine draws `__NAME__`, `mc_wildcards.Library.draw`, a line's own
+wildcards included), and kept with the message (`Message.drawn`: `{name, place, line}`,
+at most eight, a line at most 2,000 characters; written only when there is one). So every
+prompt the thread builds reads the same line in the name's place, and the conversation
+stays cached. A message kept before there were wildcards, or one whose names no longer
+match the lines it kept, draws from its own words' seed (CRC-32 of its words, the numbers
+a Conversation+ thread puts in front of them taken off), the same at every reading
+(`_drawn_of`). A branch keeps a message's lines; an edited message draws new ones in its
+branch (`_branch_from(edit=)`); Regenerate and Retry keep the message's.
+
+**Refused at Send** when the Wildcards folder has no lines for a name, in a Conversation+
+thread or one the message makes one, from Conversation+'s room as from anywhere else:
+*The Wildcards folder has no lines for "@wildcard.kangle".* (`wildcard_refusal`) -- the
+name quoted, so the log leaves it out.
+
+**What the model reads** (`drawn_history`, `with_wildcards`, `wildcard_words`): each name
+in its place in every prompt the thread builds, a copy only -- the thread's own messages
+are never changed, and only your messages are read for names:
+
+| In your message | The model reads |
+|---|---|
+| `@wildcard.kangles` | `[wildcard kangles: from a low angle]` |
+| `.before` / `.after`, BBox off | `[wildcard kangles: a line of it is put in front of your prompt for you, a new one for each picture, such as: from a low angle]` |
+| `.before` / `.after`, BBox on | `[wildcard kangles, put in front of your caption for you: from a low angle]` |
+| a name with no lines | `[wildcard kangles: it has no lines]` |
+
+The thread's note says what such a line is and that the model does not write it again or
+contradict it (`plus_note`); it is in every Conversation+ thread's note, so it never moves
+the cache's front. A macro that runs with your words as its draft -- named, pinned, fixed
+-- has each bare name's line where the name stood and the placed names taken out
+(`spoken`).
+
+**At the run** (`mc_plus_jobs._for_forge`), the job's own lines (`wildcards`, given by the
+reply's plan):
+
+- **a bare name** goes nowhere of itself: the model wrote its prompt with the line;
+- **`.before` / `.after`, BBox off:** a `__NAME__` in front of or after the model's prompt
+  (`_tokens`), which the Wildcards engine draws for every picture -- a batch of three,
+  three picks, each picture's from its own seed as Dynamic Prompts draws them. With the
+  engine off (Settings → Model Chain: Wildcards, `_engine_draws`) the roll's lines go in;
+- **`.before` / `.after`, BBox on:** the roll's one line, in the layout's description for a
+  layout (§33), joined by commas round the words for any other macro (`_joined`);
+- **a WanGP macro:** the roll's lines round its prompt, since WanGP has no wildcard engine.
+
+**A roll draws new lines** (`redrawn`, from a new seed): Re-roll prompt (§24) and every run
+of a count after the first (§27) -- each writes its prompt from the conversation with the
+new lines in your message's place (`plus_request(..., draws=)`, `_sent`'s `draws`), puts
+the new line in a draft where the old one stood (`redraft`), and keeps them on the job.
+Again keeps its job's lines.
+
+**The @ list** (`forge_assistant_plus.js`): `@wildcard.` offers the Wildcards folder's
+names (`GET …/plus/wildcards`, at most 2,000), those that start with what follows the dot
+before those that hold it, and an exact name its `.before` and `.after`; the word
+`wildcard.` is offered with the macros, after them, for a query it begins. The names are
+asked for again once fifteen seconds have passed (`CATALOG_FRESH_MS`), so a file added
+since is offered.
+
+Checks: `tests/test_plus_wildcards.py` (what a message names, a draw, what the model reads,
+a macro's draft, a refused Send, the plan's lines, the switch, the note, the message's own
+lines, the routes), `tests/test_plus_wildcards_conversation.py` (a message's lines through
+the conversation, a run with BBox off and on, a roll, the refine pass) and
+`tests/test_plus_wildcards_page.py` (the @ list's names, their order and their freshness).

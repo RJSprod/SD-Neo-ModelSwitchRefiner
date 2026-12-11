@@ -37,7 +37,7 @@ SOURCES = {
 LABELS = (
     # Where Conversation+ is, and the room's head and bar.
     ("studio", "☰"), ("studio", "Conversation+"), ("room", "New thread"), ("room", "Macros…"),
-    ("room", "Learn"), ("room", "Ask first"), ("room", "Pin"), ("room", "Batch"),
+    ("room", "Learn"), ("room", "Ask first"), ("room", "Pin"), ("room", "Batch"), ("room", "BBox"),
     # Making and changing a macro.
     ("room", "Snapshot as macro"), ("room", "Save macro"), ("room", "New from"), ("room", "Edit"),
     ("room", "Delete"), ("room", "Retake snapshot"), ("room", "Name"), ("room", "About"),
@@ -213,3 +213,29 @@ class TestWhatTheGuideSays:
                      if sentence.strip()]
         longest = max(sentences, key=lambda sentence: len(sentence.split()))
         assert len(longest.split()) <= 25, longest
+
+
+class TestWildcardsAndLayouts:
+    """@wildcard and BBox (docs/28 §33 and §34), in the words the room and the server use."""
+
+    def test_it_says_how_to_name_a_wildcard_and_where_its_line_goes(self):
+        for words in ("`@wildcard.`", "`@wildcard.kangles`", "`@wildcard.kangles.before`",
+                      "`@wildcard.kangles.after`", "**Wildcards** folder", "each picture gets a line of its own",
+                      "one line goes into the layout's description", "picks new lines",
+                      "**Again** keeps the lines it had", "MOSS-Image does this for new pictures only"):
+            assert words in FLAT, words
+
+    def test_the_names_it_gives_are_ones_a_message_is_read_by(self):
+        import mc_plus
+
+        refs = mc_plus.wildcard_refs("`@wildcard.kangles` `@wildcard.kangles.before` "
+                                     "`@wildcard.kangles.after` `@wildcard.angles/kangles`")
+        assert [(ref["name"], ref["place"]) for ref in refs] == [
+            ("kangles", ""), ("kangles", "before"), ("kangles", "after"), ("angles/kangles", "")]
+
+    def test_the_layout_kinds_it_names_are_the_ones_a_layout_is_written_for(self):
+        import mc_plus_layout as layout
+
+        assert layout.LAYOUT_KINDS == {layout.KREA2: (layout.IMAGE, layout.EDIT), layout.MOSS: (layout.IMAGE,)}
+        assert "@wildcard." in decoded(SOURCES["room"]), "the room offers the wildcards after @wildcard."
+
