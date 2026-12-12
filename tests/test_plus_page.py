@@ -979,6 +979,8 @@ def test_snapshot_presses_the_capture_and_saves_the_form(page):
                       "size": {"width": 1024, "height": 1024, "mode": "fixed"},
                       "loras": [{"name": "fluffy", "weight": 0.7}],
                       "editable": [], "guide": "Krea's guide.",
+                      # The recommended sizes unticked: none (this answer offers none).
+                      "sizes_off": [],
                       # A Forge macro's literals: none in this snapshot's answer.
                       "literals": {"positive": "", "negative": ""}}]
     assert page.evaluate("document.querySelector('.mc-sheet-plus')") is None

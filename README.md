@@ -5290,14 +5290,22 @@ at -0.5, added to @krea.photo for this conversation]* and never writes one into 
 card says *LoRAs from this conversation: …* ([docs/28 §38](docs/28-conversation-plus.md)).
 
 **@NAME.update** (2026-12-11: "If i type "@krea.photo.update" that should update the macro
-to the last run ... The confirmation message should just show up as a quick status").
-`@krea.photo.update`, alone in a message, saves the LoRAs of that macro's last run in this
-thread into the macro -- or, when it has not run here, the LoRAs the thread adds to it over
-its own -- and spends the thread's additions: the next run is the macro as saved. Nothing
-is sent to the model; what was saved is said on the status line under the conversation,
-in the room, the Forge Assistant's panel and the WanGP studio. With other words beside it
-the message is refused; a name that is no macro's is words, and is sent as such. A macro
-of a file's settings is the thread's and cannot be saved ([docs/28 §39](docs/28-conversation-plus.md)).
+to the last run ... The confirmation message should just show up as a quick status"; and
+2026-12-12: "all of the settings should be capable of being recorded as default by
+.update"). `@krea.photo.update`, alone in a message, saves that macro's last run in this
+thread into the macro: the size its call asked for, its LoRAs (a Forge macro's, the ones the
+thread added among them), every other setting the call changed, and the seed only when the
+call asked to keep one -- the seed the run used, or after `seed="new"` a new one each run
+again. A Forge macro that has not run here saves the LoRAs the thread adds to it over its
+own. A WanGP macro is saved the same way, its LoRAs left as they are. The thread's
+additions are spent: the next run is the macro as saved, and the saved settings show in
+its Settings list marked *(saved)* until **Retake snapshot** clears them. Nothing is sent
+to the model; what was saved is said on the status line under the conversation (*@krea.photo
+keeps 1344x768, steps 40, seed 2210483 and 2 LoRAs now: …*), in the room, the Forge
+Assistant's panel and the WanGP studio; a run at the macro's own settings has nothing to
+save, and says so. With other words beside it the message is refused; a name that is no
+macro's is words, and is sent as such. A macro of a file's settings is the thread's and
+cannot be saved ([docs/28 §39 and §51](docs/28-conversation-plus.md)).
 
 **Pasting a file** (2026-12-11: "i need the ability to copy and paste files into the reply
 box if they have accepted file types"). A PNG, JPEG or WebP picture, or a video, pasted
@@ -5335,19 +5343,64 @@ comment. A call whose prompt is not a layout runs as words, and its card says so
 keeps its run's BBox, and Re-roll prompt writes in the shape the switch asks for now
 ([docs/28 §33](docs/28-conversation-plus.md)).
 
-**Settings the model may change.** None, until you tick one. A macro runs at
-the settings it was saved with: the model writes its prompt and gives it a
-picture, its LoRAs are the ones in its editor, and nothing else changes. Each
-setting in the list has a tick; a ticked one the model may change, but only when
-you ask in a message ("use 40 steps", "try DPM++ 2M", "seed 1234"). A macro's
+**Settings the model may change.** The size and the seed, until you untick
+them (2026-12-12), and every other setting once you tick it. A macro runs at the
+settings it was saved with: the model writes its prompt and gives it a picture,
+its LoRAs are the ones in its editor, and nothing else changes. Each setting in
+the list has a tick; a ticked one the model may change, but only when you ask in
+a message ("use 40 steps", "try DPM++ 2M", "wider", "same seed"). A macro's
 checkpoint and its VAE/TE can never be ticked. The model puts a change in its
 call (`<macro name="krea.portrait" steps="40">...</macro>`); a value the setting
 cannot take runs as the macro has it, and the card says so. A setting the model
 writes that is not ticked is left out of the saved reply, so it is not read back
 and written again, and the card says the macro ran as it has it. The card says
 what a run changed (*Changed: steps 40 · sampler DPM++ 2M*), and **Again** keeps
-it while the setting stays ticked. A Forge macro makes a new seed every run,
-whatever seed its snapshot had, unless seed is ticked and you ask for one.
+it while the setting stays ticked. The size and the seed are on a line of their
+own under it (*1344×768 · 16:9 · seed 2210483*).
+
+**Sizes** (2026-12-12: "the resolution needs to be based on what the generator
+deeme acceptable ... from that list of allowable, our LLM should be left to
+decide from whast is recommmended... which is a subset table"). Every macro has
+two tables. **Allowed** -- nothing else ever runs: a Forge macro's, what its
+tab's Width and Height sliders take (64 to 4096 a side on Txt2Img, 64 to 2048 on
+Img2Img, in steps of Settings → Resolution Step, 64 unless you changed it), read
+off the sliders at each run; a WanGP macro's, the sizes WanGP's own Resolution
+list offers for its model, which Mini Paint NEO's bridge 1.24.0 hands over with
+the snapshot. **Recommended** -- what the model is told and picks from: a Forge
+macro's, nine shapes (1:1, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16, 21:9, 9:21) at 1, 1.5
+and 2 megapixels on the sliders' steps -- MOSS-Image's own recommendation, and
+Krea 2's until it says otherwise -- 27 sizes at Forge's default step; a WanGP
+macro's, the sizes of its list WanGP itself calls recommended. The macro's editor
+lists them under **Sizes it may choose**, each with a tick, all ticked at first;
+untick one to keep the model off it, and every one to keep the macro's size. The
+model is told the ticked ones by area and picks by what you ask -- bigger,
+smaller, wider, taller, portrait, 16:9 -- from the size the macro made last here,
+which the line after its call says; given numbers ("1920x1080"), it may write
+them. A size the generator cannot make runs at the nearest one it can, and the
+card says so (*1000x777 is not a size Forge's sliders take (64 to 4096, in steps
+of 64): it ran at 1024x768.*); WanGP's nearest is found as WanGP finds it, the
+nearest group of its list, then shape, then area. A size set by hand in the editor
+is refused with the nearest one the generator takes. A WanGP macro taken before
+the bridge said its sizes offers none until **Retake snapshot**, and runs at its
+own size ([docs/28 §49](docs/28-conversation-plus.md)).
+
+**Seeds** (2026-12-12: "also, let the model choose to fix the seed"). Every run's
+seed is drawn by Conversation+ (0 to 999999999, which Forge and WanGP both take)
+and recorded: each picture and video keeps its own -- a batch's one more each --
+and the card and the line the model reads after its call say them. The model
+keeps one when you ask, with `seed="same"` (this macro's last seed in the
+thread), `seed="@image.3"` (that picture's), `seed="new"`, or a number; a seed
+asked for that cannot be had becomes a new one, said on the card. A macro keeps a
+seed that `@NAME.update` saved, and a WanGP macro the seed its snapshot holds
+unless it is -1; a Forge macro's snapshot seed was never used by its runs.
+**Again** always draws a new seed; **Re-roll prompt** keeps the seed the call asked
+for or the macro keeps ([docs/28 §50](docs/28-conversation-plus.md)).
+
+**The Last line** (2026-12-12: "lets find a way to just have a last media
+resolution printed in the learn menu, like an extra row in the top bar"). Under
+the room's bar, *Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo*: the newest
+picture or video a macro made in the open thread, hidden until one has, and in
+Learn's conversation ([docs/28 §52](docs/28-conversation-plus.md)).
 
 The first build of this list ticked some settings on every new macro by itself
 -- a Forge macro's size, steps, CFG scale, distilled CFG, sampler, schedule
@@ -5356,7 +5409,12 @@ steps, guidance, frames and negative prompt -- and a MOSS-Image macro's call ran
 at 20 steps where its snapshot said 12. The first time this build reads your
 macros it clears those ticks from every macro whose ticks are still exactly
 those; ticks you chose are kept. The log says so once: *Conversation+: the
-settings ticked for the model by default were cleared from 1 macro*.
+settings ticked for the model by default were cleared from 1 macro*. Since
+2026-12-12 the size and the seed are ticked on every macro, new and old: the
+first time this build reads your macros it ticks both on every macro whose
+settings have them, once, and says so (*Conversation+: size and seed are ticked
+for the model on 4 macros now; untick either on a macro to keep it as the macro
+has it*); one you untick after stays unticked.
 
 **Retake snapshot** (in a macro's editor) takes the tab's settings again as the
 tab is now and saves them, keeping everything else of the macro and the ticks it

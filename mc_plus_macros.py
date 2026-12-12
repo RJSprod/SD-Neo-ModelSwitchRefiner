@@ -76,7 +76,7 @@ from pathlib import Path
 logger = logging.getLogger("model_chain")
 
 FILE_NAME = "plus-macros.json"
-SCHEMA = 2
+SCHEMA = 3
 """The macros file's form. 2 since 2026-12-09: no setting is ticked for the model unless the
 user ticks it. A file of 1 is read with :data:`FIRST_TICKS` cleared from it, once."""
 
@@ -141,6 +141,14 @@ FIRST_TICKS = {
 """What the first build ticked for the model to change on every new macro, where its sheet
 had them: Forge's tabs, and WanGP. Never the user's choice, and no longer anyone's: a macro
 whose ticks in a file of schema 1 are still exactly these is read with none (:func:`_read`)."""
+DEFAULT_TICKS = ("size", "seed")
+"""What every macro lets the model change until the user unticks it: its size, one of the
+sizes its generator allows, and its seed (2026-12-12: "lets unlock the ability to set
+resolution ... let the model choose to fix the seed"). Every other setting needs the
+user's tick (2026-12-09: "I didn't enable that yet"). A file of schema 2 or before is read
+with both ticked on every macro that has them, once (:func:`_tick_size_and_seed`)."""
+SEED_ROW_TOP = 4294967294
+MAX_SAVED = 40
 WANGP_LEFT_OUT = ("prompt", "activated_loras", "loras_multipliers", "model_type", "base_model_type",
                   "model_filename", "type", "settings_version", "state", "mode", "lset_name",
                   "client_id", "resolution")
@@ -279,8 +287,11 @@ def _read() -> dict:
         record = _normalized(raw)
         if record is not None:
             found.append(record)
-    if data.get("schema") == 1:
+    schema = data.get("schema")
+    if schema == 1:
         _untick(found)
+    if schema in (1, 2):
+        _tick_size_and_seed(found)
     return {"schema": SCHEMA, "macros": found}
 
 
@@ -309,6 +320,38 @@ def _untick(found: list) -> None:
         logger.info("Model Chain: Conversation+: the settings ticked for the model by default "
                     "were cleared from %d macro%s; a macro runs at its own settings until you "
                     "tick one", cleared, "" if cleared == 1 else "s")
+
+
+def _tick_size_and_seed(found: list) -> None:
+    """A file of schema 2 or before read for the first time: size and seed ticked on every
+    macro whose sheet has them (:data:`DEFAULT_TICKS`), and the file written again as it
+    now reads, so this happens once and a tick taken off later stays off."""
+    global _rewrite_failed
+    ticked = 0
+    for record in found:
+        before = list(record["editable"])
+        record["editable"] = _clean_editable(list(before) + list(DEFAULT_TICKS), record["sheet"])
+        if record["editable"] != before:
+            ticked += 1
+    if _rewrite_failed:
+        return
+    with _lock:
+        try:
+            _write({"macros": found})
+        except Exception:
+            _rewrite_failed = True
+            logger.warning("Model Chain: Conversation+'s macros could not be written again in "
+                           "their new form; they are read that way until they are saved")
+            return
+    if ticked:
+        logger.info("Model Chain: Conversation+: size and seed are ticked for the model on %d "
+                    "macro%s now; untick either on a macro to keep it as the macro has it",
+                    ticked, "" if ticked == 1 else "s")
+
+
+def default_ticks(sheet: list) -> list:
+    """What a new macro lets the model change: :data:`DEFAULT_TICKS`, where its sheet has them."""
+    return _clean_editable(list(DEFAULT_TICKS), _clean_sheet(sheet))
 
 
 def _write(data: dict) -> None:
@@ -540,6 +583,20 @@ def _clean_sheet(raw) -> list:
     return rows
 
 
+def allowed_keys(record: dict) -> set:
+    """The settings a call may change on ``record``: those ticked, its size only while one of
+    its recommended sizes is ticked too -- with every size unticked, a call's size is the
+    macro's, as with Size unticked. A WanGP macro whose sizes WanGP has not said keeps a
+    call's size, so its card can say why it ran at its own (``mc_plus_size.UNKNOWN``)."""
+    import mc_plus_size
+
+    allowed = set(record.get("editable") or [])
+    if "size" in allowed and not mc_plus_size.offered(record) and not (
+            mc_plus_size.is_wangp(record) and mc_plus_size.resolutions_of(record) is None):
+        allowed.discard("size")
+    return allowed
+
+
 def _clean_editable(raw, sheet: list) -> list:
     """The keys of ``sheet`` the model may change: rows that can change, in the sheet's order."""
     wanted = {str(item) for item in raw or [] if isinstance(item, str)} if isinstance(raw, (list, tuple)) else set()
@@ -589,6 +646,8 @@ def read_value(row: dict, value):
     """``value``, as a call wrote it, read as ``row``'s kind of value; :class:`Refused`
     with a sentence for one that is not."""
     kind, key = row["type"], row["key"]
+    if key == "seed" and kind in ("int", "float", "text"):
+        return read_seed(value)
     if kind == "bool":
         if isinstance(value, bool):
             return value
@@ -634,6 +693,24 @@ def read_value(row: dict, value):
     raise Refused(f"{key} is the macro's own and does not change.")
 
 
+def read_seed(value):
+    """A call's ``seed``: a whole number from -1 (a new one) up, or the words ``same``
+    (this macro's last seed in the conversation), ``new`` and ``@image.N`` (the seed that
+    picture was made with), which the run works out (``mc_plus_jobs._seed_for``)."""
+    word = " ".join(str(value).split()).lower()
+    if word in ("same", "new", "random"):
+        return word if word != "random" else "new"
+    if re.match(r"^@image\.\d{1,6}$", word):
+        return word
+    try:
+        number = float(word)
+    except ValueError:
+        raise Refused(f'seed is a number, "same", "new" or @image.N, not {_shown(value)}.')
+    if not math.isfinite(number) or not number.is_integer() or not -1 <= number <= SEED_ROW_TOP:
+        raise Refused(f"seed {_shown(value)} is not a whole number from -1 to {SEED_ROW_TOP}.")
+    return int(number)
+
+
 def changes(record: dict, raw) -> tuple:
     """The settings a call changes, read against ``record``'s sheet: ``(kept, notes)``.
 
@@ -642,7 +719,7 @@ def changes(record: dict, raw) -> tuple:
     word that names no setting of the macro's is no setting the call can mean, and is
     passed over (a model writes ``type="image"`` as readily as ``steps="40"``)."""
     rows = {row["key"]: row for row in record.get("sheet") or []}
-    allowed = set(record.get("editable") or [])
+    allowed = allowed_keys(record)
     kept, notes = {}, []
     if not isinstance(raw, dict):
         return kept, notes
@@ -701,9 +778,90 @@ def _normalized(raw) -> dict | None:
         "sheet": sheet,
         "editable": _clean_editable(raw.get("editable"), sheet),
         "literals": _clean_literals(raw.get("literals")) if target != WANGP else None,
+        # The recommended sizes the user unticked, and WanGP's own list of the sizes its
+        # model takes (Mini Paint NEO's bridge 1.24.0): mc_plus_size.
+        "sizes_off": _clean_sizes_off(raw.get("sizes_off")),
+        "resolutions": _clean_resolutions(raw.get("resolutions")) if target == WANGP else None,
+        # What @NAME.update saved of a run's settings: the macro's own now.
+        "saved": _clean_saved(raw.get("saved"), sheet),
         "created": float(raw.get("created") or 0.0),
         "updated": float(raw.get("updated") or 0.0),
     }
+
+
+def _clean_sizes_off(raw) -> list:
+    import mc_plus_size
+
+    return mc_plus_size.clean_sizes_off(raw)
+
+
+MAX_PRESETS = 80
+
+
+def _clean_resolutions(raw) -> dict | None:
+    """WanGP's list of the sizes a model takes, as Mini Paint NEO's bridge 1.24.0 says it
+    (``{block, locked, max_width, max_height, min_pixels, budget, presets}``), kept as it
+    was said; None for none."""
+    import mc_plus_size
+
+    if not isinstance(raw, dict):
+        return None
+    presets = []
+    for width, height, label, recommended in mc_plus_size.presets_of(raw)[:MAX_PRESETS]:
+        if not (MIN_SIDE <= width <= 8192 and MIN_SIDE <= height <= 8192):
+            continue
+        presets.append({"value": mc_plus_size.text(width, height), "label": _clean_line(label, 40),
+                        "recommended": recommended})
+    if not presets:
+        return None
+
+    def whole(value, default=None):
+        return int(value) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else default
+
+    return {"block": whole(raw.get("block"), 16) or 16, "locked": raw.get("locked") is True,
+            "max_width": whole(raw.get("max_width")), "max_height": whole(raw.get("max_height")),
+            "min_pixels": whole(raw.get("min_pixels"), 0), "budget": whole(raw.get("budget"), 0),
+            "presets": presets}
+
+
+def _clean_saved(raw, sheet: list) -> dict:
+    """What ``@NAME.update`` saved of a run's settings: a value for each of ``sheet``'s
+    rows that can change, read as its kind; the size is the macro's own ``size``."""
+    if not isinstance(raw, dict):
+        return {}
+    rows = {row["key"]: row for row in sheet}
+    kept = {}
+    for key, value in list(raw.items())[:MAX_SAVED]:
+        row = rows.get(str(key))
+        if row is None or row["type"] in ("fixed", "size"):
+            continue
+        try:
+            kept[row["key"]] = read_value(row, value)
+        except Refused:
+            continue
+    if isinstance(kept.get("seed"), str):
+        # Saved as the number it ran with, never as a word.
+        kept.pop("seed")
+    return kept
+
+
+def seed_of(record: dict) -> int | None:
+    """The seed a macro fixes, or None for a new one each run: the one ``@NAME.update``
+    saved (-1 there: a new one), else a WanGP macro's own, its snapshot's (as WanGP ran
+    them before Conversation+ chose seeds). A Forge macro's snapshot holds Forge's Seed box
+    too, which no run has used: Forge's macros have drawn a new seed each run since the
+    first build."""
+    saved = (record.get("saved") or {}).get("seed")
+    if isinstance(saved, int) and not isinstance(saved, bool):
+        return saved if saved >= 0 else None
+    if record.get("target") != WANGP:
+        return None
+    for row in record.get("sheet") or []:
+        if row.get("key") == "seed":
+            value = row.get("value")
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                return value
+    return None
 
 
 # ----------------------------------------------------------------------- reading --
@@ -726,6 +884,19 @@ def public(record: dict) -> dict:
     shown["literals"] = literals_of(record)
     # What Default guide puts back, for each kind it may be changed to.
     shown["default_guides"] = {kind: default_guide(record["family"], kind) for kind in shown["kinds"]}
+    # Its sizes: what its generator allows, and the recommended ones the model picks from
+    # (mc_plus_size), each with its tick.
+    import mc_plus_size
+
+    shown["size_table"] = mc_plus_size.table(record)
+    shown["allowed_sizes"] = mc_plus_size.allowed_words(record)
+    shown["size_limits"] = mc_plus_size.limits(record) if record["target"] != WANGP else None
+    # The sheet as it runs: a value @NAME.update saved shown in its row, marked.
+    saved = record.get("saved") or {}
+    for row in shown.get("sheet") or []:
+        if row.get("key") in saved:
+            row["value"] = saved[row["key"]]
+            row["saved"] = True
     return shown
 
 
@@ -777,10 +948,12 @@ def get(name_or_id: str) -> dict | None:
 def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
               label: str = "", size: dict | None = None, loras: list | None = None,
               sheet: list | None = None, literals: dict | None = None,
-              optional_picture: bool = False, source: str = "") -> dict:
+              optional_picture: bool = False, source: str = "",
+              resolutions: dict | None = None) -> dict:
     """A macro for one thread alone, made of a picture's or a video's own settings by
     ``@object.info`` (:mod:`mc_plus_objects`): checked as a saved one is, never in the
-    user's list of macros, the model writing its prompt, nothing it may change ticked.
+    user's list of macros, the model writing its prompt, its size and its seed the only
+    settings it may change, as on every macro (:data:`DEFAULT_TICKS`).
     ``optional_picture``: a Txt2Img one may be given a picture, which ImageStitch takes as
     a reference; ``source``: the object's name, for what is said of it."""
     if target not in TARGETS or family not in FAMILIES:
@@ -804,8 +977,11 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
         "loras": [],
         "settings": settings,
         "sheet": _clean_sheet(sheet),
-        "editable": [],
+        "editable": default_ticks(sheet or []),
         "literals": None,
+        "sizes_off": [],
+        "resolutions": _clean_resolutions(resolutions) if target == WANGP else None,
+        "saved": {},
         "created": now,
         "updated": now,
         "temporary": True,
@@ -886,6 +1062,8 @@ def _edited(record: dict, changes: dict) -> dict:
         if mode == FIXED and not text.strip():
             raise Refused("A fixed prompt needs its words.")
         changed["prompt"] = {"mode": mode, "text": text}
+    if "resolutions" in changes and changed["target"] == WANGP:
+        changed["resolutions"] = _clean_resolutions(changes.get("resolutions"))
     if "size" in changes:
         if changes.get("size") is None:
             changed["size"] = None
@@ -895,7 +1073,19 @@ def _edited(record: dict, changes: dict) -> dict:
                 raise Refused(f"A size is two whole numbers from {MIN_SIDE} to {MAX_SIDE}.")
             if size["mode"] == SIZE_PICTURE and changed["kind"] not in NEEDS_PICTURE:
                 raise Refused("Only a macro given a picture can take its shape from it.")
+            # A size it has already is kept: one saved before its generator's sizes were
+            # asked, or under another Resolution Step, still runs as it did.
+            if size != record.get("size"):
+                _allowed_size(changed, size)
             changed["size"] = size
+    if "sizes_off" in changes:
+        if not isinstance(changes.get("sizes_off"), list):
+            raise Refused("The sizes the model may not choose are a list.")
+        changed["sizes_off"] = _clean_sizes_off(changes.get("sizes_off"))
+    if "saved" in changes:
+        if not isinstance(changes.get("saved"), dict):
+            raise Refused("A macro's saved settings are a setting and its value each.")
+        changed["saved"] = _clean_saved(changes.get("saved"), changed["sheet"])
     if "editable" in changes:
         raw = changes.get("editable")
         if not isinstance(raw, list):
@@ -919,6 +1109,32 @@ def _edited(record: dict, changes: dict) -> dict:
     if "literals" in changes:
         changed["literals"] = _edited_literals(changed, changes.get("literals"))
     return changed
+
+
+def _allowed_size(record: dict, size: dict) -> None:
+    """Refuses a fixed size the macro's generator would not take (2026-12-12: "the allowed
+    settings are only those i could have set myself in forge neo, and same with video"):
+    with the nearest it would. A size taken from its picture is an area, put on the grid
+    each run; a WanGP macro whose sizes WanGP has not said, or the size its own snapshot
+    ran at, is taken as it is."""
+    import mc_plus_size
+
+    if size["mode"] == SIZE_PICTURE:
+        return
+    own = None
+    for row in record.get("sheet") or []:
+        if row.get("key") == "size":
+            own = mc_plus_size.parse(row.get("value"))
+    if own == (size["width"], size["height"]):
+        return
+    try:
+        width, height, _ = mc_plus_size.fit(record, size["width"], size["height"])
+    except mc_plus_size.Unknown:
+        return
+    if (width, height) != (size["width"], size["height"]):
+        where = "WanGP offers for this model" if record["target"] == WANGP else "Forge's sliders take"
+        raise Refused(f"{size['width']}x{size['height']} is not a size {where}: the nearest is "
+                      f"{width}x{height}.")
 
 
 def _edited_literals(record: dict, raw) -> dict | None:
@@ -948,11 +1164,14 @@ def _edited_literals(record: dict, raw) -> dict | None:
 def create(*, target: str, family: str, kind: str, name: str, settings: dict, label: str = "",
            guide: str | None = None, prompt: dict | None = None, size: dict | None = None,
            loras: list | None = None, stitch: bool = False, sheet: list | None = None,
-           editable: list | None = None, literals: dict | None = None) -> dict:
+           editable: list | None = None, literals: dict | None = None,
+           resolutions: dict | None = None, sizes_off: list | None = None) -> dict:
     """Save a new macro from a snapshot. Raises :class:`Refused` with a sentence.
-    ``editable`` None lets the model change none of its settings: a new macro runs at its
-    own until the user ticks one. ``literals``: a Forge macro's own Positive and Negative
-    Literal; None leaves its runs to what Txt2Img's Literal boxes held in the snapshot."""
+    ``editable`` None lets the model change its size and its seed alone
+    (:data:`DEFAULT_TICKS`): a new macro runs at its own settings otherwise, until the user
+    ticks one. ``literals``: a Forge macro's own Positive and Negative Literal; None leaves
+    its runs to what Txt2Img's Literal boxes held in the snapshot. ``resolutions``: WanGP's
+    list of the sizes a WanGP macro's model takes (Mini Paint NEO's bridge 1.24.0)."""
     if target not in TARGETS:
         raise Refused("A macro is made on Txt2Img, Img2Img or WanGP.")
     if family not in FAMILIES:
@@ -987,10 +1206,14 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
             "sheet": _clean_sheet(sheet),
             "editable": [],
             "literals": None,
+            "sizes_off": [],
+            "resolutions": _clean_resolutions(resolutions) if target == WANGP else None,
+            "saved": {},
             "created": now,
             "updated": now,
         }
-        record["editable"] = _clean_editable(editable, record["sheet"])
+        record["editable"] = (default_ticks(record["sheet"]) if editable is None
+                              else _clean_editable(editable, record["sheet"]))
         record["name"] = _check_name(name, data["macros"])
         changes = {"label": label}
         if guide is not None:
@@ -1003,6 +1226,8 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
             changes["loras"] = loras
         if literals is not None:
             changes["literals"] = literals
+        if sizes_off is not None:
+            changes["sizes_off"] = sizes_off
         record = _edited(record, changes)
         data["macros"].append(record)
         _write(data)
@@ -1035,10 +1260,13 @@ def update(macro_id: str, changes: dict) -> dict:
 
 
 def retake(macro_id: str, *, target: str, family: str, settings: dict, sheet: list,
-           stitch: bool = False) -> dict:
+           stitch: bool = False, resolutions: dict | None = None) -> dict:
     """Put a new snapshot's settings in a macro, keeping everything else of it: its name,
-    guide, prompt, size, LoRAs, literals, and the settings the model may change that the new
-    sheet still has. The snapshot must be of the macro's tab and model family."""
+    guide, prompt, size, LoRAs, literals, the sizes unticked, and the settings the model may
+    change that the new sheet still has. What ``@NAME.update`` saved of a run's settings
+    goes: the tab's settings now are the macro's. A WanGP macro takes WanGP's list of its
+    model's sizes again (``resolutions``). The snapshot must be of the macro's tab and
+    model family."""
     if not isinstance(settings, dict) or not settings:
         raise Refused("The snapshot holds no settings. Take it again.")
     with _lock:
@@ -1064,6 +1292,9 @@ def retake(macro_id: str, *, target: str, family: str, settings: dict, sheet: li
             changed["settings"] = settings
             changed["sheet"] = _clean_sheet(sheet)
             changed["editable"] = _clean_editable(record["editable"], changed["sheet"])
+            changed["saved"] = {}
+            if target == WANGP:
+                changed["resolutions"] = _clean_resolutions(resolutions)
             changed["updated"] = time.time()
             data["macros"][at] = changed
             _write(data)

@@ -41,6 +41,7 @@ import mc_plus_learn
 import mc_plus_loras
 import mc_plus_macros
 import mc_plus_objects
+import mc_plus_size
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "guides" / "conversation-plus-reference.md"
@@ -112,9 +113,10 @@ def test_learn_reads_this_file():
 
 
 def test_it_stays_within_its_words():
-    """Read whole with every question; 16,000 words is about 21,000 tokens. (15,000 until
-    round 108 added Settings, the breakers and where Learn runs, 2026-12-12.)"""
-    assert len(text().split()) <= 16_000
+    """Read whole with every question; 17,500 words is about 23,000 tokens. (15,000 until
+    round 108 added Settings, the breakers and where Learn runs, 2026-12-12; 16,000 until
+    round 109 added sizes, seeds and saving a whole run, the same day.)"""
+    assert len(text().split()) <= 17_500
 
 
 def test_it_names_nothing_of_the_code():
@@ -206,6 +208,8 @@ def test_the_limits_table_is_the_codes():
         "A LoRA's strength": f"-{_n(mc_plus_loras.MAX_WEIGHT)} to {_n(mc_plus_loras.MAX_WEIGHT)}",
         "A WanGP schedule": f"{_n(mc_plus_macros.MAX_MULTIPLIER)} characters",
         "Size, each side": f"{mc_plus_macros.MIN_SIDE} to {mc_plus_macros.MAX_SIDE}",
+        "Recommended sizes unticked": _n(mc_plus_size.MAX_SIZES_OFF),
+        "Settings an update saves": _n(mc_plus_macros.MAX_SAVED),
         "Settings in one call": _n(mc_plus.MAX_SETTINGS),
         "Snapshots waiting": f"{mc_plus_api.MAX_PREVIEWS}, for {int(mc_plus_api.PREVIEW_TTL // 60)} minutes each",
     }
@@ -256,7 +260,45 @@ def prose():
          f"{_n(max(generation.REPLY_LENGTHS))} tokens", True),
         (f"If it has not stopped in {_script_constant('STOP_SEND_MS') // 1000} seconds", True),
         (f"ran out of length ({_n(mc_plus_jobs.REFINE_TOKENS)} tokens)", True),
+        # Round 109 (docs/28 §49-§52).
+        (f"That is {_limits('txt2img')} a side on Txt2Img and {_limits('img2img')} on Img2Img", True),
+        (f"Forge's Resolution Step ({mc_plus_size.FORGE_LIMITS['txt2img']['step']} unless it was changed)",
+         mc_plus_size.FORGE_LIMITS["img2img"]["step"] == mc_plus_size.FORGE_LIMITS["txt2img"]["step"]),
+        ("nine shapes -- " + ", ".join(label for label, _, _ in mc_plus_size.SHAPES[:-1]) + " and "
+         + mc_plus_size.SHAPES[-1][0], len(mc_plus_size.SHAPES) == 9),
+        ("at " + ", ".join(_area(area) for _, area in mc_plus_size.AREAS[:-1]) + " and "
+         + _area(mc_plus_size.AREAS[-1][1]) + " megapixels, a megapixel being 1024 × 1024",
+         mc_plus_size.MEGAPIXEL == 1024 * 1024),
+        (f"1 MP gives 1024×1024 for 1:1 and 1344×768 for 16:9: {len(_forge_table())} sizes",
+         {"1024x1024": "1:1", "1344x768": "16:9"}.items() <= {
+             row["value"]: row["label"] for row in _forge_table()}.items()),
+        (f"drawn by Conversation+ from 0 to {mc_plus_jobs.DRAWN_SEED_TOP} and recorded", True),
+        (f"0 to {max(mc_plus_jobs.SEED_TOP.values())} for a Forge macro, 0 to "
+         f"{min(mc_plus_jobs.SEED_TOP.values())} for a WanGP macro",
+         mc_plus_jobs.SEED_TOP[mc_plus_jobs.FORGE] > mc_plus_jobs.SEED_TOP[mc_plus_jobs.WANGP]),
+        (f"TOP is {mc_plus_macros.SEED_ROW_TOP}.", True),
+        ("a WanGP macro's 64 to 4096 in steps of 16", _form_falls_back_to(64, 4096, 16)),
     ]
+
+
+def _limits(tab: str) -> str:
+    held = mc_plus_size.FORGE_LIMITS[tab]
+    return f"{held['min']} to {held['max']}"
+
+
+def _area(megapixels: float) -> str:
+    return f"{megapixels:g}"
+
+
+def _forge_table() -> list:
+    return mc_plus_size.forge_table(mc_plus_size.FORGE_LIMITS["txt2img"])
+
+
+def _form_falls_back_to(low: int, high: int, step: int) -> bool:
+    """A WanGP macro's form has no sliders to read, so its size boxes take these."""
+    page = (ROOT / "javascript" / "forge_assistant_plus.js").read_text(encoding="utf-8")
+    return all(f"held ? held.{field} : {value})" in page
+               for field, value in (("min", low), ("max", high), ("step", step)))
 
 
 @pytest.mark.parametrize("said, held", prose(), ids=lambda value: str(value)[:48])

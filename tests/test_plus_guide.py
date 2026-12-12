@@ -69,6 +69,8 @@ LABELS = (
     ("room", "Back to the model's defaults"), ("room", "Done"), ("room", "Stop"),
     ("room", "Stop & send"), ("room", "Stopping\u2026"), ("room", "Stop all images"),
     ("room", "Stop all videos"), ("jobs", "Not started"), ("setup", "Run on"),
+    # Sizes and seeds (docs/28 §49 to §52): the form's sizes and the Last row.
+    ("room", "Sizes it may choose"), ("room", "Last:"),
 )
 """Every label the guide names, and the file that draws it."""
 
@@ -224,8 +226,9 @@ class TestWhatTheGuideSays:
         # sections in the learn guides for all this"), and for the chat about it that
         # round 107 added ("a highly detailed guide that the LLM can read and a simple
         # one for me, the human": this is the simple one). And for round 108's Settings,
-        # Stop and Learn's card (2026-12-10: "I don't want any of it to get lost").
-        assert len(GUIDE.split()) < 3800
+        # Stop and Learn's card (2026-12-10: "I don't want any of it to get lost"). And for
+        # round 109's sizes, seeds and the whole run .update saves.
+        assert len(GUIDE.split()) < 4200
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""
@@ -310,7 +313,7 @@ class TestLorasAttachmentsAndPaste:
                       '`@forge.lora."photo real".safetensors`', "from -10 to 10",
                       "card's Preferred weight, else 0.5", "until you name the macro again",
                       "else the last Forge macro run", "A LoRA for another model is refused",
-                      "`@krea.photo.update` alone", "The status line says so",
+                      "`@krea.photo.update` alone", "The status line says what was saved",
                       "`@object.info.attach.photo.png`", "never sends the picture again",
                       "**Paste** pictures or a video", "### My @forge.lora was refused.",
                       "## Pasting into the box", "## Settings of a picture you attached",
@@ -318,6 +321,22 @@ class TestLorasAttachmentsAndPaste:
                       "LLM Studio's box takes one picture", "### @krea.photo.update saved nothing.",
                       "Send it alone"):
             assert words in FLAT, words
+
+    def test_it_says_how_sizes_seeds_and_an_update_go(self):
+        import mc_plus_size
+
+        for words in ("## Sizes", "## Seeds", "## Saving a run into a macro", "1, 1.5 and 2 megapixels",
+                      "Width and Height sliders", "WanGP's Resolution list recommends", "**Sizes it may choose**",
+                      "runs at the nearest one it can", "*1344×768 · 16:9 · seed 2210483*",
+                      '"same seed"', "@image.3", "**Again** always draws a new seed",
+                      "**Re-roll prompt** keeps the seed you asked for", "unless that seed was -1",
+                      "The **Last:** line", "Untick Size or Seed to lock it",
+                      "only the prompt, the **size** and the **seed**", "WanGP macros can be updated too",
+                      "**Retake snapshot** clears what was saved", "### The picture isn't the size I asked for."):
+            assert words in FLAT, words
+        # The areas and the shapes it names are the table's own.
+        assert [label for label, _ in mc_plus_size.AREAS] == ["1 MP", "1.5 MP", "2 MP"]
+        assert "16:9" in [label for label, _, _ in mc_plus_size.SHAPES]
 
     def test_it_says_how_to_talk_about_it(self):
         """Learn's conversation (docs/28 §43): where it opens, what it is, how to leave it,
@@ -342,7 +361,7 @@ class TestLorasAttachmentsAndPaste:
         # An update among other words is refused; one that has nothing to save says so.
         assert "send it alone in its message" in decoded(ROOT / "mc_llm_conversation_ops.py")
         source = decoded(ROOT / "mc_plus_loras.py")
-        assert "so there is nothing to save" in source and "there are none to save into it" in source
+        assert "so there is nothing to save" in source and "used its own settings" in source
 
     def test_the_names_it_gives_are_ones_a_message_is_read_by(self):
         import mc_plus_attached as attached

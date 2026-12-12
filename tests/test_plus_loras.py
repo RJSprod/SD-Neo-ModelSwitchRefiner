@@ -621,7 +621,9 @@ class TestSavingAMacro:
         ("nowhere", "There is no macro called @nowhere.", loras.UNKNOWN_MACRO),
         ("object.info.cary.png", "@object.info.cary.png is a macro of a file's settings",
          "invalid_input"),
-        ("ltx.move", "@ltx.move makes its videos in WanGP", "invalid_input"),
+        # A WanGP macro is saved into too (2026-12-12): one that has not run here has nothing.
+        ("ltx.move", "@ltx.move has not run in this conversation, so there is nothing to save",
+         "invalid_input"),
         ("krea.photo", "@krea.photo has not run in this conversation and has no LoRAs from it",
          "invalid_input")])
     def test_what_cannot_be_saved_is_said(self, key, networks, name, said, code):
@@ -690,7 +692,7 @@ class TestTheJobRunner:
                                               {"name": "base", "weight": 0.4},
                                               {"name": "detail", "weight": 0.8}]
         assert jobs._jobs[found["id"]]["ran_loras"] == forge.prepared[0]["loras"]
-        assert jobs.last_run_loras(key, record["id"]) == forge.prepared[0]["loras"]
+        assert jobs.last_run(key, record["id"])["loras"] == forge.prepared[0]["loras"]
 
     def test_with_nothing_added_it_runs_with_its_own_and_says_so(self, key, monkeypatch):
         forge = Forge(monkeypatch)
@@ -699,7 +701,7 @@ class TestTheJobRunner:
         assert found["thread_loras"] == []
         jobs._work(jobs._next("forge"))
         assert forge.prepared[0]["loras"] == [{"name": "base", "weight": 0.4}]
-        assert jobs.last_run_loras(key, record["id"]) == [{"name": "base", "weight": 0.4}]
+        assert jobs.last_run(key, record["id"])["loras"] == [{"name": "base", "weight": 0.4}]
 
     def test_a_wangp_job_keeps_none(self, key):
         record = macro("ltx.move", target="wangp", family="ltx23", kind="video")
@@ -714,8 +716,8 @@ class TestTheJobRunner:
         jobs._work(jobs._next("forge"))
         (second,) = made(key, [call("krea.photo")], {record["id"]: [{"name": "b", "file": "b", "weight": 2}]})
         jobs._work(jobs._next("forge"))
-        assert jobs.last_run_loras(key, record["id"]) == [{"name": "b", "weight": 2.0}]
-        assert jobs.last_run_loras(Key(character="Ada", thread_id="t2"), record["id"]) is None
+        assert jobs.last_run(key, record["id"])["loras"] == [{"name": "b", "weight": 2.0}]
+        assert jobs.last_run(Key(character="Ada", thread_id="t2"), record["id"]) is None
 
     def test_again_keeps_the_threads_loras_and_forgets_the_last_runs(self, monkeypatch, data):
         from prompt_master.chat.history import ASSISTANT, USER, ChatStore

@@ -39,6 +39,8 @@ From left to right: the character's name, the list of the room's threads, **New 
 
 Under the head is the bar, with four controls for the open thread: **Ask first**, **BBox**, **Pin** and **Batch**. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
 
+Under the bar is the **Last:** line: the newest picture or video a macro made in the open thread, with its size, its shape, its seed and its macro, such as "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo". A seed the run kept rather than drew says "(kept)" after it. The line is hidden until a macro has made something, and in Learn's conversation.
+
 ### The banner
 
 A banner shows over the conversation in two cases:
@@ -209,9 +211,10 @@ The same form is used for a new snapshot and for **Edit**.
 - **Makes**: the kind. Only a WanGP macro has a choice: New video or First frame to video.
 - **Prompt**: **The model writes it, by the guide**, or **Always this prompt** with a box for the words (up to 24,000 characters). A fixed prompt runs as written: nothing the model writes is used.
 - **Positive Literal** and **Negative Literal** (Forge macros only): words put round the prompt (see *Literals*). Up to 2,000 characters each.
-- **Size**: tick **Set a size** to give a width and a height, each from 64 to 4096 (the boxes move in steps of 16). Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area.
+- **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders (64 to 4096 a side on Txt2Img, 64 to 2048 on Img2Img, in steps of Forge's Resolution Step), a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
+- **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The model chooses only among the ticked ones, when you ask for another size or shape while **Size** is ticked under **Settings**. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
 - **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out. Up to 12. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
-- **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". A Forge macro's seed reads "a new one each run". **Retake snapshot** is here, in **Edit**.
+- **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". The seed reads "a new one each run", or the seed the macro keeps, with "(kept)" after it. A value `@NAME.update` saved is shown with "(saved)" after it. **Retake snapshot** is here, in **Edit**.
 - **How to prompt it**: the guide, up to 6,000 characters. It is sent to the model only with a request that uses this macro. **Default guide** puts back the guide a macro of this model and kind starts with. A new macro's guide follows **Makes** until you edit the guide by hand.
 
 The default guides:
@@ -264,15 +267,66 @@ Each number is from -10 to 10. A schedule is up to 400 characters. While a WanGP
 
 ### Settings the model may change
 
-- At first the model may change nothing but the prompt.
-- Tick a setting in **Settings** to let the model change it, and only when you ask for a change in words, such as "use 40 steps" or "seed 1234".
+- At first the model may change the prompt, the size and the seed: size and seed are ticked on every macro, new ones and ones made before. Untick either in **Settings** to keep it as the macro has it.
+- Tick another setting to let the model change it too, and only when you ask for a change in words, such as "use 40 steps".
 - The model then writes the setting into its call, such as `steps="40"`. A call carries at most 12 settings.
-- The card says what changed: "Changed: steps 40 · seed 1234" (up to six).
+- The card says what changed: "Changed: steps 40" (up to six). The size and the seed are on a line of their own under it (see *Sizes* and *Seeds*).
 - A setting the model writes that is not ticked is left out and said on the card. So is a value the setting cannot take. The macro's own value runs instead.
 - **Macros…** says "The model may change" and the first four ticked settings.
 - A WanGP macro's settings carry WanGP's own names, with a plainer word beside some: steps, frames, guidance, shift, negative prompt.
-- A size the model may change is written as two numbers, such as `1024x768`, each from 64 to 4096.
-- A Forge macro takes a new seed every run unless its seed is ticked and you ask for one. A WanGP macro takes a new seed when its recorded seed is -1.
+
+### Sizes
+
+A macro has two tables of sizes: the sizes its generator allows, and the recommended sizes the model chooses from.
+
+- **Allowed**: nothing else ever runs.
+  - A Forge macro: what its tab's Width and Height sliders take. That is 64 to 4096 a side on Txt2Img and 64 to 2048 on Img2Img, each side 64 and a whole number of steps of Forge's Resolution Step (64 unless it was changed). The sliders are read at each run.
+  - A WanGP macro: the sizes WanGP's Resolution list offers for its model, kept with its snapshot. Mini Paint NEO's bridge 1.24.0 or later says them. A macro taken before has none until **Retake snapshot**.
+- **Recommended**: what the model is told.
+  - A Forge macro: nine shapes -- 1:1, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16, 21:9 and 9:21 -- at 1, 1.5 and 2 megapixels, a megapixel being 1024 × 1024, each side put on the sliders' steps. Two shapes that land on one size are one row. At Forge's own steps, 1 MP gives 1024×1024 for 1:1 and 1344×768 for 16:9: 27 sizes.
+  - A WanGP macro: the sizes of its list that WanGP itself calls recommended for the model, named by WanGP's own shapes and grouped as WanGP groups them, such as 720p and 480p.
+- Untick a size in **Sizes it may choose** to keep the model off it. With none ticked, the size is the macro's, as with **Size** unticked under **Settings**.
+- The model is told the ticked sizes by area, such as "1 MP: 1024x1024 (1:1), 1152x896 (4:3), …". It writes one in its call: `<macro name="krea.portrait" size="1344x768">a fox</macro>`.
+- It picks by what you ask -- bigger or smaller, wider or taller, a shape such as 16:9 or portrait -- starting from the size the macro made last here, which the line after its call says.
+- When you give numbers, such as "1920x1080", the model may write them. A size the generator cannot make runs at the nearest one it can, and the card says so:
+
+> <ASKED> is not a size Forge's sliders take (<MIN> to <MAX>, in steps of <STEP>): it ran at <SIZE>.
+
+> <ASKED> is not a size WanGP offers for this model: it ran at <SIZE>, the nearest.
+
+- WanGP's nearest is found as WanGP finds it: the nearest group first, then the nearest shape, then the nearest area.
+- A WanGP macro taken before WanGP said its sizes offers the model none. A size written anyway runs at the macro's own, and the card says:
+
+> WanGP has not said which sizes @<NAME> can make: reinstall the bridge from the WanGP tab, then Retake snapshot on the macro. It ran at its own size.
+
+- The line the model reads after a call says the size and the seed, such as "[@image.7 made by @krea.portrait at 1344x768 (16:9), seed 2210483]", and "not the 1000x777 asked" in the brackets when the run is not at the size asked.
+
+### Seeds
+
+- Every run gets a new seed, drawn by Conversation+ from 0 to 999999999 and recorded. Each picture and video keeps the seed it was made with: a batch's pictures one more each.
+- Seed is ticked on every macro at first, so the model may keep one when you ask. It writes, in its call:
+  - `seed="same"`: the seed this macro's last run in this thread used;
+  - `seed="@image.3"`: the seed that picture was made with, where a macro here made it;
+  - `seed="new"`: a new one, even where the macro keeps one;
+  - or a number, such as `seed="1234"`: 0 to 4294967294 for a Forge macro, 0 to 999999999 for a WanGP macro.
+- A seed asked for that cannot be had becomes a new one, and the card says why:
+
+> seed="same": @<NAME> has not run in this conversation yet, so a new seed was drawn.
+
+> @image.<N> was not made by a macro here, so a new seed was drawn.
+
+> seed <WORD> is not one it takes, so a new seed was drawn.
+
+- A value that is not a seed at all is left out, and the run uses the macro's seed:
+
+> seed is a number, "same", "new" or @image.N, not <VALUE>.
+
+> seed <VALUE> is not a whole number from -1 to <TOP>.
+
+  TOP is 4294967294. -1, like "new", is a new seed.
+- A macro keeps a seed when `@NAME.update` saved one. A WanGP macro also keeps the seed its snapshot holds, unless that seed is -1. A Forge macro's snapshot seed is never used.
+- The card's size line says "(kept)" after a seed that was kept rather than drawn, and pointing at it says why, such as "Its seed was kept: the call asked for seed="same"".
+- **Again** always draws a new seed: another take of the same prompt. **Re-roll prompt** keeps the seed the call asked for or the macro keeps.
 
 ### Retake snapshot
 
@@ -331,6 +385,8 @@ Press it once on a macro whose settings line says:
 | A LoRA's strength | -10 to 10 |
 | A WanGP schedule | 400 characters |
 | Size, each side | 64 to 4096 |
+| Recommended sizes unticked | 200 |
+| Settings an update saves | 40 |
 | Settings in one call | 12 |
 | Snapshots waiting | 8, for 30 minutes each |
 
@@ -351,6 +407,10 @@ The name starts with a reserved word such as `image` or `media`.
 > A fixed prompt needs its words.
 
 > A size is two whole numbers from <MIN> to <MAX>.
+
+> <SIZE> is not a size <WHERE>: the nearest is <SIZE>.
+
+WHERE is "Forge's sliders take" or "WanGP offers for this model". A size the macro already has is kept as it is, even one off the sliders' steps today.
 
 > Only a macro given a picture can take its shape from it.
 
@@ -576,7 +636,8 @@ A run stopped before it made anything leaves a soft tile where its picture would
 
 ### Notes on a card
 
-- "Changed:" and the settings changed, such as "Changed: steps 40".
+- "Changed:" and the settings changed, such as "Changed: steps 40". The size and the seed are not among them.
+- The size and seed line: the size it made, its shape and its seed, such as "1344×768 · 16:9 · seed 2210483", or "seeds 2210483–2210486" for a batch. "(kept)" follows a seed the run kept rather than drew.
 - "LoRAs from this conversation:" and the LoRAs added by `@forge.lora`, such as "LoRAs from this conversation: realism.safetensors -0.5".
 - "Its prompt", or "Its fixed prompt", folded: the prompt as it ran.
 - A setting the model may not change, or a wrong value, is said at most three times a card:
@@ -1094,23 +1155,29 @@ WHAT says which model the LoRA is for, such as "a Krea 2 LoRA".
 
 > The LoRAs this message adds could not be read; the log says why.
 
-## @NAME.update: saving LoRAs into a macro
+## @NAME.update: saving a run into a macro
 
-- Send `@krea.photo.update` alone to save the LoRAs of that macro's last run in this thread into the macro. If it has not run here, the LoRAs this thread added to it are saved instead.
-- Nothing goes to the model. The status line says what the macro keeps now, its LoRAs listed with their strengths, or:
-
-> @<NAME> keeps no LoRAs now.
-
+- Send `@krea.photo.update` alone to save that macro's last run in this thread into the macro. It saves:
+  - the size the call asked for, as the macro's **Size**;
+  - a Forge macro's LoRAs: the ones the run used, those this thread added included;
+  - every other setting the call changed, shown in the macro's **Settings** with "(saved)" after it;
+  - the seed, only when the call asked for one: the seed the run used, or, after `seed="new"`, a new seed each run.
+- If a Forge macro has not run here, the LoRAs this thread added to it are saved instead.
+- A WanGP macro is saved the same way. Its LoRAs stay as they are: `@forge.lora` adds Forge LoRAs.
+- Every later run uses what was saved, under what a call changes. **Retake snapshot** clears it.
+- Nothing goes to the model. The status line says what the macro keeps now, such as "@krea.photo keeps 1344x768, steps 40, seed 2210483 and 2 LoRAs now", its LoRAs listed with their strengths.
 - The thread's additions to that macro are spent. The next run is the macro as saved.
 - Several can go together: `@krea.photo.update, @moss.image.update`. Only spaces, commas, semicolons and full stops may stand between them.
-- Typing `@krea.photo.` in the room offers its `.update` row for a Forge macro.
+- Typing `@krea.photo.` in the room offers its `.update` row, for every macro.
 - A name that is no macro's, such as `@weather.update`, is words, sent to the model as typed.
 
-> @<NAME>.update saves the LoRAs of the macro's last run into it and sends nothing to the model: send it alone in its message.
+> @<NAME>.update saves the macro's last run into it and sends nothing to the model: send it alone in its message.
 
-> @<NAME> makes its videos in WanGP: @forge.lora adds Forge LoRAs, so there are none to save into it.
+> @<NAME>'s last run here used its own settings, so there is nothing to save.
 
 > @<NAME> has not run in this conversation and has no LoRAs from it, so there is nothing to save.
+
+The same for a WanGP macro ends "has not run in this conversation, so there is nothing to save."
 
 > @<NAME>'s last run used <N> LoRAs, and a macro keeps at most <MOST>.
 
@@ -1339,8 +1406,8 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 - Count with a fixed prompt: Forge's own Batch count, at once, with one prompt.
 - Count under **Ask first**: **Run** runs at the bar's count at that moment.
 - Count with a WanGP macro: nothing changes. WanGP makes one video a call.
-- **Again**: the prompt it ran, the wildcard lines it had, and the bar's batch now.
-- **Re-roll prompt**: a new prompt and seed, new wildcard lines, and **BBox** as it is now.
+- **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed.
+- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for or the macro keeps, else a new one.
 
 ### Pictures, videos and objects
 
@@ -1416,7 +1483,11 @@ Both need Mini Paint NEO's newer bridge, 1.22.0 or later for the steps. Update M
 
 ### The model changed a setting, or the seed changes every run
 
-The model changes only ticked settings, and only when asked. Untick the setting in the macro's **Settings**. A Forge macro takes a new seed every run. To keep one, tick seed and ask for it, such as "seed 1234".
+The model changes only ticked settings, and only when asked: size and seed are ticked at first. Untick a setting in the macro's **Settings** to keep it as the macro has it. Every run draws a new seed. To keep one, ask for it -- "same seed", "the seed of @image.3", "seed 1234" -- or send `@NAME.update` after the run to save it into the macro.
+
+### The picture is not the size I asked for
+
+The model chooses among the macro's ticked sizes, and a size its generator cannot make runs at the nearest one it can: the card says so. Tick more sizes in **Sizes it may choose**, or give the size in numbers. A WanGP macro that offers no sizes needs Mini Paint NEO's bridge 1.24.0 and **Retake snapshot**.
 
 ### The count did not re-roll
 
@@ -1454,7 +1525,7 @@ Name it, such as `@krea.portrait`, or **Pin** it.
 
 ### What is the difference between Again and Re-roll prompt?
 
-**Again** runs the same prompt once more. **Re-roll prompt** writes a new prompt from the same place in the conversation, with a new seed.
+**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, if it asked for one.
 
 ### Can I change a prompt before it runs?
 

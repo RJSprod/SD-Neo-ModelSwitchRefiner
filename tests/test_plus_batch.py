@@ -181,8 +181,10 @@ class TestAForgeRunMakesThemAll:
                 assert opened.info.get("parameters") == f"a cat\nSeed: {99 + n}"
         assert mc_plus.picture_record(key, 7) == f"plus:{found['id']}:6"
         assert "Conversation+ macro @krea.cat makes 3 x 2 pictures" in lines(caplog)
-        # Its result line says them as one range.
-        assert mc_plus.result_line(done) == "[@image.2 to @image.7 made by @krea.cat]"
+        # Its result line says them as one range, and their seeds as theirs, each the one
+        # its own infotext says.
+        assert [output["seed"] for output in done["outputs"]] == list(range(100, 106))
+        assert mc_plus.result_line(done) == "[@image.2 to @image.7 made by @krea.cat, seeds 100 to 105]"
 
     def test_one_picture_says_nothing_of_a_batch(self, key, monkeypatch, caplog):
         forge = Forge(monkeypatch)
@@ -207,7 +209,7 @@ class TestAForgeRunMakesThemAll:
         assert mc_llm_media.OUTPUT_RECORD.match(record)
         assert jobs.served(found["id"], 100)[1] == "image/png"
         assert jobs.output_file(f"plus:{found['id']}:1000") is None
-        assert mc_plus.result_line(done) == "[@image.1 to @image.100 made by @krea.cat]"
+        assert mc_plus.result_line(done) == "[@image.1 to @image.100 made by @krea.cat, seeds 100 to 199]"
 
 
 # -- what the model reads ----------------------------------------------------------------- #

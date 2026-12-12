@@ -2596,7 +2596,7 @@ amber and in the log where one was refused. The panel's Send, the WanGP studio's
 room's all go through it; a second press while it saves does nothing.
 
 `mc_plus_loras.save_last_run`: the LoRAs the macro's newest run in this thread used
-(`mc_plus_jobs.last_run_loras`, from `ran_loras`); for a macro that has not run here, its
+(`mc_plus_jobs.last_run`'s `loras`, from `ran_loras`; since §51 the whole run); for a macro that has not run here, its
 own with what the thread adds to it put in; refused when it has neither (*@krea.photo has
 not run in this conversation and has no LoRAs from it, so there is nothing to save.*), for
 a WanGP macro, for a macro of an object (the thread's alone), and past 12 LoRAs. Saved, the
@@ -3173,3 +3173,187 @@ reached its length limit* line for that reply is the first thing to look at; if 
 breaker leaves a WanGP video running, WanGP's console's cancel line and the log's *WanGP
 could not be told to stop* line; if Learn is greyed on the 5090, Setup → Run on says where
 LLM Studio's model is set to run.
+
+## 49. Sizes: what the generator allows, and the recommended ones the model picks from (2026-12-12)
+
+> "lets unlock the ability to set resolution ... the user ask for a new size or aspect
+> ratio in word, that gets translated based on predecided fixed math, size increments and
+> resolutions"; and, before that was built, "the resolution needs to be based on what the
+> generator deeme acceptable / i mean, for an image, the allowed settings are only those i
+> could have set myself in forge neo, and same with video, has to be one of wan2gp
+> allowable resolution / the macro should have a "allowable resolutions table" ... from
+> that list of allowable, our LLM should be left to decide from whast is recommmended...
+> which is a subset table".
+
+The fixed math of the first message became two tables a macro (`mc_plus_size`), at the
+user's second word; the model does the translating from words, choosing among the
+recommended rows, and nothing it writes can leave the allowed table.
+
+### 49.1 Allowed
+
+- **A Forge macro**: what Generate's Width and Height sliders take -- each side the
+  slider's minimum and a whole number of its steps, within its range. They are read off
+  the sliders themselves at each run (`mc_plus_forge.size_limits`, by `txt2img_width` and
+  the like among Generate's inputs; the two sliders' common ground where they differ),
+  else off the size row the snapshot recorded them on (`sheet_of` keeps `min`, `max` and
+  `step` there), else Forge Neo's own (`FORGE_LIMITS`: 64 to 4096 a side on Txt2Img, 64
+  to 2048 on Img2Img, step 64, Settings → Resolution Step's default). The user asked
+  whether all are multiples of 8: at every step Forge offers (8 to 256) and the minimum 64,
+  yes.
+- **A WanGP macro**: the sizes WanGP's Resolution list offers for its model, which Mini
+  Paint NEO's bridge 1.24.0 reads with WanGP's own `get_resolution_choices` and hands over
+  as `resolutions` (`{block, locked, max_width, max_height, min_pixels, budget,
+  presets[{value, label, recommended}]}`, its `capabilities.resolutions`), kept on the
+  macro (`_clean_resolutions`) and taken again by **Retake snapshot**. A macro taken
+  before has none: it offers the model no size, and a size written anyway runs at its own
+  with `mc_plus_size.UNKNOWN` on its card.
+
+`fit` moves any size to the allowed one: Forge's to the sliders' grid (`snap`, each side
+on its own), WanGP's to the nearest of its list as WanGP's own `closest_resolution` does
+-- the nearest group of its list by pixels (`VIDEO_GROUPS`), then the nearest shape, then
+the nearest area -- each with a sentence for the card when the run is not at the size
+asked. A size set by hand in the editor that is not allowed is refused with the nearest
+(`_allowed_size`), except the snapshot's own and one the macro has already, kept as they
+are even off today's grid.
+
+### 49.2 Recommended
+
+- **Forge**: the nine shapes of `SHAPES` (1:1, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16, 21:9, 9:21)
+  at the three areas of `AREAS` (1, 1.5 and 2 megapixels, a megapixel 1024²), each side
+  snapped to the grid; a size two shapes land on is one row. MOSS-Image's own guidance
+  ("We recommend outputs with 1M, 1.5M, or 2M total pixels"), and Krea 2's until it says
+  otherwise, which the user approved. At Forge's default step: 27 sizes, 1024×1024 and
+  1344×768 among them.
+- **WanGP**: the presets WanGP itself marks recommended (within its pixel budget), with
+  WanGP's own shape for each and grouped as WanGP groups them (480p, 720p...).
+
+The macro keeps the rows unticked (`sizes_off`, at most 200, in its editor's **Sizes it
+may choose**: all ticked at first). The model is told the ticked rows by area in the list
+of macros (`kind_line`'s "its sizes") and with a macro's guide (`settings_lines`' "Its
+sizes, by area: ..."), and how a size is written (`plus_note`). Size is a setting the
+model may change only while one row is ticked (`settable_keys`, `allowed_keys`): with every
+row unticked the size is the macro's, as with Size unticked. A WanGP macro whose sizes are
+not known keeps a call's size, so its card can say why it ran at its own.
+
+### 49.3 What a run records
+
+`_size_for` answers `{width, height, shape, asked, note}`: the call's size fitted, else
+the macro's own, else the snapshot's (`_snapshot_size`: Forge's Width and Height among
+Generate's values, WanGP's `resolution`), the picture's shape at the macro's area for one
+sized by its picture. Generate and WanGP are handed `{width, height}` alone (`_sides`).
+The result line the model reads says ` at 1344x768 (16:9)` and, where the run is not at
+the size asked, `not the 1000x777 asked` (`run_words`), so the next "bigger" starts from
+what was made.
+
+## 50. Seeds: chosen, recorded, kept when asked (2026-12-12)
+
+> "also, let the model choose to fix the seed"
+
+Until now a Forge macro's run handed Forge -1 and kept no seed, and a WanGP macro ran its
+snapshot's. Now every run's seed is chosen by Conversation+ (`_seed_for`) and recorded:
+
+- A new one each run, drawn from 0 to 999999999 (`DRAWN_SEED_TOP`, which both lanes
+  take; `secrets.randbelow`).
+- The call's `seed` (`read_seed`): a number up to the lane's top (`SEED_TOP`: Forge's own
+  draw, 4294967294; WanGP's Seed slider, 999999999), `same` -- the seed this macro's
+  newest run in the thread used (`_last_seed`) --, `@image.N` -- the seed that picture was
+  made with, where a macro here made it (`picture_seed`) --, or `new` (`-1`, `random`); a
+  seed asked for that cannot be had is a new one, said on the card.
+- Else the seed the macro keeps (`seed_of`): one `@NAME.update` saved, or a WanGP
+  macro's snapshot seed when it is not -1, as every WanGP run of it always used. A Forge
+  macro's snapshot seed is never used: no run of one ever did.
+- **Again** draws a new one whatever was fixed (`seed_new`): another take. **Re-roll
+  prompt** keeps the seed the call asked for or the macro keeps.
+
+Each picture keeps its own seed: the one its infotext says (`seed_in`), else the run's
+and one more for each picture after the first, as Forge counts a batch's; every file of a
+WanGP run says the run's. The card's size-and-seed line says the seed, "(kept)" after one
+that was not drawn and why on pointing at it, and a batch's as a range; the result line
+says `, seed 2210483` or `, seeds 2210483 to 2210486`. Size and seed are no longer in
+*Changed:* or in the result line's `with ...`, being said there already.
+
+**Ticked on every macro.** Size and seed are ticked for the model on every new macro
+(`DEFAULT_TICKS`, `default_ticks`) and, once, on every macro of a file of schema 2 or
+before (`_tick_size_and_seed`; the file is written again as schema 3, so a tick taken off
+later stays off). The user approved both: ticked by default, old and new, each lockable on
+the macro.
+
+## 51. @NAME.update saves the whole run (2026-12-12)
+
+> "all of the settings should be capable of being recorded as default by .update"
+
+`save_last_run` reads the macro's newest run in the thread (`mc_plus_jobs.last_run`: the
+`ran` record a run writes as it starts -- its size and whether the call asked for it, its
+seed, whether it was fixed and the call's word for it, the settings the call changed --
+and its LoRAs). It saves the size the call asked for as the macro's own, a Forge macro's
+LoRAs, the call's other changes into the macro's `saved` (at most 40, read as their kinds,
+never a fixed row or the size: `_clean_saved`), and the seed only when the call asked for
+one -- the user's approval: "save it only when that run's seed was fixed on purpose" --
+the number it ran with, or -1 after `seed="new"`, which a run reads as a new one again. A
+WanGP macro is saved the same way; its LoRAs are its own, and the thread adds none. A run
+at the macro's own settings has nothing to save, and is refused in a sentence. Every run
+takes the saved settings under what a call changes; the editor shows them in its rows
+marked *(saved)*, and **Retake snapshot** clears them. The `.update` row of the room's @
+list is offered for every macro, WanGP's too. `last_run_loras`, which read the LoRAs
+alone, is gone.
+
+## 52. The Last line (2026-12-12)
+
+> "lets find a way to just have a last media resolution printed in the learn menu, like an
+> extra row in the top bar. ill keep it there for now"
+
+Under the room's bar, `.lastrow`: *Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo*,
+the newest job of the open thread's cards that is done and made something, by when it
+ended (`lastJob`, never another view's), drawn as its card's line is (`specsWords`),
+followed whenever the cards are painted (`renderLast`, from the cards' `painted`: their own
+asking every two seconds hears a job end before the conversation is read again). Hidden
+until a macro has made something in the thread: so in Learn's conversation, which makes
+nothing. One line, cut with an ellipsis, in the room's subdued colour.
+
+## 53. Checks, mutations, and what to look at first
+
+`tests/test_plus_sizes.py` (33): the sliders read, their common ground, a snapshot's
+row, Forge Neo's own; the grid; the recommended table at every area, on a finer and a
+coarser grid; WanGP's list, its recommended rows, its nearest by group, shape and area
+and a shape before an area in one group; a macro taken before; the table's ticks, a
+size named by its table, the form's words; a size set by hand refused with the nearest,
+the snapshot's own kept off the grid; a Forge macro keeping no list; every size unticked
+locking the size, and a WanGP macro whose sizes are not known keeping a call's to say
+why; what the model is told and the result line. `tests/test_plus_seeds.py` (29): a seed
+drawn, recorded and handed to Forge; a picture's infotext seed; a batch's counted; `same`,
+`@image.N`, `new`, a number past a lane's top, the newest run, a batch's third picture; a
+WanGP snapshot's seed and -1; Again and Re-roll; the ticks on schema 2 once; an object's
+macro; nothing changed unticked; an update's size, settings, LoRAs, seed and a WanGP
+macro, nothing to save, a retake, a saved setting under a call's, what cannot be saved,
+the last run. `tests/test_plus_sizes_page.py` (19, Chromium): the card's line, a seed
+kept and why, a batch's range, a picture of another size, nothing before a run, a redraw
+when its seed arrives; the Last line under the bar, following each picture and one the
+cards heard of before the conversation was read again, never a run that made nothing nor
+another thread's, and none in Learn's conversation; the form's sizes ticked, one unticked
+saved, a size off its table kept, none known, a retake; a seed kept, saved or drawn each
+run. Translated, none loosened: a
+run's call to Forge gains its seed and its size as `{width, height}`; outputs gain their
+seeds; a WanGP macro's sizes are WanGP's list's; result lines end with their seeds; two
+default-ticks tests name size and seed; the schema migration names schema 3; the
+`.update` row's words, and its offer to a WanGP macro; the snapshot's saved body gains
+`sizes_off`; a BBox macro's hand-set size is on the grid; the reference's word cap is
+17,500.
+
+Every check was put to the mutation that must break it: 116 on the server's side, 99 at
+first, the seventeen survivors caught once a test was written or made exact for each, but
+two whose code changed nothing and was removed (a seed filter in a reader of the saved
+settings that the run's own filter repeated, and a flag that gave every WanGP file the
+run's seed, which a single file always had); 38 on the page's, 32 at first, two caught
+once a test was written for each (the Last line following the cards' own asking, and
+another thread's), and four whose code changed nothing removed: the card's key held the
+line, which its count of changes already moves with, and the Last line was drawn from the
+room's render and hidden twice for Learn, where the cards' paint alone draws it and Learn's
+conversation has nothing to show. Mini Paint NEO's bridge 1.24.0 had 70, the one survivor
+caught by a height over 8192 in the protocol's checks.
+
+Not run on the user's machine, against a real Forge's sliders, or with WanGP's real
+resolution list. If a WanGP macro offers no sizes, whether the hello said `resolutions`
+(a bridge to reinstall from the WanGP tab) and then **Retake snapshot** on the macro are
+the first things to look at, then WanGP's console's `resolutions:` line; if a Forge size
+lands off the size asked, the card's sentence names the grid it was put on, which is
+Settings → Resolution Step's.

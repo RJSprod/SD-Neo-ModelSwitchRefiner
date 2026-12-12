@@ -117,6 +117,19 @@ RESULT_LIMIT_SECONDS = 3600.0
 """How long a result waits for its thread to be free before it is given up."""
 FORGE_ALIGN = 16
 WANGP_ALIGN = 32
+"""The grid a WanGP macro taken before Mini Paint NEO's bridge 1.24.0 shapes a size by,
+having no list of WanGP's: its picture's shape for a video from a frame. A Forge macro's
+grid is its sliders' (mc_plus_size.limits)."""
+SEED_TOP = {FORGE: 4294967294, WANGP: 999999999}
+"""The largest seed each lane takes: Forge's own draw (``random.randrange(4294967294)``)
+and WanGP's Seed slider's top."""
+DRAWN_SEED_TOP = 999999999
+"""The seeds Conversation+ draws itself, nine digits or fewer, which both lanes take."""
+NEW_SEED = ("new", "random", "-1")
+"""What a call writes for a new seed: one fixed on the macro is not used this run."""
+RAN_KEYS = ("ran_loras", "ran", "seed", "seed_fixed", "seed_asked")
+"""What a job records as it runs, which a copy of it -- Again, a count's run -- makes afresh."""
+SEED_IN_INFO = re.compile(r"(?:^|[\s,])Seed:\s*(\d{1,10})(?=,|\s|$)", re.MULTILINE)
 MAX_PROMPT = 24000
 """A job's prompt, in characters: :data:`mc_plus.MAX_PROMPT`'s."""
 OUTPUT_PREFIX = "plus:"
@@ -374,7 +387,8 @@ def _count_run(job: dict, run: int, job_id: str) -> dict:
     state it is in, at its batch -- one of its size, as its first is given -- its prompt
     re-rolled when its turn comes."""
     fresh = copy.deepcopy(job)
-    fresh.pop("ran_loras", None)
+    for recorded in RAN_KEYS:
+        fresh.pop(recorded, None)
     fresh.update({"id": job_id, "status": "", "error": "", "note": "", "started": 0.0,
                   "finished": 0.0, "task": "", "wangp_job": "", "outputs": [], "size": None,
                   "written": False, "seq": 1, "progress": None, "prompt": "", "refine": True,
@@ -730,7 +744,9 @@ def _allowed(record: dict, changes) -> dict:
     its card says, only that. A change kept on a job from before -- Again on a job run
     while a setting was ticked, a tick taken off while a job waited -- runs as the macro
     has it (2026-12-09: "it should not be changing these values")."""
-    allowed = set(record.get("editable") or [])
+    import mc_plus_macros as macros
+
+    allowed = macros.allowed_keys(record)
     return {key: value for key, value in (changes or {}).items() if key in allowed}
 
 
@@ -777,8 +793,13 @@ def again(job_id: str, reroll: bool = False) -> dict:
         fresh["batch"] = mc_plus.batch_for(_key(old), record)
     fresh.pop("count_of", None)
     fresh.pop("run", None)
-    # What it runs with is written when it runs: the old run's LoRAs are the old run's.
-    fresh.pop("ran_loras", None)
+    # What it runs with is written when it runs: the old run's LoRAs, seed and size are
+    # the old run's.
+    for recorded in RAN_KEYS:
+        fresh.pop(recorded, None)
+    # Again is another take: a new seed, whatever the call or the macro fixed. Re-roll
+    # prompt keeps the seed the call asked for, so its new prompt is seen on it.
+    fresh["seed_new"] = not reroll
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "", "note": "",
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1,
@@ -1011,6 +1032,7 @@ def _work(job: dict) -> None:
     changes = job.get("changes") or {}
     if _allowed(record, changes) != changes:
         _set(job, changes=_allowed(record, changes))
+    changes = job.get("changes") or {}
     try:
         pictures = _inputs(job, record)
         prompt = job.get("prompt") or ""
@@ -1032,14 +1054,26 @@ def _work(job: dict) -> None:
             prompt = job.get("draft") or ""
         if record["prompt"]["mode"] != macros.FIXED and not prompt.strip():
             raise Refused("No prompt was written for it.")
-        size = _size_for(record, pictures, job.get("changes"))
-        _set(job, RUNNING, prompt=prompt, size=size, literals=macros.literals_of(record))
+        size = _size_for(record, pictures, changes)
+        seed = _seed_for(job, record)
+        # What it runs with of the macro's settings: those @NAME.update saved into it, under
+        # the ones the call changed. The size and the seed are worked out apart, above.
+        run_changes = {key: value for key, value in {**(record.get("saved") or {}), **changes}.items()
+                       if key not in ("size", "seed")}
+        said = [part for part in (job.get("note") or "", (size or {}).get("note") or "", seed["note"]) if part]
+        _set(job, RUNNING, prompt=prompt, size=size, literals=macros.literals_of(record),
+             seed=seed["value"], seed_fixed=seed["fixed"], seed_asked=seed["asked"],
+             note=" ".join(said),
+             ran={"size": {"width": size["width"], "height": size["height"]} if size else None,
+                  "size_asked": bool(size and size.get("asked")), "seed": seed["value"],
+                  "seed_fixed": seed["fixed"], "seed_asked": seed["asked"],
+                  "changes": {key: value for key, value in changes.items() if key not in ("size", "seed")}})
         if stop is not None and stop.is_set():
             raise _Cancelled()
         if record["target"] == macros.WANGP:
-            outputs = _run_wangp(job, record, prompt, pictures, size, stop)
+            outputs = _run_wangp(job, record, prompt, pictures, size, stop, seed["value"], run_changes)
         else:
-            outputs = _run_forge(job, record, prompt, pictures, size, stop)
+            outputs = _run_forge(job, record, prompt, pictures, size, stop, seed["value"], run_changes)
     except _Cancelled:
         _end(job, CANCELLED)
         return
@@ -1146,32 +1180,178 @@ def output_file(record: str):
     return found if found.is_file() else None
 
 
-def _size_for(record: dict, pictures: dict, changes=None):
-    """The size a run makes: one the call asked for, on the model's grid; else the
-    macro's, or for one sized by its picture, the picture's shape at the macro's area,
-    on the model's grid."""
-    import mc_plus_macros as macros
+def _size_for(record: dict, pictures: dict, changes=None) -> dict | None:
+    """The size a run makes, ``{width, height, shape, asked, note}``.
 
-    align = WANGP_ALIGN if record["target"] == macros.WANGP else FORGE_ALIGN
-    asked = str((changes or {}).get("size") or "")
-    if asked:
-        width, height = (int(side) for side in asked.lower().split("x", 1))
-        width = min(max(int(round(width / align)) * align, macros.MIN_SIDE), macros.MAX_SIDE)
-        height = min(max(int(round(height / align)) * align, macros.MIN_SIDE), macros.MAX_SIDE)
-        return {"width": width, "height": height}
+    The one the call asked for, else the macro's own -- for one sized by its picture, the
+    picture's shape at the macro's area -- else its snapshot's; each the size its
+    generator allows for it (:func:`mc_plus_size.fit`; 2026-12-12: "the resolution needs
+    to be based on what the generator deems acceptable"). ``asked``: the call's size, as it
+    wrote it; ``note``: why the run is not at it. ``shape``: the shape its table names it
+    by. None where the size cannot be read: the snapshot's own runs."""
+    import mc_plus_macros as macros
+    import mc_plus_size
+
+    def made(width, height, asked="", note=""):
+        return {"width": int(width), "height": int(height),
+                "shape": mc_plus_size.named(record, width, height), "asked": asked, "note": note}
+
+    wanted = mc_plus_size.parse((changes or {}).get("size"))
+    note = ""
+    if wanted is not None:
+        try:
+            width, height, note = mc_plus_size.fit(record, *wanted)
+            return made(width, height, mc_plus_size.text(*wanted), note)
+        except mc_plus_size.Unknown as said:
+            # A WanGP macro taken before WanGP said its sizes: it runs at its own.
+            note = str(said)
     size = record.get("size")
     if not size:
-        return None
+        own = _snapshot_size(record)
+        return made(own[0], own[1], note=note) if own else ({"note": note} if note else None)
     width, height = int(size["width"]), int(size["height"])
     source = pictures.get("picture") or pictures.get("first")
     if size.get("mode") == macros.SIZE_PICTURE and source is not None:
         area = float(width * height)
         aspect = source.size[0] / float(max(source.size[1], 1))
-        width = int(round(math.sqrt(area * aspect) / align)) * align
-        height = int(round(math.sqrt(area / aspect) / align)) * align
-        width = min(max(width, macros.MIN_SIDE), macros.MAX_SIDE)
-        height = min(max(height, macros.MIN_SIDE), macros.MAX_SIDE)
-    return {"width": width, "height": height}
+        target = (math.sqrt(area * aspect), math.sqrt(area / aspect))
+        try:
+            width, height, _ = mc_plus_size.fit(record, int(round(target[0])), int(round(target[1])))
+        except mc_plus_size.Unknown:
+            width = min(max(int(round(target[0] / WANGP_ALIGN)) * WANGP_ALIGN, macros.MIN_SIDE), macros.MAX_SIDE)
+            height = min(max(int(round(target[1] / WANGP_ALIGN)) * WANGP_ALIGN, macros.MIN_SIDE), macros.MAX_SIDE)
+    return made(width, height, note=note)
+
+
+def _sides(size) -> dict | None:
+    """``{width, height}`` of a run's size, as Generate and WanGP are handed it; None for
+    none -- the snapshot's own, or a WanGP macro whose sizes are not known."""
+    if not isinstance(size, dict) or not size.get("width") or not size.get("height"):
+        return None
+    return {"width": int(size["width"]), "height": int(size["height"])}
+
+
+def _snapshot_size(record: dict) -> tuple | None:
+    """``(width, height)`` a macro's snapshot runs at, where it says: Forge's Width and
+    Height among Generate's values, WanGP's ``resolution``."""
+    import mc_plus_macros as macros
+    import mc_plus_size
+
+    settings = record.get("settings") or {}
+    if record.get("target") == macros.WANGP:
+        snapshot = settings.get("snapshot") if isinstance(settings.get("snapshot"), dict) else {}
+        return mc_plus_size.parse((snapshot.get("settings") or {}).get("resolution")
+                                  if isinstance(snapshot.get("settings"), dict) else None)
+    try:
+        import mc_plus_forge as forge
+
+        found = forge.run_size(record["target"], settings.get("frozen") or {})
+    except Exception:
+        found = None
+    return (int(found["width"]), int(found["height"])) if found else None
+
+
+# ---------------------------------------------------------------------- seeds --
+
+
+def _draw_seed() -> int:
+    return secrets.randbelow(DRAWN_SEED_TOP + 1)
+
+
+def _seed_for(job: dict, record: dict) -> dict:
+    """The seed a run of ``job`` uses, ``{value, fixed, asked, note}``: chosen here and
+    recorded, so every picture and video says its seed (2026-12-12: "let the model choose
+    to fix the seed").
+
+    A new one each run, unless the call or the macro fixes one: the call's ``seed`` -- a
+    number, ``same`` (the seed this macro's last run in the thread used), ``@image.N`` (the
+    seed that picture was made with), or ``new`` for a new one -- else the seed
+    ``@NAME.update`` saved into the macro, else, for WanGP, the seed its snapshot holds, as
+    every run of one always used. Again draws a new one whatever was fixed: another take.
+    ``asked``: the call's word for it, which ``@NAME.update`` saves; ``note``: why a seed
+    asked for could not be had."""
+    import mc_plus_macros as macros
+
+    asked = "" if job.get("seed_new") else (job.get("changes") or {}).get("seed")
+    if asked not in (None, ""):
+        value, note = _resolve_seed(job, asked)
+        if value is not None:
+            return {"value": value, "fixed": True, "asked": str(asked), "note": note}
+        return {"value": _draw_seed(), "fixed": False, "asked": str(asked), "note": note}
+    if not job.get("seed_new"):
+        held = macros.seed_of(record)
+        if held is not None:
+            return {"value": held, "fixed": True, "asked": "", "note": ""}
+    return {"value": _draw_seed(), "fixed": False, "asked": "", "note": ""}
+
+
+def _resolve_seed(job: dict, asked) -> tuple:
+    """``(seed, note)`` a call's ``seed`` names: None for a new one, with why when it
+    asked for one that could not be had."""
+    word = str(asked).strip().lower()
+    if word in NEW_SEED:
+        return None, ""
+    if word == "same":
+        found = _last_seed(job)
+        if found is None:
+            return None, (f'seed="same": @{job.get("macro")} has not run in this conversation yet, so '
+                          "a new seed was drawn.")
+        return found, ""
+    picture = re.match(r"^@image\.(\d{1,6})$", word)
+    if picture:
+        found = picture_seed(_key(job), int(picture.group(1)))
+        if found is None:
+            return None, (f"@image.{int(picture.group(1))} was not made by a macro here, so a new seed "
+                          "was drawn.")
+        return found, ""
+    try:
+        number = int(word)
+    except ValueError:
+        number = -2
+    if 0 <= number <= SEED_TOP.get(_lane_of(job), DRAWN_SEED_TOP):
+        return number, ""
+    return None, f"seed {word[:20]} is not one it takes, so a new seed was drawn."
+
+
+def _last_seed(job: dict) -> int | None:
+    """The seed the newest run of ``job``'s macro in its thread used, before it."""
+    with _lock:
+        mine = [other for other in _jobs.values()
+                if other.get("character") == job.get("character")
+                and other.get("thread_id") == job.get("thread_id")
+                and other.get("macro_id") == job.get("macro_id") and other["id"] != job["id"]
+                and isinstance(other.get("seed"), int) and not isinstance(other.get("seed"), bool)]
+    if not mine:
+        return None
+    newest = max(mine, key=lambda other: (float(other.get("started") or 0.0), float(other.get("created") or 0.0)))
+    return int(newest["seed"])
+
+
+def picture_seed(key, number: int) -> int | None:
+    """The seed ``@image.number`` of ``key``'s thread was made with, where a macro made it
+    here; None for a picture of yours, or one whose job is no longer kept."""
+    try:
+        import mc_llm_media
+    except Exception:
+        return None
+    for found in mc_llm_media.records_of(key, "image", int(number)):
+        match = OUTPUT_RECORD.match(str(found or ""))
+        if not match:
+            continue
+        with _lock:
+            job = _jobs.get(match.group(1))
+            outputs = list((job or {}).get("outputs") or [])
+        index = int(match.group(2))
+        seed = outputs[index - 1].get("seed") if 1 <= index <= len(outputs) else None
+        if isinstance(seed, int) and not isinstance(seed, bool):
+            return seed
+    return None
+
+
+def seed_in(info) -> int | None:
+    """The seed a picture's own infotext says it was made with, or None."""
+    found = SEED_IN_INFO.findall(str(info or ""))
+    return int(found[-1]) if found else None
 
 
 # ----------------------------------------------------------- the refine pass --
@@ -1485,8 +1665,15 @@ def _for_forge(job: dict, record: dict, prompt: str, size) -> tuple:
 # -------------------------------------------------------------------- Forge --
 
 
-def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop) -> list:
+def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop, seed=None,
+               changes=None) -> list:
+    """``changes``: the macro's settings the run changes (the call's, over what
+    ``@NAME.update`` saved), the size and the seed apart: ``size``, put on Generate's
+    Width and Height, and ``seed``, its Seed (a new one Forge draws when None)."""
     import mc_plus_forge as forge
+
+    changes = dict(changes if changes is not None else job.get("changes") or {})
+    changes.pop("seed", None)
 
     if record.get("temporary"):
         # A macro of an object's settings whose checkpoint, VAE/TE or LoRA has gone since
@@ -1504,6 +1691,7 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
     settings = record.get("settings") or {}
     batch = batch_of(job)
     loras = _loras_for(job, record)
+    size = _sides(size)
     words, layout, note = _for_forge(job, record, prompt, size)
     # Whether this run is a layout, on every run: an Again of one copies the last's.
     _set(job, layout=layout, **({"note": " ".join(part for part in (job.get("note") or "", note) if part)}
@@ -1517,7 +1705,7 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                               loras=loras, picture=pictures.get("picture"),
                               checkpoint=str(settings.get("checkpoint") or ""),
                               modules=settings.get("modules"), options=settings.get("options"),
-                              changes=job.get("changes"), sheet=record.get("sheet"),
+                              changes=changes, sheet=record.get("sheet"), seed=seed,
                               literals={"positive": "", "negative": ""} if layout else job.get("literals"),
                               batch=batch, layout=layout)
     except forge.Stale as said:
@@ -1550,7 +1738,7 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         logger.info("Model Chain: Conversation+ macro @%s makes %d x %d pictures",
                     _logged(record.get("name")), batch["size"], batch["count"])
     _set(job, task=task, status="Running in Forge…")
-    handed = forge.run_settings(references, job.get("changes"), record.get("sheet"))
+    handed = forge.run_settings(references, changes, record.get("sheet"))
     if layout:
         # A "#" or "//" in a description would cut the layout's one line short.
         handed[forge.COMMENTS_OPTION] = False
@@ -1564,7 +1752,7 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         raise _Cancelled()
     if len(images) > 1:
         _set(job, status=f"Keeping {len(images)} pictures…")
-    return _keep_outputs(job, images)
+    return _keep_outputs(job, images, seed=seed)
 
 
 def _loras_for(job: dict, record: dict) -> list:
@@ -1586,19 +1774,24 @@ def _loras_for(job: dict, record: dict) -> list:
     return loras
 
 
-def last_run_loras(key, macro_id: str):
-    """The LoRAs the newest run of ``macro_id`` in ``key``'s thread used, or None for a
-    macro that has not run there."""
+def last_run(key, macro_id: str) -> dict | None:
+    """What the newest run of ``macro_id`` in ``key``'s thread ran with, which
+    ``@NAME.update`` saves into the macro: ``{size, size_asked, seed, seed_fixed,
+    seed_asked, changes, loras}`` -- ``loras`` None for a WanGP run, whose LoRAs are its
+    macro's own -- or None for a macro that has not run there."""
     _load()
     with _lock:
         mine = [job for job in _jobs.values()
                 if job.get("character") == key.character and job.get("thread_id") == key.thread_id
-                and job.get("macro_id") == macro_id and isinstance(job.get("ran_loras"), list)]
+                and job.get("macro_id") == macro_id
+                and (isinstance(job.get("ran"), dict) or isinstance(job.get("ran_loras"), list))]
     if not mine:
         return None
     newest = max(mine, key=lambda job: (float(job.get("started") or 0.0),
                                         float(job.get("created") or 0.0)))
-    return copy.deepcopy(newest["ran_loras"])
+    found = copy.deepcopy(newest.get("ran")) if isinstance(newest.get("ran"), dict) else {}
+    found["loras"] = copy.deepcopy(newest["ran_loras"]) if isinstance(newest.get("ran_loras"), list) else None
+    return found
 
 
 def batch_of(job: dict) -> dict:
@@ -1611,14 +1804,17 @@ def batch_of(job: dict) -> dict:
             "count": mc_plus._batch_value(found.get("count", 1))}
 
 
-def _keep_output(job: dict, index: int, image) -> dict:
-    """One picture a job made, kept as its ``index``-th (a picture among WanGP's files)."""
-    return _keep_outputs(job, [image], start=index)[0]
+def _keep_output(job: dict, index: int, image, seed=None) -> dict:
+    """One picture a job made, kept as its ``index``-th (a picture among WanGP's files):
+    WanGP's run has one seed, and every file of it says that one."""
+    return _keep_outputs(job, [image], start=index, seed=seed)[0]
 
 
-def _keep_outputs(job: dict, images: list, start: int = 1) -> list:
+def _keep_outputs(job: dict, images: list, start: int = 1, seed=None) -> list:
     """Every picture a run made, kept as ``<job>-<n>.png`` and numbered in the thread in
-    the order Forge made them, in one go: a batch's pictures are ``@image.N`` in a row."""
+    the order Forge made them, in one go: a batch's pictures are ``@image.N`` in a row.
+    Each says its seed: the one its own infotext says, else ``seed`` and one more for each
+    picture after the first, as Forge counts a batch's."""
     import mc_plus
 
     root = outputs_root()
@@ -1639,16 +1835,23 @@ def _keep_outputs(job: dict, images: list, start: int = 1) -> list:
             info = None
         image.save(partial, "PNG", pnginfo=info) if info is not None else image.save(partial, "PNG")
         partial.replace(root / name)
-        kept.append((f"{OUTPUT_PREFIX}{job['id']}:{index}", name, image))
-    numbers = mc_plus.number_pictures(_key(job), [record for record, _, _ in kept])
+        own = seed_in((getattr(image, "info", None) or {}).get("parameters"))
+        if own is None and isinstance(seed, int):
+            own = seed + index - start
+        kept.append((f"{OUTPUT_PREFIX}{job['id']}:{index}", name, image, own))
+    numbers = mc_plus.number_pictures(_key(job), [record for record, _, _, _ in kept])
     return [{"kind": "image", "number": numbers[record], "width": int(image.size[0]),
-             "height": int(image.size[1]), "file": name} for record, name, image in kept]
+             "height": int(image.size[1]), "file": name, "seed": own}
+            for record, name, image, own in kept]
 
 
 # -------------------------------------------------------------------- WanGP --
 
 
-def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop) -> list:
+def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop, seed=None,
+               changes=None) -> list:
+    """As :func:`_run_forge`: ``changes`` the settings the run changes, by WanGP's keys;
+    ``size`` its ``resolution``, ``seed`` its ``seed``."""
     import mc_plus
     import mc_plus_macros as macros
     import mc_wangp
@@ -1664,9 +1867,12 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
     if pictures.get("last") is not None:
         images["end"] = pictures["last"]
     before, after = _placed(job)
-    answer = mini.submit({"snapshot": changed_snapshot(settings.get("snapshot"), record, job.get("changes")),
+    answer = mini.submit({"snapshot": changed_snapshot(settings.get("snapshot"), record,
+                                                       changes if changes is not None else job.get("changes"),
+                                                       seed=seed),
                           "target": settings.get("target"), "model": settings.get("model")},
-                         _joined(before, prompt, after), images=images or None, size=size,
+                         _joined(before, prompt, after), images=images or None,
+                         size=_sides(size),
                          # None while they are the snapshot's own: WanGP then runs its
                          # recorded multipliers, a schedule per phase or step included.
                          loras=macros.wangp_loras_to_send(record))
@@ -1723,7 +1929,7 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
 
                 with Image.open(file) as opened:
                     opened.load()
-                    outputs.append(_keep_output(job, index, opened.convert("RGB")))
+                    outputs.append(_keep_output(job, index, opened.convert("RGB"), seed=seed))
                 continue
             except Exception:
                 logger.debug("Model Chain: a picture WanGP made could not be kept", exc_info=True)
@@ -1731,26 +1937,29 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         outputs.append({"kind": "video", "number": number,
                         "width": int((size or {}).get("width") or 0),
                         "height": int((size or {}).get("height") or 0),
-                        "type": suffix.lstrip(".") or "mp4"})
+                        "type": suffix.lstrip(".") or "mp4", "seed": seed})
     return outputs
 
 
-def changed_snapshot(snapshot, record: dict, changes) -> dict | None:
+def changed_snapshot(snapshot, record: dict, changes, seed=None) -> dict | None:
     """Mini Paint's snapshot with a call's changes put into WanGP's settings, by the
     keys WanGP gave them (a row's ``name``); the macro's own snapshot untouched. The
-    size goes in as the run's size; WanGP's own check of the job judges the rest. A
-    snapshot holding no settings goes as it is, for Mini Paint to refuse in its words:
-    the changes alone are no job."""
+    size goes in as the run's size, and ``seed`` -- the run's, chosen by
+    :func:`_seed_for` -- as WanGP's ``seed``; WanGP's own check of the job judges the
+    rest. A snapshot holding no settings goes as it is, for Mini Paint to refuse in its
+    words: the changes alone are no job."""
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("settings"), dict):
         return snapshot
     rows = {row["key"]: row for row in record.get("sheet") or []}
     wanted = {key: value for key, value in (changes or {}).items()
-              if key in rows and key != "size" and rows[key].get("type") != "fixed"}
-    if not wanted:
+              if key in rows and key not in ("size", "seed") and rows[key].get("type") != "fixed"}
+    if not wanted and seed is None:
         return snapshot
     changed = copy.deepcopy(snapshot)
     for key, value in wanted.items():
         changed["settings"][rows[key]["name"]] = value
+    if seed is not None:
+        changed["settings"][(rows.get("seed") or {}).get("name") or "seed"] = int(seed)
     return changed
 
 

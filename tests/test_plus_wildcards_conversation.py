@@ -155,7 +155,7 @@ LAYOUT = ('{"caption": "a knight at dusk", "background": "a ruined chapel", "ite
 class TestARunWithBBoxOn:
     def test_a_layout_becomes_krea_2s_own_with_the_rolls_lines_in_its_description(self, plus, monkeypatch):
         mc_plus.set_state(key_of(plus), bbox=True)
-        macro("krea.cat", size={"width": 832, "height": 1248},
+        macro("krea.cat", size={"width": 832, "height": 1216},
               literals={"positive": "masterpiece", "negative": "film grain"})
         Model(monkeypatch, reply=f'<macro name="krea.cat">{LAYOUT}</macro>')
         send(plus, "@krea.cat @wildcard.light.before")

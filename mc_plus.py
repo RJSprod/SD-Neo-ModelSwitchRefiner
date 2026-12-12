@@ -955,7 +955,9 @@ def _settings_kept(record, settings) -> tuple:
     again. With no macro to read them against, all are kept: the call fails for its name."""
     if record is None:
         return dict(settings or {}), {}
-    allowed = set(record.get("editable") or [])
+    import mc_plus_macros
+
+    allowed = mc_plus_macros.allowed_keys(record)
     kept, dropped = {}, {}
     for key, value in (settings or {}).items():
         (kept if key in allowed else dropped)[key] = value
@@ -1083,9 +1085,19 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     return text, found, notes
 
 
+def settable_keys(record: dict) -> list:
+    """The settings a call may change on ``record``: those ticked, its size only while it
+    offers sizes (a WanGP macro whose sizes WanGP has not said offers none)."""
+    import mc_plus_size
+
+    return [key for key in record.get("editable") or []
+            if key != "size" or mc_plus_size.model_line(record)]
+
+
 def kind_line(kind: str, records: list, layouts: bool = False) -> str:
     import mc_plus_layout
     import mc_plus_macros
+    import mc_plus_size
 
     label = mc_plus_macros.KIND_LABELS[kind].lower()
     if kind in mc_plus_macros.NEEDS_PICTURE:
@@ -1101,8 +1113,11 @@ def kind_line(kind: str, records: list, layouts: bool = False) -> str:
             words += "; fixed prompt"
         elif layouts and mc_plus_layout.takes_layout(record):
             words += "; layout"
-        if record.get("editable"):
-            words += "; you may set " + ", ".join(record["editable"][:10])
+        settable = settable_keys(record)
+        if settable:
+            words += "; you may set " + ", ".join(settable[:10])
+        if "size" in settable:
+            words += "; its sizes " + mc_plus_size.model_line(record, " / ")
         shown.append(f"@{record['name']} ({words})")
     return f"- {label}: " + ", ".join(shown)
 
@@ -1137,14 +1152,29 @@ def plus_note(key) -> str:
     # Nothing is ticked until the user ticks it (2026-12-09: a call ran at 20 steps where
     # the snapshot said 12, "I didn't enable that yet"), and an example names a setting
     # that is ticked: one that is not would only teach the model to write it.
-    ticked = next((record["editable"][0] for record in catalog if record.get("editable")), "")
+    ticked = next((settable_keys(record)[0] for record in catalog if settable_keys(record)), "")
     if ticked:
         lines.append(
             "A macro runs at the settings it was saved with. Where its entry says you may set "
             "some, and only when the user asks for a different one, put each in the call: "
             f'<macro name="NAME" {ticked}="...">the prompt</macro>. Never change a setting '
             "the user did not ask for.")
-    else:
+    if any("size" in settable_keys(record) for record in catalog):
+        # 2026-12-12: the generator says which sizes it takes, and the model picks from the
+        # recommended ones by what the user asks ("our LLM should be left to decide from
+        # whast is recommmended... which is a subset table").
+        lines.append(
+            'A size is written size="WIDTHxHEIGHT" and is one of the sizes its macro\'s entry '
+            "lists. Pick the one that matches what the user asks for -- bigger or smaller, "
+            "wider or taller, a shape such as 16:9 or portrait -- from the size the macro made "
+            "last here, which its result line says.")
+    if any("seed" in settable_keys(record) for record in catalog):
+        lines.append(
+            "Each run draws a new seed unless the call gives one: seed=\"same\" keeps the seed "
+            "the macro last used here, seed=\"@image.N\" the seed that picture was made with, "
+            "seed=\"new\" a new one, or a number. Give one only when the user wants to keep "
+            "a picture's look.")
+    if not ticked:
         lines.append("A macro runs at the settings it was saved with: a call carries its name, "
                      "its prompt and its pictures, and nothing else.")
     lines += [
@@ -1192,12 +1222,12 @@ def setting_value(record: dict, row: dict) -> str:
     """A setting's value as the model is told it: as a call would write it."""
     import mc_plus_macros
 
-    value = row.get("value")
-    if row["key"] == "seed" and record.get("target") != mc_plus_macros.WANGP:
-        # Forge's runs take a new seed each unless a call names one.
-        return "a new one each run"
-    if row["key"] == "seed" and value == -1:
-        return "a new one each run"
+    value = (record.get("saved") or {}).get(row["key"], row.get("value"))
+    if row["key"] == "seed":
+        fixed = mc_plus_macros.seed_of(record)
+        return "a new one each run" if fixed is None else f"{fixed} (kept)"
+    if row["key"] == "size" and isinstance(record.get("size"), dict):
+        value = f"{record['size']['width']}x{record['size']['height']}"
     if isinstance(value, bool):
         return "on" if value else "off"
     if isinstance(value, float):
@@ -1208,9 +1238,11 @@ def setting_value(record: dict, row: dict) -> str:
 def settings_lines(record: dict) -> list:
     """What the model is told of a macro's settings when it is used: the ones it may
     change, with their values now, and how to change one."""
+    import mc_plus_size
+
     rows = {row["key"]: row for row in record.get("sheet") or []}
     shown = []
-    for key in record.get("editable") or []:
+    for key in settable_keys(record):
         row = rows.get(key)
         if row is None:
             continue
@@ -1222,9 +1254,12 @@ def settings_lines(record: dict) -> list:
         shown.append(said)
     if not shown:
         return []
-    return ["Settings you may change, as they are now: " + "; ".join(shown) + ".",
-            "Change one only when the user asks for it: put it in the call, as "
-            f'<macro name="{record["name"]}" {record["editable"][0]}="...">the prompt</macro>.']
+    lines = ["Settings you may change, as they are now: " + "; ".join(shown) + "."]
+    if "size" in settable_keys(record):
+        lines.append("Its sizes, by area: " + mc_plus_size.model_line(record) + ".")
+    lines.append("Change one only when the user asks for it: put it in the call, as "
+                 f'<macro name="{record["name"]}" {settable_keys(record)[0]}="...">the prompt</macro>.')
+    return lines
 
 
 def guide_block(record: dict, settings: bool = True) -> str:
@@ -1632,10 +1667,11 @@ def result_line(job: dict) -> str:
         made = made_words(job.get("outputs") or [])
         # Brackets in a value would end the line early where it is read back (RESULT).
         changed = ", ".join(f"{key}={_attribute(value)[:40]}".replace("[", "(").replace("]", ")")
-                            for key, value in list((job.get("changes") or {}).items())[:6])
+                            for key, value in list((job.get("changes") or {}).items())[:8]
+                            if key not in ("size", "seed"))
         with_ = f" with {changed}" if changed else ""
         if made:
-            return f"[{made} made by {name}{with_}]"
+            return f"[{made} made by {name}{run_words(job)}{with_}]"
         return f"[{name} made nothing]"
     said = " ".join(str(job.get("error") or job.get("status") or "").split())[:300].rstrip(".")
     said = said.replace("[", "(").replace("]", ")")
@@ -1648,6 +1684,30 @@ def result_line(job: dict) -> str:
     if state_ == "not_started":
         return f"[{name} was not started: {said}]" if said else f"[{name} was not started]"
     return ""
+
+
+def run_words(job: dict) -> str:
+    """What a run's result line says of its size and its seed, which the model reads to
+    go on from: `` at 1344x768 (16:9), seed 2210483``; the size the call asked for where
+    the run is not at it."""
+    size = job.get("size") if isinstance(job.get("size"), dict) else {}
+    said = ""
+    if size.get("width") and size.get("height"):
+        shape = str(size.get("shape") or "").replace("(", "").replace(")", "")
+        asked = str(size.get("asked") or "")
+        own = f"{int(size['width'])}x{int(size['height'])}"
+        notes = [part for part in (shape, f"not the {asked} asked" if asked and asked != own else "") if part]
+        said = f" at {own}" + (f" ({', '.join(notes)})" if notes else "")
+    # Each picture's own seed where it says one (a batch's are one more each), else the run's.
+    seeds = [output.get("seed") for output in job.get("outputs") or []
+             if isinstance(output, dict) and isinstance(output.get("seed"), int)
+             and not isinstance(output.get("seed"), bool)]
+    if not seeds and isinstance(job.get("seed"), int) and not isinstance(job.get("seed"), bool):
+        seeds = [job["seed"]]
+    if seeds:
+        low, high = min(seeds), max(seeds)
+        said += f", seed {low}" if low == high else f", seeds {low} to {high}"
+    return said
 
 
 MADE_WORDS = 200

@@ -16165,6 +16165,41 @@ div.form > div.mc-lv-launch {
     overflow-wrap: anywhere;
     color: var(--body-text-color-subdued, inherit);
 }
+/* The sizes the model may choose: the recommended ones of what its generator allows,
+   a row of ticks an area (docs/28 §49). */
+.mc-sheet-plus .mc-plus-sizes {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+.mc-sheet-plus .mc-plus-sizes-said { color: var(--body-text-color-subdued, inherit); }
+.mc-sheet-plus .mc-plus-sizes-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    align-self: stretch;
+}
+.mc-sheet-plus .mc-plus-sizes-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+}
+.mc-sheet-plus .mc-plus-sizes-area {
+    flex: 0 0 4.5em;
+    font-weight: 600;
+}
+.mc-sheet-plus .mc-plus-size-choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 30px;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+}
+.mc-sheet-plus .mc-plus-size-choice input { accent-color: var(--color-accent, currentColor); }
+.mc-sheet-plus .mc-plus-size-shape { color: var(--body-text-color-subdued, inherit); }
 .mc-sheet-plus [hidden] { display: none; }
 
 /* -- Learn: the guide on the pop-over (docs/28 §26) --------------------------- */

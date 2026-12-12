@@ -178,7 +178,7 @@ def macro_update(macro_id: str, body: dict) -> tuple:
     import mc_plus_macros as macros
 
     changes = {key: body[key] for key in ("name", "label", "guide", "kind", "prompt", "size", "loras",
-                                          "editable", "literals") if key in body}
+                                          "editable", "literals", "sizes_off") if key in body}
     try:
         record = macros.update(str(macro_id or ""), changes)
     except macros.Refused as said:
@@ -234,8 +234,18 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
               "guides": {value: macros.default_guide(family, value) for value in kinds},
               "size_modes": kind in macros.NEEDS_PICTURE,
               "sheet": hold.get("sheet") or [],
-              # Nothing ticked: a macro runs at its own settings until you tick one.
-              "editable": []}
+              # Size and seed ticked (2026-12-12); every other setting runs as the
+              # snapshot has it until you tick it.
+              "editable": macros.default_ticks(hold.get("sheet") or [])}
+    # Its sizes as a saved macro's form shows them (mc_plus_size): what the generator
+    # allows, and the recommended ones the model picks from.
+    as_macro = {"target": target, "sheet": hold.get("sheet") or [], "sizes_off": [],
+                "resolutions": hold.get("resolutions"), "name": ""}
+    import mc_plus_size
+
+    answer["size_table"] = mc_plus_size.table(as_macro)
+    answer["allowed_sizes"] = mc_plus_size.allowed_words(as_macro)
+    answer["size_limits"] = mc_plus_size.limits(as_macro) if target != macros.WANGP else None
     answer.update(shown)
     return answer
 
@@ -353,7 +363,10 @@ def _wangp_hold(model: dict | None = None) -> tuple:
     sheet = macros.wangp_sheet(frozen.get("settings"))
     hold = {"target": macros.WANGP, "family": family, "stitch": False, "sheet": sheet,
             "settings": {"target": found.get("target"), "model": found.get("model"),
-                         "snapshot": found.get("snapshot")}}
+                         "snapshot": found.get("snapshot")},
+            # WanGP's list of the sizes the model takes (Mini Paint NEO's bridge 1.24.0):
+            # None from an older bridge, whose macro runs at its own size.
+            "resolutions": macros._clean_resolutions(found.get("resolutions"))}
     # A model the page sends a first frame to (Mini Paint's readiness ``fields``) is
     # offered as a video from a frame first; the form can change it to a new video.
     fields = [str(item) for item in found.get("fields") or []]
@@ -391,7 +404,8 @@ def retake(macro_id: str, source: str, token: str = "", model: dict | None = Non
     try:
         hold, _ = _wangp_hold(model) if source == "wangp" else _forge_hold(source, token)
         changed = macros.retake(record["id"], target=hold["target"], family=hold["family"],
-                                settings=hold["settings"], sheet=hold["sheet"], stitch=hold["stitch"])
+                                settings=hold["settings"], sheet=hold["sheet"], stitch=hold["stitch"],
+                                resolutions=hold.get("resolutions"))
     except Refused as said:
         return _error(str(said), said.status, said.code)
     except macros.Refused as said:
@@ -434,7 +448,9 @@ def macro_save(body: dict) -> tuple:
             loras=body.get("loras") if isinstance(body.get("loras"), list) else None,
             stitch=hold["stitch"], sheet=hold.get("sheet") or [],
             editable=body.get("editable") if isinstance(body.get("editable"), list) else None,
-            literals=body.get("literals") if isinstance(body.get("literals"), dict) else None)
+            literals=body.get("literals") if isinstance(body.get("literals"), dict) else None,
+            resolutions=hold.get("resolutions"),
+            sizes_off=body.get("sizes_off") if isinstance(body.get("sizes_off"), list) else None)
     except macros.Refused as said:
         return _error(str(said))
     with _lock:
@@ -608,7 +624,8 @@ def lora_picture(name: str):
 
 
 def lora_save(body: dict) -> tuple:
-    """``@NAME.update``: the LoRAs of the macro's last run in the thread saved into it
+    """``@NAME.update``: what the macro's last run in the thread used saved into it -- its
+    size, its LoRAs, the settings the call changed and a seed it fixed
     (:func:`mc_plus_loras.save_last_run`). Answers ``said``, the status line's words."""
     import mc_llm_conversation_service as service
     import mc_llm_conversation_store as store_module
@@ -634,7 +651,7 @@ def lora_save(body: dict) -> tuple:
         return _error("This conversation could not be read.")
     try:
         found = mc_plus_loras.save_last_run(
-            key, name, history, last_run=lambda macro_id: mc_plus_jobs.last_run_loras(key, macro_id))
+            key, name, history, last_run=lambda macro_id: mc_plus_jobs.last_run(key, macro_id))
     except mc_plus_loras.LoraRefused as said:
         if said.code == mc_plus_loras.UNKNOWN_MACRO:
             return _error(str(said), 404, said.code)

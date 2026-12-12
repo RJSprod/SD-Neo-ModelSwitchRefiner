@@ -63,7 +63,10 @@ snapshot was taken with are given through Forge's own override settings (``Model
 ``VAE/TE:``), so a macro runs on its model whatever is loaded; the prompt, the size, the
 LoRAs (as ``<lora:name:weight>`` tags, one a line at the prompt's end, as this extension
 saves them) and the picture -- ImageStitch's reference for a Txt2Img edit, the img2img
-input for Img2Img's -- are put in; one picture a run, a new seed each.
+input for Img2Img's -- are put in, with the run's Batch size and count from the thread's bar,
+and the seed Conversation+ chose for the run (``mc_plus_jobs._seed_for``): a new one each
+run unless the call or the macro fixes one. The size is one Forge's Width and Height
+sliders take (:func:`size_limits`, ``mc_plus_size``).
 
 **Literals.** A macro's own Positive Literal goes in front of the prompt the model wrote
 and its Negative Literal after it, each exactly as written: on Txt2Img in the places of
@@ -812,13 +815,18 @@ def sheet_of(tab: str, values: list, *, checkpoint: str = "", modules=None, opti
     if names is None:
         names = paste_names(tab, inputs)
     values = list(values or [])
-    rows, size = [], {}
+    rows, size, held_limits = [], {}, []
     for at in sorted(names):
         if at >= len(values):
             continue
         name = names[at]
         if name in ("Size-1", "Size-2"):
             size[name] = values[at]
+            # What the slider takes, kept on the size row: the sizes a run may have
+            # where Forge's sliders cannot be read (mc_plus_size.limits).
+            held = _limits_of(inputs[at]) if at < len(inputs) else None
+            if held is not None:
+                held_limits.append(held)
             continue
         if name in LEFT_OUT:
             continue
@@ -827,8 +835,12 @@ def sheet_of(tab: str, values: list, *, checkpoint: str = "", modules=None, opti
             rows.append(row)
     width, height = size.get("Size-1"), size.get("Size-2")
     if isinstance(width, (int, float)) and isinstance(height, (int, float)) and width and height:
-        rows.insert(0, {"key": "size", "name": "Size", "value": f"{int(width)}x{int(height)}",
-                        "type": "size"})
+        row = {"key": "size", "name": "Size", "value": f"{int(width)}x{int(height)}", "type": "size"}
+        if len(held_limits) == 2:
+            row.update(min=max(held["min"] for held in held_limits),
+                       max=min(held["max"] for held in held_limits),
+                       step=max(held["step"] for held in held_limits))
+        rows.insert(0, row)
     if checkpoint:
         rows.append({"key": "model", "name": "Model", "value": str(checkpoint)[:300], "type": "fixed"})
     if modules:
@@ -1108,7 +1120,7 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
              picture=None, checkpoint: str = "", modules: list | None = None,
              options: dict | None = None, changes: dict | None = None,
              sheet: list | None = None, literals: dict | None = None,
-             batch: dict | None = None, layout: bool = False) -> list:
+             batch: dict | None = None, layout: bool = False, seed: int | None = None) -> list:
     """Generate's values for one run: the snapshot's, with the run's own put in.
 
     ``options``: the Settings page's infotext settings the snapshot kept, ``{name:
@@ -1124,8 +1136,10 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     Batch size and Batch count for this run -- the thread's (mc_plus.batch_for) -- one
     picture when None, whatever the snapshot's two sliders held. ``layout``: ``prompt``
     is a layout already (``mc_plus_layout``), so the Krea hook's stages are off for the
-    run (:data:`KREA_SWITCHES`). Raises :class:`Stale` for a snapshot that does not hold
-    Generate's own values."""
+    run (:data:`KREA_SWITCHES`). ``seed``: Generate's Seed for the run, the one
+    Conversation+ chose (``mc_plus_jobs._seed_for``); a ``seed`` among ``changes`` stands
+    where it is None, and Forge draws one where neither says. Raises :class:`Stale` for a
+    snapshot that does not hold Generate's own values."""
     if not covers(tab, frozen):
         raise Stale(STALE)
     args, where = laid_out(tab, frozen)
@@ -1169,10 +1183,11 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     if modules is not None:
         overrides.append(f"VAE/TE: {list(modules)!r}")
     put("override_settings_texts", overrides)
-    seed = -1
+    chosen = -1 if seed is None else int(seed)
     for key, value in changes.items():
         if key == "seed":
-            seed = value
+            if seed is None and isinstance(value, int) and not isinstance(value, bool):
+                chosen = value
             continue
         # A control of Generate's, where it is now; an option, the size and the model
         # are no control (no ``at``) and went in above, or are the caller's.
@@ -1181,7 +1196,7 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
             args[now] = value
     for at, descriptor in enumerate(descriptors):
         if descriptor.get("elem_id") == SEED_IDS.get(tab):
-            args[at] = seed
+            args[at] = chosen
         if layout and descriptor.get("elem_id") in KREA_SWITCHES:
             args[at] = False
         if descriptor.get("script") == STITCH_TITLE and tab == "txt2img":
@@ -1207,6 +1222,42 @@ def run_size(tab: str, frozen: dict) -> dict | None:
     except Exception:
         return None
     return {"width": width, "height": height} if width > 0 and height > 0 else None
+
+
+SIZE_IDS = {"txt2img": ("txt2img_width", "txt2img_height"), "img2img": ("img2img_width", "img2img_height")}
+
+
+def _limits_of(component) -> dict | None:
+    """``{min, max, step}`` of a slider, or None for a control that says none."""
+    held = [getattr(component, attribute, None) for attribute in ("minimum", "maximum", "step")]
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in held):
+        return None
+    low, high, step = (int(round(float(value))) for value in held)
+    if low < 1 or high < low or step < 1:
+        return None
+    return {"min": low, "max": high, "step": step}
+
+
+def size_limits(tab: str) -> dict | None:
+    """What ``tab``'s Width and Height sliders take now, ``{min, max, step}`` -- the sizes
+    the user could set in Forge themselves (2026-12-12: "for an image, the allowed settings
+    are only those i could have set myself in forge neo"): Forge Neo's are 64 to 4096 a side
+    on Txt2Img and 64 to 2048 on Img2Img, in steps of Settings -> Resolution Step. The two
+    sliders' common ground where they differ; None when Generate was not wired."""
+    inputs = list((_wired.get(tab) or {}).get("inputs") or [])
+    found = []
+    for elem_id in SIZE_IDS.get(tab, ()):
+        component = next((item for item in inputs if getattr(item, "elem_id", None) == elem_id), None)
+        held = _limits_of(component) if component is not None else None
+        if held is None:
+            return None
+        found.append(held)
+    if not found:
+        return None
+    low = max(held["min"] for held in found)
+    high = min(held["max"] for held in found)
+    step = max(held["step"] for held in found)
+    return {"min": low, "max": high, "step": step} if high >= low else None
 
 
 def run_settings(references, changes=None, sheet=None) -> dict:

@@ -280,18 +280,22 @@ FORGE_SHEET = [
 
 
 class TestTheSheet:
-    def test_a_new_forge_macro_keeps_its_sheet_and_lets_the_model_change_nothing(self):
+    def test_a_new_forge_macro_keeps_its_sheet_and_lets_the_model_change_its_size_and_seed_alone(self):
         # 2026-12-09: "it should not be changing these values ... I didn't enable that yet."
+        # 2026-12-12: "lets unlock the ability to set resolution ... let the model choose to
+        # fix the seed": those two, and nothing else until the user ticks it.
         record = made(sheet=FORGE_SHEET)
         assert record["sheet"] == FORGE_SHEET
-        assert record["editable"] == []
+        assert record["editable"] == ["size", "seed"]
 
-    def test_a_new_wangp_macro_lets_the_model_change_nothing(self):
+    def test_a_new_wangp_macro_lets_the_model_change_its_size_and_seed_alone(self):
         sheet = macros.wangp_sheet({"resolution": "832x480", "num_inference_steps": 8, "seed": -1,
                                     "guidance_scale": 1.0, "video_length": 121, "flow_shift": 5.0})
         record = macros.create(target="wangp", family="ltx23", kind="video", name="ltx.walk",
                                settings={"snapshot": {}}, sheet=sheet)
-        assert record["editable"] == []
+        assert record["editable"] == ["size", "seed"]
+        # A sheet without them has none of them ticked.
+        assert made(name="krea.none", sheet=[])["editable"] == []
 
     def test_the_settings_chosen_at_saving_are_kept_and_a_fixed_one_is_never_one(self):
         record = made(sheet=FORGE_SHEET, editable=["steps", "model", "clip_skip", "nothing", 3])
@@ -345,15 +349,19 @@ class TestTheSheet:
         with caplog.at_level(logging.INFO, logger="model_chain"):
             found = {record["name"]: record["editable"] for record in macros.catalog()}
             again = {record["name"]: record["editable"] for record in macros.catalog()}
-        assert found == again == {"krea.cat": [], "ltx.walk": [], "krea.dog": ["steps"], "krea.fox": [],
+        # Then, as a file of the second form is, its size and its seed ticked (2026-12-12).
+        assert found == again == {"krea.cat": ["size", "seed"], "ltx.walk": ["size", "seed"],
+                                  "krea.dog": ["size", "steps", "seed"], "krea.fox": ["size", "seed"],
                                   "moss.old": []}
         written = json.loads((data / macros.FILE_NAME).read_text(encoding="utf-8"))
-        assert written["schema"] == macros.SCHEMA == 2
+        assert written["schema"] == macros.SCHEMA == 3
         assert {record["name"]: record["editable"] for record in written["macros"]} == found
         # Once: said once, and a file written since is read as it is.
         assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
             "Conversation+: the settings ticked for the model by default were cleared from 2 "
-            "macros; a macro runs at its own settings until you tick one"]
+            "macros; a macro runs at its own settings until you tick one",
+            "Conversation+: size and seed are ticked for the model on 4 macros now; untick either "
+            "on a macro to keep it as the macro has it"]
 
     def test_a_tick_made_since_is_never_cleared(self, data):
         self.first_file(data, [self.stored("krea.cat", ["size", "negative_prompt", "cfg_scale",
@@ -373,8 +381,8 @@ class TestTheSheet:
 
         monkeypatch.setattr(macros, "_write", refused)
         with caplog.at_level(logging.INFO, logger="model_chain"):
-            assert macros.catalog()[0]["editable"] == []
-            assert macros.catalog()[0]["editable"] == []
+            assert macros.catalog()[0]["editable"] == ["size", "seed"]
+            assert macros.catalog()[0]["editable"] == ["size", "seed"]
         # Tried once a run, and said once.
         assert [record.getMessage().split("]: ", 1)[-1] for record in caplog.records] == [
             "Conversation+'s macros could not be written again in their new form; they are "
@@ -459,7 +467,7 @@ class TestACallsChanges:
             'sampler "Heun" is not one of its choices. It ran as the macro has it.',
             'hires_fix is on or off, not "maybe". It ran as the macro has it.',
             'size is two numbers, as 1024x768, not "big". It ran as the macro has it.',
-            'seed is a number, not "x". It ran as the macro has it.']
+            'seed is a number, "same", "new" or @image.N, not "x". It ran as the macro has it.']
 
     def test_a_setting_the_macro_keeps_is_not_changed_and_a_word_that_is_none_is_passed_over(self):
         record = made(sheet=FORGE_SHEET, editable=["steps"])

@@ -1156,8 +1156,8 @@ def _update_refusal(envelope, key: Key, text) -> str:
     except Exception:
         logger.debug("Model Chain: could not ask whether a message saves a macro", exc_info=True)
         return ""
-    return (f"@{names[0]}.update saves the LoRAs of the macro's last run into it and sends "
-            "nothing to the model: send it alone in its message.")
+    return (f"@{names[0]}.update saves the macro's last run into it and sends nothing to the "
+            "model: send it alone in its message.")
 
 
 def _loras_planned(envelope, key: Key, text: str, history, planned) -> list | None:

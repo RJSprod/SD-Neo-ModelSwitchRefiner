@@ -727,16 +727,18 @@
             detail: [macro.label, [macro.family_label, macro.kind_label].filter(Boolean).join(" · ")]
                 .filter(Boolean).join(" — "),
         }));
-        // "@krea.photo." goes on to ".update": the LoRAs its last run in this thread used,
-        // saved into it (2026-12-11: "If i type "@krea.photo.update" that should update the
-        // macro to the last run"). A Forge macro's alone: WanGP's take no @forge.lora.
+        // "@krea.photo." goes on to ".update": what its last run in this thread used, saved
+        // into it (2026-12-11: "If i type "@krea.photo.update" that should update the macro
+        // to the last run"; 2026-12-12: "all of the settings should be capable of being
+        // recorded as default by .update") -- its size, its LoRAs, the settings the call
+        // changed and a seed it fixed. Every macro's, WanGP's too.
         const dot = wanted.lastIndexOf(".");
         if (dot > 0 && UPDATE_WORD.indexOf(wanted.slice(dot + 1)) === 0) {
             const base = wanted.slice(0, dot);
             const macro = (macros || []).find((one) => String(one.name || "") === base);
-            if (macro && (macro.target === "txt2img" || macro.target === "img2img")) {
+            if (macro) {
                 rows.unshift({name: base + "." + UPDATE_WORD, kind: "macro-update",
-                              detail: "Save the LoRAs of its last run here into it, and send nothing"});
+                              detail: "Save its last run here into it, and send nothing"});
             }
         }
         (references || []).forEach((reference) => {
@@ -3378,11 +3380,22 @@
             card.appendChild(words);
         }
 
-        // What the call changed of the macro's settings, as you asked (mc_plus_macros.changes).
-        const changes = job.changes && typeof job.changes === "object" ? Object.keys(job.changes) : [];
+        // What the call changed of the macro's settings, as you asked (mc_plus_macros.changes);
+        // its size and its seed are the line after, as the run had them.
+        const changes = job.changes && typeof job.changes === "object"
+            ? Object.keys(job.changes).filter((key) => key !== "size" && key !== "seed") : [];
         if (changes.length) {
             card.appendChild(make(doc, "div", "job-changes", "Changed: " + changes.slice(0, 6)
                 .map((key) => key + " " + String(job.changes[key])).join(" · ")));
+        }
+        // The size and the seed it ran at, chosen and recorded by Conversation+ (2026-12-12:
+        // "let the model choose to fix the seed"): "1344×768 · 16:9 · seed 2210483".
+        const specs = specsWords(job);
+        if (specs) {
+            const line = make(doc, "div", "job-specs", specs);
+            if (job.seed_fixed) line.title = "Its seed was kept: " + (job.seed_asked
+                ? "the call asked for seed=\"" + job.seed_asked + "\"" : "the macro keeps it");
+            card.appendChild(line);
         }
         // The LoRAs this conversation's @forge.lora add to the macro, which this run uses
         // over the macro's own (mc_plus_loras).
@@ -3896,7 +3909,36 @@
         return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.progress ? "" : job.status || "",
                                job.error || "",
                                job.prompt || "", job.note || "", literals.positive, literals.negative,
-                               batchWords(job), (job.outputs || []).map((output) => output.url || "")]);
+                               batchWords(job),
+                               (job.outputs || []).map((output) => output.url || "")]);
+    }
+
+    /** "1344×768 · 16:9 · seed 2210483 (kept)": the size and the seed a job ran at -- its
+     *  first picture's own, else what it set out with -- once it has them; a batch's
+     *  seeds as their range. "" before it runs. */
+    function specsWords(job) {
+        const outputs = (job && job.outputs) || [];
+        const first = outputs[0] || {};
+        const size = job && job.size && typeof job.size === "object" ? job.size : {};
+        const width = Number(first.width) || Number(size.width) || 0;
+        const height = Number(first.height) || Number(size.height) || 0;
+        const parts = [];
+        if (width > 0 && height > 0) {
+            parts.push(width + "\u00d7" + height);
+            // Its shape as its table names it, where the picture is the size it set out with.
+            if (size.shape && Number(size.width) === width && Number(size.height) === height) {
+                parts.push(String(size.shape));
+            }
+        }
+        const seeds = outputs.map((output) => output.seed).filter((seed) => typeof seed === "number");
+        if (!seeds.length && typeof job.seed === "number") seeds.push(job.seed);
+        if (seeds.length) {
+            const low = Math.min.apply(null, seeds);
+            const high = Math.max.apply(null, seeds);
+            parts.push((low === high ? "seed " + low : "seeds " + low + "\u2013" + high)
+                       + (job.seed_fixed ? " (kept)" : ""));
+        }
+        return parts.join(" \u00b7 ");
     }
 
     /** How many pictures a job makes, `size × count`, when it is more than one. */
@@ -4220,7 +4262,9 @@
             nodes.shell.classList.toggle("learning", learning);
             nodes.learnbar.hidden = !learning;
             nodes.plusbar.hidden = learning;
-            if (learning) nodes.banner.hidden = true;
+            if (learning) {
+                nodes.banner.hidden = true;
+            }
             nodes.threads.hidden = learning;
             nodes.fresh.hidden = learning;
             nodes.clip.hidden = learning;
@@ -4269,6 +4313,7 @@
                     if (!this.view) return;
                     this.paintSend(this.view);
                     this.afterStop(this.view);
+                    this.renderLast(this.view);
                 };
             }
             return cards;
@@ -4499,8 +4544,17 @@
             learnbar.appendChild(learnBack);
             learnbar.appendChild(learnStart);
 
+            // The newest picture or video this thread made, in one line under the bar
+            // (2026-12-12: "a last media resolution printed ... like an extra row in the top
+            // bar"): its size, shape and seed, and the macro that made it (`renderLast`).
+            const lastrow = make(doc, "div", "lastrow");
+            lastrow.hidden = true;
+            const lastText = make(doc, "span", "last-text");
+            lastrow.appendChild(lastText);
+
             head.parentNode.insertBefore(plusbar, head.nextSibling);
-            head.parentNode.insertBefore(banner, plusbar.nextSibling);
+            head.parentNode.insertBefore(lastrow, plusbar.nextSibling);
+            head.parentNode.insertBefore(banner, lastrow.nextSibling);
             head.parentNode.insertBefore(learnbar, banner.nextSibling);
 
             const list = make(doc, "div", "atlist");
@@ -4535,7 +4589,8 @@
             composer.appendChild(file);
             nodes.input.placeholder = PLACEHOLDER;
 
-            Object.assign(nodes, {head, gallery, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
+            Object.assign(nodes, {head, gallery, macros, learn, plusbar, lastrow, lastText,
+                                  ask: ask.input, askNode: ask.node,
                                   bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
                                   openMacros, bannerLearn, list, composer, clip, file,
                                   learnbar, learnText, learnBack, learnStart});
@@ -4745,6 +4800,34 @@
             this.renderPin(plus, thread && !busy);
             this.renderBatch(plus, thread && !busy);
             this.renderBanner(view, plus, thread);
+        };
+
+        /** The Last row: what the newest picture or video of this thread was made at --
+         *  "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo" -- drawn whenever the
+         *  room's cards are painted, so it follows each one that arrives, the cards' own
+         *  asking included. Hidden until the thread has made something: so in Learn's
+         *  conversation, which makes nothing. */
+        Plus.prototype.renderLast = function (view) {
+            const nodes = this.nodes;
+            if (!nodes || !nodes.lastrow) return;
+            const job = view ? this.lastJob(view) : null;
+            const specs = job ? specsWords(job) : "";
+            const words = specs ? "Last: " + specs + (job.macro ? " \u00b7 @" + job.macro : "") : "";
+            nodes.lastrow.hidden = !words;
+            if (nodes.lastText.textContent !== words) nodes.lastText.textContent = words;
+        };
+
+        /** The thread's newest job that made something, by when it ended. */
+        Plus.prototype.lastJob = function (view) {
+            const cards = this.cards;
+            if (!cards || !view || !cards.view || viewKey(cards.view) !== viewKey(view)) return null;
+            let newest = null;
+            cards.idsOf().forEach((id) => {
+                const job = cards.jobs.get(id);
+                if (!job || job.state !== "done" || !(job.outputs || []).length) return;
+                if (!newest || Number(job.finished || 0) >= Number(newest.finished || 0)) newest = job;
+            });
+            return newest;
         };
 
         Plus.prototype.renderBatch = function (plus, enabled) {
@@ -5694,6 +5777,9 @@
         ".pinned { height: 30px; max-width: 14em; padding: 0 8px; border-radius: 8px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--input-background-fill, transparent); }",
+        // The Last row: the newest picture's size, shape and seed (`renderLast`), one quiet line.
+        ".lastrow { flex: 0 0 auto; font-size: 0.82em; color: var(--body-text-color-subdued, inherit);",
+        "  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }",
         ".banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 0 0 auto;",
         "  padding: 8px 10px; border-radius: 10px; font-size: 0.9em;",
         "  border: 1px dashed var(--border-color-primary, currentColor); }",
@@ -5784,7 +5870,8 @@
         "  border-radius: 8px; border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--input-background-fill, transparent); font: inherit; color: inherit; }",
         ".job-prompt:focus { outline: none; border-color: var(--color-accent, currentColor); }",
-        ".job-note, .job-changes { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-note, .job-changes, .job-specs { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-specs { font-variant-numeric: tabular-nums; }",
         ".made-nothing { margin: 0; padding: 2px 0 2px 10px; font-size: 0.85em; line-height: 1.4;",
         "  color: var(--body-text-color-subdued, inherit);",
         "  border-left: 2px solid var(--border-color-primary, currentColor); }",
@@ -7158,15 +7245,91 @@
         });
     }
 
-    /** A setting's value as the macro shows it: Forge's runs take a new seed each
-     *  unless a call names one, and so do WanGP's at -1 (mc_plus.setting_value). */
+    /** A setting's value as the macro shows it (mc_plus.setting_value): a seed is a new
+     *  one each run unless one is kept -- saved by @NAME.update, or a WanGP snapshot's own
+     *  -- since Forge's snapshot seed has never been used; a value @NAME.update saved
+     *  says so. */
     function settingShown(row, target) {
         const value = row.value;
-        if (row.key === "seed" && (target !== "wangp" || Number(value) === -1)) return "a new one each run";
-        if (value === true) return "on";
-        if (value === false) return "off";
+        const saved = row.saved ? " (saved)" : "";
+        if (row.key === "seed") {
+            const number = Number(value);
+            if (!isFinite(number) || number < 0 || (target !== "wangp" && !row.saved)) {
+                return "a new one each run" + saved;
+            }
+            return String(Math.round(number)) + (saved || " (kept)");
+        }
+        if (value === true) return "on" + saved;
+        if (value === false) return "off" + saved;
         const text = value === undefined || value === null ? "" : String(value);
-        return text === "" ? "(empty)" : text;
+        return (text === "" ? "(empty)" : text) + saved;
+    }
+
+    /** The sizes a macro's model may choose, a tick each, grouped by area -- Forge's 1,
+     *  1.5 and 2 megapixels, WanGP's 480p, 720p... -- from the macro's `size_table`
+     *  (mc_plus_size): the recommended ones of what its generator allows. Answers
+     *  `{node, draw(table), read()}`: `read` answers the sizes unticked, with those
+     *  unticked before that the table no longer shows (a Resolution Step changed). */
+    function sizeChoices(model) {
+        const node = docMake("div", "mc-plus-sizes");
+        const said = docMake("span", "mc-plus-sizes-said");
+        node.appendChild(said);
+        const groups = docMake("div", "mc-plus-sizes-groups");
+        node.appendChild(groups);
+        const before = (Array.isArray(model.sizes_off) ? model.sizes_off : []).map(String);
+        let rows = [];
+        let ticks = new Map();
+        const read = () => {
+            const shown = new Set(rows.map((row) => row.value));
+            const off = before.filter((value) => !shown.has(value));
+            rows.forEach((row) => {
+                const tick = ticks.get(row.value);
+                if (tick && !tick.checked) off.push(row.value);
+            });
+            return off;
+        };
+        const say = () => {
+            if (!rows.length) {
+                said.textContent = "None: a call cannot change its size.";
+                return;
+            }
+            const on = rows.filter((row) => ticks.get(row.value).checked).length;
+            said.textContent = on + " of " + rows.length + " recommended sizes ticked";
+        };
+        const draw = (given) => {
+            rows = (Array.isArray(given) ? given : []).filter((row) => row && typeof row.value === "string");
+            ticks = new Map();
+            while (groups.firstChild) groups.removeChild(groups.firstChild);
+            const byGroup = new Map();
+            rows.forEach((row) => {
+                const group = String(row.group || "");
+                if (!byGroup.has(group)) byGroup.set(group, []);
+                byGroup.get(group).push(row);
+            });
+            byGroup.forEach((items, group) => {
+                const line = docMake("div", "mc-plus-sizes-group");
+                line.appendChild(docMake("span", "mc-plus-sizes-area", group));
+                items.forEach((row) => {
+                    const item = docMake("label", "mc-plus-size-choice");
+                    const tick = docMake("input");
+                    tick.type = "checkbox";
+                    tick.checked = row.on !== false;
+                    tick.setAttribute("data-size", row.value);
+                    tick.setAttribute("aria-label", "The model may choose " + row.value
+                        + (row.label ? ", " + row.label : ""));
+                    tick.addEventListener("change", say);
+                    ticks.set(row.value, tick);
+                    item.appendChild(tick);
+                    item.appendChild(docMake("span", "mc-plus-size-value", row.value.replace("x", "\u00d7")));
+                    if (row.label) item.appendChild(docMake("span", "mc-plus-size-shape", row.label));
+                    line.appendChild(item);
+                });
+                groups.appendChild(line);
+            });
+            say();
+        };
+        draw(model.size_table);
+        return {node, draw, read};
     }
 
     /** A macro's settings as PNG Info -- WanGP: its Load Settings -- would show them,
@@ -7361,6 +7524,16 @@
         }
 
         const size = model.size || null;
+        // Its sides as its generator takes them: Forge's sliders' range and step, WanGP's
+        // block (mc_plus_size). A size off the grid is refused at Save with the nearest.
+        const held = model.size_limits && typeof model.size_limits === "object" ? model.size_limits : null;
+        const side = (input, label) => {
+            input.type = "number";
+            input.min = String(held ? held.min : 64);
+            input.max = String(held ? held.max : 4096);
+            input.step = String(held ? held.step : 16);
+            input.setAttribute("aria-label", label);
+        };
         const sizes = docMake("div", "mc-plus-size");
         const keep = docMake("label", "mc-plus-radio");
         const sized = docMake("input");
@@ -7369,19 +7542,11 @@
         keep.appendChild(sized);
         keep.appendChild(docMake("span", "", "Set a size"));
         const width = docMake("input", "mc-plus-number");
-        width.type = "number";
-        width.min = "64";
-        width.max = "4096";
-        width.step = "16";
+        side(width, "Width");
         width.value = size ? String(size.width) : "1024";
-        width.setAttribute("aria-label", "Width");
         const height = docMake("input", "mc-plus-number");
-        height.type = "number";
-        height.min = "64";
-        height.max = "4096";
-        height.step = "16";
+        side(height, "Height");
         height.value = size ? String(size.height) : "1024";
-        height.setAttribute("aria-label", "Height");
         const shape = docMake("label", "mc-plus-radio");
         const byPicture = docMake("input");
         byPicture.type = "checkbox";
@@ -7404,6 +7569,14 @@
         kind.addEventListener("change", showSize);
         showSize();
         field("Size", sizes, "Unset, it runs at the size the snapshot was taken with.");
+
+        // The sizes the model may choose when you ask for another size or shape: the
+        // recommended ones of what its generator allows, a tick each (2026-12-12: "from
+        // that list of allowable, our LLM should be left to decide from what is
+        // recommended... which is a subset table"). Untick one to keep the model off it.
+        const choices = sizeChoices(model);
+        field("Sizes it may choose", choices.node, "When you ask for another size or shape, while Size is "
+            + "ticked under Settings." + (model.allowed_sizes ? " Allowed: " + model.allowed_sizes : ""), "div");
 
         const loras = docMake("div", "mc-plus-loras");
         const addRow = (item) => {
@@ -7507,13 +7680,15 @@
                                        mode: byPicture.checked && !byPicture.disabled ? "picture" : "fixed"} : null,
                 loras: items,
                 editable: settings.read(),
+                sizes_off: choices.read(),
                 guide: guide.value,
             };
             if (forge) body.literals = {positive: positive.value.trim(), negative: negative.value.trim()};
             return body;
         };
         return {node: form, read, dirty: () => changed, focus: () => name.focus(),
-                setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target)};
+                setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target),
+                setSizes: (found) => choices.draw(found)};
     }
 
     /** Where a Forge tab's capture is not on the page, said as the page can be put right. */
@@ -7591,6 +7766,7 @@
         const retake = () => retakeSnapshot(macro).then((changed) => {
             if (sheet.closed || !changed) return null;
             form.setSettings(changed.sheet, changed.editable);
+            form.setSizes(changed.size_table);
             sheet.say("@" + macro.name + "'s settings were taken again from " + label + " as it is now.");
             return loadCatalog(true).then(() => {
                 if (typeof after === "function") after();
@@ -7783,7 +7959,9 @@
                                     ? {width: found.size.width, height: found.size.height, mode: "fixed"} : null,
                                 loras: found.loras || [], guides: found.guides || {},
                                 sheet: found.sheet || [], editable: found.editable || [],
-                                literals: found.literals || null, target: found.target}, facts);
+                                literals: found.literals || null, target: found.target,
+                                size_table: found.size_table || [], allowed_sizes: found.allowed_sizes || "",
+                                size_limits: found.size_limits || null}, facts);
         sheet.body.appendChild(form.node);
         let saving = false;
         const save = () => {

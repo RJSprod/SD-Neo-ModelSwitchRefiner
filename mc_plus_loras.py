@@ -27,10 +27,12 @@ user that day:
   refused at Send, in a sentence, the message kept in its box. A message that names no
   macro adds its LoRAs to the Forge macro the thread ran last -- "only if last was
   compatible" -- or to the thread's pin.
-* ``@NAME.update`` saves the LoRAs the macro's last run in the thread used into the
-  macro, and the thread's additions to it are then spent ("Yes, just the lora"; its
-  answer is a line on the status line, never a message to the model):
-  :func:`save_last_run`.
+* ``@NAME.update`` saves the macro's last run in the thread into the macro -- its LoRAs
+  ("Yes, just the lora", 2026-12-11), and since 2026-12-12 the size its call asked for,
+  the settings it changed and a seed it fixed ("all of the settings should be capable of
+  being recorded as default by .update"), WanGP's macros too -- and the thread's additions
+  to it are then spent; its answer is a line on the status line, never a message to the
+  model: :func:`save_last_run`.
 
 The model is told what each one did, in its place in your message (:func:`as_sent`),
 and never writes a LoRA itself (:data:`NOTE`). Nothing here logs a LoRA's name with a
@@ -899,12 +901,19 @@ every prompt, so llama-server's cache of one serves the next."""
 
 
 def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
-    """``@NAME.update``: the LoRAs the macro's last run in the thread used saved into the
-    macro, and the thread's additions to it spent. ``last_run(macro_id)``: the LoRAs that
-    run used, or None when it has not run in the thread
-    (:func:`mc_plus_jobs.last_run_loras`) -- what the thread adds to it now over its own
-    LoRAs is saved then. Answers ``{name, loras, said}``; raises :class:`LoraRefused`
-    with the status line's sentence."""
+    """``@NAME.update``: what the macro's last run in the thread used, saved into the
+    macro, and the thread's LoRA additions to it spent (2026-12-12: "all of the settings
+    should be capable of being recorded as default by .update"): the size the call asked
+    for, the LoRAs it ran with, every other setting the call changed, and its seed where
+    the call fixed one -- "save it only when that run's seed was fixed on purpose", so a
+    macro that draws a new seed each run goes on doing so; ``seed="new"`` saves a new one
+    each run again. A WanGP macro's LoRAs are its own as it runs them: they are kept.
+
+    ``last_run(macro_id)``: what that run ran with, ``{size, size_asked, seed, seed_fixed,
+    seed_asked, changes, loras}`` (:func:`mc_plus_jobs.last_run`) -- or the list of its
+    LoRAs alone -- or None when it has not run in the thread: what the thread adds to a
+    Forge macro's LoRAs now is saved then. Answers ``{name, loras, said}``; raises
+    :class:`LoraRefused` with the status line's sentence."""
     import mc_plus
     import mc_plus_macros as macros
 
@@ -915,34 +924,64 @@ def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
     record = mc_plus.resolve(wanted)
     if record is None:
         raise LoraRefused(f"There is no macro called @{wanted}.", UNKNOWN_MACRO)
-    if not _forge(record):
-        raise LoraRefused(f"@{record['name']} makes its videos in WanGP: @forge.lora adds Forge "
-                          "LoRAs, so there are none to save into it.")
+    forge = _forge(record)
     ran = last_run(record["id"]) if callable(last_run) else None
+    if isinstance(ran, list):
+        ran = {"loras": ran}
+    changes = {}
+    loras = None
     if ran is None:
-        thread_loras = layer(key, history, networks).get(record["id"], [])
+        thread_loras = layer(key, history, networks).get(record["id"], []) if forge else []
         if not thread_loras:
-            raise LoraRefused(f"@{record['name']} has not run in this conversation and has no "
-                              "LoRAs from it, so there is nothing to save.")
+            raise LoraRefused(f"@{record['name']} has not run in this conversation"
+                              + (" and has no LoRAs from it" if forge else "")
+                              + ", so there is nothing to save.")
         loras = merged(record.get("loras") or [], thread_loras, networks)
-    else:
+    elif forge and isinstance(ran.get("loras"), list):
         loras = [{"name": str(item["name"]), "weight": float(item["weight"])}
-                 for item in ran if isinstance(item, dict) and item.get("name")]
-    if len(loras) > macros.MAX_LORAS:
-        raise LoraRefused(f"@{record['name']}'s last run used {len(loras)} LoRAs, and a macro "
-                          f"keeps at most {macros.MAX_LORAS}.")
+                 for item in ran["loras"] if isinstance(item, dict) and item.get("name")]
+    if loras is not None:
+        if len(loras) > macros.MAX_LORAS:
+            raise LoraRefused(f"@{record['name']}'s last run used {len(loras)} LoRAs, and a macro "
+                              f"keeps at most {macros.MAX_LORAS}.")
+        changes["loras"] = loras
+    said = []
+    if ran is not None:
+        size = ran.get("size")
+        if ran.get("size_asked") and isinstance(size, dict):
+            changes["size"] = {"width": int(size["width"]), "height": int(size["height"]), "mode": "fixed"}
+            said.append(f"{int(size['width'])}x{int(size['height'])}")
+        saved = dict(record.get("saved") or {})
+        for setting, value in (ran.get("changes") or {}).items():
+            if setting not in ("size", "seed"):
+                saved[setting] = value
+                said.append(f"{setting} {value}")
+        if ran.get("seed_asked"):
+            fixed = bool(ran.get("seed_fixed")) and isinstance(ran.get("seed"), int)
+            saved["seed"] = int(ran["seed"]) if fixed else -1
+            said.append(f"seed {int(ran['seed'])}" if fixed else "a new seed each run")
+        if saved != (record.get("saved") or {}):
+            changes["saved"] = saved
+    if not changes:
+        raise LoraRefused(f"@{record['name']}'s last run here used its own settings, so there is "
+                          "nothing to save.")
     try:
-        saved = macros.update(record["id"], {"loras": loras})
+        saved_record = macros.update(record["id"], changes)
     except macros.Refused as refusal:
         raise LoraRefused(str(refusal))
-    users = [message for message in history or () if getattr(message, "role", "") == "user"]
-    marker = {"count": len(users), "digest": _digest(users[-1].text) if users else ""}
-    if key is not None:
-        mc_plus.clear_loras(key, record["id"], marker)
-    logger.info("Model Chain: Conversation+ saved %d LoRA(s) into @%s from %s",
-                len(saved.get("loras") or []), saved["name"],
-                "its last run" if ran is not None else "the conversation")
-    kept = saved.get("loras") or []
-    said = (f"@{saved['name']} keeps {len(kept)} LoRA{'' if len(kept) == 1 else 's'} now: "
-            f"{words(kept)}." if kept else f"@{saved['name']} keeps no LoRAs now.")
-    return {"name": saved["name"], "loras": kept, "said": said}
+    if loras is not None:
+        users = [message for message in history or () if getattr(message, "role", "") == "user"]
+        marker = {"count": len(users), "digest": _digest(users[-1].text) if users else ""}
+        if key is not None:
+            mc_plus.clear_loras(key, record["id"], marker)
+    kept = saved_record.get("loras") or []
+    logger.info("Model Chain: Conversation+ saved @%s's last run into it (%s)", saved_record["name"],
+                ", ".join(part for part, present in (
+                    ("its size", "size" in changes), ("settings", "saved" in changes),
+                    (f"{len(kept)} LoRA(s)", "loras" in changes)) if present))
+    if loras is not None:
+        said.append(f"{len(kept)} LoRA{'' if len(kept) == 1 else 's'}" if kept else "no LoRAs")
+    joined = said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
+    sentence = f"@{saved_record['name']} keeps {joined} now" + (f": {words(kept)}." if loras is not None and kept
+                                                                 else ".")
+    return {"name": saved_record["name"], "loras": kept, "said": sentence}
