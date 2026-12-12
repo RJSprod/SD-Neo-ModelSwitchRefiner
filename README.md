@@ -5332,8 +5332,37 @@ to the model; what was saved is said on the status line under the conversation (
 keeps 1344x768, steps 40, seed 2210483 and 2 LoRAs now: …*), in the room, the Forge
 Assistant's panel and the WanGP studio; a run at the macro's own settings has nothing to
 save, and says so. With other words beside it the message is refused; a name that is no
-macro's is words, and is sent as such. A macro of a file's settings is the thread's and
-cannot be saved ([docs/28 §39 and §51](docs/28-conversation-plus.md)).
+macro's is words, and is sent as such. `@forge.lora` in the same message puts its LoRAs into
+what is saved, last, whether or not the macro has run here (`@krea.photo.update
+@forge.lora.detail.safetensors @0.6`). A macro of a file's settings is the thread's and
+cannot be saved into: `.new` saves it as a macro of yours ([docs/28 §39, §51 and
+§60](docs/28-conversation-plus.md)).
+
+**.new** (2026-12-12: "I also need a way to create a macro from an attached image ...
+suggest a way to expand it for a create brand new"; then "take a macro from an uploaded
+attached image and add a lora all in the same prompt? Or I load a macro from an image, and
+in another prompt, I add a LoRa, and I want to save ... the current setup that's running as
+a brand new macro"). `.new` after a macro saves what that macro runs now in this thread as a
+new macro of yours, under the name after it, or one chosen as *Snapshot as macro* chooses
+one: `@object.info.attach.cat.png.new.krea.cats` of a picture or video you attached,
+`@object.info.cars/cary.png.new` of one in your objects folder, `@krea.photo.new.krea.photo2`
+of a macro of yours, which stays as it was. What it saves is what `@NAME.update` would: the
+macro's last run here, or, if it has not run here, the macro with the LoRAs this thread
+added to it; a picture's or a video's own prompt goes with it, so a call with no prompt
+makes another as it was made. `@forge.lora` in the same message adds its LoRAs to every
+macro the message saves that can load them -- a picture uploaded with the message, its
+settings and a LoRA, all in one: `@object.info.attach.cat.png.new.krea.cats
+@forge.lora.detail.safetensors @0.6`. Alone in its message, as `.update`, with only
+spaces, commas, semicolons and full stops between them; nothing goes to the model, the
+status line says what was saved (*Saved @krea.cats, a new macro of cat.png: …*), and the
+picture it read leaves the draft. Everything is checked first, so one refusal saves
+nothing: among other words, a name taken (*There is already a macro called @krea.cats:
+@krea.cats.update saves into it, or give the new one another name.*), a name starting
+with one of the conversation's words, more than 100 macros, more LoRAs than a macro keeps,
+or a picture or file that holds no settings. Typing `@krea.photo.` in the room offers its
+`.new` row beside `.update`, and so does a picture you attached that holds settings, or a
+picture or video of your objects folder. Words naming no macro, such as
+`@weather.new.season`, are sent as typed ([docs/28 §60](docs/28-conversation-plus.md)).
 
 **Pasting a file** (2026-12-11: "i need the ability to copy and paste files into the reply
 box if they have accepted file types"). A PNG, JPEG or WebP picture, or a video, pasted
@@ -7518,12 +7547,17 @@ When the image side does need the VRAM back, you choose what happens to the LLM:
 stop the server, which releases every byte and leaves the weights warm in the
 system page cache so a restart reads from RAM rather than disk; or keep it
 running with its weights in system RAM, which avoids the reload and is much
-slower to generate with. Kept running, it keeps the context it ran at, and Learn's start
-stays Learn's; until 2026-12-12 it came back at 8,192 tokens whatever it had run at.
-Found the same day and not yet changed: the next request after such a move does not
-reuse the moved server but stops it and starts the model again, wherever the placement
-then finds room, so the reload is put off until the next message rather than avoided
-([docs/07 §76](docs/07-llm-studio.md)).
+slower to generate with. Kept running, it is the same server: the context it ran at,
+the same cache types, chat template, control vector, saved prompt caches and
+accelerator, the vision projector it had loaded, and Learn's start stays Learn's. Your
+next message is answered by it, with no reload, for as long as the image job that took
+the card is the one in force; when a later image job leaves room for at least a quarter
+of the model on the card at the same context, the next message moves it back there, and
+otherwise it stays where it is. A move back that runs out of memory goes back to system
+RAM. Until 2026-12-12 a moved server came back at 8,192 tokens whatever it had run at,
+was started without those settings, and was never reused: the next message stopped it
+and loaded the model again, so the reload was only put off
+([docs/07 §77](docs/07-llm-studio.md)).
 
 ### Gemma's last reply is not read again
 

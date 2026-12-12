@@ -337,6 +337,55 @@
         return rest ? null : names;
     }
 
+    // `.new`: what a macro runs now, saved as a new macro of yours (mc_plus_new, 2026-12-12:
+    // "I also need a way to create a macro from an attached image ... suggest a way to
+    // expand it for a create brand new"; "take a macro from an uploaded attached image and
+    // add a lora all in the same prompt"): @krea.photo.new.krea.photo2,
+    // @object.info.attach.cat.png.new, @object.info.cars/cary.png.new.krea.car -- read here
+    // loosely, to know that a message may save and send nothing. The server reads it as it
+    // is (mc_plus_new.save_message), and says when it saves nothing: it is then words.
+    const NEW_NAME = "[a-z0-9](?:[a-z0-9._-]{0,46}[a-z0-9_-])?";
+    const ENDS = "(?=$|[\\s,;:!?)\\]}'\"`*]|\\.(?![\\w-]))";
+    const NEW = new RegExp("(^|[^\\w@.\\/-])@((?:object\\.info\\.(?:attach\\.)?)"
+        + "(?:\"[^\"\\n]{1,200}\"(?:\\.[A-Za-z0-9]{1,16})?|[^\\s@\"<>]+?)|[a-z0-9][a-z0-9._-]{0,120}?)"
+        + "\\.new(?:\\." + NEW_NAME + ")?" + ENDS, "gi");
+    // A Forge LoRA a message adds, and the strength after it (mc_plus_loras.references).
+    const LORA = /(^|[^\w@./-])@forge\.lora\.(?:"[^"\n]{1,200}"(?:\.[A-Za-z0-9]{1,16})?|[^\s@"<>]+)(?:[ \t]*@[ \t]*[+-]?(?:\d+(?:\.\d*)?|\.\d+))?/gi;
+
+    /** Every `.new` in `text`, as written, in order. */
+    function newWords(text) {
+        const found = [];
+        const source = String(text || "");
+        NEW.lastIndex = 0;
+        let match = NEW.exec(source);
+        while (match) {
+            found.push("@" + match[2] + source.slice(match.index + match[1].length + 1 + match[2].length,
+                                                     NEW.lastIndex));
+            match = NEW.exec(source);
+        }
+        NEW.lastIndex = 0;
+        return found;
+    }
+
+    /** What a message saves, when it is `.new`, `@NAME.update` and `@forge.lora` and
+     *  nothing else -- the marks between them aside: `{updates, news, loras}`, else null.
+     *  One of `.new` or `.update` at least: LoRAs alone are a message. */
+    function onlySaves(text) {
+        const source = String(text || "");
+        const updates = updateNames(source);
+        const news = newWords(source);
+        if (!updates.length && !news.length) return null;
+        LORA.lastIndex = 0;
+        const loras = LORA.test(source);
+        LORA.lastIndex = 0;
+        const rest = source.replace(NEW, "$1").replace(UPDATE, "$1").replace(LORA, "$1")
+            .replace(/[ \t\r\n,;.]+/g, "");
+        NEW.lastIndex = 0;
+        UPDATE.lastIndex = 0;
+        LORA.lastIndex = 0;
+        return rest ? null : {updates, news, loras};
+    }
+
     function uuid() {
         const random = window.crypto && window.crypto.getRandomValues
             ? window.crypto.getRandomValues(new Uint8Array(16))
@@ -1788,24 +1837,56 @@
         });
     };
 
-    /** What the next message of `key` does when it is `@NAME.update` alone: saved here
-     *  (`saveUpdates`), its words taken out of the draft once every macro is saved --
-     *  left there, to be put right, when one was refused -- and nothing sent. Answers
-     *  null for any other message, which is sent; and for one whose names are no
-     *  macro's, which is sent as words. */
+    /** A message of `.new`, `@NAME.update` and `@forge.lora` alone, saved by the server
+     *  (mc_plus_api.save_message) with the uploads it carries -- an
+     *  `@object.info.attach.NAME.new` may name one -- and sent nowhere. Answers `{ok,
+     *  said, kind, used}`, `used` the uploads it read; or `{ok: false, unknown: true}` when
+     *  it saves nothing, which is then sent as words. Never rejects. */
+    Store.prototype.saveMessage = function (draft, key) {
+        const parts = String(key || conversationKey(this.selection.character, this.selection.thread))
+            .split("\u0000");
+        const tokens = attachmentsOf(draft).filter((one) => one.state === "ready" && one.token)
+            .map((one) => one.token);
+        return this.request("/plus/save", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({character: parts[0] || "", thread: parts.slice(1).join("\u0000"),
+                                  text: String(draft.text || ""), tokens}),
+        }).then((answer) => ({ok: true, kind: "info", used: (answer && answer.used) || [],
+                              said: String((answer && answer.said) || "Saved.")}),
+        (error) => {
+            if (error && error.code === "unknown_macro") return {ok: false, unknown: true};
+            return {ok: false, kind: "warn", used: [],
+                    said: (error && error.message) || "That macro could not be saved."};
+        });
+    };
+
+    /** What the next message of `key` does when it saves and sends nothing:
+     *  `@NAME.update` alone saved here (`saveUpdates`), one with `.new` or `@forge.lora`
+     *  in it by the server at once (`saveMessage`); its words taken out of the draft once
+     *  everything is saved, with the uploads it read -- left there, to be put right, when
+     *  something was refused. Answers null for any other message, which is sent; and for
+     *  one whose names are no macro's, which is sent as words. */
     Store.prototype.submitUpdates = function (key) {
         const at = key || conversationKey(this.selection.character, this.selection.thread);
         const draft = this.draft(at);
-        const names = onlyUpdates(draft.text);
-        if (!names) return Promise.resolve(null);
+        const plan = onlySaves(draft.text);
+        if (!plan) return Promise.resolve(null);
         const version = draft.draftVersion;
-        return this.saveUpdates(names, at).then((outcome) => {
+        const saving = !plan.news.length && !plan.loras
+            ? this.saveUpdates(plan.updates, at) : this.saveMessage(draft, at);
+        return saving.then((outcome) => {
             if (outcome.unknown) return null;
             const current = this.draft(at);
             // Only if nothing newer was typed while it was saved.
             if (outcome.ok && current.draftVersion === version) {
                 current.text = "";
                 current.draftVersion += 1;
+                // A picture whose settings became a macro goes with no message after it.
+                const used = outcome.used || [];
+                if (used.length) {
+                    lay(current, attachmentsOf(current).filter((one) => used.indexOf(one.token) === -1));
+                }
                 this.scheduleDraftSave();
             }
             this.announce();
@@ -2599,6 +2680,8 @@
     NS.conversationKey = conversationKey;
     NS.updateNames = updateNames;
     NS.onlyUpdates = onlyUpdates;
+    NS.newWords = newWords;
+    NS.onlySaves = onlySaves;
 
     /** A reading's report as the server describes it (mc_llm_reading.view):
      *  `{share, read, of, left}` with the share from 0 to 1, or null for

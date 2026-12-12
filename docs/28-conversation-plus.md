@@ -3704,8 +3704,10 @@ every server moved there came back at a placement's default of 8,192 tokens, wha
 had run at -- the model's own threads then sent prompts sized for their own context to a
 server that could not read them. It reads the placement first now, as it always read the
 projector. The one test of the move stubbed the stop out, which hid it (docs/07 §76). Found
-and not changed, for the user's word: the next request after a move never reuses the moved
-server, Learn's or the model's own, but stops it and starts again (docs/07 §76).
+and left for the user's word the same day, and changed in the next round at it ("For the
+next round, I want the RAM fix"): the next request after a move never reused the moved
+server, Learn's or the model's own, but stopped it and started again. A moved server is
+the server it was now, and the next question reuses it (docs/07 §77).
 
 ## 57. @forge.lora lists only what the macro can load (2026-12-12)
 
@@ -3888,3 +3890,131 @@ limit; if Learn's start stays after Back, the log's *Learn's conversation was cl
 Preset and the folders its macro's preset shows (Forge's extra networks panel under that
 preset shows the same) are the first things to look at. If a macro of a picture still fails
 in Forge, `model_chain.log` now has Forge's words, and Forge's console its traceback.
+
+## 60. `.new`: what a macro runs now, saved as a new macro of yours (2026-12-12)
+
+The user, after round 113's RAM fix: "I also need a way to create a macro from an attached
+image. I think we have a good notation, so please suggest a way to expand it for a create
+brand new." The notation was proposed -- `.new` after the name `@object.info.attach` or
+`@object.info` already gives a picture, and after a macro's -- and then: "That's good. Now,
+what if I want to take a macro from an uploaded attached image and add a lora all in the
+same prompt? Or I load a macro from an image, and in another prompt, I add a LoRa, and I
+want to save that save the current setup that's running as a brand new macro." Both cases
+are one message: the first a picture uploaded with `.new` and `@forge.lora`, the second
+`.new` after the LoRA was added in an earlier message, saving what runs now.
+
+### 60.1 How it is written
+
+`mc_plus_new` reads three forms, a `.new` and the new macro's name after it, or none:
+
+- `@object.info.attach.cat.png.new.krea.cats`: a picture or a video attached in the thread
+  (§40), this message's upload included, by its name -- in quotes where it has a space,
+  `.new` after the quotes and the extension (`mc_plus_attached.references`, `Ref.new`);
+- `@object.info.cars/cary.png.new`: a picture or a video of the objects folder (§37,
+  `mc_plus_objects.references`), only with `info`: `@object.cars/cary.png.new` is no `.new`;
+- `@krea.photo.new.krea.photo2`: a macro of yours, by `mc_plus.resolve`'s rule -- the
+  longest name before a `.new` that means one, so `@moss.new` is `moss.image`'s and
+  `@krea.new.new` is `krea.new`'s where both `krea` and `krea.new` are macros. A
+  `@forge.lora.` word is never a macro's, whatever a macro is called.
+
+The new name is a macro's name ending in no dot (`_NAME`), lower-cased, so a full stop that
+ends a sentence is no part of it (`_ENDS`, as every name in a message). A name the thread
+has not attached, or the folder does not hold, is read as one, `unknown`, and refused with
+its name. A message that holds `.new` saves; among other words it is refused at Send and at
+an edit, in a sentence (`refusal`, `_new_refusal` in `mc_llm_conversation_ops`), only in a
+thread that is, or becomes, Conversation+'s: in a thread turned off by hand it is words.
+
+### 60.2 What it saves
+
+What the macro runs now in the thread, by `@NAME.update`'s rule (§39, §51), which round 106
+pinned ("update the macro to the last run"): `mc_plus_loras.current_setup`, split out of
+`save_last_run` -- the last run here as it ran (the size the call asked for, its LoRAs, the
+settings the call changed, a seed fixed on purpose), or, if it has not run here, the macro
+with the LoRAs this thread added to it. The message's own `@forge.lora` LoRAs are put in
+last (`extra`), whether or not it ran. `mc_plus_macros.copy_as` makes the new macro of the
+one it is saved from -- `COPIED`, a new id, the name given or one chosen as Snapshot as
+macro chooses one (`suggest_name`) -- with those changes put in as an edit puts them. The
+macro it came from stays as it was, and the thread's additions to it are not spent: it was
+not saved into.
+
+A picture's or a video's own prompt goes with it (`prompt.own`, kept by `_normalized` and
+through an edit by `_edited`), so a call with no prompt makes another as it was made (§55);
+a Txt2Img one keeps `optional_picture`, the ImageStitch reference its picture's macro took.
+
+Where the macro of a picture or a file comes from (`mc_plus_objects.macro_of`): an upload of
+this message by that name is read as it arrives, and its token answered, so the page takes
+it out of the draft; else the thread's own macro of it (`temporary`), which has run and been
+given LoRAs there -- the second case; else one made of its settings now and kept nowhere
+(`info_macro(keep=False)`). The refusals are `@object.info`'s and `@object.info.attach`'s
+own, in their words, and a file that is no picture or video, a folder that is not there, or
+pictures or videos switched off.
+
+### 60.3 A message that saves
+
+`.new`, `@NAME.update` and `@forge.lora`, with only spaces, commas, semicolons and full
+stops between them (`alone`), saves and sends nothing: `mc_plus_new.save_message`, the
+route `POST {PREFIX}/save` (`mc_plus_api.save_message`, with the thread's history, the
+message's staged uploads and `mc_plus_jobs.last_run`). Everything is read and checked first
+-- each source, the LoRA plan (`mc_plus_loras.plan`: a LoRA goes to every macro the message
+saves that can load it), the room for the new macros, each name (one of the
+conversation's words, one taken, the same twice), each update's plan -- so one refusal
+saves nothing; then the updates are written (`update_plan`, `write_update`) and the new
+macros made. The answer is `{saved, said, used}`; a message that saves nothing is 404
+`unknown_macro`, which the page sends as words, and every other refusal 409, said on the
+status line. The log names what was saved and of which macro, never a file of yours
+(`mc_plus.logged`).
+
+`@NAME.update` takes `@forge.lora` the same way (2026-12-12's "add a lora" for a macro of
+yours): what it saves gets the message's LoRAs last, even before it has run here. Alone it
+goes the way it always went (`/plus/loras/save`). A macro of a file's settings cannot be
+saved into, and both sentences now say `.new` saves it as a new macro.
+
+### 60.4 The page
+
+The store reads a message loosely (`NS.onlySaves`, `newWords`): whatever the server would
+save alone reaches it, a message of `@NAME.update` alone still goes to `saveUpdates`, and
+one with `.new` or `@forge.lora` goes whole to `saveMessage` with the tokens of its ready
+uploads; on success the words leave the draft with the uploads the server read. The
+panel's, the studio's and the room's Send ask it first. The room's @ list offers a `.new`
+row beside `.update` after `@macro.` ("Save what it runs here as a new macro of yours, and
+send nothing"), and after a picture you attached that holds settings, or a picture or video
+of your folder ("Save its settings as a new macro of yours, and send nothing"); its query
+now follows a quoted name past its closing quote (`ATTACH_QUERY`).
+
+### 60.5 Checks and mutations
+
+`tests/test_plus_new.py` (75, new): the three forms read, a full stop, capitals, a quoted
+name, the longest macro, a LoRA's word; alone; a copy and its name chosen; what the last run
+used, and without a run the thread's LoRAs; the message's LoRAs, only to the macros they
+fit; two at once; every refusal, and one saving nothing of the rest; a picture of this
+message, one the thread ran, one by its cards' name, a fresh upload over the thread's; a
+file of the folder and its refusals; its prompt kept through an edit and run; `.update` with
+a LoRA; `current_setup`; the log. `tests/test_plus_new_conversation.py` (14, new): the
+user's two cases through Send, Forge's runs and the route; what the route answers; the last
+run's fixed seed saved; an attachment of an earlier message; Send, an edit and a thread
+turned off by hand. `tests/test_plus_new_js.py` (34, new, node): what the store reads,
+against `mc_plus_new`'s own reading of the same messages; the routes it saves by, the
+uploads it sends and takes off, words typed meanwhile, refusals; the panel's Send.
+`tests/test_plus_new_page.py` (13, new, Chromium): the room's @ list rows and its Send.
+`tests/test_plus_reference.py`'s cap is 18,500 words.
+
+Every check was put to the mutation that must break it: 121 -- 85 of the server's half and
+36 of the page's. Of the server's, 78 were caught at first; 6 once a test was written for
+each -- a new name in capitals after a picture the thread has not, more LoRAs than a macro
+keeps after a run, the page's own `.update` of a picture's macro, a thread turned off by
+hand, and through the route the last run's fixed seed and an attachment of an earlier
+message -- and the last, the thread's LoRAs merged over a run, once it was stated as the
+change it meant: as first written it moved a line and changed nothing. Every one of the
+page's was caught at first. Code that changed nothing was found while choosing them and
+taken out: `.new`'s guard against every word of the conversation's, which `mc_plus.resolve`
+refuses already -- narrowed to `@forge.lora.`, so a macro named `forge.portrait` is one --
+and its two lookups of a macro's name, made one; the update loop's checks for a temporary
+macro and a file's prefix, which `resolve` answers; the new name's format, which its reading
+guarantees; the object reader's `info` guard before a `.new`, which its match holds;
+`macro_of`'s rule for a token, which only an upload of this message has; `save_last_run`'s
+unused `extra` and `current_setup`'s unused answer; `newWords`' dedupe; and the room's
+filter for an upload on its way, which holds no settings yet.
+
+Not run on the user's machine or against a real Forge. If a `.new` says nothing, the log's
+*Conversation+ saved @NAME, a new macro of ...* line (or its absence) says whether the server
+saved it, and the status line says why not.

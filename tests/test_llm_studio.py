@@ -1101,11 +1101,15 @@ class TestAServerIsNeverLostOnTheWayToSystemRam:
             def stop(self):
                 self.stopped = True
 
+        from test_llm_runtime import configure
+
         monkeypatch.setattr(mc_llm_runtime.runtime, "_new_process", lambda: Process())
         monkeypatch.setattr(mc_llm_runtime.runtime, "_stop_locked", lambda reason: None)
-        monkeypatch.setattr(mc_llm_runtime, "config", lambda: types.SimpleNamespace(
-            configured=True, runtime="llama-server", model="m.gguf", mmproj=None,
-            gpu_index=0, device="CUDA0"))
+        monkeypatch.setattr(mc_broker, "host_ram_fits", lambda wanted: True)
+        # A configuration a start can be made from: since docs/07 §77 the move starts
+        # the server as a start of that placement is (Runtime._launch), which reads
+        # the whole of it, where the bare start before it read six fields.
+        configure(monkeypatch, store)
 
         freed = mc_llm_runtime.runtime._restart_in_system_ram(0, "an image pass")
 

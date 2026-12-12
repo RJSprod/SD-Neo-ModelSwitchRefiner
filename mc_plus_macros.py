@@ -761,7 +761,13 @@ def _normalized(raw) -> dict | None:
     identifier = str(raw.get("id") or "")
     if not re.match(r"^m[0-9a-f]{12}$", identifier):
         identifier = "m" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
-    return {
+    kept = {"mode": mode, "text": text}
+    # The prompt a picture or a video was made with, for a macro ``.new`` saved of one
+    # (mc_plus_new): a call with no prompt makes another as it was made.
+    own = str(prompt.get("own") or "").strip()[:MAX_FIXED]
+    if own:
+        kept["own"] = own
+    found = {
         "id": identifier,
         "name": name,
         "label": _clean_line(raw.get("label"), MAX_LABEL),
@@ -770,7 +776,7 @@ def _normalized(raw) -> dict | None:
         "target": target,
         "stitch": bool(raw.get("stitch")) and target == TXT2IMG,
         "guide": str(raw.get("guide") or "")[:MAX_GUIDE],
-        "prompt": {"mode": mode, "text": text},
+        "prompt": kept,
         "size": _clean_size(raw.get("size")),
         "loras": _adopt_schedules(_clean_loras(raw.get("loras"), schedules=True),
                                   _snapshot_settings({"settings": settings}))
@@ -788,6 +794,11 @@ def _normalized(raw) -> dict | None:
         "created": float(raw.get("created") or 0.0),
         "updated": float(raw.get("updated") or 0.0),
     }
+    # A Txt2Img macro ``.new`` saved of a picture's settings may be given a picture, which
+    # ImageStitch takes as a reference, as the picture's own macro could (mc_plus_jobs).
+    if raw.get("optional_picture") and target == TXT2IMG:
+        found["optional_picture"] = True
+    return found
 
 
 def _clean_sizes_off(raw) -> list:
@@ -1071,7 +1082,11 @@ def _edited(record: dict, changes: dict) -> dict:
             raise Refused(f"A fixed prompt is at most {MAX_FIXED:,} characters.")
         if mode == FIXED and not text.strip():
             raise Refused("A fixed prompt needs its words.")
+        own = changed["prompt"].get("own")
         changed["prompt"] = {"mode": mode, "text": text}
+        if own:
+            # A picture's own prompt is no field of the editor's: an edit keeps it.
+            changed["prompt"]["own"] = own
     if "resolutions" in changes and changed["target"] == WANGP:
         changed["resolutions"] = _clean_resolutions(changes.get("resolutions"))
     if "size" in changes:
@@ -1244,6 +1259,50 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
     logger.info("Model Chain: Conversation+ macro @%s saved (%s, %s)", record["name"],
                 FAMILIES[family], KIND_LABELS[kind].lower())
     return record
+
+
+COPIED = ("label", "kind", "family", "target", "stitch", "guide", "prompt", "size", "loras",
+          "settings", "sheet", "editable", "literals", "sizes_off", "resolutions", "saved",
+          "optional_picture")
+"""What a macro saved as a new one (:func:`copy_as`) takes of the one it is saved from."""
+
+
+def copy_as(record: dict, name: str = "", changes: dict | None = None) -> dict:
+    """A new macro of yours, made of ``record`` -- a macro of yours, or a thread's macro of a
+    picture's or a video's settings -- under ``name`` (chosen as Snapshot as macro chooses
+    one when it is empty), with ``changes`` put in as an edit puts them: what ``.new`` saves
+    (:mod:`mc_plus_new`). Everything else is the one it is saved from, a picture's own prompt
+    included, which is left as it was. Raises :class:`Refused` with a sentence."""
+    if (not isinstance(record, dict) or record.get("target") not in TARGETS
+            or record.get("family") not in FAMILIES):
+        raise Refused("That macro cannot be saved as a new one.")
+    with _lock:
+        data = _read()
+        if data.get("unreadable"):
+            raise Refused("The macros file could not be read, so nothing was saved over it.")
+        if len(data["macros"]) >= MAX_MACROS:
+            raise Refused(f"There are {MAX_MACROS} macros already. Delete one first.")
+        now = time.time()
+        fresh = {field: copy.deepcopy(record.get(field)) for field in COPIED}
+        fresh["id"] = "m" + secrets.token_hex(6)
+        fresh["name"] = _check_name(name or suggest_name(record["family"], record["kind"]),
+                                    data["macros"])
+        fresh["created"] = now
+        fresh["updated"] = now
+        fresh["label"] = _clean_line(fresh.get("label"), MAX_LABEL)
+        if not isinstance(fresh.get("prompt"), dict):
+            fresh["prompt"] = {"mode": MODEL_WRITES, "text": ""}
+        fresh["saved"] = fresh.get("saved") if isinstance(fresh.get("saved"), dict) else {}
+        fresh["sizes_off"] = fresh.get("sizes_off") if isinstance(fresh.get("sizes_off"), list) else []
+        fresh = _edited(fresh, dict(changes or {}))
+        stored = _normalized(fresh)
+        if stored is None:
+            raise Refused("That macro cannot be saved as a new one.")
+        data["macros"].append(stored)
+        _write(data)
+    logger.info("Model Chain: Conversation+ macro @%s saved (%s, %s)", stored["name"],
+                FAMILIES[stored["family"]], KIND_LABELS[stored["kind"]].lower())
+    return stored
 
 
 def update(macro_id: str, changes: dict) -> dict:

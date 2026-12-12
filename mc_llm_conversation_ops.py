@@ -840,7 +840,8 @@ def _plan_send(store, envelope) -> dict:
             raise service.Refused(service.INVALID_INPUT, said)
     # A wildcard a Conversation+ message names has to have lines to draw from
     # (2026-12-11: "@wildcard.kangles tells the LLM a wildcard is in play").
-    said = _wildcard_refusal(envelope, key, text) or _update_refusal(envelope, key, text)
+    said = (_wildcard_refusal(envelope, key, text) or _update_refusal(envelope, key, text)
+            or _new_refusal(envelope, key, text))
     if said:
         raise service.Refused(service.INVALID_INPUT, said)
     # The thread as it is, for what this message's names reach in it: its attachments
@@ -1210,6 +1211,25 @@ def _update_refusal(envelope, key: Key, text) -> str:
         return ""
     return (f"@{names[0]}.update saves the macro's last run into it and sends nothing to the "
             "model: send it alone in its message.")
+
+
+def _new_refusal(envelope, key: Key, text) -> str:
+    """Why a message with a ``.new`` in it cannot go, or ``""``: it saves a new macro and
+    sends nothing, so the page saves it alone (:func:`mc_plus_new.save_message`)."""
+    try:
+        import mc_plus_new
+
+        if not mc_plus_new.names_in(text):
+            return ""
+        import mc_plus
+
+        if not mc_plus.becomes_plus(key, text, asked=(envelope.payload or {}).get("plus") is True):
+            return ""
+        return mc_plus_new.refusal(text)
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message saves a new macro",
+                     exc_info=True)
+        return ""
 
 
 def _loras_planned(envelope, key: Key, text: str, history, planned) -> list | None:
@@ -1595,7 +1615,8 @@ def _plan_resend(store, envelope) -> dict:
         if not edited and not conversation.messages[index].attached:
             raise service.Refused(service.INVALID_INPUT,
                                   "Your message needs words or a picture.")
-        said = _update_refusal(envelope, envelope.conversation, edited)
+        said = (_update_refusal(envelope, envelope.conversation, edited)
+                or _new_refusal(envelope, envelope.conversation, edited))
         if said:
             raise service.Refused(service.INVALID_INPUT, said)
         # The LoRAs its new words add, read as a message sent anew reads them.

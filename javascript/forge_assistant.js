@@ -7709,8 +7709,10 @@
         // `@krea.photo.update` alone saves the macro and sends nothing, its answer
         // on the status line (the store's submitUpdates; 2026-12-11: "The
         // confirmation message should just show up as a quick status where other
-        // LLM status are in our chat at the bottom status area").
-        const updates = typeof NS.onlyUpdates === "function" ? NS.onlyUpdates(this.nodes.input.value) : null;
+        // LLM status are in our chat at the bottom status area"); and so does a
+        // `.new`, with the LoRAs it is to have (NS.onlySaves, mc_plus_new).
+        const updates = typeof NS.onlySaves === "function" ? NS.onlySaves(this.nodes.input.value)
+            : (typeof NS.onlyUpdates === "function" ? NS.onlyUpdates(this.nodes.input.value) : null);
         if (updates && typeof this.store.submitUpdates === "function") {
             this.store.setDraftText(this.nodes.input.value);
             const key = NS.conversationKey(view.selection.character, view.selection.thread);

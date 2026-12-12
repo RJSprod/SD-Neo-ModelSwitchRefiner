@@ -332,6 +332,19 @@ video. Attach one, and its settings come along.
 - Only what you attached is listed, never a reply's pictures.
 - A picture with no settings is refused, and the sentence says so.
 
+## Saving a new macro
+
+Put `.new` after a macro, a picture you attached, or a file of your folder. Send it
+alone: it saves a new macro of yours, and nothing goes to the model.
+
+- `@object.info.attach.cat.png.new.krea.cats` saves that picture's settings as
+  `@krea.cats`. `@object.info.cars/cary.png.new` saves a file's.
+- `@krea.photo.new.krea.photo2` copies `@krea.photo`, which stays as it is.
+- With no name after `.new`, one is chosen for it.
+- It saves what that macro runs here now, as `.update` would.
+- LoRAs in the same message go into it: add `@forge.lora.detail.safetensors @0.6`.
+  `.update` takes them too.
+
 ## Videos
 
 - Attach a video with the paperclip. A **trimmer** opens: choose the part the

@@ -1066,6 +1066,7 @@ The folder is read up to 8 folders deep and 5,000 files. Hidden files are left o
 - A WanGP video or picture's settings are read by Mini Paint NEO with WanGP's own reader. That needs Mini Paint NEO's bridge 1.23.0 or newer.
 - The checkpoint, VAE/TE modules and LoRAs it names must be here. A message naming one that is missing is refused. A macro of it that later finds one gone fails at its run.
 - `@object.info.` lists the folder's pictures and videos.
+- `@object.info.cars/cary.png.new` saves that macro as a macro of yours: see `.new`.
 
 ### When an object is refused
 
@@ -1138,6 +1139,7 @@ A picture made in Forge keeps its settings inside it, and so does a WanGP pictur
 - Naming it never sends the picture again. One attached to this message goes with it once. One attached earlier is named by its number.
 - The model is told its prompt alone, as for `@object.info`, and a setting only when you ask about it.
 - Only what you attached in this thread is listed, never a reply's pictures.
+- `@object.info.attach.photo.png.new` saves that macro as a macro of yours: see `.new`.
 
 > Name the attachment after @object.info.attach. -- type @object.info.attach. to list this thread's.
 
@@ -1210,7 +1212,8 @@ WHY says how it was told, such as "its card's Preset is krea", "it is not in the
 - Every later run uses what was saved, under what a call changes. **Retake snapshot** clears it.
 - Nothing goes to the model. The status line says what the macro keeps now, such as "@krea.photo keeps 1344x768, steps 40, seed 2210483 and 2 LoRAs now", its LoRAs listed with their strengths.
 - The thread's additions to that macro are spent. The next run is the macro as saved.
-- Several can go together: `@krea.photo.update, @moss.image.update`. Only spaces, commas, semicolons and full stops may stand between them.
+- `@forge.lora` in the same message puts its LoRAs in last, whether or not the macro has run here: `@krea.photo.update @forge.lora.detail.safetensors @0.6`.
+- Several can go together, and with `.new`: `@krea.photo.update, @moss.image.update`. Only spaces, commas, semicolons and full stops may stand between them.
 - Typing `@krea.photo.` in the room offers its `.update` row, for every macro.
 - A name that is no macro's, such as `@weather.update`, is words, sent to the model as typed.
 
@@ -1224,7 +1227,32 @@ The same for a WanGP macro ends "has not run in this conversation, so there is n
 
 > @<NAME>'s last run used <N> LoRAs, and a macro keeps at most <MOST>.
 
-> @<NAME> is a macro of a file's settings, for this conversation alone: it cannot be saved.
+> @<NAME> would keep <N> LoRAs, and a macro keeps at most <MOST>.
+
+> @<NAME> is a macro of a file's settings, for this conversation alone: it cannot be saved into. @<NAME>.new saves it as a new macro.
+
+## .new: saving a new macro
+
+`.new` after a macro of yours, a picture or video you attached, or a picture or video of your objects folder saves what that macro runs now in this thread as a new macro of yours.
+
+- `@krea.photo.new.krea.photo2` saves `@krea.photo2`, a new macro of your `@krea.photo`. A name that means one macro works, as `@moss.new` for `moss.image`.
+- `@object.info.attach.cat.png.new.krea.cats` saves the settings of a picture or video you attached in this thread. A name with a space goes in quotes: `@object.info.attach."my cat".png.new`.
+- `@object.info.cars/cary.png.new.krea.car` saves those of a picture or video of your objects folder.
+- The new name follows `.new` and a dot. With none, one is chosen as **Snapshot as macro** chooses one, such as `krea.image`, then `krea.image2`. A full stop ending a sentence is no part of it.
+- It saves what `@NAME.update` would save: what the macro's last run here used, or, if it has not run here, the macro with this thread's LoRAs. The macro it came from stays as it was, and so do this thread's additions to it.
+- A picture's or video's own prompt goes with it: called with no prompt, the new macro makes another as it was made.
+- `@forge.lora` in the same message adds its LoRAs to every macro the message saves that can load them: `@object.info.attach.cat.png.new.krea.cats @forge.lora.detail.safetensors @0.6`.
+- Send it alone, as `@NAME.update`. Nothing goes to the model. The status line says what was saved, such as "Saved @krea.cats, a new macro of cat.png." One refusal saves nothing.
+- Typing `@krea.photo.` in the room offers a `.new` row, "Save what it runs here as a new macro of yours, and send nothing". So does a picture you attached that holds settings, or a picture or video of your folder: "Save its settings as a new macro of yours, and send nothing".
+- Words naming no macro, such as `@weather.new.season`, are sent to the model as typed.
+
+> <WRITTEN> saves a new macro and sends nothing to the model: send it alone in its message -- with @forge.lora, if the new macro is to have a LoRA.
+
+> There is already a macro called @<NAME>: @<NAME>.update saves into it, or give the new one another name.
+
+> There are <N> macros, and you can keep <MOST>: delete one first.
+
+The sentences of `@object.info`, `@object.info.attach` and `@forge.lora` apply too.
 
 ## Threads and messages
 
@@ -1436,7 +1464,7 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 - `@forge.lora` with no macro named goes to the pinned Forge macro, else to the last Forge macro the thread ran.
 - With two Forge macros named, a LoRA goes to each one whose model can load it. A WanGP macro named beside them is left out. With only a WanGP macro named, it is refused.
 - An `@object.info` macro named in the same message takes the LoRA too.
-- After a run, `@krea.photo.update` sent alone keeps the LoRAs that ran in the macro.
+- After a run, `@krea.photo.update` sent alone keeps the LoRAs that ran in the macro. `@krea.photo.new.krea.mine` keeps them in a new one.
 
 ### BBox, wildcards and literals
 

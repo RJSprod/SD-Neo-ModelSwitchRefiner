@@ -5140,6 +5140,24 @@ def _worthwhile_layer_gain(total_layers: int) -> int:
     return max(int(total_layers * LAYER_UPGRADE_FRACTION), MINIMUM_LAYER_GAIN)
 
 
+def _moved_to_system_ram(placement: mc_llm_context.Placement) -> mc_llm_context.Placement:
+    """``placement`` as :meth:`Runtime._restart_in_system_ram` moves it: every layer in
+    system RAM, nothing of it resident on the card.
+
+    The context, the cache types, the caches and the draft are kept: it is the same
+    server, started again where the image side is not. The card stays named on
+    ``--device`` -- the configuration's, unchanged -- so llama.cpp can still hand it the
+    operations it hands a card holding no layers, as Mixed Conservative's placement
+    does; and like that placement it is counted as holding no VRAM (``on_gpu`` false),
+    which is what a reclaim (:meth:`Runtime.release`), the register (:meth:`Runtime._touch`)
+    and every "free, plus ours" read it as.
+    """
+    from dataclasses import replace
+
+    return replace(placement, gpu_layers=mc_llm_context.NO_LAYERS, on_gpu=False,
+                   cpu_expert_layers=mc_llm_context.NO_EXPERTS)
+
+
 def _worth_restarting(current: mc_llm_context.Placement, wanted: mc_llm_context.Placement,
                       total_layers: int = 0) -> bool:
     """Whether ``wanted`` is enough of an improvement to stop a server for.
@@ -5153,7 +5171,16 @@ def _worth_restarting(current: mc_llm_context.Placement, wanted: mc_llm_context.
     VRAM and twenty-eight in system RAM.
     """
     if wanted.on_gpu != current.on_gpu:
-        return bool(wanted.on_gpu)
+        if not wanted.on_gpu:
+            return False
+        # Back onto the card from system RAM, where a server is only when the image
+        # side took the card from it (:meth:`Runtime._restart_in_system_ram`). Only for a
+        # real share of the model there, and never for less context than it is holding:
+        # a preview that lands on no layers, or shrinks the context to fit, would stop a
+        # server that is answering for one that is no better -- or that forgets the
+        # front of the conversation.
+        return (_offloaded_layers(wanted, total_layers) >= _worthwhile_layer_gain(total_layers)
+                and int(wanted.context) >= int(current.context))
 
     here = _offloaded_layers(current, total_layers)
     there = _offloaded_layers(wanted, total_layers)
@@ -6673,13 +6700,21 @@ class Runtime:
             return self._projector if self._running else None
 
     def _launch(self, configuration: Config, placement: mc_llm_context.Placement,
-                projector=None, plan: mc_llm_accel.Plan | None = None):
+                projector=None, plan: mc_llm_accel.Plan | None = None, *,
+                moving: bool = False):
         """One llama-server, started and waited for. Returns it, its VRAM, its report and
         what the card's free reading saw of it (``Report.seen_bytes``).
 
         Raises :class:`_StartFailed` carrying llama.cpp's own reason rather
         than "llama-server exited before becoming ready", which is true of
-        every failed start and useful for none of them.
+        every failed start and useful for none of them. A process it started is
+        stopped before any failure leaves it, so nothing is left running that no
+        handle reaches (§21.2).
+
+        ``moving`` is a server moved into system RAM because the image side took
+        the card (:meth:`_restart_in_system_ram`): the same start, without the
+        line that says the card is idle for want of room, which is advice for a
+        placement nothing was free for and not for one the image side asked for.
         """
         from prompt_master.inference.device_detection import CPU_DEVICE, NO_OFFLOAD
         from prompt_master.inference.service import CPU_READY_TIMEOUT, GPU_READY_TIMEOUT
@@ -6755,7 +6790,8 @@ class Runtime:
             # A pool needs its two slots; a build that will not give them runs
             # one cache of the conversation's context, as before the pool.
             placement = placement.with_unified_extra(0).with_slots(asked)
-        _warn_about_an_idle_card(configuration, layers)
+        if not moving:
+            _warn_about_an_idle_card(configuration, layers)
         # Ahead of the warning, and it is the same subject seen from a step
         # earlier: the warning says the machine is short of RAM for this model,
         # and this is the chance to stop being short of it by dropping warm
@@ -6812,15 +6848,22 @@ class Runtime:
                 # is as short as it was a second in.
                 process.stop()
                 raise _StartFailed(guard.tripped, True, deficit=guard.deficit)
-        self._saved_caches = _saved_caches_for(process, flags, executable, configuration,
-                                               placement, projector)
+        try:
+            self._saved_caches = _saved_caches_for(process, flags, executable, configuration,
+                                                   placement, projector)
 
-        _report_start_time(configuration, time.monotonic() - began, self._said_for())
-        observed = self._observed_residency(before, placement, card_of(configuration),
-                                            expected)
-        _check_slots(log_path, written_before, placement)
-        offload = _await_offload(log_path, written_before)
-        recorded = _reconciled_residency(observed, expected, offload, placement)
+            _report_start_time(configuration, time.monotonic() - began, self._said_for())
+            observed = self._observed_residency(before, placement, card_of(configuration),
+                                                expected)
+            _check_slots(log_path, written_before, placement)
+            offload = _await_offload(log_path, written_before)
+            recorded = _reconciled_residency(observed, expected, offload, placement)
+        except BaseException:
+            # A server that answered ready and then could not be read is still a
+            # server: stopped here, it is not left holding the card with nothing
+            # that can reach it.
+            process.stop()
+            raise
         # What the reading saw, kept beside what is recorded when the report
         # stood in for it: the reading is what every later "free, plus ours"
         # is added to, and it does not hold what it never saw.
@@ -7726,7 +7769,10 @@ class Runtime:
             before = measure()
             if _release_mode() == RELEASE_SYSTEM_RAM:
                 freed = self._restart_in_system_ram(before, reason, measure)
-                if freed:
+                if freed or (self._running and self._placement is not None
+                             and not self._placement.on_gpu):
+                    # Moved, and answering from system RAM: a reading that has not
+                    # caught up with the card is no reason to stop it again.
                     return freed
             self._stop_locked(reason or "another workload needed the VRAM")
             freed = max(measure() - before, 0)
@@ -7831,22 +7877,31 @@ class Runtime:
         problem the driver can spill around for one that pages the whole
         desktop, so stopping the server is the safer reclaim and the file pages
         stay soft-warm in the OS cache for the next start (section 18.11).
-        """
-        from prompt_master.inference.device_detection import NO_OFFLOAD
-        from prompt_master.inference.service import CPU_READY_TIMEOUT
 
+        The server it moves is the server that was running, started as a start
+        of that placement in system RAM is (:meth:`_launch`) and recorded as one
+        is, so the next request reuses it (docs/07 §77). Until 2026-12-12 it was
+        started bare -- no cache types, template, control vector, saved prompt
+        caches or accelerator -- and recorded as nothing a request could match:
+        the accelerator the stop cleared was never put back, and its signature
+        was the seven parts of an older one. So every next request stopped it and
+        started the model again, and the move only put the reload off.
+        """
         configuration = self.configuration()
         if not configuration.configured:
             return 0
 
-        # The placement it is moved with is the one it runs with, read before the stop
-        # clears it with the rest of the process's state. Read after it, it was nothing,
-        # and every server moved here came back at a placement's default of 8,192 tokens,
-        # whatever it had run at: the model's own threads then sent prompts sized for its
-        # own context to a server that could not read them, and Learn's guide did not
-        # fit at all (found 2026-12-12, by the first check that let the stop run).
-        placement = (self._placement or mc_llm_context.Placement()).with_layers(
-            mc_llm_context.NO_LAYERS)
+        # Read before the stop, which clears all of it with the rest of the process's
+        # state. A start of its own (Learn's, :func:`sized`) is moved as itself, at its
+        # own size and still its own, so the model's own next request starts the model's
+        # own and Learn's close stops this one (:meth:`stop_asked`).
+        asked = self._asked
+        configuration = sized(configuration, asked)
+        # The placement it is moved with is the one it runs with. Read after the stop it
+        # was nothing, and every server moved here came back at a placement's default of
+        # 8,192 tokens, whatever it had run at (found 2026-12-12, by the first check that
+        # let the stop run).
+        placement = _moved_to_system_ram(self._placement or mc_llm_context.Placement())
         wanted = host_ram_demand(configuration, placement)
         if wanted > 0 and not mc_broker.host_ram_fits(wanted):
             admission = mc_broker.admit_host_ram(
@@ -7862,67 +7917,54 @@ class Runtime:
                     f"{admission.reserve / _GB:.1f} GB reserve. A VRAM shortage is not "
                     f"worth solving by exhausting system RAM")
                 return 0
-        # Read before the stop clears it. This move is a *relocation* of the
-        # server that is running, so the capability it comes back with has to
-        # be the one it went away with: starting from ``configuration.mmproj``
-        # would give a text-only server eyes it never had -- a projector loaded
-        # into system RAM to satisfy nothing -- and starting from ``None`` would
-        # take vision away from a conversation that is mid-picture, which
-        # section 7 lists nowhere among the ways stickiness ends.
+        # This move is a *relocation* of the server that is running, so the capability
+        # it comes back with has to be the one it went away with: starting from
+        # ``configuration.mmproj`` would give a text-only server eyes it never had -- a
+        # projector loaded into system RAM to satisfy nothing -- and starting from
+        # ``None`` would take vision away from a conversation that is mid-picture, which
+        # section 7 lists nowhere among the ways stickiness ends. The accelerator likewise:
+        # the plan it was started with, and the identity a request compares with it.
         projector = self._projector
-        # Read before the stop too: a start of its own (Learn's, :func:`sized`) is moved as
-        # itself, at its own size and still its own, so the model's own next request starts
-        # the model's own and Learn's close stops this one (:meth:`stop_asked`). Moved as
-        # the model's own, it answered the model's own threads at Learn's size and outlived
-        # Learn's close, holding the conversation that close is there to let go of.
-        asked = self._asked
+        working = self._working
+        plan = working.plan if working is not None else None
+        accelerator = self._accelerator
+        held = self.report.observed_bytes or (
+            self.report.estimate.resident_bytes if self.report.estimate else 0)
+        self._stop_locked("moving the LLM to system RAM")
         try:
-            self._stop_locked("moving the LLM to system RAM")
-            process = self._new_process()
-            paths = mc_llm_paths.app_paths()
-            paths.logs.mkdir(parents=True, exist_ok=True)
-            process.start(configuration.runtime, configuration.model, projector,
-                          configuration.gpu_index, configuration.device, placement.context,
-                          paths.logs / "llama-server.log", gpu_layers=NO_OFFLOAD)
-            process.wait_ready(CPU_READY_TIMEOUT)
+            process, observed, offload, seen = self._launch(configuration, placement,
+                                                            projector, plan, moving=True)
         except Exception:
-            # The process is stopped before the handle to it is dropped, which
-            # is the whole point of this branch and is what it was missing.
-            #
-            # ``start`` can succeed and ``wait_ready`` still fail -- a server
-            # that came up and then died, or one that took longer than the
-            # timeout. What was left behind then was a live llama-server that
-            # nothing had a handle to any more: started in its own process
-            # group and with no window, so it outlived the WebUI, held its
-            # CUDA context and its weights, and was invisible outside Task
-            # Manager. The panel said "Unloaded" -- truthfully, about the
-            # runtime it knew about -- while the card stayed full and neither
-            # Unload here nor Forge's own unload could reach the thing holding
-            # it. The main start path has always stopped its process on this
-            # failure; this one said "stopping it instead" and stopped nothing.
-            _discard(process, "the LLM could not be moved to system RAM")
-            logger.warning("Model Chain: could not move the LLM to system RAM; stopping it instead",
-                           exc_info=True)
+            # :meth:`_launch` stops a process it started before it lets go of the
+            # failure. The move's branch once said "stopping it instead" and stopped
+            # nothing, which left a live llama-server nothing had a handle to (§21.2).
+            logger.warning("Model Chain: could not move the LLM to system RAM; it is stopped "
+                           "instead", exc_info=True)
             return 0
 
-        self._process = process
+        described = mc_gguf.describe(configuration.model)
+        negotiated = Negotiation(
+            placement, mc_llm_context.estimate(configuration.model, placement, described),
+            (f"moved to system RAM for {reason or 'another workload'}; it stays loaded "
+             f"and answering, more slowly",))
+        signature = _signature_of(configuration, projector, placement, plan)
+        self._process, self._signature, self._placement = process, signature, placement
         self._asked = asked
-        self._placement = placement
-        self._projector = projector
-        self._signature = (configuration.runtime, configuration.model, projector,
-                           configuration.gpu_index, configuration.device,
-                           placement.context, placement.gpu_layers)
-        self._identity = _identity(sized(configuration, asked), projector)
-        # A relocated placement is a new placement, so the boundary it was
-        # reconciled against no longer describes anything (section 8.3).
-        self._placed_for = None
-        mc_broker.retire(self.residency_key)
+        self._working = _Working(negotiated, plan, signature)
+        self._identity = _identity(configuration, projector)
+        self._projector = Path(projector) if projector is not None else None
+        self._accelerator = accelerator
+        self._record(configuration, negotiated, observed, offload, plan, seen)
+        # The plan that took the card is the plan this placement answers. A request under
+        # it reuses the server; the next plan is when going back onto the card is asked
+        # about, and :func:`_worth_restarting` answers it (section 8.3's boundary). Left
+        # unrecorded, no plan after it was ever a boundary, and the server stayed in system
+        # RAM for as long as any plan was in force -- which, once one generation has run,
+        # is always.
+        self._note_placement()
         freed = max((measure() if measure is not None else mc_broker.free_vram_bytes())
                     - before, 0)
-        mc_broker.note(mc_broker.FAMILY_LLM,
-                       f"moved the LLM to system RAM for {reason or 'another workload'}; it stays "
-                       f"loaded and answering, more slowly")
-        return freed or self.report.observed_bytes
+        return freed or held
 
     def resident_bytes(self, *, card=mc_broker.ANY_CARD) -> int:
         """VRAM this server holds, on ``card`` when one is named.
