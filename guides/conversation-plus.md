@@ -118,10 +118,14 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 ## Seeds
 
-- Every run gets a new seed, unless you ask to keep one.
-- Say "same seed" to keep this macro's last seed in this thread.
-- Or name a picture: "use the seed of @image.3".
-- **Again** always draws a new seed. **Re-roll prompt** keeps the seed you asked for.
+- Every run gets a new seed, until a seed is fixed.
+- Say "same seed" to fix this macro's last seed in this thread.
+- Or give one: "seed 1234", or "use the seed of @image.3".
+- A fixed seed stays for every later run of that macro in this thread.
+- Say "new seed" or "random seed" to go back to a new one each run.
+- The card says *(fixed)* after a fixed seed.
+- **Again** always draws a new seed, and the fixed one stays. **Re-roll prompt** keeps
+  the fixed seed.
 - A WanGP macro keeps the seed its snapshot had, unless that seed was -1.
 
 ## Asking for pictures and videos
@@ -279,8 +283,7 @@ Add a Forge LoRA to a Krea 2 or MOSS-Image macro:
 Send `@krea.photo.update` alone to save its last run here into it.
 
 - It saves the size you asked for, its LoRAs, and every setting the call changed.
-- It saves the seed only when you asked to keep one. "New seed" saves a new seed
-  each run.
+- It saves the seed only when one was fixed. "New seed" saves a new seed each run.
 - WanGP macros can be updated too. Their LoRAs stay as they are.
 - The status line says what was saved, and nothing goes to the model.
 - The next run is the macro as saved. **Retake snapshot** clears what was saved.

@@ -73,8 +73,29 @@ def test_a_card_says_the_size_and_the_seed_it_ran_at(page):
 def test_a_seed_it_kept_is_marked_and_says_why(page):
     show(page, {"j1": done(seed_fixed=True, seed_asked="same")})
     (card,) = page.evaluate(CARDS)
-    assert card["specs"].endswith("seed 2210483 (kept)")
-    assert card["title"] == 'Its seed was kept: the call asked for seed="same"'
+    assert card["specs"].endswith("seed 2210483 (fixed)")
+    assert card["title"] == 'Its seed was fixed: the call asked for seed="same"'
+
+
+def test_a_seed_the_conversation_fixed_says_so(page):
+    # 2026-12-12: "lets give llm the ability to fix or set a seed instead if random": a seed
+    # a call fixed is the seed of the macro's later runs in the thread.
+    show(page, {"j1": done(seed_fixed=True, seed_here=True)})
+    (card,) = page.evaluate(CARDS)
+    assert card["specs"].endswith("seed 2210483 (fixed)")
+    assert card["title"] == 'Its seed is fixed in this conversation, until a call asks for seed="new"'
+
+
+def test_a_seed_the_macro_keeps_says_so(page):
+    show(page, {"j1": done(seed_fixed=True)})
+    (card,) = page.evaluate(CARDS)
+    assert card["title"] == "Its seed was fixed: the macro keeps it"
+
+
+def test_a_seed_the_conversation_draws_each_run_is_not_marked(page):
+    show(page, {"j1": done(seed_fixed=False, seed_here=True)})
+    (card,) = page.evaluate(CARDS)
+    assert card["specs"] == "1344\u00d7768 \u00b7 16:9 \u00b7 seed 2210483" and card["title"] == ""
 
 
 def test_a_batch_says_its_seeds_as_their_range(page):
@@ -254,7 +275,7 @@ def test_a_seed_says_whether_it_is_kept_and_a_saved_value_says_so(page):
     settle(page, 150)
     shown = dict(page.evaluate(SEEDS))
     # A WanGP snapshot's own seed is kept by its runs; Forge's never was.
-    assert shown["seed"] == "99 (kept)" and shown["num_inference_steps"] == "8"
+    assert shown["seed"] == "99 (fixed)" and shown["num_inference_steps"] == "8"
 
 
 def test_a_seed_drawn_each_run_says_so(page):

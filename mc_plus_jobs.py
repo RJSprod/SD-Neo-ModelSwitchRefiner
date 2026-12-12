@@ -127,7 +127,7 @@ DRAWN_SEED_TOP = 999999999
 """The seeds Conversation+ draws itself, nine digits or fewer, which both lanes take."""
 NEW_SEED = ("new", "random", "-1")
 """What a call writes for a new seed: one fixed on the macro is not used this run."""
-RAN_KEYS = ("ran_loras", "ran", "seed", "seed_fixed", "seed_asked")
+RAN_KEYS = ("ran_loras", "ran", "seed", "seed_fixed", "seed_asked", "seed_here")
 """What a job records as it runs, which a copy of it -- Again, a count's run -- makes afresh."""
 SEED_IN_INFO = re.compile(r"(?:^|[\s,])Seed:\s*(\d{1,10})(?=,|\s|$)", re.MULTILINE)
 MAX_PROMPT = 24000
@@ -1063,10 +1063,10 @@ def _work(job: dict) -> None:
         said = [part for part in (job.get("note") or "", (size or {}).get("note") or "", seed["note"]) if part]
         _set(job, RUNNING, prompt=prompt, size=size, literals=macros.literals_of(record),
              seed=seed["value"], seed_fixed=seed["fixed"], seed_asked=seed["asked"],
-             note=" ".join(said),
+             seed_here=seed["here"], note=" ".join(said),
              ran={"size": {"width": size["width"], "height": size["height"]} if size else None,
                   "size_asked": bool(size and size.get("asked")), "seed": seed["value"],
-                  "seed_fixed": seed["fixed"], "seed_asked": seed["asked"],
+                  "seed_fixed": seed["fixed"], "seed_asked": seed["asked"], "seed_here": seed["here"],
                   "changes": {key: value for key, value in changes.items() if key not in ("size", "seed")}})
         if stop is not None and stop.is_set():
             raise _Cancelled()
@@ -1259,30 +1259,61 @@ def _draw_seed() -> int:
 
 
 def _seed_for(job: dict, record: dict) -> dict:
-    """The seed a run of ``job`` uses, ``{value, fixed, asked, note}``: chosen here and
-    recorded, so every picture and video says its seed (2026-12-12: "let the model choose
-    to fix the seed").
+    """The seed a run of ``job`` uses, ``{value, fixed, asked, here, note}``: chosen here
+    and recorded, so every picture and video says its seed (2026-12-12: "let the model
+    choose to fix the seed").
 
-    A new one each run, unless the call or the macro fixes one: the call's ``seed`` -- a
-    number, ``same`` (the seed this macro's last run in the thread used), ``@image.N`` (the
-    seed that picture was made with), or ``new`` for a new one -- else the seed
-    ``@NAME.update`` saved into the macro, else, for WanGP, the seed its snapshot holds, as
-    every run of one always used. Again draws a new one whatever was fixed: another take.
-    ``asked``: the call's word for it, which ``@NAME.update`` saves; ``note``: why a seed
-    asked for could not be had."""
+    A new one each run, unless a seed is fixed. The call's ``seed`` fixes one for every
+    later run of its macro in the thread (2026-12-12: "lets give llm the ability to fix or
+    set a seed instead if random"): a number, ``same`` (the seed this macro's last run in
+    the thread used, or a new one kept from now on where it has not run), or ``@image.N``
+    (the seed that picture was made with); ``new`` goes back to a new one each run. A call
+    with no seed takes the one its thread fixed (``here``), else the seed ``@NAME.update``
+    saved into the macro, else, for WanGP, the seed its snapshot holds, as every run of
+    one always used. Again draws a new one whatever was fixed: another take. ``asked``:
+    the call's word for it; ``note``: why a seed asked for could not be had."""
     import mc_plus_macros as macros
 
+    key = _key(job)
     asked = "" if job.get("seed_new") else (job.get("changes") or {}).get("seed")
     if asked not in (None, ""):
+        word = str(asked).strip().lower()
         value, note = _resolve_seed(job, asked)
+        if word in NEW_SEED:
+            _fix(key, job, -1)
+        elif value is None and word == "same":
+            # Nothing of this macro has run here to be the same as: this run's seed is the
+            # one kept from now on.
+            value = _draw_seed()
         if value is not None:
-            return {"value": value, "fixed": True, "asked": str(asked), "note": note}
-        return {"value": _draw_seed(), "fixed": False, "asked": str(asked), "note": note}
+            _fix(key, job, value)
+            return {"value": value, "fixed": True, "asked": str(asked), "here": False, "note": note}
+        return {"value": _draw_seed(), "fixed": False, "asked": str(asked), "here": False, "note": note}
     if not job.get("seed_new"):
+        import mc_plus
+
+        # The thread's, where its Seed is ticked: a number, or -1 for a new one each run.
+        here = mc_plus._fixed_here(key, record)
+        if here is not None:
+            if here >= 0:
+                return {"value": here, "fixed": True, "asked": "", "here": True, "note": ""}
+            return {"value": _draw_seed(), "fixed": False, "asked": "", "here": True, "note": ""}
         held = macros.seed_of(record)
         if held is not None:
-            return {"value": held, "fixed": True, "asked": "", "note": ""}
-    return {"value": _draw_seed(), "fixed": False, "asked": "", "note": ""}
+            return {"value": held, "fixed": True, "asked": "", "here": False, "note": ""}
+    return {"value": _draw_seed(), "fixed": False, "asked": "", "here": False, "note": ""}
+
+
+def _fix(key, job: dict, seed: int) -> None:
+    """Keep ``seed`` for every later run of ``job``'s macro in its thread (-1: a new one
+    each run). A thread that cannot keep it still runs this one at it."""
+    import mc_plus
+
+    try:
+        mc_plus.fix_seed(key, job.get("macro_id"), seed)
+    except Exception:
+        logger.warning("Model Chain: Conversation+ could not keep the seed a call fixed for @%s",
+                       _logged(job.get("macro")), exc_info=True)
 
 
 def _resolve_seed(job: dict, asked) -> tuple:
@@ -1295,7 +1326,7 @@ def _resolve_seed(job: dict, asked) -> tuple:
         found = _last_seed(job)
         if found is None:
             return None, (f'seed="same": @{job.get("macro")} has not run in this conversation yet, so '
-                          "a new seed was drawn.")
+                          "a new seed was drawn and fixed.")
         return found, ""
     picture = re.match(r"^@image\.(\d{1,6})$", word)
     if picture:
@@ -1777,7 +1808,7 @@ def _loras_for(job: dict, record: dict) -> list:
 def last_run(key, macro_id: str) -> dict | None:
     """What the newest run of ``macro_id`` in ``key``'s thread ran with, which
     ``@NAME.update`` saves into the macro: ``{size, size_asked, seed, seed_fixed,
-    seed_asked, changes, loras}`` -- ``loras`` None for a WanGP run, whose LoRAs are its
+    seed_asked, seed_here, changes, loras}`` -- ``loras`` None for a WanGP run, whose LoRAs are its
     macro's own -- or None for a macro that has not run there."""
     _load()
     with _lock:

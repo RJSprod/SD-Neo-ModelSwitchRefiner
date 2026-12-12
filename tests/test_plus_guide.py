@@ -329,13 +329,20 @@ class TestLorasAttachmentsAndPaste:
                       "Width and Height sliders", "WanGP's Resolution list recommends", "**Sizes it may choose**",
                       "runs at the nearest one it can", "*1344×768 · 16:9 · seed 2210483*",
                       '"same seed"', "@image.3", "**Again** always draws a new seed",
-                      "**Re-roll prompt** keeps the seed you asked for", "unless that seed was -1",
+                      "**Re-roll prompt** keeps the fixed seed", "unless that seed was -1",
+                      "A fixed seed stays for every later run of that macro in this thread",
+                      '"new seed" or "random seed"', "*(fixed)*", "It saves the seed only when one was fixed",
                       "The **Last:** line", "Untick Size or Seed to lock it",
                       "only the prompt, the **size** and the **seed**", "WanGP macros can be updated too",
                       "**Retake snapshot** clears what was saved", "### The picture isn't the size I asked for."):
             assert words in FLAT, words
-        # The areas and the shapes it names are the table's own.
+        # The areas and the shapes it names are the table's own; "(fixed)" is the card's
+        # word, and "new" and "random" the words a call's seed goes back to a new one by.
         assert [label for label, _ in mc_plus_size.AREAS] == ["1 MP", "1.5 MP", "2 MP"]
+        assert '" (fixed)"' in (ROOT / "javascript" / "forge_assistant_plus.js").read_text(encoding="utf-8")
+        import mc_plus_jobs
+
+        assert {"new", "random"} <= set(mc_plus_jobs.NEW_SEED)
         assert "16:9" in [label for label, _, _ in mc_plus_size.SHAPES]
 
     def test_it_says_how_to_talk_about_it(self):

@@ -357,7 +357,7 @@ class TestWhatTheModelIsTold:
         assert "@krea.cat (Krea 2; you may set size, seed; its sizes 1 MP: 1024x1024 (1:1)," in note
         assert ('A size is written size="WIDTHxHEIGHT" and is one of the sizes its macro\'s entry lists.'
                 in note)
-        assert 'seed="same" keeps the seed the macro last used here' in note
+        assert 'seed="same" fixes the seed the macro last used here' in note
         assert mc_plus.settable_keys(cat) == ["size", "seed"]
         assert "a call carries its name, its prompt and its pictures, and nothing else" not in note
 

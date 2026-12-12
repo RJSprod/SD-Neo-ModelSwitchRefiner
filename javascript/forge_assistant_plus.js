@@ -3393,8 +3393,12 @@
         const specs = specsWords(job);
         if (specs) {
             const line = make(doc, "div", "job-specs", specs);
-            if (job.seed_fixed) line.title = "Its seed was kept: " + (job.seed_asked
-                ? "the call asked for seed=\"" + job.seed_asked + "\"" : "the macro keeps it");
+            // Why it is fixed (2026-12-12: "lets give llm the ability to fix or set a seed
+            // instead if random"): a call's word fixes it for the thread's later runs too.
+            if (job.seed_fixed) line.title = job.seed_here
+                ? "Its seed is fixed in this conversation, until a call asks for seed=\"new\""
+                : "Its seed was fixed: " + (job.seed_asked
+                    ? "the call asked for seed=\"" + job.seed_asked + "\"" : "the macro keeps it");
             card.appendChild(line);
         }
         // The LoRAs this conversation's @forge.lora add to the macro, which this run uses
@@ -3936,7 +3940,7 @@
             const low = Math.min.apply(null, seeds);
             const high = Math.max.apply(null, seeds);
             parts.push((low === high ? "seed " + low : "seeds " + low + "\u2013" + high)
-                       + (job.seed_fixed ? " (kept)" : ""));
+                       + (job.seed_fixed ? " (fixed)" : ""));
         }
         return parts.join(" \u00b7 ");
     }
@@ -7257,7 +7261,7 @@
             if (!isFinite(number) || number < 0 || (target !== "wangp" && !row.saved)) {
                 return "a new one each run" + saved;
             }
-            return String(Math.round(number)) + (saved || " (kept)");
+            return String(Math.round(number)) + (saved || " (fixed)");
         }
         if (value === true) return "on" + saved;
         if (value === false) return "off" + saved;

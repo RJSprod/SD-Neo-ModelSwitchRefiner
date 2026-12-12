@@ -39,7 +39,7 @@ From left to right: the character's name, the list of the room's threads, **New 
 
 Under the head is the bar, with four controls for the open thread: **Ask first**, **BBox**, **Pin** and **Batch**. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
 
-Under the bar is the **Last:** line: the newest picture or video a macro made in the open thread, with its size, its shape, its seed and its macro, such as "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo". A seed the run kept rather than drew says "(kept)" after it. The line is hidden until a macro has made something, and in Learn's conversation.
+Under the bar is the **Last:** line: the newest picture or video a macro made in the open thread, with its size, its shape, its seed and its macro, such as "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo". A fixed seed says "(fixed)" after it. The line is hidden until a macro has made something, and in Learn's conversation.
 
 ### The banner
 
@@ -214,7 +214,7 @@ The same form is used for a new snapshot and for **Edit**.
 - **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders (64 to 4096 a side on Txt2Img, 64 to 2048 on Img2Img, in steps of Forge's Resolution Step), a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
 - **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The model chooses only among the ticked ones, when you ask for another size or shape while **Size** is ticked under **Settings**. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
 - **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out. Up to 12. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
-- **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". The seed reads "a new one each run", or the seed the macro keeps, with "(kept)" after it. A value `@NAME.update` saved is shown with "(saved)" after it. **Retake snapshot** is here, in **Edit**.
+- **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". The seed reads "a new one each run", or the seed the macro keeps, with "(fixed)" after it. A value `@NAME.update` saved is shown with "(saved)" after it. **Retake snapshot** is here, in **Edit**.
 - **How to prompt it**: the guide, up to 6,000 characters. It is sent to the model only with a request that uses this macro. **Default guide** puts back the guide a macro of this model and kind starts with. A new macro's guide follows **Makes** until you edit the guide by hand.
 
 The default guides:
@@ -299,34 +299,41 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
 
 > WanGP has not said which sizes @<NAME> can make: reinstall the bridge from the WanGP tab, then Retake snapshot on the macro. It ran at its own size.
 
-- The line the model reads after a call says the size and the seed, such as "[@image.7 made by @krea.portrait at 1344x768 (16:9), seed 2210483]", and "not the 1000x777 asked" in the brackets when the run is not at the size asked.
+- The line the model reads after a call says the size and the seed, such as "[@image.7 made by @krea.portrait at 1344x768 (16:9), seed 2210483]", and "not the 1000x777 asked" in the brackets when the run is not at the size asked. A fixed seed has "(fixed)" after it.
 
 ### Seeds
 
-- Every run gets a new seed, drawn by Conversation+ from 0 to 999999999 and recorded. Each picture and video keeps the seed it was made with: a batch's pictures one more each.
-- Seed is ticked on every macro at first, so the model may keep one when you ask. It writes, in its call:
+- Every run gets a new seed, drawn by Conversation+ from 0 to 999999999 and recorded, until a seed is fixed. Each picture and video keeps the seed it was made with: a batch's pictures one more each.
+- Seed is ticked on every macro at first, so the model may fix one: when you ask, such as "same seed", "seed 1234" or "the seed of @image.3", or when you want a picture's look kept. It writes, in its call:
   - `seed="same"`: the seed this macro's last run in this thread used;
   - `seed="@image.3"`: the seed that picture was made with, where a macro here made it;
-  - `seed="new"`: a new one, even where the macro keeps one;
   - or a number, such as `seed="1234"`: 0 to 4294967294 for a Forge macro, 0 to 999999999 for a WanGP macro.
-- A seed asked for that cannot be had becomes a new one, and the card says why:
+- A fixed seed stays for every later run of that macro in this thread, until a call gives `seed="new"`. Another macro, and another thread, keep their own. A branch keeps the thread's fixed seeds; a deleted thread takes them away.
+- `seed="new"` (or "random", or -1) goes back to a new seed each run in this thread, even where the macro keeps a seed of its own.
+- Where the macro has not run in this thread, `seed="same"` draws a new seed and fixes it. The card says:
 
-> seed="same": @<NAME> has not run in this conversation yet, so a new seed was drawn.
+> seed="same": @<NAME> has not run in this conversation yet, so a new seed was drawn and fixed.
+
+- A seed asked for that cannot be had becomes a new one for that run, and the card says why. A seed fixed before stays fixed:
 
 > @image.<N> was not made by a macro here, so a new seed was drawn.
 
 > seed <WORD> is not one it takes, so a new seed was drawn.
 
-- A value that is not a seed at all is left out, and the run uses the macro's seed:
+- A value that is not a seed at all is left out, and the run uses the seed it would have had:
 
 > seed is a number, "same", "new" or @image.N, not <VALUE>.
 
 > seed <VALUE> is not a whole number from -1 to <TOP>.
 
   TOP is 4294967294. -1, like "new", is a new seed.
-- A macro keeps a seed when `@NAME.update` saved one. A WanGP macro also keeps the seed its snapshot holds, unless that seed is -1. A Forge macro's snapshot seed is never used.
-- The card's size line says "(kept)" after a seed that was kept rather than drawn, and pointing at it says why, such as "Its seed was kept: the call asked for seed="same"".
-- **Again** always draws a new seed: another take of the same prompt. **Re-roll prompt** keeps the seed the call asked for or the macro keeps.
+- A macro keeps a seed when `@NAME.update` saved one. A WanGP macro also keeps the seed its snapshot holds, unless that seed is -1. A Forge macro's snapshot seed is never used. A seed fixed in this thread comes first.
+- Untick Seed in the macro's **Settings** and its runs use the macro's own way again, whatever was fixed. Tick it again and the thread's fixed seed is back.
+- The card's size line says "(fixed)" after a fixed seed, and pointing at it says why, such as "Its seed was fixed: the call asked for seed="same"", "Its seed was fixed: the macro keeps it", or:
+
+> Its seed is fixed in this conversation, until a call asks for seed="new"
+
+- **Again** always draws a new seed: another take of the same prompt. The fixed seed stays fixed for the runs after it. **Re-roll prompt** keeps the seed the call asked for, the thread fixed or the macro keeps.
 
 ### Retake snapshot
 
@@ -637,7 +644,7 @@ A run stopped before it made anything leaves a soft tile where its picture would
 ### Notes on a card
 
 - "Changed:" and the settings changed, such as "Changed: steps 40". The size and the seed are not among them.
-- The size and seed line: the size it made, its shape and its seed, such as "1344×768 · 16:9 · seed 2210483", or "seeds 2210483–2210486" for a batch. "(kept)" follows a seed the run kept rather than drew.
+- The size and seed line: the size it made, its shape and its seed, such as "1344×768 · 16:9 · seed 2210483", or "seeds 2210483–2210486" for a batch. "(fixed)" follows a fixed seed.
 - "LoRAs from this conversation:" and the LoRAs added by `@forge.lora`, such as "LoRAs from this conversation: realism.safetensors -0.5".
 - "Its prompt", or "Its fixed prompt", folded: the prompt as it ran.
 - A setting the model may not change, or a wrong value, is said at most three times a card:
@@ -1161,7 +1168,7 @@ WHAT says which model the LoRA is for, such as "a Krea 2 LoRA".
   - the size the call asked for, as the macro's **Size**;
   - a Forge macro's LoRAs: the ones the run used, those this thread added included;
   - every other setting the call changed, shown in the macro's **Settings** with "(saved)" after it;
-  - the seed, only when the call asked for one: the seed the run used, or, after `seed="new"`, a new seed each run.
+  - the seed, only when it was fixed or the call asked for a new one: the seed the run used, or, after `seed="new"`, a new seed each run.
 - If a Forge macro has not run here, the LoRAs this thread added to it are saved instead.
 - A WanGP macro is saved the same way. Its LoRAs stay as they are: `@forge.lora` adds Forge LoRAs.
 - Every later run uses what was saved, under what a call changes. **Retake snapshot** clears it.
@@ -1407,7 +1414,7 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 - Count under **Ask first**: **Run** runs at the bar's count at that moment.
 - Count with a WanGP macro: nothing changes. WanGP makes one video a call.
 - **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed.
-- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for or the macro keeps, else a new one.
+- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one.
 
 ### Pictures, videos and objects
 
@@ -1483,7 +1490,11 @@ Both need Mini Paint NEO's newer bridge, 1.22.0 or later for the steps. Update M
 
 ### The model changed a setting, or the seed changes every run
 
-The model changes only ticked settings, and only when asked: size and seed are ticked at first. Untick a setting in the macro's **Settings** to keep it as the macro has it. Every run draws a new seed. To keep one, ask for it -- "same seed", "the seed of @image.3", "seed 1234" -- or send `@NAME.update` after the run to save it into the macro.
+The model changes only ticked settings, and only when asked: size and seed are ticked at first. Untick a setting in the macro's **Settings** to keep it as the macro has it. Every run draws a new seed until one is fixed. To fix one, ask for it -- "same seed", "the seed of @image.3", "seed 1234" -- and it stays for that macro's later runs in this thread. Or send `@NAME.update` after the run to save it into the macro.
+
+### Every picture looks the same
+
+A seed is fixed: the card says "(fixed)" after it. Ask for a new seed, or a random one, and each run draws one again. **Again** always draws a new seed for one more take.
 
 ### The picture is not the size I asked for
 
@@ -1525,7 +1536,7 @@ Name it, such as `@krea.portrait`, or **Pin** it.
 
 ### What is the difference between Again and Re-roll prompt?
 
-**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, if it asked for one.
+**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, or the one this thread fixed.
 
 ### Can I change a prompt before it runs?
 

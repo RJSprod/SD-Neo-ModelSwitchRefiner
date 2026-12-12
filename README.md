@@ -5294,9 +5294,9 @@ to the last run ... The confirmation message should just show up as a quick stat
 2026-12-12: "all of the settings should be capable of being recorded as default by
 .update"). `@krea.photo.update`, alone in a message, saves that macro's last run in this
 thread into the macro: the size its call asked for, its LoRAs (a Forge macro's, the ones the
-thread added among them), every other setting the call changed, and the seed only when the
-call asked to keep one -- the seed the run used, or after `seed="new"` a new one each run
-again. A Forge macro that has not run here saves the LoRAs the thread adds to it over its
+thread added among them), every other setting the call changed, and the seed only when it
+was fixed -- by the call or earlier in the thread: the seed the run used -- or after
+`seed="new"` a new one each run again. A Forge macro that has not run here saves the LoRAs the thread adds to it over its
 own. A WanGP macro is saved the same way, its LoRAs left as they are. The thread's
 additions are spent: the next run is the macro as saved, and the saved settings show in
 its Settings list marked *(saved)* until **Retake snapshot** clears them. Nothing is sent
@@ -5384,17 +5384,22 @@ is refused with the nearest one the generator takes. A WanGP macro taken before
 the bridge said its sizes offers none until **Retake snapshot**, and runs at its
 own size ([docs/28 §49](docs/28-conversation-plus.md)).
 
-**Seeds** (2026-12-12: "also, let the model choose to fix the seed"). Every run's
-seed is drawn by Conversation+ (0 to 999999999, which Forge and WanGP both take)
-and recorded: each picture and video keeps its own -- a batch's one more each --
-and the card and the line the model reads after its call say them. The model
-keeps one when you ask, with `seed="same"` (this macro's last seed in the
-thread), `seed="@image.3"` (that picture's), `seed="new"`, or a number; a seed
-asked for that cannot be had becomes a new one, said on the card. A macro keeps a
-seed that `@NAME.update` saved, and a WanGP macro the seed its snapshot holds
-unless it is -1; a Forge macro's snapshot seed was never used by its runs.
-**Again** always draws a new seed; **Re-roll prompt** keeps the seed the call asked
-for or the macro keeps ([docs/28 §50](docs/28-conversation-plus.md)).
+**Seeds** (2026-12-12: "also, let the model choose to fix the seed"; "lets give llm
+the ability to fix or set a seed instead if random"). Every run's seed is drawn by
+Conversation+ (0 to 999999999, which Forge and WanGP both take) and recorded, until a
+seed is fixed: each picture and video keeps its own -- a batch's one more each -- and
+the card and the line the model reads after its call say them. The model fixes one
+when you ask, or when you want a picture's look kept, with `seed="same"` (this
+macro's last seed in the thread), `seed="@image.3"` (that picture's) or a number. A
+fixed seed stays for every later run of that macro in the thread -- "(fixed)" on its
+card -- until a call gives `seed="new"` (or "random"), which goes back to a new one
+each run there; a branch keeps the thread's fixed seeds. A seed asked for that cannot
+be had becomes a new one for that run, said on the card. A seed fixed in the thread
+comes before the macro's own: one that `@NAME.update` saved, and a WanGP macro's
+snapshot seed unless it is -1; a Forge macro's snapshot seed was never used by its
+runs. **Again** always draws a new seed and leaves the fixed one; **Re-roll prompt**
+keeps the seed the call asked for, the thread fixed or the macro keeps ([docs/28 §50
+and §54](docs/28-conversation-plus.md)).
 
 **The Last line** (2026-12-12: "lets find a way to just have a last media
 resolution printed in the learn menu, like an extra row in the top bar"). Under
