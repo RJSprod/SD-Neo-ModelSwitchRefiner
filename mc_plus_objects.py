@@ -932,8 +932,11 @@ NOTE = (
     "a macro named in that message, object.info.FILE, which you may call like any macro "
     "even though it is not listed: with a new prompt, with its own prompt (its wildcards "
     "are drawn again for you), or with a different picture the user gives you as "
-    'picture="@image.N". It makes something like the original, never the same: each run '
-    "has a new seed.\n"
+    'picture="@image.N". You are told its prompt; it keeps every other setting itself, and '
+    "you are told one only when the user asks about it. Called with no prompt, "
+    '<macro name="object.info.FILE"/>, it makes another from its own prompt. It makes '
+    "something like the original: each run draws a new seed unless a call fixes one, and "
+    'seed="@image.N" fixes the seed that picture was made with.\n'
     "@object.info.attach.NAME is a picture or video the user attached in this conversation: "
     "its settings come as @object.info's do, as a macro named in that message, "
     "object.info.attach.NAME; the picture itself is the one attached, never sent twice.\n"
@@ -1307,7 +1310,6 @@ def family_of(info, title: str) -> str | None:
 def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     import mc_plus_forge as forge
     import mc_plus_macros as macros
-    import mc_raw_prompt
 
     hires = any(key in params for key in HIRES_KEYS)
     tab = macros.IMG2IMG if ("Denoising strength" in params and not hires) else macros.TXT2IMG
@@ -1345,31 +1347,24 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
         target=tab, family=family, kind=kind, name=_item_macro_name(item), settings=settings,
         label=f"the settings of {item.name}", size=read["size"], loras=read["loras"],
         sheet=sheet, literals=literals, optional_picture=tab == macros.TXT2IMG,
-        source=item.name)
-    typed = mc_raw_prompt.read(params)
-    about = _forge_about(record, item, typed, wildcards, title, tab)
-    return record, about
+        source=item.name, own_prompt=prompt)
+    return record, _forge_about(record, prompt, wildcards, tab)
 
 
-def _forge_about(record: dict, item: Item, typed: dict, wildcards: list, title: str,
-                 tab: str) -> str:
+def _forge_about(record: dict, prompt: str, wildcards: list, tab: str) -> str:
+    """What the model is told of a picture's settings made a macro: what it makes, its
+    prompt -- without its LoRA tags and the wildcards it puts after the prompt -- and how
+    to call it. Nothing else of its settings (2026-12-12: "A prompt, text, raw, should be
+    seen ... But that's the only thing that gets seen by default"): the rest goes with a
+    message that asks about it (``mc_plus.settings_lines``)."""
     import mc_plus_macros as macros
 
-    lines = [f"Made on {macros.TARGET_LABELS[tab]} with {macros.FAMILIES[record['family']]} "
-             f"({title})" + (f", {record['size']['width']}x{record['size']['height']}"
-                             if record.get("size") else "") + "."]
-    prompt = (typed.get("positive") or "").strip()
-    if prompt:
-        lines.append(f"Its prompt as typed: {prompt}")
+    lines = [f"Made on {macros.TARGET_LABELS[tab]} with {macros.FAMILIES[record['family']]}."]
+    if prompt.strip():
+        lines.append(f"Its prompt: {prompt.strip()}")
     if wildcards:
         lines.append("Its wildcards, drawn anew for every picture, are put after the prompt "
                      "you write: " + " ".join(wildcards))
-    literals = record.get("literals") or {}
-    if str(literals.get("positive") or "").strip():
-        lines.append(f"In front of the prompt you write it puts: {literals['positive'].strip()}")
-    if record.get("loras"):
-        lines.append("Its LoRAs: " + ", ".join(f"{lora['name']} ({lora['weight']:g})"
-                                              for lora in record["loras"]))
     call = record["name"]
     if tab == macros.IMG2IMG:
         lines.append(f'It changes a picture: call it as <macro name="{call}" picture="@image.N">'
@@ -1378,7 +1373,17 @@ def _forge_about(record: dict, item: Item, typed: dict, wildcards: list, title: 
     else:
         lines.append(f'Call it as <macro name="{call}">the prompt</macro>. Given a picture as '
                      'picture="@image.N", it uses it as a reference.')
-    return "\n".join(lines)
+    lines.append(_again_words(call, prompt))
+    return "\n".join(line for line in lines if line)
+
+
+def _again_words(call: str, prompt: str, given: str = "") -> str:
+    """How a macro of an object makes another from its own prompt (``mc_plus_jobs.create``),
+    or ``""`` for one that has none; ``given``: the picture such a call still names."""
+    if not prompt.strip():
+        return ""
+    return (f'Called with no prompt, as <macro name="{call}"{given}/>, it makes another from '
+            "its own prompt.")
 
 
 def _wangp_macro(item: Item, picture: bool) -> tuple:
@@ -1420,22 +1425,22 @@ def _wangp_macro(item: Item, picture: bool) -> tuple:
                   "snapshot": found.get("snapshot")},
         label=f"the settings of {item.name}", size=found.get("size"),
         loras=found.get("loras") or [], sheet=macros.wangp_sheet(frozen.get("settings")),
-        source=item.name, resolutions=found.get("resolutions"))
-    lines = [f"Made in WanGP with {macros.FAMILIES[family]} "
-             f"({str(found.get('label') or '')[:80]})."]
+        source=item.name, resolutions=found.get("resolutions"),
+        own_prompt=str(found.get("prompt") or ""))
+    # As a picture's (_forge_about): what it makes, its prompt and how to call it -- its
+    # model's own name, LoRAs, seed and every other setting only for a message that asks.
+    lines = [f"Made in WanGP with {macros.FAMILIES[family]}."]
     prompt = str(found.get("prompt") or "").strip()
     if prompt:
         lines.append(f"Its prompt: {prompt[:4000]}")
-    if record.get("loras"):
-        lines.append("Its LoRAs: " + ", ".join(f"{lora['name']} ({lora.get('multiplier') or lora.get('weight')})"
-                                              for lora in record["loras"]))
     call = record["name"]
     if kind == macros.FRAME_VIDEO:
         lines.append(f'It makes a video from a first frame: call it as <macro name="{call}" '
                      'first="@image.N">the prompt</macro>.')
     else:
         lines.append(f'Call it as <macro name="{call}">the prompt</macro>.')
-    return record, "\n".join(lines)
+    lines.append(_again_words(call, prompt, ' first="@image.N"' if kind == macros.FRAME_VIDEO else ""))
+    return record, "\n".join(line for line in lines if line)
 
 
 def run_refusal(record: dict) -> str:

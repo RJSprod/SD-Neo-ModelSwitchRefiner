@@ -695,17 +695,18 @@ def read_value(row: dict, value):
 
 def read_seed(value):
     """A call's ``seed``: a whole number from -1 (a new one) up, or the words ``same``
-    (this macro's last seed in the conversation), ``new`` and ``@image.N`` (the seed that
-    picture was made with), which the run works out (``mc_plus_jobs._seed_for``)."""
+    (this macro's last seed in the conversation), ``new``, and ``@image.N`` or ``@video.N``
+    (the seed that picture or video was made with), which the run works out
+    (``mc_plus_jobs._seed_for``)."""
     word = " ".join(str(value).split()).lower()
     if word in ("same", "new", "random"):
         return word if word != "random" else "new"
-    if re.match(r"^@image\.\d{1,6}$", word):
+    if re.match(r"^@(?:image|video)\.\d{1,6}$", word):
         return word
     try:
         number = float(word)
     except ValueError:
-        raise Refused(f'seed is a number, "same", "new" or @image.N, not {_shown(value)}.')
+        raise Refused(f'seed is a number, "same", "new", @image.N or @video.N, not {_shown(value)}.')
     if not math.isfinite(number) or not number.is_integer() or not -1 <= number <= SEED_ROW_TOP:
         raise Refused(f"seed {_shown(value)} is not a whole number from -1 to {SEED_ROW_TOP}.")
     return int(number)
@@ -850,11 +851,15 @@ def seed_of(record: dict) -> int | None:
     saved (-1 there: a new one), else a WanGP macro's own, its snapshot's (as WanGP ran
     them before Conversation+ chose seeds). A Forge macro's snapshot holds Forge's Seed box
     too, which no run has used: Forge's macros have drawn a new seed each run since the
-    first build."""
+    first build. A macro of an object's settings (``@object.info``) draws a new one each
+    run, a video's as a picture's -- the user's word: "My goal is not to recreate the exact
+    image or video, but to get something like it if i want" -- the model told the seed it
+    was made with only by a message that asks about it (``mc_plus.settings_lines``), and
+    ``seed="@image.N"`` of it fixing that seed."""
     saved = (record.get("saved") or {}).get("seed")
     if isinstance(saved, int) and not isinstance(saved, bool):
         return saved if saved >= 0 else None
-    if record.get("target") != WANGP:
+    if record.get("target") != WANGP or record.get("temporary"):
         return None
     for row in record.get("sheet") or []:
         if row.get("key") == "seed":
@@ -949,13 +954,15 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
               label: str = "", size: dict | None = None, loras: list | None = None,
               sheet: list | None = None, literals: dict | None = None,
               optional_picture: bool = False, source: str = "",
-              resolutions: dict | None = None) -> dict:
+              resolutions: dict | None = None, own_prompt: str = "") -> dict:
     """A macro for one thread alone, made of a picture's or a video's own settings by
     ``@object.info`` (:mod:`mc_plus_objects`): checked as a saved one is, never in the
     user's list of macros, the model writing its prompt, its size and its seed the only
     settings it may change, as on every macro (:data:`DEFAULT_TICKS`).
     ``optional_picture``: a Txt2Img one may be given a picture, which ImageStitch takes as
-    a reference; ``source``: the object's name, for what is said of it."""
+    a reference; ``source``: the object's name, for what is said of it; ``own_prompt``:
+    the prompt the picture or video was made with, which a call with no prompt runs
+    (``mc_plus_jobs.create``), kept as the prompt's ``own``."""
     if target not in TARGETS or family not in FAMILIES:
         raise Refused("That picture's or video's settings are of no macro this extension makes.")
     if kind not in kinds_for(target, False):
@@ -988,6 +995,9 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
         "optional_picture": bool(optional_picture) and target == TXT2IMG,
         "source": str(source)[:400],
     }
+    own = str(own_prompt or "").strip()[:MAX_FIXED]
+    if own:
+        record["prompt"]["own"] = own
     changes = {"label": label}
     if _clean_size(size) is not None:
         changes["size"] = size

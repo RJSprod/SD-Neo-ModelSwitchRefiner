@@ -211,8 +211,8 @@ The same form is used for a new snapshot and for **Edit**.
 - **Makes**: the kind. Only a WanGP macro has a choice: New video or First frame to video.
 - **Prompt**: **The model writes it, by the guide**, or **Always this prompt** with a box for the words (up to 24,000 characters). A fixed prompt runs as written: nothing the model writes is used.
 - **Positive Literal** and **Negative Literal** (Forge macros only): words put round the prompt (see *Literals*). Up to 2,000 characters each.
-- **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders (64 to 4096 a side on Txt2Img, 64 to 2048 on Img2Img, in steps of Forge's Resolution Step), a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
-- **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The model chooses only among the ticked ones, when you ask for another size or shape while **Size** is ticked under **Settings**. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
+- **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders, a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
+- **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
 - **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out. Up to 12. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
 - **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". The seed reads "a new one each run", or the seed the macro keeps, with "(fixed)" after it. A value `@NAME.update` saved is shown with "(saved)" after it. **Retake snapshot** is here, in **Edit**.
 - **How to prompt it**: the guide, up to 6,000 characters. It is sent to the model only with a request that uses this macro. **Default guide** puts back the guide a macro of this model and kind starts with. A new macro's guide follows **Makes** until you edit the guide by hand.
@@ -245,7 +245,7 @@ A Forge macro has a **Positive Literal** and a **Negative Literal**.
 
 - The Positive Literal is put in front of the model's prompt, and the Negative Literal after it, exactly as written. The Negative Literal is not Forge's Negative Prompt.
 - Use them for a LoRA's trigger words, words the picture must have, or a `__wildcard__`.
-- The model never sees them and cannot leave them out.
+- The model is told them only when you ask about them, and cannot leave them out.
 - When a snapshot is taken, every `__wildcard__` standing on its own in the tab's prompt moves to the Negative Literal. A macro made before it had literals runs with what Txt2Img's Literal boxes held in its snapshot.
 - On Txt2Img the literals go into the two Literal boxes' places, and Forge's prompt hook puts them round the prompt and records them in the picture's infotext. On Img2Img they are put round the prompt directly.
 - A WanGP macro has no literals: WanGP is given its prompt as it is.
@@ -267,12 +267,21 @@ Each number is from -10 to 10. A schedule is up to 400 characters. While a WanGP
 
 ### Settings the model may change
 
-- At first the model may change the prompt, the size and the seed: size and seed are ticked on every macro, new ones and ones made before. Untick either in **Settings** to keep it as the macro has it.
+- At first the model may change the prompt, the size and the seed: size and seed are ticked on every macro. Untick either in **Settings** to keep it as the macro has it.
 - Tick another setting to let the model change it too, and only when you ask for a change in words, such as "use 40 steps".
 - The model then writes the setting into its call, such as `steps="40"`. A call carries at most 12 settings.
 - The card says what changed: "Changed: steps 40" (up to six). The size and the seed are on a line of their own under it (see *Sizes* and *Seeds*).
 - A setting the model writes that is not ticked is left out and said on the card. So is a value the setting cannot take. The macro's own value runs instead.
 - **Macros…** says "The model may change" and the first four ticked settings.
+- A message naming a macro tells the model, by name alone, the settings it may change and the main locked ones, the rest counted:
+
+> Locked: <SETTINGS>, and <N> more.
+
+- No value goes with that. A message that asks about a setting -- its seed, size, steps, sampler, guidance, LoRAs, literals, or "all its settings" -- is told its value as it is now, for that one reply. The conversation never keeps it:
+
+> As the user asked, as they are now: <SETTINGS>.
+
+- Asked to change a locked one, the model says only you can, by ticking it.
 - A WanGP macro's settings carry WanGP's own names, with a plainer word beside some: steps, frames, guidance, shift, negative prompt.
 
 ### Sizes
@@ -281,13 +290,19 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
 
 - **Allowed**: nothing else ever runs.
   - A Forge macro: what its tab's Width and Height sliders take. That is 64 to 4096 a side on Txt2Img and 64 to 2048 on Img2Img, each side 64 and a whole number of steps of Forge's Resolution Step (64 unless it was changed). The sliders are read at each run.
-  - A WanGP macro: the sizes WanGP's Resolution list offers for its model, kept with its snapshot. Mini Paint NEO's bridge 1.24.0 or later says them. A macro taken before has none until **Retake snapshot**.
+  - A WanGP macro: the sizes WanGP's Resolution list offers for its model, kept with its snapshot. Mini Paint NEO's bridge 1.24.0 or later says them.
 - **Recommended**: what the model is told.
   - A Forge macro: nine shapes -- 1:1, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16, 21:9 and 9:21 -- at 1, 1.5 and 2 megapixels, a megapixel being 1024 × 1024, each side put on the sliders' steps. Two shapes that land on one size are one row. At Forge's own steps, 1 MP gives 1024×1024 for 1:1 and 1344×768 for 16:9: 27 sizes.
-  - A WanGP macro: the sizes of its list that WanGP itself calls recommended for the model, named by WanGP's own shapes and grouped as WanGP groups them, such as 720p and 480p.
+  - A WanGP macro: the sizes WanGP itself recommends for the model, grouped and named as WanGP does, such as 720p and 480p.
 - Untick a size in **Sizes it may choose** to keep the model off it. With none ticked, the size is the macro's, as with **Size** unticked under **Settings**.
 - The model is told the ticked sizes by area, such as "1 MP: 1024x1024 (1:1), 1152x896 (4:3), …". It writes one in its call: `<macro name="krea.portrait" size="1344x768">a fox</macro>`.
-- It picks by what you ask -- bigger or smaller, wider or taller, a shape such as 16:9 or portrait -- starting from the size the macro made last here, which the line after its call says.
+- It picks by what you ask -- bigger or smaller, wider or taller, a shape such as 16:9 or portrait -- from the size it is at now. A message that asks about a size is told it, for that reply alone: a macro it names gives its own and its newest run's; else the newest picture's or video's, or each one the message names:
+
+> [The newest, <MEDIA> by @<MACRO>, was made at <SIZE>.]
+
+> [Sizes they were made at: <LIST>.]
+
+  A picture of yours says the size its own settings say, or "says none".
 - When you give numbers, such as "1920x1080", the model may write them. A size the generator cannot make runs at the nearest one it can, and the card says so:
 
 > <ASKED> is not a size Forge's sliders take (<MIN> to <MAX>, in steps of <STEP>): it ran at <SIZE>.
@@ -299,14 +314,14 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
 
 > WanGP has not said which sizes @<NAME> can make: reinstall the bridge from the WanGP tab, then Retake snapshot on the macro. It ran at its own size.
 
-- The line the model reads after a call says the size and the seed, such as "[@image.7 made by @krea.portrait at 1344x768 (16:9), seed 2210483]", and "not the 1000x777 asked" in the brackets when the run is not at the size asked. A fixed seed has "(fixed)" after it.
+- The line the model reads after a call says no size or seed (see *What a call looks like*). Lines that replies kept before said them; every prompt reads those lines without.
 
 ### Seeds
 
 - Every run gets a new seed, drawn by Conversation+ from 0 to 999999999 and recorded, until a seed is fixed. Each picture and video keeps the seed it was made with: a batch's pictures one more each.
-- Seed is ticked on every macro at first, so the model may fix one: when you ask, such as "same seed", "seed 1234" or "the seed of @image.3", or when you want a picture's look kept. It writes, in its call:
+- Seed is ticked on every macro at first, so the model may fix one when you ask, such as "same seed", "seed 1234" or "the seed of @image.3", or to keep a picture's look. It writes, in its call:
   - `seed="same"`: the seed this macro's last run in this thread used;
-  - `seed="@image.3"`: the seed that picture was made with, where a macro here made it;
+  - `seed="@image.3"` or `seed="@video.2"`: the seed that picture or video was made with, where a macro here made it, or the one a picture you attached says;
   - or a number, such as `seed="1234"`: 0 to 4294967294 for a Forge macro, 0 to 999999999 for a WanGP macro.
 - A fixed seed stays for every later run of that macro in this thread, until a call gives `seed="new"`. Another macro, and another thread, keep their own. A branch keeps the thread's fixed seeds; a deleted thread takes them away.
 - `seed="new"` (or "random", or -1) goes back to a new seed each run in this thread, even where the macro keeps a seed of its own.
@@ -316,22 +331,34 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
 
 - A seed asked for that cannot be had becomes a new one for that run, and the card says why. A seed fixed before stays fixed:
 
-> @image.<N> was not made by a macro here, so a new seed was drawn.
+> @<KIND>.<N> does not say the seed it was made with, so a new seed was drawn.
 
 > seed <WORD> is not one it takes, so a new seed was drawn.
 
 - A value that is not a seed at all is left out, and the run uses the seed it would have had:
 
-> seed is a number, "same", "new" or @image.N, not <VALUE>.
+> seed is a number, "same", "new", @image.N or @video.N, not <VALUE>.
 
 > seed <VALUE> is not a whole number from -1 to <TOP>.
 
   TOP is 4294967294. -1, like "new", is a new seed.
 - A macro keeps a seed when `@NAME.update` saved one. A WanGP macro also keeps the seed its snapshot holds, unless that seed is -1. A Forge macro's snapshot seed is never used. A seed fixed in this thread comes first.
 - Untick Seed in the macro's **Settings** and its runs use the macro's own way again, whatever was fixed. Tick it again and the thread's fixed seed is back.
-- The card's size line says "(fixed)" after a fixed seed, and pointing at it says why, such as "Its seed was fixed: the call asked for seed="same"", "Its seed was fixed: the macro keeps it", or:
+- The card's size line says "(fixed)" after a fixed seed; pointing at it says why, such as:
 
 > Its seed is fixed in this conversation, until a call asks for seed="new"
+
+- Only a message with the word "seed" in it is told the seeds in use, for that reply alone; a macro it names says its own in its guide:
+
+> [Seeds now: <LIST>. Every other macro draws a new seed each run.]
+
+> [Seeds now: no macro runs at a fixed seed in this conversation; every run draws a new one.]
+
+- It is also told the seed each picture or video it names or carries was made with, or else the newest's:
+
+> [Seeds they were made with: <LIST>.]
+
+> [The newest, <MEDIA> by @<MACRO>, was made with seeds <LOW> to <HIGH>.]
 
 - **Again** always draws a new seed: another take of the same prompt. The fixed seed stays fixed for the runs after it. **Re-roll prompt** keeps the seed the call asked for, the thread fixed or the macro keeps.
 
@@ -456,6 +483,7 @@ In a Conversation+ thread, the model's system prompt gains a part about pictures
 - nothing is made unless its reply calls a macro, and describing a picture in words makes nothing;
 - how a call is written, with an example;
 - each of the four kinds and the macros of that kind: name, About, "needs a picture", "fixed prompt", "layout" while **BBox** is on, and the settings it may set;
+- that every other setting is locked until you tick it in **Settings**;
 - to never invent a macro or call one that is not listed;
 - when no macro fits, to say so and suggest **Snapshot as macro**;
 - to ask for a picture rather than call a macro that needs one when none was given;
@@ -1030,8 +1058,10 @@ The folder is read up to 8 folders deep and 5,000 files. Hidden files are left o
 
 ### @object.info: a picture's or video's settings as a macro
 
-- `@object.info.cars/cary.png` shows the model the picture and hands it the settings the picture was made with, as a macro for this thread. The model may call that macro: with a new prompt, with the picture's own prompt (its wildcards drawn again), or with another picture you give it.
-- It makes something like the original, never the same: each run has a new seed.
+- `@object.info.cars/cary.png` shows the model the picture and hands it the settings the picture was made with, as a macro for this thread. The model is told its prompt, as typed, and how to call it. Every other setting stays with the macro; the model is told one only when you ask about it.
+- The model may call that macro with a new prompt, with the picture's own prompt (its wildcards drawn again), or with another picture you give it. Called with no prompt, it makes another from its own, so "make another one of these" is enough.
+- It makes something like the original: each run has a new seed, unless a call fixes one. A WanGP video's does too. Ask for the original's seed, and the call writes `seed="@image.3"`.
+
 - A Forge picture's settings are read from its infotext, as Send to txt2img reads them. It becomes a Txt2Img macro, or an Img2Img one when the settings have a denoising strength and no Hires fix. A Txt2Img one can take a picture you give it as an ImageStitch reference.
 - A WanGP video or picture's settings are read by Mini Paint NEO with WanGP's own reader. That needs Mini Paint NEO's bridge 1.23.0 or newer.
 - The checkpoint, VAE/TE modules and LoRAs it names must be here. A message naming one that is missing is refused. A macro of it that later finds one gone fails at its run.
@@ -1106,6 +1136,7 @@ A picture made in Forge keeps its settings inside it, and so does a WanGP pictur
 - A name with a space goes in quotes before its extension: `@object.info.attach."my photo".png`.
 - Ask about them in plain words: "show me the prompt from `@object.info.attach.photo.png`".
 - Naming it never sends the picture again. One attached to this message goes with it once. One attached earlier is named by its number.
+- The model is told its prompt alone, as for `@object.info`, and a setting only when you ask about it.
 - Only what you attached in this thread is listed, never a reply's pictures.
 
 > Name the attachment after @object.info.attach. -- type @object.info.attach. to list this thread's.
@@ -1490,7 +1521,7 @@ Both need Mini Paint NEO's newer bridge, 1.22.0 or later for the steps. Update M
 
 ### The model changed a setting, or the seed changes every run
 
-The model changes only ticked settings, and only when asked: size and seed are ticked at first. Untick a setting in the macro's **Settings** to keep it as the macro has it. Every run draws a new seed until one is fixed. To fix one, ask for it -- "same seed", "the seed of @image.3", "seed 1234" -- and it stays for that macro's later runs in this thread. Or send `@NAME.update` after the run to save it into the macro.
+The model changes only ticked settings -- size and seed at first -- and only when you ask. Untick one in the macro's **Settings** to keep it as the macro has it. Every run draws a new seed until one is fixed: ask, such as "same seed" or "seed 1234", or send `@NAME.update` after a run.
 
 ### Every picture looks the same
 
@@ -1544,7 +1575,7 @@ Yes, with **Ask first** on, for a macro the model chose. Change the box and pres
 
 ### Does the model see the literals?
 
-No. They are put round the prompt after the model writes it.
+Only when you ask about them. They are put round the prompt after the model writes it.
 
 ### Can a macro change its checkpoint?
 

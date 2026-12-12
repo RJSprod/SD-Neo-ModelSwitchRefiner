@@ -467,7 +467,7 @@ class TestACallsChanges:
             'sampler "Heun" is not one of its choices. It ran as the macro has it.',
             'hires_fix is on or off, not "maybe". It ran as the macro has it.',
             'size is two numbers, as 1024x768, not "big". It ran as the macro has it.',
-            'seed is a number, "same", "new" or @image.N, not "x". It ran as the macro has it.']
+            'seed is a number, "same", "new", @image.N or @video.N, not "x". It ran as the macro has it.']
 
     def test_a_setting_the_macro_keeps_is_not_changed_and_a_word_that_is_none_is_passed_over(self):
         record = made(sheet=FORGE_SHEET, editable=["steps"])

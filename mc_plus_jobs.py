@@ -130,6 +130,8 @@ NEW_SEED = ("new", "random", "-1")
 RAN_KEYS = ("ran_loras", "ran", "seed", "seed_fixed", "seed_asked", "seed_here")
 """What a job records as it runs, which a copy of it -- Again, a count's run -- makes afresh."""
 SEED_IN_INFO = re.compile(r"(?:^|[\s,])Seed:\s*(\d{1,10})(?=,|\s|$)", re.MULTILINE)
+SIZE_IN_INFO = re.compile(r"(?:^|[\s,])Size:\s*(\d{1,5})\s*x\s*(\d{1,5})(?=,|\s|$)",
+                          re.MULTILINE)
 MAX_PROMPT = 24000
 """A job's prompt, in characters: :data:`mc_plus.MAX_PROMPT`'s."""
 OUTPUT_PREFIX = "plus:"
@@ -506,9 +508,16 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             job["error"] = CUT_CALL
             job["finished"] = now
         else:
+            own = str((record.get("prompt") or {}).get("own") or "").strip()
             if record["prompt"]["mode"] == macros.FIXED:
                 job["prompt"] = record["prompt"]["text"]
                 job["fixed"] = True
+            elif own and not job["draft"].strip() and not call.get("added"):
+                # A macro of a picture's or a video's own settings, called with no prompt:
+                # another from its own prompt, as it was made (2026-12-12: "Let's say I just
+                # want to recreate the image ... none of the other data should be seen by
+                # the model. It should just be passed on to the temporary macro").
+                job["prompt"] = own
             else:
                 job["refine"] = chosen or bool(call.get("added")) or not job["draft"].strip()
             # Where its prompt is written: the refine pass, or the reply's own call --
@@ -1267,7 +1276,8 @@ def _seed_for(job: dict, record: dict) -> dict:
     later run of its macro in the thread (2026-12-12: "lets give llm the ability to fix or
     set a seed instead if random"): a number, ``same`` (the seed this macro's last run in
     the thread used, or a new one kept from now on where it has not run), or ``@image.N``
-    (the seed that picture was made with); ``new`` goes back to a new one each run. A call
+    or ``@video.N`` (the seed that picture or video was made with); ``new`` goes back to a
+    new one each run. A call
     with no seed takes the one its thread fixed (``here``), else the seed ``@NAME.update``
     saved into the macro, else, for WanGP, the seed its snapshot holds, as every run of
     one always used. Again draws a new one whatever was fixed: another take. ``asked``:
@@ -1328,12 +1338,12 @@ def _resolve_seed(job: dict, asked) -> tuple:
             return None, (f'seed="same": @{job.get("macro")} has not run in this conversation yet, so '
                           "a new seed was drawn and fixed.")
         return found, ""
-    picture = re.match(r"^@image\.(\d{1,6})$", word)
-    if picture:
-        found = picture_seed(_key(job), int(picture.group(1)))
+    named = re.match(r"^@(image|video)\.(\d{1,6})$", word)
+    if named:
+        found = media_seed(_key(job), named.group(1), int(named.group(2)))
         if found is None:
-            return None, (f"@image.{int(picture.group(1))} was not made by a macro here, so a new seed "
-                          "was drawn.")
+            return None, (f"@{named.group(1)}.{int(named.group(2))} does not say the seed it was "
+                          "made with, so a new seed was drawn.")
         return found, ""
     try:
         number = int(word)
@@ -1359,13 +1369,20 @@ def _last_seed(job: dict) -> int | None:
 
 
 def picture_seed(key, number: int) -> int | None:
-    """The seed ``@image.number`` of ``key``'s thread was made with, where a macro made it
-    here; None for a picture of yours, or one whose job is no longer kept."""
+    """The seed ``@image.number`` of ``key``'s thread was made with (:func:`media_seed`)."""
+    return media_seed(key, "image", number)
+
+
+def media_seed(key, kind: str, number: int) -> int | None:
+    """The seed ``@kind.number`` of ``key``'s thread was made with: where a macro made it
+    here, its run's; for one of yours, the one the settings it carried say
+    (:func:`own_seed`). None for one that carries none, or whose job is no longer kept."""
     try:
         import mc_llm_media
     except Exception:
         return None
-    for found in mc_llm_media.records_of(key, "image", int(number)):
+    records = list(mc_llm_media.records_of(key, "video" if kind == "video" else "image", int(number)))
+    for found in records:
         match = OUTPUT_RECORD.match(str(found or ""))
         if not match:
             continue
@@ -1376,13 +1393,156 @@ def picture_seed(key, number: int) -> int | None:
         seed = outputs[index - 1].get("seed") if 1 <= index <= len(outputs) else None
         if isinstance(seed, int) and not isinstance(seed, bool):
             return seed
+    return own_seed(key, [record for record in records if not OUTPUT_RECORD.match(str(record or ""))])
+
+
+def _size_said(size) -> dict | None:
+    """``{width, height, shape}`` of a size a job ran at, or None."""
+    if not isinstance(size, dict):
+        return None
+    try:
+        width, height = int(size.get("width") or 0), int(size.get("height") or 0)
+    except (TypeError, ValueError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return {"width": width, "height": height, "shape": str(size.get("shape") or "")}
+
+
+def media_size(key, kind: str, number: int) -> dict | None:
+    """The size ``@kind.number`` of ``key``'s thread was made at, ``{width, height,
+    shape}``: where a macro made it here, its run's; for one of yours, the one the settings
+    it carried say (:func:`own_size`) -- never its kept copy's, which is made smaller
+    (2026-12-12: "the ability to read content from a particular image"). None for one that
+    carries none, or whose job is no longer kept. Never raises."""
+    try:
+        import mc_llm_media
+        import mc_plus_size
+
+        records = list(mc_llm_media.records_of(key, "video" if kind == "video" else "image",
+                                               int(number)))
+        for found in records:
+            match = OUTPUT_RECORD.match(str(found or ""))
+            if not match:
+                continue
+            with _lock:
+                size = _size_said((_jobs.get(match.group(1)) or {}).get("size"))
+            if size is not None:
+                return size
+        own = own_size(key, [record for record in records if not OUTPUT_RECORD.match(str(record or ""))])
+        if own is not None:
+            return {"width": int(own[0]), "height": int(own[1]),
+                    "shape": mc_plus_size.shape_of(own[0], own[1])}
+    except Exception:
+        logger.debug("Model Chain: the size a picture was made at could not be read", exc_info=True)
     return None
+
+
+def newest_made(key) -> dict | None:
+    """The newest run of ``key``'s thread that made something, by when it ended, as the
+    room's Last line takes it: ``{macro, size, outputs: [{kind, number, seed}]}`` --
+    ``size`` ``{width, height, shape}`` or None -- or None."""
+    _load()
+    with _lock:
+        found = [job for job in _jobs.values()
+                 if job.get("character") == key.character and job.get("thread_id") == key.thread_id
+                 and job.get("outputs")]
+        if not found:
+            return None
+        job = max(found, key=lambda each: (float(each.get("finished") or 0.0), each["created"]))
+        outputs = []
+        for output in job.get("outputs") or []:
+            if not isinstance(output, dict):
+                continue
+            seed = output.get("seed")
+            outputs.append({"kind": "video" if output.get("kind") == "video" else "image",
+                            "number": int(output.get("number") or 0),
+                            "seed": seed if isinstance(seed, int) and not isinstance(seed, bool)
+                            and seed >= 0 else None})
+        return {"macro": str(job.get("macro") or ""), "size": _size_said(job.get("size")),
+                "outputs": outputs}
+
+
+def _yours(key, records, kept, of_macro, what: str):
+    """What a picture of yours says (2026-12-12: "the current seed of a info of an image i
+    attached"): ``kept(settings, file)`` of the settings it carried, kept with the message
+    it came on, else ``of_macro(record)`` of the macro an ``@object.info`` of it made. None
+    when it says nothing, or the thread cannot be read. Never raises."""
+    wanted = {str(record) for record in records or () if record}
+    if not wanted:
+        return None
+    try:
+        import mc_llm_conversation_service as service
+        import mc_llm_conversation_store as store
+        import mc_plus_objects
+
+        conversation, _ = store.read(service.chats(), key)
+        for message in reversed(list(conversation.messages)):
+            for entry in getattr(message, "infos", None) or ():
+                if isinstance(entry, dict) and entry.get("record") in wanted:
+                    found = kept(entry.get("settings"), entry.get("file"))
+                    if found is not None:
+                        return found
+            for entry in getattr(message, "objects", None) or ():
+                if not (isinstance(entry, dict) and entry.get("record") in wanted and entry.get("macro")):
+                    continue
+                found = of_macro(mc_plus_objects.temporary(key, entry["macro"]) or {})
+                if found is not None:
+                    return found
+    except Exception:
+        logger.debug("Model Chain: the %s a picture of the user's carries could not be read",
+                     what, exc_info=True)
+    return None
+
+
+def _seed_of_macro(record: dict) -> int | None:
+    for row in record.get("sheet") or []:
+        value = row.get("value") if row.get("key") == "seed" else None
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return None
+
+
+def own_seed(key, records) -> int | None:
+    """The seed a picture of yours says it was made with: the settings it carried
+    (:func:`mc_plus_attached.seed_of_kept`), else those of the macro an ``@object.info``
+    of it made (:func:`_yours`). None when it carries none."""
+    import mc_plus_attached
+
+    return _yours(key, records, mc_plus_attached.seed_of_kept, _seed_of_macro, "seed")
+
+
+def _size_of_macro(record: dict) -> tuple | None:
+    import mc_plus_size
+
+    size = record.get("size")
+    if isinstance(size, dict) and size.get("width") and size.get("height"):
+        return int(size["width"]), int(size["height"])
+    for row in record.get("sheet") or []:
+        if row.get("key") == "size":
+            return mc_plus_size.parse(row.get("value"))
+    return None
+
+
+def own_size(key, records) -> tuple | None:
+    """``(width, height)`` a picture of yours says it was made at: the settings it carried
+    (:func:`mc_plus_attached.size_of_kept`), else the macro an ``@object.info`` of it made
+    (:func:`_yours`). None when it carries none."""
+    import mc_plus_attached
+
+    return _yours(key, records, mc_plus_attached.size_of_kept, _size_of_macro, "size")
 
 
 def seed_in(info) -> int | None:
     """The seed a picture's own infotext says it was made with, or None."""
     found = SEED_IN_INFO.findall(str(info or ""))
     return int(found[-1]) if found else None
+
+
+def size_in(info) -> tuple | None:
+    """``(width, height)`` a picture's own infotext says it was made at, or None."""
+    found = SIZE_IN_INFO.findall(str(info or ""))
+    return (int(found[-1][0]), int(found[-1][1])) if found else None
 
 
 # ----------------------------------------------------------- the refine pass --

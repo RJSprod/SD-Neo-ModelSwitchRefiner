@@ -17,6 +17,7 @@ import pytest
 import mc_llm_paths
 import mc_plus
 import mc_plus_macros as macros
+import mc_plus_objects
 import mc_plus_size
 from mc_llm_conversation_store import Key
 from prompt_master.chat.history import Message
@@ -906,45 +907,63 @@ class TestWhatTheModelIsToldOfTheSettings:
 
     def test_its_example_names_a_setting_that_is_ticked(self, plus):
         # An example that named an unticked setting would only teach the model to write it.
+        # (What it is told of objects says how a macro of a picture's settings, whose seed
+        # is always its to set, takes one: the list's own lines are the ones asked here.)
         macro("krea.dog", sheet=SHEET, editable=["sampler"])
         note = mc_plus.plus_note(plus)
         assert '<macro name="NAME" sampler="...">the prompt</macro>' in note
-        assert "steps=" not in note and "seed=" not in note
+        listed = note.replace(mc_plus_objects.NOTE, "")
+        assert "steps=" not in listed and "seed=" not in listed
 
     def test_a_list_where_nothing_may_be_set_says_a_call_carries_nothing_else(self, plus):
         macro("krea.dog", sheet=SHEET, editable=[])
         macro("krea.cat", sheet=SHEET, editable=[])
         note = mc_plus.plus_note(plus)
-        assert "you may set" not in note and "steps=" not in note and "seed=" not in note
+        listed = note.replace(mc_plus_objects.NOTE, "")
+        assert "you may set" not in listed and "steps=" not in listed and "seed=" not in listed
         assert ("A macro runs at the settings it was saved with: a call carries its name, its "
-                "prompt and its pictures, and nothing else.") in note.splitlines()
+                "prompt and its pictures, and nothing else. Its settings are locked: only the user "
+                "can unlock one, in the macro's Settings list.") in note.splitlines()
 
-    def test_a_macros_settings_go_with_its_guide_as_they_are_now(self):
+    def test_a_macros_settings_go_with_its_guide_by_name_and_as_they_are_now_when_asked(self):
         record = macro("krea.cat", guide="Describe the cat.", sheet=SHEET,
                        editable=["size", "steps", "sampler", "seed", "cfg_scale"])
         lines = mc_plus.guide_block(record).splitlines()
-        assert lines[2] == ('Settings you may change, as they are now: size="1024x768"; steps=30; '
-                            'sampler="Euler" (one of: Euler, DPM++ 2M); seed=a new one each run; '
-                            'cfg_scale=7.')
-        # The sizes it may choose, by area, which the user's words pick from.
-        assert lines[3] == "Its sizes, by area: " + mc_plus_size.model_line(record) + "."
-        assert lines[4] == ('Change one only when the user asks for it: put it in the call, as '
-                            '<macro name="krea.cat" size="...">the prompt</macro>.')
+        # By name alone, unless the user's message asks (2026-12-12: "I don't want the model
+        # to store any of its settings or data in our cache if it's not requested to be
+        # changed or read").
+        assert lines[2] == ('You may change its size, steps, sampler, seed and cfg_scale, only when '
+                            'the user asks: put the change in the call, as <macro name="krea.cat" '
+                            'size="...">the prompt</macro>.')
+        # What it may not change: here none of the main ones, so the rest are counted.
+        assert lines[3] == "Every other setting it has is locked (2)."
+        assert lines[4] == mc_plus.LOCKED_WORDS
         assert lines[5] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
+        assert len(lines) == 6
+        # Asked about its sampler and its size: their values, a choice with what it may be,
+        # and the sizes it may choose, by area, which the user's words pick from.
+        lines = mc_plus.guide_block(record, asked=mc_plus.asked_in("a bigger one, another sampler")).splitlines()
+        assert lines[5] == ('As the user asked, as they are now: size="1024x768"; '
+                            'sampler="Euler" (one of: Euler, DPM++ 2M).')
+        assert lines[6] == "Its sizes, by area: " + mc_plus_size.model_line(record) + "."
+        assert lines[7] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
         # The refine pass writes the prompt alone: it is told nothing of settings.
-        assert "Settings you may change" not in mc_plus.refine_instruction(record, "a cat")
-        assert "Settings you may change" not in mc_plus.guide_block(macro("krea.dog", sheet=SHEET,
-                                                                          editable=[]))
+        refine = mc_plus.refine_instruction(record, "a cat")
+        assert "You may change" not in refine and "locked" not in refine
+        assert "You may change" not in mc_plus.guide_block(macro("krea.dog", sheet=SHEET, editable=[]))
 
     def test_a_wangp_macros_settings_are_said_with_wangps_word_for_them(self):
         sheet = macros.wangp_sheet({"num_inference_steps": 8, "video_length": 121, "seed": -1})
         record = macros.create(target="wangp", family="ltx23", kind="video", name="ltx.walk",
                                settings={"snapshot": {}}, sheet=sheet,
                                editable=["num_inference_steps", "video_length", "seed"])
-        (said, how) = mc_plus.settings_lines(record)
-        assert said == ("Settings you may change, as they are now: num_inference_steps=8 (steps); "
+        (how,) = mc_plus.settings_lines(record)
+        assert how == ("You may change its num_inference_steps, video_length and seed, only when the "
+                       "user asks: put the change in the call, as <macro name=\"ltx.walk\" "
+                       "num_inference_steps=\"...\">the prompt</macro>.")
+        (_, said) = mc_plus.settings_lines(record, asked=mc_plus.asked_in("what are its settings?"))
+        assert said == ("As the user asked, as they are now: num_inference_steps=8 (steps); "
                         "video_length=121 (frames); seed=a new one each run.")
-        assert how.endswith('<macro name="ltx.walk" num_inference_steps="...">the prompt</macro>.')
 
     def test_a_wangp_seed_is_said_as_it_is(self):
         # A WanGP snapshot's own seed is kept by its runs, as before Conversation+ chose seeds;

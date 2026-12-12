@@ -150,6 +150,16 @@ def _records(message) -> list:
                       if isinstance(entry, dict) and entry.get("path")]
 
 
+def records_in(message) -> list:
+    """Every picture or video a message of yours carries, first to last."""
+    return _records(message)
+
+
+def record_is_video(record: str) -> bool:
+    """Whether a picture a message carries (:func:`records_in`) is a video's sheet."""
+    return _meta(record) is not None
+
+
 def _meta(record: str) -> dict | None:
     if not record:
         return None
