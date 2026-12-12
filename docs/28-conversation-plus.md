@@ -3838,22 +3838,25 @@ size, a long question at the step it needs, what llama.cpp granted, the model's 
 and `context_for`'s steps. `tests/test_plus_learn_chat_page.py` gained 8 (Chromium): Back
 and another thread close it on the server once, a page put away on it closes it and one put
 away anywhere else closes nothing, opened and left again it closes again, and the bar's two
-sizes, or what it knows of them. `tests/test_llm_prompt_ram.py`: Learn's own start is given
-no `--cache-ram`, and a long context's room is for one conversation (translated).
+sizes, or what it knows of them. `tests/test_llm_prompt_ram.py` gained 1: Learn's own start
+is given no `--cache-ram`, and a long context's room is for one conversation (translated).
+`tests/test_plus_loras.py` gained 1: a LoRA whose card names its model goes to that model's
+macros alone (`compatible`'s test translated to `misfit`).
 `tests/test_plus_loras_offered.py` (31, new): the preset's folders, the card's Preset first,
 a preset of the same model, the panel's folders off, what a file names, the list for the
 macros named, the pin, the last run, an object's macro, the route with an upload's token,
 the uploads read sixteen at most and never one that failed. `tests/test_plus_loras_page.py`
-gained 13 (Chromium): the room asks with the message and its uploads, only the macro's
+gained 14 (Chromium): the room asks with the message and its uploads, only the macro's
 LoRAs, never another's while this one's comes, Send's sentence, the LoRA and its strength
 typed asking nothing, one request at a time, an earlier answer dropped, an `@` after a LoRA
-asking. `tests/test_plus_objects.py` gained 10: the macro a message would make, the thread's
-first. `tests/test_plus_forge.py` gained 10 and `tests/test_plus_jobs.py` 9: a picture's
-settings laid out as the page sends them, with Forge's own paste and Gradio's own
-preprocess, a macro of one running where Forge counts its steps, one kept with float steps
+asking, an upload not there yet asked with nothing. `tests/test_plus_objects.py` gained 10:
+the macro a message would make, the thread's first. `tests/test_plus_forge.py` gained 10 and
+`tests/test_plus_jobs.py` 11: a picture's settings laid out as the page sends them, through
+copies of Forge Neo's paste (`_parse_info`) and Gradio 4.40's `preprocess`, a macro of one
+running where Forge counts its steps (`range` and `linspace`), one kept with float steps
 running too, Forge's words as `Failed`; and every failure in the log once, with its cause,
 an object's macro by no file name. The guide's and the reference's checks were translated to
-the new words; the guide's cap is 4,400 words.
+the new words, the reference's with one case more; the guide's cap is 4,400 words.
 
 Every check was put to the mutation that must break it: 175. Of the first 167, 35
 survived. 28 were caught once a test was written or tightened for each: the WanGP wait
