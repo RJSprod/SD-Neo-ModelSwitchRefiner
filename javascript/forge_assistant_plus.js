@@ -3721,6 +3721,9 @@
             this.atRows = [];
             this.atIndex = 0;
             this.catalogListener = null;
+            // The thread Ask about this was pressed on: `{character, thread, title}`,
+            // where Back puts the room (`leaveLearn`).
+            this.learnBack = null;
         }
         Plus.prototype = Object.create(base);
         Plus.prototype.constructor = Plus;
@@ -3857,9 +3860,163 @@
         };
 
         /** A message sent from the room turns its thread into a Conversation+
-         *  thread, unless its switch was turned off by hand (mc_plus.adopt). */
+         *  thread, unless its switch was turned off by hand (mc_plus.adopt) -- but
+         *  never Learn's conversation, which is no thread of the bank. */
         Plus.prototype.submitExtra = function () {
-            return {payload: {plus: true}};
+            return this.inLearn() ? undefined : {payload: {plus: true}};
+        };
+
+        // -- Learn's conversation (2026-12-12: "The learn chat should be in the character
+        //    from the conversation that is currently set"; docs/28 §43): the character
+        //    the room is talking to, asked how Conversation+ works. It answers from the
+        //    detailed guide (mc_plus_learn), in a conversation of its own that no list
+        //    shows; Back puts the room on the thread it came from. ------------------- //
+
+        /** Whether the room is on Learn's conversation. */
+        Plus.prototype.inLearn = function (view) {
+            const shown = view || this.view;
+            return !!(shown && shown.selection && String(shown.selection.thread || "") === LEARN_ID);
+        };
+
+        /** In Learn's conversation a word is a word: no @ list of the conversation's
+         *  pictures opens (mc_media.js's `quiet`). */
+        Plus.prototype.quietMedia = function () {
+            return this.inLearn();
+        };
+
+        /** Ask about this: the character's Learn conversation, made on the server when
+         *  it has none, and the room on it; the thread it was on kept for Back. */
+        Plus.prototype.enterLearn = function () {
+            const store = this.store();
+            const view = this.view || (store && typeof store.snapshot === "function" ? store.snapshot() : null);
+            const selection = (view && view.selection) || {};
+            const character = String(selection.character || "");
+            if (!store || !character) {
+                this.tell("Choose who you are talking to in LLM Studio's Conversation first.", "warn");
+                return Promise.resolve(false);
+            }
+            if (this.inLearn(view)) return Promise.resolve(true);
+            const thread = String(selection.thread || "");
+            const about = view.conversation && view.conversation.conversation;
+            const listed = this.bankOf(view).filter((found) => String(found.thread_id || "") === thread)[0];
+            const title = String((listed && listed.title)
+                || (about && String(about.thread_id || "") === thread && about.title) || "");
+            this.tell("Opening Learn with " + character + "…", "info");
+            return api("/learn", {json: {character}}).then((found) => {
+                this.learnBack = {character, thread, title};
+                // The store's selection is Learn's as select is asked, so the bank
+                // leaves it alone from the first redraw (`keepToBank`).
+                return Promise.resolve(store.select(character, String((found && found.thread_id) || LEARN_ID)))
+                    .catch(() => null).then(() => {
+                        this.tell("Ask " + character + " anything about Conversation+.", "info");
+                        if (this.nodes.input) {
+                            try {
+                                this.nodes.input.focus({preventScroll: true});
+                            } catch (error) { /* fine */ }
+                        }
+                        return true;
+                    });
+            }).catch((error) => {
+                this.tell(failure(error, "Learn's conversation could not be opened."), "warn");
+                return false;
+            });
+        };
+
+        /** Back: the thread Ask about this was pressed on, or -- after a reload -- the
+         *  one the room keeps for the character (`keepToBank`). Another character
+         *  takes the room off Learn's conversation by itself (the store's `moveFor`),
+         *  so the thread kept is always this character's. */
+        Plus.prototype.leaveLearn = function () {
+            const store = this.store();
+            const view = this.view;
+            const character = String((view && view.selection && view.selection.character) || "");
+            const back = this.learnBack;
+            this.learnBack = null;
+            if (!store || !character) return Promise.resolve(false);
+            return Promise.resolve(store.select(character, back ? back.thread : "")).catch(() => null)
+                .then(() => true);
+        };
+
+        /** Start over: every message of Learn's conversation deleted, on a second press,
+         *  against the revision on screen. The conversation itself is never deleted. */
+        Plus.prototype.startOver = function (node) {
+            const view = this.view;
+            const messages = (view && view.conversation && view.conversation.messages) || [];
+            if (!this.inLearn(view) || !messages.length) return Promise.resolve(false);
+            if (node && node.getAttribute("data-armed") !== "1") {
+                node.setAttribute("data-armed", "1");
+                node.textContent = "Start over? Press again";
+                window.setTimeout(() => {
+                    if (node.getAttribute("data-armed") !== "1") return;
+                    node.removeAttribute("data-armed");
+                    node.textContent = START_OVER;
+                }, 3000);
+                return Promise.resolve(false);
+            }
+            if (node) {
+                node.removeAttribute("data-armed");
+                node.textContent = START_OVER;
+            }
+            const first = this.rowAt(messages[0].index) || messages[0];
+            const envelope = this.envelopeFor("delete_from", first, {confirm_count: messages.length});
+            const store = this.store();
+            if (!envelope || !store) return Promise.resolve(false);
+            this.opened = -1;
+            return Promise.resolve(store.send(envelope)).then((outcome) => {
+                if (!outcome || !outcome.ok) {
+                    this.tell((outcome && outcome.error && outcome.error.message) || "That could not be done.",
+                              "warn");
+                    return false;
+                }
+                this.tell("Started over.", "info");
+                return true;
+            }).catch((error) => {
+                this.tell(failure(error, "That could not be done."), "warn");
+                return false;
+            });
+        };
+
+        /** The room as Learn's conversation draws it: the Learn bar for Ask first's, no
+         *  thread list or New thread, words alone. */
+        Plus.prototype.renderLearn = function (view) {
+            const nodes = this.nodes;
+            const learning = this.inLearn(view);
+            const character = String((view.selection && view.selection.character) || "");
+            nodes.shell.classList.toggle("learning", learning);
+            nodes.learnbar.hidden = !learning;
+            nodes.plusbar.hidden = learning;
+            if (learning) nodes.banner.hidden = true;
+            nodes.threads.hidden = learning;
+            nodes.fresh.hidden = learning;
+            nodes.clip.hidden = learning;
+            const placeholder = learning ? "Ask " + (character || "them") + " about Conversation+…" : PLACEHOLDER;
+            if (nodes.input.placeholder !== placeholder) nodes.input.placeholder = placeholder;
+            if (!learning) return;
+            const back = this.learnBack;
+            const label = "\u2039 Back to " + (back && back.title ? back.title : "your thread");
+            if (nodes.learnBack.textContent !== label) nodes.learnBack.textContent = label;
+            const said = character + " answers from Conversation+'s detailed guide. Nothing is made here.";
+            if (nodes.learnText.textContent !== said) nodes.learnText.textContent = said;
+            const busy = !!(view.operation && !view.operation.terminal);
+            const messages = (view.conversation && view.conversation.messages) || [];
+            nodes.learnStart.disabled = busy || !messages.length;
+        };
+
+        /** A message from Learn's conversation is words: `@name.update` is a question
+         *  about it there, never a save of the macro (`NS.onlyUpdates`). */
+        Plus.prototype.send = function (view) {
+            if (this.inLearn(view)) return this.sendWords(view);
+            return base.send.call(this, view);
+        };
+
+        /** A picture or a video pasted into Learn's box is not taken: its words are. */
+        Plus.prototype.paste = function (event) {
+            if (!this.inLearn()) return base.paste.call(this, event);
+            const shell = NS.shell;
+            if (!shell || typeof shell.pastedFiles !== "function") return undefined;
+            const files = shell.pastedFiles(event, this.nodes.input);
+            if (files.length) this.tell(LEARN_WORDS_ONLY, "warn");
+            return undefined;
         };
 
         // -- building -------------------------------------------------------------- //
@@ -3952,8 +4109,23 @@
             banner.appendChild(openMacros);
             banner.appendChild(bannerLearn);
 
+            // Learn's conversation: what it is, Back to the thread Ask about this was
+            // pressed on, and Start over (`renderLearn`).
+            const learnbar = make(doc, "div", "learnbar");
+            learnbar.hidden = true;
+            learnbar.appendChild(make(doc, "span", "learn-badge", "Learn"));
+            const learnText = make(doc, "span", "learn-text");
+            learnbar.appendChild(learnText);
+            const learnBack = button(doc, "learn-act learn-back", "\u2039 Back to your thread",
+                                     "Back to the thread you asked from");
+            const learnStart = button(doc, "learn-act learn-start", START_OVER,
+                                      "Delete every message of this conversation and ask afresh");
+            learnbar.appendChild(learnBack);
+            learnbar.appendChild(learnStart);
+
             head.parentNode.insertBefore(plusbar, head.nextSibling);
             head.parentNode.insertBefore(banner, plusbar.nextSibling);
+            head.parentNode.insertBefore(learnbar, banner.nextSibling);
 
             const list = make(doc, "div", "atlist");
             list.setAttribute("role", "listbox");
@@ -3985,11 +4157,12 @@
             this.on(textSize, "click", () => this.toggleTextSizes());
             this.applyTextSizes();
             composer.appendChild(file);
-            nodes.input.placeholder = "Message…  @ for a macro";
+            nodes.input.placeholder = PLACEHOLDER;
 
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
                                   bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
-                                  openMacros, bannerLearn, list, composer, clip, file});
+                                  openMacros, bannerLearn, list, composer, clip, file,
+                                  learnbar, learnText, learnBack, learnStart});
             this.wirePlus();
         };
 
@@ -3997,9 +4170,11 @@
             const nodes = this.nodes;
             this.on(nodes.macros, "click", () => openManager());
             this.on(nodes.openMacros, "click", () => openManager());
-            this.on(nodes.learn, "click", () => openLearn());
+            this.on(nodes.learn, "click", () => openLearn(this));
             this.on(nodes.gallery, "click", () => openGallery(this));
-            this.on(nodes.bannerLearn, "click", () => openLearn());
+            this.on(nodes.bannerLearn, "click", () => openLearn(this));
+            this.on(nodes.learnBack, "click", () => this.leaveLearn());
+            this.on(nodes.learnStart, "click", () => this.startOver(nodes.learnStart));
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.bbox, "change", () => this.setThread({bbox: nodes.bbox.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
@@ -4077,6 +4252,7 @@
             if (!this.root || !view) return;
             base.render.call(this, view);
             this.renderPlus(view);
+            this.renderLearn(view);
             this.keepToBank(view);
         };
 
@@ -4132,6 +4308,9 @@
             const selection = (view && view.selection) || {};
             const character = String(selection.character || "");
             if (!view.ready || !character || !store || this.choosing || this.pending) return;
+            // Learn's conversation is no thread of the bank, and the room stays on it
+            // until Back, another thread, or another character.
+            if (this.inLearn(view)) return;
             if (this.plusLoaded !== character) {
                 this.loadPlusThreads(false);
                 return;
@@ -4275,6 +4454,20 @@
                 node.dataset.index = String(row.index);
                 bar.appendChild(node);
             };
+            if (this.inLearn()) {
+                // Learn's conversation never branches (mc_plus_learn): its newest reply
+                // is written again or carried on in place, and nothing else is.
+                const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
+                const newest = messages.length ? messages[messages.length - 1].index : -1;
+                if (reply && row.index === newest) {
+                    add("retry", "Retry", "Write this reply again; the one it replaces is kept behind ‹ ›");
+                    add("continue", "Continue", "Carry this reply on");
+                }
+                add("copy", "Copy", reply ? "Copy the reply" : "Copy your message");
+                add("delete", "Delete", "Delete this message", true);
+                add("delete_from", "Delete from here", "Delete this message and every one after it", true);
+                return bar;
+            }
             if (reply) {
                 add("retry", "Retry", "Write this reply again. The newest reply keeps the one it replaces "
                     + "behind ‹ ›; an earlier one is written again in a branch of its own");
@@ -4647,6 +4840,11 @@
         Plus.prototype.updateAt = function () {
             const input = this.nodes.input;
             if (!input) return;
+            // In Learn's conversation an @ name is a word asked about.
+            if (this.inLearn()) {
+                this.closeAt();
+                return;
+            }
             const caret = input.selectionStart === undefined || input.selectionStart === null
                 ? input.value.length : input.selectionStart;
             // @media, @image and @video are the conversation's own list, with
@@ -5018,6 +5216,13 @@
 
     // -- the room's own style (in its shadow root, after the studio's and the cards') ------------- //
 
+    /** Learn's conversation's id (mc_plus_learn.LEARN_ID): a thread no list shows. */
+    const LEARN_ID = ".learn";
+    const START_OVER = "Start over";
+    const PLACEHOLDER = "Message…  @ for a macro";
+    const LEARN_WORDS_ONLY = "Learn's conversation takes words only. Ask in words, or go back to your "
+        + "thread to send a picture or a video.";
+
     const ROOM_STYLE = [
         ".studio.plus { gap: 6px; }",
         // In the Conversation tab's column, drawn as it draws its messages, from the
@@ -5114,6 +5319,17 @@
         "  padding: 8px 10px; border-radius: 10px; font-size: 0.9em;",
         "  border: 1px dashed var(--border-color-primary, currentColor); }",
         ".banner-text { flex: 1 1 18em; min-width: 0; }",
+        // Learn's conversation (docs/28 §43): what it is, Back and Start over.
+        ".learnbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 0 0 auto;",
+        "  padding: 6px 10px; border-radius: 10px; font-size: 0.9em;",
+        "  border: 1px solid var(--color-accent, currentColor); }",
+        ".learn-badge { font-weight: 700; }",
+        ".learn-text { flex: 1 1 14em; min-width: 0; color: var(--body-text-color-subdued, inherit); }",
+        ".learn-act { cursor: pointer; border-radius: 999px; min-height: 30px; padding: 2px 12px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".learn-act[disabled] { opacity: 0.5; cursor: default; }",
+        ".learn-start[data-armed=\"1\"] { border-color: var(--error-border-color, #d33); }",
         ".banner-act, .clip { cursor: pointer; border-radius: 999px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--button-secondary-background-fill, transparent); }",
@@ -6226,8 +6442,10 @@
         return sheet;
     }
 
-    /** Learn: the guide on the pop-over, read afresh; the one open already when it is. */
-    function openLearn() {
+    /** Learn: the guide on the pop-over, read afresh; the one open already when it is.
+     *  From the room, **Ask about this** opens Learn's conversation with the character
+     *  the room is talking to (`enterLearn`), unless the room is on it already. */
+    function openLearn(room) {
         const sheets = sheetApi();
         if (!sheets) {
             logged("The pop-over did not load, so the guide cannot be shown. Reload the page.", "warn");
@@ -6237,6 +6455,20 @@
         const sheet = sheets.open({name: "plus-learn", title: "Learn Conversation+",
                                    subtitle: "How everything works, in short", kind: "plus"});
         learning = sheet;
+        const asker = room || plus;
+        if (asker && typeof asker.enterLearn === "function" && !asker.inLearn()) {
+            const view = asker.view || {};
+            const character = String((view.selection && view.selection.character) || "");
+            const ask = docButton("mc-sheet-use mc-plus-learn-ask", "Ask about this", character
+                ? "Talk with " + character + " about Conversation+: they answer from its detailed guide"
+                : "Choose who you are talking to in LLM Studio's Conversation first");
+            ask.disabled = !character;
+            ask.addEventListener("click", () => {
+                sheet.close("done");
+                asker.enterLearn();
+            });
+            sheet.start.appendChild(ask);
+        }
         const find = docMake("input", "mc-plus-learn-find");
         find.type = "search";
         find.placeholder = "Find a topic: macro, video, re-roll…";

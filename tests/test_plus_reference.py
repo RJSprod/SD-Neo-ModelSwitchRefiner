@@ -1,0 +1,324 @@
+"""The detailed reference Learn's conversation answers from, held to the code (docs/28 §43).
+
+The user, 2026-12-12: "I liked your proposal about having a highly detailed guide that
+the LLM can read and a simple one for me, the human." ``guides/conversation-plus-reference.md``
+is what the character reads when **Ask about this** opens Learn's conversation, so a label,
+a sentence or a number it gets wrong is an answer the user is given wrong. Like the guide
+(``test_plus_guide``), it is held to the files that draw and say those things:
+
+- every label in bold is drawn or said by a page script or a module of this extension;
+- every quotation -- a line starting ``>`` -- is a sentence the extension says, read
+  piece by piece around its ``<PLACEHOLDERS>``, in order;
+- its limits and other numbers are the code's constants;
+- what it writes in backticks reads as the extension's own parsers read it;
+- and it names nothing of the code.
+
+What it does not mention fails nothing: a new feature is added to it by hand, in the
+same commit (CLAUDE.md's conventions).
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from functools import lru_cache
+from pathlib import Path
+
+import pytest
+
+import mc_llm_attachments
+import mc_llm_conversation_ops as ops
+import mc_llm_media
+import mc_llm_video
+import mc_llm_video_descriptions
+import mc_plus
+import mc_plus_api
+import mc_plus_attached
+import mc_plus_jobs
+import mc_plus_layout
+import mc_plus_learn
+import mc_plus_loras
+import mc_plus_macros
+import mc_plus_objects
+
+ROOT = Path(__file__).resolve().parents[1]
+REFERENCE = ROOT / "guides" / "conversation-plus-reference.md"
+SKIPPED = {"tests", "docs", "guides", ".git", "node_modules", "__pycache__", "vendor"}
+PLACEHOLDER = re.compile(r"<[A-Z][A-Z0-9_ ]*>")
+
+
+def text() -> str:
+    return REFERENCE.read_text(encoding="utf-8")
+
+
+def _decoded(raw: str) -> str:
+    raw = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), raw)
+    raw = raw.encode("utf-16", "surrogatepass").decode("utf-16")
+    return raw.replace("\\'", "'").replace('\\"', '"')
+
+
+def _flat(node):
+    """A Python string as it is said: f-string holes and joined variables as ``\\x00``."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(value.value if isinstance(value, ast.Constant) else "\x00"
+                       for value in node.values)
+    if isinstance(node, ast.IfExp):
+        # One of two endings: the longer is the one a quotation can show.
+        body, orelse = _flat(node.body), _flat(node.orelse)
+        return body if len(body or "") >= len(orelse or "") else orelse
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _flat(node.left), _flat(node.right)
+        if left is None and right is None:
+            return None
+        return (left if left is not None else "\x00") + (right if right is not None else "\x00")
+    return None
+
+
+@lru_cache(maxsize=1)
+def corpus() -> str:
+    """What the extension draws and says: every string of its Python, joined as it is
+    said, and its page scripts with their strings joined across ``+``."""
+    units = []
+    for path in sorted(ROOT.rglob("*")):
+        if not path.is_file() or path.suffix not in (".py", ".js"):
+            continue
+        if any(part in SKIPPED for part in path.relative_to(ROOT).parts):
+            continue
+        source = path.read_text(encoding="utf-8", errors="replace")
+        if path.suffix == ".py":
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                continue
+            units.extend(found for found in map(_flat, ast.walk(tree)) if found)
+            units.append(_decoded(source))
+        else:
+            decoded = _decoded(source)
+            joined = re.sub(r'(["\'])\s*\+\s*\n?\s*(["\'])', "", decoded)
+            units += [decoded, joined,
+                      re.sub(r'(["\'])\s*\+\s*[^"\'\n;]{1,80}?\s*\+\s*(["\'])', "\x00", joined)]
+    return "\n\x01\n".join(units)
+
+
+# ----------------------------------------------------------------- the file --
+
+
+def test_learn_reads_this_file():
+    assert mc_plus_learn.REFERENCE_FILE == REFERENCE
+    assert text().startswith("# Conversation+ in detail\n")
+
+
+def test_it_stays_within_its_words():
+    """Read whole with every question; 15,000 words is about 20,000 tokens."""
+    assert len(text().split()) <= 15_000
+
+
+def test_it_names_nothing_of_the_code():
+    found = []
+    for pattern in (r"\bmc_\w+", r"\w\.py\b", r"\w\.js\b", r"\bdocs/", "§", r"\bjavascript/",
+                    r"\blocalStorage\b", r"\b\w+\(\)", "CLAUDE", r"\bllama"):
+        found += [match.group(0) for match in re.finditer(pattern, text())]
+    found += [word for word in re.findall(r"\b[a-z]+_[a-z0-9_]+\b", text())]
+    assert found == []
+
+
+# ---------------------------------------------------------- labels and words --
+
+
+def bold_labels() -> list:
+    return sorted(set(re.findall(r"\*\*(.+?)\*\*", text())))
+
+
+def test_every_bold_label_is_one_the_extension_draws():
+    """A key, a tab or a Forge setting it names in bold is in the extension's words too:
+    where it tells the user to press it."""
+    labels = bold_labels()
+    assert len(labels) > 100
+    assert [label for label in labels if label not in corpus()] == []
+
+
+def quotations() -> list:
+    return [line[1:].strip() for line in text().splitlines() if line.startswith(">")]
+
+
+def _said_in_order(pieces) -> bool:
+    """Whether ``pieces`` are said one after another in one unit, each within 300
+    characters of the one before."""
+    whole = corpus()
+    start = whole.find(pieces[0])
+    while start != -1:
+        at = start + len(pieces[0])
+        for piece in pieces[1:]:
+            window = whole[at:at + 300 + len(piece)]
+            window = window.split("\x01", 1)[0]
+            found = window.find(piece)
+            if found == -1:
+                break
+            at += found + len(piece)
+        else:
+            return True
+        start = whole.find(pieces[0], start + 1)
+    return False
+
+
+def test_there_are_quotations_to_check():
+    assert len(quotations()) > 150
+
+
+@pytest.mark.parametrize("quoted", quotations())
+def test_every_quotation_is_a_sentence_the_extension_says(quoted):
+    pieces = [piece for piece in PLACEHOLDER.split(quoted) if piece.strip()]
+    assert pieces, quoted
+    missing = [piece for piece in pieces if piece not in corpus()]
+    assert missing == []
+    assert len(pieces) == 1 or _said_in_order(pieces), quoted
+
+
+# --------------------------------------------------------------- the numbers --
+
+
+def limits() -> dict:
+    """The *Limits* table: what, then its limit as written."""
+    body = text().split("### Limits", 1)[1].split("\n### ", 1)[0]
+    rows = [line.strip("|").split("|") for line in body.splitlines() if line.startswith("| ")]
+    return {what.strip(): limit.strip() for what, limit in rows[1:]}
+
+
+def _n(value) -> str:
+    return f"{int(value):,}"
+
+
+def test_the_limits_table_is_the_codes():
+    assert mc_plus_macros.NAME_RE.match("a" * 48) and not mc_plus_macros.NAME_RE.match("a" * 49)
+    assert limits() == {
+        "Macros": _n(mc_plus_macros.MAX_MACROS),
+        "Name": "1 to 48 characters",
+        "About": f"{_n(mc_plus_macros.MAX_LABEL)} characters",
+        "Fixed prompt": f"{_n(mc_plus_macros.MAX_FIXED)} characters",
+        "Guide": f"{_n(mc_plus_macros.MAX_GUIDE)} characters",
+        "Each literal": f"{_n(mc_plus_macros.MAX_LITERAL)} characters",
+        "LoRAs in a macro": _n(mc_plus_macros.MAX_LORAS),
+        "A LoRA's name": f"{_n(mc_plus_macros.MAX_LORA_NAME)} characters",
+        "A LoRA's strength": f"-{_n(mc_plus_loras.MAX_WEIGHT)} to {_n(mc_plus_loras.MAX_WEIGHT)}",
+        "A WanGP schedule": f"{_n(mc_plus_macros.MAX_MULTIPLIER)} characters",
+        "Size, each side": f"{mc_plus_macros.MIN_SIDE} to {mc_plus_macros.MAX_SIDE}",
+        "Settings in one call": _n(mc_plus.MAX_SETTINGS),
+        "Snapshots waiting": f"{mc_plus_api.MAX_PREVIEWS}, for {int(mc_plus_api.PREVIEW_TTL // 60)} minutes each",
+    }
+
+
+def _script_constant(name: str, script: str = "javascript/forge_assistant_plus.js") -> int:
+    found = re.search(r"\bconst " + name + r" = (\d+);", (ROOT / script).read_text(encoding="utf-8"))
+    assert found, name
+    return int(found.group(1))
+
+
+def prose():
+    """What the reference says in words and the constant that holds it."""
+    return [
+        (f"The tab's values did not arrive within {int(mc_plus_api.CAPTURE_WAIT)} seconds",
+         mc_plus_api.CAPTURE_WAIT == 12.0),
+        (f"The snapshot waits {int(mc_plus_api.PREVIEW_TTL // 60)} minutes for", True),
+        (f"At most {mc_plus_api.MAX_PREVIEWS} snapshots wait at once", True),
+        (f"up to {_n(mc_plus.CHECK_TOKENS)} tokens, within {int(ops.CHECK_LIMIT_SECONDS)} seconds", True),
+        (f"It takes up to {int(mc_plus_jobs.REFINE_LIMIT_SECONDS)} seconds and "
+         f"{mc_plus_jobs.REFINE_TOKENS} tokens", True),
+        (f"At most {_n(mc_plus_jobs.MAX_KEPT)} jobs are kept", True),
+        (f"two lists from 1 to {mc_plus.MAX_BATCH}", True),
+        (f"Up to {mc_plus.MAX_BATCH} × {mc_plus.MAX_BATCH}", True),
+        (f"At most {mc_plus_layout.MAX_ITEMS} boxes are kept. A description is kept up to "
+         f"{_n(mc_plus_layout.CAPTION)} characters", True),
+        (f"from 0 to {mc_plus_layout.SCALE}", True),
+        (f"A message names up to {mc_plus.MAX_WILDCARDS} wildcards", True),
+        (f"A message names up to {mc_plus_objects.MAX_PER_MESSAGE} objects", True),
+        (f"up to {mc_plus_objects.MAX_DEPTH} folders deep and {_n(mc_plus_objects.MAX_LISTED)} files", True),
+        (f"up to {mc_plus_objects.MAX_TEXT_BYTES // (1024 * 1024)} megabytes each", True),
+        (f"It starts at {mc_plus_objects.DEFAULT_SHARE}.", True),
+        (f"A message adds up to {mc_plus_loras.MAX_PER_MESSAGE} LoRAs", True),
+        (f"else {mc_plus_loras.DEFAULT_WEIGHT}.", True),
+        (f"A message carries up to {ops.MAX_PICTURES} pictures", True),
+        (f"at most {mc_llm_attachments.VISION_MAX_SIDE} pixels on its longest side", True),
+        (f"from {int(mc_llm_video.MIN_SECONDS)} second to {int(mc_llm_video.MAX_SECONDS) // 60} minute", True),
+        (f"It starts on the first {int(mc_llm_video.DEFAULT_SECONDS)} seconds", True),
+        (f"Up to {mc_llm_video.MAX_SOURCES} videos wait to be cut at once", True),
+        (f"and {mc_llm_video.FRAMES_MOST} spread evenly over a longer one", True),
+        (f"A description is kept up to {_n(mc_llm_video_descriptions.MAX_CHARS)} characters", True),
+        (f"A thread shows up to {mc_llm_media.GALLERY_MOST} pictures and videos", True),
+        (f"The room's list shows up to {_script_constant('AT_MOST')} rows at a time", True),
+    ]
+
+
+@pytest.mark.parametrize("said, held", prose(), ids=lambda value: str(value)[:48])
+def test_its_numbers_are_the_codes(said, held):
+    assert held
+    assert said in " ".join(text().split()), said
+
+
+# ---------------------------------------------------------------- the syntax --
+
+
+def backticked() -> list:
+    return re.findall(r"`([^`\n]+)`", text())
+
+
+def test_its_calls_read_as_a_replys_calls_are_read():
+    written = [span for span in backticked() if span.startswith("<macro ")]
+    assert written, "the reference shows how a call is written"
+    for span in written:
+        (call,) = mc_plus.calls(span)
+        assert call["form"] == "macro", (span, call["form"])  # the form asked for
+    portrait = mc_plus.calls('<macro name="krea.portrait">A red fox asleep in fresh snow at dawn, '
+                             'soft light.</macro>')[0]
+    assert portrait["name"] == "krea.portrait" and portrait["prompt"].startswith("A red fox")
+    edit = mc_plus.calls('<macro name="krea.edit" picture="@image.3">Make it night.</macro>')[0]
+    assert edit["inputs"] == {"picture": "@image.3"}
+    steps = mc_plus.calls('<macro name="krea.portrait" steps="40">a fox</macro>')[0]
+    assert steps["settings"] == {"steps": "40"}
+    assert mc_plus.calls('<macro name="krea.poster"/>')[0]["prompt"] == ""
+
+
+def test_its_macro_names_read_as_a_message_names_them():
+    assert [match.group(1) for match in mc_plus.MENTION.finditer(
+        "@krea.portrait a fox asleep in the snow")] == ["krea.portrait"]
+    assert set(mc_plus_macros.RESERVED) == {"image", "video", "output", "step", "media",
+                                            "wildcard", "object"}
+    assert "`image`, `video`, `output`, `step`, `media`, `wildcard` or `object`" in text()
+
+
+def test_its_wildcards_read_as_a_message_names_them():
+    assert [(ref["name"], ref["place"]) for ref in mc_plus.wildcard_refs(
+        "@wildcard.kangles and @wildcard.kangles.before and @wildcard.kangles.after")] == [
+        ("kangles", ""), ("kangles", "before"), ("kangles", "after")]
+    assert [ref["name"] for ref in mc_plus.wildcard_refs("@object.wildcard.colors.txt")] == ["colors"]
+
+
+def test_its_loras_read_as_a_message_names_them():
+    (one,) = mc_plus_loras.references("@krea.photo @forge.lora.realism.safetensors @-0.5")
+    assert (one.name, one.weight) == ("realism.safetensors", -0.5)
+    (spaced,) = mc_plus_loras.references('@forge.lora."photo real".safetensors')
+    assert spaced.name == "photo real.safetensors"
+    (apart,) = mc_plus_loras.references("@forge.lora.detail.safetensors @ 0.8")
+    assert (apart.name, apart.weight) == ("detail.safetensors", 0.8)
+    assert mc_plus_loras.update_names("@krea.photo.update, @moss.image.update") == [
+        "krea.photo", "moss.image"]
+    assert mc_plus_loras.only_updates("@krea.photo.update, @moss.image.update")
+    assert not mc_plus_loras.only_updates("@krea.photo.update and more")
+
+
+def test_its_pictures_read_as_a_message_names_them():
+    assert [(ref["kind"], ref["number"], ref["again"])
+            for ref in mc_llm_media.references("@image.3 then @video.2.again")] == [
+        ("image", 3, False), ("video", 2, True)]
+    assert [(ref.name, ref.status) for ref in mc_plus_attached.references(
+        '@object.info.attach."my photo".png', names=["my photo.png"])] == [
+        ("my photo.png", mc_plus_attached.OK)]
+    assert [ref.name for ref in mc_plus_attached.references(
+        "@object.info.attach.photo.png", names=["photo.png"])] == ["photo.png"]
+
+
+@pytest.mark.parametrize("schedule", ["0.8", "1;0.5", "1,0.8,0.6", "1,0.8;0.7,0.5"])
+def test_its_lora_schedules_are_ones_a_macro_keeps(schedule):
+    assert f"`{schedule}`" in text()
+    assert mc_plus_macros.clean_multiplier(schedule) == schedule

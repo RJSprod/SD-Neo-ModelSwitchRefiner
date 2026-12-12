@@ -1076,9 +1076,25 @@ def _greeting(character: str) -> str:
         return ""
 
 
+def _learn(key) -> bool:
+    """Whether ``key`` is a character's Learn conversation (:mod:`mc_plus_learn`)."""
+    try:
+        import mc_plus_learn
+
+        return mc_plus_learn.is_learn(key)
+    except Exception:
+        return False
+
+
 def _delete_thread(envelope: Envelope) -> dict:
     store = chats()
     key = envelope.conversation
+    if _learn(key):
+        import mc_plus_learn
+
+        # Never entombed: a deleted thread's id is never made again, and Learn's
+        # conversation is the character's one (Start over empties it).
+        raise Refused(INVALID_INPUT, mc_plus_learn.NO_DELETE)
     wanted = envelope.payload.get("confirm_title")
     if wanted is not None:
         conversation, _ = store_module.read(store, key)
@@ -1434,6 +1450,10 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     that makes the branch, as the message's one version; its pictures stay, and
     ``loras`` -- what its new words' ``@forge.lora`` add -- take the old words' place.
     """
+    if _learn(key):
+        import mc_plus_learn
+
+        raise Refused(INVALID_INPUT, mc_plus_learn.NO_BRANCH)
     source, raw = store_module.read(store, key)
     if source.damaged:
         raise Refused(STORAGE_EXTERNALLY_CHANGED, "Conversation metadata needs repair.")

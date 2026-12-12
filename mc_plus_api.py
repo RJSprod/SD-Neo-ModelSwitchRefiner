@@ -52,6 +52,10 @@ wrote into it), each a request and its answer -- nothing is held open
     GET    {PREFIX}/attached?character&thread  the thread's pictures and videos of yours,
                                             for the ``@object.info.attach.`` list
                                             (``mc_plus_attached``)
+    POST   {PREFIX}/learn                   ``{character}``: the character's Learn
+                                            conversation, made when it has none:
+                                            ``{ok, character, thread_id, title, created}``
+                                            (``mc_plus_learn``)
 
 What blocks -- a file read, a snapshot that waits for its values -- runs off the event
 loop. Nothing here logs a prompt, a value or a path.
@@ -96,10 +100,11 @@ LORAS_ROUTE = f"{PREFIX}/loras"
 LORA_PICTURE_ROUTE = f"{PREFIX}/loras/picture"
 LORA_SAVE_ROUTE = f"{PREFIX}/loras/save"
 ATTACHED_ROUTE = f"{PREFIX}/attached"
+LEARN_ROUTE = f"{PREFIX}/learn"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
-          ATTACHED_ROUTE)
+          ATTACHED_ROUTE, LEARN_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -750,6 +755,26 @@ def output_save(job_id: str, index, body: dict) -> tuple:
         return _error("It could not be saved; the log says why.", 500, "failed")
 
 
+def learn(body: dict) -> tuple:
+    """Learn's **Ask about this**: the character's Learn conversation, made when it has
+    none (:func:`mc_plus_learn.open_for`), ``(status, body)``."""
+    try:
+        import mc_plus_learn
+
+        return 200, mc_plus_learn.open_for((body or {}).get("character"))
+    except Exception as exc:
+        try:
+            import mc_plus_learn
+
+            if isinstance(exc, mc_plus_learn.Refused):
+                return _error(str(exc), 409, "refused")
+        except Exception:
+            pass
+        logger.warning("Model Chain: Conversation+ — Learn's conversation could not be opened",
+                       exc_info=True)
+        return _error("Learn's conversation could not be opened; the log says why.", 500, "failed")
+
+
 def guide() -> tuple:
     """Learn's guide as written, for the page to draw: ``(status, body)``. Read at
     every ask, so an edit of the file shows at the next Learn without a restart."""
@@ -969,6 +994,13 @@ def install(_demo=None, app=None) -> bool:
             return refused
         return answered(await _offload(attached, dict(request.query_params)))
 
+    async def learn_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        return answered(await _offload(learn, body))
+
     try:
         for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
                                        (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
@@ -987,7 +1019,8 @@ def install(_demo=None, app=None) -> bool:
                                        (LORAS_ROUTE, loras_route, ["GET"]),
                                        (LORA_PICTURE_ROUTE, lora_picture_route, ["GET"]),
                                        (LORA_SAVE_ROUTE, lora_save_route, ["POST"]),
-                                       (ATTACHED_ROUTE, attached_route, ["GET"])):
+                                       (ATTACHED_ROUTE, attached_route, ["GET"]),
+                                       (LEARN_ROUTE, learn_route, ["POST"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -997,9 +1030,9 @@ def install(_demo=None, app=None) -> bool:
 
 
 __all__ = ["ATTACHED_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
-           "LORAS_ROUTE", "LORA_PICTURE_ROUTE", "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
+           "LEARN_ROUTE", "LORAS_ROUTE", "LORA_PICTURE_ROUTE", "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
            "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_ROUTE", "SNAPSHOT_ROUTE", "THREADS_ROUTE",
-           "THREAD_ROUTE", "attached", "guide", "install", "lora_save", "loras",
+           "THREAD_ROUTE", "attached", "guide", "install", "learn", "lora_save", "loras",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",
            "where_now"]

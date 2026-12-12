@@ -8446,3 +8446,61 @@ Checks: `tests/test_llm_studio_paste_js.py` (node), and `tests/test_llm_studio_p
 on a real Gradio 4.40 page on both bundles, which pastes through headless Chromium's own
 clipboard (`navigator.clipboard.write` with the clipboard permissions, then Ctrl+V): a
 trusted paste whose picture lands in the chip and is sent with the message's words.
+
+## 74. llama-server's copies of conversations in system RAM (12 December 2026)
+
+> "rather than writing to disk, can we just go to system RAM? If I understand correctly,
+> Qwen4 cache is less than 1 GB, and I have plenty on my system RAM."
+
+Asked of Learn's conversation (docs/28 §43): a question asked there and the thread the user
+comes back to should each find their state, not be read again. llama.cpp b13007 already
+does this, and nothing here had to make it. When a request takes a slot whose conversation
+it would mostly lose, the server copies that conversation's state into system RAM -- its
+cache, its draft's cache, its checkpoints (`update_prompt_cache`, `prompt_save`) -- and
+loads the copy the new request extends furthest (`prompt_load`). That prompt cache is on
+for every model but the ones llama.cpp calls decision models, up to `--cache-ram` (8,192
+MiB unless told otherwise). Learn's conversation is therefore never written to disk (its
+slot is not saved, docs/28 §43.6); the copy in RAM is what brings the thread back.
+
+The user's reading is right for an ordinary thread. Qwen4's cache is 13,600 bytes a token
+at q8_0 (§54.2), so a 50,000-token thread's copy is about 0.7 GB, and under 1 GB up to about
+70,000 tokens. What `mc_llm_prompt_ram` adds around llama.cpp's copies:
+
+- **Room for a long context.** One conversation at a whole long context is larger than
+  llama.cpp's limit -- Qwen4's cache alone is 13.3 GB at a million tokens -- and a copy
+  larger than the limit is not made (*prompt state size … exceeds cache size limit*), so
+  that thread would be read whole again. A start of a long required context (131,072 tokens
+  and up, where the writers' room begins: `SIDE_CACHE_FROM`) is given `--cache-ram` room for
+  one conversation at its whole context and Learn's beside it (32,768 tokens), with a quarter
+  more for the draft's cache and the checkpoints a copy carries, never less than llama.cpp's
+  own 8,192 MiB and never more than a sixth of the machine's RAM (`flags`, `wanted_mib`). The
+  start says so: *llama-server may keep up to 17.2 GB of conversations in system RAM
+  (1,048,576 tokens of context)*, Qwen4 at a million on a machine of 96 GB. Every other start
+  keeps llama.cpp's own limit and is given no flag, as is a build that does not list it. The
+  limit is a ceiling the copies grow to, not memory taken: llama-server lets the oldest go
+  when it is reached.
+- **What came from the cache, after every reply.** `mc_llm_sessions` keeps the newest of a
+  reply's reports of how far its prompt has been read (`return_progress`, §62.4) and says,
+  when the reply ends: *the reply's prompt was 41,230 tokens, 41,180 of them (100%) from
+  llama-server's cache; it keeps 1.4 GB of conversations in system RAM* (`_say_cached`). A
+  return to a thread that was set aside for another conversation is read off that line:
+  nearly all from the cache, or not.
+- **What the copies take.** At the verbosity this extension starts llama-server with, b13007
+  writes *cache state: N prompts, X MiB* into llama-server.log as a request starts on a
+  slot. `Runtime.prompt_cache_bytes` reads the last of those since the server started
+  (`held_bytes`), which the line above ends with and LLM Studio's Setup shows beside what is
+  loaded: *System RAM: LLM · 12.0 GB, conversations kept by llama-server · 1.4 GB*.
+
+**Counted only where it is said.** What a start or a stop decides is unchanged. A server
+whose weights are on the card is never stopped for its copies, and the free RAM every
+decision reads is the operating system's, which has the copies in it.
+
+**Where a thread is still read again.** In the writers' room -- one cache of the
+conversation's context and 32,768 tokens beside it, shared by its two slots (§54.3) --
+llama-server clears an idle slot to make room, without a copy, when the cache runs out
+while a prompt is read (`try_clear_idle_slots`). That takes Learn's conversation past the
+writers' 32,768 tokens and a thread within that much of its whole context; the thread is
+then read again whole when the user returns to it.
+
+Checks: `tests/test_llm_prompt_ram.py`, two more in `tests/test_llm_reading.py` (the line
+after a reply, and none without a report) and one in `tests/test_llm_setup_panel.py`.

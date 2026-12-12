@@ -1261,6 +1261,24 @@ class TestWhatIsSaid:
         assert "Qwen4 35B-A3B · UD-IQ4_XS · 18.0 GB, WanGP, idle" in drawn
         assert drawn.count("Nothing") == 2
 
+    def test_loaded_now_says_what_llama_servers_copies_of_conversations_take(
+            self, machine, shelf, monkeypatch):
+        """Its copies of conversations set aside for another, in system RAM to come back
+        to (mc_llm_prompt_ram), as its log last said."""
+        model = shelf.install("qwen4-iq4", shelf.today)
+        machine.record("card:0", model.path)
+        machine.server.up = True
+        monkeypatch.setattr(mc_llm_runtime.runtime, "prompt_cache_bytes",
+                            lambda: 1_300_000_000, raising=False)
+        monkeypatch.setattr(mc_llm_runtime.runtime, "running", lambda: True, raising=False)
+
+        drawn = panel.loaded_html()
+
+        assert "conversations kept by llama-server · 1.2 GB" in drawn
+
+        monkeypatch.setattr(mc_llm_runtime.runtime, "prompt_cache_bytes", lambda: None, raising=False)
+        assert "conversations kept" not in panel.loaded_html()
+
 
 # --------------------------------------------------------------------------- #
 # The model: the file each device runs, Change… and a file of one's own

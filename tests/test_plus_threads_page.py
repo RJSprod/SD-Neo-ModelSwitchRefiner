@@ -58,7 +58,7 @@ SERVER = r"""(rows) => {
         if (legacy ? expected.kind !== "legacy" || expected.fingerprint !== row.revision
             : expected.kind !== "revision" || expected.value !== row.revision) {
             return {ok: false, error: {code: "STALE_REVISION",
-                                       message: "This conversation changed since you last saw it."}};
+                                       message: "This conversation changed in another window. Your draft is safe."}};
         }
         if (envelope.action === "rename_thread") {
             row.title = envelope.payload.title;
@@ -472,7 +472,7 @@ def test_a_rename_refused_as_stale_is_said_and_the_list_read_again_for_another_p
     page.keyboard.press("Enter")
     settle(page, 100)
     assert sent(page) == [["rename_thread", None, {"title": "Fish stalls"}, {"kind": "revision", "value": 2}]]
-    assert said(page) == "This conversation changed since you last saw it."
+    assert said(page) == "This conversation changed in another window. Your draft is safe."
     assert page.evaluate("calls.filter((c) => c[0] === 'logged').map((c) => c[2])") == ["warn"]
     # Read again, never sent again by itself; the box keeps what was typed.
     assert listings(page) == before + 1 and len(sent(page)) == 1

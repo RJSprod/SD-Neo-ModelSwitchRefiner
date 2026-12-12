@@ -58,6 +58,8 @@ LABELS = (
     # The @ list and videos.
     ("media", "List"), ("media", "Grid"), ("media", "Video descriptions…"),
     ("trimmer", "Watch it again"), ("setup", "Install ffmpeg"),
+    # Learn's chat: Ask about this, Back and Start over (docs/28 §43).
+    ("room", "Ask about this"), ("room", "\u2039 Back to"), ("room", "Start over"),
 )
 """Every label the guide names, and the file that draws it."""
 
@@ -183,7 +185,8 @@ class TestWhatTheGuideSays:
                       "Settings → **WanGP**", "Each one after it writes a new prompt", "*3 of 17*",
                       "**Shift + ← →**", "a thread at a time", "makes a branch",
                       "**Model Chain: Forge Assistant**", "have no names under them",
-                      "starred threads first", "needs a second press"):
+                      "starred threads first", "needs a second press",
+                      "the character you are talking to", "in its own voice", "words only"):
             assert words in FLAT, words
 
     def test_the_waiting_lines_it_explains_are_the_ones_the_pages_show(self):
@@ -207,8 +210,10 @@ class TestWhatTheGuideSays:
 
     def test_it_is_short_enough_to_read(self):
         # Room for a section each of what round 106 added (2026-12-12: "make sure you have
-        # sections in the learn guides for all this").
-        assert len(GUIDE.split()) < 3300
+        # sections in the learn guides for all this"), and for the chat about it that
+        # round 107 added ("a highly detailed guide that the LLM can read and a simple
+        # one for me, the human": this is the simple one).
+        assert len(GUIDE.split()) < 3400
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""
@@ -301,6 +306,18 @@ class TestLorasAttachmentsAndPaste:
                       "LLM Studio's box takes one picture", "### @krea.photo.update saved nothing.",
                       "Send it alone"):
             assert words in FLAT, words
+
+    def test_it_says_how_to_talk_about_it(self):
+        """Learn's conversation (docs/28 §43): where it opens, what it is, how to leave it,
+        and what to do when a question does not fit -- in the refusal's own advice."""
+        import mc_plus_learn
+
+        for words in ("## Asking about Conversation+", "**Ask about this**, at the foot of this guide",
+                      "knows your macros by name", "**‹ Back to** returns you to your thread",
+                      "**Start over** empties that chat", "### The Learn chat says my question does not fit.",
+                      "Give the model a larger context in LLM Studio → **Setup**"):
+            assert words in FLAT, words
+        assert "Give it a larger context in Setup" in mc_plus_learn.refusal_for_fit(2, 1)
 
     def test_what_it_says_a_paste_and_an_update_do_is_what_they_do(self):
         shell = decoded(ROOT / "javascript" / "forge_assistant.js")

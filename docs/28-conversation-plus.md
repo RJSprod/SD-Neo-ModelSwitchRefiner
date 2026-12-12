@@ -1553,7 +1553,7 @@ snapshot said what WanGP would have run; the run did not.
   one a step (`1,0.8,0.6`), one a step in each phase (`1,0.8;0.7,0.5`), or `:`
   branches -- every number from -10 to 10, at most 400 characters. `weight` is its
   first number. An edit with a token WanGP could not read is refused: *Each LoRA needs
-  a name and a strength from -10 to 10, at most 8 -- one number, or a schedule: 1;0.5 a
+  a name and a strength from -10 to 10, at most 12 -- one number, or a schedule: 1;0.5 a
   strength per phase, 1,0.8,0.6 per step.*
 - A snapshot's LoRAs are read as WanGP reads its `loras_multipliers` (`wangp_loras`):
   lines starting `#` skipped, `|` a space, the tokens in order, a LoRA with none at 1 --
@@ -2205,7 +2205,7 @@ and the manager's row).
 - **Against what was read.** A rename or a delete is sent against the revision the list
   read; for the room's own thread, against the newer of that and the room's reading, since
   a reply may be written under the sheet. A thread that changed meanwhile is refused
-  (*This conversation changed since you last saw it.*, *This thread was renamed. Look again
+  (*This conversation changed in another window. Your draft is safe.*, *This thread was renamed. Look again
   before deleting it.*), said in amber and so in the log, and the list is read again.
   Nothing is sent again by itself, and a refused rename keeps what was typed for another
   press. A thread whose revision could not be read is neither renamed nor deleted, in a
@@ -2711,3 +2711,197 @@ the lines. If a LoRA is refused as another model's, its card's *SD version* (For
 Edit Metadata) is the first thing to look at; if `@object.info.attach` says a picture holds
 no settings, the picture's PNG Info (a picture saved by another tool may carry none); if a
 paste does nothing, whether the box took the focus.
+
+## 43. Learn's conversation: the character, asked about Conversation+ (2026-12-12)
+
+> "the learn guide should have a special mode where its content is loaded by the LLM soi can
+> talk with the LLM about it ... I expect for the Learn guides to be very detailed"
+> (2026-12-11); then "I do not want @learn to be an option. Also, rather than writing to
+> disk, can we just go to system RAM? If I understand correctly, Qwen4 cache is less than 1
+> GB, and I have plenty on my system RAM"; "I liked your proposal about having a highly
+> detailed guide that the LLM can read and a simple one for me, the human"; and "The learn
+> chat should be in the character from the conversation that is currently set."
+
+### 43.1 Ask about this
+
+Learn's sheet, opened from the room (the head's **Learn**, or the banner's), has **Ask about
+this** at its foot (`openLearn(room)`, the sheet's `start` row, `mc-plus-learn-ask`). It puts
+the sheet away and the room on the character's Learn conversation (`Plus.enterLearn`, `POST
+…/plus/learn` with `{character}`, `mc_plus_api.learn`, `mc_plus_learn.open_for`), made empty
+the first time. Until LLM Studio's Conversation has a character it is disabled, its title
+saying so, and it is not drawn while the room is on Learn's conversation already. Nothing
+else reaches it: there is no `@learn`, at the user's word, and a character LLM Studio does
+not have is refused (409, *Choose who you are talking to in LLM Studio's Conversation
+first.*).
+
+### 43.2 One a character, in no list
+
+It is the thread `.learn` in the character's own chats folder (`.learn.json`,
+`mc_plus_learn.LEARN_ID`). A file whose name starts with a dot is the folder's own record to
+every list of threads (`ChatStore.listing`), so no list shows it: LLM Studio's, the Forge
+Assistant panel's, the WanGP studio's, Conversation+'s bank and Threads…, and the Gallery.
+It is never deleted (`_delete_thread` refuses: *Learn's conversation is emptied with Start
+over, not deleted.*), because a deleted thread's id is never made again, and it never
+branches (`_branch_from` refuses: *Learn's conversation does not branch. Ask again here
+instead.*). The room offers what keeps it whole: **Retry** and **Continue** on its newest
+reply, written again or carried on in place, and **Copy**, **Delete** and **Delete from
+here** on every message.
+
+### 43.3 What the character is told
+
+The character's system prompt as in any of its threads -- its own or its override, in its
+own voice -- and after it `mc_plus_learn.note`, in the place a Conversation+ thread's list of
+macros takes (`_plus_note`, through `_window_extra`):
+
+- **What this conversation is for** (`INTRO`): answer as yourself, from the guide below; keep
+  every label, syntax, number and limit as the guide gives it, and say so when it does not;
+  nothing written here makes anything, and an @ name here is a word to talk about.
+- **The detailed reference** (`guides/conversation-plus-reference.md`, `REFERENCE_FILE`),
+  read at every question, so an edit shows at the next (§43.8).
+- **The user's macros**, last, one line each by name (`macros_block`, `_macro_line`): the
+  model, the kind, how it reads a picture, where it runs, what it is for, whether the model
+  writes its prompt or it runs its own, its size, its LoRAs and their strengths, a Forge
+  macro's literals cut at 160 characters (`LITERAL_WORDS`), its reference setting, and the
+  settings the model may change. Never a macro's guide, which only that macro's own runs
+  need.
+
+The macros go last so a macro made, changed or deleted reads again only their lines and
+what follows them: the guide's tokens stay in the cache from one question to the next. Its
+emotion, Injection, Start reply with and generation settings are a thread's own, at their
+defaults: the room sets none of them, and the views that could never show the thread.
+
+### 43.4 Nothing acts in it
+
+It is never a Conversation+ thread: `mc_plus.is_plus`, `adopt` and `becomes_plus` answer no
+for it, and `set_state` refuses (*Learn's conversation runs no macros: go back to your thread
+to make something.*). So no reply's call is read, no macro runs, and the check after a reply
+that called nothing (§14) is never asked. A message is words:
+
+- an upload or a held picture is refused at Send (`_plan_send`: *Learn's conversation takes
+  words only. Ask in words, or go back to your thread to send a picture or a video.*);
+- `@image.N`, `@video.N`, `@object.…`, `@wildcard.…` and `@forge.lora.…` read and attach
+  nothing (`_named_all` is not asked), and `@NAME.update` is a question about it, never a
+  save (the room sends it as words, `Plus.send`).
+
+In the room, Learn's conversation opens no @ list (`updateAt`; the media list's `quiet`
+option, `Plus.quietMedia`); a picture or a video pasted into its box is not taken, and the
+status line says so in the same words (`Plus.paste`); and the paperclip, the bar's switches,
+the banner, the thread list and New thread are put away (`renderLearn`). Its placeholder is
+*Ask Ada about Conversation+…*.
+
+### 43.5 Back, and Start over
+
+The Learn bar stands where the bar's switches were: **Learn**, *Ada answers from
+Conversation+'s detailed guide. Nothing is made here.*, **‹ Back to <the thread's title>**
+and **Start over**.
+
+- **Back** puts the room on the thread **Ask about this** was pressed on (`learnBack`, kept
+  while the page lives). After a reload, or for another character, it is the thread the room
+  keeps for the character (`keepToBank`), and the label reads *‹ Back to your thread*.
+- **Start over** deletes every message on a second press within three seconds (*Start over?
+  Press again*), against the revision on screen (`delete_from` on the first message, with
+  `confirm_count`), and says *Started over.* It is disabled while a reply is written and
+  while there is nothing to delete.
+
+The room stays on Learn's conversation through every redraw until Back, another thread or
+another character (`keepToBank` leaves it alone). A reload starts the room on the bank again.
+
+### 43.6 Never on disk; the thread comes back from RAM
+
+A Learn reply's slot is never written to disk (`ChatRequest.saved` is false for it, from
+`_capture`, `_thread_request` and `_cache_request`, and `mc_llm_sessions` then asks llama-server
+`save: False`; the cache update does too). What brings the user's own thread back after a
+question is llama-server's own copy of it in system RAM, which b13007 makes when a request
+takes the slot a conversation was on (docs/07 §74, at the user's word). After every reply
+the log says how much of its prompt came from llama-server's cache, so a return to the
+thread can be read off the log.
+
+### 43.7 The fit
+
+Every question is weighed before it is sent (`_learn_refusal`): the character's system
+prompt with the note -- the guide and the macros -- the question, and the room the thread
+keeps for its reply, against the context the model runs with. When they need more, the
+question is refused at Send and stays in the box (`refusal_for_fit`): *Learn's guide and
+your question need about 26,000 tokens, and the model is running with 16,384. Give it a
+larger context in Setup, then ask again.* The earlier messages are the window's, as in any
+thread: it keeps what fits. Counted by the running server's own tokenizer where it can be,
+else estimated, which the log says.
+
+**Not built: a context raised for Learn alone** (2026-12-11: "If we had to change the
+context window size just to enter this mode, I'm totally fine with that. Just making it
+temporary until I exit the mode."). A raise is a restart of llama-server at another size,
+and another back: the user's thread is read again whole after it, and on a card WanGP
+shares the placement is weighed again. The refusal says what to do instead, and the fit
+already knows the size Learn needs, which a raise would start from.
+
+### 43.8 The detailed reference
+
+`guides/conversation-plus-reference.md` is Conversation+ in full, for the model: every label
+in bold as the screen draws it, every sentence the app says as a quotation with what varies
+in angle brackets, every syntax in backticks, every number and limit as the code holds it,
+and no name from the code. `guides/conversation-plus.md` stays the user's: short, plain, and
+what Learn's sheet shows. `tests/test_plus_reference.py` holds the reference to the code
+(§43.10), and it is kept with Conversation+ as the guide is (CLAUDE.md's conventions): what
+changes what Conversation+ does, or what a label says, changes both in the same commit.
+
+### 43.9 The log
+
+- `Conversation+ — Learn's conversation was made for a character`, the first time.
+- `Conversation+ — a Learn question: the guide and the macros take N tokens, M with the
+  question and its answer's room, of C`, at every question, with *(estimated)* when the
+  server could not count them.
+- `Conversation+ — Learn's detailed guide could not be read; Learn answers from the macros
+  alone`, once a start, when the file cannot be read.
+- `the reply's prompt was N tokens, M of them (P%) from llama-server's cache; it keeps X GB
+  of conversations in system RAM`, after every reply in any thread (docs/07 §74).
+
+None of them holds a question, an answer, the guide or a macro's words.
+
+### 43.10 Checks
+
+`tests/test_plus_learn.py` (43): one conversation a character and its route; what the
+character is told, in that order; the macros' lines; nothing acting in it, an update, a
+LoRA and an object named in it included; never saved to disk -- the reply, the thread read
+again and the cache update's request after a reply; and the fit, weighed as the prompt,
+the question and the answer's room together. `tests/test_plus_learn_chat_page.py` (16,
+Chromium): Ask about this, the Learn bar, Back, Start over, words only, a tapped message's
+row, no banner over it, and an update typed there sent as words. `tests/test_plus_reference.py`
+(263): the reference held to the code -- its 131 bold labels drawn or said by the
+extension, its 222 quotations said by it, piece by piece and in order, its *Limits* table
+and 26 numbers in its words the code's constants, its calls, names, wildcards, LoRAs,
+pictures and schedules read as the parsers read them, and nothing of the code named. One
+more in `tests/test_media_in_the_views_page.py` (Learn's room asks for no list of
+pictures) and in `tests/test_media_list_page.py` (a quiet box opens none), and in
+`tests/test_plus_guide.py` the guide's new section, its three labels and its question.
+docs/07 §74 has the RAM copies' checks.
+
+Every check was put to the mutation that must break it: 57 on the server's side, each
+failing a test -- 7 only once a test was written or tightened for each, among them the
+fit counting the question and the answer's room apart, the cache update's request after
+a Learn reply, and a Learn question naming `@krea.cat.update` or `@forge.lora.…` refused
+as a Conversation+ message would be -- and three guards that changed nothing were
+removed (`is_plus`'s own, which nothing can turn on for Learn; a RAM size's unknown total,
+which the share already holds at llama.cpp's own; and the Setup's running check, which
+the reader makes). 35 on the page's side, each failing a test -- the banner over Learn's
+conversation and an update typed there only once a test was written for each -- and two
+that changed nothing were removed: the room's `choosing` flag while Learn is selected
+(the store's selection is Learn's as select is asked) and Back's character check (another
+character takes the room off Learn by itself). 16 of the reference and of the code it is
+held to, and 8 of the guide's new section and of the refusal's advice it repeats. A
+helper nothing called (`is_learn_name`) went on review. Writing the reference found two
+sentences of this record wrong, both corrected: §23.1's WanGP LoRA refusal said
+*at most 8*, where the limit has been 12 since the macros were made, and §35.2 quoted a
+refusal the server has never said, *This conversation changed in another window. Your
+draft is safe.* being what it says.
+
+### 43.11 Not run here, and what to look at first
+
+Not run on the user's machine or with a real llama-server reading the reference. The
+reference is about 14,800 words, some 20,000 tokens: read whole the first time a
+character's Learn conversation is asked something -- seconds on the RTX 5090, minutes on
+the Intel GPU, with *Reading the conversation…* and how far -- and from the cache after.
+If an answer gets a label or a number wrong, the reference's section on it is the first
+thing to look at, then whether the log says the guide could not be read; if a question is
+refused for its size, the log's *a Learn question* line has the counts; if the thread is
+read again whole after a question, the log's cache line for that reply, and
+llama-server.log's *cache state* lines (docs/07 §74).

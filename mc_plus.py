@@ -203,6 +203,17 @@ def threads_of(character) -> list:
             if name.startswith(prefix) and value.get("on")]
 
 
+def _learn(key) -> bool:
+    """Whether ``key`` is a character's Learn conversation, which is never a Conversation+
+    thread: no macro runs in it and no @ name reads anything (:mod:`mc_plus_learn`)."""
+    try:
+        import mc_plus_learn
+
+        return mc_plus_learn.is_learn(key)
+    except Exception:
+        return False
+
+
 def is_plus(key) -> bool:
     try:
         return bool(key is not None and key.valid and state(key)["on"])
@@ -217,6 +228,10 @@ def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_
     written, so a reply streaming meanwhile still saves (the emotions' rule)."""
     import mc_plus_macros
 
+    if _learn(key):
+        import mc_plus_learn
+
+        raise ValueError(mc_plus_learn.NOT_PLUS)
     if pin is not None and pin and mc_plus_macros.get(pin) is None:
         raise ValueError("There is no macro called @" + str(pin).lstrip("@") + ".")
     if batch_size is not None:
@@ -286,7 +301,7 @@ def adopt(key, text, *, asked: bool = False) -> bool:
     Never fails a message: a thread that cannot be turned on is answered as it is.
     """
     try:
-        if key is None or not key.valid:
+        if key is None or not key.valid or _learn(key):
             return False
         settings = state(key)
         if settings["on"]:
@@ -622,7 +637,7 @@ def becomes_plus(key, text, *, asked: bool = False) -> bool:
     """Whether a thread is Conversation+, or is made one by this message
     (:func:`adopt`), changing nothing."""
     try:
-        if key is None or not key.valid:
+        if key is None or not key.valid or _learn(key):
             return False
         settings = state(key)
         return bool(settings["on"] or mentions(text) or (asked and not settings["kept_off"]))

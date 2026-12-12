@@ -1747,8 +1747,18 @@ def loaded_html() -> str:
         ram = int(mc_llm_runtime.registry.host_ram_bytes() or 0)
     except Exception:
         ram = 0
-    if ram:
-        rows.append(("System RAM", f"LLM · {ui.gigabytes(ram)}"))
+    # llama-server's copies of conversations it set aside for another, kept in system RAM
+    # to come back to (mc_llm_prompt_ram), as its log last said.
+    try:
+        reader = getattr(mc_llm_runtime.runtime, "prompt_cache_bytes", None)
+        kept = int(reader() or 0) if callable(reader) else 0
+    except Exception:
+        kept = 0
+    held = [f"LLM · {ui.gigabytes(ram)}"] if ram else []
+    if kept > 0:
+        held.append(f"conversations kept by llama-server · {ui.gigabytes(kept)}")
+    if held:
+        rows.append(("System RAM", ", ".join(held)))
     waiting = str(getattr(mc_llm_runtime.runtime, "waiting", "") or "")
     body = "".join(f'<div class="mc-llm-setup-loaded-row"><span class="mc-llm-setup-loaded-where">'
                    f'{ui.escape(where)}</span><span class="mc-llm-setup-loaded-what">'

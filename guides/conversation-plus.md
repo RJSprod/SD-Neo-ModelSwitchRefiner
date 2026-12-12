@@ -317,6 +317,15 @@ video. Attach one, and its settings come along.
 - **Aa**, beside the paperclip, sets the size of the messages and of what you
   type, for Conversation+ alone.
 
+## Asking about Conversation+
+
+- **Ask about this**, at the foot of this guide, opens a chat about Conversation+
+  with the character you are talking to.
+- It answers in its own voice, from a longer guide, and knows your macros by
+  name. Nothing is made there, and it takes words only.
+- **‹ Back to** returns you to your thread, as you left it.
+- **Start over** empties that chat, after a second press.
+
 ## What the waiting messages mean
 
 - *Checking whether to make something…*: the model is asked once more whether you
@@ -357,6 +366,11 @@ WanGP.
 ### My LoRA schedule ran as one strength.
 
 Update both ModelSwitchRefiner and Mini Paint NEO, then restart Forge.
+
+### The Learn chat says my question does not fit.
+
+Its longer guide needs room in the model's memory. Give the model a larger context
+in LLM Studio → **Setup**, then ask again.
 
 ### The model changed a setting I didn't want changed.
 

@@ -74,7 +74,8 @@ const box = document.getElementById('box');
 box.addEventListener('keypress', (event) => {{ if (event.key === 'Enter') window.sent.keypress += 1; }});
 box.addEventListener('keydown', (event) => {{ if (event.key === 'Enter') window.sent.keydown += 1; }});
 mcMedia.attach(box, {{whose: () => window.whose,
-                     chosen: (item, again) => window.chosen.push([item.name, again])}});
+                     chosen: (item, again) => window.chosen.push([item.name, again]),
+                     quiet: () => !!window.quiet}});
 // And one that comes after the list's, in the same phase: a key the list takes is
 // the list's alone.
 box.addEventListener('keydown', (event) => {{ if (event.key === 'Enter') window.sent.capture += 1; }}, true);
@@ -392,6 +393,21 @@ class TestTheList:
         page_.wait_for_timeout(300)
         assert [row["name"] for row in listed(page_)["rows"]] == ["@image.1"], \
             "the list keeps the thread it is on"
+
+    def test_a_quiet_box_opens_no_list_and_asks_nothing(self, page):
+        """Conversation+'s room in Learn's conversation (mc_plus_learn): an @ name there
+        is a word asked about, so no list of the thread's pictures opens."""
+        page_, served, _kept = page
+        thread_with([user("a picture", still((5, 120, 200)))])
+        page_.evaluate("window.quiet = true")
+        type_in(page_, "#box", "@media")
+        page_.wait_for_timeout(250)
+        assert shut(page_)
+        assert not [path for _method, path, _key in served.asked if path.endswith("/media")]
+
+        page_.evaluate("window.quiet = false")
+        page_.keyboard.type(".")
+        assert [row["name"] for row in listed(page_)["rows"]] == ["@image.1"]
 
     def test_a_thread_with_nothing_in_it_says_so(self, page):
         page_, served, _kept = page

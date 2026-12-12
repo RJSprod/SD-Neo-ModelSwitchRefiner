@@ -5077,6 +5077,17 @@ did. [docs/28](docs/28-conversation-plus.md) has the whole of it.
 **Learn**, beside **New thread** in Conversation+, has all of it in plain words: a
 short guide with a box to find a topic, and answers to common questions.
 
+**Ask about this** (2026-12-12), at the foot of Learn, opens a conversation with the
+character you are talking to, about Conversation+ alone: they answer in their own voice
+from a detailed guide written for the model -- far longer than the one you read -- and know
+your macros by name. It takes words only and makes nothing: an `@` name there is a word to
+ask about. No list of threads shows it. **‹ Back to** your thread returns to where you were,
+and **Start over** empties it. It is never saved to disk: llama-server keeps the
+conversation you left in system RAM and picks it up from there when you return (*Your
+conversations in system RAM*, below). A question that would not fit the model's context
+with the guide is refused at Send, saying how many tokens it needs; give the model a larger
+context in Setup ([docs/28 §43](docs/28-conversation-plus.md)).
+
 **A very short tutorial**
 
 1. **Make a macro.** Load Krea 2 or MOSS-Image on **Txt2Img** and set the tab
@@ -7364,6 +7375,29 @@ If a turn still reads the last reply again, llama-server's log says how far
 each prompt matched (`checking sim`). The first thing to look at is whether the
 replies begin with a space or a new line: the template trims a past reply, so
 the match would then stop where the reply begins rather than where it ends.
+
+### Your conversations in system RAM
+
+When a reply takes the warm cache another conversation was using, llama-server copies
+that conversation into system RAM first, and a later reply that continues it picks it up
+from there instead of reading it again (llama.cpp b13007's own prompt cache, up to 8 GiB).
+That is how a question in Learn's conversation, or in another thread, leaves your thread as
+it was. Qwen4's copy is about 0.7 GB for a 50,000-token thread.
+
+- **Room for a long context.** A model started with a required context of 131,072 tokens or
+  more gets room for one conversation at its whole length and Learn's beside it -- never less
+  than llama.cpp's 8 GiB and never more than a sixth of your RAM -- and the console says so
+  (`llama-server may keep up to 17.2 GB of conversations in system RAM`). It is a ceiling, not
+  memory taken: llama-server lets the oldest copy go when it is full.
+- **Said after every reply.** `model_chain.log` says how much of the reply's prompt came from
+  llama-server's cache and what its copies take now (`the reply's prompt was 41,230 tokens,
+  41,180 of them (100%) from llama-server's cache; it keeps 1.4 GB of conversations in system
+  RAM`), and Setup's **Loaded now** shows the copies beside the model's own RAM.
+- **Not counted elsewhere.** Starting and stopping the model is decided as before, and a model
+  on the card is never stopped for its copies.
+
+[docs/07 §74](docs/07-llm-studio.md) has the rest, and the one case where a thread is still
+read again.
 
 ### A conversation's cache across a restart
 
