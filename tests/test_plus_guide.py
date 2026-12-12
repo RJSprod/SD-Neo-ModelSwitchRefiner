@@ -206,7 +206,9 @@ class TestWhatTheGuideSays:
             assert not re.search(pattern, GUIDE), pattern
 
     def test_it_is_short_enough_to_read(self):
-        assert len(GUIDE.split()) < 3000
+        # Room for a section each of what round 106 added (2026-12-12: "make sure you have
+        # sections in the learn guides for all this").
+        assert len(GUIDE.split()) < 3300
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""
@@ -292,9 +294,26 @@ class TestLorasAttachmentsAndPaste:
                       "card's Preferred weight, else 0.5", "until you name the macro again",
                       "else the last Forge macro run", "A LoRA for another model is refused",
                       "`@krea.photo.update` alone", "The status line says so",
-                      "`@object.info.attach.photo.png`", "It is not sent again",
-                      "**Paste** pictures or a video", "### My @forge.lora was refused."):
+                      "`@object.info.attach.photo.png`", "never sends the picture again",
+                      "**Paste** pictures or a video", "### My @forge.lora was refused.",
+                      "## Pasting into the box", "## Settings of a picture you attached",
+                      "`@object.info.attach.`", "`pasted-143502.png`", "only the video is taken",
+                      "LLM Studio's box takes one picture", "### @krea.photo.update saved nothing.",
+                      "Send it alone"):
             assert words in FLAT, words
+
+    def test_what_it_says_a_paste_and_an_update_do_is_what_they_do(self):
+        shell = decoded(ROOT / "javascript" / "forge_assistant.js")
+        studio = decoded(ROOT / "javascript" / "llm_studio.js")
+        # A pasted picture's name, a video alone, one picture in LLM Studio's box.
+        assert '"pasted-" + stamp' in shell
+        for source in (shell, studio):
+            assert "A video goes alone in its message, so only the video was taken." in source
+        assert "the first one you pasted is attached" in studio
+        # An update among other words is refused; one that has nothing to save says so.
+        assert "send it alone in its message" in decoded(ROOT / "mc_llm_conversation_ops.py")
+        source = decoded(ROOT / "mc_plus_loras.py")
+        assert "so there is nothing to save" in source and "there are none to save into it" in source
 
     def test_the_names_it_gives_are_ones_a_message_is_read_by(self):
         import mc_plus_attached as attached

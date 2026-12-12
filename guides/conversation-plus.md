@@ -172,7 +172,6 @@ Each macro that runs is a card under the reply.
 ## Pictures and videos in your message
 
 - **Paperclip:** pick one or several pictures (up to 8 a message), or one video.
-- **Paste** pictures or a video into the box. Words pasted with them stay.
 - **Hold** a picture or video in the chat for half a second, or right-click it,
   to attach it. It gets an outline. Hold it again to take it off.
 - Each picture you attach has its own **✕** to take it off.
@@ -182,6 +181,19 @@ Each macro that runs is a card under the reply.
 - Every picture has a number, like `@image.3`. Type it to send that picture.
 - A video goes on its own, never with pictures.
 - A picture a macro made brings its prompt along.
+
+## Pasting into the box
+
+- **Paste** pictures or a video into the box, as if you had attached them.
+- It works here, in the Forge Assistant's panel, in the WanGP studio and in LLM
+  Studio.
+- Words you paste with them stay in the box. A file's own name pasted beside it
+  doesn't.
+- A screenshot, or a picture copied from a page, is named by the time you pasted it,
+  like `pasted-143502.png`.
+- A video goes on its own and opens the trimmer. Paste pictures with it, and only the
+  video is taken.
+- LLM Studio's box takes one picture. Paste more, and the first one goes.
 
 ## Wildcards in your message
 
@@ -238,11 +250,25 @@ the folder in Settings → **Model Chain: Objects**. Type `@object.` for a list 
 - A WanGP video's settings work the same way, read by Mini Paint NEO.
 - `@object.wildcard.colors.txt` puts one line of that file from the **Wildcards**
   folder where it stands.
-- `@object.info.attach.photo.png` reads the Forge or WanGP settings of a picture or
-  video you attached in this thread. It is not sent again.
 - The model never sees a list of your objects, and can't search them.
 - **Text files**, **Pictures** and **Videos** can each be switched off in Settings.
 - One message's objects may take a share of the context window. It starts at 25%.
+
+## Settings of a picture you attached
+
+A picture made in Forge keeps its settings inside it, and so does a WanGP picture or
+video. Attach one, and its settings come along.
+
+- Type `@object.info.attach.` for what you attached in this thread, each with a small
+  copy. Each says whether it holds Forge's settings, WanGP's, or none.
+- `@object.info.attach.photo.png` makes its settings a macro for this thread, as
+  `@object.info` does for a file of your folder.
+- Ask about them in plain words: "show me the prompt from
+  `@object.info.attach.photo.png`".
+- Naming it never sends the picture again. Its settings are kept once, and this is
+  their only copy.
+- Only what you attached is listed, never a reply's pictures.
+- A picture with no settings is refused, and the sentence says so.
 
 ## Videos
 
@@ -353,6 +379,12 @@ the same way if one of them goes later.
 
 The sentence says why: no LoRA of that name, one for another model, or no Forge
 macro to add it to.
+
+### @krea.photo.update saved nothing.
+
+Send it alone: with other words, it is refused. It saves once the macro has run in
+this thread, or once you have added LoRAs to it here. A WanGP macro takes no Forge
+LoRAs.
 
 ### A WanGP macro won't save or run.
 

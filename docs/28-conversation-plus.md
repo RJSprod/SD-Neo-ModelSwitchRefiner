@@ -2683,8 +2683,12 @@ video keeps the name it came with, none included: the trimmer names a nameless o
 node), the live paste on a real Gradio 4.40 page on both bundles
 (`tests/test_llm_studio_paste_live.py`, which skips without `MC_GRADIO_PYTHON`: a picture
 pasted through headless Chromium's own clipboard arrives as a trusted paste named
-`image.png`), one more in `tests/test_llm_video_api.py`, and three in
-`tests/test_plus_guide.py` for Learn's new sections.
+`image.png`), one more in `tests/test_llm_video_api.py`, and four in
+`tests/test_plus_guide.py` for Learn's sections *LoRAs in your message*, *Saving LoRAs into a
+macro*, *Pasting into the box* and *Settings of a picture you attached*, and its question
+*@krea.photo.update saved nothing* (2026-12-12: "make sure you have sections in the learn
+guides for all this"; the guide may run to 3,300 words for them). Twelve mutations of the
+guide and of the sentences it quotes from the code each fail one.
 
 Every check was put to the mutation that must break it: 120 on the server's side, each
 failing a test -- 34 only once a test was written for each, and two that changed nothing
