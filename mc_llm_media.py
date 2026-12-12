@@ -150,6 +150,16 @@ def _records(message) -> list:
                       if isinstance(entry, dict) and entry.get("path")]
 
 
+def records_in(message) -> list:
+    """Every picture or video a message of yours carries, first to last."""
+    return _records(message)
+
+
+def record_is_video(record: str) -> bool:
+    """Whether a picture a message carries (:func:`records_in`) is a video's sheet."""
+    return _meta(record) is not None
+
+
 def _meta(record: str) -> dict | None:
     if not record:
         return None
@@ -271,12 +281,10 @@ OUTPUT_RECORD = re.compile(r"^plus:(j[0-9a-f]{16}):(\d{1,3})$")
 
 def made_by(key, kind: str, number: int) -> dict | None:
     """What made ``@kind.number`` of ``key``'s thread when a macro did: ``{word, macro,
-    prompt, size, seed}`` -- the prompt the model wrote for it as it ran, never the macro's
-    literals, which are the macro's and not the model's (2026-12-10: "when an image is
-    attached, so should be its prompt llm used to create it (not the literals)"); and
-    since 2026-12-12 the size and seed it was made at, where its run says them ("the
-    ability to read content from a particular image"). ``None`` for a picture of yours,
-    or one whose job is no longer kept."""
+    prompt}`` -- the prompt the model wrote for it as it ran, never the macro's literals,
+    which are the macro's and not the model's (2026-12-10: "when an image is attached,
+    so should be its prompt llm used to create it (not the literals)"). ``None`` for a
+    picture of yours, or one whose job is no longer kept."""
     try:
         import mc_plus_jobs
     except Exception:
@@ -289,18 +297,8 @@ def made_by(key, kind: str, number: int) -> dict | None:
         prompt = str((job or {}).get("prompt") or "").strip()
         if not prompt:
             continue
-        made = {"word": f"@{kind}.{int(number)}", "macro": str(job.get("macro") or ""),
+        return {"word": f"@{kind}.{int(number)}", "macro": str(job.get("macro") or ""),
                 "prompt": prompt}
-        outputs = job.get("outputs") or []
-        index = int(match.group(2))
-        output = outputs[index - 1] if 1 <= index <= len(outputs) and isinstance(outputs[index - 1], dict) else {}
-        width, height = output.get("width"), output.get("height")
-        if isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
-            made["size"] = f"{width}x{height}"
-        seed = output.get("seed")
-        if isinstance(seed, int) and not isinstance(seed, bool) and seed >= 0:
-            made["seed"] = seed
-        return made
     return None
 
 
@@ -315,11 +313,7 @@ def made_line(made) -> str:
     word = str(made.get("word") or "").strip() or "This picture"
     macro = str(made.get("macro") or "").strip()
     by = f" by @{macro}" if macro else " by a macro"
-    size = str(made.get("size") or "").strip()
-    seed = made.get("seed")
-    at = (f" at {size}" if size else "") + (
-        f", seed {seed}," if isinstance(seed, int) and not isinstance(seed, bool) else "")
-    return f"[{word} was made{by}{at} from this prompt: {prompt}]"
+    return f"[{word} was made{by} from this prompt: {prompt}]"
 
 
 def made_lines(message) -> list:

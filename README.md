@@ -5165,7 +5165,8 @@ rest is the snapshot's.
 **Literals** (2026-12-10). A Forge macro has a **Positive Literal** and a
 **Negative Literal** in its editor, as Txt2Img has under its prompt. The Positive
 Literal goes in front of the prompt the model writes and the Negative Literal after
-it, exactly as written: the model never sees them and cannot leave them out. Put a
+it, exactly as written: the model is told them only when a message asks about them,
+and cannot leave them out. Put a
 LoRA's trigger words there, or a `__wildcard__`, which the Wildcards engine
 draws for every picture (*Wildcards*). The Negative Literal is not Forge's Negative Prompt: it goes
 after the prompt, as the box of that name does. A snapshot starts them from what
@@ -5224,11 +5225,14 @@ ignored, and a name ends at a space, a mark or a sentence's full stop.
   VAE/TE modules, its LoRAs, the Settings page's infotext settings -- for MOSS-Image or
   Krea 2 alone, Txt2Img's unless it was an Img2Img edit; its wildcards go to the macro's
   Negative Literal to be drawn again. A WanGP video's is read by Mini Paint NEO
-  (`snapshot_of_file`, its bridge 1.23.0). Every run has a new seed, a video's macro's
-  too -- something like the original -- unless a call fixes one: the model is told the
-  seed the original was made with (*It was made with seed 42: a call that gives
-  seed="42" makes it with that seed.*), for when you want it. Until 2026-12-12 a WanGP
-  video's macro ran at the video's own seed. A checkpoint, VAE/TE module or LoRA it names that this Forge
+  (`snapshot_of_file`, its bridge 1.23.0). The model is told its prompt, as typed and
+  without its LoRA tags, and how to call it; every other setting stays with the macro,
+  and the model is told one only when a message asks about it (2026-12-12: "A prompt,
+  text, raw, should be seen ... But that's the only thing that gets seen by default").
+  Called with no prompt it makes another from its own, so "make another one of these"
+  is enough. Every run has a new seed, a video's macro's too -- something like the
+  original -- unless a call fixes one: `seed="@image.N"` of the picture is the seed it
+  was made with. Until 2026-12-12 a WanGP video's macro ran at the video's own seed. A checkpoint, VAE/TE module or LoRA it names that this Forge
   (or WanGP) does not have refuses the message at Send, naming it, and a run whose
   checkpoint, module or LoRA has gone since fails with the same sentence.
 - **`@object.wildcard.FILE.txt`** is a line of the Wildcards folder's `FILE.txt`, drawn
@@ -5265,9 +5269,10 @@ JPEG's or WebP's EXIF comment, WanGP's settings in a PNG's `comment` or a video'
 container -- and kept apart by their digest, so the picture goes to the model once, as
 the message's own, and an earlier one is never sent again: the macro is the only copy of
 its settings. Type `@object.info.attach.` for the list, with a small copy of each and the
-settings it holds (*Its Forge settings*, *Its WanGP settings*, *Holds no settings*). The
-model is told the seed it was made with, as for `@object.info`, and `seed="@image.N"` of
-it runs at that seed. One with no settings, a name the thread has not, or settings that name a checkpoint, module or
+settings it holds (*Its Forge settings*, *Its WanGP settings*, *Holds no settings*).
+Attaching it tells the model nothing of them; named, the model is told its prompt alone,
+as for `@object.info`, and a setting only when you ask about it, and `seed="@image.N"` of
+it runs at the seed it was made with. One with no settings, a name the thread has not, or settings that name a checkpoint, module or
 LoRA this Forge or WanGP lacks refuses the message at Send, as `@object.info` does
 ([docs/28 §40](docs/28-conversation-plus.md)).
 
@@ -5361,14 +5366,26 @@ and written again, and the card says the macro ran as it has it. The card says
 what a run changed (*Changed: steps 40 · sampler DPM++ 2M*), and **Again** keeps
 it while the setting stays ticked. The size and the seed are on a line of their
 own under it (*1344×768 · 16:9 · seed 2210483*). When a message names a macro (or
-it is pinned), the model is told what it may change and what it may not, with the
-values (2026-12-12: "I want the model to know what it can and cannot edit"): the
+it is pinned), the model is told what it may change and what it may not, by name
+alone (2026-12-12: "I want the model to know what it can and cannot edit"): the
 ticked settings, then the main ones that are locked -- the size, seed, steps, CFG,
 sampler, schedule, denoising strength and negative prompt; a WanGP macro's steps,
-guidance and frames -- with theirs, the rest counted (*Locked, as they are now:
-steps=30; sampler="Euler"; and 2 more.*), and that only you can unlock one, by
-ticking it. Asked for a locked one, it says so and leaves it out of its call. The
-system prompt says once that every setting a macro's entry does not list is locked.
+guidance and frames -- the rest counted (*Locked: steps, sampler, and 2 more.*), and
+that only you can unlock one, by ticking it. Asked for a locked one, it says so and
+leaves it out of its call. The system prompt says once that every setting a macro's
+entry does not list is locked.
+
+**A value only when asked** (2026-12-12: "I don't want the model to store any of its
+settings or data in our cache if it's not requested to be changed or read"; "A prompt,
+text, raw, should be seen ... But that's the only thing that gets seen by default").
+No setting's value goes to the model unless the message's words ask about it -- a seed;
+a size ("bigger", "16:9", "1920x1080"); steps, the sampler, the schedule, CFG or
+guidance, denoising, frames, the negative prompt; LoRAs; literals; the checkpoint or
+VAE; or "settings", "info" or "metadata" for them all -- and then for that request
+alone, after your message and never saved with it (*As the user asked, as they are
+now: seed=1234 (fixed in this conversation).*), so llama-server's cache of the
+conversation is left as it was. A name written with an `@` asks nothing. A picture's
+prompt is the one thing the model sees of its settings by default.
 
 **Sizes** (2026-12-12: "the resolution needs to be based on what the generator
 deeme acceptable ... from that list of allowable, our LLM should be left to
@@ -5386,9 +5403,11 @@ macro's, the sizes of its list WanGP itself calls recommended. The macro's edito
 lists them under **Sizes it may choose**, each with a tick, all ticked at first;
 untick one to keep the model off it, and every one to keep the macro's size. The
 model is told the ticked ones by area and picks by what you ask -- bigger,
-smaller, wider, taller, portrait, 16:9 -- from the size the macro made last here,
-which the line after its call says; given numbers ("1920x1080"), it may write
-them. A size the generator cannot make runs at the nearest one it can, and the
+smaller, wider, taller, portrait, 16:9 -- from the size it is at now, which a message
+that asks about a size is told for that request alone: a macro it names gives its own
+and its newest run's here, else the newest picture's or video's, or each one the
+message names (*[The newest, @image.7 by @krea.portrait, was made at 1344x768
+(16:9).]*); given numbers ("1920x1080"), it may write them. A size the generator cannot make runs at the nearest one it can, and the
 card says so (*1000x777 is not a size Forge's sliders take (64 to 4096, in steps
 of 64): it ran at 1024x768.*); WanGP's nearest is found as WanGP finds it, the
 nearest group of its list, then shape, then area. A size set by hand in the editor
@@ -5400,9 +5419,11 @@ own size ([docs/28 §49](docs/28-conversation-plus.md)).
 the ability to fix or set a seed instead if random"). Every run's seed is drawn by
 Conversation+ (0 to 999999999, which Forge and WanGP both take) and recorded, until a
 seed is fixed: each picture and video keeps its own -- a batch's one more each -- and
-the card and the line the model reads after its call say them. The model fixes one
-when you ask, or when you want a picture's look kept, with `seed="same"` (this
-macro's last seed in the thread), `seed="@image.3"` (that picture's) or a number. A
+the card says them; the line the model reads after its call says neither the size nor
+the seed, and one a reply kept before that said them is read without them. The model
+fixes one when you ask, or when you want a picture's look kept, with `seed="same"`
+(this macro's last seed in the thread), `seed="@image.3"` or `seed="@video.2"` (that
+picture's or video's) or a number. A
 fixed seed stays for every later run of that macro in the thread -- "(fixed)" on its
 card -- until a call gives `seed="new"` (or "random"), which goes back to a new one
 each run there; a branch keeps the thread's fixed seeds. A seed asked for that cannot
@@ -5417,10 +5438,9 @@ conversation; @krea.dog 77, the macro's own. Every other macro draws a new seed 
 run.]*); a macro the message names says its own in its guide, and no other message is
 told, so llama-server's cache of the conversation is left as it was. `seed="@image.3"`
 of a picture of yours reads the seed the settings it carried say -- an
-`@object.info.attach` one's, or an `@object.info` one's -- and a picture a macro made
-goes to the model with its size and seed beside its prompt (*[@image.3 was made by
-@krea.cat at 1344x768, seed 2210483, from this prompt: ...]*) ([docs/28
-§55](docs/28-conversation-plus.md)).
+`@object.info.attach` one's, or an `@object.info` one's -- and a message that asks about
+a seed is also told the seeds its pictures were made with, else the newest's (*[Seeds
+they were made with: @image.3 2210483.]*) ([docs/28 §55](docs/28-conversation-plus.md)).
 
 **The Last line** (2026-12-12: "lets find a way to just have a last media
 resolution printed in the learn menu, like an extra row in the top bar"). Under

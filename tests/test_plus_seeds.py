@@ -425,9 +425,12 @@ class TestAFixedSeedStays:
             1234, True, "", True)
         assert later["ran"]["seed_here"] is True
         assert mc_plus.fixed_seed(key, record["id"]) == 1234
-        # The line the model reads after the call says it is fixed; a drawn one says nothing.
-        assert mc_plus.run_words(later) == ", seed 1234 (fixed)"
-        assert mc_plus.run_words(dict(later, seed_fixed=False)) == ", seed 1234"
+        # The line the model reads back after the call says nothing of its seed (2026-12-12:
+        # "If I don't ever ask about the seed, the model should never put it into the
+        # history of my conversation"); a message that asks about one is told it is fixed.
+        line = mc_plus.result_line(later)
+        assert line.startswith("[@image.") and "1234" not in line and "seed" not in line
+        assert "@krea.cat 1234, fixed in this conversation" in mc_plus.seeds_line(key)
 
     def test_same_fixes_the_seed_the_macro_last_drew(self, key, monkeypatch, drawn):
         Forge(monkeypatch)
@@ -576,21 +579,29 @@ class TestAFixedSeedStays:
     def test_the_model_is_told_how_and_the_seed_its_thread_has(self, key):
         record = macro("krea.cat", sheet=SHEET, guide="Describe the cat.")
         note = mc_plus.plus_note(key)
-        assert ('seed="same" fixes the seed the macro last used here, seed="@image.N" the seed that '
-                "picture was made with, and a number that number. A fixed seed stays for every later "
-                'run of that macro in this conversation, until a call gives seed="new"') in note
-        # Its settings, as they go with a message that names it, say the thread's seed.
-        assert "seed=a new one each run" in mc_plus.settings_lines(record, key)[0]
+        assert ('seed="same" fixes the seed the macro last used here, seed="@image.N" or '
+                '"@video.N" the seed that picture or video was made with, and a number that number. '
+                "A fixed seed stays for every later run of that macro in this conversation, until a "
+                'call gives seed="new"') in note
+
+        def said(found):
+            # Its settings, as they go with a message that names it and asks about its seed.
+            return "\n".join(mc_plus.settings_lines(found, key, asked=mc_plus.asked_in("its seed?")))
+
+        assert "seed=a new one each run" in said(record)
         mc_plus.fix_seed(key, record["id"], 1234)
-        assert "seed=1234 (fixed in this conversation)" in mc_plus.settings_lines(record, key)[0]
+        assert "seed=1234 (fixed in this conversation)" in said(record)
+        # Only a message that asks about a seed is told the thread's (2026-12-12).
         found = mc_plus.decide(key, [message("user", "@krea.cat a cat")], "send")
+        assert "1234" not in found["guides"] and "seed=" not in found["guides"]
+        found = mc_plus.decide(key, [message("user", "@krea.cat a cat, which seed is it on?")], "send")
         assert "seed=1234 (fixed in this conversation)" in found["guides"]
         mc_plus.fix_seed(key, record["id"], -1)
-        assert "seed=a new one each run" in mc_plus.settings_lines(record, key)[0]
+        assert "seed=a new one each run" in said(record)
         # Unticked, its seed is the macro's own, whatever the thread fixed.
         mc_plus.fix_seed(key, record["id"], 1234)
         macros.update(record["id"], {"editable": ["size", "seed", "steps"]})
-        assert "seed=1234 (fixed in this conversation)" in mc_plus.settings_lines(macros.get("krea.cat"), key)[0]
+        assert "seed=1234 (fixed in this conversation)" in said(macros.get("krea.cat"))
         macros.update(record["id"], {"editable": ["size", "steps"]})
         assert mc_plus._fixed_here(key, macros.get("krea.cat")) is None
         # Without a thread, the macro's own way.

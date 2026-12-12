@@ -2388,7 +2388,9 @@ page's infotext settings at the picture's values (`options_now`, each read as it
 kind), the reference settings, and the prompt's wildcards moved to the Negative Literal
 to be drawn again (`take_wildcards`). A Txt2Img one may be given a picture, which
 ImageStitch takes as a reference. The model is told where it was made, its prompt as
-typed, its wildcards, its literal, its LoRAs and how to call it.
+typed, its wildcards, its literal, its LoRAs and how to call it. (Since §55 it is told
+where it was made, its prompt as typed and how to call it, and any other setting only
+with a message that asks about it; called with no prompt, it runs its own.)
 
 **A WanGP video** (or a picture with no Forge infotext): Mini Paint NEO's
 `snapshot_of_file(path)` (bridge 1.23.0) reads it with WanGP's own reader over the
@@ -3243,7 +3245,8 @@ Generate's values, WanGP's `resolution`), the picture's shape at the macro's are
 sized by its picture. Generate and WanGP are handed `{width, height}` alone (`_sides`).
 The result line the model reads says ` at 1344x768 (16:9)` and, where the run is not at
 the size asked, `not the 1000x777 asked` (`run_words`), so the next "bigger" starts from
-what was made.
+what was made. (Since §55 the result line says no size: a message that asks about a size
+is told it for that request alone, and `run_words` is gone.)
 
 ## 50. Seeds: chosen, recorded, kept when asked (2026-12-12)
 
@@ -3270,7 +3273,8 @@ and one more for each picture after the first, as Forge counts a batch's; every 
 WanGP run says the run's. The card's size-and-seed line says the seed, "(kept)" after one
 that was not drawn and why on pointing at it, and a batch's as a range; the result line
 says `, seed 2210483` or `, seeds 2210483 to 2210486`. (Since §54 a call's seed stays
-fixed for the thread, and the word is "(fixed)".) Size and seed are no longer in
+fixed for the thread, and the word is "(fixed)". Since §55 the result line says no seed:
+a message that asks about a seed is told the seeds, for that request alone.) Size and seed are no longer in
 *Changed:* or in the result line's `with ...`, being said there already.
 
 **Ticked on every macro.** Size and seed are ticked for the model on every new macro
@@ -3393,7 +3397,9 @@ that forgot did not. A fixed seed now stays, as a seed typed into Forge's own Se
   again.* A run's result line says ` (fixed)` after a fixed seed, and the settings that go
   with a message naming the macro say the thread's seed: `seed=1234 (fixed in this
   conversation)` (`settings_lines(record, key)`, through `guide_block`'s `key` from
-  `decide`). Nothing of it is in the system prompt's front, which the cache keeps.
+  `decide`). Nothing of it is in the system prompt's front, which the cache keeps. (Since
+  §55 the result line says no seed, and a value goes only to a message that asks about
+  it.)
 - **What the page says.** "(fixed)" after a fixed seed on the card and the Last line,
   where "(kept)" was, and in the editor's Seed row; pointing at it says why: *Its seed was
   fixed: the call asked for seed="same"*, *Its seed was fixed: the macro keeps it*, or *Its
@@ -3424,3 +3430,177 @@ Not run on the user's machine, or with a real model deciding when to fix a seed:
 model keeps writing `seed="same"` on every call, that is harmless; if pictures look alike
 when they should not, the card's "(fixed)" and the thread's `fixed_seeds` in
 `plus-threads.json` are the first things to look at.
+
+## 55. What the model is told of a setting: its name always, its value only when asked (2026-12-12)
+
+> "I need the LLM to be able to read the current seed of the macro if there's one set, or
+> to read the current seed of a info of an image i attached applied via attach . So I want
+> the model to know what it can and cannot edit, and the ability to read content from a
+> particular image."
+
+Then, of the first build, which told the model every value and kept a run's size and seed
+in the line its reply keeps:
+
+> "I don't want the model to store any of its settings or data in our cache if it's not
+> requested to be changed or read. So simply attaching an image that has info should not
+> cause its info to appear in our cache, only if I reference it ... make another one of
+> these with a random seed. Then the seed should be set randomly, but none of the other
+> data should be seen by the model. It should just be passed on to the temporary macro."
+
+> "A prompt, text, raw, should be seen ... But that's the only thing that gets seen by
+> default."
+
+So the model always knows what it may change and what it may not, by name; it is told a
+value only by a message that asks about that setting, for that request alone; and of a
+picture's or a video's settings it sees, by default, the prompt as typed.
+
+### 55.1 Names, always
+
+A named (or pinned) macro's guide says what it may change and how, then the main settings
+that are locked, by name, the rest counted (`mc_plus.settings_lines`):
+
+- *You may change its size and seed, only when the user asks: put the change in the call,
+  as <macro name="krea.cat" size="...">the prompt</macro>.*
+- *Locked: steps, sampler, and 2 more.* -- the main ones by the generator's keys
+  (`main_keys`, `FIRST_TICKS`: a Forge macro's size, steps, CFG, distilled CFG, sampler,
+  schedule, seed, denoising strength and negative prompt; a WanGP macro's size, seed,
+  steps, guidance, frames and negative prompt), else *Every other setting it has is locked
+  (N).* A ticked setting the model still cannot set (a WanGP size whose sizes WanGP has not
+  said) is in neither list.
+- *Only the user can change a locked setting, by ticking it in the macro's Settings list:
+  when they ask for one, say so and leave it out of the call.* (`LOCKED_WORDS`)
+
+The system prompt keeps what it said: each macro's settable names and its sizes by area
+(§49), and that a setting an entry does not list is locked.
+
+### 55.2 A value, only when asked
+
+`mc_plus.asked_in(text)` reads the message's words -- every name written with an `@`
+taken out first, so `@object.info.cat.png` or `@image.3` asks nothing -- for a seed; a
+size (*size*, *resolution*, *width*, *height*, *wider*, *bigger*, *portrait*, *square*,
+*aspect*, *megapixels*, `1920x1080`, `16:9`, …); steps; a sampler; a schedule; CFG or
+guidance; denoising; frames (*duration*, *longer*, *shorter*); the negative prompt; LoRAs;
+the checkpoint or VAE; literals (`ASKED_WORDS`, `ASKED_KEYS`). *Settings*, *info*,
+*infotext*, *parameters* or *metadata* ask about them all (`EVERY_SETTING`). Only then
+does a named macro's guide add, after its names:
+
+- *As the user asked, as they are now: seed=1234 (fixed in this conversation).* -- each
+  setting asked about as a call would write it (`setting_value`), a choice the model may
+  change with its choices, and for them all the main ones, the model and the VAE/TE, the
+  rest counted (`_asked_rows`). A size says the size the macro's newest run in the thread
+  was made at beside it when that is another (`_last_size`), and its sizes by area.
+- *Its LoRAs: realism at 0.8; detail at 0.4.* -- a Forge macro's with those the thread
+  added by `@forge.lora` put in (`data_lines`, `mc_plus_loras.layer`); *Its literals: in
+  front of the prompt you write, …; after it, ….*
+
+A guide goes with the request's copy of the message, as every guide always has
+(`decide`'s `guides`), never into the thread: the next message that asks nothing is told
+nothing more, and llama-server's cache of the conversation is left as it was -- a line put
+into an earlier message would make it read everything after that message again.
+
+### 55.3 Seeds and sizes the message asks about
+
+A message whose words ask about a seed is told the seeds in use (`seeds_line`): *[Seeds
+now: @krea.cat 1234, fixed in this conversation; @krea.dog 77, the macro's own; @krea.owl
+55, the macro's own, locked. Every other macro draws a new seed each run.]*, a macro whose
+guide goes with the message left to its guide. Then the seed each picture or video it
+names or carries was made with (`media_asked`: named, then its own, then its objects';
+`_seeds_made`, `mc_plus_jobs.media_seed`): *[Seeds they were made with: @image.3 2210483;
+@image.4 says none.]*, or, with none, the newest a macro made here, as the Last line takes
+it (`newest_made`): *[The newest, @image.7 by @krea.cat, was made with seed 11.]*
+
+A message whose words ask about a size is told, likewise, the size each picture or video it
+names or carries was made at, or, naming no macro, the newest's (`sizes_line`,
+`mc_plus_jobs.media_size`): *[The newest, @image.7 by @krea.portrait, was made at 1344x768
+(16:9).]* -- so "bigger" still has a size to start from, now that the line after a call
+says none. A macro's run says the size it ran at; a picture of yours the size the settings
+it carried say (`own_size`, `mc_plus_attached.size_of_kept`: Forge's `Size`, WanGP's
+`resolution`), an `@object.info` one's its macro's, never its kept copy's pixels, which are
+made smaller; one that says nothing *says none*.
+
+### 55.4 The line a reply keeps
+
+A run's result line says what it made and by which macro, and a change other than the size
+and the seed: *[@image.7 made by @krea.portrait]*, *[@image.5 to @image.12 made by
+@krea.portrait with steps=40]* (`result_line`; `run_words` is gone). Replies kept since
+§49 said *at 1344x768 (16:9), seed 2210483 (fixed)* in theirs: every prompt the thread
+builds reads them without (`without_specs`, `SPECS_SAID`, in `_as_sent` after
+`drawn_history`; Conversation+ threads and replies alone), and the thread file keeps what
+was saved. Round 99's line for a picture a macro made that goes with your message is as
+it was: *[@image.3 was made by @krea.cat from this prompt: …]*.
+
+### 55.5 A picture's settings as a macro: its prompt
+
+`@object.info.FILE` and `@object.info.attach.NAME` (§37, §40) tell the model where the
+picture was made, its prompt as typed -- a Forge picture's without its LoRA tags (Forge's
+own reading takes them out), with the wildcards moved to the Negative Literal named apart --
+and how to call it (`_forge_about`, and WanGP's lines in `_wangp_macro`):
+
+> Made on Txt2Img with Krea 2.
+> Its prompt: a red cat
+> Its wildcards, drawn anew for every picture, are put after the prompt you write: \_\_pose\_\_
+> Call it as <macro name="object.info.cat.png">the prompt</macro>. Given a picture as picture="@image.N", it uses it as a reference.
+> Called with no prompt, as <macro name="object.info.cat.png"/>, it makes another from its own prompt.
+
+No checkpoint, size, LoRAs, literals or seed: those go with a message that asks about them.
+The macro keeps that prompt (`macros.temporary(own_prompt=)`, `prompt.own`), and a call
+with no words runs it (`mc_plus_jobs.create`), unless the call was added from your own
+words: so "make another one of these with a random seed" runs the picture's own prompt at a
+new seed, and nothing else of its settings reaches the model. A WanGP video's macro draws a
+new seed each run too, as a picture's does (`seed_of`); until now it ran at the video's own.
+Attaching a picture with settings tells the model nothing of them (§40) until
+`@object.info.attach.NAME` names it.
+
+`seed="@video.N"` reads the seed a video was made with, as `@image.N` reads a picture's
+(`read_seed`, `_resolve_seed`, `media_seed`); the seed a picture of yours says is read on
+the server (`own_seed`, `seed_of_kept`, `seed_in`), never put into the conversation.
+
+### 55.6 Checks
+
+`tests/test_plus_read_settings.py` (112 tests, new): what a macro may and may not change,
+by name, the main locked ones by WanGP's words too, the rest counted, and the system
+prompt's one sentence on what is locked; what a message asks -- each setting by its words,
+"settings" and "info" for them all, `@` names asking nothing, *seedy* and *reseed* not a
+seed; the values asked for, each as it runs now, a size with its sizes by area and its
+newest run's size where that is another, them all with the model and the VAE/TE by their
+files' names, the LoRAs with the thread's and the literals; through `decide`: a message
+about a seed, a size or neither, naming a macro or not, a fixed prompt answered without the
+model; the seeds now, a macro's own and locked ones, a WanGP macro's and an object's macro
+fixed here, a guided macro left to its guide; the seeds and the sizes they were made with
+and at, those named or carried -- named, then its own, then its objects', once each -- or
+the newest by when it ended, a run with no size saying none; the line a reply keeps and
+old ones read without their size and seed, only in a Conversation+ thread and only in its
+replies; the seed and the size a picture of yours says, by the settings it carried or its
+macro's, never another picture's, a kept file gone or a key glued to another word saying
+none; a video's seed; making another from its own prompt, a call with words running
+those, one added from your words running yours. `tests/test_plus_read_settings_conversation.py`
+(5, new): end to end, a seed and a size told once and never kept; a reply kept before
+read without its size and seed, the thread keeping them; an attached picture's prompt
+alone, its seed when asked; "another one of these" at a new seed.
+
+Translated, none loosened: the note's tests read the system prompt without the objects
+note; a macro's guide says no value unless asked; an object's macro's lines are its
+prompt and how to call it, the fake reader taking LoRA tags out and the paste hook run as
+Forge runs them; a result line says no size or seed, and two of a batch's expectations
+lose their seeds; the seed refusal names `@video.N`; *was not made by a macro here* is
+*does not say the seed it was made with*, a picture of yours now saying its own;
+`newest_made` answers its size.
+
+Every check was put to the mutation that must break it: 72, 68 at first.
+Three were caught once a test was written or made real for each: a clip a message carries
+is a video (`record_is_video`, which the first test stood in for); old lines are read
+without their size and seed only where they say what was made; and a run made at the
+macro's own size says the size once -- the test that said so ran a macro that keeps no
+size, so its run recorded none and the check compared nothing. The fourth took out the
+`all` in `data_lines`' LoRA check, and changed nothing: a message that asks about them all
+asks about the LoRAs and the literals by name too (`asked_in`), so both checks went, and a
+test now says asking about them all brings both.
+
+### 55.7 Not run here, and what to look at first
+
+Not run on the user's machine, or with a real model reading the lines. If the model says it
+cannot see a seed or a size it was asked about, the message's own words are the first thing
+to look at: only the words in `ASKED_WORDS` ask, and a name written with an `@` never does.
+If an old reply's size and seed still reach the model, the thread is not a Conversation+
+thread (`without_specs` reads those alone), or the line's form is not one `SPECS_SAID`
+knows.

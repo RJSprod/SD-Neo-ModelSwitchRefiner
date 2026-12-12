@@ -1199,14 +1199,15 @@ def plus_note(key) -> str:
         lines.append(
             'A size is written size="WIDTHxHEIGHT" and is one of the sizes its macro\'s entry '
             "lists. Pick the one that matches what the user asks for -- bigger or smaller, "
-            "wider or taller, a shape such as 16:9 or portrait -- from the size the macro made "
-            "last here, which its result line says.")
+            "wider or taller, a shape such as 16:9 or portrait -- from the size it is at now, "
+            "which comes with a message that asks about a size.")
     if any("seed" in settable_keys(record) for record in catalog):
         # 2026-12-12: "lets give llm the ability to fix or set a seed instead if random" --
         # a seed a call gives is fixed for that macro here until a call says new again.
         lines.append(
             "Each run draws a new seed until a call fixes one: seed=\"same\" fixes the seed "
-            "the macro last used here, seed=\"@image.N\" the seed that picture was made with, "
+            "the macro last used here, seed=\"@image.N\" or \"@video.N\" the seed that picture "
+            "or video was made with, "
             "and a number that number. A fixed seed stays for every later run of that macro in "
             "this conversation, until a call gives seed=\"new\": a new one each run again. Fix "
             "one when the user wants to keep a picture's look or names a seed, and give "
@@ -1259,7 +1260,8 @@ def plus_note(key) -> str:
 def setting_value(record: dict, row: dict, key=None) -> str:
     """A setting's value as the model is told it: as a call would write it. A seed is
     the one the runs in ``key``'s thread use: the one a call fixed there, else the
-    macro's own."""
+    macro's own; a macro of a picture's own settings says the seed that picture was made
+    with beside it. The VAE/TE modules are said by their files' names."""
     import mc_plus_macros
 
     value = (record.get("saved") or {}).get(row["key"], row.get("value"))
@@ -1268,14 +1270,46 @@ def setting_value(record: dict, row: dict, key=None) -> str:
         if here is not None:
             return "a new one each run" if here < 0 else f"{here} (fixed in this conversation)"
         fixed = mc_plus_macros.seed_of(record)
-        return "a new one each run" if fixed is None else f"{fixed} (fixed)"
-    if row["key"] == "size" and isinstance(record.get("size"), dict):
-        value = f"{record['size']['width']}x{record['size']['height']}"
+        said = "a new one each run" if fixed is None else f"{fixed} (fixed)"
+        own = row.get("value")
+        if (record.get("temporary") and fixed is None and isinstance(own, int)
+                and not isinstance(own, bool) and own >= 0):
+            said += f" (its picture was made with {own})"
+        return said
+    if row["key"] == "size":
+        if isinstance(record.get("size"), dict):
+            value = f"{record['size']['width']}x{record['size']['height']}"
+        # What "bigger" or "wider" goes from: the size its newest run here was made at,
+        # where a call changed it or a size asked for was moved to one it takes.
+        last = _last_size(key, record)
+        if last and last != str(value):
+            return f'"{value}" (its newest run here was made at {last})'
+
+    if row["key"] == "vae_te" and isinstance(value, str):
+        value = ", ".join(re.split(r"[\\/]", part.strip())[-1] for part in value.split(",")
+                          if part.strip())
     if isinstance(value, bool):
         return "on" if value else "off"
     if isinstance(value, float):
         return f"{value:g}"
     return '"' + " ".join(str(value).split())[:120] + '"' if isinstance(value, str) else str(value)
+
+
+def _last_size(key, record: dict) -> str:
+    """``WIDTHxHEIGHT`` the newest run of ``record`` in ``key``'s thread was made at, or
+    ``""``. Never raises."""
+    if key is None:
+        return ""
+    try:
+        import mc_plus_jobs
+
+        size = (mc_plus_jobs.last_run(key, record.get("id")) or {}).get("size")
+        if isinstance(size, dict) and size.get("width") and size.get("height"):
+            return f"{int(size['width'])}x{int(size['height'])}"
+    except Exception:
+        logger.debug("Model Chain: could not read the size a macro's newest run was made at",
+                     exc_info=True)
+    return ""
 
 
 def _fixed_here(key, record: dict) -> int | None:
@@ -1293,10 +1327,53 @@ def _fixed_here(key, record: dict) -> int | None:
         return None
 
 
-SEED_WORD = re.compile(r"\bseeds?\b", re.IGNORECASE)
-"""A message of the user's that speaks of a seed is told the seeds set now
-(:func:`seeds_line`). One that does not is told nothing more: a line added to a message
-makes llama-server read the reply after it again at the next message."""
+ASKED_WORDS = (
+    ("seed", r"\bseeds?\b"),
+    ("size", r"\b(?:sizes?|resolutions?|width|height|wider|narrower|taller|bigger|smaller|larger"
+             r"|portrait|landscape|square|aspect|ratio|megapixels?)\b"
+             r"|\b\d{2,5}\s*[x\u00d7]\s*\d{2,5}\b|\b\d{1,2}\s*:\s*\d{1,2}\b"),
+    ("steps", r"\bsteps?\b"),
+    ("sampler", r"\bsamplers?\b"),
+    ("schedule", r"\bschedul(?:e|es|er|ers)\b"),
+    ("cfg", r"\b(?:cfg|guidance)\b"),
+    ("denoise", r"\bdenois(?:e|ed|es|ing)\b"),
+    ("frames", r"\b(?:frames?|duration|longer|shorter)\b"),
+    ("negative", r"\bnegative\b"),
+    ("loras", r"\b(?:loras?|lycoris)\b"),
+    ("checkpoint", r"\b(?:checkpoints?|vae)\b"),
+    ("literals", r"\bliterals?\b"),
+)
+"""What a message of the user's asks to read or change, by the words it uses: each a
+setting, or several. A setting's value goes to the model only with a message that asks
+about it, for that request alone (2026-12-12: "I don't want the model to store any of its
+settings or data in our cache if it's not requested to be changed or read"; "If I don't
+ever ask about the seed, the model should never put it into the history of my
+conversation"). A line added to a message makes llama-server read the reply after it
+again at the next message, so a message that asks nothing is told nothing more."""
+
+ASKED = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in ASKED_WORDS)
+EVERY_SETTING = re.compile(r"\b(?:settings?|info|infotext|parameters?|metadata)\b", re.IGNORECASE)
+"""A message that asks about a macro's or a picture's settings as a whole asks about all
+of them."""
+
+ASKED_KEYS = {
+    "seed": ("seed",), "size": ("size",), "steps": ("steps", "num_inference_steps"),
+    "sampler": ("sampler",), "schedule": ("schedule_type",),
+    "cfg": ("cfg_scale", "distilled_cfg_scale", "guidance_scale"),
+    "denoise": ("denoising_strength",), "frames": ("video_length",),
+    "negative": ("negative_prompt",), "checkpoint": ("model", "vae_te"),
+}
+"""The settings each thing asked about is, by Forge's and WanGP's keys."""
+
+
+def asked_in(text) -> frozenset:
+    """What ``text`` asks to read or change (:data:`ASKED_WORDS`): ``all`` with them all
+    for a message that asks about the settings as a whole. Names written with an ``@`` --
+    ``@object.info.cat.png``, ``@image.3`` -- ask nothing."""
+    words = re.sub(r"@\S+", " ", str(text or ""))
+    if EVERY_SETTING.search(words):
+        return frozenset([name for name, _ in ASKED] + ["all"])
+    return frozenset(name for name, pattern in ASKED if pattern.search(words))
 
 
 def _thread_seeds(key) -> dict:
@@ -1309,13 +1386,15 @@ def _thread_seeds(key) -> dict:
             if isinstance(value, int) and not isinstance(value, bool) and value >= -1}
 
 
-def seeds_line(key, skip=()) -> str:
-    """What a message of the user's that speaks of a seed (:data:`SEED_WORD`) is told of
-    the seeds set now in ``key``'s thread (2026-12-12: "I need the LLM to be able to read
-    the current seed of the macro if there's one set"): each macro whose runs use one --
+def seeds_line(key, skip=(), media=()) -> str:
+    """What a message of the user's that asks about a seed (:func:`asked_in`) is told of
+    the seeds in ``key``'s thread (2026-12-12: "I need the LLM to be able to read the
+    current seed of the macro if there's one set"): each macro whose runs use one --
     fixed in this conversation by a call, or the macro's own, saved by ``@NAME.update``
     or a WanGP snapshot's -- but those named in ``skip``, whose guides go with the
-    message and say theirs. A macro whose Seed is unticked is said locked. Never raises."""
+    message and say theirs; a macro whose Seed is unticked is said locked. Then the seed
+    each picture or video in ``media`` (``(kind, number)``, those the message names or
+    carries) was made with, or, with none, the newest a macro made here's. Never raises."""
     import mc_plus_macros
 
     records = []
@@ -1346,15 +1425,107 @@ def seeds_line(key, skip=()) -> str:
         if own is not None:
             said.append(f"@{name} {own}, the macro's own" + ("" if allowed else ", locked"))
     if not said:
-        return ("[Seeds now: no macro runs at a fixed seed in this conversation; every run "
+        line = ("[Seeds now: no macro runs at a fixed seed in this conversation; every run "
                 "draws a new one.]")
-    return "[Seeds now: " + "; ".join(said) + ". Every other macro draws a new seed each run.]"
+    else:
+        line = "[Seeds now: " + "; ".join(said) + ". Every other macro draws a new seed each run.]"
+    made = _seeds_made(key, media)
+    return line + ("\n" + made if made else "")
+
+
+def _seeds_made(key, media) -> str:
+    """The seeds the pictures and videos asked about were made with (:func:`seeds_line`):
+    ``[Seeds they were made with: @image.3 2210483; @image.4 says none.]``, or the newest
+    a macro made, as the room's Last line shows it, when the message names none."""
+    try:
+        import mc_plus_jobs
+
+        if media:
+            said = []
+            for kind, number in media:
+                seed = mc_plus_jobs.media_seed(key, kind, number)
+                said.append(f"@{kind}.{number} " + (str(seed) if seed is not None else "says none"))
+            return "[Seeds they were made with: " + "; ".join(said) + ".]"
+        newest = mc_plus_jobs.newest_made(key)
+        if not newest:
+            return ""
+        seeds = [output["seed"] for output in newest["outputs"] if output.get("seed") is not None]
+        words = made_words(newest["outputs"])
+        if not seeds:
+            return f"[The newest, {words} by @{newest['macro']}, says no seed.]"
+        low, high = min(seeds), max(seeds)
+        return (f"[The newest, {words} by @{newest['macro']}, was made with "
+                + (f"seed {low}.]" if low == high else f"seeds {low} to {high}.]"))
+    except Exception:
+        logger.debug("Model Chain: could not read the seeds pictures were made with", exc_info=True)
+        return ""
+
+
+def _size_words(size: dict) -> str:
+    return f"{size['width']}x{size['height']}" + (f" ({size['shape']})" if size.get("shape") else "")
+
+
+def sizes_line(key, media=(), newest: bool = True) -> str:
+    """What a message of the user's that asks about a size (:func:`asked_in`) is told of
+    the sizes in ``key``'s thread, now that the line after a call says none (2026-12-12:
+    "I don't want the model to store any of its settings or data in our cache if it's not
+    requested to be changed or read"): the size each picture or video in ``media``
+    (``(kind, number)``, those the message names or carries) was made at -- ``[Sizes they
+    were made at: @image.3 1344x768 (16:9); @video.2 says none.]`` -- or, with none and
+    ``newest``, the newest a macro made here's, so "bigger" has a size to start from. A
+    macro the message names says its own in its guide. ``""`` when there is nothing to
+    say. Never raises."""
+    try:
+        import mc_plus_jobs
+
+        if media:
+            said = []
+            for kind, number in media:
+                size = mc_plus_jobs.media_size(key, kind, number)
+                said.append(f"@{kind}.{number} " + (_size_words(size) if size else "says none"))
+            return "[Sizes they were made at: " + "; ".join(said) + ".]"
+        made = mc_plus_jobs.newest_made(key) if newest else None
+        if not made or not made.get("size"):
+            return ""
+        return (f"[The newest, {made_words(made['outputs'])} by @{made['macro']}, was made at "
+                f"{_size_words(made['size'])}.]")
+    except Exception:
+        logger.debug("Model Chain: could not read the sizes pictures were made at", exc_info=True)
+        return ""
+
+
+def media_asked(key, message) -> list:
+    """``[(kind, number)]`` of the pictures and videos ``message`` names (``@image.N``,
+    ``@video.N``) and those it carries -- its own, its objects' -- in that order, once
+    each. Never raises."""
+    found = []
+    try:
+        import mc_llm_media
+
+        for ref in mc_llm_media.references(getattr(message, "text", "") or ""):
+            found.append((ref["kind"], int(ref["number"])))
+        records = list(mc_llm_media.records_in(message))
+        records += [str(entry.get("record")) for entry in getattr(message, "objects", None) or ()
+                    if isinstance(entry, dict) and entry.get("record")
+                    and entry.get("kind") in ("image", "video")]
+        for record in records:
+            video = mc_llm_media.record_is_video(record)
+            found.append(("video" if video else "image", mc_llm_media.number_of(key, record, video)))
+    except Exception:
+        logger.debug("Model Chain: could not read which pictures a message names", exc_info=True)
+    seen, kept = set(), []
+    for each in found:
+        if each not in seen and each[1] > 0:
+            seen.add(each)
+            kept.append(each)
+    return kept
 
 
 def main_keys(record: dict) -> tuple:
-    """The settings of ``record`` the model is told the values of even where it may not
-    change them: the ones a picture or a video is most often asked about -- its size,
-    seed, steps, guidance, sampler and negative prompt, by its generator's keys."""
+    """The settings of ``record`` the model is told by name where it may not change them,
+    and whose values it is told when a message asks about them all: the ones a picture or
+    a video is most often asked about -- its size, seed, steps, guidance, sampler and
+    negative prompt, by its generator's keys."""
     import mc_plus_macros
 
     return mc_plus_macros.FIRST_TICKS["wangp" if record.get("target") == mc_plus_macros.WANGP
@@ -1367,67 +1538,113 @@ LOCKED_WORDS = ("Only the user can change a locked setting, by ticking it in the
 model to know what it can and cannot edit")."""
 
 
-def settings_lines(record: dict, key=None) -> list:
-    """What the model is told of a macro's settings when it is used: the ones it may
-    change, with their values now -- its seed as ``key``'s thread has it -- and how to
-    change one; then the ones it may not, the main ones (:func:`main_keys`) with their
-    values and the rest counted (2026-12-12: "I want the model to know what it can and
-    cannot edit")."""
+def settings_lines(record: dict, key=None, asked=frozenset()) -> list:
+    """What the model is told of a macro's settings when it is used (2026-12-12: "I want
+    the model to know what it can and cannot edit"): the ones it may change and the main
+    ones it may not, by name, and how to change one; and the values of those the user's
+    message asks about (:func:`asked_in`) alone, for that request -- "I don't want the
+    model to store any of its settings or data in our cache if it's not requested to be
+    changed or read" -- the seed as ``key``'s thread has it."""
     import mc_plus_size
 
     sheet = [row for row in record.get("sheet") or [] if isinstance(row, dict) and row.get("key")]
-    rows = {row["key"]: row for row in sheet}
     settable = settable_keys(record)
-    shown = []
-    for setting in settable:
-        row = rows.get(setting)
-        if row is None:
-            continue
-        said = f"{setting}={setting_value(record, row, key)}"
-        if row.get("hint"):
-            said += f" ({row['hint']})"
-        if row.get("type") == "choice":
-            said += " (one of: " + ", ".join(row.get("choices", [])[:12]) + ")"
-        shown.append(said)
     lines = []
-    if shown:
-        lines.append("Settings you may change, as they are now: " + "; ".join(shown) + ".")
-        if "size" in settable:
-            lines.append("Its sizes, by area: " + mc_plus_size.model_line(record) + ".")
-        lines.append("Change one only when the user asks for it: put it in the call, as "
-                     f'<macro name="{record["name"]}" {settable[0]}="...">the prompt</macro>.')
+    if settable:
+        lines.append(f"You may change its {_listed(settable)}, only when the user asks: put the "
+                     f'change in the call, as <macro name="{record["name"]}" {settable[0]}="...">'
+                     "the prompt</macro>.")
     # Locked: every setting not ticked. One ticked that the model still cannot set (a
     # WanGP size whose sizes WanGP has not said) is neither the model's nor locked.
     ticked = set(record.get("editable") or [])
     locked = [row for row in sheet if row["key"] not in ticked]
-    if not locked:
-        return lines
-    main = [row for row in locked if row["key"] in main_keys(record)]
-    # A locked seed is the macro's own: the thread's is read only while Seed is ticked.
-    said = [f"{row['key']}={setting_value(record, row)}"
-            + (f" ({row['hint']})" if row.get("hint") else "") for row in main]
-    rest = len(locked) - len(main)
-    if said:
-        lines.append("Locked, as they are now: " + "; ".join(said)
-                     + (f"; and {rest} more" if rest else "") + ".")
-    else:
-        lines.append(("Every other setting it has is locked" if shown
-                      else "Every setting it has is locked") + f" ({rest}).")
-    lines.append(LOCKED_WORDS)
+    if locked:
+        main = [row["key"] for row in locked if row["key"] in main_keys(record)]
+        rest = len(locked) - len(main)
+        if main:
+            lines.append("Locked: " + ", ".join(main) + (f", and {rest} more" if rest else "") + ".")
+        else:
+            lines.append(("Every other setting it has is locked" if settable
+                          else "Every setting it has is locked") + f" ({rest}).")
+        lines.append(LOCKED_WORDS)
+    rows, more = _asked_rows(record, sheet, asked)
+    if rows:
+        # A choice it may change says what it may be changed to.
+        said = [f"{row['key']}={setting_value(record, row, key)}"
+                + (f" ({row['hint']})" if row.get("hint") else "")
+                + (" (one of: " + ", ".join(str(each) for each in row.get("choices") or [])[:400] + ")"
+                   if row.get("type") == "choice" and row["key"] in settable and row.get("choices")
+                   else "")
+                for row in rows]
+        lines.append("As the user asked, as they are now: " + "; ".join(said)
+                     + (f"; and {more} more" if more else "") + ".")
+    if "size" in asked and "size" in settable:
+        lines.append("Its sizes, by area: " + mc_plus_size.model_line(record) + ".")
     return lines
 
 
-def guide_block(record: dict, settings: bool = True, key=None) -> str:
+def _listed(names) -> str:
+    names = [str(name) for name in names]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _asked_rows(record: dict, sheet: list, asked) -> tuple:
+    """The rows of ``sheet`` the user's message asks about, and how many more there are
+    when it asks about them all: then its main ones and its model are said, the rest
+    counted."""
+    if not asked:
+        return [], 0
+    if "all" in asked:
+        wanted = set(main_keys(record)) | set(ASKED_KEYS["checkpoint"])
+        rows = [row for row in sheet if row["key"] in wanted]
+        return rows, len(sheet) - len(rows)
+    wanted = set()
+    for name in asked:
+        wanted.update(ASKED_KEYS.get(name, ()))
+    return [row for row in sheet if row["key"] in wanted], 0
+
+
+def data_lines(record: dict, key=None, asked=frozenset(), history=None) -> list:
+    """The LoRAs and literals of a macro, for a message that asks about them: the LoRAs
+    it runs with in ``key``'s thread -- its own, with those the thread's ``@forge.lora``
+    added -- and the words it puts in front of the prompt and after it."""
+    import mc_plus_macros
+
+    lines = []
+    if "loras" in asked:
+        loras = [lora for lora in record.get("loras") or [] if isinstance(lora, dict)]
+        if key is not None and history is not None and record.get("target") in FORGE_TARGETS:
+            try:
+                import mc_plus_loras
+
+                added = mc_plus_loras.layer(key, history).get(record.get("id")) or []
+                loras = mc_plus_loras.merged(loras, added)
+            except Exception:
+                logger.debug("Model Chain: could not read a thread's added LoRAs", exc_info=True)
+        said = [f"{lora.get('name')} at {lora.get('multiplier') or lora.get('weight')}" for lora in loras]
+        lines.append("Its LoRAs: " + ("; ".join(said) if said else "none") + ".")
+    if "literals" in asked:
+        literals = mc_plus_macros.literals_of(record) or {}
+        front = " ".join(str(literals.get("positive") or "").split())
+        after = " ".join(str(literals.get("negative") or "").split())
+        lines.append(f"Its literals: in front of the prompt you write, {front or 'nothing'}; "
+                     f"after it, {after or 'nothing'}.")
+    return lines
+
+
+def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset(),
+                history=None) -> str:
     """A macro's guide, as it goes with your message for one request: and, with
-    ``settings``, the settings it lets the model change (:func:`settings_lines`), as
-    ``key``'s thread has them."""
+    ``settings``, what it lets the model change (:func:`settings_lines`), and the values
+    and LoRAs your message ``asked`` about, as ``key``'s thread has them."""
     import mc_plus_macros
 
     kind = mc_plus_macros.KIND_LABELS[record["kind"]].lower()
     family = mc_plus_macros.FAMILIES[record["family"]]
     lines = [f"[How to prompt @{record['name']} ({family}, {kind})]", record["guide"].strip()]
     if settings:
-        lines += settings_lines(record, key)
+        lines += settings_lines(record, key, asked)
+        lines += data_lines(record, key, asked, history)
     lines.append(f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
     return "\n".join(line for line in lines if line)
 
@@ -1603,16 +1820,21 @@ def decide(key, history, target_kind: str) -> dict:
     found["mentioned"] += [record["name"] for record in objects_named
                            if record["name"] not in found["mentioned"]]
     found["named"] = [record["name"] for record in records]
-    # A message that speaks of a seed is told the seeds set now (2026-12-12: "I need the
-    # LLM to be able to read the current seed of the macro if there's one set"); the
-    # guide of a macro it names says that macro's own.
-    asks_seed = bool(SEED_WORD.search(str(getattr(last, "text", "") or "")))
+    # What the message asks to read or change (2026-12-12: "I don't want the model to store
+    # any of its settings or data in our cache if it's not requested to be changed or
+    # read"): only those values go with it; one that asks about a seed is told the seeds
+    # in use, and one that asks about a size the sizes made, the guide of a macro it names
+    # saying that macro's own.
+    asked = asked_in(getattr(last, "text", "") or "")
+    media = media_asked(key, last) if asked & {"seed", "size"} else []
     if not records:
         found["refine"] = True
         found["propose"] = settings["ask_first"]
         found["check"] = True
-        if asks_seed:
-            found["guides"] = seeds_line(key)
+        told = [seeds_line(key, media=media) if "seed" in asked else "",
+                sizes_line(key, media=media) if "size" in asked else ""]
+        if any(told):
+            found["guides"] = "\n".join(line for line in told if line)
         return found
     if all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
@@ -1623,10 +1845,12 @@ def decide(key, history, target_kind: str) -> dict:
         found["canned"] = "\n".join(lines)
         return found
     guided = [record for record in records if record["prompt"]["mode"] != mc_plus_macros.FIXED]
-    blocks = [guide_block(record, key=key) for record in guided]
-    if asks_seed:
-        blocks.append(seeds_line(key, skip={record["name"] for record in guided}))
-    found["guides"] = "\n\n".join(blocks)
+    blocks = [guide_block(record, key=key, asked=asked, history=history) for record in guided]
+    if "seed" in asked:
+        blocks.append(seeds_line(key, skip={record["name"] for record in guided}, media=media))
+    if "size" in asked:
+        blocks.append(sizes_line(key, media=media, newest=False))
+    found["guides"] = "\n\n".join(block for block in blocks if block)
     return found
 
 
@@ -1836,7 +2060,7 @@ def result_line(job: dict) -> str:
                             if key not in ("size", "seed"))
         with_ = f" with {changed}" if changed else ""
         if made:
-            return f"[{made} made by {name}{run_words(job)}{with_}]"
+            return f"[{made} made by {name}{with_}]"
         return f"[{name} made nothing]"
     said = " ".join(str(job.get("error") or job.get("status") or "").split())[:300].rstrip(".")
     said = said.replace("[", "(").replace("]", ")")
@@ -1851,31 +2075,45 @@ def result_line(job: dict) -> str:
     return ""
 
 
-def run_words(job: dict) -> str:
-    """What a run's result line says of its size and its seed, which the model reads to
-    go on from: `` at 1344x768 (16:9), seed 2210483``; the size the call asked for where
-    the run is not at it."""
-    size = job.get("size") if isinstance(job.get("size"), dict) else {}
-    said = ""
-    if size.get("width") and size.get("height"):
-        shape = str(size.get("shape") or "").replace("(", "").replace(")", "")
-        asked = str(size.get("asked") or "")
-        own = f"{int(size['width'])}x{int(size['height'])}"
-        notes = [part for part in (shape, f"not the {asked} asked" if asked and asked != own else "") if part]
-        said = f" at {own}" + (f" ({', '.join(notes)})" if notes else "")
-    # Each picture's own seed where it says one (a batch's are one more each), else the run's.
-    seeds = [output.get("seed") for output in job.get("outputs") or []
-             if isinstance(output, dict) and isinstance(output.get("seed"), int)
-             and not isinstance(output.get("seed"), bool)]
-    if not seeds and isinstance(job.get("seed"), int) and not isinstance(job.get("seed"), bool):
-        seeds = [job["seed"]]
-    if seeds:
-        low, high = min(seeds), max(seeds)
-        said += f", seed {low}" if low == high else f", seeds {low} to {high}"
-        # A fixed seed is the next run's too, until a call gives seed="new".
-        if job.get("seed_fixed"):
-            said += " (fixed)"
-    return said
+SPECS_SAID = re.compile(r"\s+at\s+\d{1,5}x\d{1,5}(?:\s+\([^()\[\]\n]{0,160}\))?"
+                        r"|,\s*seeds?\s+\d{1,20}(?:\s+to\s+\d{1,20})?(?:\s+\(fixed\))?")
+"""A run's size and seed as a result line said them until 2026-12-12: `` at 1344x768
+(16:9)``, ``, seed 2210483 (fixed)``, ``, seeds 2210483 to 2210486``."""
+
+
+def without_specs(key, history) -> list:
+    """``history`` as every prompt of a Conversation+ thread sends it: each reply's result
+    lines without the size and the seed a run was made at, which replies saved before
+    2026-12-12 said (:data:`SPECS_SAID`) -- "If I don't ever ask about the seed, the model
+    should never put it into the history of my conversation". The thread's own messages
+    are never changed: copies. Never raises."""
+    history = list(history or ())
+    try:
+        if not history or not is_plus(key):
+            return history
+    except Exception:
+        return history
+    shown = []
+    for message in history:
+        text = str(getattr(message, "text", "") or "")
+        if getattr(message, "role", "") != "assistant" or " made by @" not in text:
+            shown.append(message)
+            continue
+        plain = RESULT.sub(lambda match: (SPECS_SAID.sub("", match.group(0))
+                                          if " made by @" in match.group(0) else match.group(0)), text)
+        if plain == text:
+            shown.append(message)
+            continue
+        try:
+            copied = copy.copy(message)
+            copied.versions = list(message.versions)
+            copied.text = plain
+            shown.append(copied)
+        except Exception:
+            logger.debug("Model Chain: a reply's result lines were not read without their seeds",
+                         exc_info=True)
+            shown.append(message)
+    return shown
 
 
 MADE_WORDS = 200

@@ -231,9 +231,9 @@ def seed_of_kept(settings, file) -> int | None:
         return None
     try:
         if settings == FORGE and found.suffix == ".txt":
-            import mc_plus_objects
+            import mc_plus_jobs
 
-            return mc_plus_objects.infotext_seed(found.read_text(encoding="utf-8"))
+            return mc_plus_jobs.seed_in(found.read_text(encoding="utf-8"))
         if settings == WANGP and found.suffix == ".png":
             from PIL import Image
 
@@ -245,6 +245,31 @@ def seed_of_kept(settings, file) -> int | None:
                 return seed
     except Exception:
         logger.debug("Model Chain: a kept attachment's seed could not be read", exc_info=True)
+    return None
+
+
+def size_of_kept(settings, file) -> tuple | None:
+    """``(width, height)`` the settings kept as ``file`` say their picture or video was
+    made at -- Forge's infotext's ``Size``, WanGP's own ``resolution`` -- or None: none
+    said, or a file that cannot be read. Never raises."""
+    found = path_of(file)
+    if found is None:
+        return None
+    try:
+        if settings == FORGE and found.suffix == ".txt":
+            import mc_plus_jobs
+
+            return mc_plus_jobs.size_in(found.read_text(encoding="utf-8"))
+        if settings == WANGP and found.suffix == ".png":
+            import mc_plus_size
+            from PIL import Image
+
+            with Image.open(found) as picture:
+                said = picture.info.get("comment")
+            data = json.loads(said) if isinstance(said, str) else None
+            return mc_plus_size.parse(data.get("resolution")) if isinstance(data, dict) else None
+    except Exception:
+        logger.debug("Model Chain: a kept attachment's size could not be read", exc_info=True)
     return None
 
 

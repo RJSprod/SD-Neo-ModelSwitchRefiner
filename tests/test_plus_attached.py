@@ -360,7 +360,7 @@ class TestInTheConversation:
         assert words.startswith("[@image.1] show me the prompt from [object 1: photo.png, the picture "
                                 "@image.1 attached to this message; its settings are the macro "
                                 "object.info.attach.photo.png, below]")
-        assert "Its prompt as typed: <lora:Fur:0.7> a __colour__ cat" in words
+        assert "Its prompt: a cat\n" in words
         assert objects.temporary(key_of(plus), "object.info.attach.photo.png")["temporary"] is True
 
     def test_an_earlier_attachment_is_named_without_sending_it_again(self, plus, monkeypatch, forge):
@@ -386,7 +386,7 @@ class TestInTheConversation:
              attachment=png(INFOTEXT))
         (kept,) = you(plus).objects
         assert kept["macro"] == "object.info.attach.photo.png"
-        assert model.last_user().count("Its prompt as typed") == 1
+        assert model.last_user().count("Its prompt: ") == 1
 
     def test_the_next_reply_reads_a_line_in_its_place(self, plus, monkeypatch, forge):
         model = Model(monkeypatch)

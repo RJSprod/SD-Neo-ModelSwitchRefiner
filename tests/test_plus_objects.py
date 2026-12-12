@@ -26,6 +26,7 @@ import mc_plus
 import mc_plus_jobs as jobs
 import mc_plus_macros as macros
 import mc_plus_objects as objects
+import mc_raw_prompt
 from mc_llm_conversation_store import Key
 from modules import shared
 from prompt_master.chat.history import Message
@@ -595,8 +596,10 @@ class Generate:
         monkeypatch.setattr(forge, "wired", lambda tab: True)
         monkeypatch.setattr(forge, "frozen_from", lambda tab, params: {
             "values": [params.get("Prompt")], "descriptors": [{"key": "prompt"}]})
+        # As the real one reads it: the prompt without its LoRA tags, which are its LoRAs.
         monkeypatch.setattr(forge, "read", lambda tab, values, descriptors: {
-            "prompt": values[0], "size": {"width": 1024, "height": 1024},
+            "prompt": forge.LORA_TAG.sub("", values[0] or "").strip(),
+            "size": {"width": 1024, "height": 1024},
             "loras": [{"name": "Fur", "weight": 0.7}]})
         monkeypatch.setattr(forge, "references_now", lambda family: {})
         monkeypatch.setattr(forge, "options_now", lambda: {})
@@ -622,8 +625,10 @@ def infotext_of(monkeypatch, text=INFOTEXT):
 
     monkeypatch.setattr(images, "read_info_from_image", read_info, raising=False)
     monkeypatch.setattr(infotext_utils, "parse_generation_parameters", parse)
+    # Forge runs every extension's paste hook; this one's puts the prompt back as it was
+    # typed (mc_saved_prompt, mc_raw_prompt.on_paste).
     monkeypatch.setattr(script_callbacks, "infotext_pasted_callback",
-                        lambda found, params: None, raising=False)
+                        lambda found, params: mc_raw_prompt.on_paste(params), raising=False)
 
 
 class TestAPicturesSettings:
@@ -642,28 +647,44 @@ class TestAPicturesSettings:
         assert record["loras"] == [{"name": "Fur", "weight": 0.7}]
         assert record not in macros.catalog()
         assert objects.temporary(plus, "object.info.cars-cary.png")["id"] == record["id"]
-        assert "Its prompt as typed: <lora:Fur:0.7> a __colour__ cat" in item.about
-        assert "__colour__" in item.about and 'picture="@image.N"' in item.about
+        # The prompt it was made with, which a call with no prompt runs.
+        assert record["prompt"] == {"mode": macros.MODEL_WRITES, "text": "", "own": "a cat"}
+        assert item.about.splitlines() == [
+            "Made on Txt2Img with Krea 2.",
+            "Its prompt: a cat",
+            "Its wildcards, drawn anew for every picture, are put after the prompt you write: "
+            "__colour__",
+            'Call it as <macro name="object.info.cars-cary.png">the prompt</macro>. Given a '
+            'picture as picture="@image.N", it uses it as a reference.',
+            'Called with no prompt, as <macro name="object.info.cars-cary.png"/>, it makes '
+            "another from its own prompt."]
 
-    def test_what_the_model_is_told_says_the_seed_it_was_made_with(self, plus, monkeypatch,
-                                                                     tmp_path):
-        # 2026-12-12: "the ability to read content from a particular image". Its macro's
-        # runs draw a new one; a call gives this one when the user wants it.
+    def test_what_the_model_is_told_is_its_prompt_alone(self, plus, monkeypatch, tmp_path):
+        # 2026-12-12: "A prompt, text, raw, should be seen ... But that's the only thing that
+        # gets seen by default." Its seed, size, checkpoint, VAE/TE, LoRAs, steps, sampler
+        # and negative prompt are its macro's, and go with a message that asks about them.
         Checkpoints(monkeypatch, tmp_path)
         Generate(monkeypatch)
         infotext_of(monkeypatch)
         (item,) = objects.plan(plus, "@object.info.cars/cary.png", context=100000).items
-        assert item.about.splitlines()[1] == objects.seed_words(42)
+        for kept in ("42", "1024", "krea2_dev", "abc123", "qwen_te", "Fur", "0.7", "<lora",
+                     "blurry", "12", "Euler", "seed", "LoRA"):
+            assert kept not in item.about, kept
+        # Its runs draw a new seed: a call fixes one, from this picture or another.
         assert macros.seed_of(item.macro) is None
 
-    def test_one_that_says_no_seed_is_told_none_and_no_empty_line(self, plus, monkeypatch,
-                                                                    tmp_path):
+    def test_one_with_no_prompt_of_its_own_says_none_and_no_empty_line(self, plus, monkeypatch,
+                                                                        tmp_path):
+        # Its prompt was its LoRA tags and its wildcards alone: nothing to make another
+        # from but what the call writes.
         Checkpoints(monkeypatch, tmp_path)
         Generate(monkeypatch)
-        infotext_of(monkeypatch, INFOTEXT.replace("Seed: 42, ", ""))
+        infotext_of(monkeypatch, INFOTEXT.replace("<lora:Fur:0.7> a __colour__ cat",
+                                                  "<lora:Fur:0.7> __colour__"))
         (item,) = objects.plan(plus, "@object.info.cars/cary.png", context=100000).items
-        assert "It was made with seed" not in item.about
+        assert "Its prompt" not in item.about and "Called with no prompt" not in item.about
         assert "" not in item.about.splitlines()
+        assert "own" not in item.macro["prompt"]
 
     def test_its_wildcards_go_to_the_negative_literal_to_be_drawn_again(self, plus, monkeypatch,
                                                                           tmp_path):
@@ -853,21 +874,34 @@ class TestAVideosSettings:
         assert record["loras"][0]["multiplier"] == "1;0.5"
         assert "Its prompt: a fox in snow" in item.about and 'first="@image.N"' in item.about
 
-    def test_what_the_model_is_told_says_the_seed_it_was_made_with(self, plus, monkeypatch):
-        # A video's settings say its seed too; its macro's runs draw a new one, as a
-        # picture's do (2026-12-11: "My goal is not to recreate the exact image or video").
+    def test_what_the_model_is_told_is_its_prompt_alone(self, plus, monkeypatch):
+        # As a picture's (2026-12-12: "I want the editable data of a image info or video info
+        # to be treated the same"): its prompt and how to call it; its model's own name, its
+        # LoRAs and its seed only for a message that asks. Its macro's runs draw a new seed,
+        # as a picture's do (2026-12-11: "My goal is not to recreate the exact image or video").
         Video(monkeypatch)
         answer = dict(MiniPaint(monkeypatch).answer)
         answer["snapshot"] = {"settings": {"prompt": "a fox", "num_inference_steps": 8,
                                            "seed": 271828}}
         MiniPaint(monkeypatch, answer)
         (item,) = objects.plan(plus, "@object.info.clip.mp4", context=100000).items
-        assert item.about.splitlines()[1] == objects.seed_words(271828)
+        assert item.about.splitlines() == [
+            "Made in WanGP with LTX 2.3.",
+            "Its prompt: a fox in snow",
+            'It makes a video from a first frame: call it as <macro name="object.info.clip.mp4" '
+            'first="@image.N">the prompt</macro>.',
+            'Called with no prompt, as <macro name="object.info.clip.mp4" first="@image.N"/>, it '
+            "makes another from its own prompt."]
+        assert item.macro["prompt"]["own"] == "a fox in snow"
         assert macros.seed_of(item.macro) is None
-        answer["snapshot"] = {"settings": {"prompt": "a fox", "seed": -1}}
+        # One that makes a video from words alone is called with no picture.
+        answer["fields"] = []
+        answer["prompt"] = ""
         MiniPaint(monkeypatch, answer)
         (item,) = objects.plan(plus, "@object.info.clip.mp4", context=100000).items
-        assert "It was made with seed" not in item.about
+        assert item.about.splitlines() == [
+            "Made in WanGP with LTX 2.3.",
+            'Call it as <macro name="object.info.clip.mp4">the prompt</macro>.']
 
     def test_a_refusal_is_said_in_mini_paints_words(self, monkeypatch):
         Video(monkeypatch)

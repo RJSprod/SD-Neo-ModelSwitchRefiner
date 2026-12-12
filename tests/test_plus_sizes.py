@@ -405,30 +405,31 @@ class TestWhatTheModelIsTold:
                                             "sizes_off": [row["value"] for row in size.wangp_table(RESOLUTIONS)]})
         assert macros.allowed_keys(listed) == {"seed"}
 
-    def test_its_guide_block_says_its_sizes_by_area(self):
+    def test_its_guide_block_says_its_sizes_by_area_when_a_size_is_asked(self):
         record = made()
         lines = mc_plus.settings_lines(record)
-        assert lines[0] == 'Settings you may change, as they are now: size="1024x768"; seed=a new one each run.'
+        assert lines[0] == ('You may change its size and seed, only when the user asks: put the change '
+                            'in the call, as <macro name="krea.cat" size="...">the prompt</macro>.')
+        # Its size and the sizes it may choose go with a message that asks about a size
+        # (2026-12-12: "I don't want the model to store any of its settings or data in our
+        # cache if it's not requested to be changed or read").
+        assert not any("1024x768" in line or "by area" in line for line in lines)
         # Its own size set by hand, and a value an update saved, are the ones it runs at.
         record = macros.update(record["id"], {"size": {"width": 1344, "height": 768},
                                               "editable": ["size", "steps", "seed"]})
         record = macros.update(record["id"], {"saved": {"steps": 40}})
-        assert mc_plus.settings_lines(record)[0] == (
-            'Settings you may change, as they are now: size="1344x768"; steps=40; seed=a new one each run.')
-        assert lines[1] == "Its sizes, by area: " + size.model_line(record) + "."
-        assert lines[2].endswith('<macro name="krea.cat" size="...">the prompt</macro>.')
+        lines = mc_plus.settings_lines(record, asked=mc_plus.asked_in("wider, and 10 more steps"))
+        assert 'As the user asked, as they are now: size="1344x768"; steps=40.' in lines
+        assert lines[-1] == "Its sizes, by area: " + size.model_line(record) + "."
 
-    def test_a_result_line_says_the_size_and_seed_it_ran_at(self):
+    def test_a_result_line_says_neither_the_size_nor_the_seed_it_ran_at(self):
+        # What the model reads back of every run from then on: until 2026-12-12 it said
+        # both, and so put them in the conversation's history whether or not the user ever
+        # asked ("If I don't ever ask about the seed, the model should never put it into the
+        # history of my conversation"). A message that asks is told them.
         job = {"state": "done", "macro": "krea.cat", "outputs": [{"kind": "image", "number": 2, "seed": 77}],
                "size": {"width": 1344, "height": 768, "shape": "16:9", "asked": "", "note": ""},
                "seed": 77, "changes": {"steps": 40, "size": "1344x768", "seed": 77}}
-        assert mc_plus.result_line(job) == "[@image.2 made by @krea.cat at 1344x768 (16:9), seed 77 with steps=40]"
+        assert mc_plus.result_line(job) == "[@image.2 made by @krea.cat with steps=40]"
         job["size"]["asked"] = "1000x777"
-        assert mc_plus.result_line(job).startswith(
-            "[@image.2 made by @krea.cat at 1344x768 (16:9, not the 1000x777 asked), seed 77")
-        # Outputs that say no seed: the run's.
-        assert mc_plus.run_words({"size": None, "seed": 9, "outputs": [{"kind": "video", "number": 1}]}) == (
-            ", seed 9")
-        # No size known, and no seed: nothing said of them.
-        assert mc_plus.run_words({"size": None}) == ""
-        assert mc_plus.run_words({"size": {"note": "x"}, "seed": True}) == ""
+        assert mc_plus.result_line(job) == "[@image.2 made by @krea.cat with steps=40]"

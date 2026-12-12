@@ -164,7 +164,10 @@ class TestAPicturesSettings:
         model = Model(monkeypatch, reply='<macro name="object.info.cars-cary.png">a grey dog</macro>')
         send(plus, "make one like @object.info.cars/cary.png but a dog")
         assert "the macro object.info.cars-cary.png" in model.last_user()
-        assert "Its prompt as typed: a __colour__ cat" in model.last_user()
+        # Its prompt as it was typed, without the wildcard its runs put after the prompt.
+        assert "Its prompt: a cat\n" in model.last_user()
+        assert ("Its wildcards, drawn anew for every picture, are put after the prompt you "
+                "write: __colour__") in model.last_user()
         (job_id,) = snapshot(plus)["messages"][-1]["plus_jobs"]
         assert job(job_id)["macro"] == "object.info.cars-cary.png"
         forge = Forge(monkeypatch)

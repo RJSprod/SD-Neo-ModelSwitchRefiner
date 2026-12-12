@@ -76,7 +76,7 @@ A Forge macro has a **Positive Literal** and a **Negative Literal**.
 - The Positive Literal goes **in front of** the model's prompt, and the Negative
   Literal goes **after** it, exactly as you typed them.
 - Use them for a LoRA's trigger words, or a `__wildcard__`.
-- The model never sees them and can't leave them out.
+- The model sees them only when asked, and can't leave them out.
 - A `__wildcard__` in the tab's prompt moves to the Negative Literal when you take
   the snapshot.
 
@@ -100,8 +100,8 @@ many of its LoRAs are scheduled.
   Untick Size or Seed to lock it.
 - It changes a ticked setting only when you ask: "use 40 steps", "seed 1234".
 - The card says what changed, like *Changed: steps 40*.
-- When you name a macro, the model is told its settings, their values, and which are
-  locked. Ask for a locked one, and it tells you to tick it.
+- Naming a macro tells the model what it may change. It sees a value only when you
+  ask. Ask for a locked setting, and it tells you to tick it.
 - The model and the VAE can never be changed.
 
 ## Sizes
@@ -109,21 +109,21 @@ many of its LoRAs are scheduled.
 Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 - The model picks one of the sizes ticked in **Sizes it may choose**.
-- A Forge macro's sizes are common shapes at 1, 1.5 and 2 megapixels. Each one is
-  a size Forge's Width and Height sliders can be set to.
+- A Forge macro's sizes are common shapes at 1, 1.5 and 2 megapixels. Forge's Width
+  and Height sliders take each one.
 - A WanGP macro's sizes are the ones WanGP's Resolution list recommends for its
   model.
-- Untick a size to keep the model off it. Untick them all to keep the macro's size.
+- Untick a size to keep the model off it, or all of them to keep the macro's size.
 - Give numbers, like "1920x1080", for a size of your own.
 - A size its generator can't make runs at the nearest one it can. The card says so.
 - The card shows the size it made, like *1344×768 · 16:9 · seed 2210483*.
 
 ## Seeds
 
-- Every run gets a new seed, until a seed is fixed.
+- Every run gets a new seed until one is fixed.
 - Say "same seed" to fix this macro's last seed in this thread.
 - Or give one: "seed 1234", or "use the seed of @image.3".
-- Ask "which seed is it using?" and the model is told the seeds in use.
+- Ask "which seed is it using?" and the model is told the seeds, for that message only.
 - A fixed seed stays for every later run of that macro in this thread.
 - Say "new seed" or "random seed" to go back to a new one each run.
 - The card says *(fixed)* after a fixed seed.
@@ -303,8 +303,9 @@ the folder in Settings → **Model Chain: Objects**. Type `@object.` for a list 
 - An object goes with that one message only. Later messages just say it was shown.
   Name it again to show it again.
 - `@object.info.cars/cary.png` also hands the model that picture's settings, as a
-  macro for this thread. It makes something like it: each run has a new seed, unless
-  you ask for the original's.
+  macro for this thread. The model sees only its prompt. It makes something like it:
+  each run has a new seed, unless you ask for the original's.
+- "Make another one of these" runs that prompt again.
 - A WanGP video's settings work the same way, read by Mini Paint NEO.
 - `@object.wildcard.colors.txt` puts one line of that file from the **Wildcards**
   folder where it stands.
@@ -323,7 +324,8 @@ video. Attach one, and its settings come along.
   `@object.info` does for a file of your folder.
 - Ask about them in plain words: "show me the prompt from
   `@object.info.attach.photo.png`".
-- The model reads the seed it was made with. "Use its seed" keeps that seed.
+- The model sees only its prompt, and a setting you ask about. "Use its seed" keeps
+  that seed.
 - Naming it never sends the picture again. Its settings are kept once, and this is
   their only copy.
 - Only what you attached is listed, never a reply's pictures.

@@ -241,8 +241,7 @@ MADE_FROM_PROMPT = 6000
 
 def made_from_of(value) -> dict | None:
     """``value`` as :attr:`Message.made_from` keeps it -- ``{word, macro, prompt}``,
-    each a string, the prompt not empty, and the ``size`` (``WIDTHxHEIGHT``) and ``seed``
-    (a whole number) it was made at where they are known -- or ``None``."""
+    each a string, the prompt not empty -- or ``None``."""
     if not isinstance(value, dict):
         return None
     prompt = value.get("prompt")
@@ -250,16 +249,9 @@ def made_from_of(value) -> dict | None:
         return None
     word = value.get("word")
     macro = value.get("macro")
-    kept = {"word": word[:24] if isinstance(word, str) else "",
+    return {"word": word[:24] if isinstance(word, str) else "",
             "macro": macro[:64] if isinstance(macro, str) else "",
             "prompt": prompt.strip()[:MADE_FROM_PROMPT]}
-    size = value.get("size")
-    if isinstance(size, str) and re.fullmatch(r"\d{1,5}x\d{1,5}", size):
-        kept["size"] = size
-    seed = value.get("seed")
-    if isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed < 2 ** 63:
-        kept["seed"] = seed
-    return kept
 
 
 MAX_DRAWN = 8

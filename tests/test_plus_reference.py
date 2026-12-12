@@ -113,10 +113,11 @@ def test_learn_reads_this_file():
 
 
 def test_it_stays_within_its_words():
-    """Read whole with every question; 17,500 words is about 23,000 tokens. (15,000 until
+    """Read whole with every question; 18,000 words is about 23,500 tokens. (15,000 until
     round 108 added Settings, the breakers and where Learn runs, 2026-12-12; 16,000 until
-    round 109 added sizes, seeds and saving a whole run, the same day.)"""
-    assert len(text().split()) <= 17_500
+    round 109 added sizes, seeds and saving a whole run, the same day; 17,500 until round
+    111 added what the model is told of a setting only when asked, the same day.)"""
+    assert len(text().split()) <= 18_000
 
 
 def test_it_names_nothing_of_the_code():

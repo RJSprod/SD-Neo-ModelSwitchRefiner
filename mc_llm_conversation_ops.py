@@ -3482,7 +3482,8 @@ def _as_sent(key: Key, history, spent: bool = False, draws=None):
     """``history`` with each video as the thread's prompts send it
     (:func:`mc_llm_media.as_sent`), and in a Conversation+ thread each wildcard your
     messages name as the line it drew (:func:`mc_plus.drawn_history`; ``draws`` for
-    your last message's instead, a re-rolled prompt's): every prompt the thread builds
+    your last message's instead, a re-rolled prompt's), each reply's result lines
+    without a run's size and seed (:func:`mc_plus.without_specs`): every prompt the thread builds
     goes through here -- its replies, its window, its cache updates, its meter -- so
     they all begin the same, and llama-server's cache of one serves the next. Never
     raises."""
@@ -3494,6 +3495,14 @@ def _as_sent(key: Key, history, spent: bool = False, draws=None):
         logger.debug("Model Chain: could not put a message's wildcard lines in their place",
                      exc_info=True)
         history = list(history)
+    try:
+        # A reply's result lines without the size and seed a run was made at, which
+        # replies saved before 2026-12-12 said: "If I don't ever ask about the seed, the
+        # model should never put it into the history of my conversation".
+        history = mc_plus.without_specs(key, history)
+    except Exception:
+        logger.debug("Model Chain: could not read a reply's result lines without their seeds",
+                     exc_info=True)
     try:
         import mc_plus_loras
 
