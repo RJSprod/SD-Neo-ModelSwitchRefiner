@@ -273,6 +273,11 @@ Each number is from -10 to 10. A schedule is up to 400 characters. While a WanGP
 - The card says what changed: "Changed: steps 40" (up to six). The size and the seed are on a line of their own under it (see *Sizes* and *Seeds*).
 - A setting the model writes that is not ticked is left out and said on the card. So is a value the setting cannot take. The macro's own value runs instead.
 - **Macros…** says "The model may change" and the first four ticked settings.
+- A message naming a macro tells the model its settings with their values: those it may change, then the main locked ones, the rest counted:
+
+> Locked, as they are now: <SETTINGS>; and <N> more.
+
+- Asked to change a locked one, the model says only you can, by ticking it.
 - A WanGP macro's settings carry WanGP's own names, with a plainer word beside some: steps, frames, guidance, shift, negative prompt.
 
 ### Sizes
@@ -306,7 +311,7 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
 - Every run gets a new seed, drawn by Conversation+ from 0 to 999999999 and recorded, until a seed is fixed. Each picture and video keeps the seed it was made with: a batch's pictures one more each.
 - Seed is ticked on every macro at first, so the model may fix one: when you ask, such as "same seed", "seed 1234" or "the seed of @image.3", or when you want a picture's look kept. It writes, in its call:
   - `seed="same"`: the seed this macro's last run in this thread used;
-  - `seed="@image.3"`: the seed that picture was made with, where a macro here made it;
+  - `seed="@image.3"`: the seed that picture was made with, where a macro here made it, or the one a picture you attached says;
   - or a number, such as `seed="1234"`: 0 to 4294967294 for a Forge macro, 0 to 999999999 for a WanGP macro.
 - A fixed seed stays for every later run of that macro in this thread, until a call gives `seed="new"`. Another macro, and another thread, keep their own. A branch keeps the thread's fixed seeds; a deleted thread takes them away.
 - `seed="new"` (or "random", or -1) goes back to a new seed each run in this thread, even where the macro keeps a seed of its own.
@@ -316,7 +321,7 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
 
 - A seed asked for that cannot be had becomes a new one for that run, and the card says why. A seed fixed before stays fixed:
 
-> @image.<N> was not made by a macro here, so a new seed was drawn.
+> @image.<N> does not say the seed it was made with, so a new seed was drawn.
 
 > seed <WORD> is not one it takes, so a new seed was drawn.
 
@@ -332,6 +337,12 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
 - The card's size line says "(fixed)" after a fixed seed, and pointing at it says why, such as "Its seed was fixed: the call asked for seed="same"", "Its seed was fixed: the macro keeps it", or:
 
 > Its seed is fixed in this conversation, until a call asks for seed="new"
+
+- Only a message with the word "seed" in it is told the seeds in use; a macro it names says its own in its guide:
+
+> [Seeds now: <LIST>. Every other macro draws a new seed each run.]
+
+> [Seeds now: no macro runs at a fixed seed in this conversation; every run draws a new one.]
 
 - **Again** always draws a new seed: another take of the same prompt. The fixed seed stays fixed for the runs after it. **Re-roll prompt** keeps the seed the call asked for, the thread fixed or the macro keeps.
 
@@ -456,6 +467,7 @@ In a Conversation+ thread, the model's system prompt gains a part about pictures
 - nothing is made unless its reply calls a macro, and describing a picture in words makes nothing;
 - how a call is written, with an example;
 - each of the four kinds and the macros of that kind: name, About, "needs a picture", "fixed prompt", "layout" while **BBox** is on, and the settings it may set;
+- that every other setting is locked until you tick it in **Settings**;
 - to never invent a macro or call one that is not listed;
 - when no macro fits, to say so and suggest **Snapshot as macro**;
 - to ask for a picture rather than call a macro that needs one when none was given;
@@ -855,7 +867,7 @@ In the room, `@` alone first lists your macros and `@output.last`; the pictures 
 
 ### A picture a macro made brings its prompt
 
-When a picture or video a macro made goes with your message (named, held or attached), the prompt the model wrote for it goes too: "[@image.3 was made by @krea.cat from this prompt: …]". It never includes the macro's literals. An edit that changes the picture takes that prompt with it, and a branch keeps it. Under your picture, a fold "Made by @krea.cat" holds that prompt.
+When a picture or video a macro made goes with your message (named, held or attached), the prompt the model wrote for it goes too, with its size and seed: "[@image.3 was made by @krea.cat at 1344x768, seed 2210483, from this prompt: …]". It never includes the macro's literals. An edit that changes the picture takes that prompt with it, and a branch keeps it. Under your picture, a fold "Made by @krea.cat" holds that prompt.
 
 ### When an attachment is refused
 
@@ -1031,7 +1043,10 @@ The folder is read up to 8 folders deep and 5,000 files. Hidden files are left o
 ### @object.info: a picture's or video's settings as a macro
 
 - `@object.info.cars/cary.png` shows the model the picture and hands it the settings the picture was made with, as a macro for this thread. The model may call that macro: with a new prompt, with the picture's own prompt (its wildcards drawn again), or with another picture you give it.
-- It makes something like the original, never the same: each run has a new seed.
+- It makes something like the original: each run has a new seed, unless a call fixes one. A WanGP video's does too. The model is told the seed the original was made with:
+
+> It was made with seed <SEED>: a call that gives seed="<SEED>" makes it with that seed.
+
 - A Forge picture's settings are read from its infotext, as Send to txt2img reads them. It becomes a Txt2Img macro, or an Img2Img one when the settings have a denoising strength and no Hires fix. A Txt2Img one can take a picture you give it as an ImageStitch reference.
 - A WanGP video or picture's settings are read by Mini Paint NEO with WanGP's own reader. That needs Mini Paint NEO's bridge 1.23.0 or newer.
 - The checkpoint, VAE/TE modules and LoRAs it names must be here. A message naming one that is missing is refused. A macro of it that later finds one gone fails at its run.
@@ -1106,6 +1121,7 @@ A picture made in Forge keeps its settings inside it, and so does a WanGP pictur
 - A name with a space goes in quotes before its extension: `@object.info.attach."my photo".png`.
 - Ask about them in plain words: "show me the prompt from `@object.info.attach.photo.png`".
 - Naming it never sends the picture again. One attached to this message goes with it once. One attached earlier is named by its number.
+- The model is told the seed it was made with, as for `@object.info`.
 - Only what you attached in this thread is listed, never a reply's pictures.
 
 > Name the attachment after @object.info.attach. -- type @object.info.attach. to list this thread's.

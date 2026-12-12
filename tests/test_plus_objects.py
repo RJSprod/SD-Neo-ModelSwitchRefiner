@@ -645,6 +645,26 @@ class TestAPicturesSettings:
         assert "Its prompt as typed: <lora:Fur:0.7> a __colour__ cat" in item.about
         assert "__colour__" in item.about and 'picture="@image.N"' in item.about
 
+    def test_what_the_model_is_told_says_the_seed_it_was_made_with(self, plus, monkeypatch,
+                                                                     tmp_path):
+        # 2026-12-12: "the ability to read content from a particular image". Its macro's
+        # runs draw a new one; a call gives this one when the user wants it.
+        Checkpoints(monkeypatch, tmp_path)
+        Generate(monkeypatch)
+        infotext_of(monkeypatch)
+        (item,) = objects.plan(plus, "@object.info.cars/cary.png", context=100000).items
+        assert item.about.splitlines()[1] == objects.seed_words(42)
+        assert macros.seed_of(item.macro) is None
+
+    def test_one_that_says_no_seed_is_told_none_and_no_empty_line(self, plus, monkeypatch,
+                                                                    tmp_path):
+        Checkpoints(monkeypatch, tmp_path)
+        Generate(monkeypatch)
+        infotext_of(monkeypatch, INFOTEXT.replace("Seed: 42, ", ""))
+        (item,) = objects.plan(plus, "@object.info.cars/cary.png", context=100000).items
+        assert "It was made with seed" not in item.about
+        assert "" not in item.about.splitlines()
+
     def test_its_wildcards_go_to_the_negative_literal_to_be_drawn_again(self, plus, monkeypatch,
                                                                           tmp_path):
         Checkpoints(monkeypatch, tmp_path)
@@ -832,6 +852,22 @@ class TestAVideosSettings:
         assert record["kind"] == macros.FRAME_VIDEO
         assert record["loras"][0]["multiplier"] == "1;0.5"
         assert "Its prompt: a fox in snow" in item.about and 'first="@image.N"' in item.about
+
+    def test_what_the_model_is_told_says_the_seed_it_was_made_with(self, plus, monkeypatch):
+        # A video's settings say its seed too; its macro's runs draw a new one, as a
+        # picture's do (2026-12-11: "My goal is not to recreate the exact image or video").
+        Video(monkeypatch)
+        answer = dict(MiniPaint(monkeypatch).answer)
+        answer["snapshot"] = {"settings": {"prompt": "a fox", "num_inference_steps": 8,
+                                           "seed": 271828}}
+        MiniPaint(monkeypatch, answer)
+        (item,) = objects.plan(plus, "@object.info.clip.mp4", context=100000).items
+        assert item.about.splitlines()[1] == objects.seed_words(271828)
+        assert macros.seed_of(item.macro) is None
+        answer["snapshot"] = {"settings": {"prompt": "a fox", "seed": -1}}
+        MiniPaint(monkeypatch, answer)
+        (item,) = objects.plan(plus, "@object.info.clip.mp4", context=100000).items
+        assert "It was made with seed" not in item.about
 
     def test_a_refusal_is_said_in_mini_paints_words(self, monkeypatch):
         Video(monkeypatch)

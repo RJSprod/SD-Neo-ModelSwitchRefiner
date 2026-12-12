@@ -1332,8 +1332,8 @@ def _resolve_seed(job: dict, asked) -> tuple:
     if picture:
         found = picture_seed(_key(job), int(picture.group(1)))
         if found is None:
-            return None, (f"@image.{int(picture.group(1))} was not made by a macro here, so a new seed "
-                          "was drawn.")
+            return None, (f"@image.{int(picture.group(1))} does not say the seed it was made with, "
+                          "so a new seed was drawn.")
         return found, ""
     try:
         number = int(word)
@@ -1359,13 +1359,15 @@ def _last_seed(job: dict) -> int | None:
 
 
 def picture_seed(key, number: int) -> int | None:
-    """The seed ``@image.number`` of ``key``'s thread was made with, where a macro made it
-    here; None for a picture of yours, or one whose job is no longer kept."""
+    """The seed ``@image.number`` of ``key``'s thread was made with: where a macro made it
+    here, its run's; for a picture of yours, the one the settings it carried say
+    (:func:`own_seed`). None for one that carries none, or whose job is no longer kept."""
     try:
         import mc_llm_media
     except Exception:
         return None
-    for found in mc_llm_media.records_of(key, "image", int(number)):
+    records = list(mc_llm_media.records_of(key, "image", int(number)))
+    for found in records:
         match = OUTPUT_RECORD.match(str(found or ""))
         if not match:
             continue
@@ -1376,6 +1378,41 @@ def picture_seed(key, number: int) -> int | None:
         seed = outputs[index - 1].get("seed") if 1 <= index <= len(outputs) else None
         if isinstance(seed, int) and not isinstance(seed, bool):
             return seed
+    return own_seed(key, [record for record in records if not OUTPUT_RECORD.match(str(record or ""))])
+
+
+def own_seed(key, records) -> int | None:
+    """The seed a picture of yours says it was made with (2026-12-12: "the current seed of
+    a info of an image i attached"): the settings it carried, kept with the message it came
+    on (:func:`mc_plus_attached.seed_of_kept`), else those of the macro an ``@object.info``
+    of it made. None when it carries none, or the thread cannot be read. Never raises."""
+    wanted = {str(record) for record in records or () if record}
+    if not wanted:
+        return None
+    try:
+        import mc_llm_conversation_service as service
+        import mc_llm_conversation_store as store
+        import mc_plus_attached
+        import mc_plus_objects
+
+        conversation, _ = store.read(service.chats(), key)
+        for message in reversed(list(conversation.messages)):
+            for entry in getattr(message, "infos", None) or ():
+                if isinstance(entry, dict) and entry.get("record") in wanted:
+                    seed = mc_plus_attached.seed_of_kept(entry.get("settings"), entry.get("file"))
+                    if seed is not None:
+                        return seed
+            for entry in getattr(message, "objects", None) or ():
+                if not (isinstance(entry, dict) and entry.get("record") in wanted and entry.get("macro")):
+                    continue
+                record = mc_plus_objects.temporary(key, entry["macro"])
+                for row in (record or {}).get("sheet") or []:
+                    value = row.get("value") if row.get("key") == "seed" else None
+                    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                        return value
+    except Exception:
+        logger.debug("Model Chain: the seed a picture of the user's carries could not be read",
+                     exc_info=True)
     return None
 
 

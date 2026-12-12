@@ -5224,8 +5224,11 @@ ignored, and a name ends at a space, a mark or a sentence's full stop.
   VAE/TE modules, its LoRAs, the Settings page's infotext settings -- for MOSS-Image or
   Krea 2 alone, Txt2Img's unless it was an Img2Img edit; its wildcards go to the macro's
   Negative Literal to be drawn again. A WanGP video's is read by Mini Paint NEO
-  (`snapshot_of_file`, its bridge 1.23.0). Every run has a new seed: something like the
-  original, never the same. A checkpoint, VAE/TE module or LoRA it names that this Forge
+  (`snapshot_of_file`, its bridge 1.23.0). Every run has a new seed, a video's macro's
+  too -- something like the original -- unless a call fixes one: the model is told the
+  seed the original was made with (*It was made with seed 42: a call that gives
+  seed="42" makes it with that seed.*), for when you want it. Until 2026-12-12 a WanGP
+  video's macro ran at the video's own seed. A checkpoint, VAE/TE module or LoRA it names that this Forge
   (or WanGP) does not have refuses the message at Send, naming it, and a run whose
   checkpoint, module or LoRA has gone since fails with the same sentence.
 - **`@object.wildcard.FILE.txt`** is a line of the Wildcards folder's `FILE.txt`, drawn
@@ -5262,8 +5265,9 @@ JPEG's or WebP's EXIF comment, WanGP's settings in a PNG's `comment` or a video'
 container -- and kept apart by their digest, so the picture goes to the model once, as
 the message's own, and an earlier one is never sent again: the macro is the only copy of
 its settings. Type `@object.info.attach.` for the list, with a small copy of each and the
-settings it holds (*Its Forge settings*, *Its WanGP settings*, *Holds no settings*). One
-with no settings, a name the thread has not, or settings that name a checkpoint, module or
+settings it holds (*Its Forge settings*, *Its WanGP settings*, *Holds no settings*). The
+model is told the seed it was made with, as for `@object.info`, and `seed="@image.N"` of
+it runs at that seed. One with no settings, a name the thread has not, or settings that name a checkpoint, module or
 LoRA this Forge or WanGP lacks refuses the message at Send, as `@object.info` does
 ([docs/28 §40](docs/28-conversation-plus.md)).
 
@@ -5356,7 +5360,15 @@ writes that is not ticked is left out of the saved reply, so it is not read back
 and written again, and the card says the macro ran as it has it. The card says
 what a run changed (*Changed: steps 40 · sampler DPM++ 2M*), and **Again** keeps
 it while the setting stays ticked. The size and the seed are on a line of their
-own under it (*1344×768 · 16:9 · seed 2210483*).
+own under it (*1344×768 · 16:9 · seed 2210483*). When a message names a macro (or
+it is pinned), the model is told what it may change and what it may not, with the
+values (2026-12-12: "I want the model to know what it can and cannot edit"): the
+ticked settings, then the main ones that are locked -- the size, seed, steps, CFG,
+sampler, schedule, denoising strength and negative prompt; a WanGP macro's steps,
+guidance and frames -- with theirs, the rest counted (*Locked, as they are now:
+steps=30; sampler="Euler"; and 2 more.*), and that only you can unlock one, by
+ticking it. Asked for a locked one, it says so and leaves it out of its call. The
+system prompt says once that every setting a macro's entry does not list is locked.
 
 **Sizes** (2026-12-12: "the resolution needs to be based on what the generator
 deeme acceptable ... from that list of allowable, our LLM should be left to
@@ -5399,7 +5411,16 @@ comes before the macro's own: one that `@NAME.update` saved, and a WanGP macro's
 snapshot seed unless it is -1; a Forge macro's snapshot seed was never used by its
 runs. **Again** always draws a new seed and leaves the fixed one; **Re-roll prompt**
 keeps the seed the call asked for, the thread fixed or the macro keeps ([docs/28 §50
-and §54](docs/28-conversation-plus.md)).
+and §54](docs/28-conversation-plus.md)). A message with the word "seed" in it is told
+the seeds in use, for that message alone (*[Seeds now: @krea.cat 1234, fixed in this
+conversation; @krea.dog 77, the macro's own. Every other macro draws a new seed each
+run.]*); a macro the message names says its own in its guide, and no other message is
+told, so llama-server's cache of the conversation is left as it was. `seed="@image.3"`
+of a picture of yours reads the seed the settings it carried say -- an
+`@object.info.attach` one's, or an `@object.info` one's -- and a picture a macro made
+goes to the model with its size and seed beside its prompt (*[@image.3 was made by
+@krea.cat at 1344x768, seed 2210483, from this prompt: ...]*) ([docs/28
+§55](docs/28-conversation-plus.md)).
 
 **The Last line** (2026-12-12: "lets find a way to just have a last media
 resolution printed in the learn menu, like an extra row in the top bar"). Under

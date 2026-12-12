@@ -151,7 +151,7 @@ class TestASeedKept:
         made(key, [call("krea.cat", settings={"seed": "@image.1"})], named=["krea.cat"])
         yours = run()
         assert yours["seed_fixed"] is False
-        assert yours["note"] == "@image.1 was not made by a macro here, so a new seed was drawn."
+        assert yours["note"] == "@image.1 does not say the seed it was made with, so a new seed was drawn."
 
     def test_new_is_a_new_one_over_a_seed_the_macro_keeps(self, key, monkeypatch, drawn):
         Forge(monkeypatch)
@@ -538,7 +538,7 @@ class TestAFixedSeedStays:
         made(key, [call("krea.cat")], named=["krea.cat"])
         _fixed, missing, later = run(), run(), run()
         assert (missing["seed"], missing["seed_fixed"]) == (500, False)
-        assert missing["note"] == "@image.99 was not made by a macro here, so a new seed was drawn."
+        assert missing["note"] == "@image.99 does not say the seed it was made with, so a new seed was drawn."
         assert later["seed"] == 1234
 
     def test_a_thread_that_cannot_keep_it_still_runs_at_it(self, key, monkeypatch, drawn, caplog):

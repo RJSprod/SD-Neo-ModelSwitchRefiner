@@ -100,6 +100,8 @@ many of its LoRAs are scheduled.
   Untick Size or Seed to lock it.
 - It changes a ticked setting only when you ask: "use 40 steps", "seed 1234".
 - The card says what changed, like *Changed: steps 40*.
+- When you name a macro, the model is told its settings, their values, and which are
+  locked. Ask for a locked one, and it tells you to tick it.
 - The model and the VAE can never be changed.
 
 ## Sizes
@@ -121,6 +123,7 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - Every run gets a new seed, until a seed is fixed.
 - Say "same seed" to fix this macro's last seed in this thread.
 - Or give one: "seed 1234", or "use the seed of @image.3".
+- Ask "which seed is it using?" and the model is told the seeds in use.
 - A fixed seed stays for every later run of that macro in this thread.
 - Say "new seed" or "random seed" to go back to a new one each run.
 - The card says *(fixed)* after a fixed seed.
@@ -300,8 +303,8 @@ the folder in Settings → **Model Chain: Objects**. Type `@object.` for a list 
 - An object goes with that one message only. Later messages just say it was shown.
   Name it again to show it again.
 - `@object.info.cars/cary.png` also hands the model that picture's settings, as a
-  macro for this thread. It makes something like it, never the same: each run has a new
-  seed.
+  macro for this thread. It makes something like it: each run has a new seed, unless
+  you ask for the original's.
 - A WanGP video's settings work the same way, read by Mini Paint NEO.
 - `@object.wildcard.colors.txt` puts one line of that file from the **Wildcards**
   folder where it stands.
@@ -320,6 +323,7 @@ video. Attach one, and its settings come along.
   `@object.info` does for a file of your folder.
 - Ask about them in plain words: "show me the prompt from
   `@object.info.attach.photo.png`".
+- The model reads the seed it was made with. "Use its seed" keeps that seed.
 - Naming it never sends the picture again. Its settings are kept once, and this is
   their only copy.
 - Only what you attached is listed, never a reply's pictures.

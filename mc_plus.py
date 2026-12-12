@@ -1189,7 +1189,9 @@ def plus_note(key) -> str:
             "A macro runs at the settings it was saved with. Where its entry says you may set "
             "some, and only when the user asks for a different one, put each in the call: "
             f'<macro name="NAME" {ticked}="...">the prompt</macro>. Never change a setting '
-            "the user did not ask for.")
+            "the user did not ask for. Every setting its entry does not list is locked: only "
+            "the user can unlock one, in the macro's Settings list, so when they ask for one, "
+            "say so instead of writing it.")
     if any("size" in settable_keys(record) for record in catalog):
         # 2026-12-12: the generator says which sizes it takes, and the model picks from the
         # recommended ones by what the user asks ("our LLM should be left to decide from
@@ -1211,7 +1213,8 @@ def plus_note(key) -> str:
             "seed=\"new\" when they want something different again.")
     if not ticked:
         lines.append("A macro runs at the settings it was saved with: a call carries its name, "
-                     "its prompt and its pictures, and nothing else.")
+                     "its prompt and its pictures, and nothing else. Its settings are locked: "
+                     "only the user can unlock one, in the macro's Settings list.")
     lines += [
         "When the user names a macro, how to prompt it comes with their message: call that "
         "macro in your reply, with a prompt written that way. When you choose a macro "
@@ -1290,15 +1293,93 @@ def _fixed_here(key, record: dict) -> int | None:
         return None
 
 
+SEED_WORD = re.compile(r"\bseeds?\b", re.IGNORECASE)
+"""A message of the user's that speaks of a seed is told the seeds set now
+(:func:`seeds_line`). One that does not is told nothing more: a line added to a message
+makes llama-server read the reply after it again at the next message."""
+
+
+def _thread_seeds(key) -> dict:
+    """``{macro id: seed}`` that ``key``'s thread fixed (:func:`fix_seed`), read once:
+    -1 for a new one each run."""
+    with _lock:
+        found = _read()["threads"].get(thread_key(key.character, key.thread_id)) or {}
+    seeds = found.get("fixed_seeds") if isinstance(found.get("fixed_seeds"), dict) else {}
+    return {str(name): value for name, value in seeds.items()
+            if isinstance(value, int) and not isinstance(value, bool) and value >= -1}
+
+
+def seeds_line(key, skip=()) -> str:
+    """What a message of the user's that speaks of a seed (:data:`SEED_WORD`) is told of
+    the seeds set now in ``key``'s thread (2026-12-12: "I need the LLM to be able to read
+    the current seed of the macro if there's one set"): each macro whose runs use one --
+    fixed in this conversation by a call, or the macro's own, saved by ``@NAME.update``
+    or a WanGP snapshot's -- but those named in ``skip``, whose guides go with the
+    message and say theirs. A macro whose Seed is unticked is said locked. Never raises."""
+    import mc_plus_macros
+
+    records = []
+    try:
+        records = list(mc_plus_macros.catalog())
+        import mc_plus_objects
+
+        records += list(mc_plus_objects.temporaries(key))
+    except Exception:
+        logger.debug("Model Chain: could not read the macros for the seeds set now", exc_info=True)
+    try:
+        fixed = _thread_seeds(key)
+    except Exception:
+        logger.debug("Model Chain: could not read a thread's fixed seeds", exc_info=True)
+        fixed = {}
+    said = []
+    for record in records:
+        name = record.get("name")
+        if not name or name in skip:
+            continue
+        allowed = "seed" in mc_plus_macros.allowed_keys(record)
+        here = fixed.get(str(record.get("id"))) if allowed else None
+        if here is not None:
+            if here >= 0:
+                said.append(f"@{name} {here}, fixed in this conversation")
+            continue
+        own = mc_plus_macros.seed_of(record)
+        if own is not None:
+            said.append(f"@{name} {own}, the macro's own" + ("" if allowed else ", locked"))
+    if not said:
+        return ("[Seeds now: no macro runs at a fixed seed in this conversation; every run "
+                "draws a new one.]")
+    return "[Seeds now: " + "; ".join(said) + ". Every other macro draws a new seed each run.]"
+
+
+def main_keys(record: dict) -> tuple:
+    """The settings of ``record`` the model is told the values of even where it may not
+    change them: the ones a picture or a video is most often asked about -- its size,
+    seed, steps, guidance, sampler and negative prompt, by its generator's keys."""
+    import mc_plus_macros
+
+    return mc_plus_macros.FIRST_TICKS["wangp" if record.get("target") == mc_plus_macros.WANGP
+                                      else "forge"]
+
+
+LOCKED_WORDS = ("Only the user can change a locked setting, by ticking it in the macro's "
+                "Settings list: when they ask for one, say so and leave it out of the call.")
+"""What the model is told after the locked settings of a macro (2026-12-12: "I want the
+model to know what it can and cannot edit")."""
+
+
 def settings_lines(record: dict, key=None) -> list:
     """What the model is told of a macro's settings when it is used: the ones it may
     change, with their values now -- its seed as ``key``'s thread has it -- and how to
-    change one."""
+    change one; then the ones it may not, the main ones (:func:`main_keys`) with their
+    values and the rest counted (2026-12-12: "I want the model to know what it can and
+    cannot edit")."""
     import mc_plus_size
 
-    rows = {row["key"]: row for row in record.get("sheet") or []}
+    sheet = [row for row in record.get("sheet") or [] if isinstance(row, dict) and row.get("key")]
+    rows = {row["key"]: row for row in sheet}
+    settable = settable_keys(record)
     shown = []
-    for setting in settable_keys(record):
+    for setting in settable:
         row = rows.get(setting)
         if row is None:
             continue
@@ -1308,13 +1389,31 @@ def settings_lines(record: dict, key=None) -> list:
         if row.get("type") == "choice":
             said += " (one of: " + ", ".join(row.get("choices", [])[:12]) + ")"
         shown.append(said)
-    if not shown:
-        return []
-    lines = ["Settings you may change, as they are now: " + "; ".join(shown) + "."]
-    if "size" in settable_keys(record):
-        lines.append("Its sizes, by area: " + mc_plus_size.model_line(record) + ".")
-    lines.append("Change one only when the user asks for it: put it in the call, as "
-                 f'<macro name="{record["name"]}" {settable_keys(record)[0]}="...">the prompt</macro>.')
+    lines = []
+    if shown:
+        lines.append("Settings you may change, as they are now: " + "; ".join(shown) + ".")
+        if "size" in settable:
+            lines.append("Its sizes, by area: " + mc_plus_size.model_line(record) + ".")
+        lines.append("Change one only when the user asks for it: put it in the call, as "
+                     f'<macro name="{record["name"]}" {settable[0]}="...">the prompt</macro>.')
+    # Locked: every setting not ticked. One ticked that the model still cannot set (a
+    # WanGP size whose sizes WanGP has not said) is neither the model's nor locked.
+    ticked = set(record.get("editable") or [])
+    locked = [row for row in sheet if row["key"] not in ticked]
+    if not locked:
+        return lines
+    main = [row for row in locked if row["key"] in main_keys(record)]
+    # A locked seed is the macro's own: the thread's is read only while Seed is ticked.
+    said = [f"{row['key']}={setting_value(record, row)}"
+            + (f" ({row['hint']})" if row.get("hint") else "") for row in main]
+    rest = len(locked) - len(main)
+    if said:
+        lines.append("Locked, as they are now: " + "; ".join(said)
+                     + (f"; and {rest} more" if rest else "") + ".")
+    else:
+        lines.append(("Every other setting it has is locked" if shown
+                      else "Every setting it has is locked") + f" ({rest}).")
+    lines.append(LOCKED_WORDS)
     return lines
 
 
@@ -1504,10 +1603,16 @@ def decide(key, history, target_kind: str) -> dict:
     found["mentioned"] += [record["name"] for record in objects_named
                            if record["name"] not in found["mentioned"]]
     found["named"] = [record["name"] for record in records]
+    # A message that speaks of a seed is told the seeds set now (2026-12-12: "I need the
+    # LLM to be able to read the current seed of the macro if there's one set"); the
+    # guide of a macro it names says that macro's own.
+    asks_seed = bool(SEED_WORD.search(str(getattr(last, "text", "") or "")))
     if not records:
         found["refine"] = True
         found["propose"] = settings["ask_first"]
         found["check"] = True
+        if asks_seed:
+            found["guides"] = seeds_line(key)
         return found
     if all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
@@ -1517,8 +1622,11 @@ def decide(key, history, target_kind: str) -> dict:
             lines.append(f'<macro name="{record["name"]}"{given}/>')
         found["canned"] = "\n".join(lines)
         return found
-    found["guides"] = "\n\n".join(guide_block(record, key=key) for record in records
-                                  if record["prompt"]["mode"] != mc_plus_macros.FIXED)
+    guided = [record for record in records if record["prompt"]["mode"] != mc_plus_macros.FIXED]
+    blocks = [guide_block(record, key=key) for record in guided]
+    if asks_seed:
+        blocks.append(seeds_line(key, skip={record["name"] for record in guided}))
+    found["guides"] = "\n\n".join(blocks)
     return found
 
 

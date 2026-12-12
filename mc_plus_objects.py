@@ -932,8 +932,9 @@ NOTE = (
     "a macro named in that message, object.info.FILE, which you may call like any macro "
     "even though it is not listed: with a new prompt, with its own prompt (its wildcards "
     "are drawn again for you), or with a different picture the user gives you as "
-    'picture="@image.N". It makes something like the original, never the same: each run '
-    "has a new seed.\n"
+    'picture="@image.N". It makes something like the original: each run draws a new seed '
+    "unless a call fixes one, and the seed the original was made with comes with it, for "
+    "when the user wants that one.\n"
     "@object.info.attach.NAME is a picture or video the user attached in this conversation: "
     "its settings come as @object.info's do, as a macro named in that message, "
     "object.info.attach.NAME; the picture itself is the one attached, never sent twice.\n"
@@ -1347,17 +1348,37 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
         sheet=sheet, literals=literals, optional_picture=tab == macros.TXT2IMG,
         source=item.name)
     typed = mc_raw_prompt.read(params)
-    about = _forge_about(record, item, typed, wildcards, title, tab)
+    about = _forge_about(record, item, typed, wildcards, title, tab, seed=infotext_seed(text))
     return record, about
 
 
+SEED_SAID = re.compile(r"(?:^|[\s,])Seed:\s*(\d{1,10})(?=,|\s|$)", re.MULTILINE)
+"""A Forge infotext's own seed, as Forge writes it."""
+
+
+def infotext_seed(text) -> int | None:
+    """The seed a Forge infotext says its picture was made with, or None."""
+    found = SEED_SAID.findall(str(text or ""))
+    return int(found[-1]) if found else None
+
+
+def seed_words(seed) -> str:
+    """What the model is told of the seed a picture or video an object names was made with
+    (2026-12-12: "I need the LLM to be able to ... read the current seed of a info of an
+    image i attached"): a run of its macro draws a new one unless a call gives this one."""
+    if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
+        return ""
+    return (f'It was made with seed {seed}: a call that gives seed="{seed}" makes it with '
+            "that seed.")
+
+
 def _forge_about(record: dict, item: Item, typed: dict, wildcards: list, title: str,
-                 tab: str) -> str:
+                 tab: str, seed=None) -> str:
     import mc_plus_macros as macros
 
     lines = [f"Made on {macros.TARGET_LABELS[tab]} with {macros.FAMILIES[record['family']]} "
              f"({title})" + (f", {record['size']['width']}x{record['size']['height']}"
-                             if record.get("size") else "") + "."]
+                             if record.get("size") else "") + ".", seed_words(seed)]
     prompt = (typed.get("positive") or "").strip()
     if prompt:
         lines.append(f"Its prompt as typed: {prompt}")
@@ -1378,7 +1399,7 @@ def _forge_about(record: dict, item: Item, typed: dict, wildcards: list, title: 
     else:
         lines.append(f'Call it as <macro name="{call}">the prompt</macro>. Given a picture as '
                      'picture="@image.N", it uses it as a reference.')
-    return "\n".join(lines)
+    return "\n".join(line for line in lines if line)
 
 
 def _wangp_macro(item: Item, picture: bool) -> tuple:
@@ -1423,6 +1444,9 @@ def _wangp_macro(item: Item, picture: bool) -> tuple:
         source=item.name, resolutions=found.get("resolutions"))
     lines = [f"Made in WanGP with {macros.FAMILIES[family]} "
              f"({str(found.get('label') or '')[:80]})."]
+    own = (frozen.get("settings") or {}).get("seed") if isinstance(frozen.get("settings"), dict) else None
+    if seed_words(own):
+        lines.append(seed_words(own))
     prompt = str(found.get("prompt") or "").strip()
     if prompt:
         lines.append(f"Its prompt: {prompt[:4000]}")

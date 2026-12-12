@@ -917,7 +917,8 @@ class TestWhatTheModelIsToldOfTheSettings:
         note = mc_plus.plus_note(plus)
         assert "you may set" not in note and "steps=" not in note and "seed=" not in note
         assert ("A macro runs at the settings it was saved with: a call carries its name, its "
-                "prompt and its pictures, and nothing else.") in note.splitlines()
+                "prompt and its pictures, and nothing else. Its settings are locked: only the user "
+                "can unlock one, in the macro's Settings list.") in note.splitlines()
 
     def test_a_macros_settings_go_with_its_guide_as_they_are_now(self):
         record = macro("krea.cat", guide="Describe the cat.", sheet=SHEET,
@@ -930,7 +931,10 @@ class TestWhatTheModelIsToldOfTheSettings:
         assert lines[3] == "Its sizes, by area: " + mc_plus_size.model_line(record) + "."
         assert lines[4] == ('Change one only when the user asks for it: put it in the call, as '
                             '<macro name="krea.cat" size="...">the prompt</macro>.')
-        assert lines[5] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
+        # What it may not change: here none of the main ones, so the rest are counted.
+        assert lines[5] == "Every other setting it has is locked (2)."
+        assert lines[6] == mc_plus.LOCKED_WORDS
+        assert lines[7] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
         # The refine pass writes the prompt alone: it is told nothing of settings.
         assert "Settings you may change" not in mc_plus.refine_instruction(record, "a cat")
         assert "Settings you may change" not in mc_plus.guide_block(macro("krea.dog", sheet=SHEET,

@@ -850,11 +850,14 @@ def seed_of(record: dict) -> int | None:
     saved (-1 there: a new one), else a WanGP macro's own, its snapshot's (as WanGP ran
     them before Conversation+ chose seeds). A Forge macro's snapshot holds Forge's Seed box
     too, which no run has used: Forge's macros have drawn a new seed each run since the
-    first build."""
+    first build. A macro of an object's settings (``@object.info``) draws a new one each
+    run, a video's as a picture's -- the user's word: "My goal is not to recreate the exact
+    image or video, but to get something like it if i want" -- and the model is told the
+    seed it was made with (:mod:`mc_plus_objects`), to fix when the user wants it."""
     saved = (record.get("saved") or {}).get("seed")
     if isinstance(saved, int) and not isinstance(saved, bool):
         return saved if saved >= 0 else None
-    if record.get("target") != WANGP:
+    if record.get("target") != WANGP or record.get("temporary"):
         return None
     for row in record.get("sheet") or []:
         if row.get("key") == "seed":

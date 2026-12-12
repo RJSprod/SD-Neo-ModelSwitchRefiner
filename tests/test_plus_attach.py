@@ -156,12 +156,13 @@ class TestThePromptItWasMadeFrom:
         _, number = made_picture(plus)
         send(plus, "make it night", media={"kind": "image", "number": number})
         said = model.last_user()
-        line = f"[@image.{number} was made by @krea.cat from this prompt: {PROMPT}]"
+        # With the size it was made at (2026-12-12); this run says no seed.
+        line = f"[@image.{number} was made by @krea.cat at 32x24 from this prompt: {PROMPT}]"
         assert line in said
         assert said.index(line) < said.index("make it night")
         assert "TRIGGERWORD" not in said and "__animals__" not in said
         assert last_message(plus).made_from == {"word": f"@image.{number}", "macro": "krea.cat",
-                                                "prompt": PROMPT}
+                                                "prompt": PROMPT, "size": "32x24"}
 
     def test_a_name_typed_into_the_message_brings_it_too(self, plus, monkeypatch):
         model = Model(monkeypatch)

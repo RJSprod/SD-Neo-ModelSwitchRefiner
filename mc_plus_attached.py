@@ -221,6 +221,33 @@ def text_of(file) -> str | None:
         return None
 
 
+def seed_of_kept(settings, file) -> int | None:
+    """The seed the settings kept as ``file`` say their picture or video was made with --
+    Forge's infotext's ``Seed``, WanGP's own ``seed`` -- or None: none said, a new one
+    (-1), or a file that cannot be read (2026-12-12: seed="@image.N" of a picture of
+    yours that carried its settings). Never raises."""
+    found = path_of(file)
+    if found is None:
+        return None
+    try:
+        if settings == FORGE and found.suffix == ".txt":
+            import mc_plus_objects
+
+            return mc_plus_objects.infotext_seed(found.read_text(encoding="utf-8"))
+        if settings == WANGP and found.suffix == ".png":
+            from PIL import Image
+
+            with Image.open(found) as picture:
+                said = picture.info.get("comment")
+            data = json.loads(said) if isinstance(said, str) else None
+            seed = data.get("seed") if isinstance(data, dict) else None
+            if isinstance(seed, int) and not isinstance(seed, bool) and seed >= 0:
+                return seed
+    except Exception:
+        logger.debug("Model Chain: a kept attachment's seed could not be read", exc_info=True)
+    return None
+
+
 # ------------------------------------------------------------- which --
 
 
