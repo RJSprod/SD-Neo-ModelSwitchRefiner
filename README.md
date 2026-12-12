@@ -5236,6 +5236,68 @@ saved as "Unicode" by Notepad is read too. The log says what kinds a message car
 never a file's name or its words, and a macro of an object is `@object.info` there
 ([docs/28 §37](docs/28-conversation-plus.md)).
 
+**@object.info.attach** (2026-12-11: "If i attach an image that has png info, or content
+for wan2gp, it should be treated like an object ... This should not cause any of the
+information to be attached twice!"). `@object.info.attach.NAME` names a picture or a video
+you attached in this Conversation+ thread -- the message's own first, then your earlier
+messages', newest first; a reply's pictures are not yours -- by the name it was attached
+with, in quotes before its extension where the name holds a space. It is `@object.info`
+for that attachment: its settings as a macro for this thread, `object.info.attach.NAME`.
+The settings are read off the picture's own bytes as it arrives, before the copy the
+thread keeps is made without them -- Forge's infotext in a PNG's `parameters` or a
+JPEG's or WebP's EXIF comment, WanGP's settings in a PNG's `comment` or a video's
+container -- and kept apart by their digest, so the picture goes to the model once, as
+the message's own, and an earlier one is never sent again: the macro is the only copy of
+its settings. Type `@object.info.attach.` for the list, with a small copy of each and the
+settings it holds (*Its Forge settings*, *Its WanGP settings*, *Holds no settings*). One
+with no settings, a name the thread has not, or settings that name a checkpoint, module or
+LoRA this Forge or WanGP lacks refuses the message at Send, as `@object.info` does
+([docs/28 §40](docs/28-conversation-plus.md)).
+
+**@forge.lora** (2026-12-11: "lets say i have a macro @krea.realism I should be to specify
+lora for it by @forge.lora ... As i begin to type, it should work the same as the extra
+networks search"). `@krea.photo @forge.lora.realism.safetensors @-0.5` adds a Forge LoRA to
+a Krea 2 or MOSS-Image macro for this thread, at the strength after its `@`, from -10 to
+10. Type `@forge.lora.` and the room's @ list offers Forge's LoRAs, each with its picture,
+its folder, the model it is for and the strength it would get: the names that start with
+what you typed first, then those that hold it, then those whose folder does. A choice goes
+in by its whole file name, in quotes before its extension where the name has a space
+(`@forge.lora."photo real".safetensors`; the quotes are no part of the name). An `@` typed
+after it offers its strength: its card's Preferred weight, else 0.5, which is what it gets
+when none is written. The LoRA overwrites the strength of one the macro has and is added
+otherwise, for every run of that macro in the thread, until a message names the macro
+again: that message starts it afresh, with only the LoRAs it adds itself ("lets try again
+with @krea.photo"). Naming no macro, the LoRAs go to the thread's pin if it is a Forge
+macro, else to the Forge macro the thread ran last. Refused at Send, kept in the box: a
+LoRA Forge does not have, one made for another model than the macro's (a Krea 2 LoRA for a
+MOSS-Image macro: by its card's *SD version*, its UI Preset folder, its metadata, LoRA
+Details' library, then its tensors' names; one nothing names is let through), a strength outside -10 to 10, more than 12 in a message, a
+WanGP macro, or no Forge macro to go to. The model reads each as *[LoRA realism.safetensors
+at -0.5, added to @krea.photo for this conversation]* and never writes one into a call; a
+card says *LoRAs from this conversation: …* ([docs/28 §38](docs/28-conversation-plus.md)).
+
+**@NAME.update** (2026-12-11: "If i type "@krea.photo.update" that should update the macro
+to the last run ... The confirmation message should just show up as a quick status").
+`@krea.photo.update`, alone in a message, saves the LoRAs of that macro's last run in this
+thread into the macro -- or, when it has not run here, the LoRAs the thread adds to it over
+its own -- and spends the thread's additions: the next run is the macro as saved. Nothing
+is sent to the model; what was saved is said on the status line under the conversation,
+in the room, the Forge Assistant's panel and the WanGP studio. With other words beside it
+the message is refused; a name that is no macro's is words, and is sent as such. A macro
+of a file's settings is the thread's and cannot be saved ([docs/28 §39](docs/28-conversation-plus.md)).
+
+**Pasting a file** (2026-12-11: "i need the ability to copy and paste files into the reply
+box if they have accepted file types"). A PNG, JPEG or WebP picture, or a video, pasted
+into the room's, the Forge Assistant panel's, the WanGP studio's or LLM Studio's send box
+goes with the message as one picked with the paperclip does: a picture into the draft (LLM
+Studio's chip takes one, and says so when more came), a video to the trimmer, alone, which
+is said when pictures came with it. The edit row
+of LLM Studio takes a picture. Words pasted with it stay in the box, unless they are only
+the file's own name or path, which a file manager puts beside a copied file. A picture
+pasted from the clipboard, which every browser names `image.png`, is named by the time it
+came, `pasted-143502.png`, so `@object.info.attach` can tell one from the next
+([docs/28 §41](docs/28-conversation-plus.md)).
+
 **BBox** (2026-12-11). The bar's **BBox**, after Ask first, is the thread's, off until
 you turn it on. While it is on, a Krea 2 or MOSS-Image macro is called with a layout as
 its prompt -- one line of JSON, the same for both models: the whole picture described,

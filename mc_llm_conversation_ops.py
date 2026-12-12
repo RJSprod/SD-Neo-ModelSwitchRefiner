@@ -823,12 +823,22 @@ def _plan_send(store, envelope) -> dict:
     key = envelope.conversation
     # A wildcard a Conversation+ message names has to have lines to draw from
     # (2026-12-11: "@wildcard.kangles tells the LLM a wildcard is in play").
-    said = _wildcard_refusal(envelope, key, text)
+    said = _wildcard_refusal(envelope, key, text) or _update_refusal(envelope, key, text)
     if said:
         raise service.Refused(service.INVALID_INPUT, said)
-    # The files of the objects folder it names (2026-12-11, mc_plus_objects): read now,
+    # The thread as it is, for what this message's names reach in it: its attachments
+    # (@object.info.attach) and the Forge macro it ran last (@forge.lora).
+    before = _thread_history(store, key, text)
+    # The files of the objects folder it names (2026-12-11, mc_plus_objects), and the
+    # pictures and videos attached in the thread whose settings it asks for: read now,
     # for this message's reply alone, and refused here in a sentence when one cannot go.
-    planned = _objects_planned(envelope, key, text)
+    planned = _objects_planned(envelope, key, text, attached=_attached(uploads, before, text))
+    # The Forge LoRAs it adds to the thread's macros (2026-12-11, mc_plus_loras).
+    try:
+        loras = _loras_planned(envelope, key, text, before, planned)
+    except BaseException:
+        _objects_released(planned)
+        raise
     # Pictures of yours uploaded for it, then the thread's own attached by a long press
     # or a right click on each (the page's `media`), then those its words name:
     # @image.N, @video.N, @video.N.again (mc_llm_media), then its objects' own. Up to
@@ -894,16 +904,21 @@ def _plan_send(store, envelope) -> dict:
 
         # (record, name, made) for each picture, first to last.
         pictures = []
+        # The settings an upload carried as it arrived, kept by the record it is kept
+        # under (@object.info.attach, mc_plus_attached).
+        infos = []
         if video is not None:
             import mc_llm_video
 
-            pictures.append((mc_llm_video.keep(video, conversation.character), staged.name,
-                             None))
+            kept = mc_llm_video.keep(video, conversation.character)
+            pictures.append((kept, staged.name, None))
+            _kept_settings(infos, planned, staged, kept, "video")
         else:
             for upload in uploads:
                 kept = mc_llm_attachments.store(upload.image, conversation.character)
                 _plus_original(key, kept, upload.image)
                 pictures.append((kept, upload.name, None))
+                _kept_settings(infos, planned, upload, kept, "image")
         if video is None and found_all:
             import mc_llm_media
 
@@ -925,7 +940,8 @@ def _plan_send(store, envelope) -> dict:
                             more_images=[{"path": record, "name": name, "made_from": made}
                                          for record, name, made in pictures[1:]],
                             drawn=drawn,
-                            objects=planned.entries() if planned is not None else None)
+                            objects=planned.entries() if planned is not None else None,
+                            loras=loras, infos=infos)
         captured["target_index"] = len(conversation.messages)
         captured["history"] = list(conversation.messages)
         captured["prefix"] = conversation.response_prefix
@@ -1012,7 +1028,119 @@ def _named_all(key: Key, text: str, has_own: bool, attached: list) -> list:
     return found
 
 
-def _objects_planned(envelope, key: Key, text: str):
+def _thread_history(store, key: Key, text: str) -> list:
+    """The thread's messages before this one, for a message that names something in
+    them: ``@object.info.attach`` or ``@forge.lora``. ``[]`` for any other, and for a
+    thread that cannot be read: what it names is then refused as not there."""
+    lowered = str(text or "").lower()
+    if "@object.info.attach" not in lowered and "@forge.lora" not in lowered:
+        return []
+    try:
+        conversation, _raw = store_module.read(store, key)
+        return list(conversation.messages)
+    except Exception:
+        logger.debug("Model Chain: could not read a thread for what a message names in it",
+                     exc_info=True)
+        return []
+
+
+def _attached(uploads, history, text) -> list:
+    """What ``@object.info.attach`` can name (:func:`mc_plus_attached.candidates`): this
+    message's uploads, then the thread's. Never raises."""
+    if "@object.info.attach" not in str(text or "").lower():
+        return []
+    try:
+        import mc_plus_attached
+
+        return mc_plus_attached.candidates(uploads, history)
+    except Exception:
+        logger.debug("Model Chain: could not list a thread's attachments", exc_info=True)
+        return []
+
+
+def _kept_settings(infos: list, planned, upload, record: str, kind: str) -> None:
+    """The settings ``upload`` carried, kept with the message by ``record``; and the
+    record of the picture each of its ``@object.info.attach`` items names. Never fails
+    the message: an attachment whose settings are not kept is still attached."""
+    for item in (planned.items if planned is not None else ()):
+        if item.attach == "here" and item.token and item.token == getattr(upload, "token", ""):
+            item.record = record
+    settings = getattr(upload, "info", "") or ""
+    if not settings or not record:
+        return
+    try:
+        import mc_plus_attached
+
+        name = mc_plus_attached.keep(settings, getattr(upload, "info_text", "") or "")
+        infos.append({"record": record, "name": getattr(upload, "name", "") or "", "kind": kind,
+                      "settings": settings, "file": name})
+    except Exception:
+        logger.warning("Model Chain: the settings an attachment carried could not be kept",
+                       exc_info=True)
+
+
+def _update_refusal(envelope, key: Key, text) -> str:
+    """Why a message with ``@NAME.update`` in it cannot go, or ``""``: it saves a macro and
+    sends nothing, so the page does it alone (:func:`mc_plus_loras.only_updates`)."""
+    try:
+        import mc_plus_loras
+
+        # Only a name that is a macro's: "@weather.update" is words to the model.
+        names = [name for name in mc_plus_loras.update_names(text) if mc_plus_loras.saves(name)]
+        if not names:
+            return ""
+        import mc_plus
+
+        if not mc_plus.becomes_plus(key, text, asked=(envelope.payload or {}).get("plus") is True):
+            return ""
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message saves a macro", exc_info=True)
+        return ""
+    return (f"@{names[0]}.update saves the LoRAs of the macro's last run into it and sends "
+            "nothing to the model: send it alone in its message.")
+
+
+def _loras_planned(envelope, key: Key, text: str, history, planned) -> list | None:
+    """What a Conversation+ message's ``@forge.lora`` add (:func:`mc_plus_loras.plan`),
+    read now, or None. Refused in the page's words, the message kept in its box."""
+    import mc_llm_conversation_service as service
+
+    try:
+        import mc_plus
+        import mc_plus_loras
+
+        if not mc_plus_loras.names_in(text):
+            return None
+        if not mc_plus.becomes_plus(key, text, asked=(envelope.payload or {}).get("plus") is True):
+            return None
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a message adds LoRAs", exc_info=True)
+        return None
+    try:
+        import mc_plus_macros
+
+        bare = mc_plus_loras.without(text)
+        records = [mc_plus_macros.get(name) for name in mc_plus.mentions(bare)]
+        records = [record for record in records if record is not None]
+        for item in (planned.items if planned is not None else ()):
+            if item.macro and item.macro.get("name") not in {each["name"] for each in records}:
+                records.append(item.macro)
+        settings = mc_plus.state(key)
+        pinned = mc_plus_macros.get(settings["pin"]) if settings.get("pin") else None
+        return mc_plus_loras.plan(key, text, named_records=records, pinned=pinned,
+                                  last_forge=mc_plus_loras.last_forge(key, history))
+    except mc_plus_loras.LoraRefused as refusal:
+        logger.info("Model Chain: LLM conversation — a message was refused for a LoRA it adds")
+        raise service.Refused(service.INVALID_INPUT, str(refusal))
+    except service.Refused:
+        raise
+    except Exception:
+        logger.warning("Model Chain: a message's LoRAs could not be read", exc_info=True)
+        raise service.Refused(service.INVALID_INPUT,
+                              "The LoRAs this message adds could not be read; the log says why.")
+
+
+def _objects_planned(envelope, key: Key, text: str, attached=None):
     """What a Conversation+ message's objects are (:func:`mc_plus_objects.plan`), read
     now, or None. Refused in the page's words, the message kept in its box. Only in a
     thread that is Conversation+ or that this message makes one: anywhere else a
@@ -1042,7 +1170,7 @@ def _objects_planned(envelope, key: Key, text: str):
             kept = None
         counter = mc_llm_tokens.for_server(getattr(kept, "ratio", 0.0) or 0.0)
         planned = mc_plus_objects.plan(key, text, sees=_sees(), context=_context_size(),
-                                       counter=counter)
+                                       counter=counter, attached=attached)
     except mc_plus_objects.ObjectRefused as refusal:
         logger.info("Model Chain: LLM conversation — a message was refused for an object it names")
         raise service.Refused(service.INVALID_INPUT, str(refusal))
@@ -1355,7 +1483,13 @@ def _plan_resend(store, envelope) -> dict:
         if not edited and not conversation.messages[index].attached:
             raise service.Refused(service.INVALID_INPUT,
                                   "Your message needs words or a picture.")
-        made, revision = _branched(store, envelope, index, edit=edited)
+        said = _update_refusal(envelope, envelope.conversation, edited)
+        if said:
+            raise service.Refused(service.INVALID_INPUT, said)
+        # The LoRAs its new words add, read as a message sent anew reads them.
+        loras = _loras_planned(envelope, envelope.conversation, edited,
+                               list(conversation.messages[:index]), None)
+        made, revision = _branched(store, envelope, index, edit=edited, loras=loras)
         return _capture(envelope, _key_of(made), len(made.messages), APPEND, 0, revision,
                         list(made.messages), made.response_prefix, persisted=True,
                         result_revision=revision)
@@ -1372,13 +1506,13 @@ def _plan_resend(store, envelope) -> dict:
                     result_revision=revision)
 
 
-def _branched(store, envelope, index: int, edit: str | None = None):
+def _branched(store, envelope, index: int, edit: str | None = None, loras=None):
     import mc_llm_conversation_service as service
 
     committed = service._branch_from(store, envelope.conversation,
                                      envelope.expected_revision, index,
                                      envelope.operation_id, envelope.issued_at,
-                                     envelope.digest(), edit=edit)
+                                     envelope.digest(), edit=edit, loras=loras)
     made = committed.conversation
     service.publish(service.THREAD_CREATED, _key_of(made), revision=committed.revision,
                     branched_from=envelope.conversation.thread_id)
@@ -2668,10 +2802,24 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
                             ask_first=settings["ask_first"], given=given,
                             runs=plan.get("plus_runs") or {},
                             wildcards=(plan.get("plus") or {}).get("wildcards") or [],
-                            bbox=bool((plan.get("plus") or {}).get("bbox")))
+                            bbox=bool((plan.get("plus") or {}).get("bbox")),
+                            loras=_thread_loras(operation.key, plan.get("history")))
     except Exception:
         logger.warning("Model Chain: a Conversation+ reply's jobs could not be made",
                        exc_info=True)
+
+
+def _thread_loras(key: Key, history) -> dict:
+    """What the thread's ``@forge.lora`` add to each macro now (:func:`mc_plus_loras.layer`),
+    or ``{}``. Never raises: a reply's jobs run with their macros' own LoRAs then."""
+    try:
+        import mc_plus_loras
+
+        return mc_plus_loras.layer(key, history)
+    except Exception:
+        logger.warning("Model Chain: the LoRAs a thread adds to its macros could not be read; "
+                       "its jobs run with their macros' own", exc_info=True)
+        return {}
 
 
 def _update_cache_after(operation: Operation, plan: dict, whole: str) -> None:
@@ -3247,6 +3395,14 @@ def _as_sent(key: Key, history, spent: bool = False, draws=None):
         logger.debug("Model Chain: could not put a message's wildcard lines in their place",
                      exc_info=True)
         history = list(history)
+    try:
+        import mc_plus_loras
+
+        # Each @forge.lora said as what it did (2026-12-11).
+        history = mc_plus_loras.as_sent(key, history)
+    except Exception:
+        logger.debug("Model Chain: could not put a message's LoRAs in their place",
+                     exc_info=True)
     try:
         import mc_plus_objects
 

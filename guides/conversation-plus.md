@@ -129,26 +129,21 @@ Each macro that runs is a card under the reply.
 
 - **Progress:** Forge shows its progress and a live preview. WanGP shows the
   step, what it is doing and the time.
-- **Cancel** stops a run.
-- **Again** runs it once more on the same card.
-- Pictures and videos on a card have no names under them, to keep the chat
-  compact. Point at one to see its number, like `@image.3`, or open the
-  **@image** list.
+- **Cancel** stops a run. **Again** runs it once more on the same card.
+- Pictures and videos on a card have no names under them. Point at one to see
+  its number, like `@image.3`, or open the **@image** list.
 - A card with more than one run shows every run in one row. Swipe the row, or
   drag the scrubber under it, to move along it. **In view** sets how many show
   at once. A short bar under a run marks the one the card is on.
-- The row keeps the run being made in view, with Forge's live preview in its
-  place. Once you move the row yourself, it stays where you put it. The mark on
-  the scrubber brings the card's run back.
+- The row follows the run being made, with Forge's live preview, until you move
+  it yourself.
 - **▦** switches a card to one run at a time, and back. One at a time, swipe the
   picture or press **‹ ›** to see each run.
-- **Re-roll prompt** writes a brand new prompt from the same message, and runs
-  it.
+- **Re-roll prompt** writes a new prompt from the same message and runs it.
 - **⬇ Download** saves the picture or video to your downloads. It says **⬇
   Folder** when the Gallery Quadrant setting saves to a folder instead.
 - **💾 Save** saves a picture the way Forge's Save button does.
-- The cards show in Conversation+, in the Forge Assistant's panel and in the
-  WanGP studio.
+- Cards show in Conversation+, the Forge Assistant's panel and the WanGP studio.
 
 ## Full screen
 
@@ -166,7 +161,7 @@ Each macro that runs is a card under the reply.
 
 - **Gallery**, beside **Threads…** and **Macros…**, shows every picture and
   video of your Conversation+ threads, a thread at a time.
-- **Per row** sets how many show in a row. Your choice is kept.
+- **Per row** sets how many show in a row.
 - A video shows its first frame and **▶**. Tap it to play it right there. Tap
   again to pause.
 - A video you attached shows **Clip**. It shows its first frame.
@@ -177,7 +172,6 @@ Each macro that runs is a card under the reply.
 ## Pictures and videos in your message
 
 - **Paperclip:** pick one or several pictures (up to 8 a message), or one video.
-- **Paste** pictures into the box.
 - **Hold** a picture or video in the chat for half a second, or right-click it,
   to attach it. It gets an outline. Hold it again to take it off.
 - Each picture you attach has its own **✕** to take it off.
@@ -186,8 +180,20 @@ Each macro that runs is a card under the reply.
   looks. Tap one to add it, and tap it again to take it off.
 - Every picture has a number, like `@image.3`. Type it to send that picture.
 - A video goes on its own, never with pictures.
-- A picture a macro made brings its prompt along, so the model knows how it was
-  made.
+- A picture a macro made brings its prompt along.
+
+## Pasting into the box
+
+- **Paste** pictures or a video into the box, as if you had attached them.
+- It works here, in the Forge Assistant's panel, in the WanGP studio and in LLM
+  Studio.
+- Words you paste with them stay in the box. A file's own name pasted beside it
+  doesn't.
+- A screenshot, or a picture copied from a page, is named by the time you pasted it,
+  like `pasted-143502.png`.
+- A video goes on its own and opens the trimmer. Paste pictures with it, and only the
+  video is taken.
+- LLM Studio's box takes one picture. Paste more, and the first one goes.
 
 ## Wildcards in your message
 
@@ -204,6 +210,28 @@ manager, to add, see and change them.
 - **Re-roll prompt**, and each run of a count after the first, picks new lines.
   **Again** keeps the lines it had.
 - A wildcard with no lines stops your message, and says which one.
+
+## LoRAs in your message
+
+Add a Forge LoRA to a Krea 2 or MOSS-Image macro:
+`@krea.photo @forge.lora.realism.safetensors @-0.5`.
+
+- Type `@forge.lora.` for Forge's LoRAs and their pictures. Type more to narrow
+  it.
+- A LoRA goes in by its whole name, in quotes where it has a space:
+  `@forge.lora."photo real".safetensors`.
+- Its strength follows, from -10 to 10. Without one, it gets its card's Preferred
+  weight, else 0.5.
+- It adds the LoRA, or changes the strength of one the macro has. It stays until
+  you name the macro again.
+- Name no macro, and it goes to your pinned macro, else the last Forge macro run.
+- A LoRA for another model is refused.
+
+## Saving LoRAs into a macro
+
+Send `@krea.photo.update` alone to save the LoRAs of its last run here into it.
+The status line says so, and nothing goes to the model. The next run is the macro
+as saved.
 
 ## Objects in your message
 
@@ -225,6 +253,22 @@ the folder in Settings → **Model Chain: Objects**. Type `@object.` for a list 
 - The model never sees a list of your objects, and can't search them.
 - **Text files**, **Pictures** and **Videos** can each be switched off in Settings.
 - One message's objects may take a share of the context window. It starts at 25%.
+
+## Settings of a picture you attached
+
+A picture made in Forge keeps its settings inside it, and so does a WanGP picture or
+video. Attach one, and its settings come along.
+
+- Type `@object.info.attach.` for what you attached in this thread, each with a small
+  copy. Each says whether it holds Forge's settings, WanGP's, or none.
+- `@object.info.attach.photo.png` makes its settings a macro for this thread, as
+  `@object.info` does for a file of your folder.
+- Ask about them in plain words: "show me the prompt from
+  `@object.info.attach.photo.png`".
+- Naming it never sends the picture again. Its settings are kept once, and this is
+  their only copy.
+- Only what you attached is listed, never a reply's pictures.
+- A picture with no settings is refused, and the sentence says so.
 
 ## Videos
 
@@ -268,8 +312,8 @@ the folder in Settings → **Model Chain: Objects**. Type `@object.` for a list 
 ## Reading size
 
 - Conversation+ is as wide as the Conversation tab. It follows the same
-  settings: Settings → **Model Chain: Forge Assistant**. There you set the width,
-  how wide a message may be, the text size and the spacing.
+  settings: Settings → **Model Chain: Forge Assistant**: its width, text size and
+  spacing.
 - **Aa**, beside the paperclip, sets the size of the messages and of what you
   type, for Conversation+ alone.
 
@@ -330,6 +374,17 @@ The sentence says why. The folder may have no file of that name, or that kind is
 switched off, or the objects take more than their share. An `@object.info` picture
 needs the checkpoint, VAE/TE module and LoRAs it was made with. A macro of it stops
 the same way if one of them goes later.
+
+### My @forge.lora was refused.
+
+The sentence says why: no LoRA of that name, one for another model, or no Forge
+macro to add it to.
+
+### @krea.photo.update saved nothing.
+
+Send it alone: with other words, it is refused. It saves once the macro has run in
+this thread, or once you have added LoRAs to it here. A WanGP macro takes no Forge
+LoRAs.
 
 ### A WanGP macro won't save or run.
 

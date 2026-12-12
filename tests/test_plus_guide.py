@@ -206,7 +206,9 @@ class TestWhatTheGuideSays:
             assert not re.search(pattern, GUIDE), pattern
 
     def test_it_is_short_enough_to_read(self):
-        assert len(GUIDE.split()) < 3000
+        # Room for a section each of what round 106 added (2026-12-12: "make sure you have
+        # sections in the learn guides for all this").
+        assert len(GUIDE.split()) < 3300
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""
@@ -280,3 +282,55 @@ class TestWildcardsAndLayouts:
         assert layout.LAYOUT_KINDS == {layout.KREA2: (layout.IMAGE, layout.EDIT), layout.MOSS: (layout.IMAGE,)}
         assert "@wildcard." in decoded(SOURCES["room"]), "the room offers the wildcards after @wildcard."
 
+
+
+class TestLorasAttachmentsAndPaste:
+    """@forge.lora, @NAME.update, @object.info.attach and a paste (docs/28 §38 to §41), in
+    the words the room and the server use."""
+
+    def test_it_says_how_to_add_a_lora_save_it_and_name_an_attachment(self):
+        for words in ("`@forge.lora.`", "`@krea.photo @forge.lora.realism.safetensors @-0.5`",
+                      '`@forge.lora."photo real".safetensors`', "from -10 to 10",
+                      "card's Preferred weight, else 0.5", "until you name the macro again",
+                      "else the last Forge macro run", "A LoRA for another model is refused",
+                      "`@krea.photo.update` alone", "The status line says so",
+                      "`@object.info.attach.photo.png`", "never sends the picture again",
+                      "**Paste** pictures or a video", "### My @forge.lora was refused.",
+                      "## Pasting into the box", "## Settings of a picture you attached",
+                      "`@object.info.attach.`", "`pasted-143502.png`", "only the video is taken",
+                      "LLM Studio's box takes one picture", "### @krea.photo.update saved nothing.",
+                      "Send it alone"):
+            assert words in FLAT, words
+
+    def test_what_it_says_a_paste_and_an_update_do_is_what_they_do(self):
+        shell = decoded(ROOT / "javascript" / "forge_assistant.js")
+        studio = decoded(ROOT / "javascript" / "llm_studio.js")
+        # A pasted picture's name, a video alone, one picture in LLM Studio's box.
+        assert '"pasted-" + stamp' in shell
+        for source in (shell, studio):
+            assert "A video goes alone in its message, so only the video was taken." in source
+        assert "the first one you pasted is attached" in studio
+        # An update among other words is refused; one that has nothing to save says so.
+        assert "send it alone in its message" in decoded(ROOT / "mc_llm_conversation_ops.py")
+        source = decoded(ROOT / "mc_plus_loras.py")
+        assert "so there is nothing to save" in source and "there are none to save into it" in source
+
+    def test_the_names_it_gives_are_ones_a_message_is_read_by(self):
+        import mc_plus_attached as attached
+        import mc_plus_loras as loras
+
+        refs = loras.references('`@krea.photo @forge.lora.realism.safetensors @-0.5` '
+                                '`@forge.lora."photo real".safetensors`')
+        assert [(ref.name, ref.weight) for ref in refs] == [("realism.safetensors", -0.5),
+                                                            ("photo real.safetensors", None)]
+        assert loras.update_names("@krea.photo.update") == ["krea.photo"]
+        assert loras.only_updates("@krea.photo.update")
+        found = attached.references("`@object.info.attach.photo.png`", ["photo.png"])
+        assert [(ref.name, ref.status) for ref in found] == [("photo.png", attached.OK)]
+
+    def test_the_strengths_it_names_are_the_servers_and_the_rooms(self):
+        import mc_plus_loras as loras
+
+        assert loras.DEFAULT_WEIGHT == 0.5 and (loras.MIN_WEIGHT, loras.MAX_WEIGHT) == (-10.0, 10.0)
+        room = decoded(SOURCES["room"])
+        assert "Its card's Preferred weight" in room and "from -10 to 10" in room

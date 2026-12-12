@@ -245,6 +245,32 @@ def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_
     return state(key)
 
 
+def lora_cleared(key) -> dict:
+    """Where ``@NAME.update`` last spent the LoRAs the thread adds to each macro
+    (:func:`mc_plus_loras.save_last_run`): ``{macro_id: {count, digest}}`` -- how many
+    messages of yours there were then, and the newest one's words, by digest."""
+    with _lock:
+        found = _read()["threads"].get(thread_key(key.character, key.thread_id)) or {}
+    cleared = found.get("lora_cleared")
+    return {str(macro): dict(marker) for macro, marker in (cleared or {}).items()
+            if isinstance(marker, dict)} if isinstance(cleared, dict) else {}
+
+
+def clear_loras(key, macro_id: str, marker: dict) -> None:
+    """Spend the LoRAs the thread has added to a macro, up to now (``marker``). Kept with
+    the thread's switches, so a branch carries it and a delete takes it away."""
+    with _lock:
+        data = _read()
+        name = thread_key(key.character, key.thread_id)
+        found = data["threads"].get(name) or _blank()
+        cleared = found.get("lora_cleared") if isinstance(found.get("lora_cleared"), dict) else {}
+        cleared[str(macro_id)] = {"count": int(marker.get("count") or 0),
+                                  "digest": str(marker.get("digest") or "")[:64]}
+        found["lora_cleared"] = cleared
+        data["threads"][name] = found
+        _write(data)
+
+
 def adopt(key, text, *, asked: bool = False) -> bool:
     """Make a thread Conversation+ when its message asks for it; whether it is one now.
 
@@ -486,9 +512,13 @@ def mentions(text) -> list:
 
 
 def your_words(text) -> str:
-    """A message of yours as a macro's draft: its words with the macros it names and
-    its picture's number taken out."""
+    """A message of yours as a macro's draft: its words with the macros it names, the
+    LoRAs it adds (``@forge.lora``) and its picture's number taken out."""
     words = re.sub(r"^\[@image\.\d+\]\s*", "", str(text or "").strip())
+    if "@forge.lora" in words.lower():
+        import mc_plus_loras
+
+        words = mc_plus_loras.without(words)
 
     def named(match):
         name = match.group(1).lower().rstrip(".")
@@ -1117,9 +1147,13 @@ def plus_note(key) -> str:
         "and do not contradict it.")
     # 2026-12-11: "This @object tool should be defined somewhere teh same as the other in
     # the hidden system prompt."
+    import mc_plus_loras
     import mc_plus_objects
 
     lines.append(mc_plus_objects.NOTE)
+    # 2026-12-11: "lets say i have a macro @krea.realism I should be to specify lora for it
+    # by @forge.lora".
+    lines.append(mc_plus_loras.NOTE)
     if layouts:
         lines.append(mc_plus_layout.NOTE)
     return "\n".join(lines)
@@ -1336,7 +1370,7 @@ def decide(key, history, target_kind: str) -> dict:
     # user asked for, as a saved macro it names is: a call of it runs at once, one the
     # reply does not make is made with your words, the model is told how to prompt it,
     # and the thread's pin stands aside for it.
-    objects_named = _object_macros_named(key, last.text)
+    objects_named = _object_macros_named(key, last.text, getattr(last, "objects", None))
     if (not named and not objects_named and settings["pin"]
             and mc_plus_macros.get(settings["pin"]) is not None):
         named = [settings["pin"]]
@@ -1366,15 +1400,15 @@ def decide(key, history, target_kind: str) -> dict:
     return found
 
 
-def _object_macros_named(key, text) -> list:
-    """The thread's macros of the objects ``text`` names with ``@object.info``
-    (:func:`mc_plus_objects.named_macros`), as kept when the message was sent. Never
-    raises."""
+def _object_macros_named(key, text, objects=None) -> list:
+    """The thread's macros of the objects ``text`` names with ``@object.info`` and
+    ``@object.info.attach`` (:func:`mc_plus_objects.named_macros`; ``objects``, the
+    message's record of them), as kept when the message was sent. Never raises."""
     try:
         import mc_plus_objects
 
         found = [mc_plus_objects.temporary(key, name)
-                 for name in mc_plus_objects.named_macros(text)]
+                 for name in mc_plus_objects.named_macros(text, objects)]
     except Exception:
         logger.debug("Model Chain: could not read the objects a message names", exc_info=True)
         return []

@@ -75,6 +75,24 @@
     // forms, @object.info.cary.png and @object.wildcard.colors.txt.
     const OBJECT_WORD = "object";
     const INFO_WORD = "info";
+    // A picture or video attached in this thread, by its settings (mc_plus_attached):
+    // @object.info.attach.photo.png, or in quotes where its name has a space.
+    const ATTACH_WORD = "attach";
+    const ATTACH_QUERY = /(^|[\s(["'“])@(object\.info\.attach\.(?:"[^"\n]{0,200}|[^\s@"<>]{0,200}))$/i;
+    // A Forge LoRA a message adds to a macro (mc_plus_loras, 2026-12-11: "So lets say i have
+    // a macro @krea.realism I should be to specify lora for it by @forge.lora. That should
+    // render a list of lora just like the othe drop down"): @forge.lora.realism.safetensors,
+    // or in quotes where its name has a space, @forge.lora."this lora".safetensors -- so a
+    // name typed after an opening quote may hold spaces. A strength follows it: @-0.5.
+    const LORA_WORD = "forge.lora";
+    // A macro saved with the LoRAs of its last run in the thread: @krea.photo.update.
+    const UPDATE_WORD = "update";
+    const LORA_QUERY = /(^|[\s(["'“])@(forge\.lora\.(?:"[^"\n]{0,200}|[^\s@"<>]{0,200}))$/i;
+    // The LoRA an "@" typed after it gives a strength to: the reference that ends the
+    // words before it.
+    const LORA_BEFORE = /@forge\.lora\.(?:"([^"\n]{1,200})"(\.[A-Za-z0-9]{1,16})?|([^\s@"<>]+))[ \t]*$/i;
+    // How many LoRAs the list shows at once: it scrolls, and narrows as you type.
+    const LORA_MOST = 24;
     const SVG_NS = "http://www.w3.org/2000/svg";
     // Again's runs of one call, one card a call, swiped through (2026-12-10: "I want
     // to be able to swipe left and right so I can see that content of the again and
@@ -667,6 +685,10 @@
     /** The @ word being typed before the caret: `{query, start}`, or null. */
     function atQuery(value, caret) {
         const before = String(value || "").slice(0, Math.max(0, caret));
+        // A LoRA's or an attachment's name holds what a macro's cannot: a space after
+        // an opening quote, brackets, a plus.
+        const named = LORA_QUERY.exec(before) || ATTACH_QUERY.exec(before);
+        if (named) return {query: named[2].toLowerCase(), start: before.length - named[2].length - 1};
         const found = AT_QUERY.exec(before);
         if (!found) return null;
         return {query: found[2].toLowerCase(), start: before.length - found[2].length - 1};
@@ -691,6 +713,18 @@
             detail: [macro.label, [macro.family_label, macro.kind_label].filter(Boolean).join(" · ")]
                 .filter(Boolean).join(" — "),
         }));
+        // "@krea.photo." goes on to ".update": the LoRAs its last run in this thread used,
+        // saved into it (2026-12-11: "If i type "@krea.photo.update" that should update the
+        // macro to the last run"). A Forge macro's alone: WanGP's take no @forge.lora.
+        const dot = wanted.lastIndexOf(".");
+        if (dot > 0 && UPDATE_WORD.indexOf(wanted.slice(dot + 1)) === 0) {
+            const base = wanted.slice(0, dot);
+            const macro = (macros || []).find((one) => String(one.name || "") === base);
+            if (macro && (macro.target === "txt2img" || macro.target === "img2img")) {
+                rows.unshift({name: base + "." + UPDATE_WORD, kind: "macro-update",
+                              detail: "Save the LoRAs of its last run here into it, and send nothing"});
+            }
+        }
         (references || []).forEach((reference) => {
             if (!wanted || reference.name.indexOf(wanted) === 0) rows.push(reference);
         });
@@ -791,7 +825,7 @@
      *  video's settings as a macro, "wildcard." to a line of a wildcard file. After
      *  "@object.info." the pictures and videos, and after "@object.wildcard." your
      *  wildcard files, each by its file's name. */
-    function objectMatches(query, objects, wildcards) {
+    function objectMatches(query, objects, wildcards, attached) {
         const wanted = String(query || "").toLowerCase();
         const prefix = OBJECT_WORD + ".";
         if (wanted.indexOf(prefix) !== 0) {
@@ -800,9 +834,21 @@
         }
         const rest = wanted.slice(prefix.length);
         const info = INFO_WORD + ".";
+        const attach = info + ATTACH_WORD + ".";
         const wild = WILDCARD_WORD + ".";
         const files = Array.isArray(objects) ? objects : [];
+        const mine = Array.isArray(attached) ? attached : [];
         const rows = [];
+        if (rest.indexOf(attach) === 0) {
+            // After "@object.info.attach.", what you attached in this thread, its own name
+            // in quotes where it holds a space.
+            byName(rest.slice(attach.length).replace(/"/g, "").trim(), mine, (one) => one.name)
+                .forEach((one) => {
+                    rows.push({name: prefix + attach + written(one.name), kind: "attached", label: one.name,
+                               picture: one.url || "", preview: one.preview || "", detail: attachDetail(one)});
+                });
+            return rows.slice(0, AT_MOST);
+        }
         if (rest.indexOf(wild) === 0) {
             byName(rest.slice(wild.length).replace(/\.txt$/, ""), wildcards).forEach((name) => {
                 rows.push({name: prefix + wild + name + ".txt", kind: "object",
@@ -812,12 +858,15 @@
         }
         const pictures = files.filter((file) => file.kind === "image" || file.kind === "video");
         if (rest.indexOf(info) === 0) {
+            if (mine.length && ATTACH_WORD.indexOf(rest.slice(info.length)) === 0) {
+                rows.push({name: prefix + attach, kind: "object-word", detail: ATTACH_WORD_DETAIL});
+            }
             byName(rest.slice(info.length), pictures, (file) => file.name).forEach((file) => {
                 rows.push({name: prefix + info + file.name, kind: "object", picture: file.url || "",
                            detail: "Its settings, as a macro for this conversation"});
             });
         } else {
-            if (pictures.length && rest && info.indexOf(rest) === 0) {
+            if ((pictures.length || mine.length) && rest && info.indexOf(rest) === 0) {
                 rows.push({name: prefix + info, kind: "object-word",
                            detail: "A picture's or a video's settings, as a macro"});
             }
@@ -830,7 +879,7 @@
                        detail: OBJECT_DETAIL[file.kind] || ""});
         });
         if (!rest) {
-            if (pictures.length) {
+            if (pictures.length || mine.length) {
                 rows.push({name: prefix + info, kind: "object-word",
                            detail: "A picture's or a video's settings, as a macro"});
             }
@@ -858,6 +907,239 @@
             objectFiles.loading = null;
         });
         return objectFiles.loading;
+    }
+
+    /** A name as a message writes it after "@forge.lora." or "@object.info.attach.": as
+     *  it is, or in quotes before its extension where it holds a space -- "this
+     *  lora".safetensors (2026-12-11: "Some lora have a " " space in the name, so its okay
+     *  to insert them into the notation in quotes as a string ... the "" are not apart of
+     *  the real name") -- which the server reads back as the name. A name with a quote
+     *  of its own cannot be quoted, and goes as it is. */
+    function written(name) {
+        const text = String(name || "");
+        if (!/[\s@"<>]/.test(text) || text.indexOf('"') !== -1) return text;
+        const dot = text.lastIndexOf(".");
+        const ext = dot > 0 ? text.slice(dot) : "";
+        return /^\.[A-Za-z0-9]{1,16}$/.test(ext) ? '"' + text.slice(0, dot) + '"' + ext : '"' + text + '"';
+    }
+
+    /** A strength as a message writes it: 0.8, -0.5, 1. */
+    function weightWords(value) {
+        const number = Number(value);
+        return isFinite(number) ? String(Math.round(number * 1000) / 1000) : "";
+    }
+
+    /** The two letters a LoRA with no picture shows in its place. */
+    function initialsOf(name) {
+        const words = String(name || "").replace(/\.[A-Za-z0-9]{1,16}$/, "")
+            .split(/[\s._\-()[\]]+/).filter(Boolean);
+        const first = words[0] || "?";
+        return (words.length > 1 ? first.charAt(0) + words[1].charAt(0) : first.slice(0, 2)).toUpperCase();
+    }
+
+    const LORA_FAMILIES = {krea2: "Krea 2", moss: "MOSS-Image", other: "Another model"};
+
+    /** The @ list's rows for Forge's LoRAs (2026-12-11: "As i begin to type, it should work
+     *  the same as the extra networks search, render the results list in real time"): for
+     *  "@", "@f" or "@forge.l", the word itself, to go on to a name. After "@forge.lora."
+     *  the LoRAs whose name holds what follows, or whose folder does, as the extra
+     *  networks' search finds them -- those whose name starts with it first -- each with
+     *  its picture, its folder, the model it is for and the strength it is added at
+     *  unless you give one: its card's Preferred weight, else `fallback`. */
+    function loraMatches(query, loras, fallback) {
+        const wanted = String(query || "").toLowerCase();
+        const prefix = LORA_WORD + ".";
+        if (wanted.indexOf(prefix) !== 0) {
+            return LORA_WORD.indexOf(wanted) === 0
+                ? [{name: prefix, kind: "lora-word", detail: "A Forge LoRA for a macro, at a strength you choose"}]
+                : [];
+        }
+        const rest = wanted.slice(prefix.length).replace(/"/g, "").trim();
+        const starts = [];
+        const holds = [];
+        const folders = [];
+        (loras || []).forEach((lora) => {
+            const name = String(lora.name || "").toLowerCase();
+            const path = (lora.folder ? String(lora.folder).toLowerCase() + "/" : "") + name;
+            if (!rest || name.indexOf(rest) === 0) starts.push(lora);
+            else if (name.indexOf(rest) !== -1) holds.push(lora);
+            else if (path.indexOf(rest) !== -1) folders.push(lora);
+        });
+        return starts.concat(holds, folders).slice(0, LORA_MOST).map((lora) => {
+            const own = lora.weight !== null && lora.weight !== undefined && isFinite(Number(lora.weight));
+            const weight = own ? Number(lora.weight) : fallback;
+            return {name: prefix + written(lora.name), kind: "lora", label: String(lora.name),
+                    picture: String(lora.url || ""), initials: initialsOf(lora.name), weight,
+                    detail: [lora.folder ? lora.folder + "/" : "", LORA_FAMILIES[lora.family] || "",
+                             "strength " + weightWords(weight)].filter(Boolean).join(" · ")};
+        });
+    }
+
+    // Forge's LoRAs: asked for when the list needs them and has not asked for a while, so
+    // a LoRA put in Forge's folder is offered soon after (the server looks again).
+    const loraFiles = {loras: [], fallback: 0.5, at: 0, loading: null, failed: ""};
+
+    function loadLoras() {
+        if (loraFiles.loading) return loraFiles.loading;
+        loraFiles.loading = api("/loras", {deadline: 30000}).then((found) => {
+            loraFiles.loras = (Array.isArray(found && found.loras) ? found.loras : [])
+                .filter((one) => one && one.name)
+                .map((one) => ({name: String(one.name), folder: String(one.folder || ""),
+                                weight: one.weight === null || one.weight === undefined ? null : Number(one.weight),
+                                family: String(one.family || ""), url: String(one.url || "")}));
+            const fallback = Number(found && found.default);
+            if (isFinite(fallback)) loraFiles.fallback = fallback;
+            loraFiles.failed = "";
+            loraFiles.at = Date.now();
+            return loraFiles;
+        }).catch((error) => {
+            loraFiles.failed = failure(error, "Forge's LoRAs could not be listed.");
+            loraFiles.at = Date.now();
+            return loraFiles;
+        }).finally(() => {
+            loraFiles.loading = null;
+        });
+        return loraFiles.loading;
+    }
+
+    /** What the list says when no LoRA is offered: it is still being asked for, it could
+     *  not be, Forge has none, or none holds what was typed. Nothing to choose. */
+    function loraNote() {
+        if (!loraFiles.at) return {name: "", kind: "note", label: "Listing Forge's LoRAs…"};
+        if (loraFiles.failed) return {name: "", kind: "note", label: loraFiles.failed};
+        if (!loraFiles.loras.length) return {name: "", kind: "note", label: "Forge has no LoRAs"};
+        return {name: "", kind: "note", label: "No LoRA's name holds that"};
+    }
+
+    /** The row that gives the LoRA just before an "@" its strength (2026-12-11: "The lora
+     *  format is to always be followed by an @ symbol to define strength"): the one it is
+     *  added at unless you type another -- its card's Preferred weight, else the default
+     *  ("Lets go with lora preferred"). `found` is LORA_BEFORE's match; null where the
+     *  LoRA's name ended a sentence, which no strength follows. */
+    function strengthRow(found) {
+        if (!found || (found[3] && /[.,;:!?)\]}'*`]$/.test(found[3]))) return null;
+        const name = String(found[1] ? found[1] + (found[2] || "") : found[3]).toLowerCase();
+        const lora = loraFiles.loras.find((one) => one.name.toLowerCase() === name)
+            || loraFiles.loras.find((one) => one.name.toLowerCase().replace(/\.[A-Za-z0-9]{1,16}$/, "") === name)
+            || null;
+        const own = !!lora && lora.weight !== null && isFinite(lora.weight);
+        const weight = own ? lora.weight : loraFiles.fallback;
+        return {name: weightWords(weight), kind: "lora-weight", label: "@" + weightWords(weight),
+                detail: (own ? "Its card's Preferred weight" : "The default strength")
+                    + " — or type your own, from -10 to 10"};
+    }
+
+    // The LoRAs' small pictures: kept apart from the conversation's own, which a long list
+    // of LoRAs would push out, and a LoRA with none not asked again while the page lives
+    // (its row shows its initials). `loraShown` holds those already drawn, so a row drawn
+    // again at the next key shows its picture at once.
+    const loraPictures = new Map();
+    const loraShown = new Map();
+    const LORA_PICTURES_KEPT = 200;
+
+    function loraPicture(address) {
+        const key = String(address || "");
+        if (!key) return Promise.reject(new Error("There is no picture."));
+        const held = loraPictures.get(key);
+        if (held) return held;
+        const store = theStore();
+        const headers = store && typeof store.headers === "function" ? store.headers() : {};
+        const found = fetch((typeof NS.basePath === "function" ? NS.basePath() : "") + key,
+                            {credentials: "same-origin", headers})
+            .then((response) => {
+                if (!response.ok) throw new Error("The picture answered " + response.status);
+                return response.blob();
+            })
+            .then((blob) => {
+                const made = URL.createObjectURL(blob);
+                loraShown.set(key, made);
+                return made;
+            });
+        found.catch(() => undefined);
+        loraPictures.set(key, found);
+        while (loraPictures.size > LORA_PICTURES_KEPT) {
+            const oldest = loraPictures.keys().next().value;
+            loraPictures.delete(oldest);
+            const made = loraShown.get(oldest);
+            loraShown.delete(oldest);
+            if (made) {
+                try {
+                    URL.revokeObjectURL(made);
+                } catch (error) { /* already let go */ }
+            }
+        }
+        return found;
+    }
+
+    // -- @object.info.attach: what you attached in this thread --------------------------- //
+
+    const ATTACH_WORD_DETAIL = "A picture or video you attached in this conversation, by its settings";
+    const ATTACH_DETAIL = {
+        forge: "Its Forge settings, as a macro for this conversation",
+        wangp: "Its WanGP settings, as a macro for this conversation",
+    };
+
+    function attachDetail(one) {
+        if (one.uploading) return "Still uploading";
+        return ATTACH_DETAIL[one.info] || "Holds no settings";
+    }
+
+    /** This thread's pictures and videos of yours (2026-12-11: "This is only for
+     *  attachments from the conversation. SO anything i attached in that message thread
+     *  shows up"): those on the message being written first (`draft`), then `earlier`
+     *  -- the thread's, newest first, as the server lists them -- a name once. A picture
+     *  held from the thread (`ref`) is the thread's own, named by its number. */
+    function attachments(draft, earlier) {
+        const rows = [];
+        const seen = new Set();
+        attachedTo(draft || {}).forEach((one) => {
+            if (!one || one.ref || !one.name || one.state === "failed") return;
+            const key = String(one.name).toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            rows.push({name: String(one.name), kind: one.kind === "video" ? "video" : "image",
+                       info: String(one.info || ""),
+                       uploading: one.state !== "ready", preview: String(one.preview || "")});
+        });
+        (earlier || []).forEach((one) => {
+            const key = String((one && one.name) || "").toLowerCase();
+            if (!key || seen.has(key)) return;
+            seen.add(key);
+            rows.push({name: String(one.name), kind: String(one.kind || "image"), info: String(one.info || ""),
+                       url: String(one.url || "")});
+        });
+        return rows;
+    }
+
+    // The thread's attachments: asked for when the list needs them for the thread on
+    // screen and has not asked for it for a while, so one sent a moment ago is offered.
+    const attachedFiles = {key: "", rows: [], at: 0, asking: "", loading: null};
+
+    function loadAttached(view) {
+        const selection = (view && view.selection) || {};
+        const key = draftKeyOf(view);
+        if (attachedFiles.loading && attachedFiles.asking === key) return attachedFiles.loading;
+        attachedFiles.asking = key;
+        const asked = api("/attached?character=" + encodeURIComponent(selection.character || "")
+                          + "&thread=" + encodeURIComponent(selection.thread || "")).then((found) => {
+            if (attachedFiles.asking !== key) return attachedFiles;
+            attachedFiles.rows = (Array.isArray(found && found.attached) ? found.attached : [])
+                .filter((one) => one && one.name);
+            attachedFiles.key = key;
+            attachedFiles.at = Date.now();
+            return attachedFiles;
+        }).catch(() => {
+            if (attachedFiles.asking === key) {
+                attachedFiles.rows = [];
+                attachedFiles.key = key;
+                attachedFiles.at = Date.now();
+            }
+            return attachedFiles;
+        }).finally(() => {
+            if (attachedFiles.loading === asked) attachedFiles.loading = null;
+        });
+        attachedFiles.loading = asked;
+        return asked;
     }
 
     /** The conversation's pictures and videos by number, newest first. With the
@@ -2925,6 +3207,10 @@
             card.appendChild(make(doc, "div", "job-changes", "Changed: " + changes.slice(0, 6)
                 .map((key) => key + " " + String(job.changes[key])).join(" · ")));
         }
+        // The LoRAs this conversation's @forge.lora add to the macro, which this run uses
+        // over the macro's own (mc_plus_loras).
+        const added = threadLorasWords(job);
+        if (added) card.appendChild(make(doc, "div", "job-changes job-loras", "LoRAs from this conversation: " + added));
 
         const media = make(doc, "div", "job-media");
         // A batch's pictures are a grid of small copies, each asked for as it comes
@@ -3361,8 +3647,18 @@
         return parts.length ? parts.join(" \u00b7 ") : String(job.status || "");
     }
 
+    /** The LoRAs the thread's @forge.lora add to a job's macro, as its card says them:
+     *  "realism.safetensors -0.5 · detail.safetensors 0.8", or "". */
+    function threadLorasWords(job) {
+        const added = Array.isArray(job && job.thread_loras) ? job.thread_loras : [];
+        return added.filter((one) => one && (one.file || one.name))
+            .map((one) => String(one.file || one.name) + " " + weightWords(one.weight))
+            .join(" \u00b7 ");
+    }
+
     /** What a card was drawn from: a card is made again when this changes. Its progress,
-     *  and the line that goes with it, are painted into the card it has (`paintLive`). */
+     *  and the line that goes with it, are painted into the card it has (`paintLive`). A
+     *  job's LoRAs from the conversation are set when it is made and never change. */
     function cardKey(job) {
         const literals = literalsOf(job);
         return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.progress ? "" : job.status || "",
@@ -4366,6 +4662,18 @@
                 return;
             }
             if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
+            // An "@" typed after a LoRA gives it a strength: the strength it is added at
+            // unless you type another is offered first.
+            const strength = found.query ? null : strengthRow(LORA_BEFORE.exec(input.value.slice(0, found.start)));
+            const loraing = found.query.indexOf(LORA_WORD + ".") === 0;
+            if ((loraing || strength) && Date.now() - loraFiles.at >= CATALOG_FRESH_MS) {
+                loadLoras().then(() => this.updateAt()).catch(() => null);
+            }
+            if (loraing) {
+                const loras = loraMatches(found.query, loraFiles.loras, loraFiles.fallback);
+                this.showAt(found, loras.length ? loras : [loraNote()]);
+                return;
+            }
             const wild = wildcardMatches(found.query, wildcardNames.names);
             const objecting = found.query.indexOf(OBJECT_WORD + ".") === 0;
             const objectWildcards = found.query.indexOf(OBJECT_WORD + "." + WILDCARD_WORD + ".") === 0;
@@ -4376,14 +4684,33 @@
             if (objecting && !objectWildcards && Date.now() - objectFiles.at >= CATALOG_FRESH_MS) {
                 loadObjects().then(() => this.updateAt()).catch(() => null);
             }
-            const things = objectMatches(found.query, objectFiles.objects, wildcardNames.names);
+            // What you attached in this thread, for "@object.info.attach.": the message
+            // being written's own, then the thread's, asked for again a while after.
+            const key = draftKeyOf(this.view);
+            if (objecting && !objectWildcards && this.view
+                && (attachedFiles.key !== key || Date.now() - attachedFiles.at >= CATALOG_FRESH_MS)) {
+                loadAttached(this.view).then(() => this.updateAt()).catch(() => null);
+            }
+            const store = this.store();
+            const mine = objecting ? attachments(store && typeof store.draft === "function" ? store.draft(key) : null,
+                                                 attachedFiles.key === key ? attachedFiles.rows : []) : [];
+            const things = objectMatches(found.query, objectFiles.objects, wildcardNames.names, mine);
+            const loraWord = loraMatches(found.query, [], loraFiles.fallback);
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
             const rows = objecting ? things
                 : naming ? wild.slice(0, AT_MOST - manage.length).concat(manage)
                     : atMatches(found.query, catalog.macros,
                                 referencesOf(this.view, this.cards ? this.cards.jobs : new Map()))
-                        .slice(0, AT_MOST - wild.length - things.length).concat(things, wild);
+                        .slice(0, AT_MOST - wild.length - things.length - loraWord.length)
+                        .concat(loraWord, things, wild);
+            if (strength) rows.unshift(strength);
+            this.showAt(found, rows);
+        };
+
+        /** The list drawn with `rows` for the @ word `found`, or put away when there are
+         *  none. */
+        Plus.prototype.showAt = function (found, rows) {
             if (!rows.length) {
                 this.closeAt();
                 return;
@@ -4400,11 +4727,44 @@
             while (list.firstChild) list.removeChild(list.firstChild);
             this.atRows.forEach((row, at) => {
                 const node = make(doc, "div", "at-row" + (row.kind === "reference" ? " reference" : "")
-                    + (row.kind === "wildcard-manage" ? " manage" : ""));
+                    + (row.kind === "wildcard-manage" ? " manage" : "")
+                    + (row.kind === "lora" || row.kind === "attached" ? " named" : "")
+                    + (row.kind === "note" ? " note" : ""));
                 node.setAttribute("role", "option");
                 node.setAttribute("data-at", String(at));
                 node.setAttribute("aria-selected", String(at === this.atIndex));
-                if (row.picture) {
+                if (row.kind === "note") node.setAttribute("aria-disabled", "true");
+                if (row.kind === "lora") {
+                    // A LoRA's picture beside its name (2026-12-11: "the lora search, just
+                    // like @image, should show the lora thumbnail next to its name in the pop
+                    // up list"); its initials where it has none, or while it comes.
+                    const shown = loraShown.get(row.picture);
+                    if (shown) {
+                        const thumb = make(doc, "img", "at-thumb");
+                        thumb.alt = "";
+                        thumb.src = shown;
+                        node.appendChild(thumb);
+                    } else {
+                        const slot = make(doc, "span", "at-thumb at-initials", row.initials || "");
+                        slot.setAttribute("aria-hidden", "true");
+                        node.appendChild(slot);
+                        if (row.picture) {
+                            loraPicture(row.picture).then((made) => {
+                                if (!slot.parentNode) return;
+                                const thumb = make(doc, "img", "at-thumb");
+                                thumb.alt = "";
+                                thumb.src = made;
+                                slot.parentNode.replaceChild(thumb, slot);
+                            }, () => undefined);
+                        }
+                    }
+                } else if (row.preview) {
+                    // A picture on the message being written: the page's own copy of it.
+                    const thumb = make(doc, "img", "at-thumb");
+                    thumb.alt = "";
+                    thumb.src = row.preview;
+                    node.appendChild(thumb);
+                } else if (row.picture) {
                     // A small copy of an object's picture, or of a video's first frame,
                     // fetched with the conversation's key and kept by its store.
                     const thumb = make(doc, "img", "at-thumb");
@@ -4419,8 +4779,16 @@
                         });
                     }
                 }
-                node.appendChild(make(doc, "span", "at-name", row.label || "@" + row.name));
-                if (row.detail) node.appendChild(make(doc, "span", "at-detail", row.detail));
+                if (row.kind === "lora" || row.kind === "attached") {
+                    // A file's name and what it is, a line each: a name can be long.
+                    const words = make(doc, "span", "at-words");
+                    words.appendChild(make(doc, "span", "at-name", row.label || row.name));
+                    if (row.detail) words.appendChild(make(doc, "span", "at-detail", row.detail));
+                    node.appendChild(words);
+                } else {
+                    node.appendChild(make(doc, "span", "at-name", row.label || "@" + row.name));
+                    if (row.detail) node.appendChild(make(doc, "span", "at-detail", row.detail));
+                }
                 list.appendChild(node);
             });
             list.hidden = false;
@@ -4457,6 +4825,12 @@
                 this.atIndex = (this.atIndex + step + this.atRows.length) % this.atRows.length;
                 this.drawAt();
             } else if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+                // A note offers nothing to choose: Enter sends, as it would with no list.
+                const row = this.atRows[this.atIndex];
+                if (row && row.kind === "note") {
+                    this.closeAt();
+                    return;
+                }
                 take();
                 this.chooseAt(this.atIndex);
             } else if (event.key === "Escape") {
@@ -4470,6 +4844,10 @@
             const found = this.at;
             const input = this.nodes.input;
             if (!row || !found || !input) return;
+            if (row.kind === "note") {
+                this.closeAt();
+                return;
+            }
             if (row.kind === "wildcard-manage") {
                 // The manager opens over the room; what is typed stays as it is, and the
                 // names are asked for again at the next "@wildcard.", so a file added
@@ -4483,9 +4861,11 @@
             const caret = input.selectionStart === undefined || input.selectionStart === null
                 ? input.value.length : input.selectionStart;
             const after = input.value.slice(caret);
-            // "@wildcard." and "@object." go on to a name: no space after them, and the
-            // list stays. An object's name is put in whole, spaces and all.
-            const going = row.kind === "wildcard-word" || row.kind === "object-word";
+            // "@wildcard.", "@object." and "@forge.lora." go on to a name: no space after
+            // them, and the list stays. An object's name is put in whole, spaces and all; a
+            // LoRA's and an attachment's in quotes where it holds a space (`written`), as
+            // its full name however little of it was typed.
+            const going = row.kind === "wildcard-word" || row.kind === "object-word" || row.kind === "lora-word";
             const word = "@" + row.name + (going || after.charAt(0) === " " ? "" : " ");
             input.value = input.value.slice(0, found.start) + word + after;
             const at = found.start + word.length;
@@ -4752,6 +5132,15 @@
         ".at-thumb { flex: 0 0 auto; align-self: center; width: 28px; height: 28px; object-fit: cover;",
         "  border-radius: 6px; background: var(--background-fill-secondary, transparent); }",
         ".at-row.reference .at-name { font-weight: 500; }",
+        // A LoRA's or an attachment's row: its picture, then its name over what it is.
+        ".at-row.named { align-items: center; }",
+        ".at-row.named .at-thumb { width: 40px; height: 40px; }",
+        ".at-words { display: flex; flex-direction: column; min-width: 0; }",
+        ".at-words .at-name { overflow: hidden; text-overflow: ellipsis; }",
+        ".at-initials { display: inline-flex; align-items: center; justify-content: center;",
+        "  font-size: 0.75em; font-weight: 600; color: var(--body-text-color-subdued, inherit); }",
+        ".at-row.note { cursor: default; color: var(--body-text-color-subdued, inherit); }",
+        ".at-row.note .at-name { font-weight: 500; white-space: normal; }",
         // The Wildcards manager's row stands apart from the names it lists.
         ".at-row.manage { border-top: 1px solid var(--border-color-primary, currentColor); }",
         ".at-row.manage .at-name { font-weight: 500; color: var(--color-accent, inherit); }",

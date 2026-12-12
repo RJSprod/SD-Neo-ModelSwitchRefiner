@@ -154,7 +154,7 @@ def cut(token: str, body: dict) -> tuple:
     except mc_llm_video.VideoError as error:
         return _refused(str(error), 422)
     staged = staging.stage_video(clip, str(body.get("name") or "Video"), SCOPE,
-                                 look=bool(body.get("look")))
+                                 look=bool(body.get("look")), info=_settings_of(source))
     # A source is a whole video: let go of it as soon as its clip is cut.
     mc_llm_video.discard_source(token)
     logger.info("Model Chain: LLM conversation — a video clip was cut: %.1f s, %d frames at "
@@ -163,6 +163,18 @@ def cut(token: str, body: dict) -> tuple:
     found = staged.describe()
     found["ok"] = True
     return 200, found
+
+
+def _settings_of(source):
+    """The settings WanGP wrote into the whole video, read before it is let go of
+    (``mc_plus_attached``: ``@object.info.attach``), or None. Never raises."""
+    try:
+        import mc_plus_attached
+
+        return mc_plus_attached.settings_of_video(source.path)
+    except Exception:
+        logger.debug("Model Chain: could not read the settings a video carried", exc_info=True)
+        return None
 
 
 def described(token: str, body: dict) -> tuple:

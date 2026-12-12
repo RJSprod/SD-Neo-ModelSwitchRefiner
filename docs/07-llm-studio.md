@@ -8422,3 +8422,27 @@ conversation… 45%*, *Thinking…*, *Writing…*.
   progress reads its phases from those words (`mc_progress`).
 
 Checks: `tests/test_llm_step_names.py`.
+
+## 73. A picture or a video pasted into the send box (11 December 2026)
+
+> "i need the ability to copy and paste files into the reply box if they have accepted file
+> types".
+
+`javascript/llm_studio.js` hears a paste on the window's capture phase (`onPasted`) and,
+for one in the send box or the edit row's box (`PASTE_BOXES`), asks the Forge Assistant's
+reading of it (`forgeAssistant.pastedFiles`, docs/28 §41) what it carries: the pictures the
+server takes (PNG, JPEG, WebP), and in the send box a video while the trimmer is on the
+page. A video goes to the trimmer as the paperclip's does (`takeVideo`), alone, the status
+line saying so when pictures came with it, as the panel says it; a picture to the
+chip's own Gradio file input, set from a `DataTransfer` with its `change` sent, which
+Gradio's upload hears as a picked file (`handTo`) -- the first, the status line saying so
+when more than one came (`noteHeld`), since the chip holds one. The edit row's box takes a
+picture into the edit row's chip and leaves a video alone. Words pasted with them stay in
+the box, unless they are only the file's own name or path; a paste of words alone is the
+box's own. A picture pasted from the clipboard, which the browser names `image.png`, is
+named by the time it came (`pasted-143502.png`).
+
+Checks: `tests/test_llm_studio_paste_js.py` (node), and `tests/test_llm_studio_paste_live.py`
+on a real Gradio 4.40 page on both bundles, which pastes through headless Chromium's own
+clipboard (`navigator.clipboard.write` with the clipboard permissions, then Ctrl+V): a
+trusted paste whose picture lands in the chip and is sent with the message's words.

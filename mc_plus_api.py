@@ -42,6 +42,16 @@ wrote into it), each a request and its answer -- nothing is held open
     GET    {PREFIX}/objects                 the files a message can name, ``@object.NAME``:
                                             ``{name, kind}`` each (``mc_plus_objects``)
     GET    {PREFIX}/objects/picture?name    a small picture of one of them, for its row
+    GET    {PREFIX}/loras                   Forge's LoRAs, for the ``@forge.lora.`` list:
+                                            ``{name, folder, weight, family, url}`` each
+                                            (``mc_plus_loras``)
+    GET    {PREFIX}/loras/picture?name      a small picture of one of them, for its row
+    POST   {PREFIX}/loras/save              ``{character, thread, name}``: ``@NAME.update``,
+                                            the LoRAs of the macro's last run in the thread
+                                            saved into it; answers the status line's ``said``
+    GET    {PREFIX}/attached?character&thread  the thread's pictures and videos of yours,
+                                            for the ``@object.info.attach.`` list
+                                            (``mc_plus_attached``)
 
 What blocks -- a file read, a snapshot that waits for its values -- runs off the event
 loop. Nothing here logs a prompt, a value or a path.
@@ -82,9 +92,14 @@ GALLERY_ROUTE = f"{PREFIX}/gallery"
 WILDCARDS_ROUTE = f"{PREFIX}/wildcards"
 OBJECTS_ROUTE = f"{PREFIX}/objects"
 OBJECT_PICTURE_ROUTE = f"{PREFIX}/objects/picture"
+LORAS_ROUTE = f"{PREFIX}/loras"
+LORA_PICTURE_ROUTE = f"{PREFIX}/loras/picture"
+LORA_SAVE_ROUTE = f"{PREFIX}/loras/save"
+ATTACHED_ROUTE = f"{PREFIX}/attached"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
-          OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE)
+          OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
+          ATTACHED_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -547,6 +562,91 @@ def object_picture(name: str):
     return target, "image/jpeg"
 
 
+def loras(query: dict) -> tuple:
+    """Forge's LoRAs, for the ``@forge.lora.`` list (:func:`mc_plus_loras.listing`), each
+    with the ``url`` of its small picture (:func:`lora_picture`)."""
+    from urllib.parse import quote
+
+    import mc_plus_loras
+
+    try:
+        found = mc_plus_loras.listing()
+    except Exception:
+        logger.warning("Model Chain: Forge's LoRAs could not be listed for the @forge.lora list",
+                       exc_info=True)
+        return _error("Forge's LoRAs could not be listed.")
+    for row in found:
+        row["url"] = f"{LORA_PICTURE_ROUTE}?name={quote(row['name'], safe='')}"
+    return 200, {"ok": True, "loras": found, "default": mc_plus_loras.DEFAULT_WEIGHT}
+
+
+def lora_picture(name: str):
+    """A small copy of a LoRA's picture: ``(path, type)``, or None."""
+    import mc_plus_loras
+
+    try:
+        return mc_plus_loras.thumbnail(str(name or ""))
+    except Exception:
+        logger.debug("Model Chain: a LoRA's small picture could not be made", exc_info=True)
+        return None
+
+
+def lora_save(body: dict) -> tuple:
+    """``@NAME.update``: the LoRAs of the macro's last run in the thread saved into it
+    (:func:`mc_plus_loras.save_last_run`). Answers ``said``, the status line's words."""
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
+    import mc_plus_jobs
+    import mc_plus_loras
+
+    body = body if isinstance(body, dict) else {}
+    try:
+        key = _key(body.get("character"), body.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    name = str(body.get("name") or "").strip().lstrip("@").lower()
+    if name.endswith(".update"):
+        name = name[:-len(".update")]
+    if not name:
+        return _error("Which macro?")
+    try:
+        conversation, _raw = store_module.read(service.chats(), key)
+        history = list(conversation.messages)
+    except Exception:
+        logger.warning("Model Chain: a thread could not be read to save a macro's LoRAs",
+                       exc_info=True)
+        return _error("This conversation could not be read.")
+    try:
+        found = mc_plus_loras.save_last_run(
+            key, name, history, last_run=lambda macro_id: mc_plus_jobs.last_run_loras(key, macro_id))
+    except mc_plus_loras.LoraRefused as said:
+        if said.code == mc_plus_loras.UNKNOWN_MACRO:
+            return _error(str(said), 404, said.code)
+        return _error(str(said), 409)
+    return 200, {"ok": True, **found}
+
+
+def attached(query: dict) -> tuple:
+    """The thread's pictures and videos of yours, for the ``@object.info.attach.`` list
+    (:func:`mc_plus_attached.listing`)."""
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
+    import mc_plus_attached
+
+    try:
+        key = _key(query.get("character"), query.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    try:
+        conversation, _raw = store_module.read(service.chats(), key)
+        rows = mc_plus_attached.listing(key, list(conversation.messages))
+    except Exception:
+        logger.warning("Model Chain: a thread's attachments could not be listed",
+                       exc_info=True)
+        return _error("This conversation's attachments could not be listed.")
+    return 200, {"ok": True, "attached": rows}
+
+
 def threads(query: dict) -> tuple:
     """A character's Conversation+ threads: their ids, and ``listed`` -- each with its
     title, when it last changed, its star and its ``revision``, the starred first and
@@ -839,6 +939,36 @@ def install(_demo=None, app=None) -> bool:
         return FileResponse(str(path), media_type=media,
                             headers={"Cache-Control": "private, max-age=600"})
 
+    async def loras_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(loras, dict(request.query_params)))
+
+    async def lora_picture_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        found = await _offload(lora_picture, request.query_params.get("name", ""))
+        if found is None or FileResponse is None:
+            return answered(_error("That LoRA has no picture.", 404, "not_found"))
+        path, media = found
+        return FileResponse(str(path), media_type=media,
+                            headers={"Cache-Control": "private, max-age=600"})
+
+    async def lora_save_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        return answered(await _offload(lora_save, body))
+
+    async def attached_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(attached, dict(request.query_params)))
+
     try:
         for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
                                        (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
@@ -853,7 +983,11 @@ def install(_demo=None, app=None) -> bool:
                                        (GALLERY_ROUTE, gallery_route, ["GET"]),
                                        (WILDCARDS_ROUTE, wildcards_route, ["GET"]),
                                        (OBJECTS_ROUTE, objects_route, ["GET"]),
-                                       (OBJECT_PICTURE_ROUTE, object_picture_route, ["GET"])):
+                                       (OBJECT_PICTURE_ROUTE, object_picture_route, ["GET"]),
+                                       (LORAS_ROUTE, loras_route, ["GET"]),
+                                       (LORA_PICTURE_ROUTE, lora_picture_route, ["GET"]),
+                                       (LORA_SAVE_ROUTE, lora_save_route, ["POST"]),
+                                       (ATTACHED_ROUTE, attached_route, ["GET"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -862,9 +996,10 @@ def install(_demo=None, app=None) -> bool:
     return True
 
 
-__all__ = ["GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
+__all__ = ["ATTACHED_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
+           "LORAS_ROUTE", "LORA_PICTURE_ROUTE", "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
            "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_ROUTE", "SNAPSHOT_ROUTE", "THREADS_ROUTE",
-           "THREAD_ROUTE", "guide", "install",
+           "THREAD_ROUTE", "attached", "guide", "install", "lora_save", "loras",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",
            "where_now"]

@@ -111,6 +111,12 @@ class Staged:
     look: bool = False
     """For a video clip: watch it again, though the character has a description of it
     (the trimmer's Watch it again; ``mc_llm_media.AGAIN``)."""
+    info: str = ""
+    """The settings the file carried as it arrived: ``forge`` (its infotext) or ``wangp``
+    (WanGP's), read before it was rebuilt (``mc_plus_attached``), else ``""``."""
+    info_text: str = ""
+    """Those settings' words. Never shown: kept with the message, for
+    ``@object.info.attach``."""
 
     @property
     def ready(self) -> bool:
@@ -122,6 +128,8 @@ class Staged:
                  "created": self.created}
         if self.reason:
             found["reason"] = self.reason
+        if self.info:
+            found["info"] = self.info
         if self.video is not None and hasattr(self.video, "describe"):
             found["video"] = self.video.describe()
         return found
@@ -166,6 +174,7 @@ def stage(raw: bytes, name: str = "", scope: str = "local") -> Staged:
         found.image, found.kind = image, kind
         found.width, found.height = image.size
         found.state = READY
+        found.info, found.info_text = _settings_of(raw)
     with _guard:
         _expire_locked()
         _bound_locked(found.scope)
@@ -173,17 +182,21 @@ def stage(raw: bytes, name: str = "", scope: str = "local") -> Staged:
     return found
 
 
-def stage_video(clip, name: str = "", scope: str = "local", look: bool = False) -> Staged:
+def stage_video(clip, name: str = "", scope: str = "local", look: bool = False,
+                info=None) -> Staged:
     """Keep a cut video clip until a message is sent with it. Returns its record.
 
     The clip is already checked, decoded and written by :mod:`mc_llm_video`;
     what is staged is its folder, ready, under a token a composer sends as it
     sends a picture's. ``look``: watch it again, over a description there is.
+    ``info``: ``(settings, text)`` the whole video carried (``mc_plus_attached``).
     """
+    settings, text = info if isinstance(info, tuple) and len(info) == 2 else ("", "")
     found = Staged(token=secrets.token_urlsafe(18), name=_clean(name), scope=str(scope or ""),
                    state=READY, kind="VIDEO", video=clip,
                    width=int(getattr(clip, "width", 0) or 0),
-                   height=int(getattr(clip, "height", 0) or 0), look=bool(look))
+                   height=int(getattr(clip, "height", 0) or 0), look=bool(look),
+                   info=str(settings or ""), info_text=str(text or ""))
     with _guard:
         _expire_locked()
         _bound_locked(found.scope)
@@ -214,6 +227,20 @@ def _clean(name: str) -> str:
     found = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
     found = "".join(character for character in found if character.isprintable())
     return found.strip()[:120]
+
+
+def _settings_of(raw: bytes) -> tuple:
+    """``(settings, text)`` a picture carried as it arrived, or ``("", "")``. Never
+    raises: a picture is attached whatever its metadata says."""
+    try:
+        import mc_plus_attached
+
+        found = mc_plus_attached.settings_of_picture(raw)
+    except Exception:
+        logger.debug("Model Chain: could not read the settings an attachment carried",
+                     exc_info=True)
+        return "", ""
+    return found if found else ("", "")
 
 
 def _check(raw: bytes) -> None:

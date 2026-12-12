@@ -359,6 +359,7 @@ def _count_run(job: dict, run: int, job_id: str) -> dict:
     state it is in, at its batch -- one of its size, as its first is given -- its prompt
     re-rolled when its turn comes."""
     fresh = copy.deepcopy(job)
+    fresh.pop("ran_loras", None)
     fresh.update({"id": job_id, "status": "", "error": "", "note": "", "started": 0.0,
                   "finished": 0.0, "task": "", "wangp_job": "", "outputs": [], "size": None,
                   "written": False, "seq": 1, "progress": None, "prompt": "", "refine": True,
@@ -382,7 +383,8 @@ def _in_count(job: dict, state_in) -> list:
 
 
 def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
-           given: str = "", runs=None, wildcards=None, bbox: bool = False) -> list:
+           given: str = "", runs=None, wildcards=None, bbox: bool = False,
+           loras=None) -> list:
     """Jobs for the calls a saved reply makes; ``ids`` are the ones kept with it, and
     ``runs`` (:func:`count_runs`) the runs of a call's count after its first.
 
@@ -396,7 +398,10 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     ``wildcards``: the lines your message's ``@wildcard.NAME`` names drew
     (:func:`mc_plus.message_wildcards`), which a call's ``.before`` and ``.after`` put
     round its prompt (:func:`_placed`); ``bbox``: the thread's BBox when the reply was
-    written, which has a macro that takes a layout run one (:mod:`mc_plus_layout`)."""
+    written, which has a macro that takes a layout run one (:mod:`mc_plus_layout`).
+    ``loras``: what the thread's ``@forge.lora`` add to each macro when the reply was
+    written (:func:`mc_plus_loras.layer`), ``{macro_id: [{name, file, weight}]}``: a
+    Forge job keeps its macro's, which every run of it uses over the macro's own."""
     import mc_plus
     import mc_plus_macros as macros
 
@@ -451,6 +456,12 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             # on: a re-roll draws them again (_reroll); a run places them (_placed).
             "wildcards": copy.deepcopy(wildcards),
             "bbox": bool(bbox),
+            # The LoRAs the thread's @forge.lora add to its macro (mc_plus_loras): kept as
+            # they are when the reply was written, so its Again and its count's runs use
+            # them too; None for WanGP's.
+            "thread_loras": (copy.deepcopy((loras or {}).get(record["id"]) or [])
+                             if record and record.get("target") in mc_plus.FORGE_TARGETS
+                             else None),
             "layout": False,
             "note": "",
             "written": False,
@@ -712,6 +723,8 @@ def again(job_id: str, reroll: bool = False) -> dict:
         fresh["batch"] = mc_plus.batch_for(_key(old), record)
     fresh.pop("count_of", None)
     fresh.pop("run", None)
+    # What it runs with is written when it runs: the old run's LoRAs are the old run's.
+    fresh.pop("ran_loras", None)
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "", "note": "",
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1,
@@ -831,8 +844,8 @@ def _lane(lane: str) -> None:
         try:
             _work(job)
         except Exception as exc:
-            logger.warning("Model Chain: a Conversation+ job for @%s failed", job.get("macro"),
-                           exc_info=True)
+            logger.warning("Model Chain: a Conversation+ job for @%s failed",
+                           _logged(job.get("macro")), exc_info=True)
             with _lock:
                 if job["state"] not in OVER:
                     _end_locked(job, FAILED, error=f"{type(exc).__name__}: {exc}")
@@ -1430,17 +1443,18 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                       "built, so a macro cannot run there. Restart Forge.")
     settings = record.get("settings") or {}
     batch = batch_of(job)
+    loras = _loras_for(job, record)
     words, layout, note = _for_forge(job, record, prompt, size)
     # Whether this run is a layout, on every run: an Again of one copies the last's.
     _set(job, layout=layout, **({"note": " ".join(part for part in (job.get("note") or "", note) if part)}
                                 if note else {}))
     if layout:
-        logger.info("Model Chain: Conversation+ macro @%s runs a layout", record.get("name"))
+        logger.info("Model Chain: Conversation+ macro @%s runs a layout", _logged(record.get("name")))
     try:
         # A layout carries the macro's literals in its description (mc_plus_layout.described):
         # the Literal boxes are left empty, or they would stand outside its JSON.
         args = forge.prepared(tab, settings.get("frozen") or {}, prompt=words, size=size,
-                              loras=record.get("loras") or [], picture=pictures.get("picture"),
+                              loras=loras, picture=pictures.get("picture"),
                               checkpoint=str(settings.get("checkpoint") or ""),
                               modules=settings.get("modules"), options=settings.get("options"),
                               changes=job.get("changes"), sheet=record.get("sheet"),
@@ -1448,7 +1462,7 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
                               batch=batch, layout=layout)
     except forge.Stale as said:
         logger.info("Model Chain: Conversation+ macro @%s's snapshot does not hold Generate's own "
-                    "settings; it is to be taken again", record.get("name"))
+                    "settings; it is to be taken again", _logged(record.get("name")))
         raise Refused(f"@{record.get('name')}: {said}")
     except Exception as exc:
         logger.warning("Model Chain: a Conversation+ macro's settings could not be laid out "
@@ -1459,8 +1473,8 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
     sides = [where for side, where in (("positive", "in front of"), ("negative", "after"))
              if str(literals.get(side) or "").strip()]
     if sides and not layout:
-        logger.info("Model Chain: Conversation+ macro @%s puts its literals %s its prompt", record.get("name"),
-                    " and ".join(sides))
+        logger.info("Model Chain: Conversation+ macro @%s puts its literals %s its prompt",
+                    _logged(record.get("name")), " and ".join(sides))
     references = settings.get("references")
     if references is None and record.get("stitch"):
         # A macro taken before its snapshot kept the model's reference setting runs
@@ -1473,8 +1487,8 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
     task = forge.task_id()
     wanted = batch["size"] * batch["count"]
     if wanted > 1:
-        logger.info("Model Chain: Conversation+ macro @%s makes %d x %d pictures", record.get("name"),
-                    batch["size"], batch["count"])
+        logger.info("Model Chain: Conversation+ macro @%s makes %d x %d pictures",
+                    _logged(record.get("name")), batch["size"], batch["count"])
     _set(job, task=task, status="Running in Forge…")
     handed = forge.run_settings(references, job.get("changes"), record.get("sheet"))
     if layout:
@@ -1491,6 +1505,40 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
     if len(images) > 1:
         _set(job, status=f"Keeping {len(images)} pictures…")
     return _keep_outputs(job, images)
+
+
+def _loras_for(job: dict, record: dict) -> list:
+    """The LoRAs a Forge run uses: its macro's, with the thread's ``@forge.lora`` put in
+    (:func:`mc_plus_loras.merged`) -- kept with the job as it runs (``ran_loras``), which
+    ``@NAME.update`` saves into the macro."""
+    own = list(record.get("loras") or [])
+    added = job.get("thread_loras") or []
+    if added:
+        import mc_plus_loras
+
+        loras = mc_plus_loras.merged(own, added)
+        logger.info("Model Chain: Conversation+ macro @%s runs with %d LoRA(s) from the "
+                    "conversation", _logged(record.get("name")), len(added))
+    else:
+        loras = [{"name": item["name"], "weight": float(item["weight"])} for item in own
+                 if isinstance(item, dict) and item.get("name")]
+    _set(job, ran_loras=loras)
+    return loras
+
+
+def last_run_loras(key, macro_id: str):
+    """The LoRAs the newest run of ``macro_id`` in ``key``'s thread used, or None for a
+    macro that has not run there."""
+    _load()
+    with _lock:
+        mine = [job for job in _jobs.values()
+                if job.get("character") == key.character and job.get("thread_id") == key.thread_id
+                and job.get("macro_id") == macro_id and isinstance(job.get("ran_loras"), list)]
+    if not mine:
+        return None
+    newest = max(mine, key=lambda job: (float(job.get("started") or 0.0),
+                                        float(job.get("created") or 0.0)))
+    return copy.deepcopy(newest["ran_loras"])
 
 
 def batch_of(job: dict) -> dict:
