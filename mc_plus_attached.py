@@ -343,13 +343,16 @@ def _kind_of(record: str) -> str:
 @dataclass
 class Ref:
     """One ``@object.info.attach`` in a message: where it stands, as written, and the
-    attachment it names, by name."""
+    attachment it names, by name. ``new``: written with ``.new`` after the name, which
+    saves a new macro of it (:mod:`mc_plus_new`), and ``new_name`` the name after that."""
 
     start: int
     end: int
     written: str
     name: str = ""
     status: str = OK
+    new: bool = False
+    new_name: str = ""
 
 
 def names_in(text) -> bool:
@@ -357,12 +360,16 @@ def names_in(text) -> bool:
 
 
 def _match(rest: str, names) -> str:
+    """The longest of ``names`` ``rest`` begins with, ignoring case, that ends where a
+    name can end -- or goes on with ``.new`` (:func:`mc_plus_new.tail_at`)."""
+    import mc_plus_new
+
     folded = rest.lower()
     best = ""
     for name in names or ():
         if len(name) <= len(best) or not folded.startswith(name.lower()):
             continue
-        if _BOUNDARY.match(rest, len(name)):
+        if _BOUNDARY.match(rest, len(name)) or mc_plus_new.tail_at(rest, len(name)):
             best = name
     return best
 
@@ -371,9 +378,21 @@ def references(text, names=()) -> list:
     """Every ``@object.info.attach`` in ``text``, in order (:class:`Ref`): the longest of
     ``names`` its words begin with, ignoring case; a name in quotes; ``unknown`` for a
     name that is none of them, ``unfinished`` for none at all."""
+    import mc_plus_new
+
     text = str(text or "")
     names = [str(name) for name in names or () if str(name or "").strip()]
     found = []
+
+    def made(start, end, name, status=OK):
+        # A name with ``.new`` after it saves a new macro of it (mc_plus_new).
+        tail = mc_plus_new.tail_at(text, end) if name else None
+        if tail is None:
+            return Ref(start, end, text[start:end], name=name, status=status)
+        end, new_name = tail
+        return Ref(start, end, text[start:end], name=name, status=status, new=True,
+                   new_name=new_name)
+
     for match in AT.finditer(text):
         start, after = match.start(), match.end()
         if after >= len(text) or text[after] != ".":
@@ -385,16 +404,21 @@ def references(text, names=()) -> list:
             name = quoted.group(1).strip() + (quoted.group(2) or "")
             end = after + 1 + quoted.end()
             held = next((each for each in names if each.lower() == name.lower()), "")
-            found.append(Ref(start, end, text[start:end], name=held or name,
-                             status=OK if held else UNKNOWN))
+            found.append(made(start, end, held or name, OK if held else UNKNOWN))
             continue
         name = _match(rest, names)
         if name:
-            end = after + 1 + len(name)
-            found.append(Ref(start, end, text[start:end], name=name))
+            found.append(made(start, after + 1 + len(name), name))
             continue
         token = _TOKEN.match(rest)
         word = token.group(0).rstrip(".:") if token else ""
+        split = mc_plus_new.split_tail(word) if word else None
+        if split is not None and split[0]:
+            # A name none of the thread's has, saved as a new macro: refused with it.
+            end = after + 1 + len(word)
+            found.append(Ref(start, end, text[start:end], name=split[0], status=UNKNOWN,
+                             new=True, new_name=split[1]))
+            continue
         end = after + 1 + len(word)
         found.append(Ref(start, end, text[start:end], name=word,
                          status=UNKNOWN if word else UNFINISHED))

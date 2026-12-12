@@ -76,9 +76,11 @@
     const OBJECT_WORD = "object";
     const INFO_WORD = "info";
     // A picture or video attached in this thread, by its settings (mc_plus_attached):
-    // @object.info.attach.photo.png, or in quotes where its name has a space.
+    // @object.info.attach.photo.png, or in quotes where its name has a space -- and after
+    // the quotes are closed, its extension and the start of ".new" (mc_plus_new).
     const ATTACH_WORD = "attach";
-    const ATTACH_QUERY = /(^|[\s(["'“])@(object\.info\.attach\.(?:"[^"\n]{0,200}|[^\s@"<>]{0,200}))$/i;
+    const ATTACH_QUERY = new RegExp("(^|[\\s([\"'\u201c])@(object\\.info\\.attach\\.(?:\"[^\"\\n]{1,200}\""
+        + "(?:\\.[A-Za-z0-9]{1,16})?\\.[a-z]{0,3}|\"[^\"\\n]{0,200}|[^\\s@\"<>]{0,200}))$", "i");
     // A Forge LoRA a message adds to a macro (mc_plus_loras, 2026-12-11: "So lets say i have
     // a macro @krea.realism I should be to specify lora for it by @forge.lora. That should
     // render a list of lora just like the othe drop down"): @forge.lora.realism.safetensors,
@@ -87,6 +89,12 @@
     const LORA_WORD = "forge.lora";
     // A macro saved with the LoRAs of its last run in the thread: @krea.photo.update.
     const UPDATE_WORD = "update";
+    // What a macro runs now, saved as a new macro of yours (mc_plus_new, 2026-12-12: "I also
+    // need a way to create a macro from an attached image"): @krea.photo.new,
+    // @object.info.attach.cat.png.new, and the new one's name after it.
+    const NEW_WORD = "new";
+    const NEW_DETAIL = "Save what it runs here as a new macro of yours, and send nothing";
+    const NEW_PICTURE_DETAIL = "Save its settings as a new macro of yours, and send nothing";
     const LORA_QUERY = /(^|[\s(["'“])@(forge\.lora\.(?:"[^"\n]{0,200}|[^\s@"<>]{0,200}))$/i;
     // The LoRA an "@" typed after it gives a strength to: the reference that ends the
     // words before it.
@@ -733,10 +741,15 @@
         // recorded as default by .update") -- its size, its LoRAs, the settings the call
         // changed and a seed it fixed. Every macro's, WanGP's too.
         const dot = wanted.lastIndexOf(".");
-        if (dot > 0 && UPDATE_WORD.indexOf(wanted.slice(dot + 1)) === 0) {
+        if (dot > 0) {
             const base = wanted.slice(0, dot);
+            const typed = wanted.slice(dot + 1);
             const macro = (macros || []).find((one) => String(one.name || "") === base);
-            if (macro) {
+            // ".new" after it saves what it runs here as a new macro of yours (mc_plus_new).
+            if (macro && NEW_WORD.indexOf(typed) === 0) {
+                rows.unshift({name: base + "." + NEW_WORD, kind: "macro-new", detail: NEW_DETAIL});
+            }
+            if (macro && UPDATE_WORD.indexOf(typed) === 0) {
                 rows.unshift({name: base + "." + UPDATE_WORD, kind: "macro-update",
                               detail: "Save its last run here into it, and send nothing"});
             }
@@ -827,6 +840,17 @@
         return starts.concat(holds);
     }
 
+    /** Of `items`, those whose written name `typed` goes on from with a dot and the start
+     *  of "new": "cat.png." and "cat.png.ne" offer "cat.png.new" (mc_plus_new). */
+    function newRows(typed, items, nameOf) {
+        const wanted = String(typed || "").toLowerCase();
+        return (items || []).filter((item) => {
+            const name = String(nameOf(item) || "").toLowerCase();
+            return name && wanted.indexOf(name + ".") === 0
+                && NEW_WORD.indexOf(wanted.slice(name.length + 1)) === 0;
+        });
+    }
+
     const OBJECT_DETAIL = {
         text: "Text, read for this reply",
         image: "A picture, shown for this reply",
@@ -858,7 +882,14 @@
         if (rest.indexOf(attach) === 0) {
             // After "@object.info.attach.", what you attached in this thread, its own name
             // in quotes where it holds a space.
-            byName(rest.slice(attach.length).replace(/"/g, "").trim(), mine, (one) => one.name)
+            const typed = rest.slice(attach.length);
+            // ".new" only after one whose settings were read: one holding none, or still
+            // on its way and so read as none yet, has nothing to save.
+            newRows(typed, mine.filter((one) => one.info), (one) => written(one.name)).forEach((one) => {
+                rows.push({name: prefix + attach + written(one.name) + "." + NEW_WORD, kind: "macro-new",
+                           detail: NEW_PICTURE_DETAIL});
+            });
+            byName(typed.replace(/"/g, "").trim(), mine, (one) => one.name)
                 .forEach((one) => {
                     rows.push({name: prefix + attach + written(one.name), kind: "attached", label: one.name,
                                picture: one.url || "", preview: one.preview || "", detail: attachDetail(one)});
@@ -874,6 +905,10 @@
         }
         const pictures = files.filter((file) => file.kind === "image" || file.kind === "video");
         if (rest.indexOf(info) === 0) {
+            newRows(rest.slice(info.length), pictures, (file) => file.name).forEach((file) => {
+                rows.push({name: prefix + info + file.name + "." + NEW_WORD, kind: "macro-new",
+                           detail: NEW_PICTURE_DETAIL});
+            });
             if (mine.length && ATTACH_WORD.indexOf(rest.slice(info.length)) === 0) {
                 rows.push({name: prefix + attach, kind: "object-word", detail: ATTACH_WORD_DETAIL});
             }

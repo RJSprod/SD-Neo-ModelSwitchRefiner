@@ -6196,3 +6196,16 @@ for every request of the thread (docs/28 §44.1).
 
 Checks: `tests/test_plus_settings_page.py` and `tests/test_plus_breakers_page.py`
 (Chromium, through the room, which is a studio).
+
+## 3.81 `.new`, and `@forge.lora` beside a save, from the panel and the studio (2026-12-12)
+
+A message of `.new`, `@NAME.update` and `@forge.lora` alone saves and sends nothing, as
+`@NAME.update` alone did (§3.79): the panel's and the studio's Send ask the store's reading
+of it first (`NS.onlySaves`), and the store sends one with `.new` or a LoRA whole to the
+server (`saveMessage`, `POST …/plus/save`) with the tokens of the uploads ready in the
+draft, takes the words and the uploads the server read out of the draft once it answers,
+and says what it saved on the status line; a message the server finds saves nothing is
+sent as words. `@NAME.update` alone still goes the way it went. docs/28 §60.
+
+Checks: `tests/test_plus_new_js.py` (node, the panel's Send among them) and
+`tests/test_plus_new_page.py` (Chromium, through the room, which is a studio).

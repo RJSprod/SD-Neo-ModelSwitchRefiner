@@ -1039,50 +1039,48 @@ every prompt, so llama-server's cache of one serves the next."""
 # ------------------------------------------------------------ @NAME.update --
 
 
-def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
-    """``@NAME.update``: what the macro's last run in the thread used, saved into the
-    macro, and the thread's LoRA additions to it spent (2026-12-12: "all of the settings
-    should be capable of being recorded as default by .update"): the size the call asked
-    for, the LoRAs it ran with, every other setting the call changed, and its seed where
-    a call fixed one, for that run or the thread -- "save it only when that run's seed was
-    fixed on purpose", so a macro that draws a new seed each run goes on doing so;
-    ``seed="new"`` saves a new one each run again. A WanGP macro's LoRAs are its own as it
-    runs them: they are kept.
+def current_setup(key, record, history, *, last_run=None, networks=None, extra=None) -> dict:
+    """What ``record`` runs now in ``key``'s thread, as ``@NAME.update`` saves it into the
+    macro and ``.new`` into a new one (:mod:`mc_plus_new`): ``{changes, said, loras, ran}``
+    -- the changes to make (``size``, ``loras``, ``saved``), the words for them, the LoRAs
+    or None where they are not saved, and whether it has run here. Raises
+    :class:`LoraRefused` for more LoRAs than a macro keeps.
+
+    What its last run here used, as it ran (2026-12-11: "that should update the macro to
+    the last run") -- the size the call asked for, the LoRAs it ran with, every other
+    setting the call changed, and its seed where a call fixed one, for that run or the
+    thread ("save it only when that run's seed was fixed on purpose", so a macro that
+    draws a new seed each run goes on doing so; ``seed="new"`` saves a new one each run
+    again); the macro's own LoRAs with the thread's when it has not run here. ``extra``:
+    LoRAs the message that saves it adds, ``{name, weight}`` each, put in last
+    (2026-12-12: "take a macro from an uploaded attached image and add a lora all in the
+    same prompt"). A WanGP macro's LoRAs are its own as it runs them: they are kept.
 
     ``last_run(macro_id)``: what that run ran with, ``{size, size_asked, seed, seed_fixed,
-    seed_asked, seed_here, changes, loras}`` (:func:`mc_plus_jobs.last_run`) -- or the list of its
-    LoRAs alone -- or None when it has not run in the thread: what the thread adds to a
-    Forge macro's LoRAs now is saved then. Answers ``{name, loras, said}``; raises
-    :class:`LoraRefused` with the status line's sentence."""
-    import mc_plus
+    seed_asked, seed_here, changes, loras}`` (:func:`mc_plus_jobs.last_run`) -- or the list of
+    its LoRAs alone -- or None when it has not run in the thread."""
     import mc_plus_macros as macros
 
-    wanted = str(name or "").strip().lstrip("@").lower()
-    if wanted.startswith(mc_plus.OBJECT_MACRO_PREFIX):
-        raise LoraRefused(f"@{wanted} is a macro of a file's settings, for this conversation "
-                          "alone: it cannot be saved.")
-    record = mc_plus.resolve(wanted)
-    if record is None:
-        raise LoraRefused(f"There is no macro called @{wanted}.", UNKNOWN_MACRO)
     forge = _forge(record)
     ran = last_run(record["id"]) if callable(last_run) else None
     if isinstance(ran, list):
         ran = {"loras": ran}
-    changes = {}
     loras = None
     if ran is None:
         thread_loras = layer(key, history, networks).get(record["id"], []) if forge else []
-        if not thread_loras:
-            raise LoraRefused(f"@{record['name']} has not run in this conversation"
-                              + (" and has no LoRAs from it" if forge else "")
-                              + ", so there is nothing to save.")
-        loras = merged(record.get("loras") or [], thread_loras, networks)
+        if thread_loras:
+            loras = merged(record.get("loras") or [], thread_loras, networks)
     elif forge and isinstance(ran.get("loras"), list):
         loras = [{"name": str(item["name"]), "weight": float(item["weight"])}
                  for item in ran["loras"] if isinstance(item, dict) and item.get("name")]
+    if extra and forge:
+        loras = merged(loras if loras is not None else record.get("loras") or [], extra, networks)
+    changes = {}
     if loras is not None:
         if len(loras) > macros.MAX_LORAS:
             raise LoraRefused(f"@{record['name']}'s last run used {len(loras)} LoRAs, and a macro "
+                              f"keeps at most {macros.MAX_LORAS}." if ran is not None and not extra
+                              else f"@{record['name']} would keep {len(loras)} LoRAs, and a macro "
                               f"keeps at most {macros.MAX_LORAS}.")
         changes["loras"] = loras
     said = []
@@ -1102,9 +1100,34 @@ def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
             said.append(f"seed {int(ran['seed'])}" if fixed else "a new seed each run")
         if saved != (record.get("saved") or {}):
             changes["saved"] = saved
-    if not changes:
+    return {"changes": changes, "said": said, "loras": loras, "ran": ran is not None}
+
+
+def update_plan(key, record, history, *, last_run=None, networks=None, extra=None) -> dict:
+    """What ``@NAME.update`` would save into ``record``, worked out and saved nowhere:
+    ``{record, setup}`` (:func:`current_setup`). Raises :class:`LoraRefused` with the status
+    line's sentence when there is nothing to save."""
+    setup = current_setup(key, record, history, last_run=last_run, networks=networks,
+                          extra=extra)
+    if not setup["changes"]:
+        if not setup["ran"]:
+            raise LoraRefused(f"@{record['name']} has not run in this conversation"
+                              + (" and has no LoRAs from it" if _forge(record) else "")
+                              + ", so there is nothing to save.")
         raise LoraRefused(f"@{record['name']}'s last run here used its own settings, so there is "
                           "nothing to save.")
+    return {"record": record, "setup": setup}
+
+
+def write_update(key, plan: dict, history) -> dict:
+    """``plan`` (:func:`update_plan`) saved into its macro, and the thread's LoRA additions
+    to it spent. Answers ``{name, loras, said}``; raises :class:`LoraRefused`."""
+    import mc_plus
+    import mc_plus_macros as macros
+
+    record, setup = plan["record"], plan["setup"]
+    changes, loras = setup["changes"], setup["loras"]
+    said = list(setup["said"])
     try:
         saved_record = macros.update(record["id"], changes)
     except macros.Refused as refusal:
@@ -1125,3 +1148,22 @@ def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
     sentence = f"@{saved_record['name']} keeps {joined} now" + (f": {words(kept)}." if loras is not None and kept
                                                                  else ".")
     return {"name": saved_record["name"], "loras": kept, "said": sentence}
+
+
+def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
+    """``@NAME.update``: what the macro's last run in the thread used saved into the macro
+    (:func:`current_setup`), and the thread's LoRA additions to it spent (2026-12-12: "all
+    of the settings should be capable of being recorded as default by .update"). With
+    LoRAs in the same message it is :func:`mc_plus_new.save_message`'s. Answers ``{name,
+    loras, said}``; raises :class:`LoraRefused` with the status line's sentence."""
+    import mc_plus
+
+    wanted = str(name or "").strip().lstrip("@").lower()
+    if wanted.startswith(mc_plus.OBJECT_MACRO_PREFIX):
+        raise LoraRefused(f"@{wanted} is a macro of a file's settings, for this conversation "
+                          f"alone: it cannot be saved into. @{wanted}.new saves it as a new macro.")
+    record = mc_plus.resolve(wanted)
+    if record is None:
+        raise LoraRefused(f"There is no macro called @{wanted}.", UNKNOWN_MACRO)
+    plan = update_plan(key, record, history, last_run=last_run, networks=networks)
+    return write_update(key, plan, history)

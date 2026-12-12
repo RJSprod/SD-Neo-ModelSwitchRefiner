@@ -278,7 +278,9 @@ _TOKEN = re.compile(r"[^\s<>\"'`*()\[\]{},;!?]+")
 
 @dataclass
 class Ref:
-    """One ``@object`` in a message: where it stands, as written, and what it names."""
+    """One ``@object`` in a message: where it stands, as written, and what it names.
+    ``new``: an ``@object.info`` written with ``.new`` after the file's name, which saves a
+    new macro of its settings (:mod:`mc_plus_new`), and ``new_name`` the name after that."""
 
     start: int
     end: int
@@ -286,17 +288,22 @@ class Ref:
     name: str = ""
     info: bool = False
     status: str = OK
+    new: bool = False
+    new_name: str = ""
 
 
-def _match(rest: str, names: list) -> str:
+def _match(rest: str, names: list, new: bool = False) -> str:
     """The longest of ``names`` ``rest`` begins with, ignoring case, that ends where a
-    name can end; ``""`` for none."""
+    name can end -- or, with ``new``, goes on with ``.new`` (:func:`mc_plus_new.tail_at`);
+    ``""`` for none."""
+    import mc_plus_new
+
     folded = rest.lower()
     best = ""
     for name in names:
         if len(name) <= len(best) or not folded.startswith(name.lower()):
             continue
-        if _BOUNDARY.match(rest, len(name)):
+        if _BOUNDARY.match(rest, len(name)) or (new and mc_plus_new.tail_at(rest, len(name))):
             best = name
     return best
 
@@ -306,6 +313,8 @@ def references(text, names=None) -> list:
     folder's listing, read when needed), ``unknown`` for a name the folder does not
     hold, ``unfinished`` for one with no file named. ``@object.wildcard.`` is a wildcard
     and is left to :func:`mc_plus.wildcard_refs`."""
+    import mc_plus_new
+
     text = str(text or "")
     found = []
     for match in AT.finditer(text):
@@ -324,16 +333,31 @@ def references(text, names=None) -> list:
         info = False
         body = rest
         if rest.lower().startswith(INFO + "."):
-            named = _match(rest[len(INFO) + 1:], names)
+            named = _match(rest[len(INFO) + 1:], names, new=True)
             if named:
                 info, body = True, rest[len(INFO) + 1:]
-        name = _match(body, names)
+        name = _match(body, names, new=info)
         if name:
             end = after + 1 + (len(INFO) + 1 if info else 0) + len(name)
+            # "@object.info.FILE.new": a new macro of the file's settings (mc_plus_new). Only
+            # an @object.info's name is matched going on with ".new".
+            tail = mc_plus_new.tail_at(text, end)
+            if tail is not None:
+                found.append(Ref(start, tail[0], text[start:tail[0]], name=name, info=True,
+                                 new=True, new_name=tail[1]))
+                continue
             found.append(Ref(start, end, text[start:end], name=name, info=info))
             continue
         token = _TOKEN.match(rest)
         word = token.group(0).rstrip(".:") if token else ""
+        if word.lower().startswith(INFO + "."):
+            split = mc_plus_new.split_tail(word[len(INFO) + 1:])
+            if split is not None and split[0]:
+                # A file the folder does not hold, saved as a new macro: refused with it.
+                end = after + 1 + len(word)
+                found.append(Ref(start, end, text[start:end], name=split[0], info=True,
+                                 status=UNKNOWN, new=True, new_name=split[1]))
+                continue
         if not word or word.lower() == INFO:
             # "@object." and "@object.info" with nothing after them.
             end = after + 1 + len(word)
@@ -1164,9 +1188,11 @@ def _peeked(macro, name, kind, path=None, infotext="") -> dict | None:
 HIRES_KEYS = ("Hires upscale", "Hires resize-1", "Hires steps", "Hires upscaler")
 
 
-def info_macro(key, item: Item) -> tuple:
+def info_macro(key, item: Item, keep: bool = True) -> tuple:
     """``(record, about)``: the macro ``@object.info`` makes of ``item``, kept for the
-    thread, and what the model is told of it. Raises :class:`ObjectRefused`."""
+    thread, and what the model is told of it. Raises :class:`ObjectRefused`. ``keep``
+    false: made and kept nowhere, for a ``.new`` of a picture the thread never had
+    (:func:`macro_of`)."""
     if item.kind == IMAGE:
         found = _forge_infotext(item)
         if found is not None:
@@ -1175,10 +1201,55 @@ def info_macro(key, item: Item) -> tuple:
             record, about = _wangp_macro(item, picture=True)
     else:
         record, about = _wangp_macro(item, picture=False)
+    if not keep:
+        return record, about
     record = keep_macro(key, record)
     logger.info("Model Chain: Conversation+ made a macro of an object's settings (%s, %s)",
                 record["target"], record["family"])
     return record, about
+
+
+def macro_of(key, name: str, *, attach: bool, attached=None, root: Path | None = None) -> tuple:
+    """``(record, token)``: the macro of a picture's or a video's settings that ``.new``
+    saves a new macro of (:mod:`mc_plus_new`) -- an attachment of the thread's by its name
+    (``attach``) or a file of the objects folder. The thread's own macro of it, which has
+    run and been given LoRAs there, when it has one; one made of its settings now, kept
+    nowhere, for an upload of the message being written -- whose ``token`` it answers --
+    and for one the thread never named. Raises :class:`ObjectRefused` in Send's words."""
+    attached = list(attached or ())
+    wanted = str(name or "").lower()
+    fresh = attach and any(one.here and one.name.lower() == wanted for one in attached)
+    if not fresh:
+        kept = temporary(key, macro_name(name, attach=attach))
+        if kept is not None:
+            return kept, ""
+    planned = Planned()
+    if attach:
+        import mc_plus_attached
+
+        _attach_items(planned, [mc_plus_attached.Ref(0, 0, "", name=name)], attached)
+    else:
+        root = Path(root) if root is not None else folder()
+        if not root.is_dir():
+            raise ObjectRefused("The objects folder is not there: choose it in Settings -> "
+                                "Model Chain: Objects.")
+        path = path_of(name, root)
+        if path is None:
+            raise ObjectRefused(f"There is no object named {_quoted(name)} in the objects "
+                                "folder. Type @object. to choose one.")
+        kind = kind_of(name)
+        if kind not in (IMAGE, VIDEO):
+            raise ObjectRefused(f"@object.info reads the settings a picture or a video was made "
+                                f"with, and {_quoted(name)} is not one.")
+        if not switched_on(kind):
+            words = {IMAGE: "Pictures", VIDEO: "Videos"}[kind]
+            raise ObjectRefused(f"{words} are switched off for objects, so {_quoted(name)} "
+                                "cannot be read. Settings -> Model Chain: Objects.")
+        planned.items.append(Item(kind=kind, name=name, written="", info=True, path=path))
+    item = planned.items[0]
+    record, _about = info_macro(key, item, keep=False)
+    # Only an upload of this message has a token.
+    return record, item.token or ""
 
 
 def _forge_infotext(item: Item):

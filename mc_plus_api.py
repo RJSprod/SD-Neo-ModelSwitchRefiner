@@ -53,6 +53,11 @@ wrote into it), each a request and its answer -- nothing is held open
     POST   {PREFIX}/loras/save              ``{character, thread, name}``: ``@NAME.update``,
                                             the LoRAs of the macro's last run in the thread
                                             saved into it; answers the status line's ``said``
+    POST   {PREFIX}/save                    ``{character, thread, text, tokens}``: a message of
+                                            ``.new``, ``@NAME.update`` and ``@forge.lora``
+                                            alone, saved and sent nowhere -- a new macro of
+                                            what a macro runs now, the LoRAs put in
+                                            (``mc_plus_new``); ``{said, saved, used}``
     GET    {PREFIX}/attached?character&thread  the thread's pictures and videos of yours,
                                             for the ``@object.info.attach.`` list
                                             (``mc_plus_attached``)
@@ -117,6 +122,7 @@ OBJECT_PICTURE_ROUTE = f"{PREFIX}/objects/picture"
 LORAS_ROUTE = f"{PREFIX}/loras"
 LORA_PICTURE_ROUTE = f"{PREFIX}/loras/picture"
 LORA_SAVE_ROUTE = f"{PREFIX}/loras/save"
+SAVE_MESSAGE_ROUTE = f"{PREFIX}/save"
 ATTACHED_ROUTE = f"{PREFIX}/attached"
 LEARN_ROUTE = f"{PREFIX}/learn"
 LEARN_CLOSE_ROUTE = f"{PREFIX}/learn/close"
@@ -125,7 +131,8 @@ LANE_ROUTE = f"{PREFIX}/lanes/{{lane}}/stop"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
-          ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE, LANE_ROUTE)
+          SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
+          LANE_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -709,6 +716,42 @@ def lora_save(body: dict) -> tuple:
     return 200, {"ok": True, **found}
 
 
+def save_message(body: dict) -> tuple:
+    """A message of ``.new``, ``@NAME.update`` and ``@forge.lora`` alone, saved and sent
+    nowhere (:func:`mc_plus_new.save_message`): ``text``, and ``tokens`` -- its uploads, a
+    picture of which ``@object.info.attach.NAME.new`` may name. Answers ``said``, the status
+    line's words, ``saved``, the macros' names, and ``used``, the uploads it read; 404
+    ``unknown_macro`` for a message that saves nothing, which the page sends as words."""
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
+    import mc_plus_jobs
+    import mc_plus_new
+
+    body = body if isinstance(body, dict) else {}
+    try:
+        key = _key(body.get("character"), body.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    text = str(body.get("text") or "")[:MAX_JSON]
+    if not text.strip():
+        return _error("Nothing to save.")
+    try:
+        conversation, _raw = store_module.read(service.chats(), key)
+        history = list(conversation.messages)
+    except Exception:
+        logger.warning("Model Chain: a thread could not be read to save a macro", exc_info=True)
+        return _error("This conversation could not be read.")
+    try:
+        found = mc_plus_new.save_message(
+            key, text, history, uploads=_staged_uploads(body.get("tokens")),
+            last_run=lambda macro_id: mc_plus_jobs.last_run(key, macro_id))
+    except mc_plus_new.NewRefused as said:
+        if said.code == "unknown_macro":
+            return _error(str(said), 404, said.code)
+        return _error(str(said), 409)
+    return 200, {"ok": True, **found}
+
+
 def attached(query: dict) -> tuple:
     """The thread's pictures and videos of yours, for the ``@object.info.attach.`` list
     (:func:`mc_plus_attached.listing`)."""
@@ -1215,6 +1258,13 @@ def install(_demo=None, app=None) -> bool:
         body = await _json_body(request)
         return answered(await _offload(lora_save, body))
 
+    async def save_message_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        return answered(await _offload(save_message, body))
+
     async def attached_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1267,6 +1317,7 @@ def install(_demo=None, app=None) -> bool:
                                        (LORAS_ROUTE, loras_route, ["GET", "POST"]),
                                        (LORA_PICTURE_ROUTE, lora_picture_route, ["GET"]),
                                        (LORA_SAVE_ROUTE, lora_save_route, ["POST"]),
+                                       (SAVE_MESSAGE_ROUTE, save_message_route, ["POST"]),
                                        (ATTACHED_ROUTE, attached_route, ["GET"]),
                                        (LEARN_ROUTE, learn_route, ["POST"]),
                                        (LEARN_CLOSE_ROUTE, learn_close_route, ["POST"]),
@@ -1284,11 +1335,12 @@ __all__ = ["ATTACHED_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROU
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_PICTURE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
-           "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_ROUTE", "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
+           "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
+           "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
            "THREAD_ROUTE", "attached", "guide", "install", "lane_stop", "learn", "learn_close",
            "lora_save",
-           "loras", "settings", "settings_answer", "settings_set",
+           "loras", "save_message", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",
            "where_now"]
