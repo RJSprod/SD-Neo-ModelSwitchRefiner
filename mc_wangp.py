@@ -602,6 +602,10 @@ class Observation:
     first: what tells WanGP grown into the reserve from the reserve filled by
     something of ours (:func:`_ours_filled_it`), which a floor that includes
     this very reading cannot."""
+    grown: int = 0
+    """How much of ``ours`` the register does not know of: what the card holds above
+    WanGP at rest while WanGP rests, by no more than :data:`GROWTH_TOLERANCE`, counted
+    as ours by :func:`observe`. ``ours - grown`` is what the server was placed to hold."""
 
     @property
     def cap_now(self) -> int:
@@ -631,6 +635,9 @@ number that has never been tested. See :func:`_squeeze`.
 _said: dict = {}
 """The last ceiling reported per card, so the console hears a change and not a loop."""
 
+_overfill_said: set = set()
+"""``(card, kind)`` for every overfill of ours already said in the log, so it is said once."""
+
 _state_lock = threading.Lock()
 
 
@@ -641,6 +648,7 @@ def forget() -> None:
         _floors.clear()
         _learned.clear()
         _said.clear()
+        _overfill_said.clear()
     forget_presence()
 
 
@@ -720,14 +728,32 @@ def observe(card, found: Presence | None = None) -> Observation | None:
     # language model's ceiling here would then stay that much lower for the rest
     # of the session, long after the guest had gone.
     guests = max(int(mc_broker.held_bytes(mc_broker.FAMILY_VOICE, card=index)), 0)
-    others = max(total - free - ours - guests, 0)
+    # Nor is a server of ours placed off the card: what it still holds here (its CUDA
+    # context and the buffers llama.cpp keeps for the card) is nothing a release gives
+    # back, so it is not in ``ours``, and it is not WanGP's. Filed as WanGP's, it made the
+    # user's idle WanGP 3.2 GB for the rest of the session (2026-12-12; WanGP held 1.0).
+    away = _off_card(index)
+    others = max(total - free - ours - guests - away, 0)
     with _state_lock:
         rested = _floors.get(_key(found.uuid))
+    grown = 0
+    if (ours > 0 and rested is not None and found.generating is not True
+            and int(rested) < others <= int(rested) + GROWTH_TOLERANCE):
+        # Grown while WanGP rests, by no more than an idle WanGP moves: with a server of
+        # ours on the card that is ours -- a buffer llama.cpp allocated after its start
+        # was measured, the vision encoder's at a message's first picture -- as
+        # :func:`_ours_filled_it` already reads it. Counted as ours, it is never filed as
+        # WanGP's peak, which would hold the language model's ceiling down for the rest
+        # of the session and stop the server again a tick later for a "remembered" WanGP
+        # that never existed.
+        grown = others - int(rested)
+        ours += grown
+        others = int(rested)
     peak = _note_peak(found.uuid, others)
     floor = _note_floor(found.uuid, others)
     cap = max(total - max(peak, others) - reserve_bytes(), 0)
     return Observation(index, free, total, ours, others, peak, cap, floor,
-                       -1 if rested is None else int(rested))
+                       -1 if rested is None else int(rested), grown)
 
 
 def steps_aside(configuration) -> bool:
@@ -810,7 +836,8 @@ def _say_ceiling(seen: Observation, found: Presence) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = False) -> str:
+def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = False,
+             answering: bool = False) -> str:
     """Why the server on this card has to go now, or "" when it may stay.
 
     Two reasons, checked in the order they are urgent:
@@ -838,6 +865,10 @@ def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = Fals
     it: it goes when WanGP grows into the reserve now, or when WanGP is known
     to be generating and the server holds more than the ordinary ceiling
     leaves -- it steps off for the generation and comes back after.
+
+    Where the room was filled by ours with WanGP at rest, :func:`_overfilled` says
+    whether that stops the server now (``answering``: a reply is being written on the
+    card).
     """
     if seen.ours <= 0:
         return ""
@@ -845,7 +876,8 @@ def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = Fals
     if aside:
         if seen.free < reserve:
             if _ours_filled_it(seen):
-                return _overfilled(seen, reserve)
+                return _overfilled(seen, reserve, answering,
+                                   found.generating is True)
             return (f"WanGP has grown into the {reserve / _GB:.1f} GB kept for it on GPU "
                     f"{seen.card} ({seen.free / _GB:.1f} GB free), so the language model "
                     f"steps off the card until WanGP is idle")
@@ -860,9 +892,17 @@ def _squeeze(seen: Observation, found: Presence, began: bool, aside: bool = Fals
     if seen.ours > seen.cap:
         if seen.free < reserve:
             if _ours_filled_it(seen):
-                return _overfilled(seen, reserve)
+                return _overfilled(seen, reserve, answering,
+                                   found.generating is True)
             return (f"WanGP has grown into the {reserve / _GB:.1f} GB kept for it on GPU "
                     f"{seen.card} ({seen.free / _GB:.1f} GB free)")
+        if seen.ours - seen.grown <= seen.cap:
+            # Over the ceiling only by what the server took after it was placed, with
+            # WanGP at rest and its whole reserve still free: nothing of WanGP's is short
+            # of room, and WanGP's peak has not moved since the server was placed under
+            # it. Filed as WanGP's, as it was before 2026-12-12, the same bytes raised
+            # that peak and stopped the server here a tick later.
+            return ""
         return (f"WanGP's peak on GPU {seen.card} ({seen.peak / _GB:.1f} GB) leaves the LLM "
                 f"{seen.cap / _GB:.1f} GB there and it holds {seen.ours / _GB:.1f} GB")
     if began and not learned(found.uuid):
@@ -896,11 +936,66 @@ def _ours_filled_it(seen: Observation) -> bool:
     return seen.others <= max(seen.rested, 0) + GROWTH_TOLERANCE
 
 
-def _overfilled(seen: Observation, reserve: int) -> str:
+OVERFILL_LEFT = 0.5
+"""The share of WanGP's reserve an overfill of ours has to leave free for the server to
+stay while WanGP rests.
+
+The reserve is room for WanGP's next allocation, and the watch reads the card every
+:data:`WATCH_SECONDS`: a WanGP that starts to grow is seen within a tick and the server
+stops then, by the other rule (:func:`_squeeze`). Half of it still free is room for that
+tick. On the user's 5090 (2026-12-12) a reply's first picture took 0.1 GB more than the
+start had measured, left WanGP -- idle, with no model loaded -- 1.9 GB of its 2.0, and the
+server was stopped in the middle of the reply and started again elsewhere: "If the model
+does not change, and the LLM is running on my 5090, there should have been no reloading."
+"""
+
+
+def _overfilled(seen: Observation, reserve: int, answering: bool = False,
+                generating: bool = False) -> str:
+    """Why an overfill of ours stops the server now, or "" when it may stay.
+
+    Only ever asked while WanGP is no bigger than at rest (:func:`_ours_filled_it`): the
+    room is ours to give back. While WanGP is not known to be generating
+    (``generating``), nothing of WanGP's is waiting for it, so the server stays while it
+    leaves WanGP half its reserve (:data:`OVERFILL_LEFT`), and while a reply is being
+    written (``answering``): stopping a server mid-reply loses the reply, and the next
+    tick after it is soon enough for a WanGP that is not asking. While WanGP generates,
+    the reserve is its working room and the server steps off as it always did; WanGP
+    growing into the room is the other rule, and stops the server at once, reply or not.
+    """
+    if generating:
+        return _overfill_reason(seen, reserve)
+    if seen.free >= reserve * OVERFILL_LEFT:
+        _say_overfill(seen, reserve, "kept")
+        return ""
+    if answering:
+        _say_overfill(seen, reserve, "reply")
+        return ""
+    return _overfill_reason(seen, reserve)
+
+
+def _overfill_reason(seen: Observation, reserve: int) -> str:
     return (f"the language model holds more of GPU {seen.card} than it was placed to, "
             f"leaving {seen.free / _GB:.1f} GB of the {reserve / _GB:.1f} GB kept for WanGP "
             f"(WanGP itself holds no more than at rest), so it steps off the card and the "
             f"next start is placed by what this one really took")
+
+
+def _say_overfill(seen: Observation, reserve: int, kind: str) -> None:
+    """Say once a card (and a kind) that an overfill of ours was left where it is."""
+    with _state_lock:
+        if (seen.card, kind) in _overfill_said:
+            return
+        _overfill_said.add((seen.card, kind))
+    if kind == "reply":
+        logger.info("Model Chain: the language model holds more of GPU %d than it was placed "
+                    "to and leaves WanGP %.1f GB of the %.1f GB kept for it; WanGP is at rest "
+                    "and a reply is being written, so the server is looked at again when the "
+                    "reply ends", seen.card, seen.free / _GB, reserve / _GB)
+        return
+    logger.info("Model Chain: the language model holds more of GPU %d than it was placed to "
+                "and leaves WanGP %.1f GB of the %.1f GB kept for it; WanGP is at rest, so the "
+                "server stays where it is", seen.card, seen.free / _GB, reserve / _GB)
 
 
 def _our_cards() -> list:
@@ -931,6 +1026,46 @@ def _our_cards() -> list:
             continue
         found.append((int(card), settings))
     return found
+
+
+def _off_card(card: int) -> int:
+    """What servers of ours placed off ``card`` still hold on it (their CUDA context and
+    the buffers llama.cpp keeps there), from each server's ``off_card_bytes``."""
+    try:
+        servers = list(mc_broker._reclaimer(mc_broker.FAMILY_LLM).running())
+    except Exception:
+        return 0
+    held = 0
+    for server in servers:
+        try:
+            held += int(server.off_card_bytes(card=card) or 0)
+        except Exception:
+            continue
+    return held
+
+
+def _answering_on(card: int, settings=None) -> bool:
+    """Whether the language model is writing on ``card`` now: a turn of its holds the
+    card's processor (a reply, its read of the conversation, a cache update). The domain is
+    the server's own when its settings are known, so it compares by the card's UUID as the
+    turn's does. False when it cannot be told, which is the watch as it was."""
+    domain = None
+    if settings is not None:
+        try:
+            import mc_llm_runtime
+
+            domain = mc_llm_runtime.execution_domain(settings)
+        except Exception:
+            domain = None
+    try:
+        if domain is None:
+            domain = mc_broker.cuda_execution(card)
+        return any(found.family == mc_broker.FAMILY_LLM and found.domain.conflicts_with(domain)
+                   for found in mc_broker.active_workloads())
+    except Exception:
+        logger.debug("Model Chain: could not tell whether a reply is being written",
+                     exc_info=True)
+        return False
 
 
 def _release(seen: Observation, reason: str) -> int:
@@ -1034,7 +1169,8 @@ class Watch:
             seen = observe(card, found)
             if seen is None:
                 continue
-            reason = _squeeze(seen, found, began, aside=steps_aside(settings))
+            reason = _squeeze(seen, found, began, aside=steps_aside(settings),
+                              answering=_answering_on(card, settings))
             if not reason:
                 continue
             if _release(seen, reason) > 0:

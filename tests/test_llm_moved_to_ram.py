@@ -400,6 +400,122 @@ class TestItIsRecordedAsWhatItIs:
         assert managed.running() and not managed._placement.on_gpu
 
 
+# ---------------------------------------------------- what it keeps on the card --
+
+
+AWAY = int(2.4 * _GB)
+"""What a server in system RAM still held on the user's 5090: its CUDA context and the buffers
+llama.cpp keeps for the work it hands the card (2026-12-12, docs/07 §78)."""
+
+
+class TestWhatItKeepsOnTheCard:
+    """None of it is ``resident_bytes`` -- a reclaim gives none of it back -- and it is nobody
+    else's: the WanGP watch filed it as WanGP's, and every "room without this server" left
+    it out, so the server came back onto the card smaller than it had been."""
+
+    def test_is_off_card_bytes_on_its_own_card_alone(self, moving, tmp_path, monkeypatch):
+        managed, _started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+
+        assert managed.resident_bytes() == managed.resident_bytes(card=0) == 0
+        assert managed.off_card_bytes(card=0) == managed.off_card_bytes() == AWAY
+        assert managed.off_card_bytes(card=1) == 0
+
+    def test_is_counted_as_room_its_stop_gives_back(self, moving, tmp_path, monkeypatch):
+        managed, _started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+
+        assert managed.counted_bytes(card=0) == managed.counted_bytes() == AWAY
+        assert managed.counted_bytes(card=1) == 0
+
+    def test_unless_the_cards_reading_never_saw_it(self, moving, tmp_path, monkeypatch):
+        """The 3090's reading, which never moved for a start (docs/07 §63): nothing to add
+        back that the reading still holds."""
+        managed, _started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+        managed.report.seen_bytes = 0
+
+        assert managed.counted_bytes(card=0) == 0
+
+    def test_a_server_on_the_card_keeps_nothing_off_it(self, moving, tmp_path, monkeypatch):
+        managed, _started = moving
+        configure(monkeypatch, tmp_path, context=OWN)
+        set_free(monkeypatch, 20)
+        managed.client()
+        managed.report.observed_bytes = 10 * _GB  # what its start measured on the card
+
+        assert managed.resident_bytes() > 0
+        assert managed.off_card_bytes() == managed.off_card_bytes(card=0) == 0
+        assert managed.counted_bytes() == managed.resident_bytes()
+
+    def test_a_stopped_server_keeps_nothing(self, moving, tmp_path, monkeypatch):
+        managed, _started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+        managed.stop()
+
+        assert managed.off_card_bytes() == 0
+
+    def test_nor_one_whose_process_has_died(self, moving, tmp_path, monkeypatch):
+        managed, _started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+        managed._process.alive = False
+
+        assert managed.off_card_bytes() == managed.counted_bytes() == 0
+
+    def test_nor_a_server_on_the_processor_alone(self, moving, tmp_path, monkeypatch):
+        """A CPU installation names no card: nothing it holds is on one."""
+        managed, _started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+        configuration = configure(monkeypatch, tmp_path, context=OWN, device_mode="cpu")
+        monkeypatch.setattr(managed, "configuration", lambda: configuration)
+
+        assert managed.off_card_bytes() == 0
+
+    def test_nor_one_whose_settings_cannot_be_read(self, moving, tmp_path, monkeypatch):
+        managed, _started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+
+        def unreadable():
+            raise RuntimeError("settings unreadable")
+
+        monkeypatch.setattr(managed, "configuration", unreadable)
+
+        assert managed.off_card_bytes() == 0
+
+    def test_it_comes_back_onto_the_card_as_big_as_the_card_allows(self, moving, tmp_path,
+                                                                   monkeypatch):
+        """2 GB read free beside it is 4.4 GB once it stops: room for the whole model, which
+        2 GB alone is not."""
+        managed, started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+        mc_plan.clear()
+        monkeypatch.setattr(mc_broker, "host_busy", lambda: False)
+        set_free(monkeypatch, 2)
+
+        managed.client()
+
+        assert len(started) == 3
+        assert layers_of(started[2]) == layers_of(started[0])
+        assert layers_of(started[0]) != "0"
+
+    def test_a_reclaim_still_gives_back_nothing(self, moving, tmp_path, monkeypatch):
+        managed, started = moving
+        start_then_move(managed, monkeypatch, tmp_path)
+        managed.report.observed_bytes = AWAY
+
+        assert managed.release(2 * _GB, "another image pass") == 0
+
+        assert len(started) == 2 and managed.running()
+
+
 # ------------------------------------------------------------- nothing left behind --
 
 

@@ -4472,6 +4472,12 @@ def _on_script_unloaded():
         mc_prompt_padding.uninstall()
     except Exception:
         errors.report("Model Chain: failed to put back Forge's prompt stacking", exc_info=True)
+    # Forge's own model manager back, for the same reason (mc_plus_forge: a macro's run
+    # keeps the model it finds loaded when nothing about it changed).
+    try:
+        mc_plus_forge.uninstall()
+    except Exception:
+        errors.report("Model Chain: failed to put back Forge's model manager", exc_info=True)
     # Forge's own infotext writer back, for the same reason (mc_saved_prompt),
     # and its readers of an image's text: PNG Info, the prompt box's drop and
     # the paste hooks' runner.
@@ -4575,6 +4581,10 @@ try:
     # their lengths, which ran a wildcard batch out of memory on Krea 2
     # (mc_prompt_padding). Before any generation can run.
     script_callbacks.on_app_started(mc_prompt_padding.on_app_started)
+    # A Conversation+ macro's run keeps the model it finds loaded, LoRAs and all, when the
+    # only thing that changed since the last run is Forge putting the page's checkpoint
+    # or VAE/TE back after it (mc_plus_forge.keep_loaded_model). Before any generation.
+    script_callbacks.on_app_started(mc_plus_forge.on_app_started)
     # LoRA tags at the end of an image's saved prompt, where this extension
     # had put them in front (mc_saved_prompt). Before any generation can run.
     script_callbacks.on_app_started(mc_saved_prompt.on_app_started)

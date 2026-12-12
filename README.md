@@ -5551,6 +5551,18 @@ NEO, which must be updated to its Conversation+ half, with WanGP running. A
 picture never waits behind a video. The calls of one reply run in order, so
 "make a picture, then animate it" animates the picture that was made.
 
+**Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
+loaded is the same, and the lora are the same values and strength, there should be no
+reload!"). A macro carries the checkpoint and the VAE/TE list of the picture it was made
+from, and Forge puts the tab's own selection back after every run. When the two differ,
+Forge marks the model to be unloaded at the next run -- and the next run unloaded the very
+model and LoRAs it then needed, moved 13.1 GB back and merged its 5 LoRAs again, run after
+run. Now, during a Conversation+ run, when Forge still holds the model that run asks for, as
+the last run left it, that mark is cleared and the model stays where it is, its LoRAs with
+it; Forge's own LoRA loader still decides whether the LoRAs change. Nothing on the tab is
+touched, and a run of another checkpoint or VAE/TE loads as Forge decides. The log says it
+once a model: *Conversation+ kept … on the card with its LoRAs* ([docs/28 §61](docs/28-conversation-plus.md)).
+
 **What it keeps.** A picture is numbered in its thread (`@image.N`) and kept
 whole beside the threads. Forge also saves it where your settings have
 Generate save. A video (`@video.N`) stays where WanGP put it. Pictures and videos
@@ -7775,6 +7787,29 @@ through, or has squeezed the server once, the peak is trusted and a server that
 fits under it stays put for every generation after. A server placed while a
 generation was already running was sized against that generation and is not
 sent away for it.
+
+**The model's own overfill, while WanGP rests** (2026-12-12: "If the model does not
+change, and the LLM is running on my 5090, there should have been no reloading."). A start
+is placed by what it measured, and llama.cpp can take a little more after it: a message's
+first picture allocates the vision encoder's buffers. On the 5090, with WanGP idle at
+1.0 GB and the model placed at the ceiling, that left WanGP 1.9 of its 2.0 GB, and the
+watch stopped the server in the middle of the reply. While WanGP is not generating, what
+the card holds above WanGP at rest -- up to half a gigabyte -- is now counted as the
+model's: never filed as WanGP's peak, so the ceiling stays where it was, and an overfill of
+the model's own stops nothing while it leaves WanGP half its reserve. One that takes more
+waits for the reply being written on that card, and is looked at again when it ends. The
+console says each once: *… WanGP is at rest, so the server stays where it is*, or *… a reply
+is being written, so the server is looked at again when the reply ends*. WanGP growing into
+the reserve, and an overfill while WanGP generates, stop the server at once, as before.
+
+**A server in system RAM is not WanGP.** A server moved to system RAM (Setup's *Keep it
+running in system RAM*), or placed there by Mixed Conservative, still holds its CUDA
+context and llama.cpp's buffers on the card it names -- 2.4 GB on the 5090. The watch read
+that as WanGP's (a WanGP holding 1.0 GB read as 3.2 GB for the rest of the session), and
+the start that moved the model back onto the card was placed against it and put seven
+layers' experts in system RAM. It is the model's own now: not WanGP's, and room that the
+server's stop gives back when it moves onto the card again
+([docs/07 §78](docs/07-llm-studio.md)).
 
 **A long required context takes turns with WanGP instead.** Qwen4 at its million
 tokens on the 5090 cannot share the card with a WanGP generation — its cache alone

@@ -430,8 +430,11 @@ class TestTheWatch:
         the card (2026-12-06). It still steps off, and says why."""
         scene, ours, theirs, watch = watched
         assert watch.tick() == mc_wangp.KEPT  # WanGP seen at rest: 4 GB
-        ours.holds = 25 * _GB  # placed past what the card had beside the reserve
-        move(scene.readings, OTHER_CARD, free=3)  # 32 - 25 ours - 4 WanGP
+        # Placed past what the card had beside the reserve, and most of it gone, as on the
+        # 5090 (0.3 GB of 2.0 left): an overfill that leaves half the reserve stays
+        # (test_wangp_ours_at_rest.py).
+        ours.holds = 27 * _GB
+        move(scene.readings, OTHER_CARD, free=1)  # 32 - 27 ours - 4 WanGP
 
         released = watch.tick()
 
@@ -716,8 +719,8 @@ class TestALongRequiredContextStepsAside:
         move(scene.readings, OTHER_CARD, free=6)  # 32 - 24 ours - 2 WanGP
         watch = mc_wangp.Watch()
         assert watch.tick() == mc_wangp.KEPT
-        ours.holds = 28 * _GB                     # ours, past what it was placed to
-        move(scene.readings, OTHER_CARD, free=2)  # WanGP still at 2
+        ours.holds = 29 * _GB                     # ours, past what it was placed to,
+        move(scene.readings, OTHER_CARD, free=1)  # most of the reserve gone; WanGP still at 2
 
         assert watch.tick() == mc_wangp.RELEASED
         assert ours.stopped
