@@ -35,6 +35,9 @@ def drawn(page, with_jobs=None, messages=None):
         fake.picture = (address) => address.indexOf('/output/j6/') !== -1
             ? (calls.push(['picture', address]), Promise.resolve(window.clip)) : own(address); }""")
     page.evaluate("openPlus()")
+    # A lone video as tall as a picture of a row of one (docs/28 §44): the test page's
+    # narrow card then leaves its tap room under the saves.
+    page.evaluate("forgeAssistant.plus.setInView(1)")
     page.evaluate("([plus, rows]) => setPlus(plus, rows)",
                   [{"on": True, "jobs": with_jobs or jobs()}, messages or rows()])
     settle(page, 150)

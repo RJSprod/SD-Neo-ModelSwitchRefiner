@@ -253,15 +253,17 @@ def test_a_lora_no_name_holds_says_so(room):
 
 # -- @NAME.update -------------------------------------------------------------------- #
 
-def test_update_is_offered_after_a_forge_macro_and_never_after_wangps(room):
+def test_update_is_offered_after_every_macro_a_wangp_one_too(room):
+    # 2026-12-12: "all of the settings should be capable of being recorded as default by
+    # .update" -- a WanGP macro's size, settings and seed are saved into it too.
     box = typed(room, "@krea.cat.u")
     assert rows(room)[0] == "@krea.cat.update"
-    assert details(room)[0] == "Save the LoRAs of its last run here into it, and send nothing"
+    assert details(room)[0] == "Save its last run here into it, and send nothing"
     room.keyboard.press("Enter")
     settle(room, 150)
     assert box.input_value() == "@krea.cat.update "
     typed(room, "@ltx.move.u")
-    assert "@ltx.move.update" not in rows(room)
+    assert rows(room)[0] == "@ltx.move.update"
 
 
 def test_update_is_offered_only_as_the_word_is_typed(room):

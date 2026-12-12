@@ -414,6 +414,35 @@ class TestAReplysOwnReading:
         assert events[-1].kind == sessions.DONE and events[-1].text == "Yes."
         assert callable(client.calls[0]["on_progress"])
 
+    def test_the_log_says_how_much_of_its_prompt_came_from_the_cache(self, serving, lines):
+        """Learn's conversation and the thread it was left for each find their copy in
+        system RAM (mc_llm_prompt_ram): the log says how much was not read again."""
+        serving(Reader([report(26113, cache=25000, processed=25500, time_ms=300),
+                        report(26113, cache=25000, processed=26113, time_ms=900)]))
+
+        events_of(sessions.ChatRequest(messages=QUESTION))
+
+        said = [line for line in lines if "llama-server's cache" in line]
+        assert len(said) == 1
+        assert said[0].endswith("the reply's prompt was 26,113 tokens, 25,000 of them (96%) from "
+                                "llama-server's cache")
+
+    def test_a_report_that_is_no_reading_keeps_the_last_one(self, serving, lines):
+        serving(Reader([report(26113, cache=25000, processed=26113, time_ms=900),
+                        {"total": 0, "processed": 0}]))
+
+        events_of(sessions.ChatRequest(messages=QUESTION))
+
+        said = [line for line in lines if "llama-server's cache" in line]
+        assert len(said) == 1 and "26,113 tokens, 25,000 of them (96%)" in said[0]
+
+    def test_a_reply_with_no_report_says_nothing_of_it(self, serving, lines):
+        serving(Unasked())
+
+        events_of(sessions.ChatRequest(messages=QUESTION))
+
+        assert not [line for line in lines if "llama-server's cache" in line]
+
     def test_a_short_one_says_nothing(self, serving, monkeypatch):
         """A short message on a warm cache would only flash a bar."""
         monkeypatch.setattr(sessions, "READING_EVERY", 0.0)

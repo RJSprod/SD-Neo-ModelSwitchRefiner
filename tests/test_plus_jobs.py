@@ -25,10 +25,23 @@ import mc_llm_sessions as sessions
 import mc_plus
 import mc_plus_jobs as jobs
 import mc_plus_macros as macros
+import mc_plus_size
 from mc_llm_conversation_store import Key
 
 SETTINGS = {"tab": "txt2img", "frozen": {"values": [], "descriptors": []}, "checkpoint": "k.st"}
 WANGP_SETTINGS = {"snapshot": {"model_type": "ltx23"}, "target": {"model": "ltx23"}, "model": "ltx23"}
+RESOLUTIONS = {"block": 16, "presets": [
+    {"value": "1920x1088", "label": "1080p (16:9)", "recommended": False},
+    {"value": "1280x720", "label": "720p (16:9)", "recommended": True},
+    {"value": "720x1280", "label": "720p (9:16)", "recommended": True},
+    {"value": "832x480", "label": "480p (16:9)", "recommended": True},
+    {"value": "480x832", "label": "480p (9:16)", "recommended": True}]}
+"""WanGP's list of a model's sizes as Mini Paint NEO's bridge 1.24.0 hands it over."""
+
+
+def sides(size):
+    """A run's size as its two sides."""
+    return size["width"], size["height"]
 
 
 @pytest.fixture(autouse=True)
@@ -360,10 +373,15 @@ class TestAForgeJob:
                                    # The thread's batch: one picture until its bar says more.
                                    "batch": {"size": 1, "count": 1},
                                    # Words, not a layout: the thread's BBox is off.
-                                   "layout": False}]
+                                   "layout": False,
+                                   # The seed Conversation+ chose for the run, and records.
+                                   "seed": done["seed"]}]
+        assert isinstance(done["seed"], int) and 0 <= done["seed"] <= jobs.DRAWN_SEED_TOP
+        assert done["seed_fixed"] is False and done["seed_asked"] == ""
         assert forge.runs[0][:2] == ("txt2img", "task(plus-1)")
+        # Its picture's infotext says no seed: the run's is its own.
         assert done["outputs"] == [{"kind": "image", "number": 2, "width": 80, "height": 64,
-                                    "file": found["id"] + "-1.png"}]
+                                    "file": found["id"] + "-1.png", "seed": done["seed"]}]
         kept = data / jobs.OUTPUTS_DIRNAME / (found["id"] + "-1.png")
         from PIL import Image
 
@@ -605,7 +623,7 @@ class TestThePromptWrittenAgain:
         assert jobs.clean_prompt("```\nline one\nline two\n```", False) == "line one\nline two"
         assert jobs.clean_prompt("Final prompt: one\n\ntwo", True) == "one two"
         assert jobs.clean_prompt("“curly”", False) == "curly"
-        assert len(jobs.clean_prompt("x" * 9000, False)) == jobs.MAX_PROMPT
+        assert len(jobs.clean_prompt("x" * 30000, False)) == jobs.MAX_PROMPT == 24000
 
 
 class TestTheRefinePass:
@@ -663,25 +681,33 @@ class TestTheRefinePass:
 class TestTheSize:
     def test_the_macros_own_size(self):
         record = {"size": {"width": 640, "height": 960, "mode": "fixed"}, "target": "txt2img"}
-        assert jobs._size_for(record, {}) == {"width": 640, "height": 960}
+        # Named by its table's shape; nothing was asked, so nothing is said of it.
+        assert jobs._size_for(record, {}) == {"width": 640, "height": 960, "shape": "2:3",
+                                              "asked": "", "note": ""}
         assert jobs._size_for({"size": None, "target": "txt2img"}, {}) is None
 
     def test_the_pictures_shape_at_the_macros_area_on_the_models_grid(self):
         source = types.SimpleNamespace(size=(1600, 900))
         forge = {"size": {"width": 1024, "height": 1024, "mode": "picture"}, "target": "img2img"}
-        width, height = jobs._size_for(forge, {"picture": source}).values()
-        assert width % 16 == 0 and height % 16 == 0
+        width, height = sides(jobs._size_for(forge, {"picture": source}))
+        # On Img2Img's sliders: 64 a step from 64, as Forge Neo has them unless changed.
+        assert width % 64 == 0 and height % 64 == 0
         assert abs(width / height - 16 / 9) < 0.05 and abs(width * height - 1024 * 1024) < 40000
+        # A WanGP macro taken before WanGP said its sizes keeps the old grid of 32.
         wangp = {"size": {"width": 832, "height": 480, "mode": "picture"}, "target": "wangp"}
-        width, height = jobs._size_for(wangp, {"first": types.SimpleNamespace(size=(480, 832))}).values()
+        width, height = sides(jobs._size_for(wangp, {"first": types.SimpleNamespace(size=(480, 832))}))
         assert width % 32 == 0 and height % 32 == 0 and height > width
-        # WanGP's grid is coarser than Forge's: a shape Forge would take at 752 by 528 is 768 by 544 there.
-        width, height = jobs._size_for(wangp, {"first": types.SimpleNamespace(size=(1000, 700))}).values()
+        width, height = sides(jobs._size_for(wangp, {"first": types.SimpleNamespace(size=(1000, 700))}))
         assert (width, height) == (768, 544)
+        # One that has WanGP's list takes the nearest size of it, and says nothing: it
+        # was not asked for.
+        listed = dict(wangp, resolutions=RESOLUTIONS)
+        found = jobs._size_for(listed, {"first": types.SimpleNamespace(size=(480, 832))})
+        assert sides(found) == (480, 832) and found["note"] == "" and found["shape"] == "9:16"
 
     def test_a_shape_too_thin_is_held_to_the_sides_a_macro_may_have(self):
         record = {"size": {"width": 512, "height": 512, "mode": "picture"}, "target": "txt2img"}
-        width, height = jobs._size_for(record, {"picture": types.SimpleNamespace(size=(10000, 10))}).values()
+        width, height = sides(jobs._size_for(record, {"picture": types.SimpleNamespace(size=(10000, 10))}))
         assert (width, height) == (macros.MAX_SIDE, macros.MIN_SIDE)
 
 
@@ -740,7 +766,7 @@ class TestAWanGPJob:
         # Not the snapshot's own LoRAs, so every one goes with its token (2026-12-10).
         assert sent["loras"] == [{"name": "Slow", "weight": 1.0, "multiplier": "1"}]
         assert done["outputs"] == [{"kind": "video", "number": 1, "width": 832, "height": 480,
-                                    "type": "mp4"}]
+                                    "type": "mp4", "seed": done["seed"]}]
         assert mc_plus.state(key)["videos"] == {"plus:" + found["id"] + ":1": 1}
 
     def test_a_picture_wangp_made_is_kept_as_a_picture_of_the_conversation(self, key, monkeypatch,
@@ -1008,8 +1034,11 @@ class TestACallsSettings:
         macros.update(record["id"], {"editable": ["seed"]})
         jobs._work(jobs._next("forge"))
         (given,) = forge.prepared
-        assert given["changes"] == {"seed": 7}
-        assert job(found["id"])["changes"] == {"seed": 7}
+        # The seed is the run's own, handed apart from the other changes.
+        assert given["changes"] == {} and given["seed"] == 7
+        done = job(found["id"])
+        assert done["changes"] == {"seed": 7}
+        assert done["seed"] == 7 and done["seed_fixed"] is True and done["seed_asked"] == "7"
 
     def test_a_checked_call_keeps_both_sentences(self, key):
         macro("krea.cat", sheet=SHEET, editable=[])
@@ -1026,10 +1055,15 @@ class TestACallsSettings:
         made(key, [call("krea.cat", settings={"steps": 40, "size": "1010x770"})], named=["krea.cat"])
         jobs._work(jobs._next("forge"))
         (given,) = forge.prepared
-        assert given["changes"] == {"steps": 40, "size": "1010x770"}
+        # The size is the run's own, handed apart from the other changes.
+        assert given["changes"] == {"steps": 40}
         assert given["options"] == {"Clip skip": 2} and given["sheet"] == record["sheet"]
-        # The size asked for, on Forge's grid, over the macro's own.
-        assert given["size"] == {"width": 1008, "height": 768}
+        # The size asked for, as Forge's sliders take it, over the macro's own -- and said.
+        assert given["size"] == {"width": 1024, "height": 768}
+        done = jobs.for_thread(key)[-1]
+        assert done["size"]["asked"] == "1010x770"
+        assert done["note"] == ("1010x770 is not a size Forge's sliders take (64 to 4096, in steps "
+                                "of 64): it ran at 1024x768.")
 
     def test_a_snapshot_that_is_not_generates_own_asks_for_it_again(self, key, monkeypatch, caplog):
         import mc_plus_forge
@@ -1075,10 +1109,16 @@ class TestACallsSettings:
              named=["ltx.walk"])
         jobs._work(jobs._next("wangp"))
         (sent,) = mini.submitted
+        done = jobs.for_thread(key)[-1]
+        # The seed the run chose goes in as WanGP's: the call's 5 is not one it may set.
+        assert isinstance(done["seed"], int) and done["seed_fixed"] is False
         assert sent["macro"]["snapshot"] == {
             "model_type": "ltx2_22B_distilled",
-            "settings": {"num_inference_steps": 12, "NAG_scale": 1.5, "seed": -1, "resolution": "832x480"}}
-        assert sent["size"] == {"width": 1024, "height": 768}
+            "settings": {"num_inference_steps": 12, "NAG_scale": 1.5, "seed": done["seed"],
+                         "resolution": "832x480"}}
+        # Taken before WanGP said its model's sizes: it runs at its own, and says why.
+        assert sent["size"] == {"width": 832, "height": 480}
+        assert mc_plus_size.UNKNOWN.format(name="ltx.walk") in done["note"]
         # The macro's own snapshot is as it was.
         assert macros.get("ltx.walk")["settings"]["snapshot"] == snapshot
 
@@ -1101,10 +1141,25 @@ class TestACallsSettings:
     def test_a_size_asked_for_is_on_the_models_grid_and_within_the_sides_a_macro_may_have(self):
         forge = {"size": {"width": 640, "height": 960, "mode": "picture"}, "target": "img2img"}
         picture = {"picture": types.SimpleNamespace(size=(1600, 900))}
-        assert jobs._size_for(forge, picture, {"size": "1010x770"}) == {"width": 1008, "height": 768}
-        wangp = {"size": None, "target": "wangp"}
-        assert jobs._size_for(wangp, {}, {"size": "1010x770"}) == {"width": 1024, "height": 768}
-        assert jobs._size_for(wangp, {}, {"size": "5000x30"}) == {"width": macros.MAX_SIDE,
-                                                                  "height": macros.MIN_SIDE}
-        assert jobs._size_for(wangp, {}, {"steps": 3}) is None
+        found = jobs._size_for(forge, picture, {"size": "1010x770"})
+        assert sides(found) == (1024, 768) and found["asked"] == "1010x770" and found["shape"] == "4:3"
+        assert found["note"] == ("1010x770 is not a size Forge's sliders take (64 to 2048, in steps "
+                                 "of 64): it ran at 1024x768.")
+        # Within Img2Img's sliders: 64 to 2048.
+        assert sides(jobs._size_for(forge, picture, {"size": "5000x30"})) == (2048, 64)
+        # One on the grid runs as asked, and says nothing.
+        found = jobs._size_for(forge, picture, {"size": "1344x768"})
+        assert sides(found) == (1344, 768) and found["note"] == "" and found["shape"] == "16:9"
+        # A WanGP macro with WanGP's list: the nearest of it.
+        wangp = {"size": None, "target": "wangp", "name": "ltx.walk", "resolutions": RESOLUTIONS}
+        found = jobs._size_for(wangp, {}, {"size": "1010x770"})
+        assert sides(found) == (1280, 720)
+        assert found["note"] == ("1010x770 is not a size WanGP offers for this model: it ran at "
+                                 "1280x720, the nearest.")
+        assert sides(jobs._size_for(wangp, {}, {"size": "832x480"})) == (832, 480)
+        # Without it, nothing it is asked changes its size: it runs at its own.
+        unknown = {"size": None, "target": "wangp", "name": "ltx.walk"}
+        assert jobs._size_for(unknown, {}, {"size": "1010x770"}) == {
+            "note": mc_plus_size.UNKNOWN.format(name="ltx.walk")}
+        assert jobs._size_for(unknown, {}, {"steps": 3}) is None
 

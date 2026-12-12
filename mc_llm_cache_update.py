@@ -423,6 +423,9 @@ def _update(build, update: _Update) -> str:
             if on_reply:
                 messages.append({"role": "user", "content": PROBE})
             kept = {"save": False}
+        if not getattr(request, "saved", True):
+            # Learn's conversation is never written to disk (mc_plus_learn).
+            kept["save"] = False
         # The thread's thinking fields, asked only of a thread that thinks: its
         # effort is on the prompt's first line, so the conversation is read
         # under the front its next reply has (mc_llm_thinking).

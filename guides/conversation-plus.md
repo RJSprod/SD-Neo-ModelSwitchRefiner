@@ -57,6 +57,8 @@ Press **Macros…** to see every macro. **Edit** opens one:
 - **Prompt**: the model writes it, or it always runs the same words.
 - **Positive Literal** and **Negative Literal** (Forge macros): see *Literals*.
 - **Size**: leave it unset to use the snapshot's size.
+- **Sizes it may choose**: the sizes the model picks from when you ask for
+  another size. Untick one to keep the model off it.
 - **LoRAs**: each LoRA's name and strength.
 - **Settings**: tick what the model may change.
 - **How to prompt it**: tips the model follows when it writes this macro's
@@ -93,11 +95,34 @@ many of its LoRAs are scheduled.
 
 ## Settings the model may change
 
-- At first the model changes **nothing** but the prompt.
+- At first the model may change only the prompt, the **size** and the **seed**.
 - Tick a setting in the macro's **Settings** list to let the model change it.
+  Untick Size or Seed to lock it.
 - It changes a ticked setting only when you ask: "use 40 steps", "seed 1234".
 - The card says what changed, like *Changed: steps 40*.
 - The model and the VAE can never be changed.
+
+## Sizes
+
+Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
+
+- The model picks one of the sizes ticked in **Sizes it may choose**.
+- A Forge macro's sizes are common shapes at 1, 1.5 and 2 megapixels. Each one is
+  a size Forge's Width and Height sliders can be set to.
+- A WanGP macro's sizes are the ones WanGP's Resolution list recommends for its
+  model.
+- Untick a size to keep the model off it. Untick them all to keep the macro's size.
+- Give numbers, like "1920x1080", for a size of your own.
+- A size its generator can't make runs at the nearest one it can. The card says so.
+- The card shows the size it made, like *1344×768 · 16:9 · seed 2210483*.
+
+## Seeds
+
+- Every run gets a new seed, unless you ask to keep one.
+- Say "same seed" to keep this macro's last seed in this thread.
+- Or name a picture: "use the seed of @image.3".
+- **Again** always draws a new seed. **Re-roll prompt** keeps the seed you asked for.
+- A WanGP macro keeps the seed its snapshot had, unless that seed was -1.
 
 ## Asking for pictures and videos
 
@@ -122,6 +147,8 @@ many of its LoRAs are scheduled.
   model's prompt. Each one after it writes a new prompt. The card shows them all
   in one row.
 - A macro with a fixed prompt makes its whole count at once.
+- The **Last:** line under the bar shows the newest picture or video's size, shape,
+  seed and macro.
 
 ## The cards
 
@@ -137,6 +164,8 @@ Each macro that runs is a card under the reply.
   at once. A short bar under a run marks the one the card is on.
 - The row follows the run being made, with Forge's live preview, until you move
   it yourself.
+- A single picture or video is as tall as one picture of that row, so **In
+  view** sizes it too. **Settings** has the same slider.
 - **▦** switches a card to one run at a time, and back. One at a time, swipe the
   picture or press **‹ ›** to see each run.
 - **Re-roll prompt** writes a new prompt from the same message and runs it.
@@ -144,6 +173,24 @@ Each macro that runs is a card under the reply.
   Folder** when the Gallery Quadrant setting saves to a folder instead.
 - **💾 Save** saves a picture the way Forge's Save button does.
 - Cards show in Conversation+, the Forge Assistant's panel and the WanGP studio.
+
+## Stopping
+
+- While the model writes a reply, or a card's prompt, **Send** turns into
+  **Stop**.
+- With words or a picture in the box, it says **Stop & send**: the model stops,
+  then your message goes.
+- Until the model has stopped, the button says **Stopping…**.
+- If the model has not stopped after 20 seconds, the button comes back. Your
+  message stays in the box.
+- Enter never stops the model. It sends once the model is done.
+- A card being made, or waiting its turn, has a second button beside **Cancel**.
+- **Stop all images** stops every picture Conversation+ is making or waiting to
+  make, in every thread. **Stop all videos** does the same for videos.
+- Neither touches a card waiting for **Run**, your own Generate in Forge, or your
+  own jobs in WanGP.
+- A run stopped before it made anything leaves a soft tile with a stop mark.
+  Point at it to read *Cancelled*.
 
 ## Full screen
 
@@ -227,11 +274,16 @@ Add a Forge LoRA to a Krea 2 or MOSS-Image macro:
 - Name no macro, and it goes to your pinned macro, else the last Forge macro run.
 - A LoRA for another model is refused.
 
-## Saving LoRAs into a macro
+## Saving a run into a macro
 
-Send `@krea.photo.update` alone to save the LoRAs of its last run here into it.
-The status line says so, and nothing goes to the model. The next run is the macro
-as saved.
+Send `@krea.photo.update` alone to save its last run here into it.
+
+- It saves the size you asked for, its LoRAs, and every setting the call changed.
+- It saves the seed only when you asked to keep one. "New seed" saves a new seed
+  each run.
+- WanGP macros can be updated too. Their LoRAs stay as they are.
+- The status line says what was saved, and nothing goes to the model.
+- The next run is the macro as saved. **Retake snapshot** clears what was saved.
 
 ## Objects in your message
 
@@ -309,6 +361,20 @@ video. Attach one, and its settings come along.
   **Branch and send** makes a new thread with your new words and a new reply.
   The old thread stays as it is.
 
+## How your character writes
+
+- **⚙**, after **New thread**, opens **Settings** for the character you are
+  talking to.
+- It has **Temperature**, **Top-k**, **Top-p** and **Reply length**, and
+  **Thinking** when the model thinks.
+- They belong to that character. Every Conversation+ thread with them uses the
+  same ones, and so does the chat about Conversation+.
+- LLM Studio's Conversation keeps its own settings, apart from these.
+- A setting you never changed is the model's own. **Back to the model's
+  defaults** forgets every one you changed.
+- A reply can be 8,192 tokens long, unless you choose another **Reply length**.
+- A change is kept as soon as you let go. **Done** closes it.
+
 ## Reading size
 
 - Conversation+ is as wide as the Conversation tab. It follows the same
@@ -316,6 +382,17 @@ video. Attach one, and its settings come along.
   spacing.
 - **Aa**, beside the paperclip, sets the size of the messages and of what you
   type, for Conversation+ alone.
+
+## Asking about Conversation+
+
+- **Ask about this**, at the foot of this guide, opens a chat about Conversation+
+  with the character you are talking to.
+- It answers in its own voice, from a longer guide, and knows your macros by
+  name. Nothing is made there, and it takes words only.
+- **‹ Back to** returns you to your thread, as you left it.
+- **Start over** empties that chat, after a second press.
+- It runs only on your fastest NVIDIA card. Set LLM Studio's model to run there in
+  Setup → **Run on**; anywhere else **Ask about this** is greyed and says why.
 
 ## What the waiting messages mean
 
@@ -358,10 +435,20 @@ WanGP.
 
 Update both ModelSwitchRefiner and Mini Paint NEO, then restart Forge.
 
+### The Learn chat says my question does not fit.
+
+Its longer guide needs room in the model's memory. Give the model a larger context
+in LLM Studio → **Setup**, then ask again.
+
+### A card says Not started.
+
+The reply ran out of length while it was writing that card's call. A call cut
+short is never run. Raise **Reply length** in **Settings**, then **Retry** the reply.
+
 ### The model changed a setting I didn't want changed.
 
 It may change only ticked settings, and only when you ask. Untick it in the
-macro's **Settings** list.
+macro's **Settings** list. Size and seed are ticked at first.
 
 ### My @wildcard was refused.
 
@@ -383,8 +470,14 @@ macro to add it to.
 ### @krea.photo.update saved nothing.
 
 Send it alone: with other words, it is refused. It saves once the macro has run in
-this thread, or once you have added LoRAs to it here. A WanGP macro takes no Forge
-LoRAs.
+this thread, or once you have added LoRAs to it here. A run at the macro's own
+settings has nothing to save.
+
+### The picture isn't the size I asked for.
+
+The generator can't make that size, so it ran at the nearest one, and the card
+says so. A WanGP macro taken before needs **Retake snapshot** once, with Mini Paint
+NEO up to date.
 
 ### A WanGP macro won't save or run.
 

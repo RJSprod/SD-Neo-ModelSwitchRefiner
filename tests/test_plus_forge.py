@@ -1166,3 +1166,14 @@ class TestARunAtTheMacrosSettings:
                               changes={"steps": 41})
         assert args[-1] == -1 and args[tab.own + 1] == 41
 
+    def test_the_seed_conversation_plus_chose_is_the_runs(self, host, monkeypatch):
+        # 2026-12-12: every run's seed chosen and recorded (mc_plus_jobs._seed_for), over a
+        # seed among the changes, which the job runner hands apart.
+        tab = self.sheet(monkeypatch, host)
+        args = forge.prepared("txt2img", tab.frozen, prompt="a cat", size=None, loras=[], sheet=tab.sheet,
+                              changes={"seed": 99}, seed=2210483)
+        assert args[-1] == 2210483
+        args = forge.prepared("txt2img", tab.frozen, prompt="a cat", size=None, loras=[], sheet=tab.sheet,
+                              seed=0)
+        assert args[-1] == 0
+

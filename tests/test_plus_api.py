@@ -416,12 +416,12 @@ class TestSavingASnapshot:
         assert found["macro"]["editable"] == ["clip_skip"]
         assert [row["key"] for row in found["macro"]["sheet"]] == ["steps", "model", "vae_te", "clip_skip"]
         assert "settings" not in found["macro"]
-        # Not chosen: nothing, as for any new macro.
+        # Not chosen: its size and its seed where its sheet has them, as for any new macro.
         wangp["module"] = Mini(a_wangp_snapshot(snapshot={"model_type": "x", "settings": {
             "prompt": "a cat walks", "num_inference_steps": 8, "resolution": "832x480"}}))
         preview = api.snapshot({"source": "wangp"})[1]["preview"]
         found = api.macro_save({"preview": preview, "name": "ltx.walk", "kind": "video", "editable": "x"})[1]
-        assert found["macro"]["editable"] == []
+        assert found["macro"]["editable"] == ["size"]
         assert [row["key"] for row in found["macro"]["sheet"]] == ["size", "num_inference_steps"]
 
     def test_and_changed_afterwards(self, monkeypatch):
@@ -779,3 +779,49 @@ class TestTheLiterals:
         status, refused = api.macro_save({"preview": api.snapshot({"source": "wangp"})[1]["preview"],
                                           "name": "ltx.two", "kind": "video", "literals": {"positive": "x"}})
         assert status == 400 and "Literals are for Forge's macros" in refused["error"]["message"]
+
+
+class TestASnapshotsSizes:
+    """What a macro's generator allows of its size reaches its form and its record
+    (docs/28 §49): WanGP's list with a WanGP snapshot (Mini Paint NEO's bridge 1.24.0),
+    Forge's sliders' grid with a Forge one."""
+
+    RESOLUTIONS = {"block": 16, "presets": [
+        {"value": "1280x720", "label": "720p (16:9)", "recommended": True},
+        {"value": "832x480", "label": "480p (16:9)", "recommended": True},
+        {"value": "1920x1088", "label": "1080p (16:9)", "recommended": False}]}
+
+    def test_wangps_list_comes_with_its_snapshot_and_is_kept_on_the_macro(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot(resolutions=self.RESOLUTIONS, snapshot={
+            "model_type": "x", "settings": {"prompt": "a cat walks", "resolution": "832x480"}}))
+        preview = api.snapshot({"source": "wangp"})[1]
+        assert [row["value"] for row in preview["size_table"]] == ["1280x720", "832x480"]
+        assert preview["allowed_sizes"] == "The 3 sizes WanGP's Resolution list offers for this model."
+        assert preview["size_limits"] is None and preview["editable"] == ["size"]
+        found = api.macro_save({"preview": preview["preview"], "name": "ltx.walk", "kind": "video",
+                                "sizes_off": ["832x480"]})[1]["macro"]
+        assert found["resolutions"]["presets"][0]["value"] == "1280x720"
+        assert found["sizes_off"] == ["832x480"]
+        assert [row["on"] for row in found["size_table"]] == [True, False]
+
+    def test_an_older_bridge_says_no_list_and_its_macro_offers_no_size(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        preview = api.snapshot({"source": "wangp"})[1]
+        assert preview["size_table"] == [] and preview["allowed_sizes"].startswith("Not known yet")
+        found = api.macro_save({"preview": preview["preview"], "name": "ltx.walk", "kind": "video"})[1]
+        assert found["macro"]["resolutions"] is None
+
+    def test_a_retake_takes_wangps_list_again(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        preview = api.snapshot({"source": "wangp"})[1]["preview"]
+        saved = api.macro_save({"preview": preview, "name": "ltx.walk", "kind": "video"})[1]["macro"]
+        wangp["module"] = Mini(a_wangp_snapshot(resolutions=self.RESOLUTIONS))
+        status, found = api.retake(saved["id"], "wangp")
+        assert status == 200 and found["macro"]["resolutions"]["presets"][1]["value"] == "832x480"
+
+    def test_the_sizes_unticked_are_changed_from_its_form(self):
+        record = macro("krea.cat")
+        status, found = api.macro_update(record["id"], {"sizes_off": ["1344x768"]})
+        assert status == 200 and found["macro"]["sizes_off"] == ["1344x768"]
+        assert {row["value"]: row["on"] for row in found["macro"]["size_table"]}["1344x768"] is False
+        assert api.macro_update(record["id"], {"sizes_off": "1344x768"})[0] == 400

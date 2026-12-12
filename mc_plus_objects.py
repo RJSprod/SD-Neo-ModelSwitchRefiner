@@ -1420,7 +1420,7 @@ def _wangp_macro(item: Item, picture: bool) -> tuple:
                   "snapshot": found.get("snapshot")},
         label=f"the settings of {item.name}", size=found.get("size"),
         loras=found.get("loras") or [], sheet=macros.wangp_sheet(frozen.get("settings")),
-        source=item.name)
+        source=item.name, resolutions=found.get("resolutions"))
     lines = [f"Made in WanGP with {macros.FAMILIES[family]} "
              f"({str(found.get('label') or '')[:80]})."]
     prompt = str(found.get("prompt") or "").strip()

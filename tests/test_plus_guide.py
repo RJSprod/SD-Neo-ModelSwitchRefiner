@@ -32,6 +32,9 @@ SOURCES = {
     "trimmer": ROOT / "javascript" / "mc_video_trimmer.js",
     "studio": ROOT / "mc_llm_studio.py",
     "setup": ROOT / "mc_llm_setup_panel.py",
+    "generation": ROOT / "mc_llm_generation.py",
+    "api": ROOT / "mc_plus_api.py",
+    "jobs": ROOT / "mc_plus_jobs.py",
 }
 
 LABELS = (
@@ -58,6 +61,16 @@ LABELS = (
     # The @ list and videos.
     ("media", "List"), ("media", "Grid"), ("media", "Video descriptions…"),
     ("trimmer", "Watch it again"), ("setup", "Install ffmpeg"),
+    # Learn's chat: Ask about this, Back and Start over (docs/28 §43).
+    ("room", "Ask about this"), ("room", "\u2039 Back to"), ("room", "Start over"),
+    # Settings, the breakers and where Learn runs (docs/28 §44-§47).
+    ("room", "\u2699"), ("generation", "Temperature"), ("generation", "Top-k"),
+    ("generation", "Top-p"), ("generation", "Reply length"), ("api", "Thinking"),
+    ("room", "Back to the model's defaults"), ("room", "Done"), ("room", "Stop"),
+    ("room", "Stop & send"), ("room", "Stopping\u2026"), ("room", "Stop all images"),
+    ("room", "Stop all videos"), ("jobs", "Not started"), ("setup", "Run on"),
+    # Sizes and seeds (docs/28 §49 to §52): the form's sizes and the Last row.
+    ("room", "Sizes it may choose"), ("room", "Last:"),
 )
 """Every label the guide names, and the file that draws it."""
 
@@ -77,7 +90,9 @@ class TestTheRoute:
     def test_it_answers_the_file_as_written(self):
         assert api.GUIDE_FILE.resolve() == GUIDE_PATH.resolve()
         status, body = api.guide()
-        assert status == 200 and body == {"ok": True, "text": GUIDE}
+        assert status == 200 and body["ok"] is True and body["text"] == GUIDE
+        # And whether Ask about this can start Learn here (mc_plus_learn.offered).
+        assert set(body["learn"]) == {"offered", "reason"}
 
     def test_an_edit_shows_at_the_next_ask(self, monkeypatch, tmp_path):
         where = tmp_path / "guide.md"
@@ -183,7 +198,8 @@ class TestWhatTheGuideSays:
                       "Settings → **WanGP**", "Each one after it writes a new prompt", "*3 of 17*",
                       "**Shift + ← →**", "a thread at a time", "makes a branch",
                       "**Model Chain: Forge Assistant**", "have no names under them",
-                      "starred threads first", "needs a second press"):
+                      "starred threads first", "needs a second press",
+                      "the character you are talking to", "in its own voice", "words only"):
             assert words in FLAT, words
 
     def test_the_waiting_lines_it_explains_are_the_ones_the_pages_show(self):
@@ -207,8 +223,12 @@ class TestWhatTheGuideSays:
 
     def test_it_is_short_enough_to_read(self):
         # Room for a section each of what round 106 added (2026-12-12: "make sure you have
-        # sections in the learn guides for all this").
-        assert len(GUIDE.split()) < 3300
+        # sections in the learn guides for all this"), and for the chat about it that
+        # round 107 added ("a highly detailed guide that the LLM can read and a simple
+        # one for me, the human": this is the simple one). And for round 108's Settings,
+        # Stop and Learn's card (2026-12-10: "I don't want any of it to get lost"). And for
+        # round 109's sizes, seeds and the whole run .update saves.
+        assert len(GUIDE.split()) < 4200
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""
@@ -293,7 +313,7 @@ class TestLorasAttachmentsAndPaste:
                       '`@forge.lora."photo real".safetensors`', "from -10 to 10",
                       "card's Preferred weight, else 0.5", "until you name the macro again",
                       "else the last Forge macro run", "A LoRA for another model is refused",
-                      "`@krea.photo.update` alone", "The status line says so",
+                      "`@krea.photo.update` alone", "The status line says what was saved",
                       "`@object.info.attach.photo.png`", "never sends the picture again",
                       "**Paste** pictures or a video", "### My @forge.lora was refused.",
                       "## Pasting into the box", "## Settings of a picture you attached",
@@ -301,6 +321,34 @@ class TestLorasAttachmentsAndPaste:
                       "LLM Studio's box takes one picture", "### @krea.photo.update saved nothing.",
                       "Send it alone"):
             assert words in FLAT, words
+
+    def test_it_says_how_sizes_seeds_and_an_update_go(self):
+        import mc_plus_size
+
+        for words in ("## Sizes", "## Seeds", "## Saving a run into a macro", "1, 1.5 and 2 megapixels",
+                      "Width and Height sliders", "WanGP's Resolution list recommends", "**Sizes it may choose**",
+                      "runs at the nearest one it can", "*1344×768 · 16:9 · seed 2210483*",
+                      '"same seed"', "@image.3", "**Again** always draws a new seed",
+                      "**Re-roll prompt** keeps the seed you asked for", "unless that seed was -1",
+                      "The **Last:** line", "Untick Size or Seed to lock it",
+                      "only the prompt, the **size** and the **seed**", "WanGP macros can be updated too",
+                      "**Retake snapshot** clears what was saved", "### The picture isn't the size I asked for."):
+            assert words in FLAT, words
+        # The areas and the shapes it names are the table's own.
+        assert [label for label, _ in mc_plus_size.AREAS] == ["1 MP", "1.5 MP", "2 MP"]
+        assert "16:9" in [label for label, _, _ in mc_plus_size.SHAPES]
+
+    def test_it_says_how_to_talk_about_it(self):
+        """Learn's conversation (docs/28 §43): where it opens, what it is, how to leave it,
+        and what to do when a question does not fit -- in the refusal's own advice."""
+        import mc_plus_learn
+
+        for words in ("## Asking about Conversation+", "**Ask about this**, at the foot of this guide",
+                      "knows your macros by name", "**‹ Back to** returns you to your thread",
+                      "**Start over** empties that chat", "### The Learn chat says my question does not fit.",
+                      "Give the model a larger context in LLM Studio → **Setup**"):
+            assert words in FLAT, words
+        assert "Give it a larger context in Setup" in mc_plus_learn.refusal_for_fit(2, 1)
 
     def test_what_it_says_a_paste_and_an_update_do_is_what_they_do(self):
         shell = decoded(ROOT / "javascript" / "forge_assistant.js")
@@ -313,7 +361,7 @@ class TestLorasAttachmentsAndPaste:
         # An update among other words is refused; one that has nothing to save says so.
         assert "send it alone in its message" in decoded(ROOT / "mc_llm_conversation_ops.py")
         source = decoded(ROOT / "mc_plus_loras.py")
-        assert "so there is nothing to save" in source and "there are none to save into it" in source
+        assert "so there is nothing to save" in source and "used its own settings" in source
 
     def test_the_names_it_gives_are_ones_a_message_is_read_by(self):
         import mc_plus_attached as attached
@@ -334,3 +382,36 @@ class TestLorasAttachmentsAndPaste:
         assert loras.DEFAULT_WEIGHT == 0.5 and (loras.MIN_WEIGHT, loras.MAX_WEIGHT) == (-10.0, 10.0)
         room = decoded(SOURCES["room"])
         assert "Its card's Preferred weight" in room and "from -10 to 10" in room
+
+
+class TestSettingsAndStopping:
+    """Settings, the breakers, a call cut off and where Learn runs (docs/28 §44-§47), in
+    the numbers and words the code uses."""
+
+    def test_the_settings_it_names_are_the_ones_settings_draws(self):
+        import mc_llm_generation as generation
+
+        for key in generation.PLUS_KEYS:
+            setting = generation.BY_KEY.get(key)
+            label = setting.label if setting is not None else "Thinking"
+            assert f"**{label}**" in FLAT, label
+
+    def test_the_length_and_the_wait_it_gives_are_the_codes(self):
+        import mc_llm_generation as generation
+
+        assert f"{generation.REPLY_DEFAULT:,} tokens long" in FLAT
+        page = SOURCES["room"].read_text(encoding="utf-8")
+        waited = int(re.search(r"const STOP_SEND_MS = (\d+);", page).group(1))
+        assert f"after {waited // 1000} seconds" in FLAT
+
+    def test_its_advice_for_a_call_cut_off_is_the_cards(self):
+        import mc_plus_jobs as jobs
+
+        assert "Raise Reply length in \u2699 Settings, then Retry the reply." in jobs.CUT_CALL
+        assert "Raise **Reply length** in **Settings**, then **Retry** the reply." in FLAT
+
+    def test_it_sends_you_where_learns_refusal_does(self):
+        import mc_plus_learn as learn
+
+        assert "Setup \u2192 Run on" in learn.ONLY_ON
+        assert "fastest NVIDIA card" in FLAT and "Setup \u2192 **Run on**" in FLAT

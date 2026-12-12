@@ -402,8 +402,11 @@ others by a swipe or **‹ ›** (§19).
 - a queued job is never run;
 - a job being refined stops its question;
 - a running Forge job is interrupted with Forge's own Interrupt;
-- a WanGP job is taken out of WanGP's queue if WanGP has not begun it. If WanGP
-  has begun it, it runs on, because WanGP's queue is yours too.
+- a WanGP job is taken out of WanGP's queue if WanGP has not begun it, and stopped
+  if WanGP is making it: Mini Paint NEO asks WanGP to stop that one task, never
+  another of WanGP's queue, which is yours too. (Until 2026-12-12 this record said
+  a begun WanGP job ran on. Read against Mini Paint's code that day, its cancel
+  aborts the task it started, §46.4.)
 
 **What a job made.** A picture is kept whole in `plus-outputs`, with its
 infotext, and is numbered in its thread. Forge also saves it where your
@@ -1553,7 +1556,7 @@ snapshot said what WanGP would have run; the run did not.
   one a step (`1,0.8,0.6`), one a step in each phase (`1,0.8;0.7,0.5`), or `:`
   branches -- every number from -10 to 10, at most 400 characters. `weight` is its
   first number. An edit with a token WanGP could not read is refused: *Each LoRA needs
-  a name and a strength from -10 to 10, at most 8 -- one number, or a schedule: 1;0.5 a
+  a name and a strength from -10 to 10, at most 12 -- one number, or a schedule: 1;0.5 a
   strength per phase, 1,0.8,0.6 per step.*
 - A snapshot's LoRAs are read as WanGP reads its `loras_multipliers` (`wangp_loras`):
   lines starting `#` skipped, `|` a space, the tokens in order, a LoRA with none at 1 --
@@ -2205,7 +2208,7 @@ and the manager's row).
 - **Against what was read.** A rename or a delete is sent against the revision the list
   read; for the room's own thread, against the newer of that and the room's reading, since
   a reply may be written under the sheet. A thread that changed meanwhile is refused
-  (*This conversation changed since you last saw it.*, *This thread was renamed. Look again
+  (*This conversation changed in another window. Your draft is safe.*, *This thread was renamed. Look again
   before deleting it.*), said in amber and so in the log, and the list is read again.
   Nothing is sent again by itself, and a refused rename keeps what was typed for another
   press. A thread whose revision could not be read is neither renamed nor deleted, in a
@@ -2593,7 +2596,7 @@ amber and in the log where one was refused. The panel's Send, the WanGP studio's
 room's all go through it; a second press while it saves does nothing.
 
 `mc_plus_loras.save_last_run`: the LoRAs the macro's newest run in this thread used
-(`mc_plus_jobs.last_run_loras`, from `ran_loras`); for a macro that has not run here, its
+(`mc_plus_jobs.last_run`'s `loras`, from `ran_loras`; since §51 the whole run); for a macro that has not run here, its
 own with what the thread adds to it put in; refused when it has neither (*@krea.photo has
 not run in this conversation and has no LoRAs from it, so there is nothing to save.*), for
 a WanGP macro, for a macro of an object (the thread's alone), and past 12 LoRAs. Saved, the
@@ -2711,3 +2714,646 @@ the lines. If a LoRA is refused as another model's, its card's *SD version* (For
 Edit Metadata) is the first thing to look at; if `@object.info.attach` says a picture holds
 no settings, the picture's PNG Info (a picture saved by another tool may carry none); if a
 paste does nothing, whether the box took the focus.
+
+## 43. Learn's conversation: the character, asked about Conversation+ (2026-12-12)
+
+> "the learn guide should have a special mode where its content is loaded by the LLM soi can
+> talk with the LLM about it ... I expect for the Learn guides to be very detailed"
+> (2026-12-11); then "I do not want @learn to be an option. Also, rather than writing to
+> disk, can we just go to system RAM? If I understand correctly, Qwen4 cache is less than 1
+> GB, and I have plenty on my system RAM"; "I liked your proposal about having a highly
+> detailed guide that the LLM can read and a simple one for me, the human"; and "The learn
+> chat should be in the character from the conversation that is currently set."
+
+### 43.1 Ask about this
+
+Learn's sheet, opened from the room (the head's **Learn**, or the banner's), has **Ask about
+this** at its foot (`openLearn(room)`, the sheet's `start` row, `mc-plus-learn-ask`). It puts
+the sheet away and the room on the character's Learn conversation (`Plus.enterLearn`, `POST
+…/plus/learn` with `{character}`, `mc_plus_api.learn`, `mc_plus_learn.open_for`), made empty
+the first time. Until LLM Studio's Conversation has a character it is disabled, its title
+saying so, and it is not drawn while the room is on Learn's conversation already. Nothing
+else reaches it: there is no `@learn`, at the user's word, and a character LLM Studio does
+not have is refused (409, *Choose who you are talking to in LLM Studio's Conversation
+first.*).
+
+### 43.2 One a character, in no list
+
+It is the thread `.learn` in the character's own chats folder (`.learn.json`,
+`mc_plus_learn.LEARN_ID`). A file whose name starts with a dot is the folder's own record to
+every list of threads (`ChatStore.listing`), so no list shows it: LLM Studio's, the Forge
+Assistant panel's, the WanGP studio's, Conversation+'s bank and Threads…, and the Gallery.
+It is never deleted (`_delete_thread` refuses: *Learn's conversation is emptied with Start
+over, not deleted.*), because a deleted thread's id is never made again, and it never
+branches (`_branch_from` refuses: *Learn's conversation does not branch. Ask again here
+instead.*). The room offers what keeps it whole: **Retry** and **Continue** on its newest
+reply, written again or carried on in place, and **Copy**, **Delete** and **Delete from
+here** on every message.
+
+### 43.3 What the character is told
+
+The character's system prompt as in any of its threads -- its own or its override, in its
+own voice -- and after it `mc_plus_learn.note`, in the place a Conversation+ thread's list of
+macros takes (`_plus_note`, through `_window_extra`):
+
+- **What this conversation is for** (`INTRO`): answer as yourself, from the guide below; keep
+  every label, syntax, number and limit as the guide gives it, and say so when it does not;
+  nothing written here makes anything, and an @ name here is a word to talk about.
+- **The detailed reference** (`guides/conversation-plus-reference.md`, `REFERENCE_FILE`),
+  read at every question, so an edit shows at the next (§43.8).
+- **The user's macros**, last, one line each by name (`macros_block`, `_macro_line`): the
+  model, the kind, how it reads a picture, where it runs, what it is for, whether the model
+  writes its prompt or it runs its own, its size, its LoRAs and their strengths, a Forge
+  macro's literals cut at 160 characters (`LITERAL_WORDS`), its reference setting, and the
+  settings the model may change. Never a macro's guide, which only that macro's own runs
+  need.
+
+The macros go last so a macro made, changed or deleted reads again only their lines and
+what follows them: the guide's tokens stay in the cache from one question to the next. Its
+emotion, Injection, Start reply with and generation settings are a thread's own, at their
+defaults: the room sets none of them, and the views that could never show the thread.
+
+### 43.4 Nothing acts in it
+
+It is never a Conversation+ thread: `mc_plus.is_plus`, `adopt` and `becomes_plus` answer no
+for it, and `set_state` refuses (*Learn's conversation runs no macros: go back to your thread
+to make something.*). So no reply's call is read, no macro runs, and the check after a reply
+that called nothing (§14) is never asked. A message is words:
+
+- an upload or a held picture is refused at Send (`_plan_send`: *Learn's conversation takes
+  words only. Ask in words, or go back to your thread to send a picture or a video.*);
+- `@image.N`, `@video.N`, `@object.…`, `@wildcard.…` and `@forge.lora.…` read and attach
+  nothing (`_named_all` is not asked), and `@NAME.update` is a question about it, never a
+  save (the room sends it as words, `Plus.send`).
+
+In the room, Learn's conversation opens no @ list (`updateAt`; the media list's `quiet`
+option, `Plus.quietMedia`); a picture or a video pasted into its box is not taken, and the
+status line says so in the same words (`Plus.paste`); and the paperclip, the bar's switches,
+the banner, the thread list and New thread are put away (`renderLearn`). Its placeholder is
+*Ask Ada about Conversation+…*.
+
+### 43.5 Back, and Start over
+
+The Learn bar stands where the bar's switches were: **Learn**, *Ada answers from
+Conversation+'s detailed guide. Nothing is made here.*, **‹ Back to <the thread's title>**
+and **Start over**.
+
+- **Back** puts the room on the thread **Ask about this** was pressed on (`learnBack`, kept
+  while the page lives). After a reload, or for another character, it is the thread the room
+  keeps for the character (`keepToBank`), and the label reads *‹ Back to your thread*.
+- **Start over** deletes every message on a second press within three seconds (*Start over?
+  Press again*), against the revision on screen (`delete_from` on the first message, with
+  `confirm_count`), and says *Started over.* It is disabled while a reply is written and
+  while there is nothing to delete.
+
+The room stays on Learn's conversation through every redraw until Back, another thread or
+another character (`keepToBank` leaves it alone). A reload starts the room on the bank again.
+
+### 43.6 Never on disk; the thread comes back from RAM
+
+A Learn reply's slot is never written to disk (`ChatRequest.saved` is false for it, from
+`_capture`, `_thread_request` and `_cache_request`, and `mc_llm_sessions` then asks llama-server
+`save: False`; the cache update does too). What brings the user's own thread back after a
+question is llama-server's own copy of it in system RAM, which b13007 makes when a request
+takes the slot a conversation was on (docs/07 §74, at the user's word). After every reply
+the log says how much of its prompt came from llama-server's cache, so a return to the
+thread can be read off the log.
+
+### 43.7 The fit
+
+Every question is weighed before it is sent (`_learn_refusal`): the character's system
+prompt with the note -- the guide and the macros -- the question, and the room the thread
+keeps for its reply, against the context the model runs with. When they need more, the
+question is refused at Send and stays in the box (`refusal_for_fit`): *Learn's guide and
+your question need about 26,000 tokens, and the model is running with 16,384. Give it a
+larger context in Setup, then ask again.* The earlier messages are the window's, as in any
+thread: it keeps what fits. Counted by the running server's own tokenizer where it can be,
+else estimated, which the log says.
+
+**Not built: a context raised for Learn alone** (2026-12-11: "If we had to change the
+context window size just to enter this mode, I'm totally fine with that. Just making it
+temporary until I exit the mode."). A raise is a restart of llama-server at another size,
+and another back: the user's thread is read again whole after it, and on a card WanGP
+shares the placement is weighed again. The refusal says what to do instead, and the fit
+already knows the size Learn needs, which a raise would start from.
+
+### 43.8 The detailed reference
+
+`guides/conversation-plus-reference.md` is Conversation+ in full, for the model: every label
+in bold as the screen draws it, every sentence the app says as a quotation with what varies
+in angle brackets, every syntax in backticks, every number and limit as the code holds it,
+and no name from the code. `guides/conversation-plus.md` stays the user's: short, plain, and
+what Learn's sheet shows. `tests/test_plus_reference.py` holds the reference to the code
+(§43.10), and it is kept with Conversation+ as the guide is (CLAUDE.md's conventions): what
+changes what Conversation+ does, or what a label says, changes both in the same commit.
+
+### 43.9 The log
+
+- `Conversation+ — Learn's conversation was made for a character`, the first time.
+- `Conversation+ — a Learn question: the guide and the macros take N tokens, M with the
+  question and its answer's room, of C`, at every question, with *(estimated)* when the
+  server could not count them.
+- `Conversation+ — Learn's detailed guide could not be read; Learn answers from the macros
+  alone`, once a start, when the file cannot be read.
+- `the reply's prompt was N tokens, M of them (P%) from llama-server's cache; it keeps X GB
+  of conversations in system RAM`, after every reply in any thread (docs/07 §74).
+
+None of them holds a question, an answer, the guide or a macro's words.
+
+### 43.10 Checks
+
+`tests/test_plus_learn.py` (43): one conversation a character and its route; what the
+character is told, in that order; the macros' lines; nothing acting in it, an update, a
+LoRA and an object named in it included; never saved to disk -- the reply, the thread read
+again and the cache update's request after a reply; and the fit, weighed as the prompt,
+the question and the answer's room together. `tests/test_plus_learn_chat_page.py` (16,
+Chromium): Ask about this, the Learn bar, Back, Start over, words only, a tapped message's
+row, no banner over it, and an update typed there sent as words. `tests/test_plus_reference.py`
+(263): the reference held to the code -- its 131 bold labels drawn or said by the
+extension, its 222 quotations said by it, piece by piece and in order, its *Limits* table
+and 26 numbers in its words the code's constants, its calls, names, wildcards, LoRAs,
+pictures and schedules read as the parsers read them, and nothing of the code named. One
+more in `tests/test_media_in_the_views_page.py` (Learn's room asks for no list of
+pictures) and in `tests/test_media_list_page.py` (a quiet box opens none), and in
+`tests/test_plus_guide.py` the guide's new section, its three labels and its question.
+docs/07 §74 has the RAM copies' checks.
+
+Every check was put to the mutation that must break it: 57 on the server's side, each
+failing a test -- 7 only once a test was written or tightened for each, among them the
+fit counting the question and the answer's room apart, the cache update's request after
+a Learn reply, and a Learn question naming `@krea.cat.update` or `@forge.lora.…` refused
+as a Conversation+ message would be -- and three guards that changed nothing were
+removed (`is_plus`'s own, which nothing can turn on for Learn; a RAM size's unknown total,
+which the share already holds at llama.cpp's own; and the Setup's running check, which
+the reader makes). 35 on the page's side, each failing a test -- the banner over Learn's
+conversation and an update typed there only once a test was written for each -- and two
+that changed nothing were removed: the room's `choosing` flag while Learn is selected
+(the store's selection is Learn's as select is asked) and Back's character check (another
+character takes the room off Learn by itself). 16 of the reference and of the code it is
+held to, and 8 of the guide's new section and of the refusal's advice it repeats. A
+helper nothing called (`is_learn_name`) went on review. Writing the reference found two
+sentences of this record wrong, both corrected: §23.1's WanGP LoRA refusal said
+*at most 8*, where the limit has been 12 since the macros were made, and §35.2 quoted a
+refusal the server has never said, *This conversation changed in another window. Your
+draft is safe.* being what it says.
+
+### 43.11 Not run here, and what to look at first
+
+Not run on the user's machine or with a real llama-server reading the reference. The
+reference is about 14,800 words, some 20,000 tokens: read whole the first time a
+character's Learn conversation is asked something -- seconds on the RTX 5090, minutes on
+the Intel GPU, with *Reading the conversation…* and how far -- and from the cache after.
+If an answer gets a label or a number wrong, the reference's section on it is the first
+thing to look at, then whether the log says the guide could not be read; if a question is
+refused for its size, the log's *a Learn question* line has the counts; if the thread is
+read again whole after a question, the log's cache line for that reply, and
+llama-server.log's *cache state* lines (docs/07 §74).
+
+## 44. Settings: how the character writes, and how big pictures are (2026-12-12)
+
+> "There's no setting available to set the generation settings in Conversation+ mode right
+> now ... I want this to be a very lightweight version of the conversation button we
+> currently have in the conversation mode. Less options, just the important ones ... Just
+> the simple stuff like top K and temperature and response token length. in conversation+
+> mode, I want these settings to be separate from the Regular conversation mode. I want my
+> characters to be consistent across all the conversation+ conversations." And: "when
+> there's a single media response, that media size needs to be configurable. It's too big
+> right now. I want that size to be in sync with the size of media that appears in the
+> gallery view. Height-wise, with fixed aspect ratio, just scale it. Remember, this is
+> supposed to be compact."
+
+### 44.1 One set a character
+
+A Conversation+ thread has no generation settings of its own: its character's are its, one
+set for every Conversation+ thread with that character (`mc_llm_generation.for_character`,
+`plus-generation.json` in the LLM data folder, `{"version": 1, "characters": {name: {key:
+value}}}`), over the model's defaults as a thread's own are over them (`character_in_force`).
+The character's Learn conversation (§43) reads the same set. LLM Studio's threads keep
+theirs in `generation.json` as before, and neither reaches the other: `for_thread`,
+`choose` and `reset` turn to the character's set for a thread `is_plus_thread` names (a
+Conversation+ thread, or `.learn`), so a Conversation+ thread shown in LLM Studio's
+Generation changes its character's set too, and its **Back to defaults** puts the
+character's back. Deleting a Conversation+ thread forgets nothing of its character's
+(`forget` drops the thread's own record alone, `_forget_thread`); a branch of one is
+Conversation+'s too and reads the same set. A value put back to what the model's defaults
+give is the character's no longer (`choose_character_value`). A file that cannot be read
+is read as none, and the log says so once a read (*Conversation+'s generation settings
+could not be read; every character follows the model's defaults until one is changed
+again*). A future mood of the day, which the user mentioned, would be a layer of its own:
+nothing here is per thread.
+
+### 44.2 The gear and its sheet
+
+The room's head has a gear, **⚙**, beside **New thread** at the end of the first line
+(`plus-settings`, *Settings*), which opens **Settings** on the pop-over (`openSettings`;
+the one open already when it is), named for the character (*Ada’s Conversation+
+threads*):
+
+- **How Ada writes**, with *The same in every Conversation+ thread with Ada. LLM Studio's
+  Conversation keeps its own.*: **Temperature**, **Top-k** and **Top-p** as sliders, and
+  **Reply length** as a choice (512 to 131,072 tokens, never longer than the context the
+  model runs at, a length chosen for a longer context still listed), and **Thinking** first
+  for a model that thinks (Qwen4: **Off**, **Low**, **High**, **Extra high**). The penalties,
+  DRY, XTC and the seed are LLM Studio's Generation's alone, at the user's word. Each row
+  is drawn from the server's answer (`GET …/plus/settings?character=`, `settings_answer`),
+  marked in the accent while it is the character's own, with *Unchanged ones are
+  <model>'s own.* above them. A change is kept as it is let go (`POST …/plus/settings`
+  `{character, key, value}`, a number as a number), and a refused one put back with its
+  reason on the sheet (*That is not one of Conversation+'s settings.*, *This model does not
+  think.*), drawn as a failure and written in the log.
+- **Back to the model's defaults** forgets them all (`{character, reset: true}`,
+  `reset_character`), offered only while one is chosen: *Ada writes with the model's
+  defaults again.*
+- **Pictures**: **In view**, the slider of the row of runs (§32), here too.
+- **Done**.
+
+The routes log *Conversation+ — a character's temperature was changed* and *Conversation+ —
+a character's settings went back to the model's defaults*: never the character, never a
+value.
+
+### 44.3 A lone picture or video at the row's size
+
+A card's lone picture or video -- and Forge's live preview in its place, and the tile a
+stopped run leaves (§46.5) -- is as tall as a picture of the card's row of runs would be at
+the card's width, its own shape kept (`fitCardMedia`: `--job-tile` on the card, the
+height of `.job-frame > img` and `> video`). Until now it was at most 22 em tall, as wide
+as the card allowed: "too big". The row's own **In view** and Settings' **In view** are
+one setting, kept by this browser (`forge-assistant:<base>:plus-gallery-in-view`, 3 until
+moved) and capped at what fits across the card; moving either sizes every card's row and
+every lone picture of every place that draws cards at once (`setInView`, `EVERY_CARDS`):
+the room, the panel and the studio. A card drawn is drawn at its size, never at a
+stand-in size first (`fitMedia` in `paint`), and a card whose width changes -- a window, a
+panel, a bubble -- is sized again by a ResizeObserver of its place, the write waiting for
+the next frame (`watchMedia`; CLAUDE.md, *Never observe the box you resize*). A lone
+picture smaller than 240 pixels keeps its **⬇** and **💾** to their glyphs, as the row's
+do (`compact-media`). Settings' slider ends at as many as fit across the widest card
+drawn, 8 while none is.
+
+## 45. Longer limits, and a call its limit cut off (2026-12-12)
+
+> "512 tokens is, by default, is a very low number ... can you please update those token
+> limits to be something that is a lot more useful for me, creating very long prompts and
+> long conversations? I have the VRAM." -- after a BBox layout prompt "abruptly stopped".
+
+### 45.1 The limits
+
+A limit is a ceiling, not memory: llama-server reserves nothing for it, and a reply stops
+where the model ends it.
+
+| What | Was | Now |
+|---|---|---|
+| A reply, where nothing names a length (`REPLY_DEFAULT`) | 512 | 8,192 |
+| The refine pass and a re-roll (`REFINE_TOKENS`) | 700 | 4,096 |
+| The check after a reply that called nothing (`CHECK_TOKENS`) | 400 | 4,096 |
+| What the character saw of a video (`DESCRIBE_TOKENS`) | 900 | 2,048 |
+| A call's prompt, a fixed prompt (`MAX_PROMPT`, `MAX_FIXED`) | 6,000 characters | 24,000 |
+
+The 8,192 is every model's default and LLM Studio's too (docs/07 §75), reversing the
+user's own "1. per model 2. 512" of 2026-12-05 at their word; Qwen4's card still gives it
+131,072, and a thread's or a character's own Reply length goes over either. On Qwen4 the
+reply's limit was never the cut-off: the layout was cut by the refine pass's 700.
+
+### 45.2 Why a reply ended
+
+llama-server says why a streamed reply ended in its last chunk's `finish_reason`: `stop`,
+or `length` where its limit ended it. The vendored client reads it
+(`llama_client.finish_reason_of`, `finishing`) for a caller that asks (`stream_chat`'s and
+`stream_conversation`'s `on_finish`; a client from before is called as it was,
+`_finish_to`), and a reply's `DONE` says it (`data["finish"]`, `mc_llm_sessions.finish_of`,
+`LENGTH_FINISH`). A reply its limit ended is logged with the limit (*a reply reached its
+length limit (8,192 tokens) before it ended*).
+
+### 45.3 What a limit cut off is never run
+
+- **A call left open**: a reply whose limit ended it inside its last call (§13's open form:
+  a layout cut off mid-box) has that call marked `cut` (`mc_plus.settle(cut=…)`, from
+  `Operation.finish`), saved in the asked-for form like any other, and its job never run:
+  **Not started**, *The reply reached its length limit before this call was finished, so it
+  was not run. Raise Reply length in ⚙ Settings, then Retry the reply.* A count makes no
+  runs of it (`count_runs`). The log says *the reply reached its length limit inside its
+  call of @NAME, which was cut off and is not run*. A call that closed before the limit
+  runs: the words after it are the reply's.
+- **A prompt cut off**: the refine pass or a re-roll its limit ended (a re-roll written on
+  from the reply's call before the call closed) fails its job with *The model reached its
+  length limit (4,096 tokens) while writing this prompt, so it was not run.* -- never a
+  half prompt run as the whole.
+
+## 46. The breakers: Stop, Stop & send, Stop all images, Stop all videos (2026-12-12)
+
+> "Sometimes it's possible to throw the LLM into an infinite loop, so I need the ability
+> to pull the breaker. And if there's a bunch of image or video requests sitting in the
+> pipeline, it's going to stop me from doing something that I might want to do
+> immediately. So I can see the queue breaker being right on the media being generated,
+> and then for LLM covering the send button. basically stop and send nothing, or stop and
+> send something if there is text inside of the user input field." Then: "if i stop a
+> queue so media is abandoned, those media placheholder should have a simple soft graphic
+> for cancelled".
+
+### 46.1 Send is the breaker
+
+While the model writes for the room's thread -- its reply, with the check and the
+description after it, or a card's prompt (the refine pass, a re-roll: a job `writing`) --
+Send is **Stop**, and **Stop & send** while the box holds words or a picture
+(`Plus.paintSend`, `modelBusy`, `carries`). Pressed (`pressSend`), it stops the reply as
+the panel's Stop does and presses Cancel on every card whose prompt is being written, and says
+**Stopping…**, pressed no more, until the model has stopped; then Stop & send sends what
+the box holds, on the thread it was typed in (`afterStop`). A message that cannot go yet
+-- a picture still uploading -- stays in the box: *The model stopped. Your message is still
+in the box: press Send when it is ready.* A model that has not stopped in 20 seconds gives
+the button back (`STOP_SEND_MS`): *The model has not stopped yet, so your message is still
+in the box. Press Stop & send again.*, or *The model has not stopped yet. Press Stop
+again.*, in amber and in the log. Enter never stops: it sends, as it always did, once the
+model has stopped. The panel and the studio keep their own Stop.
+
+### 46.2 A queue's breaker, on what is being made
+
+Every card being made or waiting has, beside **Cancel**, its queue's breaker: **Stop all
+images** on a Forge job's, **Stop all videos** on a WanGP job's (`Cards.stopLane`, `POST
+…/plus/lanes/image/stop` or `…/video/stop`, `mc_plus_api.lane_stop`,
+`mc_plus_jobs.stop_lane`). It cancels every Conversation+ job of that queue, in every
+thread: those waiting first, under one lock, so none starts as the running one stops; then
+the one writing its prompt or running, where it is, as its card's Cancel does. One waiting
+for **Run** under Ask first is no part of the queue and is left. The other queue is not
+touched. Every breaker of that queue is held while it is asked, and the room says *Stopped
+2 images.*, *Stopped 1 image.* or *Nothing was waiting in the video queue.*, asks after the
+jobs at once and reads the conversation again a moment later (`afterJob`); a refusal
+says *The image queue could not be stopped.* in amber. The log says
+*Conversation+ — the image queue was stopped: 2 job(s)*, nothing else. A word that is no
+queue is refused: *A queue is images or videos.*
+
+### 46.3 Forge's run
+
+A running Forge job is stopped with Forge's own Interrupt, and only while Forge's run is
+that job's task (`mc_plus_forge.interrupt`): a macro stopped while the user's own Generate
+runs never stops theirs.
+
+### 46.4 WanGP's job
+
+A WanGP job is told to stop through Mini Paint NEO (`minipaint_neo.wangp.macros.cancel`):
+taken out of WanGP's queue when WanGP has not begun it, and stopped where it is when WanGP
+is making it -- Mini Paint asks WanGP to stop that one task, never another of WanGP's
+queue. This was so before this round; the record (§8) and the reference said a begun job
+ran on, and both are corrected. A cancel Mini Paint refuses is logged (*WanGP could not be
+told to stop a Conversation+ job for @NAME (CODE)*).
+
+### 46.5 What a stopped run leaves
+
+A run stopped before it made anything -- its Cancel, its queue's breaker, a count's runs
+after one cancelled -- leaves a soft tile where its picture would have been: the shape it
+would have had (its size, else its macro's, else square, `ratioOf`), as tall as a picture
+of the row (§44.3), a dashed edge on the secondary surface and a quiet stop mark in the
+middle, a rounded square in a ring in the quiet text colour at half strength
+(`cancelledTile`, `stopMark`). It says *Cancelled* to a pointer resting on it and to a screen reader alone:
+the view is kept compact. In a row of runs the run is the same mark (*Run 2 · Cancelled*);
+a run that failed or ended with nothing still says *Nothing made*.
+
+## 47. Learn on the fastest NVIDIA card (2026-12-12)
+
+> "this new Learn chat takes a lot of RAM, and if I need to keep it fast, it has to live on
+> a 5090. Let's make that option only available in the 5090. So yeah, a GPU dependent
+> feature. Do not allow me to have that chat and waste time loading it on any other
+> processor."
+
+Learn's prompt is the whole reference (§43.8), read again whenever its cache is gone, so
+Learn's conversation runs only while LLM Studio's model is set to run (Setup → **Run on**)
+on the NVIDIA card with the most memory -- the RTX 5090 on the user's machine, found by
+its memory, never its name (`mc_plus_learn.fastest_card`, over `mc_llm_setup_panel.places`)
+-- and is refused before anything loads anywhere else (`device_refusal`):
+
+- **Ask about this** is greyed with the sentence, which the sheet says too, as a note
+  (`GET …/plus/guide`'s `learn: {offered, reason}`, `offered`): *Learn runs only on the RTX
+  5090, so it never loads anywhere slower. LLM Studio's model is set to run on RTX 3090:
+  move it there in Setup → Run on, then ask again.* (*… on the processor …* for the
+  processor, a name for the Intel GPU.)
+- **Ask about this** pressed anyway, or the route asked, answers 409 with it (`open_for`).
+- A question sent in Learn's conversation while the model is set anywhere else is refused
+  at Send with it, before the fit is weighed (`_learn_refusal`).
+- A machine with no NVIDIA card cannot run it: *Learn runs only on an NVIDIA card, so it
+  never loads anywhere slower, and LLM Studio has none to run on here.*
+- A device list that cannot be read refuses nothing, and the log says so (*Conversation+ —
+  the devices could not be read, so Learn was not held to the fastest card*).
+
+## 48. Checks, mutations, and what to look at first
+
+`tests/test_plus_settings.py` (27): one set a character, shared by its Conversation+
+threads and Learn and never an LLM Studio thread's; forgetting, Back to defaults and a
+value put back; the file's shape and an unreadable one; every request of the character's
+threads made from it; Settings' answer, its order, its lengths and Thinking; the routes,
+their refusals and their log lines. `tests/test_plus_limits.py` (27): `finish_reason`
+read by both clients and said by a reply's `DONE`; a call its limit cut off never run, a
+closed one run, a count of a cut call; a refine pass and a re-roll cut off refused; the
+limits. `tests/test_plus_lanes.py` (13): each queue's breaker, Ask first's jobs left, the
+running one stopped, the other queue untouched, the log and the route.
+`tests/test_plus_learn_card.py` (16): the fastest card by memory, every device it may run
+on or not, the sentences, an unreadable list, and Ask about this, the route, the guide and
+a question refused. `tests/test_plus_breakers_page.py` (18, Chromium): Stop, Stop & send,
+Stopping…, a second press, the time-out on the page's own clock held still, Enter, a
+card's prompt stopped, both queues' breakers, the cancelled tile in a card and in the
+row. `tests/test_plus_settings_page.py` (17, Chromium): the gear, the sheet, a change, a
+refusal, Back to the model's defaults, Thinking, In view from Settings and from a row, a
+lone picture at the row's height at once, from its first frame and after its card
+narrows with no ResizeObserver loop, its saves as glyphs, and Learn greyed. Translated,
+none loosened: an active card's buttons gain its queue's breaker; the video checks of three
+files set In view to 1, so a lone video is as wide as the test page's narrow card leaves it
+and a tap lands on it rather than its saves; the
+head's order gains the gear; a card's first class is checked, as it may carry
+`compact-media`; Learn's tests keep the 512-token room they were written with; the limits'
+tests read the new constants.
+
+Every check was put to the mutation that must break it: 65 on the server's side, each
+failing a test (one anchor written again once, matching two places); 55 on the page's, 52
+at first. The three that survived were the tests' own blind spots, each tightened: a
+reply that goes on after Stop & send was pressed, which no test drew; a row's In view
+sizing a lone picture only after a later resize, which the end state hid; and a card drawn
+at its size from its first frame, which the ResizeObserver's later pass hid.
+
+Not run on the user's machine, with llama-server ending a reply at its limit, or with
+WanGP stopping a task. If a call is said to be cut off when it was not, the log's *a reply
+reached its length limit* line for that reply is the first thing to look at; if a queue's
+breaker leaves a WanGP video running, WanGP's console's cancel line and the log's *WanGP
+could not be told to stop* line; if Learn is greyed on the 5090, Setup → Run on says where
+LLM Studio's model is set to run.
+
+## 49. Sizes: what the generator allows, and the recommended ones the model picks from (2026-12-12)
+
+> "lets unlock the ability to set resolution ... the user ask for a new size or aspect
+> ratio in word, that gets translated based on predecided fixed math, size increments and
+> resolutions"; and, before that was built, "the resolution needs to be based on what the
+> generator deeme acceptable / i mean, for an image, the allowed settings are only those i
+> could have set myself in forge neo, and same with video, has to be one of wan2gp
+> allowable resolution / the macro should have a "allowable resolutions table" ... from
+> that list of allowable, our LLM should be left to decide from whast is recommmended...
+> which is a subset table".
+
+The fixed math of the first message became two tables a macro (`mc_plus_size`), at the
+user's second word; the model does the translating from words, choosing among the
+recommended rows, and nothing it writes can leave the allowed table.
+
+### 49.1 Allowed
+
+- **A Forge macro**: what Generate's Width and Height sliders take -- each side the
+  slider's minimum and a whole number of its steps, within its range. They are read off
+  the sliders themselves at each run (`mc_plus_forge.size_limits`, by `txt2img_width` and
+  the like among Generate's inputs; the two sliders' common ground where they differ),
+  else off the size row the snapshot recorded them on (`sheet_of` keeps `min`, `max` and
+  `step` there), else Forge Neo's own (`FORGE_LIMITS`: 64 to 4096 a side on Txt2Img, 64
+  to 2048 on Img2Img, step 64, Settings → Resolution Step's default). The user asked
+  whether all are multiples of 8: at every step Forge offers (8 to 256) and the minimum 64,
+  yes.
+- **A WanGP macro**: the sizes WanGP's Resolution list offers for its model, which Mini
+  Paint NEO's bridge 1.24.0 reads with WanGP's own `get_resolution_choices` and hands over
+  as `resolutions` (`{block, locked, max_width, max_height, min_pixels, budget,
+  presets[{value, label, recommended}]}`, its `capabilities.resolutions`), kept on the
+  macro (`_clean_resolutions`) and taken again by **Retake snapshot**. A macro taken
+  before has none: it offers the model no size, and a size written anyway runs at its own
+  with `mc_plus_size.UNKNOWN` on its card.
+
+`fit` moves any size to the allowed one: Forge's to the sliders' grid (`snap`, each side
+on its own), WanGP's to the nearest of its list as WanGP's own `closest_resolution` does
+-- the nearest group of its list by pixels (`VIDEO_GROUPS`), then the nearest shape, then
+the nearest area -- each with a sentence for the card when the run is not at the size
+asked. A size set by hand in the editor that is not allowed is refused with the nearest
+(`_allowed_size`), except the snapshot's own and one the macro has already, kept as they
+are even off today's grid.
+
+### 49.2 Recommended
+
+- **Forge**: the nine shapes of `SHAPES` (1:1, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16, 21:9, 9:21)
+  at the three areas of `AREAS` (1, 1.5 and 2 megapixels, a megapixel 1024²), each side
+  snapped to the grid; a size two shapes land on is one row. MOSS-Image's own guidance
+  ("We recommend outputs with 1M, 1.5M, or 2M total pixels"), and Krea 2's until it says
+  otherwise, which the user approved. At Forge's default step: 27 sizes, 1024×1024 and
+  1344×768 among them.
+- **WanGP**: the presets WanGP itself marks recommended (within its pixel budget), with
+  WanGP's own shape for each and grouped as WanGP groups them (480p, 720p...).
+
+The macro keeps the rows unticked (`sizes_off`, at most 200, in its editor's **Sizes it
+may choose**: all ticked at first). The model is told the ticked rows by area in the list
+of macros (`kind_line`'s "its sizes") and with a macro's guide (`settings_lines`' "Its
+sizes, by area: ..."), and how a size is written (`plus_note`). Size is a setting the
+model may change only while one row is ticked (`settable_keys`, `allowed_keys`): with every
+row unticked the size is the macro's, as with Size unticked. A WanGP macro whose sizes are
+not known keeps a call's size, so its card can say why it ran at its own.
+
+### 49.3 What a run records
+
+`_size_for` answers `{width, height, shape, asked, note}`: the call's size fitted, else
+the macro's own, else the snapshot's (`_snapshot_size`: Forge's Width and Height among
+Generate's values, WanGP's `resolution`), the picture's shape at the macro's area for one
+sized by its picture. Generate and WanGP are handed `{width, height}` alone (`_sides`).
+The result line the model reads says ` at 1344x768 (16:9)` and, where the run is not at
+the size asked, `not the 1000x777 asked` (`run_words`), so the next "bigger" starts from
+what was made.
+
+## 50. Seeds: chosen, recorded, kept when asked (2026-12-12)
+
+> "also, let the model choose to fix the seed"
+
+Until now a Forge macro's run handed Forge -1 and kept no seed, and a WanGP macro ran its
+snapshot's. Now every run's seed is chosen by Conversation+ (`_seed_for`) and recorded:
+
+- A new one each run, drawn from 0 to 999999999 (`DRAWN_SEED_TOP`, which both lanes
+  take; `secrets.randbelow`).
+- The call's `seed` (`read_seed`): a number up to the lane's top (`SEED_TOP`: Forge's own
+  draw, 4294967294; WanGP's Seed slider, 999999999), `same` -- the seed this macro's
+  newest run in the thread used (`_last_seed`) --, `@image.N` -- the seed that picture was
+  made with, where a macro here made it (`picture_seed`) --, or `new` (`-1`, `random`); a
+  seed asked for that cannot be had is a new one, said on the card.
+- Else the seed the macro keeps (`seed_of`): one `@NAME.update` saved, or a WanGP
+  macro's snapshot seed when it is not -1, as every WanGP run of it always used. A Forge
+  macro's snapshot seed is never used: no run of one ever did.
+- **Again** draws a new one whatever was fixed (`seed_new`): another take. **Re-roll
+  prompt** keeps the seed the call asked for or the macro keeps.
+
+Each picture keeps its own seed: the one its infotext says (`seed_in`), else the run's
+and one more for each picture after the first, as Forge counts a batch's; every file of a
+WanGP run says the run's. The card's size-and-seed line says the seed, "(kept)" after one
+that was not drawn and why on pointing at it, and a batch's as a range; the result line
+says `, seed 2210483` or `, seeds 2210483 to 2210486`. Size and seed are no longer in
+*Changed:* or in the result line's `with ...`, being said there already.
+
+**Ticked on every macro.** Size and seed are ticked for the model on every new macro
+(`DEFAULT_TICKS`, `default_ticks`) and, once, on every macro of a file of schema 2 or
+before (`_tick_size_and_seed`; the file is written again as schema 3, so a tick taken off
+later stays off). The user approved both: ticked by default, old and new, each lockable on
+the macro.
+
+## 51. @NAME.update saves the whole run (2026-12-12)
+
+> "all of the settings should be capable of being recorded as default by .update"
+
+`save_last_run` reads the macro's newest run in the thread (`mc_plus_jobs.last_run`: the
+`ran` record a run writes as it starts -- its size and whether the call asked for it, its
+seed, whether it was fixed and the call's word for it, the settings the call changed --
+and its LoRAs). It saves the size the call asked for as the macro's own, a Forge macro's
+LoRAs, the call's other changes into the macro's `saved` (at most 40, read as their kinds,
+never a fixed row or the size: `_clean_saved`), and the seed only when the call asked for
+one -- the user's approval: "save it only when that run's seed was fixed on purpose" --
+the number it ran with, or -1 after `seed="new"`, which a run reads as a new one again. A
+WanGP macro is saved the same way; its LoRAs are its own, and the thread adds none. A run
+at the macro's own settings has nothing to save, and is refused in a sentence. Every run
+takes the saved settings under what a call changes; the editor shows them in its rows
+marked *(saved)*, and **Retake snapshot** clears them. The `.update` row of the room's @
+list is offered for every macro, WanGP's too. `last_run_loras`, which read the LoRAs
+alone, is gone.
+
+## 52. The Last line (2026-12-12)
+
+> "lets find a way to just have a last media resolution printed in the learn menu, like an
+> extra row in the top bar. ill keep it there for now"
+
+Under the room's bar, `.lastrow`: *Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo*,
+the newest job of the open thread's cards that is done and made something, by when it
+ended (`lastJob`, never another view's), drawn as its card's line is (`specsWords`),
+followed whenever the cards are painted (`renderLast`, from the cards' `painted`: their own
+asking every two seconds hears a job end before the conversation is read again). Hidden
+until a macro has made something in the thread: so in Learn's conversation, which makes
+nothing. One line, cut with an ellipsis, in the room's subdued colour.
+
+## 53. Checks, mutations, and what to look at first
+
+`tests/test_plus_sizes.py` (33): the sliders read, their common ground, a snapshot's
+row, Forge Neo's own; the grid; the recommended table at every area, on a finer and a
+coarser grid; WanGP's list, its recommended rows, its nearest by group, shape and area
+and a shape before an area in one group; a macro taken before; the table's ticks, a
+size named by its table, the form's words; a size set by hand refused with the nearest,
+the snapshot's own kept off the grid; a Forge macro keeping no list; every size unticked
+locking the size, and a WanGP macro whose sizes are not known keeping a call's to say
+why; what the model is told and the result line. `tests/test_plus_seeds.py` (29): a seed
+drawn, recorded and handed to Forge; a picture's infotext seed; a batch's counted; `same`,
+`@image.N`, `new`, a number past a lane's top, the newest run, a batch's third picture; a
+WanGP snapshot's seed and -1; Again and Re-roll; the ticks on schema 2 once; an object's
+macro; nothing changed unticked; an update's size, settings, LoRAs, seed and a WanGP
+macro, nothing to save, a retake, a saved setting under a call's, what cannot be saved,
+the last run. `tests/test_plus_sizes_page.py` (19, Chromium): the card's line, a seed
+kept and why, a batch's range, a picture of another size, nothing before a run, a redraw
+when its seed arrives; the Last line under the bar, following each picture and one the
+cards heard of before the conversation was read again, never a run that made nothing nor
+another thread's, and none in Learn's conversation; the form's sizes ticked, one unticked
+saved, a size off its table kept, none known, a retake; a seed kept, saved or drawn each
+run. Translated, none loosened: a
+run's call to Forge gains its seed and its size as `{width, height}`; outputs gain their
+seeds; a WanGP macro's sizes are WanGP's list's; result lines end with their seeds; two
+default-ticks tests name size and seed; the schema migration names schema 3; the
+`.update` row's words, and its offer to a WanGP macro; the snapshot's saved body gains
+`sizes_off`; a BBox macro's hand-set size is on the grid; the reference's word cap is
+17,500.
+
+Every check was put to the mutation that must break it: 116 on the server's side, 99 at
+first, the seventeen survivors caught once a test was written or made exact for each, but
+two whose code changed nothing and was removed (a seed filter in a reader of the saved
+settings that the run's own filter repeated, and a flag that gave every WanGP file the
+run's seed, which a single file always had); 38 on the page's, 32 at first, two caught
+once a test was written for each (the Last line following the cards' own asking, and
+another thread's), and four whose code changed nothing removed: the card's key held the
+line, which its count of changes already moves with, and the Last line was drawn from the
+room's render and hidden twice for Learn, where the cards' paint alone draws it and Learn's
+conversation has nothing to show. Mini Paint NEO's bridge 1.24.0 had 70, the one survivor
+caught by a height over 8192 in the protocol's checks.
+
+Not run on the user's machine, against a real Forge's sliders, or with WanGP's real
+resolution list. If a WanGP macro offers no sizes, whether the hello said `resolutions`
+(a bridge to reinstall from the WanGP tab) and then **Retake snapshot** on the macro are
+the first things to look at, then WanGP's console's `resolutions:` line; if a Forge size
+lands off the size asked, the card's sentence names the grid it was put on, which is
+Settings → Resolution Step's.

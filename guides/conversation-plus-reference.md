@@ -1,0 +1,1572 @@
+# Conversation+ in detail
+
+This is the detailed reference to Conversation+, read by the character in Learn so it can answer questions about it. Every button is named as the screen draws it, every sentence the app shows is quoted as it is shown, and every number is the one the extension uses. When this reference does not say something, the answer is not known.
+
+## What Conversation+ is
+
+Conversation+ is a conversation with your character in which the character can make pictures in Forge and videos in WanGP. It does this by calling your macros. A macro is a saved snapshot of a tab's settings, kept under a name such as `@krea.portrait`.
+
+- Pictures are made in Forge with Krea 2 or MOSS-Image.
+- Videos are made in WanGP with MiniMax H3, LTX 2.3 or LTX 2.5. WanGP runs inside Mini Paint NEO, and WanGP macros need Mini Paint NEO's part of Conversation+.
+- The language model that answers is the one LLM Studio runs. Conversation+ needs no special model, but a model that sees pictures is needed to be shown pictures and videos.
+
+### Where it is
+
+- In LLM Studio, press **☰** and choose **Conversation+**. This is "the room".
+- The room talks with the character chosen in LLM Studio's **Conversation**. With no character chosen, it says:
+
+> Choose who you are talking to in LLM Studio's Conversation first.
+
+- The same conversation also shows in the Forge Assistant's panel and in the WanGP studio (the WanGP tab in Super Focused). The cards of what a macro made show in all three: the room, the panel and the WanGP studio.
+
+### The room's head
+
+From left to right: the character's name, the list of the room's threads, **New thread**, **⚙**, then **Threads…**, **Gallery**, **Macros…** and **Learn**. On a narrow room the last four move to a line of their own; the gear stays beside **New thread**.
+
+- **New thread** starts a new Conversation+ thread with this character. The line under the conversation says:
+
+> Starting a new Conversation+ thread with <CHARACTER>…
+
+> New Conversation+ thread with <CHARACTER>.
+
+- **Threads…** lists, finds, stars, renames and deletes the room's threads (see *Threads and messages*).
+- **Gallery** shows every picture and video of the character's Conversation+ threads (see *The Gallery*).
+- **Macros…** lists your macros, edits them, deletes them and makes new ones (see *Macros*).
+- **Learn** opens Learn.
+- **⚙** opens **Settings**: how the character writes, and how big pictures are on the cards (see *Settings*).
+
+### The bar
+
+Under the head is the bar, with four controls for the open thread: **Ask first**, **BBox**, **Pin** and **Batch**. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
+
+Under the bar is the **Last:** line: the newest picture or video a macro made in the open thread, with its size, its shape, its seed and its macro, such as "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo". A seed the run kept rather than drew says "(kept)" after it. The line is hidden until a macro has made something, and in Learn's conversation.
+
+### The banner
+
+A banner shows over the conversation in two cases:
+
+> No Conversation+ threads with <CHARACTER> yet. They are kept apart from LLM Studio's Conversation: New thread starts the first.
+
+The character has no Conversation+ thread. Press **New thread** in the banner.
+
+> No macros yet. On Txt2Img, Img2Img or WanGP, open the Forge Assistant's ⋯ menu and choose Snapshot as macro, or make one from Macros…
+
+You have no macros. The banner offers **Macros…**.
+
+### The composer
+
+- The paperclip attaches pictures, or one video to cut a part of.
+- **Aa** sets the room's two text sizes (see *Reading size*).
+- The box says "Message…  @ for a macro". Enter sends. Shift+Enter makes a new line. Enter never stops a reply: only **Stop** does.
+- While the model writes -- its reply, or a card's prompt -- **Send** turns into **Stop**, or **Stop & send** while the box holds words or a picture (see *Stopping*).
+- **Send again** shows when your last message has no reply, and sends it again.
+- **Jump to latest** shows when you have scrolled up, and goes back to the newest message.
+
+### Settings
+
+**⚙** opens **Settings** for the character you are talking to. Its first part, How <character> writes, has **Temperature**, **Top-k**, **Top-p** and **Reply length**, and **Thinking** for a model that thinks (Qwen4: Off, Low, High, Extra high). No penalties: those are LLM Studio's.
+
+- They are the character's: the same in every Conversation+ thread with them, and in their Learn conversation. LLM Studio's Conversation keeps its own, and neither changes the other. Deleting a thread forgets none of them.
+- A setting not changed is the model's default, and the sheet says so:
+
+> Unchanged ones are <MODEL>'s own.
+
+- A change is kept as you let go of it. One that is refused is put back, and the sheet says why:
+
+> That is not one of Conversation+'s settings.
+
+> This model does not think.
+
+- **Back to the model's defaults** forgets every setting chosen for the character, and says:
+
+> <CHARACTER> writes with the model's defaults again.
+
+- **Reply length** offers 512 to 131,072 tokens, never longer than the context the model runs at. Where nothing names a length, a reply is up to 8,192 tokens.
+- **In view**, under **Pictures**, is the row of runs' **In view**: how many pictures fit across a card. A lone picture or video is as tall as one of them (see *Again's runs: the row and one at a time*).
+- **Done** closes it.
+
+### Conversation+ threads are a bank of their own
+
+- The room lists only Conversation+ threads. LLM Studio's Conversation, the Forge Assistant's panel and the WanGP studio leave them out of their lists, except the one that view is on now.
+- A thread started in the room is a Conversation+ thread from the start.
+- A message sent from the room turns its thread into a Conversation+ thread, unless its switch was last turned off by hand.
+- A message that names one of your macros turns its thread into a Conversation+ thread from any view. Naming a macro is how a macro is run.
+- In the Forge Assistant's panel, **⋯** → **Conversation+** (in the **Chat** group) turns the open thread on or off. It says:
+
+> Conversation+ is on: this thread is one of Conversation+'s now.
+
+> Conversation+ is off: this thread is an ordinary conversation again.
+
+- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and `@wildcard`, `@object` and `@forge.lora` names are sent as typed.
+
+## Macros
+
+### What a macro is
+
+- A macro is a snapshot of a tab: every value that tab's Generate uses, kept under a name.
+- A Forge macro (Txt2Img or Img2Img) keeps Generate's values: the prompt boxes, the size, steps, CFG, sampler, schedule, seed, the scripts' settings and the rest. It also keeps the checkpoint and the VAE/TE modules, the Settings page's settings that Forge writes into a picture's infotext, and the edit model's reference setting.
+- A WanGP macro keeps the settings WanGP records for the model WanGP's page is on.
+- A macro always runs at the settings it was saved with, whatever the tab shows now. Changing the tab later changes no macro.
+- The model only writes the prompt. It changes no other setting unless you tick that setting in the macro and then ask for a change.
+- The checkpoint ("Model") and the VAE/TE are the macro's own and never change.
+
+### Kinds and models
+
+| Kind on screen | Made from | Models | Needs a picture |
+|---|---|---|---|
+| New image | Txt2Img | Krea 2, MOSS-Image | no |
+| Reference to image | Txt2Img with ImageStitch on | Krea 2, MOSS-Image | yes: the reference |
+| Image edit | Img2Img | Krea 2, MOSS-Image | yes: the picture to change |
+| New video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | no |
+| First frame to video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | yes: the first frame; a last frame is optional |
+
+- The model is told four kinds: New image, Image edit, New video and First frame to video. A Reference to image macro is told to it as an image edit.
+- A WanGP macro is New video or First frame to video. A WanGP snapshot offers both in **Makes**, and starts on First frame to video when WanGP's model takes a first frame.
+- WanGP's page has to be on MiniMax H3 (its FL2VA or Ref2VA model), LTX 2.3 Distilled or LTX 2.5 Distilled, with that model downloaded, and WanGP running.
+
+### Reference to image: the settings it needs
+
+A Reference to image macro is made on Txt2Img with ImageStitch turned on. The picture from your message goes to the model as its reference. The model reads it only when its reference setting on the Settings page is on:
+
+- MOSS-Image: "[Moss-Image] Reference Method" must be Moss-Image-Edit or ai-toolkit, not Disable.
+- Krea 2: "[Krea2] Enable Reference" must be on. It needs Krea 2's Edit LoRA.
+
+A snapshot with ImageStitch on is refused when the model would not read the picture:
+
+> ImageStitch is on, but MOSS-Image's Reference Method is Disable on the Settings page, so the picture would not be used. Set [Moss-Image] Reference Method to Moss-Image-Edit or ai-toolkit and take the snapshot again.
+
+> ImageStitch is on, but Krea 2's Enable Reference is off on the Settings page, so the picture would not be used. Turn on [Krea2] Enable Reference (it needs Krea 2's Edit LoRA) and take the snapshot again.
+
+Every Forge macro keeps the edit model's reference setting and runs with it. **Macros…** and the cards say it as "Reference on", "Reference off" or "Reference:" with MOSS-Image's method.
+
+### Making a macro: Snapshot as macro
+
+1. Set the tab up the way you want it: model, size, steps, LoRAs, and ImageStitch for a reference. For WanGP, load the model on WanGP's page and set its form.
+2. Open the Forge Assistant's **⋯** menu on that tab. Under **Macros**, choose **Snapshot as macro**. Its second line reads "Conversation+ · Txt2Img as it is now" (or Img2Img, or WanGP). It is on Txt2Img, Img2Img and the WanGP tab only.
+3. A sheet titled **Snapshot as macro** opens and says:
+
+> Reading <TAB>'s settings…
+
+4. The form opens. Its top line says what was taken: the WanGP model's name, the model family, the tab (with "with ImageStitch: a reference to image" when ImageStitch was on) and the reference setting.
+5. Fill in the form (see *The form, field by field*) and press **Save macro**. The line says:
+
+> @<NAME> is saved. Name it in a message and it runs; in a Conversation+ thread the model may choose it too.
+
+The second way in is **Macros…** → **New from** → **Txt2Img**, **Img2Img** or **WanGP**. It takes that tab as it is now, and opens the same form.
+
+- A **New from** button is greyed when that tab cannot be taken. Pointing at it says why: "Forge's Generate on this tab was not found when LLM Studio was built", or "WanGP's macros need Mini Paint NEO with WanGP, updated for Conversation+".
+- For WanGP, WanGP's form is saved first, so the settings taken are the ones on screen. The model taken is the one WanGP's page says it is on.
+- A new snapshot ticks no setting for the model to change.
+- The snapshot waits 30 minutes for **Save macro**. At most 8 snapshots wait at once, the oldest dropped first.
+- Closing the form without saving asks:
+
+> Leave without saving this snapshot?
+
+**Keep editing** goes back, **Leave** drops it, **Save** saves it.
+
+### When a snapshot is refused
+
+> Conversation+'s capture of <TAB> is not on this page. It comes with LLM Studio's tab, which has to be shown; if it is, restart Forge. If it still says so, the log says why.
+
+The page part that reads Forge's tab is missing. Show LLM Studio's tab, or restart Forge.
+
+> Generate on <TAB> was not found when LLM Studio was built, so it cannot be snapshotted. Restart Forge; if it still says so, another extension has changed Generate, and the log says which.
+
+Restart Forge. If it stays, another extension changed the tab's Generate button.
+
+> Forge did not hand over the tab's settings. Try again.
+
+The tab's values did not arrive within 12 seconds. Try again.
+
+> Forge handed over another event's values, not <TAB> Generate's own. Restart Forge and take it again; the log says what else Generate runs.
+
+Another extension's event on the Generate button answered. Restart Forge and take it again.
+
+> Macros are made of MOSS-Image or Krea 2, and <MODEL> is neither. Load one of them and take the snapshot again.
+
+The tab's checkpoint is not Krea 2 or MOSS-Image.
+
+> WanGP's macros need Mini Paint NEO with WanGP, updated to its Conversation+ half.
+
+Install or update Mini Paint NEO, and start WanGP.
+
+> WanGP's settings could not be read.
+
+> Macros are made of MiniMax H3, LTX 2.3 or LTX 2.5 in WanGP.
+
+WanGP's page is on another model. Load one of those three and take it again. Mini Paint NEO may also refuse in its own words, for example while WanGP is not running or its model is not downloaded.
+
+> That snapshot is no longer held. Take it again.
+
+The 30 minutes passed, or newer snapshots pushed it out. Take a new one.
+
+> A snapshot is taken of Txt2Img, Img2Img or WanGP.
+
+### The form, field by field
+
+The same form is used for a new snapshot and for **Edit**.
+
+- **Name**: what you and the model call it, after an `@`. The hint says: "What the model and you call it with: lower-case letters, digits, dots, dashes." Up to 48 characters. A new snapshot suggests a name such as `krea.image`, `moss.edit`, `minimax.video` or `ltx23.animate`, with a number when the name is taken (`krea.image2`).
+- **About**: what it is for, in a few words, up to 120 characters. The model reads it to choose a macro.
+- **Makes**: the kind. Only a WanGP macro has a choice: New video or First frame to video.
+- **Prompt**: **The model writes it, by the guide**, or **Always this prompt** with a box for the words (up to 24,000 characters). A fixed prompt runs as written: nothing the model writes is used.
+- **Positive Literal** and **Negative Literal** (Forge macros only): words put round the prompt (see *Literals*). Up to 2,000 characters each.
+- **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders (64 to 4096 a side on Txt2Img, 64 to 2048 on Img2Img, in steps of Forge's Resolution Step), a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
+- **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The model chooses only among the ticked ones, when you ask for another size or shape while **Size** is ticked under **Settings**. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
+- **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out. Up to 12. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
+- **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". The seed reads "a new one each run", or the seed the macro keeps, with "(kept)" after it. A value `@NAME.update` saved is shown with "(saved)" after it. **Retake snapshot** is here, in **Edit**.
+- **How to prompt it**: the guide, up to 6,000 characters. It is sent to the model only with a request that uses this macro. **Default guide** puts back the guide a macro of this model and kind starts with. A new macro's guide follows **Makes** until you edit the guide by hand.
+
+The default guides:
+
+- Krea 2: plain descriptive English, two to four sentences, concrete words, no negative prompt, weights or brackets.
+- MOSS-Image: careful literal descriptions, the main subject first, text that must appear in double quotes, under about 120 words.
+- MiniMax H3: one continuous shot in the present tense with what is heard, speech in double quotes, one paragraph under about 150 words on one line.
+- LTX 2.3 and LTX 2.5: one flowing present-tense paragraph in the order things happen, under about 200 words, on one line, because WanGP reads every line as a prompt of its own.
+- Each guide ends with a line for its kind. For an edit, the change comes first. For a first frame to video, what happens from that frame on.
+
+### Names
+
+- A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard` or `object` as its first part. These words name the conversation's own things.
+- In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
+- A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
+- Two macros may not share a name.
+
+### A prompt the model writes, or a fixed prompt
+
+- With **The model writes it, by the guide**, the model writes each run's prompt following **How to prompt it**.
+- With **Always this prompt**, the macro runs its own words every time. When every macro a message names has a fixed prompt, no reply is written by the model at all: the reply is the calls, and they run at once.
+- A fixed prompt has nothing to re-roll, so its card has no **Re-roll prompt**. A Batch count above 1 runs as Forge's own Batch count, all at once.
+
+### Literals
+
+A Forge macro has a **Positive Literal** and a **Negative Literal**.
+
+- The Positive Literal is put in front of the model's prompt, and the Negative Literal after it, exactly as written. The Negative Literal is not Forge's Negative Prompt.
+- Use them for a LoRA's trigger words, words the picture must have, or a `__wildcard__`.
+- The model never sees them and cannot leave them out.
+- When a snapshot is taken, every `__wildcard__` standing on its own in the tab's prompt moves to the Negative Literal. A macro made before it had literals runs with what Txt2Img's Literal boxes held in its snapshot.
+- On Txt2Img the literals go into the two Literal boxes' places, and Forge's prompt hook puts them round the prompt and records them in the picture's infotext. On Img2Img they are put round the prompt directly.
+- A WanGP macro has no literals: WanGP is given its prompt as it is.
+- With **BBox** on, the literals go into the layout's description, never round the layout.
+- A card waiting for **Run** shows them under the prompt as "In front: …" and "After: …". After a run, its prompt fold is named "Its prompt, with its literals", and the literals are outlined.
+- **Macros…** says "Literal in front", "Literal after", or "Literal in front and after".
+
+### LoRA schedules (WanGP)
+
+A WanGP macro's LoRA strength can change during a run. It is written the way WanGP writes it:
+
+- `0.8`: one strength all the way;
+- `1;0.5`: one strength for each guidance phase;
+- `1,0.8,0.6`: one strength for each step;
+- `1,0.8;0.7,0.5`: one for each step, in each phase;
+- a `:` branch is kept as written.
+
+Each number is from -10 to 10. A schedule is up to 400 characters. While a WanGP macro's LoRAs are exactly the snapshot's own, WanGP runs its recorded multipliers untouched, schedules included. **Macros…** says how many LoRAs a macro has and how many are scheduled, such as "2 LoRAs, 1 scheduled". Forge LoRAs keep one weight.
+
+### Settings the model may change
+
+- At first the model may change the prompt, the size and the seed: size and seed are ticked on every macro, new ones and ones made before. Untick either in **Settings** to keep it as the macro has it.
+- Tick another setting to let the model change it too, and only when you ask for a change in words, such as "use 40 steps".
+- The model then writes the setting into its call, such as `steps="40"`. A call carries at most 12 settings.
+- The card says what changed: "Changed: steps 40" (up to six). The size and the seed are on a line of their own under it (see *Sizes* and *Seeds*).
+- A setting the model writes that is not ticked is left out and said on the card. So is a value the setting cannot take. The macro's own value runs instead.
+- **Macros…** says "The model may change" and the first four ticked settings.
+- A WanGP macro's settings carry WanGP's own names, with a plainer word beside some: steps, frames, guidance, shift, negative prompt.
+
+### Sizes
+
+A macro has two tables of sizes: the sizes its generator allows, and the recommended sizes the model chooses from.
+
+- **Allowed**: nothing else ever runs.
+  - A Forge macro: what its tab's Width and Height sliders take. That is 64 to 4096 a side on Txt2Img and 64 to 2048 on Img2Img, each side 64 and a whole number of steps of Forge's Resolution Step (64 unless it was changed). The sliders are read at each run.
+  - A WanGP macro: the sizes WanGP's Resolution list offers for its model, kept with its snapshot. Mini Paint NEO's bridge 1.24.0 or later says them. A macro taken before has none until **Retake snapshot**.
+- **Recommended**: what the model is told.
+  - A Forge macro: nine shapes -- 1:1, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16, 21:9 and 9:21 -- at 1, 1.5 and 2 megapixels, a megapixel being 1024 × 1024, each side put on the sliders' steps. Two shapes that land on one size are one row. At Forge's own steps, 1 MP gives 1024×1024 for 1:1 and 1344×768 for 16:9: 27 sizes.
+  - A WanGP macro: the sizes of its list that WanGP itself calls recommended for the model, named by WanGP's own shapes and grouped as WanGP groups them, such as 720p and 480p.
+- Untick a size in **Sizes it may choose** to keep the model off it. With none ticked, the size is the macro's, as with **Size** unticked under **Settings**.
+- The model is told the ticked sizes by area, such as "1 MP: 1024x1024 (1:1), 1152x896 (4:3), …". It writes one in its call: `<macro name="krea.portrait" size="1344x768">a fox</macro>`.
+- It picks by what you ask -- bigger or smaller, wider or taller, a shape such as 16:9 or portrait -- starting from the size the macro made last here, which the line after its call says.
+- When you give numbers, such as "1920x1080", the model may write them. A size the generator cannot make runs at the nearest one it can, and the card says so:
+
+> <ASKED> is not a size Forge's sliders take (<MIN> to <MAX>, in steps of <STEP>): it ran at <SIZE>.
+
+> <ASKED> is not a size WanGP offers for this model: it ran at <SIZE>, the nearest.
+
+- WanGP's nearest is found as WanGP finds it: the nearest group first, then the nearest shape, then the nearest area.
+- A WanGP macro taken before WanGP said its sizes offers the model none. A size written anyway runs at the macro's own, and the card says:
+
+> WanGP has not said which sizes @<NAME> can make: reinstall the bridge from the WanGP tab, then Retake snapshot on the macro. It ran at its own size.
+
+- The line the model reads after a call says the size and the seed, such as "[@image.7 made by @krea.portrait at 1344x768 (16:9), seed 2210483]", and "not the 1000x777 asked" in the brackets when the run is not at the size asked.
+
+### Seeds
+
+- Every run gets a new seed, drawn by Conversation+ from 0 to 999999999 and recorded. Each picture and video keeps the seed it was made with: a batch's pictures one more each.
+- Seed is ticked on every macro at first, so the model may keep one when you ask. It writes, in its call:
+  - `seed="same"`: the seed this macro's last run in this thread used;
+  - `seed="@image.3"`: the seed that picture was made with, where a macro here made it;
+  - `seed="new"`: a new one, even where the macro keeps one;
+  - or a number, such as `seed="1234"`: 0 to 4294967294 for a Forge macro, 0 to 999999999 for a WanGP macro.
+- A seed asked for that cannot be had becomes a new one, and the card says why:
+
+> seed="same": @<NAME> has not run in this conversation yet, so a new seed was drawn.
+
+> @image.<N> was not made by a macro here, so a new seed was drawn.
+
+> seed <WORD> is not one it takes, so a new seed was drawn.
+
+- A value that is not a seed at all is left out, and the run uses the macro's seed:
+
+> seed is a number, "same", "new" or @image.N, not <VALUE>.
+
+> seed <VALUE> is not a whole number from -1 to <TOP>.
+
+  TOP is 4294967294. -1, like "new", is a new seed.
+- A macro keeps a seed when `@NAME.update` saved one. A WanGP macro also keeps the seed its snapshot holds, unless that seed is -1. A Forge macro's snapshot seed is never used.
+- The card's size line says "(kept)" after a seed that was kept rather than drawn, and pointing at it says why, such as "Its seed was kept: the call asked for seed="same"".
+- **Again** always draws a new seed: another take of the same prompt. **Re-roll prompt** keeps the seed the call asked for or the macro keeps.
+
+### Retake snapshot
+
+**Retake snapshot**, in a macro's **Edit** form, takes the macro's own tab again as it is set now. The settings are replaced. The name, guide, prompt, size, LoRAs, literals and the ticks the new settings still have are kept. It is saved at once, and the sheet says:
+
+> @<NAME>'s settings were taken again from <TAB> as it is now.
+
+It is refused when the tab no longer matches the macro:
+
+> @<NAME> runs on <TAB>; take its snapshot there.
+
+> @<NAME> is a <FAMILY> macro, and the snapshot is of <OTHER>. Load <FAMILY> and take it again.
+
+> @<NAME> makes <KIND>, and with ImageStitch <STATE> the tab makes something else. Set ImageStitch as the macro had it, or save the snapshot as a new macro.
+
+Press it once on a macro whose settings line says:
+
+> Saved before a macro kept its settings: take its snapshot again to see them, and to choose which the model may change.
+
+### Macros…
+
+**Macros…** opens a sheet titled **Macros**.
+
+- Each row shows `@name`; its model, kind, "ImageStitch" when it uses it, and tab; its About; and extras: the reference setting, "Fixed prompt", the size (or "Its picture's shape at W×H's area"), the LoRAs, the literals and the settings the model may change.
+- **Edit** opens the form on a sheet titled with the macro's name. **Save** saves, and **Cancel** asks first when something changed:
+
+> Save your changes to @<NAME>?
+
+**Keep editing**, **Discard** or **Save**.
+
+- **Delete** asks:
+
+> Delete @<NAME>? Replies that called it keep what it made.
+
+**Keep it** or **Delete**. Then:
+
+> @<NAME> is deleted.
+
+- **New from** with **Txt2Img**, **Img2Img** and **WanGP** takes a new snapshot. **Done** closes the sheet.
+- With no macros, the sheet says:
+
+> No macros yet. A macro is a tab's settings -- the model, sampler, steps, everything -- kept under a name the model calls with @name. Make one with New from, or with Snapshot as macro in the Forge Assistant's ⋯ menu on the tab.
+
+### Limits
+
+| What | Limit |
+|---|---|
+| Macros | 100 |
+| Name | 1 to 48 characters |
+| About | 120 characters |
+| Fixed prompt | 24,000 characters |
+| Guide | 6,000 characters |
+| Each literal | 2,000 characters |
+| LoRAs in a macro | 12 |
+| A LoRA's name | 200 characters |
+| A LoRA's strength | -10 to 10 |
+| A WanGP schedule | 400 characters |
+| Size, each side | 64 to 4096 |
+| Recommended sizes unticked | 200 |
+| Settings an update saves | 40 |
+| Settings in one call | 12 |
+| Snapshots waiting | 8, for 30 minutes each |
+
+### When saving a macro is refused
+
+> A macro's name is lower-case letters, digits, dots, dashes and underscores, up to 48, starting with a letter or a digit.
+
+> @<WORD> names the conversation's pictures and videos; choose another name.
+
+The name starts with a reserved word such as `image` or `media`.
+
+> There is already a macro called @<NAME>.
+
+> This macro cannot make that kind of thing.
+
+> A fixed prompt is at most <N> characters.
+
+> A fixed prompt needs its words.
+
+> A size is two whole numbers from <MIN> to <MAX>.
+
+> <SIZE> is not a size <WHERE>: the nearest is <SIZE>.
+
+WHERE is "Forge's sliders take" or "WanGP offers for this model". A size the macro already has is kept as it is, even one off the sliders' steps today.
+
+> Only a macro given a picture can take its shape from it.
+
+> Each LoRA needs a name and a strength from -10 to 10, at most <N>.
+
+That one is for a Forge macro. A WanGP macro's says:
+
+> Each LoRA needs a name and a strength from -10 to 10, at most <N> -- one number, or a schedule: 1;0.5 a strength per phase, 1,0.8,0.6 per step.
+
+> Literals are for Forge's macros: WanGP is given its prompt as it is.
+
+> A literal is at most <N> characters.
+
+> There are <N> macros already. Delete one first.
+
+> The snapshot holds no settings. Take it again.
+
+> That model does not run there.
+
+> A snapshot of that tab cannot make that kind of thing.
+
+> That macro is gone.
+
+> The macros file could not be read, so nothing was saved over it.
+
+> The macros file could not be read, so nothing was changed.
+
+The macros file is unreadable. Until it reads again, no macro is offered and nothing is written over it.
+
+## How a macro is called
+
+### What the model is told
+
+In a Conversation+ thread, the model's system prompt gains a part about pictures and videos. It tells the model:
+
+- nothing is made unless its reply calls a macro, and describing a picture in words makes nothing;
+- how a call is written, with an example;
+- each of the four kinds and the macros of that kind: name, About, "needs a picture", "fixed prompt", "layout" while **BBox** is on, and the settings it may set;
+- to never invent a macro or call one that is not listed;
+- when no macro fits, to say so and suggest **Snapshot as macro**;
+- to ask for a picture rather than call a macro that needs one when none was given;
+- how wildcard lines, objects and added LoRAs read (see their sections).
+
+A macro's guide is not in that list. It goes with your message only when the message uses that macro.
+
+### The five ways
+
+1. Name it. Type `@` and its name in your message: `@krea.portrait a fox asleep in the snow`. The macro runs. Its guide goes with your message, so the reply's call is written that way. If the reply does not call it, it runs anyway, with your words as its draft. Its card says:
+
+> The reply did not call it, so it ran from your message<ENDING>
+
+ENDING is ": your words were its draft." for a macro whose prompt the model writes, and a full stop alone for a fixed prompt.
+
+2. Ask first. With **Ask first** on, a macro the model chose itself waits on its card for **Run**. A macro you named, or the pinned one, runs at once.
+3. Plain words. Name no macro: "a fox in the snow, then make it wake up". The model chooses from your macros and calls as many as it needs, in order. A call it chose is a draft: before the run, the model writes the final prompt again by that macro's guide (the card says "Writing its prompt…").
+4. A fixed prompt, named. When every macro your message names has a fixed prompt, no reply is written. The calls run at once.
+5. Pin. **Pin** a macro on the bar. Every message that names no macro goes to it as if you had named it.
+
+### What a call looks like
+
+The model writes a call in its reply like this:
+
+`<macro name="krea.portrait">A red fox asleep in fresh snow at dawn, soft light.</macro>`
+
+- A fixed prompt: `<macro name="krea.poster"/>`.
+- A macro that changes a picture names it: `<macro name="krea.edit" picture="@image.3">Make it night.</macro>`.
+- A video from a frame: `first="@image.3"`, and it may end on `last="@image.4"`.
+- A later call can use the picture an earlier call of the same reply made: `picture="@step.1"`.
+- `@output.last` is the newest picture a macro made in this conversation.
+- A ticked setting goes in the call: `<macro name="krea.portrait" steps="40">a fox</macro>`.
+- Calls written in other forms (other quotes, a call left open, a tool call) are read and saved in this form, so the model reads its own calls back the same way.
+- Every call in a reply runs, in the order written. There is no limit on the number of calls. A reply is bounded only by its reply tokens and by **Cancel**.
+- When a job ends, a line is added after its call that the model reads from then on, such as "[@image.7 made by @krea.portrait]", "[@image.5 to @image.12 made by @krea.portrait with steps=40]", "[@krea.portrait made nothing]", "[@krea.portrait did not run: …]", "[@krea.portrait was cancelled]" or "[@krea.portrait was not run]".
+- Calls and these lines are not read aloud.
+- LLM Studio's Conversation tab shows the reply as the model wrote it, with its calls. The cards show in the room, the Forge Assistant's panel and the WanGP studio.
+
+### The refine pass
+
+When the model chose a macro itself, its call's prompt is a draft. Before the run, the model is asked once more for the final prompt, with that macro's guide.
+
+- It takes up to 300 seconds and 4,096 tokens.
+- If it fails, the draft runs as written, and the card says:
+
+> Its draft ran as written: <REASON>.
+
+The reason is one of "the conversation could not be read", "the model failed", "the model took too long" or "the model wrote nothing".
+
+### When the reply calls nothing: the check
+
+When the reply calls no macro, and the choice was the model's (you named none and the thread pins none), the model is asked once more whether your message asked for something to be made now. The status line says:
+
+> Checking whether to make something…
+
+- The answer is held to a fixed form, up to 4,096 tokens, within 90 seconds. **Stop** ends it.
+- If the model says nothing was asked, nothing more happens.
+- If it names a macro, that macro is called at the end of the reply. It is written by its guide and waits under **Ask first**, and its card says:
+
+> The reply called no macro, so the model was asked again and chose it.
+
+- If it says no macro fits, a note shows under the reply (below).
+
+### Notes under a reply that made nothing
+
+When something was asked and nothing was made, the reply says why where its cards would be:
+
+> Nothing was made: none of your macros makes what was asked. Snapshot as macro, in the Forge Assistant's ⋯ menu on Txt2Img, Img2Img or WanGP, makes one.
+
+Make a macro of the kind you asked for.
+
+> Nothing was made: @<NAME> needs a picture, and your message carries none.
+
+The macro you named, or the pinned one, is an edit or a first frame to video. Attach, hold or name a picture.
+
+> Nothing was made: the reply called no macro, and asking the model whether it should have did not work (<REASON>).
+
+The check failed: "it took too long" or "the model failed". Ask again, or name the macro.
+
+> Nothing was made: the reply called no macro, and the model's answer to whether it should have could not be read.
+
+Ask again, or name the macro.
+
+## The bar in detail
+
+### Ask first
+
+- With **Ask first** on, a macro the model chose itself, a fixed prompt included, waits on its card with the state "Waiting for Run".
+- The card shows the draft prompt in a box you can change. A draft says: "A draft: Run writes it out by the macro's guide first. Change it and Run runs your words as they are." A fixed prompt says "A fixed prompt: it runs as it is." and its box cannot change.
+- **Run**, or Ctrl+Enter in the box, runs it.
+- **Not now** leaves it unrun. The model reads "[@NAME was not run]".
+- A macro you named, and the pinned one, never wait.
+- With a Batch count above 1, **Run** runs at the bar's count at that moment.
+
+### Pin
+
+- **Pin** is a list: **None**, then every macro as `@name`.
+- The pinned macro takes every message that names no macro, as if you had named it: it runs at once, never waiting for **Run**.
+- A message that names a macro, or an `@object.info` file, goes to that one instead.
+- If the pinned macro needs a picture and your message carries none, nothing is made, and the reply says so.
+
+### BBox
+
+- With **BBox** on, a Krea 2 macro that makes a new image or an image edit (Reference to image included), and a MOSS-Image macro that makes a new image, is called with a layout instead of plain words. MOSS-Image reads layouts for new pictures only.
+- The model writes the layout as one line: a description of the whole picture, what is behind, and a box for each person, thing or word that matters.
+- Each box has a label (object, character or text), what is in it, and four whole numbers from 0 to 1000: left and right across the picture, top and bottom down it. A text box also has the exact words to show. Boxes may overlap.
+- At most 12 boxes are kept. A description is kept up to 1,600 characters. A box with no area, or one that says nothing about what is in it, is left out.
+- Krea 2 is given its Spatial Layout, as Txt2Img's layout editor writes it. MOSS-Image is given its own layout prompt, the boxes in the picture's pixels.
+- For that run, Creative Mode, Spatial Layout and Neutralize are off, and so is Forge's "Remove Comments from Prompts".
+- The macro's literals and the `@wildcard` lines for `.before` and `.after` go into the layout's description, word for word.
+- A prompt that is not a layout runs as words, and the card says:
+
+> Its prompt was not a layout, so it ran as words.
+
+- A WanGP macro, and a MOSS-Image edit, are called with words as before.
+
+### Batch: size × count
+
+- **Batch** has two lists from 1 to 10: Batch size, the pictures made together (more VRAM), times Batch count, the runs made one after another. Up to 10 × 10.
+- It applies to Forge macros only. A WanGP macro makes one video a call.
+- For a macro whose prompt the model writes, a count above 1 makes that many runs of the call, on one card. Each run is one batch of the size. The first uses the model's prompt, and each run after it re-rolls the prompt. They run in turn.
+- For a fixed prompt, the count is Forge's own Batch count, run at once.
+- The card's head shows the batch, such as "4 × 2". Pointing at it says "Batch size × batch count: 8 pictures".
+- **Again** runs at the bar's batch as it is when pressed.
+- Under **Ask first**, **Run** runs at the bar's count at that moment. If a reply is being written when **Run** is pressed, the runs that could not be kept with the reply run as Forge's own Batch count on the first prompt.
+- **Cancel** on a run also ends the runs after it.
+- A batch's pictures are numbered in a row: `@image.5` to `@image.12`. A card with several pictures shows them as a grid of small copies.
+
+## The cards
+
+Each macro a reply calls has a card under the reply, in the room, the Forge Assistant's panel and the WanGP studio.
+
+### What a card shows
+
+- The head: `@name`, its model and kind ("Krea 2 · New image", "MOSS-Image · Reference to image · ImageStitch"), the batch, and its state.
+- The states: "Waiting for Run", "Queued", "Writing its prompt…", "Running…", "Done", "Failed", "Cancelled", "Not run", "Not started".
+- What it made: pictures, or a video that plays in the card. No words are written under them. Point at one to see its number, such as `@image.3`.
+- Notes: what changed, LoRAs added in this conversation, why it ran as it did, and its error.
+- The buttons for its state.
+
+The page asks for the cards every 2 seconds while they are on screen. A card for a job not found yet shows "Starting…" for three asks, then "No longer kept". At most 2,000 jobs are kept.
+
+### The buttons
+
+- **Run**: runs a card waiting for it.
+- **Not now**: leaves it unrun. The model is told so.
+- **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP is asked to stop that one task -- taken out of its queue if WanGP has not begun it, stopped where it is if WanGP is making it. Nothing else in WanGP's queue is touched.
+- **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's batch now, and keeps only the setting changes the macro still allows. With a count above 1, its prompt runs once more and the runs after it re-roll.
+- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation is set aside for that moment and read again after (see *Waiting lines*). The card says:
+
+> Its prompt was re-rolled: written again with a new seed.
+
+### Stopping
+
+While the model writes for the open thread -- its reply, the check and the description after it, or a card's prompt -- **Send** is the breaker:
+
+- **Stop** stops the reply, and presses **Cancel** on every card whose prompt is being written.
+- **Stop & send**, while the box holds words or a picture, does the same, then sends your message on the thread you typed it in.
+- **Stopping…** shows from the press until the model has stopped. If it has not stopped in 20 seconds, the button comes back:
+
+> The model has not stopped yet, so your message is still in the box. Press Stop & send again.
+
+> The model has not stopped yet. Press Stop again.
+
+- A message that cannot go yet, such as a picture still uploading, stays in the box:
+
+> The model stopped. Your message is still in the box: press Send when it is ready.
+
+- Enter never stops the model. It sends once the model has stopped.
+
+Every card being made or waiting has its queue's breaker beside **Cancel**: **Stop all images** on a Forge macro's card, **Stop all videos** on a WanGP macro's. It cancels every Conversation+ job of that queue, in every thread: the waiting ones first, so none starts as the running one stops, then the one writing its prompt or running. A card waiting for **Run** is left, and so is the other queue. Forge is interrupted only while it is making that job, never your own Generate; WanGP stops only that task. The line says how many were stopped, such as "Stopped 2 images.", or:
+
+> Nothing was waiting in the <QUEUE> queue.
+
+> The <QUEUE> queue could not be stopped.
+
+A run stopped before it made anything leaves a soft tile where its picture would have been, the shape that picture would have had, with a quiet stop mark. It says "Cancelled" only to a pointer resting on it; in a row of runs, "Run 2 · Cancelled".
+
+### Progress
+
+- A Forge run shows a bar and its share, such as "40% · about 12 s left", and Forge's live preview in the card (or in the run's place in the row).
+- A WanGP run shows its status: "In WanGP's queue", "WanGP is making it…" or WanGP's own stage. While WanGP makes it, the card shows the step, WanGP's own line, the share and the time: "Step 12 of 30 · Denoising · 40% · 0:42, about 1:03 left". The steps need Mini Paint NEO's bridge 1.22.0 or newer. An older bridge shows the status words alone.
+- While a re-roll writes its prompt, the card says "Re-rolling its prompt: setting the conversation aside, reading it up to this call…", then "Re-rolling its prompt: writing it again…".
+- A Forge run says "Running in Forge…", then "Keeping N pictures…" while it saves them.
+
+### Notes on a card
+
+- "Changed:" and the settings changed, such as "Changed: steps 40". The size and the seed are not among them.
+- The size and seed line: the size it made, its shape and its seed, such as "1344×768 · 16:9 · seed 2210483", or "seeds 2210483–2210486" for a batch. "(kept)" follows a seed the run kept rather than drew.
+- "LoRAs from this conversation:" and the LoRAs added by `@forge.lora`, such as "LoRAs from this conversation: realism.safetensors -0.5".
+- "Its prompt", or "Its fixed prompt", folded: the prompt as it ran.
+- A setting the model may not change, or a wrong value, is said at most three times a card:
+
+> @<NAME> does not let the model change <SETTING>: it ran as the macro has it.
+
+> <SETTING> is on or off, not <VALUE>.
+
+> <SETTING> is a number, not <VALUE>.
+
+> <SETTING> is a whole number, not <VALUE>.
+
+> <SETTING> <VALUE> is not <RANGE>.
+
+> <SETTING> <VALUE> is not one of its choices.
+
+> size is two numbers, as 1024x768, not <VALUE>.
+
+> size <W>x<H> is not <MIN> to <MAX> a side.
+
+> <SETTING> is the macro's own and does not change.
+
+The value is shown in quotes. A wrong value is followed by:
+
+> <SENTENCE> It ran as the macro has it.
+
+### Errors on a card
+
+A card that failed or did not start says why:
+
+> The reply reached its length limit before this call was finished, so it was not run. Raise Reply length in ⚙ Settings, then Retry the reply.
+
+The reply ran out of length inside its call, so the call never runs, and the card says "Not started". A call that closed before the limit runs.
+
+> The model reached its length limit (<TOKENS> tokens) while writing this prompt, so it was not run.
+
+The refine pass or **Re-roll prompt** ran out of length (4,096 tokens) before the prompt was whole.
+
+> @<NAME> needs a picture, and none was given or named.
+
+An edit or first frame to video with no picture. A call that names no picture is given the first picture of your latest message that carries one; if that message carried a video, it is given none.
+
+> There is no @image.<N> in this conversation.
+
+> No macro has made a picture in this conversation yet.
+
+The call named `@output.last` before any macro made a picture.
+
+> <REFERENCE> names no earlier call of this reply.
+
+> step <N> did not make its picture.
+
+A call used an earlier call's picture, and that call made none.
+
+> <REFERENCE> is no longer on disk.
+
+> <REFERENCE> could not be read.
+
+> The macro @<NAME> is gone.
+
+> There is no macro called @<NAME>.
+
+> No prompt was written for it.
+
+> Generate on <TAB> was not found when LLM Studio was built, so a macro cannot run there. Restart Forge.
+
+> Its settings could not be laid out for Generate (<ERROR>). Take its snapshot again: Macros…, Edit, Retake snapshot.
+
+> Its snapshot does not hold Generate's own settings: it was taken before Conversation+ could tell Forge's Generate from another extension's event on the same button. Take it again with the tab set up as you want it: Macros…, Edit, Retake snapshot.
+
+> On the Settings page, <SETTING> leaves ImageStitch's picture unread. Set it, then Macros…, Edit, Retake snapshot, so the macro keeps it.
+
+> Forge did not finish the picture.
+
+> Forge was restarted before it finished.
+
+> Mini Paint NEO's WanGP is not here, or is older than Conversation+ needs. Update Mini Paint NEO and start WanGP.
+
+> WanGP did not take the job.
+
+WanGP's own check may refuse the job in its own words instead.
+
+> WanGP did not make the video.
+
+> WanGP's queue no longer has the job.
+
+> WanGP had not finished after four hours.
+
+> WanGP finished without a file.
+
+### When a button is refused
+
+> That job is not waiting for Run.
+
+> That job has not finished.
+
+> That job is gone.
+
+> The reply that made it is gone.
+
+> A reply is being written in this conversation. Press again when it is done.
+
+> @<NAME> always runs the prompt it was given: there is no prompt to re-roll.
+
+> Its prompt could not be re-rolled: the reply that made it is gone.
+
+> Its prompt could not be re-rolled: the conversation could not be read.
+
+> Its prompt could not be re-rolled: the model wrote nothing.
+
+### Again's runs: the row and one at a time
+
+A card whose call ran more than once (**Again**, **Re-roll prompt**, a count) shows every run in one row, from the first.
+
+- **In view** sets how many pictures the row shows at once, from 1 to as many as fit at 72 pixels each, 3 to start. It is kept by this browser.
+- A scrubber on the row's side moves along it. A swipe or the wheel moves it too.
+- The run the card is on has a short bar under its tiles. A tap on a run's tile makes it the card's run.
+- A run that made nothing says "Nothing made". One not made yet says "Not yet made".
+- The row opens on the card's run and follows the run being made, with Forge's live preview in its place, until you move the row by hand. It then stays where you left it.
+- **▦** turns the card to one run at a time, and back. It lasts while the page lives. One at a time, the card shows "‹ Run 2 of 3 ›": **‹** and **›**, or a swipe, move between the runs.
+
+### The two saves
+
+Over each picture or video a card made:
+
+- **⬇ Download** saves it to the browser's downloads, as `macro-job-1.png` (the macro's name, the job and the picture's number). The button says "✓ Downloading".
+- It says **⬇ Folder** when Settings → **Model Chain: Gallery Quadrant** → **Where the top-left zone saves the picture** is **A folder on this machine**. It then saves into **That folder**, never over another file. The button says "✓ Saved".
+- **💾 Save** saves a picture the way Forge's Save button does, into Forge's Save folder. Pictures only.
+- On a tile of a batch, only the glyph shows.
+
+> The gallery's top-left zone saves to the browser's downloads (Settings → Model Chain: Gallery Quadrant). Reload the page if you changed it.
+
+> Forge's Save keeps pictures. Save a video with ⬇.
+
+> Forge's Save has no folder: Settings → Paths for saving names it.
+
+> It has not loaded yet, so there is nothing to download.
+
+> That is no longer here.
+
+Forge also saves every picture a Forge macro makes, as Generate does.
+
+### Full screen
+
+- Double tap a picture or a video to see it full screen: two taps within 300 milliseconds and 32 pixels. Double tap again, press **✕**, or press Escape to leave.
+- The ← and → keys (a remote's Left and Right), **‹** and **›** on the screen, or a swipe of 48 pixels move through every picture and video of the conversation, in order. The corner says where you are, such as "3 of 17".
+- On a video: a tap plays or pauses, Space or K plays or pauses, M mutes, and Shift with ← or → jumps five seconds. The bar has play, the time, a scrubber and the sound. The scrubber shows a near frame while held and lands exactly where let go.
+- **Hide controls** puts the video's bar away, and **Show controls** brings it back. The choice is kept by this browser.
+- Full screen stacks over focus mode's full screen and leaves only its own.
+
+### Hold to attach
+
+- Hold a picture or a video for half a second, or right-click it, to attach it to your next message. This works on a card, in the row of runs, in full screen and on a picture of yours. It gets an outline, and the line says:
+
+> <REFERENCE> is attached to your next message.
+
+- Hold it again to take it off:
+
+> <REFERENCE> is no longer attached to your next message.
+
+- It goes by its number, and the server sends its own copy.
+- Holding a video while pictures are attached, or a picture while a video is attached, asks first:
+
+> Replace what is already attached to this message?
+
+> Replace the video already attached to this message?
+
+- A ninth picture is refused:
+
+> A message carries at most 8 pictures.
+
+## Pictures and videos in your messages
+
+### Numbers
+
+- Every picture in a Conversation+ thread has a number, `@image.3`: yours and those a macro made, counted together. Videos are counted apart: `@video.2`.
+- Numbers start at 1 in each thread, and a picture keeps its number for the life of the thread.
+- A message of yours that carries pictures shows the model their numbers before its words, such as "[@image.3] [@image.4] your words".
+- A Conversation+ thread keeps each picture you send whole, for macros. The model is shown a copy of at most 640 pixels on its longest side.
+
+### Attaching
+
+A message carries up to 8 pictures, or one video alone.
+
+- The paperclip picks one or several pictures, or one video. A video opens the trimmer.
+- A hold on a picture or video in the chat attaches it (see *Hold to attach*).
+- A name attaches: `@image.3` in your words sends that picture with the message. Several names send several. A picture already attached by a hold is not sent twice.
+- A paste of pictures or a video attaches them (see *Pasting*).
+- The order is: uploads first, then holds, then pictures your words name, then pictures of your objects.
+- `@video.2` attaches that video only when the message carries nothing else and that is the first name in it. A video named after anything else is words alone.
+- Each attached picture has its own **✕** to take it off.
+- `@image` and `@video` names work in every thread. In a Conversation+ thread, a picture a macro made brings its prompt along (below).
+
+### The @ list of pictures and videos
+
+Typing `@media`, `@image` or `@video` opens a list of this thread's pictures and videos (`@image` lists pictures, `@video` videos, `@media` both).
+
+- The oldest is at the top and the newest at the bottom. It opens on the newest. It shows up to 40, the newest.
+- Typing digits after the dot, such as `@image.1`, narrows it to numbers that start with them.
+- **List** shows a row each with what it is. **Grid** shows pictures, with a scrubber down the side.
+- Each row shows its small copy (a video's first frame with ▶), its name, and "Your picture", "Your video" or "Made by @krea.cat". A video also shows its length and part, and "described" or "not shown yet".
+- A press or Enter adds one and keeps the list open, ticked. A second press takes it back out. ↑ and ↓ move, and Escape closes.
+- **Watch again** (**Again** in the grid) on a described video adds `.again` (see *Videos*).
+- **Video descriptions…** at the list's foot opens the description library. It is not shown under `@image`.
+- When there is nothing to list, it says "This conversation has no picture or video yet.", "This conversation has no picture yet.", "This conversation has no video yet." or "None with that number."
+
+In the room, `@` alone first lists your macros and `@output.last`; the pictures and videos are listed under `@image`, `@video` and `@media`, as above. The room's list shows up to 8 rows at a time.
+
+### A picture a macro made brings its prompt
+
+When a picture or video a macro made goes with your message (named, held or attached), the prompt the model wrote for it goes too: "[@image.3 was made by @krea.cat from this prompt: …]". It never includes the macro's literals. An edit that changes the picture takes that prompt with it, and a branch keeps it. Under your picture, a fold "Made by @krea.cat" holds that prompt.
+
+### When an attachment is refused
+
+> A message carries at most 8 pictures.
+
+> A video goes alone in its message: send the pictures in another one.
+
+> There is no <REFERENCE> in this conversation. Type @<KIND> to choose one.
+
+> <REFERENCE> is no longer on disk.
+
+> The model running has no vision projector, so the attached image cannot be sent to it. Choose one in Setup, or remove the image.
+
+> Attach this image again.
+
+The upload expired. Attach it again.
+
+> That picture is still being prepared.
+
+Wait for the upload to finish.
+
+> Write a message first.
+
+## Videos
+
+### Attaching a video and the trimmer
+
+- Attach a video with the paperclip, or paste it. A sheet titled "The part of the video to show the model" opens: the trimmer.
+- Choose the part the model sees: from 1 second to 1 minute. It starts on the first 20 seconds, or the whole of a shorter video.
+- Drag the two handles, or use the arrow keys on them. **Play the part** plays it (**Pause** stops it).
+- The cost line says what the part costs, such as "20 s · 40 frames · about 4,522 tokens of the conversation". For a model shown the frames as pictures, it says "frames as pictures".
+- **Use** (shown as "Use 20 s") cuts the clip and attaches it. **Cancel** drops it.
+- While it works, it says "Sending the video… 40%" and "Cutting the clip…".
+- An upload is up to 1 gigabyte. Up to 3 videos wait to be cut at once, the oldest dropped first. A video not cut, or a clip not sent, is kept for a day.
+- The clip is two frames a second, sized the way the model reads it.
+- In the WanGP studio, **Video…** offers the video WanGP's gallery shows.
+
+### Seen once, then described
+
+- The model is shown a video once: with the reply to the message that carried it (written, retried, continued or sent again).
+- Right after that reply, the model writes down what it saw, in your character's voice. The status line says:
+
+> Describing the video…
+
+It takes up to three minutes, and **Stop** ends it.
+- Every later prompt carries that description in the video's place, not the video.
+- A video is never part of a thread's "last picture" or "every picture".
+- A description belongs to a part of a video and a character. The same file, attached again, named from WanGP's folder or attached in another thread, is the same video. Another part of it is another video.
+- When you attach a video this character has already described, the description is sent in its place. The trimmer then says:
+
+> Already described by <CHARACTER>: what was written down is sent in the video's place.
+
+### Watching it again
+
+- **Watch it again** in the trimmer has the model watch the part again and write over what was written. The trimmer then says:
+
+> <CHARACTER> watches this part again, and writes down what it sees over what was written.
+
+- `@video.2.again` in a message does the same for a video of the thread.
+
+### What the character saw
+
+- Under the reply, a fold titled "What", the character's name and "saw" holds the description, with the part of the video, and "edited" once you changed it.
+- **Edit** opens it on the pop-over. **Delete** needs a second press within 4 seconds (**Delete? Press again**). A deleted description makes the model watch the video again the next time it is attached.
+- **Video descriptions…** opens the library, titled **Video descriptions**: every description, by character (**All characters** shows them all), with **Edit** and **Delete**. A description is kept up to 12,000 characters.
+
+### A video a macro made
+
+Naming a video a macro made, `@video.3`, sends its first 20 seconds as a clip. It is cut the first time it is named.
+
+### A model that cannot read video
+
+- A model that reads pictures but not video is sent the clip's frames as pictures: every frame of a clip of 10 seconds or less (two a second), and 20 spread evenly over a longer one.
+- On Windows, a clip goes as a video only once ffmpeg is installed: LLM Studio → **Setup** → **Advanced** → **Video** → **Install ffmpeg** (the button shows the download's size).
+- If the language model's server once fails to read a video, clips go as frames until Forge starts again.
+- A model shown no pictures at all is refused a video:
+
+> The model running has no vision projector, so a video cannot be sent to it. Choose one in Setup.
+
+The lines that say a clip goes as frames:
+
+> The model running reads pictures but not video, so a clip goes as its frames.
+
+> ffmpeg is not installed, so a clip goes as its frames. To send it as a video, install ffmpeg under LLM Studio → Setup → Advanced → Video.
+
+> ffmpeg is not on the PATH, so a clip goes as its frames.
+
+## Pasting into the box
+
+- Paste pictures or a video into the box of the room, the Forge Assistant's panel, the WanGP studio or LLM Studio's Conversation, as if you had attached them.
+- Pictures pasted must be PNG, JPEG or WebP.
+- Words pasted with them stay in the box, at the caret. A file's own name or path, pasted beside the file, does not.
+- A screenshot, or a picture copied from a page, is named by the time it was pasted, such as `pasted-143502.png`.
+- A video goes on its own and opens the trimmer. Pasted with pictures, only the video is taken:
+
+> A video goes alone in its message, so only the video was taken.
+
+- LLM Studio's own box takes one picture:
+
+> A message here takes one picture: the first one you pasted is attached.
+
+- Past 8 pictures:
+
+> A message carries at most 8 pictures.
+
+## @wildcard: a line of your wildcard files
+
+A wildcard is a `.txt` file in the Wildcards folder, `wildcards` in the extension's own folder, one choice a line. Its name is its place in the folder without `.txt`, such as `kangles` or `angles/kangles`.
+
+### In a message
+
+- `@wildcard.kangles` draws one line when the message is sent. The model reads it in its place, "[wildcard kangles: from a low angle]", and uses it in what it makes.
+- `@wildcard.kangles.before` puts a line in front of the prompt, and `@wildcard.kangles.after` after it. The model does not write these.
+- With **BBox** off, a Forge run is given the wildcard itself round the prompt, so Forge draws a new line for each picture. This needs **Fill __wildcards__ in prompts** on. With it off, the one line drawn at Send is used.
+- With **BBox** on, one line is drawn for the whole run. For a layout macro it goes into the layout's description.
+- A WanGP run is given the drawn line round its prompt.
+- **Re-roll prompt**, and each run of a count after the first, draws new lines. **Again** keeps the lines it had.
+- A message names up to 8 wildcards.
+- `@object.wildcard.colors.txt` is the same as `@wildcard.colors`: a line of that file where it stands.
+- Wildcards in a message work in Conversation+ threads only. Elsewhere the words are sent as typed.
+
+### The @ list for wildcards
+
+- `@wildcard.` lists your wildcard names. Typing more narrows the list. A name typed in full also offers its `.before` and `.after`.
+- **Wildcards…** at its foot opens the Wildcards manager. With no files, its line says "Your Wildcards folder has no files yet: add one".
+
+### When it is refused
+
+> The Wildcards folder has no lines for "<WILDCARD>".
+
+The file is missing or has no lines. With several missing, the sentence lists up to three. Check the name: it is the file's place in the folder, without `.txt`.
+
+### The Wildcards folder and its manager
+
+- Settings → **Model Chain: Wildcards** → **Fill __wildcards__ in prompts** (on to start) draws `__name__` in every prompt Forge makes, one line a picture from the picture's own seed, as Dynamic Prompts did. Lines starting with `#` and blank lines are skipped.
+- A name is a pattern: `__colors*__` draws from every file it matches. A name no file matches is looked for in every folder. A wildcard with no lines stays as written. Only `__name__` is read; other Dynamic Prompts syntax is left as written.
+- The manager opens from the Settings section and from **Wildcards…**. Its sheet is titled **Wildcards**.
+- **New** makes an empty file (name it, then **Make it**). **Upload** adds `.txt` files from this device: up to 200 files and 16 megabytes. **Import from Dynamic Prompts** copies that extension's wildcard files, never over a file here. **Refresh** reads the folder again.
+- Choose a file to see its lines. **Save** saves it (Ctrl+Enter). **Rename** renames it or moves it into a folder. **Delete** asks a second press within 4 seconds (**Press again to delete**).
+- **Try** draws a prompt with a `__wildcard__` for up to 10 pictures, picture i from the **Seed** plus i (an empty seed is random). **Pictures** sets how many.
+- A file over 2 megabytes is drawn from but not shown.
+
+## @object: a file of your objects folder
+
+An object is a file in your objects folder: words, a picture or a video. Naming it hands it to the model for that one message.
+
+### The folder and the settings
+
+Settings → **Model Chain: Objects**:
+
+- **Objects folder**: empty is `objects` in the extension's own folder. A relative path is taken inside the extension's folder.
+- **Text files**, **Pictures** and **Videos**: each kind can be switched off. All are on to start.
+- **Most of the context window one message's objects may take (%)**: from 5 to 90, in steps of 5. It starts at 25.
+
+The folder is read up to 8 folders deep and 5,000 files. Hidden files are left out.
+
+- Text files: `.txt`, `.md`, `.json`, `.csv`, code and the like, up to 8 megabytes each.
+- Pictures: `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`.
+- Videos: `.mp4`, `.webm`, `.mkv`, `.mov`, `.avi`, `.m4v`, `.gif`.
+
+### In a message
+
+- Name a file by its whole name after `@object.`: `@object.manual.txt`, or `@object.cars/cary.png` in a folder. Case is ignored. A name ends at a space, at a mark such as a comma, or at a sentence's full stop.
+- A name with spaces is matched as the longest file name your words begin with.
+- Where the name stands in your message says what it is for. "Compare `@object.manual.txt` with this" reads differently from "Write a manual like `@object.manual.txt`".
+- A text file is read as words. A picture is shown, numbered as one of the thread's pictures. A video is shown as its first 20 seconds.
+- An object goes with that one message, for its reply. Later messages carry only a line saying it was shown. Name it again to show it again.
+- A message names up to 8 objects.
+- The model never sees a list of your objects and cannot search, open or read one again. It asks you to name it.
+- `@object.` lists your files, each with a small copy for a picture. `@object.` alone, or `@object.info` with no file after it, is an unfinished name, and the model asks which file you meant.
+- Objects work in Conversation+ threads.
+
+### @object.info: a picture's or video's settings as a macro
+
+- `@object.info.cars/cary.png` shows the model the picture and hands it the settings the picture was made with, as a macro for this thread. The model may call that macro: with a new prompt, with the picture's own prompt (its wildcards drawn again), or with another picture you give it.
+- It makes something like the original, never the same: each run has a new seed.
+- A Forge picture's settings are read from its infotext, as Send to txt2img reads them. It becomes a Txt2Img macro, or an Img2Img one when the settings have a denoising strength and no Hires fix. A Txt2Img one can take a picture you give it as an ImageStitch reference.
+- A WanGP video or picture's settings are read by Mini Paint NEO with WanGP's own reader. That needs Mini Paint NEO's bridge 1.23.0 or newer.
+- The checkpoint, VAE/TE modules and LoRAs it names must be here. A message naming one that is missing is refused. A macro of it that later finds one gone fails at its run.
+- `@object.info.` lists the folder's pictures and videos.
+
+### When an object is refused
+
+The message stays in its box.
+
+> The objects folder is not there: choose it in Settings -> Model Chain: Objects.
+
+> There is no object named <NAME> in the objects folder. Type @object. to choose one.
+
+> <NAME> is not a text file, a picture or a video, which are what an object can be.
+
+> <KIND> are switched off for objects, so <NAME> cannot be read. Settings -> Model Chain: Objects.
+
+KIND is Text files, Pictures or Videos.
+
+> The model running sees no pictures, so <NAME> cannot be shown to it. Choose one with a vision projector in Setup, or name a text object.
+
+> A message names at most <N> objects.
+
+> <NAME> is <SIZE> MB, more than the <LIMIT> MB a text object may be.
+
+> <NAME> is not plain text, so it cannot be read as words.
+
+> <NAME> is not a picture this machine can open.
+
+> <NAME> is not a video this machine can read<WHY>.
+
+> <NAME> could not be read.
+
+> These objects come to about <TOTAL> tokens, more than the <SHARE>% of the context window (<ALLOWED> of <CONTEXT> tokens) one message's objects may take: <SIZES>. Raise the share in Settings -> Model Chain: Objects, or name fewer.
+
+> The objects this message names could not be read; the log says why.
+
+For `@object.info`:
+
+> @object.info reads the settings a picture or a video was made with, and <NAME> is a text file.
+
+> <NAME> holds no settings it was made with, so @object.info cannot make a macro of it.
+
+> The settings of <NAME> could not be read.
+
+> Macros are made of MOSS-Image or Krea 2, and <NAME> was made with neither.
+
+> Macros are made of MiniMax H3, LTX 2.3 or LTX 2.5 in WanGP, and <NAME> was made with another model.
+
+> A video's settings are read by Mini Paint NEO with WanGP, updated to read them; it is not here, or it is older.
+
+> <NAME> does not say which checkpoint made it, so its settings cannot be run.
+
+> Forge's checkpoints could not be read.
+
+> <NAME> was made with the checkpoint <CHECKPOINT>, which this Forge does not have.
+
+> <NAME> was made with the VAE/TE module <MODULE>, which this Forge does not have.
+
+> <NAME> was made with the LoRA <LORA>, which this Forge does not have<WHEN>.
+
+> Generate on <TAB> was not found when LLM Studio was built, so a picture's settings cannot be run. Restart Forge.
+
+In these sentences a file's name is shown in double quotes. With several LoRAs missing, the sentence names up to four, then "and N more". WHEN is empty at Send. At a run, for a file whose checkpoint, module or LoRA has gone since, these sentences end in "does not have now."
+
+## @object.info.attach: settings of a picture you attached
+
+A picture made in Forge keeps its settings inside it, and so does a WanGP picture or video. Attach one, and its settings are read as it arrives. They are kept once, and this is their only copy.
+
+- `@object.info.attach.` lists what you attached in this thread, newest first, each with a small copy and "Its Forge settings, as a macro for this conversation", "Its WanGP settings, as a macro for this conversation", "Holds no settings" or "Still uploading".
+- `@object.info.attach.photo.png` hands the model those settings as a macro for this thread, as `@object.info` does for a file of your folder.
+- A name with a space goes in quotes before its extension: `@object.info.attach."my photo".png`.
+- Ask about them in plain words: "show me the prompt from `@object.info.attach.photo.png`".
+- Naming it never sends the picture again. One attached to this message goes with it once. One attached earlier is named by its number.
+- Only what you attached in this thread is listed, never a reply's pictures.
+
+> Name the attachment after @object.info.attach. -- type @object.info.attach. to list this thread's.
+
+> Nothing named <NAME> is attached in this thread. Type @object.info.attach. to choose one.
+
+> <NAME> holds no settings it was made with, so @object.info.attach cannot read any.
+
+The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
+
+## @forge.lora: a Forge LoRA added to a macro
+
+`@forge.lora.` adds one of Forge's LoRAs to a Krea 2 or MOSS-Image macro for this conversation.
+
+### How to write it
+
+- `@krea.photo @forge.lora.realism.safetensors @-0.5`: the macro, the LoRA, then its strength after an `@`.
+- The name is the file's name with its extension. Its name without the extension, its alias, or the start of a name only one LoRA has also work. Case is ignored, and a folder in front is ignored.
+- A name with a space goes in quotes before its extension: `@forge.lora."photo real".safetensors`.
+- The strength is from -10 to 10: `@0.8`, `@-0.5`, or with spaces, `@forge.lora.detail.safetensors @ 0.8`. Without one, the LoRA's card's Preferred weight is used, else 0.5.
+- A message adds up to 12 LoRAs.
+- `@forge.lora.` lists Forge's LoRAs with their pictures, folders, the model each is for, and the strength it is added at. Typing more narrows it, as the extra networks' search does. The list shows up to 24 at a time.
+
+### Which macro it goes to
+
+- The macros the message names. Else the pinned Forge macro. Else the last Forge macro this thread ran.
+- It adds the LoRA, or changes the strength of one the macro already has.
+- It stays for this thread until a message names the macro again. That message starts the macro's list again, with only its own LoRAs.
+- Every run of the macro in this thread uses it. The card says "LoRAs from this conversation: …".
+- The model reads a line in its place, such as "[LoRA realism.safetensors at -0.5, added to @krea.photo for this conversation]". It is told never to write a LoRA in a call or a prompt.
+- A LoRA for another model is refused. A LoRA's model is read from its card's SD version, the UI Preset folders that hold it, its metadata, LoRA Details' library and its tensors. A LoRA nothing names is let through.
+
+### When it is refused
+
+> Choose a LoRA after @forge.lora. -- type @forge.lora. to list Forge's LoRAs.
+
+> Forge has no LoRA named <NAME>. Type @forge.lora. to choose one.
+
+> <FILE>: a LoRA's strength is from <MIN> to <MAX>.
+
+MIN is -10 and MAX is 10.
+
+> A message adds at most <N> LoRAs.
+
+> <FILE> is <WHAT>, and @<NAME> makes its pictures with <FAMILY>, which cannot load it.
+
+WHAT says which model the LoRA is for, such as "a Krea 2 LoRA".
+
+> @forge.lora adds a LoRA to a Forge macro, and @<NAME> makes its videos in WanGP: name a Krea 2 or MOSS-Image macro for it.
+
+> Name the macro the LoRA is for, such as @krea.photo: this thread has run no Forge macro yet.
+
+> Forge's LoRAs could not be read, so @forge.lora cannot add one.
+
+> The LoRAs this message adds could not be read; the log says why.
+
+## @NAME.update: saving a run into a macro
+
+- Send `@krea.photo.update` alone to save that macro's last run in this thread into the macro. It saves:
+  - the size the call asked for, as the macro's **Size**;
+  - a Forge macro's LoRAs: the ones the run used, those this thread added included;
+  - every other setting the call changed, shown in the macro's **Settings** with "(saved)" after it;
+  - the seed, only when the call asked for one: the seed the run used, or, after `seed="new"`, a new seed each run.
+- If a Forge macro has not run here, the LoRAs this thread added to it are saved instead.
+- A WanGP macro is saved the same way. Its LoRAs stay as they are: `@forge.lora` adds Forge LoRAs.
+- Every later run uses what was saved, under what a call changes. **Retake snapshot** clears it.
+- Nothing goes to the model. The status line says what the macro keeps now, such as "@krea.photo keeps 1344x768, steps 40, seed 2210483 and 2 LoRAs now", its LoRAs listed with their strengths.
+- The thread's additions to that macro are spent. The next run is the macro as saved.
+- Several can go together: `@krea.photo.update, @moss.image.update`. Only spaces, commas, semicolons and full stops may stand between them.
+- Typing `@krea.photo.` in the room offers its `.update` row, for every macro.
+- A name that is no macro's, such as `@weather.update`, is words, sent to the model as typed.
+
+> @<NAME>.update saves the macro's last run into it and sends nothing to the model: send it alone in its message.
+
+> @<NAME>'s last run here used its own settings, so there is nothing to save.
+
+> @<NAME> has not run in this conversation and has no LoRAs from it, so there is nothing to save.
+
+The same for a WanGP macro ends "has not run in this conversation, so there is nothing to save."
+
+> @<NAME>'s last run used <N> LoRAs, and a macro keeps at most <MOST>.
+
+> @<NAME> is a macro of a file's settings, for this conversation alone: it cannot be saved.
+
+## Threads and messages
+
+### Threads…
+
+**Threads…** opens a sheet titled **Threads** with the character's Conversation+ threads.
+
+- Starred threads come first, then the newest. A box at the top, "Find a thread by its title", keeps the threads whose title holds every word typed.
+- Each row: a star, the title, when it changed ("Changed today 14:05", "yesterday", "3 Dec", "3 Dec 2025"), **Open now** on the one the room is on, **Rename** and **Delete**.
+- Tap a title to open that thread in the room.
+- The star keeps a thread at the top. Tap it again to take the star off.
+- **Rename** changes the title in place. Enter, Ctrl+Enter or **Save** saves it. Escape or **Cancel** keeps the old title. Then:
+
+> Renamed to “<TITLE>”.
+
+- **Delete** needs a second press within 3 seconds (**Delete? Press again**). Then:
+
+> “<TITLE>” is deleted.
+
+Deleting the thread the room is on goes to the next thread, else the one before, else a new thread.
+- **Done** closes it. With no threads it says "No Conversation+ threads yet. New thread starts one.". With no match, "No thread's title holds those words."
+
+> This thread was renamed. Look again before deleting it.
+
+> That thread could not be read just now, so its title was not changed. Try again.
+
+> That thread could not be read just now, so it was not deleted. Try again.
+
+### A tapped message's buttons
+
+Tap a message to show its buttons:
+
+- On a reply: **Retry**, **Continue**, **Branch**, **New thread**, **Copy**, **Delete**, **Delete from here**.
+- On your message: **Edit**, **Branch**, **New thread**, **Copy**, **Delete**, **Delete from here**.
+
+What each does:
+
+- **Retry** writes the newest reply again in its place. The old version stays behind **‹** and **›** under it ("1 / 2"). On an earlier reply, Retry writes it again in a branch. A reply written again runs its macros again.
+- **Continue** carries the reply on. An earlier reply is carried on in a branch.
+- **Branch** makes a new thread of everything up to and including this message, and the room goes there.
+- **New thread** starts a new Conversation+ thread.
+- **Copy** copies the reply or your message.
+- **Delete** deletes this message. **Delete from here** deletes it and every message after it. Both need a second press within 3 seconds: "Delete? Press again", or with a count, such as "Delete 3? Press again".
+
+The room says where it went:
+
+> A branch of the thread, from that message.
+
+> Carried on in a branch of its own.
+
+> Written again in a branch of its own.
+
+> Your edited message, in a branch of its own.
+
+> Deleted.
+
+### Edit makes a branch
+
+**Edit** on your message opens the editor titled **Edit your message**, with this note:
+
+> Editing makes a branch: a new thread with everything before this message, your message with these words, and a new reply. This thread stays as it is.
+
+- **Branch and send** makes the branch: everything before the message, the message with its new words and its own pictures, and a new reply. The room goes there.
+- **Cancel** keeps everything as it was.
+- An edit adding `@forge.lora` reads its LoRAs as a new message would.
+
+> Your message needs words or a picture.
+
+> These are the words it has. Change them, or press Cancel.
+
+> That thread is not on screen any more.
+
+> The message editor is not loaded. Reload the page to edit.
+
+### When an action is refused
+
+> This conversation changed in another window. Your draft is safe.
+
+> Reply in progress. Stop it before changing this conversation.
+
+> That message is not there any more.
+
+> There is no reply to regenerate.
+
+> There is no reply to continue.
+
+> There is nothing to carry on from.
+
+## The Gallery
+
+**Gallery** opens a sheet titled **Gallery** with every picture and video of the character's Conversation+ threads, a thread at a time.
+
+- Threads come newest first. Each group shows the thread's title ("Untitled thread" when it has none), how many pictures and videos it has, and **Open thread**, which goes to that thread in the room.
+- **Per row** sets how many show in a row, from 1 to 10, 4 to start. It is kept by this browser.
+- A tile is a small copy. A video a macro made shows its first frame and ▶: tap it to play it in its tile, and tap again to pause. A video you attached shows **Clip** and its first frame. It is kept as frames for the model and does not play.
+- Tap a picture, or double tap anything, for full screen. It moves through the whole Gallery. Escape leaves full screen, and the Gallery stays.
+- A thread shows up to 400 pictures and videos, its newest.
+- **Done** closes it. With nothing to show:
+
+> No pictures or videos yet. What your macros make, and the pictures you send, show here, a thread at a time.
+
+## Reading size
+
+- Settings → **Model Chain: Forge Assistant** sets the Conversation tab, Conversation+ and the panel alike:
+  - **Conversation column width**: narrow (640 pixels), medium (820, to start), wide (1040) or full. The panel ignores it.
+  - **Message bubble width (%)**: from 60 to 100, in steps of 5, 75 to start. Below 480 pixels wide, at least 90 is used.
+  - **Conversation text size (px)**: 0 uses the theme's size, and 14 to 22 set it.
+  - **Conversation density**: comfortable (to start) or compact, less room between and inside messages.
+- **Aa**, beside the paperclip, opens two sliders for the room alone: **Messages** and **Typing**, each from 12 to 40 pixels, and **Reset**. They are kept by this browser.
+
+## Waiting lines
+
+The status line under the conversation:
+
+> Starting…
+
+The reply was accepted.
+
+> Waiting for its turn…
+
+Something else holds the language model or the card first.
+
+> Preparing model…
+
+The language model is being made ready for the reply.
+
+> Preparing…
+
+The model was already running, and the reply is about to start.
+
+> Loading <MODEL> onto <CARD>…
+
+The model is being started. This can take a minute.
+
+> Restoring this conversation's saved cache…
+
+The conversation's memory is read back from disk, so it does not have to be read again.
+
+> Reading the conversation…
+
+The model reads a long prompt. It shows how far, such as 45% of 26,000 tokens and the time left.
+
+> Waiting for the cache update…
+
+The conversation's memory is brought up to date first, such as after a change of emotion.
+
+> Updating cache…
+
+The quiet line while that update reads, with a thin bar.
+
+> Thinking…
+
+A thinking model is thinking.
+
+> Writing…
+
+The model writes its reply.
+
+> Saving…
+
+> Checking whether to make something…
+
+The reply called no macro, and the model is asked once more (see *The check*).
+
+> Describing the video…
+
+The model writes down what it saw in a video.
+
+> Bringing the conversation back after the re-roll…
+
+A re-roll read the conversation only up to the call it wrote again, so the rest is read again now.
+
+> Waiting for the conversation to come back after the re-roll…
+
+A message sent meanwhile waits for that.
+
+At the end of a reply, the line may say:
+
+> Reply complete.
+
+> Stopped.
+
+> That did not work.
+
+> Response not saved.
+
+> Reply interrupted by server restart.
+
+> The reply failed: <REASON>
+
+The reply did not finish, and the reason follows. While your last message has no reply, **Send again** stands at the end of the line. After a reload the line says:
+
+> Your last message has no reply.
+
+On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: setting the conversation aside, reading it up to this call…", "Re-rolling its prompt: writing it again…", "Running in Forge…", "In WanGP's queue", "WanGP is making it…" and "Stopping…".
+
+## How the features combine
+
+### Naming, pinning and Ask first
+
+- A message that names a macro goes to that macro, not to the pin. Naming two macros runs both, in the order the reply calls them.
+- A message that names an `@object.info` file goes to that file's macro, not to the pin.
+- **Ask first** holds only what the model chose. A named macro and the pinned one run at once. A macro the check chose waits.
+
+### LoRAs
+
+- `@forge.lora` with no macro named goes to the pinned Forge macro, else to the last Forge macro the thread ran.
+- With two Forge macros named, a LoRA goes to each one whose model can load it. A WanGP macro named beside them is left out. With only a WanGP macro named, it is refused.
+- An `@object.info` macro named in the same message takes the LoRA too.
+- After a run, `@krea.photo.update` sent alone keeps the LoRAs that ran in the macro.
+
+### BBox, wildcards and literals
+
+- BBox on, `@wildcard.kangles.before`: one line a run goes into the front of the layout's description.
+- BBox on, a bare `@wildcard.kangles`: the model reads the line and may write it into its layout.
+- BBox off, `@wildcard.kangles.before`: Forge draws a new line for every picture of a batch.
+- With BBox on, the macro's literals go into the layout's description, word for word.
+
+### Batch, Count, Again and Re-roll prompt
+
+- Count above 1 with a model-written prompt: the runs go on one card. The first uses the reply's prompt, and each later run re-rolls it, with new wildcard lines and, with BBox on, a new layout.
+- Count with a fixed prompt: Forge's own Batch count, at once, with one prompt.
+- Count under **Ask first**: **Run** runs at the bar's count at that moment.
+- Count with a WanGP macro: nothing changes. WanGP makes one video a call.
+- **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed.
+- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for or the macro keeps, else a new one.
+
+### Pictures, videos and objects
+
+- One message carries up to 8 pictures from uploads, holds, names and picture objects together.
+- A video goes alone, and a video object counts as a video.
+- A picture object is numbered with the thread's pictures, so a call can name it.
+- A call names its picture with `picture=`, or `first=` and `last=` for a video. A call that names none takes the first picture of your latest message that carries one.
+
+### Threads
+
+- **Edit** makes a branch, and the calls of its new reply run there.
+- **Retry** runs the reply's macros again.
+- A branch keeps the thread's bar settings, its picture numbers and its macros of objects.
+
+## Learn's conversation
+
+**Ask about this**, at the foot of **Learn**, opens a conversation with the character the room is talking to, about Conversation+ alone. The character answers from this reference.
+
+- There is one for each character, and no list of threads shows it.
+- It makes nothing. No macro runs in it, and an `@` name in it is a word to talk about: `@krea.portrait`, `@image.3` or `@object.manual.txt` there runs, attaches and reads nothing.
+- Your macros are listed after this reference, by name, so a question about one of yours can be answered.
+- It takes words only. A picture or a video, attached or pasted, is refused:
+
+> Learn's conversation takes words only. Ask in words, or go back to your thread to send a picture or a video.
+
+- **‹ Back to** and the thread's title returns to the thread **Ask about this** was pressed on.
+- **Start over** deletes every message of it, after a second press within 3 seconds ("Start over? Press again"). It says "Started over.".
+- A tapped message offers **Retry** and **Continue** on the newest reply, and **Copy**, **Delete** and **Delete from here** on every message. It is never deleted, and it never branches:
+
+> Learn's conversation is emptied with Start over, not deleted.
+
+> Learn's conversation does not branch. Ask again here instead.
+
+- A question is refused when this reference, your macros, the question and room for the answer do not fit the model's context:
+
+> Learn's guide and your question need about <N> tokens, and the model is running with <CONTEXT>. Give it a larger context in Setup, then ask again.
+
+- It runs only while LLM Studio's model is set to run on the NVIDIA card with the most memory, in Setup → **Run on**: on the user's machine the RTX 5090. Anywhere else **Ask about this** is greyed, and a question is refused at Send, before anything loads:
+
+> Learn runs only on the <CARD>, so it never loads anywhere slower. LLM Studio's model is set to run on <HERE>: move it there in Setup → Run on, then ask again.
+
+> Learn runs only on an NVIDIA card, so it never loads anywhere slower, and LLM Studio has none to run on here.
+
+- It is never saved to disk. When you go back to your thread, the language model's server picks it up from the copy it keeps in system RAM, so neither conversation is read again whole.
+
+## Troubleshooting
+
+### Nothing was made
+
+- The thread must be a Conversation+ thread. Send from the room, name a macro, or turn it on with **⋯** → **Conversation+** in the Forge Assistant's panel.
+- Look for a note under the reply, and for a card that says "Waiting for Run".
+- A reply that only says it is making something wrote no call. Name the macro to be sure it runs: `@krea.portrait a fox`.
+
+### An edit or a video from a frame did nothing
+
+It needs a picture: attach, hold or name one, such as `@image.3`.
+
+### The reference picture was ignored
+
+Turn on the model's reference setting on the Settings page, then use **Macros…** → **Edit** → **Retake snapshot**.
+
+### A Forge macro fails at once
+
+For "Its settings could not be laid out for Generate" or "Its snapshot does not hold Generate's own settings", set the tab up as you want it, then use **Macros…** → **Edit** → **Retake snapshot**.
+
+### A WanGP macro will not save or run
+
+WanGP must be running, on MiniMax H3, LTX 2.3 or LTX 2.5, with that model downloaded, and Mini Paint NEO must be up to date. WanGP may refuse a job in its own words.
+
+### A video card shows no steps, or a LoRA schedule ran as one strength
+
+Both need Mini Paint NEO's newer bridge, 1.22.0 or later for the steps. Update Mini Paint NEO, reinstall its bridge, and restart WanGP.
+
+### The model changed a setting, or the seed changes every run
+
+The model changes only ticked settings, and only when asked: size and seed are ticked at first. Untick a setting in the macro's **Settings** to keep it as the macro has it. Every run draws a new seed. To keep one, ask for it -- "same seed", "the seed of @image.3", "seed 1234" -- or send `@NAME.update` after the run to save it into the macro.
+
+### The picture is not the size I asked for
+
+The model chooses among the macro's ticked sizes, and a size its generator cannot make runs at the nearest one it can: the card says so. Tick more sizes in **Sizes it may choose**, or give the size in numbers. A WanGP macro that offers no sizes needs Mini Paint NEO's bridge 1.24.0 and **Retake snapshot**.
+
+### The count did not re-roll
+
+Count re-rolls only a Forge macro whose prompt the model writes. A fixed prompt uses Forge's own Batch count, and WanGP makes one video a call.
+
+### BBox did nothing
+
+BBox applies to Krea 2 new image and image edit macros, and to MOSS-Image new image macros. A prompt that was not a layout ran as words, and its card says so.
+
+### The model does not see my picture or video
+
+Choose a model with a vision projector in LLM Studio → **Setup**. A video it cannot read as video goes as frames.
+
+### The folder save goes to the downloads
+
+Set **Where the top-left zone saves the picture** to **A folder on this machine**, fill in **That folder**, and reload the page.
+
+### A thread is missing from LLM Studio's Conversation
+
+It is a Conversation+ thread, listed in the room. Turn it off with **⋯** → **Conversation+** in the panel to list it there again.
+
+### A card says "No longer kept"
+
+Its record is gone: at most 2,000 jobs are kept. What it made may still be in the conversation, by its number.
+
+## Questions and answers
+
+### What do I need before my first picture?
+
+A model loaded in LLM Studio, and one macro. Set Txt2Img up with Krea 2 or MOSS-Image, choose **Snapshot as macro** in the Forge Assistant's **⋯** menu, name it, and press **Save macro**. Then press **New thread** in the room and ask.
+
+### How do I make sure a particular macro runs?
+
+Name it, such as `@krea.portrait`, or **Pin** it.
+
+### What is the difference between Again and Re-roll prompt?
+
+**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, if it asked for one.
+
+### Can I change a prompt before it runs?
+
+Yes, with **Ask first** on, for a macro the model chose. Change the box and press **Run**: your words run as they are.
+
+### Does the model see the literals?
+
+No. They are put round the prompt after the model writes it.
+
+### Can a macro change its checkpoint?
+
+No. The model and the VAE/TE are the macro's own. Make another macro for another checkpoint.
+
+### How do I make a video from a picture?
+
+Make a WanGP macro of kind First frame to video. Then send the picture with a message that names the macro.
+
+### Why is my video described rather than shown?
+
+The model watches a video once, and then its description stands in for it. `@video.2.again` or **Watch it again** shows it again.
+
+### How do I add a LoRA just for this chat, and keep it?
+
+`@krea.photo @forge.lora.realism.safetensors @0.8` adds it until the macro is named again. To keep it in the macro, send `@krea.photo.update` alone after a run.
+
+### Can the model look through my objects folder?
+
+No. It sees only the files you name, for that one message.
+
+### What happens to pictures when I delete a macro?
+
+Replies that called it keep what it made.
+
+### What happens when I edit a message?
+
+A branch is made with your new words and a new reply. The old thread stays as it is.
+
+### Where are my pictures?
+
+In the conversation, numbered in the order they came, such as `@image.3`. Forge also saves a Forge macro's pictures, as Generate does. **⬇ Download** and **💾 Save** keep a copy somewhere else.
+
+### Can I stop a running macro?
+
+Yes, with **Cancel** on its card, or every one of its queue with **Stop all images** or **Stop all videos**. WanGP stops only that task, never another of its queue.

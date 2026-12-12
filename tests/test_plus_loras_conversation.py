@@ -184,8 +184,8 @@ class TestRefusedAtSend:
         model = Model(monkeypatch)
         outcome = submitted(plus, "@krea.photo.update and make another")
         assert outcome["ok"] is False
-        assert outcome["error"]["message"] == ("@krea.photo.update saves the LoRAs of the macro's "
-                                               "last run into it and sends nothing to the model: "
+        assert outcome["error"]["message"] == ("@krea.photo.update saves the macro's last run "
+                                               "into it and sends nothing to the model: "
                                                "send it alone in its message.")
         send(plus, "the @weather.update is sunny")
         assert model.last_user() == "the @weather.update is sunny"
@@ -285,6 +285,6 @@ class TestAnEditedMessage:
                                           payload={"text": "@krea.photo.update and a dog"},
                                           operation_id="op-2"))
         assert outcome["ok"] is False
-        assert outcome["error"]["message"] == ("@krea.photo.update saves the LoRAs of the macro's "
-                                               "last run into it and sends nothing to the model: "
+        assert outcome["error"]["message"] == ("@krea.photo.update saves the macro's last run "
+                                               "into it and sends nothing to the model: "
                                                "send it alone in its message.")

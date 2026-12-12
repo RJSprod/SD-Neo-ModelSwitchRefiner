@@ -141,6 +141,20 @@
     // defaults to single and i dont like that"): ▦ turns a card to one run at a time,
     // and back, for as long as the page lives.
     const ROW_FIRST = true;
+    // A card's lone picture or video -- and the tile a run stopped before it made anything
+    // leaves -- as tall as a picture of the row of runs would be at the card's width
+    // (2026-12-12: "I want that size to be in sync with the size of media that appears in
+    // the gallery view. Height-wise, with fixed aspect ratio, just scale it"): every
+    // place's cards, the room's, the panel's and the studio's, sized again together when
+    // In view changes, in a row or on Settings (`setInView`).
+    const EVERY_CARDS = new Set();
+    // Under this many pixels tall, a lone picture's two saves are their glyphs alone, as a
+    // tile of the row's are: a pill's words would cover what is under them.
+    const COMPACT_TILE = 240;
+    // Stop & send (2026-12-12: "stop and send nothing, or stop and send something if there
+    // is text inside of the user input field"): how long the room waits for the model to
+    // stop before it gives the button back and leaves the message in its box.
+    const STOP_SEND_MS = 20000;
     // A scroll of the row this soon after the reader's hand was on it is the reader's own
     // -- and so is the next, so a fling stays theirs for as long as it goes on.
     const ROW_HAND_MS = 400;
@@ -713,16 +727,18 @@
             detail: [macro.label, [macro.family_label, macro.kind_label].filter(Boolean).join(" · ")]
                 .filter(Boolean).join(" — "),
         }));
-        // "@krea.photo." goes on to ".update": the LoRAs its last run in this thread used,
-        // saved into it (2026-12-11: "If i type "@krea.photo.update" that should update the
-        // macro to the last run"). A Forge macro's alone: WanGP's take no @forge.lora.
+        // "@krea.photo." goes on to ".update": what its last run in this thread used, saved
+        // into it (2026-12-11: "If i type "@krea.photo.update" that should update the macro
+        // to the last run"; 2026-12-12: "all of the settings should be capable of being
+        // recorded as default by .update") -- its size, its LoRAs, the settings the call
+        // changed and a seed it fixed. Every macro's, WanGP's too.
         const dot = wanted.lastIndexOf(".");
         if (dot > 0 && UPDATE_WORD.indexOf(wanted.slice(dot + 1)) === 0) {
             const base = wanted.slice(0, dot);
             const macro = (macros || []).find((one) => String(one.name || "") === base);
-            if (macro && (macro.target === "txt2img" || macro.target === "img2img")) {
+            if (macro) {
                 rows.unshift({name: base + "." + UPDATE_WORD, kind: "macro-update",
-                              detail: "Save the LoRAs of its last run here into it, and send nothing"});
+                              detail: "Save its last run here into it, and send nothing"});
             }
         }
         (references || []).forEach((reference) => {
@@ -1918,6 +1934,11 @@
         // Your pictures on your messages, as drawn: each figure's name, so the one
         // attached to the next message is marked (`markAttached`).
         this.figures = new Map();
+        // The cards drawn, watched for a change of width: a card's lone picture is as
+        // tall as a picture of its row of runs would be (`fitCardMedia`).
+        this.mediaWatch = null;
+        this.watched = new Set();
+        EVERY_CARDS.add(this);
     }
 
     Cards.prototype.ask = function (name) {
@@ -2084,6 +2105,13 @@
         this.strips.forEach(dropStrip);
         this.strips = new Map();
         this.figures = new Map();
+        if (this.mediaWatch) {
+            try {
+                this.mediaWatch.disconnect();
+            } catch (error) { /* its document is gone */ }
+        }
+        this.mediaWatch = null;
+        this.watched = new Set();
         this.view = null;
     };
 
@@ -2317,10 +2345,16 @@
         });
         this.drawnCards = drawn;
         drawn.forEach((entry, id) => this.paintLive(id));
-        // Rows of runs laid out once they are in the page, where they were scrolled to.
+        // Rows of runs laid out once they are in the page, where they were scrolled to;
+        // a lone picture as tall as a picture of the row would be.
         this.settleStrips();
+        this.fitMedia();
+        this.watchMedia();
         this.markAttached();
         if (moved) this.ask("drawn");
+        // What the place's Send says may follow the jobs: Stop while a prompt is being
+        // written (the room's `paintSend`).
+        this.ask("painted");
         // A view full screen of this conversation moves through what it has now.
         if (viewing && viewing.cards === this) viewing.refresh();
     };
@@ -2596,6 +2630,145 @@
         return Math.max(1, (Math.max(0, width) - (count - 1) * GALLERY_GAP) / count);
     }
 
+    /** In view, kept by this browser, and every row and every card's lone picture sized
+     *  to it at once, in every place that draws cards. The count kept. */
+    function setInView(count) {
+        const kept = Math.max(1, Math.round(Number(count) || 1));
+        keep(GALLERY_KEY, String(kept));
+        EVERY_CARDS.forEach((cards) => cards.fitAll());
+        return kept;
+    }
+
+    /** The width a card lays what it made out in: its own, less its padding -- the
+     *  row of runs' width, since the row spans it. 0 while it is not laid out. */
+    function cardInner(card) {
+        const width = card ? card.clientWidth || 0 : 0;
+        if (!width) return 0;
+        let padding = 0;
+        try {
+            const style = card.ownerDocument.defaultView.getComputedStyle(card);
+            padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+        } catch (error) { /* laid out with none */ }
+        return Math.max(0, width - padding);
+    }
+
+    /** A card's lone picture or video, its live preview and a cancelled run's tile as
+     *  tall as a picture of the card's row of runs would be at its width: `--job-tile`
+     *  on the card (`CARD_STYLE`), written only when it changed. Whether it changed. */
+    function fitCardMedia(card) {
+        const width = cardInner(card);
+        if (!width) return false;
+        const count = Math.min(galleryMost(width), galleryCount());
+        const side = Math.floor(galleryTile(width, count) * 100) / 100;
+        const tile = side + "px";
+        const compact = side < COMPACT_TILE;
+        if (card.classList.contains("compact-media") !== compact) card.classList.toggle("compact-media", compact);
+        if (card.style.getPropertyValue("--job-tile") === tile) return false;
+        card.style.setProperty("--job-tile", tile);
+        return true;
+    }
+
+    /** Every row, and every card's lone picture, sized to In view again. */
+    Cards.prototype.fitAll = function () {
+        this.strips.forEach((kept) => {
+            if (kept.node.isConnected) this.fitStrip(kept);
+        });
+        this.fitMedia();
+    };
+
+    Cards.prototype.fitMedia = function () {
+        let moved = false;
+        this.drawnCards.forEach((entry) => {
+            if (entry && entry.node && fitCardMedia(entry.node)) moved = true;
+        });
+        if (moved) this.ask("drawn");
+    };
+
+    /** The cards drawn, watched for a change of their width -- a window, a panel or a
+     *  bubble made wider or narrower -- and a lone picture sized again after it. The size
+     *  is written in the next frame, never in the observer's own: a card made taller in
+     *  its own notification would be one the browser could not tell again in that frame
+     *  (CLAUDE.md: never observe the box you resize, unless the write waits). */
+    Cards.prototype.watchMedia = function () {
+        const doc = this.ask("doc");
+        const win = (doc && doc.defaultView) || window;
+        if (typeof win.ResizeObserver !== "function") return;
+        if (!this.mediaWatch) {
+            this.mediaWatch = new win.ResizeObserver((entries) => {
+                const cards = entries.map((entry) => entry.target);
+                win.requestAnimationFrame(() => {
+                    let moved = false;
+                    cards.forEach((card) => {
+                        if (card.isConnected && fitCardMedia(card)) moved = true;
+                    });
+                    if (moved) this.ask("drawn");
+                });
+            });
+        }
+        const now = new Set();
+        this.drawnCards.forEach((entry) => {
+            const card = entry && entry.node;
+            if (!card) return;
+            now.add(card);
+            if (!this.watched.has(card)) this.mediaWatch.observe(card);
+        });
+        this.watched.forEach((card) => {
+            if (!now.has(card)) this.mediaWatch.unobserve(card);
+        });
+        this.watched = now;
+    };
+
+    /** The shape a job's picture or video has, or would have had: its own size, else
+     *  its macro's, else square. Width over height. */
+    function ratioOf(job) {
+        const macro = job ? macroNamed(job.macro) : null;
+        const sized = (job && job.size) || (macro && macro.size) || null;
+        const width = Number(sized && sized.width) || 0;
+        const height = Number(sized && sized.height) || 0;
+        return width > 0 && height > 0 ? width / height : 1;
+    }
+
+    /** What a run stopped before it made anything leaves in its place: a soft tile,
+     *  the shape its picture would have had, with a quiet stop mark (2026-12-12: "if i
+     *  stop a queue so media is abandoned, those media placheholder should have a simple
+     *  soft graphic for cancelled"). Words only for a pointer resting on it and a screen
+     *  reader: the view is kept compact. */
+    function cancelledTile(doc, job, title) {
+        const tile = make(doc, "div", "job-cancelled");
+        const said = title || "Cancelled";
+        tile.setAttribute("role", "img");
+        tile.setAttribute("aria-label", said);
+        tile.title = said;
+        tile.style.setProperty("--job-ratio", String(Math.round(ratioOf(job) * 1000) / 1000));
+        tile.appendChild(stopMark(doc));
+        return tile;
+    }
+
+    /** The stop mark: a rounded square in a ring, drawn in the text's own colour. */
+    function stopMark(doc) {
+        const svg = doc.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", "job-stopped-mark");
+        const ring = doc.createElementNS(SVG_NS, "circle");
+        ring.setAttribute("cx", "12");
+        ring.setAttribute("cy", "12");
+        ring.setAttribute("r", "9.25");
+        ring.setAttribute("fill", "none");
+        ring.setAttribute("stroke", "currentColor");
+        ring.setAttribute("stroke-width", "1.5");
+        const square = doc.createElementNS(SVG_NS, "rect");
+        square.setAttribute("x", "8.5");
+        square.setAttribute("y", "8.5");
+        square.setAttribute("width", "7");
+        square.setAttribute("height", "7");
+        square.setAttribute("rx", "1.5");
+        square.setAttribute("fill", "currentColor");
+        svg.appendChild(ring);
+        svg.appendChild(square);
+        return svg;
+    }
+
     /** Whether a call's runs show as the row: from the first, until ▦ says otherwise. */
     Cards.prototype.rowOpen = function (call) {
         const state = this.galleries.get(call);
@@ -2633,7 +2806,8 @@
         // none has ended ("Nothing made") or not ("Not yet made").
         const key = JSON.stringify(group.ids.map((runId) => {
             const job = this.jobs.get(runId);
-            return [runId, ((job && job.outputs) || []).map((output) => output.url || ""), isOver(job)];
+            return [runId, ((job && job.outputs) || []).map((output) => output.url || ""), isOver(job),
+                    !!job && job.state === "cancelled"];
         }));
         if (!kept || kept.key !== key || kept.node.ownerDocument !== doc) {
             const grew = !!kept && kept.ids.length < group.ids.length;
@@ -2693,12 +2867,20 @@
             };
             if (!outputs.length) {
                 const empty = make(doc, "div", "strip-item empty");
-                const note = isOver(job) ? "Nothing made" : "Not yet made";
+                // A run stopped before it made anything: the soft stop mark in its place,
+                // and the word for a pointer resting on it alone.
+                const stopped = job.state === "cancelled";
+                const note = stopped ? "Cancelled" : (isOver(job) ? "Nothing made" : "Not yet made");
                 empty.setAttribute("data-run", runId);
                 empty.setAttribute("role", "listitem");
                 empty.title = "Run " + (at + 1) + " \u00b7 " + note;
                 empty.setAttribute("aria-label", empty.title);
-                empty.appendChild(make(doc, "span", "strip-note", note));
+                if (stopped) {
+                    empty.classList.add("cancelled");
+                    empty.appendChild(stopMark(doc));
+                } else {
+                    empty.appendChild(make(doc, "span", "strip-note", note));
+                }
                 onTaps(empty, {single: choose});
                 row.appendChild(empty);
                 return;
@@ -2756,11 +2938,8 @@
         // row is moved to the card's run (`revealRun`, the mark), which ends the hand's turn.
         kept.moving = () => !!held || touching || Date.now() - handAt < ROW_HAND_MS;
         kept.letGo = () => { handAt = 0; };
-        size.addEventListener("input", () => {
-            const count = Math.max(1, Math.round(Number(size.value) || 1));
-            keep(GALLERY_KEY, String(count));
-            this.strips.forEach((other) => this.fitStrip(other));
-        });
+        // Every row and every card's lone picture, in every place, follow it at once.
+        size.addEventListener("input", () => setInView(size.value));
         row.addEventListener("scroll", () => {
             if (row.isConnected && row.clientWidth > 0) kept.scroll = row.scrollLeft;
             if (kept.moving()) {
@@ -3201,11 +3380,22 @@
             card.appendChild(words);
         }
 
-        // What the call changed of the macro's settings, as you asked (mc_plus_macros.changes).
-        const changes = job.changes && typeof job.changes === "object" ? Object.keys(job.changes) : [];
+        // What the call changed of the macro's settings, as you asked (mc_plus_macros.changes);
+        // its size and its seed are the line after, as the run had them.
+        const changes = job.changes && typeof job.changes === "object"
+            ? Object.keys(job.changes).filter((key) => key !== "size" && key !== "seed") : [];
         if (changes.length) {
             card.appendChild(make(doc, "div", "job-changes", "Changed: " + changes.slice(0, 6)
                 .map((key) => key + " " + String(job.changes[key])).join(" · ")));
+        }
+        // The size and the seed it ran at, chosen and recorded by Conversation+ (2026-12-12:
+        // "let the model choose to fix the seed"): "1344×768 · 16:9 · seed 2210483".
+        const specs = specsWords(job);
+        if (specs) {
+            const line = make(doc, "div", "job-specs", specs);
+            if (job.seed_fixed) line.title = "Its seed was kept: " + (job.seed_asked
+                ? "the call asked for seed=\"" + job.seed_asked + "\"" : "the macro keeps it");
+            card.appendChild(line);
         }
         // The LoRAs this conversation's @forge.lora add to the macro, which this run uses
         // over the macro's own (mc_plus_loras).
@@ -3219,6 +3409,9 @@
         if (many) media.classList.add("many");
         (job.outputs || []).forEach((output, at) => media.appendChild(this.output(output, doc, job, at + 1,
                                                                                  {small: many})));
+        // Stopped before it made anything -- its Cancel, its queue's Stop, the run of a
+        // count after one cancelled: a soft tile where the picture would have been.
+        if (job.state === "cancelled" && !(job.outputs || []).length) media.appendChild(cancelledTile(doc, job));
         this.wireSwipe(media, job);
         card.appendChild(media);
         const meter = make(doc, "div", "job-meter");
@@ -3248,6 +3441,21 @@
             act("dismiss", "Not now", "Leave it unrun; the model is told so");
         } else if (isActive(job)) {
             act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
+            // Its whole queue, on the media being made (2026-12-12: "if there's a bunch of
+            // image or video requests sitting in the pipeline, it's going to stop me from
+            // doing something that I might want to do immediately. So I can see the queue
+            // breaker being right on the media being generated").
+            const video = job.lane === "wangp";
+            const lane = button(doc, "job-act lane", video ? "Stop all videos" : "Stop all images",
+                                video ? "Stop the video queue: every video Conversation+ is making or has "
+                                    + "waiting, in every thread, is cancelled"
+                                    : "Stop the image queue: every picture Conversation+ is making or has "
+                                    + "waiting, in every thread, is cancelled");
+            lane.setAttribute("data-lane", video ? "video" : "image");
+            lane.addEventListener("click", () => {
+                if (!lane.disabled) this.stopLane(video ? "video" : "image", lane);
+            });
+            acts.appendChild(lane);
         } else if (isOver(job) && job.state !== "gone" && !job.starting) {
             act("again", "Again", "Run it once more, with the prompt it ran");
             // A new prompt from the same place in the conversation, with a new seed
@@ -3583,6 +3791,43 @@
         });
     };
 
+    /** Stop all images, or Stop all videos, pressed on a card: every Conversation+ job of
+     *  that queue -- waiting, writing its prompt or running, in every thread -- is
+     *  cancelled on the server (mc_plus_jobs.stop_lane), and said on the line. `queue` is
+     *  "image" or "video". */
+    Cards.prototype.stopLane = function (queue, node) {
+        const video = queue === "video";
+        const word = video ? "video" : "image";
+        const acts = this.laneButtons(video ? "video" : "image");
+        acts.forEach((one) => { one.disabled = true; });
+        if (node) node.disabled = true;
+        return api("/lanes/" + word + "/stop", {json: {}}).then((found) => {
+            const stopped = Math.max(0, Number(found && found.stopped) || 0);
+            this.tell(stopped ? "Stopped " + stopped + " " + word + (stopped === 1 ? "" : "s") + "."
+                : "Nothing was waiting in the " + word + " queue.", "info");
+            if (this.view) this.busyByKey.set(viewKey(this.view), true);
+            this.afterJob();
+            return Promise.resolve(this.poll()).then(() => true);
+        }).catch((error) => {
+            acts.forEach((one) => { one.disabled = false; });
+            if (node) node.disabled = false;
+            this.tell(failure(error, "The " + word + " queue could not be stopped."), "warn");
+            return false;
+        });
+    };
+
+    /** Every Stop all images, or Stop all videos, this place draws. */
+    Cards.prototype.laneButtons = function (queue) {
+        const found = [];
+        this.drawnCards.forEach((entry) => {
+            const card = entry && entry.node;
+            if (!card || typeof card.querySelectorAll !== "function") return;
+            Array.prototype.forEach.call(card.querySelectorAll("[data-lane=\"" + queue + "\"]"),
+                                         (one) => found.push(one));
+        });
+        return found;
+    };
+
     function cssId(id) {
         return String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
     }
@@ -3664,7 +3909,36 @@
         return JSON.stringify([job.state, !!job.starting, job.seq || 0, job.progress ? "" : job.status || "",
                                job.error || "",
                                job.prompt || "", job.note || "", literals.positive, literals.negative,
-                               batchWords(job), (job.outputs || []).map((output) => output.url || "")]);
+                               batchWords(job),
+                               (job.outputs || []).map((output) => output.url || "")]);
+    }
+
+    /** "1344×768 · 16:9 · seed 2210483 (kept)": the size and the seed a job ran at -- its
+     *  first picture's own, else what it set out with -- once it has them; a batch's
+     *  seeds as their range. "" before it runs. */
+    function specsWords(job) {
+        const outputs = (job && job.outputs) || [];
+        const first = outputs[0] || {};
+        const size = job && job.size && typeof job.size === "object" ? job.size : {};
+        const width = Number(first.width) || Number(size.width) || 0;
+        const height = Number(first.height) || Number(size.height) || 0;
+        const parts = [];
+        if (width > 0 && height > 0) {
+            parts.push(width + "\u00d7" + height);
+            // Its shape as its table names it, where the picture is the size it set out with.
+            if (size.shape && Number(size.width) === width && Number(size.height) === height) {
+                parts.push(String(size.shape));
+            }
+        }
+        const seeds = outputs.map((output) => output.seed).filter((seed) => typeof seed === "number");
+        if (!seeds.length && typeof job.seed === "number") seeds.push(job.seed);
+        if (seeds.length) {
+            const low = Math.min.apply(null, seeds);
+            const high = Math.max.apply(null, seeds);
+            parts.push((low === high ? "seed " + low : "seeds " + low + "\u2013" + high)
+                       + (job.seed_fixed ? " (kept)" : ""));
+        }
+        return parts.join(" \u00b7 ");
     }
 
     /** How many pictures a job makes, `size × count`, when it is more than one. */
@@ -3721,6 +3995,12 @@
             this.atRows = [];
             this.atIndex = 0;
             this.catalogListener = null;
+            // The thread Ask about this was pressed on: `{character, thread, title}`,
+            // where Back puts the room (`leaveLearn`).
+            this.learnBack = null;
+            // Stop pressed while the model writes, until it has stopped: `{key, send,
+            // timer}`, `send` when what the box holds goes after it (`afterStop`).
+            this.stopAsked = null;
         }
         Plus.prototype = Object.create(base);
         Plus.prototype.constructor = Plus;
@@ -3857,9 +4137,295 @@
         };
 
         /** A message sent from the room turns its thread into a Conversation+
-         *  thread, unless its switch was turned off by hand (mc_plus.adopt). */
+         *  thread, unless its switch was turned off by hand (mc_plus.adopt) -- but
+         *  never Learn's conversation, which is no thread of the bank. */
         Plus.prototype.submitExtra = function () {
-            return {payload: {plus: true}};
+            return this.inLearn() ? undefined : {payload: {plus: true}};
+        };
+
+        // -- Learn's conversation (2026-12-12: "The learn chat should be in the character
+        //    from the conversation that is currently set"; docs/28 §43): the character
+        //    the room is talking to, asked how Conversation+ works. It answers from the
+        //    detailed guide (mc_plus_learn), in a conversation of its own that no list
+        //    shows; Back puts the room on the thread it came from. ------------------- //
+
+        /** Whether the room is on Learn's conversation. */
+        Plus.prototype.inLearn = function (view) {
+            const shown = view || this.view;
+            return !!(shown && shown.selection && String(shown.selection.thread || "") === LEARN_ID);
+        };
+
+        /** In Learn's conversation a word is a word: no @ list of the conversation's
+         *  pictures opens (mc_media.js's `quiet`). */
+        Plus.prototype.quietMedia = function () {
+            return this.inLearn();
+        };
+
+        /** Ask about this: the character's Learn conversation, made on the server when
+         *  it has none, and the room on it; the thread it was on kept for Back. */
+        Plus.prototype.enterLearn = function () {
+            const store = this.store();
+            const view = this.view || (store && typeof store.snapshot === "function" ? store.snapshot() : null);
+            const selection = (view && view.selection) || {};
+            const character = String(selection.character || "");
+            if (!store || !character) {
+                this.tell("Choose who you are talking to in LLM Studio's Conversation first.", "warn");
+                return Promise.resolve(false);
+            }
+            if (this.inLearn(view)) return Promise.resolve(true);
+            const thread = String(selection.thread || "");
+            const about = view.conversation && view.conversation.conversation;
+            const listed = this.bankOf(view).filter((found) => String(found.thread_id || "") === thread)[0];
+            const title = String((listed && listed.title)
+                || (about && String(about.thread_id || "") === thread && about.title) || "");
+            this.tell("Opening Learn with " + character + "…", "info");
+            return api("/learn", {json: {character}}).then((found) => {
+                this.learnBack = {character, thread, title};
+                // The store's selection is Learn's as select is asked, so the bank
+                // leaves it alone from the first redraw (`keepToBank`).
+                return Promise.resolve(store.select(character, String((found && found.thread_id) || LEARN_ID)))
+                    .catch(() => null).then(() => {
+                        this.tell("Ask " + character + " anything about Conversation+.", "info");
+                        if (this.nodes.input) {
+                            try {
+                                this.nodes.input.focus({preventScroll: true});
+                            } catch (error) { /* fine */ }
+                        }
+                        return true;
+                    });
+            }).catch((error) => {
+                this.tell(failure(error, "Learn's conversation could not be opened."), "warn");
+                return false;
+            });
+        };
+
+        /** Back: the thread Ask about this was pressed on, or -- after a reload -- the
+         *  one the room keeps for the character (`keepToBank`). Another character
+         *  takes the room off Learn's conversation by itself (the store's `moveFor`),
+         *  so the thread kept is always this character's. */
+        Plus.prototype.leaveLearn = function () {
+            const store = this.store();
+            const view = this.view;
+            const character = String((view && view.selection && view.selection.character) || "");
+            const back = this.learnBack;
+            this.learnBack = null;
+            if (!store || !character) return Promise.resolve(false);
+            return Promise.resolve(store.select(character, back ? back.thread : "")).catch(() => null)
+                .then(() => true);
+        };
+
+        /** Start over: every message of Learn's conversation deleted, on a second press,
+         *  against the revision on screen. The conversation itself is never deleted. */
+        Plus.prototype.startOver = function (node) {
+            const view = this.view;
+            const messages = (view && view.conversation && view.conversation.messages) || [];
+            if (!this.inLearn(view) || !messages.length) return Promise.resolve(false);
+            if (node && node.getAttribute("data-armed") !== "1") {
+                node.setAttribute("data-armed", "1");
+                node.textContent = "Start over? Press again";
+                window.setTimeout(() => {
+                    if (node.getAttribute("data-armed") !== "1") return;
+                    node.removeAttribute("data-armed");
+                    node.textContent = START_OVER;
+                }, 3000);
+                return Promise.resolve(false);
+            }
+            if (node) {
+                node.removeAttribute("data-armed");
+                node.textContent = START_OVER;
+            }
+            const first = this.rowAt(messages[0].index) || messages[0];
+            const envelope = this.envelopeFor("delete_from", first, {confirm_count: messages.length});
+            const store = this.store();
+            if (!envelope || !store) return Promise.resolve(false);
+            this.opened = -1;
+            return Promise.resolve(store.send(envelope)).then((outcome) => {
+                if (!outcome || !outcome.ok) {
+                    this.tell((outcome && outcome.error && outcome.error.message) || "That could not be done.",
+                              "warn");
+                    return false;
+                }
+                this.tell("Started over.", "info");
+                return true;
+            }).catch((error) => {
+                this.tell(failure(error, "That could not be done."), "warn");
+                return false;
+            });
+        };
+
+        /** The room as Learn's conversation draws it: the Learn bar for Ask first's, no
+         *  thread list or New thread, words alone. */
+        Plus.prototype.renderLearn = function (view) {
+            const nodes = this.nodes;
+            const learning = this.inLearn(view);
+            const character = String((view.selection && view.selection.character) || "");
+            nodes.shell.classList.toggle("learning", learning);
+            nodes.learnbar.hidden = !learning;
+            nodes.plusbar.hidden = learning;
+            if (learning) {
+                nodes.banner.hidden = true;
+            }
+            nodes.threads.hidden = learning;
+            nodes.fresh.hidden = learning;
+            nodes.clip.hidden = learning;
+            const placeholder = learning ? "Ask " + (character || "them") + " about Conversation+…" : PLACEHOLDER;
+            if (nodes.input.placeholder !== placeholder) nodes.input.placeholder = placeholder;
+            if (!learning) return;
+            const back = this.learnBack;
+            const label = "\u2039 Back to " + (back && back.title ? back.title : "your thread");
+            if (nodes.learnBack.textContent !== label) nodes.learnBack.textContent = label;
+            const said = character + " answers from Conversation+'s detailed guide. Nothing is made here.";
+            if (nodes.learnText.textContent !== said) nodes.learnText.textContent = said;
+            const busy = !!(view.operation && !view.operation.terminal);
+            const messages = (view.conversation && view.conversation.messages) || [];
+            nodes.learnStart.disabled = busy || !messages.length;
+        };
+
+        /** A message from Learn's conversation is words: `@name.update` is a question
+         *  about it there, never a save of the macro (`NS.onlyUpdates`). */
+        Plus.prototype.send = function (view) {
+            if (this.inLearn(view)) return this.sendWords(view);
+            return base.send.call(this, view);
+        };
+
+        /** A picture or a video pasted into Learn's box is not taken: its words are. */
+        Plus.prototype.paste = function (event) {
+            if (!this.inLearn()) return base.paste.call(this, event);
+            const shell = NS.shell;
+            if (!shell || typeof shell.pastedFiles !== "function") return undefined;
+            const files = shell.pastedFiles(event, this.nodes.input);
+            if (files.length) this.tell(LEARN_WORDS_ONLY, "warn");
+            return undefined;
+        };
+
+        // -- the breaker on Send (2026-12-12: "Sometimes it's possible to throw the LLM
+        //    into an infinite loop, so I need the ability to pull the breaker ... for LLM
+        //    covering the send button. basically stop and send nothing, or stop and send
+        //    something if there is text inside of the user input field") ------------- //
+
+        /** The cards, told to say when they are drawn: what the Send button says follows
+         *  a prompt being written for one of them. */
+        Plus.prototype.plusCards = function () {
+            const made = !this.cards;
+            const cards = base.plusCards.call(this);
+            if (cards && made) {
+                cards.owner.painted = () => {
+                    if (!this.view) return;
+                    this.paintSend(this.view);
+                    this.afterStop(this.view);
+                    this.renderLast(this.view);
+                };
+            }
+            return cards;
+        };
+
+        /** The thread's cards whose prompt the model is writing now: a draft refined by
+         *  its macro's guide, a prompt re-rolled. */
+        Plus.prototype.writingJobs = function (view) {
+            const cards = this.cards;
+            if (!cards || !view || !cards.view || viewKey(cards.view) !== viewKey(view)) return [];
+            return cards.idsOf().filter((id) => {
+                const job = cards.jobs.get(id);
+                return !!job && job.state === "writing";
+            });
+        };
+
+        /** Whether the model is writing for this thread: its reply -- the check and the
+         *  description after it are the reply's -- or a card's prompt. */
+        Plus.prototype.modelBusy = function (view) {
+            if (view && view.operation && !view.operation.terminal) return true;
+            return this.writingJobs(view).length > 0;
+        };
+
+        /** Whether the box holds something to send: words, or a picture attached. */
+        Plus.prototype.carries = function (view) {
+            const typed = String((this.nodes.input && this.nodes.input.value) || "").trim();
+            return !!typed || attachedTo((view && view.draft) || {}).length > 0;
+        };
+
+        /** While the model writes, Send is the breaker: Stop, or Stop & send while the box
+         *  holds something; Stopping… once pressed, until the model has stopped. */
+        Plus.prototype.paintSend = function (view) {
+            base.paintSend.call(this, view);
+            const send = this.nodes.send;
+            if (!send || !view || !this.modelBusy(view)) return;
+            const asked = this.stopAsked && this.stopAsked.key === viewKey(view) ? this.stopAsked : null;
+            let label = "Stop";
+            let title = "Stop the model: the reply it is writing, and any prompt it is writing for a card";
+            if (asked) {
+                label = "Stopping…";
+                title = asked.send ? "Your message goes as soon as the model has stopped"
+                    : "Waiting for the model to stop";
+            } else if (this.carries(view)) {
+                label = "Stop & send";
+                title = "Stop the model, then send what is in the box";
+            }
+            if (send.textContent !== label) send.textContent = label;
+            send.setAttribute("data-stop", "1");
+            send.title = title;
+            send.disabled = !!this.sending || !!asked;
+        };
+
+        /** Send pressed: sent; or, while the model writes, the model stopped -- the reply,
+         *  and every card's prompt being written -- and what the box holds sent once it
+         *  has (`afterStop`). */
+        Plus.prototype.pressSend = function () {
+            const store = this.store();
+            const view = store ? store.snapshot() : null;
+            if (!view) return;
+            if (!this.modelBusy(view)) {
+                this.send(view);
+                return;
+            }
+            if (this.stopAsked && this.stopAsked.key === viewKey(view)) return;
+            const asked = {key: viewKey(view), send: this.carries(view), timer: 0};
+            this.stopAsked = asked;
+            if (view.operation && !view.operation.terminal) base.stop.call(this, view);
+            const cards = this.cards;
+            this.writingJobs(view).forEach((id) => cards.act(id, "cancel"));
+            asked.timer = window.setTimeout(() => this.stopTimedOut(asked), STOP_SEND_MS);
+            this.paintSend(view);
+        };
+
+        /** The model has stopped -- or the room is on another thread: Stop's wait is over,
+         *  and Stop & send's message goes, on the thread it was typed in. */
+        Plus.prototype.afterStop = function (view) {
+            const asked = this.stopAsked;
+            if (!asked || !view) return;
+            if (asked.key !== viewKey(view)) {
+                this.endStop(asked);
+                return;
+            }
+            if (this.modelBusy(view)) return;
+            this.endStop(asked);
+            this.paintSend(view);
+            if (!asked.send) return;
+            window.setTimeout(() => {
+                const store = this.store();
+                const now = store ? store.snapshot() : null;
+                if (!now || viewKey(now) !== asked.key || this.modelBusy(now)) return;
+                if (!this.canSend(now)) {
+                    this.tell("The model stopped. Your message is still in the box: press Send when it is "
+                        + "ready.", "info");
+                    return;
+                }
+                this.send(now);
+            }, 0);
+        };
+
+        Plus.prototype.endStop = function (asked) {
+            if (asked.timer) window.clearTimeout(asked.timer);
+            if (this.stopAsked === asked) this.stopAsked = null;
+        };
+
+        /** The model did not stop in time: the button is Stop again, and a message waiting
+         *  to go stays in its box. */
+        Plus.prototype.stopTimedOut = function (asked) {
+            if (this.stopAsked !== asked) return;
+            this.stopAsked = null;
+            this.tell(asked.send ? "The model has not stopped yet, so your message is still in the box. "
+                + "Press Stop & send again." : "The model has not stopped yet. Press Stop again.", "warn");
+            if (this.view) this.paintSend(this.view);
         };
 
         // -- building -------------------------------------------------------------- //
@@ -3895,6 +4461,16 @@
                 + "find, open, star, rename or delete them");
             nodes.manage = manage;
             this.on(manage, "click", () => openThreads(this));
+            // Settings (the gear): how the character writes in every Conversation+ thread, apart
+            // from LLM Studio's Conversation, and the size of the pictures (2026-12-12:
+            // "a very lightweight version of the conversation button ... Just the simple
+            // stuff like top K and temperature and response token length").
+            // A gear: the head keeps one line on a phone.
+            const settings = button(doc, "new plus-settings", "⚙", "Settings: how the model writes in "
+                + "your Conversation+ threads with this character, and how big pictures are");
+            settings.setAttribute("aria-label", "Settings");
+            nodes.settings = settings;
+            this.on(settings, "click", () => openSettings(this));
             // They go to a line of their own, at its end, where the room is too narrow for
             // them beside the thread list (ROOM_STYLE's `.head`).
             const extras = make(doc, "span", "extras");
@@ -3902,6 +4478,8 @@
             extras.appendChild(gallery);
             extras.appendChild(macros);
             extras.appendChild(learn);
+            // The gear beside New thread, at the end of the first line.
+            head.appendChild(settings);
             head.appendChild(extras);
 
             // Every thread here is a Conversation+ thread (its bank, docs/28 §19):
@@ -3952,8 +4530,32 @@
             banner.appendChild(openMacros);
             banner.appendChild(bannerLearn);
 
+            // Learn's conversation: what it is, Back to the thread Ask about this was
+            // pressed on, and Start over (`renderLearn`).
+            const learnbar = make(doc, "div", "learnbar");
+            learnbar.hidden = true;
+            learnbar.appendChild(make(doc, "span", "learn-badge", "Learn"));
+            const learnText = make(doc, "span", "learn-text");
+            learnbar.appendChild(learnText);
+            const learnBack = button(doc, "learn-act learn-back", "\u2039 Back to your thread",
+                                     "Back to the thread you asked from");
+            const learnStart = button(doc, "learn-act learn-start", START_OVER,
+                                      "Delete every message of this conversation and ask afresh");
+            learnbar.appendChild(learnBack);
+            learnbar.appendChild(learnStart);
+
+            // The newest picture or video this thread made, in one line under the bar
+            // (2026-12-12: "a last media resolution printed ... like an extra row in the top
+            // bar"): its size, shape and seed, and the macro that made it (`renderLast`).
+            const lastrow = make(doc, "div", "lastrow");
+            lastrow.hidden = true;
+            const lastText = make(doc, "span", "last-text");
+            lastrow.appendChild(lastText);
+
             head.parentNode.insertBefore(plusbar, head.nextSibling);
-            head.parentNode.insertBefore(banner, plusbar.nextSibling);
+            head.parentNode.insertBefore(lastrow, plusbar.nextSibling);
+            head.parentNode.insertBefore(banner, lastrow.nextSibling);
+            head.parentNode.insertBefore(learnbar, banner.nextSibling);
 
             const list = make(doc, "div", "atlist");
             list.setAttribute("role", "listbox");
@@ -3985,11 +4587,13 @@
             this.on(textSize, "click", () => this.toggleTextSizes());
             this.applyTextSizes();
             composer.appendChild(file);
-            nodes.input.placeholder = "Message…  @ for a macro";
+            nodes.input.placeholder = PLACEHOLDER;
 
-            Object.assign(nodes, {head, gallery, macros, learn, plusbar, ask: ask.input, askNode: ask.node,
+            Object.assign(nodes, {head, gallery, macros, learn, plusbar, lastrow, lastText,
+                                  ask: ask.input, askNode: ask.node,
                                   bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
-                                  openMacros, bannerLearn, list, composer, clip, file});
+                                  openMacros, bannerLearn, list, composer, clip, file,
+                                  learnbar, learnText, learnBack, learnStart});
             this.wirePlus();
         };
 
@@ -3997,9 +4601,11 @@
             const nodes = this.nodes;
             this.on(nodes.macros, "click", () => openManager());
             this.on(nodes.openMacros, "click", () => openManager());
-            this.on(nodes.learn, "click", () => openLearn());
+            this.on(nodes.learn, "click", () => openLearn(this));
             this.on(nodes.gallery, "click", () => openGallery(this));
-            this.on(nodes.bannerLearn, "click", () => openLearn());
+            this.on(nodes.bannerLearn, "click", () => openLearn(this));
+            this.on(nodes.learnBack, "click", () => this.leaveLearn());
+            this.on(nodes.learnStart, "click", () => this.startOver(nodes.learnStart));
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.bbox, "change", () => this.setThread({bbox: nodes.bbox.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
@@ -4077,7 +4683,9 @@
             if (!this.root || !view) return;
             base.render.call(this, view);
             this.renderPlus(view);
+            this.renderLearn(view);
             this.keepToBank(view);
+            this.afterStop(view);
         };
 
         /** Pictures from WanGP's page are the studio's, not Conversation+'s. */
@@ -4132,6 +4740,9 @@
             const selection = (view && view.selection) || {};
             const character = String(selection.character || "");
             if (!view.ready || !character || !store || this.choosing || this.pending) return;
+            // Learn's conversation is no thread of the bank, and the room stays on it
+            // until Back, another thread, or another character.
+            if (this.inLearn(view)) return;
             if (this.plusLoaded !== character) {
                 this.loadPlusThreads(false);
                 return;
@@ -4189,6 +4800,34 @@
             this.renderPin(plus, thread && !busy);
             this.renderBatch(plus, thread && !busy);
             this.renderBanner(view, plus, thread);
+        };
+
+        /** The Last row: what the newest picture or video of this thread was made at --
+         *  "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo" -- drawn whenever the
+         *  room's cards are painted, so it follows each one that arrives, the cards' own
+         *  asking included. Hidden until the thread has made something: so in Learn's
+         *  conversation, which makes nothing. */
+        Plus.prototype.renderLast = function (view) {
+            const nodes = this.nodes;
+            if (!nodes || !nodes.lastrow) return;
+            const job = view ? this.lastJob(view) : null;
+            const specs = job ? specsWords(job) : "";
+            const words = specs ? "Last: " + specs + (job.macro ? " \u00b7 @" + job.macro : "") : "";
+            nodes.lastrow.hidden = !words;
+            if (nodes.lastText.textContent !== words) nodes.lastText.textContent = words;
+        };
+
+        /** The thread's newest job that made something, by when it ended. */
+        Plus.prototype.lastJob = function (view) {
+            const cards = this.cards;
+            if (!cards || !view || !cards.view || viewKey(cards.view) !== viewKey(view)) return null;
+            let newest = null;
+            cards.idsOf().forEach((id) => {
+                const job = cards.jobs.get(id);
+                if (!job || job.state !== "done" || !(job.outputs || []).length) return;
+                if (!newest || Number(job.finished || 0) >= Number(newest.finished || 0)) newest = job;
+            });
+            return newest;
         };
 
         Plus.prototype.renderBatch = function (plus, enabled) {
@@ -4275,6 +4914,20 @@
                 node.dataset.index = String(row.index);
                 bar.appendChild(node);
             };
+            if (this.inLearn()) {
+                // Learn's conversation never branches (mc_plus_learn): its newest reply
+                // is written again or carried on in place, and nothing else is.
+                const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
+                const newest = messages.length ? messages[messages.length - 1].index : -1;
+                if (reply && row.index === newest) {
+                    add("retry", "Retry", "Write this reply again; the one it replaces is kept behind ‹ ›");
+                    add("continue", "Continue", "Carry this reply on");
+                }
+                add("copy", "Copy", reply ? "Copy the reply" : "Copy your message");
+                add("delete", "Delete", "Delete this message", true);
+                add("delete_from", "Delete from here", "Delete this message and every one after it", true);
+                return bar;
+            }
             if (reply) {
                 add("retry", "Retry", "Write this reply again. The newest reply keeps the one it replaces "
                     + "behind ‹ ›; an earlier one is written again in a branch of its own");
@@ -4647,6 +5300,11 @@
         Plus.prototype.updateAt = function () {
             const input = this.nodes.input;
             if (!input) return;
+            // In Learn's conversation an @ name is a word asked about.
+            if (this.inLearn()) {
+                this.closeAt();
+                return;
+            }
             const caret = input.selectionStart === undefined || input.selectionStart === null
                 ? input.value.length : input.selectionStart;
             // @media, @image and @video are the conversation's own list, with
@@ -5018,6 +5676,13 @@
 
     // -- the room's own style (in its shadow root, after the studio's and the cards') ------------- //
 
+    /** Learn's conversation's id (mc_plus_learn.LEARN_ID): a thread no list shows. */
+    const LEARN_ID = ".learn";
+    const START_OVER = "Start over";
+    const PLACEHOLDER = "Message…  @ for a macro";
+    const LEARN_WORDS_ONLY = "Learn's conversation takes words only. Ask in words, or go back to your "
+        + "thread to send a picture or a video.";
+
     const ROOM_STYLE = [
         ".studio.plus { gap: 6px; }",
         // In the Conversation tab's column, drawn as it draws its messages, from the
@@ -5080,6 +5745,8 @@
         ".head .threads { flex: 1 1 140px; }",
         ".head .extras { display: flex; gap: 6px; margin-left: auto; }",
         ".head .macros { height: 32px; }",
+        // The gear, as narrow as its glyph lets it be (docs/28 §44).
+        ".head > .plus-settings { min-width: 32px; padding: 0 8px; font-size: 1.05em; }",
         ".plusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 0 0 auto;",
         "  font-size: 0.9em; }",
         ".switch { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; cursor: pointer;",
@@ -5110,10 +5777,24 @@
         ".pinned { height: 30px; max-width: 14em; padding: 0 8px; border-radius: 8px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--input-background-fill, transparent); }",
+        // The Last row: the newest picture's size, shape and seed (`renderLast`), one quiet line.
+        ".lastrow { flex: 0 0 auto; font-size: 0.82em; color: var(--body-text-color-subdued, inherit);",
+        "  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }",
         ".banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 0 0 auto;",
         "  padding: 8px 10px; border-radius: 10px; font-size: 0.9em;",
         "  border: 1px dashed var(--border-color-primary, currentColor); }",
         ".banner-text { flex: 1 1 18em; min-width: 0; }",
+        // Learn's conversation (docs/28 §43): what it is, Back and Start over.
+        ".learnbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 0 0 auto;",
+        "  padding: 6px 10px; border-radius: 10px; font-size: 0.9em;",
+        "  border: 1px solid var(--color-accent, currentColor); }",
+        ".learn-badge { font-weight: 700; }",
+        ".learn-text { flex: 1 1 14em; min-width: 0; color: var(--body-text-color-subdued, inherit); }",
+        ".learn-act { cursor: pointer; border-radius: 999px; min-height: 30px; padding: 2px 12px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".learn-act[disabled] { opacity: 0.5; cursor: default; }",
+        ".learn-start[data-armed=\"1\"] { border-color: var(--error-border-color, #d33); }",
         ".banner-act, .clip { cursor: pointer; border-radius: 999px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--button-secondary-background-fill, transparent); }",
@@ -5189,7 +5870,8 @@
         "  border-radius: 8px; border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--input-background-fill, transparent); font: inherit; color: inherit; }",
         ".job-prompt:focus { outline: none; border-color: var(--color-accent, currentColor); }",
-        ".job-note, .job-changes { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-note, .job-changes, .job-specs { font-size: 0.82em; color: var(--body-text-color-subdued, inherit); }",
+        ".job-specs { font-variant-numeric: tabular-nums; }",
         ".made-nothing { margin: 0; padding: 2px 0 2px 10px; font-size: 0.85em; line-height: 1.4;",
         "  color: var(--body-text-color-subdued, inherit);",
         "  border-left: 2px solid var(--border-color-primary, currentColor); }",
@@ -5219,6 +5901,28 @@
         "  max-height: 22em; border-radius: 8px; object-fit: contain; }",
         ".job-out.missing .note { opacity: 0.7; font-size: 0.9em; }",
         ".job-preview { max-height: 14em; opacity: 0.9; }",
+        // A lone picture or video, and the live preview in its place, as tall as a picture
+        // of the row of runs at the card's width (`fitCardMedia`): its shape kept, and
+        // never wider than the card.
+        ".job-media:not(.many) > .job-out:not(.small) .job-frame > img,",
+        ".job-media:not(.many) > .job-out:not(.small) .job-frame > video,",
+        ".job-media:not(.many) > .job-preview { height: var(--job-tile, 14em); width: auto; max-height: none; }",
+        // As small as a tile of the row, its saves are the row's: their glyphs alone.
+        ".job.compact-media .job-media:not(.many) .job-saves { top: 4px; left: 4px; right: 4px; }",
+        ".job.compact-media .job-media:not(.many) .job-save { min-height: 24px; padding: 0 6px; font-size: 0; }",
+        ".job.compact-media .job-media:not(.many) .job-save::before { content: attr(data-glyph);",
+        "  font-size: 13px; line-height: 24px; }",
+        // A run stopped before it made anything: a soft tile the shape its picture would
+        // have had, with a quiet stop mark -- in a card, and in its row of runs.
+        ".job-cancelled { display: flex; align-items: center; justify-content: center; max-width: 100%;",
+        "  height: var(--job-tile, 14em); aspect-ratio: var(--job-ratio, 1); border-radius: 8px;",
+        "  color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8));",
+        "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08));",
+        "  border: 1px dashed var(--border-color-primary, rgba(127, 127, 127, 0.35)); }",
+        ".job-stopped-mark { display: block; width: 36%; max-width: 44px; height: auto; opacity: 0.5; }",
+        ".strip-item.empty.cancelled { color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8));",
+        "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
+        ".strip-item.cancelled .job-stopped-mark { width: 30%; }",
         ".job-meter { position: relative; height: 3px; border-radius: 3px; overflow: hidden;",
         "  background: var(--border-color-primary, transparent); }",
         ".job-fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",
@@ -6168,6 +6872,186 @@
         });
     }
 
+    // -- Settings: the character's Conversation+ settings (2026-12-12: "I want this to be
+    //    a very lightweight version of the conversation button we currently have in the
+    //    conversation mode. Less options, just the important ones ... in conversation+
+    //    mode, I want these settings to be separate from the Regular conversation mode. I
+    //    want my characters to be consistent across all the conversation+
+    //    conversations"), kept per character on the server (mc_llm_generation's
+    //    Conversation+ layer), and In view, the size of the pictures in every card,
+    //    kept by this browser. ----------------------------------------------------------- //
+
+    let settingsOpen = null;
+
+    /** Where a slider of In view stops: as many as fit across the widest card drawn, or
+     *  SETTINGS_IN_VIEW_MOST while none is. */
+    const SETTINGS_IN_VIEW_MOST = 8;
+
+    function inViewMost(room) {
+        let width = 0;
+        const cards = room && room.cards;
+        if (cards && cards.drawnCards) {
+            cards.drawnCards.forEach((entry) => {
+                width = Math.max(width, cardInner(entry && entry.node));
+            });
+        }
+        return width ? galleryMost(width) : SETTINGS_IN_VIEW_MOST;
+    }
+
+    /** A setting's value as the sheet says it: a number at its step's precision. */
+    function settingWords(control, raw) {
+        if (control.kind === "choice") {
+            const chosen = (control.choices || []).filter((choice) => String(choice.value) === String(raw))[0];
+            return chosen ? String(chosen.label) : String(raw);
+        }
+        const decimals = (String(control.step || 1).split(".")[1] || "").length;
+        const value = Number(raw);
+        return isFinite(value) ? value.toFixed(decimals) : String(raw);
+    }
+
+    /** Settings on the pop-over, the one open already when it is. */
+    function openSettings(room) {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so the settings cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (settingsOpen && !settingsOpen.closed) return settingsOpen;
+        const view = (room && room.view) || {};
+        const character = String((view.selection && view.selection.character) || "");
+        if (!character) {
+            if (room) room.tell("Choose who you are talking to in LLM Studio's Conversation first.", "warn");
+            return null;
+        }
+        const sheet = sheets.open({name: "plus-settings", title: "Settings",
+                                   subtitle: character + "’s Conversation+ threads", kind: "plus"});
+        settingsOpen = sheet;
+        const writes = docMake("section", "mc-plus-settings-part");
+        writes.appendChild(docMake("h3", "mc-plus-settings-head", "How " + character + " writes"));
+        writes.appendChild(docMake("p", "mc-plus-note", "The same in every Conversation+ thread with "
+            + character + ". LLM Studio's Conversation keeps its own."));
+        const box = docMake("div", "mc-plus-settings");
+        box.appendChild(docMake("p", "mc-plus-note", "Reading the settings…"));
+        writes.appendChild(box);
+        const reset = docButton("mc-plus-settings-reset", "Back to the model's defaults",
+                                "Forget every setting chosen here for " + character);
+        reset.disabled = true;
+        writes.appendChild(reset);
+        const pictures = docMake("section", "mc-plus-settings-part");
+        pictures.appendChild(docMake("h3", "mc-plus-settings-head", "Pictures"));
+        const row = docMake("label", "mc-plus-settings-row mc-plus-settings-in-view");
+        row.appendChild(docMake("span", "mc-plus-settings-label", "In view"));
+        const range = docMake("input", "mc-plus-settings-range");
+        range.type = "range";
+        range.min = "1";
+        range.step = "1";
+        range.max = String(inViewMost(room));
+        range.value = String(Math.min(Number(range.max), galleryCount()));
+        range.setAttribute("aria-label", "How many pictures fit across a card");
+        row.appendChild(range);
+        const count = docMake("span", "mc-plus-settings-value", range.value);
+        row.appendChild(count);
+        pictures.appendChild(row);
+        pictures.appendChild(docMake("p", "mc-plus-note", "How many pictures fit across a card. A lone "
+            + "picture or video is as tall as one of them, and a row of runs shows that many."));
+        range.addEventListener("input", () => {
+            count.textContent = String(setInView(range.value));
+        });
+        sheet.body.appendChild(writes);
+        sheet.body.appendChild(pictures);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+        const draw = (found) => drawSettings(sheet, box, reset, character, found);
+        api("/settings?character=" + encodeURIComponent(character)).then(draw, (error) => {
+            if (sheet.closed) return;
+            while (box.firstChild) box.removeChild(box.firstChild);
+            sheet.say(failure(error, "The settings could not be read."), "warn");
+        });
+        reset.addEventListener("click", () => {
+            if (reset.disabled) return;
+            reset.disabled = true;
+            api("/settings", {json: {character, reset: true}}).then((found) => {
+                draw(found);
+                if (!sheet.closed) sheet.say(character + " writes with the model's defaults again.");
+            }, (error) => {
+                if (sheet.closed) return;
+                reset.disabled = false;
+                sheet.say(failure(error, "The settings could not be put back."), "warn");
+            });
+        });
+        return sheet;
+    }
+
+    /** The character's settings as the server answered: a row each, and Back to the
+     *  model's defaults offered while one of them is the character's own. */
+    function drawSettings(sheet, box, reset, character, found) {
+        if (sheet.closed) return;
+        while (box.firstChild) box.removeChild(box.firstChild);
+        const controls = (found && Array.isArray(found.controls)) ? found.controls : [];
+        if (found && found.model) {
+            box.appendChild(docMake("p", "mc-plus-note mc-plus-settings-model", "Unchanged ones are "
+                + found.model + "'s own."));
+        }
+        controls.forEach((control) => box.appendChild(settingRow(sheet, box, reset, character, control)));
+        reset.disabled = !(found && Number(found.own) > 0);
+    }
+
+    function settingRow(sheet, box, reset, character, control) {
+        const row = docMake("label", "mc-plus-settings-row" + (control.own ? " own" : ""));
+        row.setAttribute("data-setting", control.key);
+        row.title = (control.info ? control.info + " " : "") + (control.own ? "Chosen for " + character
+            + ": Back to the model's defaults forgets it." : "The model's own.");
+        row.appendChild(docMake("span", "mc-plus-settings-label", control.label));
+        let input;
+        if (control.kind === "choice") {
+            input = docMake("select", "mc-plus-settings-choice");
+            (control.choices || []).forEach((choice) => {
+                const option = docMake("option", "", String(choice.label));
+                option.value = String(choice.value);
+                input.appendChild(option);
+            });
+        } else {
+            input = docMake("input", "mc-plus-settings-range");
+            input.type = "range";
+            input.min = String(control.min);
+            input.max = String(control.max);
+            input.step = String(control.step);
+        }
+        input.value = String(control.value);
+        input.setAttribute("data-key", control.key);
+        input.setAttribute("aria-label", control.label);
+        row.appendChild(input);
+        const said = docMake("span", "mc-plus-settings-value", control.kind === "choice" ? ""
+            : settingWords(control, control.value));
+        row.appendChild(said);
+        if (control.kind !== "choice") {
+            input.addEventListener("input", () => {
+                said.textContent = settingWords(control, input.value);
+            });
+        }
+        input.addEventListener("change", () => {
+            let value = input.value;
+            if (control.kind === "choice") {
+                const chosen = (control.choices || []).filter((choice) => String(choice.value) === input.value)[0];
+                value = chosen ? chosen.value : input.value;
+            } else {
+                value = Number(input.value);
+            }
+            input.disabled = true;
+            api("/settings", {json: {character, key: control.key, value}}).then((found) => {
+                drawSettings(sheet, box, reset, character, found);
+            }, (error) => {
+                if (sheet.closed) return;
+                input.disabled = false;
+                input.value = String(control.value);
+                said.textContent = control.kind === "choice" ? "" : settingWords(control, control.value);
+                sheet.say(failure(error, "That setting could not be kept."), "warn");
+            });
+        });
+        return row;
+    }
+
     /** Gallery: every picture and video of the character's Conversation+ threads on the
      *  pop-over, read afresh; the one open already when it is. */
     function openGallery(room) {
@@ -6226,8 +7110,10 @@
         return sheet;
     }
 
-    /** Learn: the guide on the pop-over, read afresh; the one open already when it is. */
-    function openLearn() {
+    /** Learn: the guide on the pop-over, read afresh; the one open already when it is.
+     *  From the room, **Ask about this** opens Learn's conversation with the character
+     *  the room is talking to (`enterLearn`), unless the room is on it already. */
+    function openLearn(room) {
         const sheets = sheetApi();
         if (!sheets) {
             logged("The pop-over did not load, so the guide cannot be shown. Reload the page.", "warn");
@@ -6237,6 +7123,21 @@
         const sheet = sheets.open({name: "plus-learn", title: "Learn Conversation+",
                                    subtitle: "How everything works, in short", kind: "plus"});
         learning = sheet;
+        const asker = room || plus;
+        let ask = null;
+        if (asker && typeof asker.enterLearn === "function" && !asker.inLearn()) {
+            const view = asker.view || {};
+            const character = String((view.selection && view.selection.character) || "");
+            ask = docButton("mc-sheet-use mc-plus-learn-ask", "Ask about this", character
+                ? "Talk with " + character + " about Conversation+: they answer from its detailed guide"
+                : "Choose who you are talking to in LLM Studio's Conversation first");
+            ask.disabled = !character;
+            ask.addEventListener("click", () => {
+                sheet.close("done");
+                asker.enterLearn();
+            });
+            sheet.start.appendChild(ask);
+        }
         const find = docMake("input", "mc-plus-learn-find");
         find.type = "search";
         find.placeholder = "Find a topic: macro, video, re-roll…";
@@ -6253,7 +7154,19 @@
         const done = docButton("mc-sheet-done", "Done");
         done.addEventListener("click", () => sheet.close("done"));
         sheet.end.appendChild(done);
-        api("/guide").then((found) => drawGuide(sheet, box, find, guideParts(found.text)), (error) => {
+        api("/guide").then((found) => {
+            // Learn's conversation runs only on the largest NVIDIA card (2026-12-12: "if I
+            // need to keep it fast, it has to live on a 5090 ... Do not allow me to have
+            // that chat and waste time loading it on any other processor"): greyed, with
+            // the server's reason, while LLM Studio's model is set to run elsewhere.
+            const learn = found && found.learn;
+            if (ask && learn && learn.offered === false) {
+                ask.disabled = true;
+                ask.title = String(learn.reason || "Learn's conversation cannot run here.");
+                if (!sheet.closed) sheet.say(ask.title);
+            }
+            drawGuide(sheet, box, find, guideParts(found.text));
+        }, (error) => {
             if (sheet.closed) return;
             while (box.firstChild) box.removeChild(box.firstChild);
             sheet.say(failure(error, "The guide could not be read."), "warn");
@@ -6332,15 +7245,91 @@
         });
     }
 
-    /** A setting's value as the macro shows it: Forge's runs take a new seed each
-     *  unless a call names one, and so do WanGP's at -1 (mc_plus.setting_value). */
+    /** A setting's value as the macro shows it (mc_plus.setting_value): a seed is a new
+     *  one each run unless one is kept -- saved by @NAME.update, or a WanGP snapshot's own
+     *  -- since Forge's snapshot seed has never been used; a value @NAME.update saved
+     *  says so. */
     function settingShown(row, target) {
         const value = row.value;
-        if (row.key === "seed" && (target !== "wangp" || Number(value) === -1)) return "a new one each run";
-        if (value === true) return "on";
-        if (value === false) return "off";
+        const saved = row.saved ? " (saved)" : "";
+        if (row.key === "seed") {
+            const number = Number(value);
+            if (!isFinite(number) || number < 0 || (target !== "wangp" && !row.saved)) {
+                return "a new one each run" + saved;
+            }
+            return String(Math.round(number)) + (saved || " (kept)");
+        }
+        if (value === true) return "on" + saved;
+        if (value === false) return "off" + saved;
         const text = value === undefined || value === null ? "" : String(value);
-        return text === "" ? "(empty)" : text;
+        return (text === "" ? "(empty)" : text) + saved;
+    }
+
+    /** The sizes a macro's model may choose, a tick each, grouped by area -- Forge's 1,
+     *  1.5 and 2 megapixels, WanGP's 480p, 720p... -- from the macro's `size_table`
+     *  (mc_plus_size): the recommended ones of what its generator allows. Answers
+     *  `{node, draw(table), read()}`: `read` answers the sizes unticked, with those
+     *  unticked before that the table no longer shows (a Resolution Step changed). */
+    function sizeChoices(model) {
+        const node = docMake("div", "mc-plus-sizes");
+        const said = docMake("span", "mc-plus-sizes-said");
+        node.appendChild(said);
+        const groups = docMake("div", "mc-plus-sizes-groups");
+        node.appendChild(groups);
+        const before = (Array.isArray(model.sizes_off) ? model.sizes_off : []).map(String);
+        let rows = [];
+        let ticks = new Map();
+        const read = () => {
+            const shown = new Set(rows.map((row) => row.value));
+            const off = before.filter((value) => !shown.has(value));
+            rows.forEach((row) => {
+                const tick = ticks.get(row.value);
+                if (tick && !tick.checked) off.push(row.value);
+            });
+            return off;
+        };
+        const say = () => {
+            if (!rows.length) {
+                said.textContent = "None: a call cannot change its size.";
+                return;
+            }
+            const on = rows.filter((row) => ticks.get(row.value).checked).length;
+            said.textContent = on + " of " + rows.length + " recommended sizes ticked";
+        };
+        const draw = (given) => {
+            rows = (Array.isArray(given) ? given : []).filter((row) => row && typeof row.value === "string");
+            ticks = new Map();
+            while (groups.firstChild) groups.removeChild(groups.firstChild);
+            const byGroup = new Map();
+            rows.forEach((row) => {
+                const group = String(row.group || "");
+                if (!byGroup.has(group)) byGroup.set(group, []);
+                byGroup.get(group).push(row);
+            });
+            byGroup.forEach((items, group) => {
+                const line = docMake("div", "mc-plus-sizes-group");
+                line.appendChild(docMake("span", "mc-plus-sizes-area", group));
+                items.forEach((row) => {
+                    const item = docMake("label", "mc-plus-size-choice");
+                    const tick = docMake("input");
+                    tick.type = "checkbox";
+                    tick.checked = row.on !== false;
+                    tick.setAttribute("data-size", row.value);
+                    tick.setAttribute("aria-label", "The model may choose " + row.value
+                        + (row.label ? ", " + row.label : ""));
+                    tick.addEventListener("change", say);
+                    ticks.set(row.value, tick);
+                    item.appendChild(tick);
+                    item.appendChild(docMake("span", "mc-plus-size-value", row.value.replace("x", "\u00d7")));
+                    if (row.label) item.appendChild(docMake("span", "mc-plus-size-shape", row.label));
+                    line.appendChild(item);
+                });
+                groups.appendChild(line);
+            });
+            say();
+        };
+        draw(model.size_table);
+        return {node, draw, read};
     }
 
     /** A macro's settings as PNG Info -- WanGP: its Load Settings -- would show them,
@@ -6535,6 +7524,16 @@
         }
 
         const size = model.size || null;
+        // Its sides as its generator takes them: Forge's sliders' range and step, WanGP's
+        // block (mc_plus_size). A size off the grid is refused at Save with the nearest.
+        const held = model.size_limits && typeof model.size_limits === "object" ? model.size_limits : null;
+        const side = (input, label) => {
+            input.type = "number";
+            input.min = String(held ? held.min : 64);
+            input.max = String(held ? held.max : 4096);
+            input.step = String(held ? held.step : 16);
+            input.setAttribute("aria-label", label);
+        };
         const sizes = docMake("div", "mc-plus-size");
         const keep = docMake("label", "mc-plus-radio");
         const sized = docMake("input");
@@ -6543,19 +7542,11 @@
         keep.appendChild(sized);
         keep.appendChild(docMake("span", "", "Set a size"));
         const width = docMake("input", "mc-plus-number");
-        width.type = "number";
-        width.min = "64";
-        width.max = "4096";
-        width.step = "16";
+        side(width, "Width");
         width.value = size ? String(size.width) : "1024";
-        width.setAttribute("aria-label", "Width");
         const height = docMake("input", "mc-plus-number");
-        height.type = "number";
-        height.min = "64";
-        height.max = "4096";
-        height.step = "16";
+        side(height, "Height");
         height.value = size ? String(size.height) : "1024";
-        height.setAttribute("aria-label", "Height");
         const shape = docMake("label", "mc-plus-radio");
         const byPicture = docMake("input");
         byPicture.type = "checkbox";
@@ -6578,6 +7569,14 @@
         kind.addEventListener("change", showSize);
         showSize();
         field("Size", sizes, "Unset, it runs at the size the snapshot was taken with.");
+
+        // The sizes the model may choose when you ask for another size or shape: the
+        // recommended ones of what its generator allows, a tick each (2026-12-12: "from
+        // that list of allowable, our LLM should be left to decide from what is
+        // recommended... which is a subset table"). Untick one to keep the model off it.
+        const choices = sizeChoices(model);
+        field("Sizes it may choose", choices.node, "When you ask for another size or shape, while Size is "
+            + "ticked under Settings." + (model.allowed_sizes ? " Allowed: " + model.allowed_sizes : ""), "div");
 
         const loras = docMake("div", "mc-plus-loras");
         const addRow = (item) => {
@@ -6681,13 +7680,15 @@
                                        mode: byPicture.checked && !byPicture.disabled ? "picture" : "fixed"} : null,
                 loras: items,
                 editable: settings.read(),
+                sizes_off: choices.read(),
                 guide: guide.value,
             };
             if (forge) body.literals = {positive: positive.value.trim(), negative: negative.value.trim()};
             return body;
         };
         return {node: form, read, dirty: () => changed, focus: () => name.focus(),
-                setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target)};
+                setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target),
+                setSizes: (found) => choices.draw(found)};
     }
 
     /** Where a Forge tab's capture is not on the page, said as the page can be put right. */
@@ -6765,6 +7766,7 @@
         const retake = () => retakeSnapshot(macro).then((changed) => {
             if (sheet.closed || !changed) return null;
             form.setSettings(changed.sheet, changed.editable);
+            form.setSizes(changed.size_table);
             sheet.say("@" + macro.name + "'s settings were taken again from " + label + " as it is now.");
             return loadCatalog(true).then(() => {
                 if (typeof after === "function") after();
@@ -6957,7 +7959,9 @@
                                     ? {width: found.size.width, height: found.size.height, mode: "fixed"} : null,
                                 loras: found.loras || [], guides: found.guides || {},
                                 sheet: found.sheet || [], editable: found.editable || [],
-                                literals: found.literals || null, target: found.target}, facts);
+                                literals: found.literals || null, target: found.target,
+                                size_table: found.size_table || [], allowed_sizes: found.allowed_sizes || "",
+                                size_limits: found.size_limits || null}, facts);
         sheet.body.appendChild(form.node);
         let saving = false;
         const save = () => {
@@ -7061,6 +8065,11 @@
         openManager,
         openLearn,
         openGallery,
+        openSettings,
+        // In view: how many pictures fit across a card, kept by this browser, and every
+        // row and lone picture sized to it at once (docs/28 §44).
+        setInView,
+        inView: galleryCount,
         guideParts,
         current,
         look,

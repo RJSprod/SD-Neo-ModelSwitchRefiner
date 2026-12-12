@@ -1005,7 +1005,8 @@ def client(base_url: str, api_key: str, sampling, server: Server, request_fields
 def _define_client():
     import httpx
     from prompt_master.inference.llama_client import (LlamaClient, assistant_parts,
-                                                      request_bias, request_sampling)
+                                                      finishing, request_bias,
+                                                      request_sampling)
     from prompt_master.inference.local_only import check_messages
     from prompt_master.inference.sse import assistant_chunks
 
@@ -1047,7 +1048,8 @@ def _define_client():
         def stream_conversation(self, conversation, messages, max_tokens, seed, on_text,
                                 cancel=None, temperature=0.85, top_p=0.95,
                                 save: bool = True, sampling=None, logit_bias=None,
-                                fields=None, on_reasoning=None, on_progress=None) -> str:
+                                fields=None, on_reasoning=None, on_progress=None,
+                                on_finish=None) -> str:
             """``save`` false: restore as usual, but keep no file of this reply's
             slot -- a reply started from the thread's emotion, whose cache holds a
             line no later prompt has (:mod:`mc_llm_cache_update` saves after it).
@@ -1056,7 +1058,9 @@ def _define_client():
             ``fields``: its thinking (:mod:`mc_llm_thinking`), whose reasoning
             goes to ``on_reasoning`` and never into the answer;
             ``on_progress``: told how far the prompt has been read
-            (:mod:`mc_llm_reading`), the request asking for it then."""
+            (:mod:`mc_llm_reading`), the request asking for it then;
+            ``on_finish``: told why the reply ended (``finish_reason``), as the
+            vendored client tells it."""
             server = self.saved_caches
             if not conversation or server is None or not active():
                 extra = {"sampling": sampling} if sampling else {}
@@ -1068,6 +1072,8 @@ def _define_client():
                     extra["on_reasoning"] = on_reasoning
                 if on_progress is not None:
                     extra["on_progress"] = on_progress
+                if on_finish is not None:
+                    extra["on_finish"] = on_finish
                 return self.stream_chat(messages, max_tokens, seed, on_text, cancel,
                                         temperature=temperature, top_p=top_p, **extra)
             check_messages(messages)
@@ -1090,6 +1096,8 @@ def _define_client():
                                  json=payload) as response:
                     response.raise_for_status()
                     lines = watching(response.iter_lines(), found)
+                    if on_finish is not None:
+                        lines = finishing(lines, on_finish)
                     parts = (assistant_parts(lines, progress=on_progress is not None)
                              if on_reasoning is not None or on_progress is not None
                              else (("content", chunk) for chunk in assistant_chunks(lines)))

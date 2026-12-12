@@ -6173,3 +6173,26 @@ failed a check except four, which tests were then added or tightened for:
 
 Checks: `tests/test_plus_loras_js.py` (node) and `tests/test_plus_loras_page.py`
 (Chromium, through the room, which is a studio).
+
+## 3.80 The cards' size and their queues' breakers, in the panel and the studio (2026-12-12)
+
+The cards Conversation+'s replies carry are drawn by one `Cards` in the panel, the WanGP
+studio and the room (§3.73), so two of round 108's changes reach the panel and the studio
+as they are (docs/28 §44 and §46):
+
+- **A lone picture or video** is as tall as a picture of its card's row of runs at the
+  card's width (`fitCardMedia`), from the one **In view** this browser keeps; moving it
+  on any row, or in the room's Settings, sizes every place's cards at once
+  (`setInView`, `EVERY_CARDS`), and a bubble or panel that changes width is followed by
+  its place's ResizeObserver (`watchMedia`), whose write waits for the next frame.
+- **Stop all images** and **Stop all videos** stand beside a card's **Cancel** while it is
+  made or waits, in the panel and the studio too, and a run stopped before it made
+  anything leaves the soft cancelled tile.
+
+Send's breaker (**Stop**, **Stop & send**, **Stopping…**) is the room's alone: the panel
+and the studio keep their own **Stop**, which ends the reply and not a card's prompt. And the room's **⚙** Settings is the room's alone; a Conversation+ thread opened in
+the panel writes with its character's settings all the same, since the server reads them
+for every request of the thread (docs/28 §44.1).
+
+Checks: `tests/test_plus_settings_page.py` and `tests/test_plus_breakers_page.py`
+(Chromium, through the room, which is a studio).

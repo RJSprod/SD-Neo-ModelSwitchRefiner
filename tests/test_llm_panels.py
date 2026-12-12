@@ -3815,7 +3815,8 @@ class TestConversationDefaults:
         """A box emptied forgets the thread's choice: the setting is drawn -- and
         a reply sampled -- at the default, never the character file's. With no
         model chosen in Setup the defaults are llama.cpp's own (2026-12-05:
-        defaults per model), whose temperature is 0.8."""
+        defaults per model), whose temperature is 0.8, and a reply's length where
+        nothing names one: 8,192 tokens since 2026-12-12 (docs/07 §75), 512 before."""
         identifier = self._ada_and_a_thread(store)
         for key, value in (("temperature", 1.2), ("reply_tokens", 256), ("top_k", 7)):
             mc_llm_chat_panel._generation_chosen(key)("Ada", identifier, value)
@@ -3824,7 +3825,7 @@ class TestConversationDefaults:
             mc_llm_chat_panel._generation_chosen(key)("Ada", identifier, None)
 
         drawn = self._drawn(identifier)
-        assert (drawn["temperature"], drawn["reply_tokens"], drawn["top_k"]) == (0.8, 512, 40)
+        assert (drawn["temperature"], drawn["reply_tokens"], drawn["top_k"]) == (0.8, 8192, 40)
 
     def test_a_slider_value_still_wins_over_the_saved_one(self, store):
         identifier = self._ada_and_a_thread(store)

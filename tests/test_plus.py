@@ -17,6 +17,7 @@ import pytest
 import mc_llm_paths
 import mc_plus
 import mc_plus_macros as macros
+import mc_plus_size
 from mc_llm_conversation_store import Key
 from prompt_master.chat.history import Message
 
@@ -893,11 +894,13 @@ class TestACallsSettings:
 
 class TestWhatTheModelIsToldOfTheSettings:
     def test_the_list_says_what_each_macro_lets_the_model_set(self, plus):
-        macro("krea.cat", sheet=SHEET, editable=["size", "steps", "sampler", "seed", "cfg_scale"])
+        cat = macro("krea.cat", sheet=SHEET, editable=["size", "steps", "sampler", "seed", "cfg_scale"])
         macro("krea.dog", sheet=SHEET, editable=[])
         lines = mc_plus.plus_note(plus).splitlines()
-        assert ("- new image: @krea.cat (Krea 2; you may set size, steps, sampler, seed, cfg_scale), "
-                "@krea.dog (Krea 2)") in lines
+        # With the sizes its size may be, by area (mc_plus_size).
+        assert ("- new image: @krea.cat (Krea 2; you may set size, steps, sampler, seed, cfg_scale; "
+                "its sizes " + mc_plus_size.model_line(cat, " / ") + "), @krea.dog (Krea 2)") in lines
+        assert "1 MP: 1024x1024 (1:1), 1152x896 (4:3)" in mc_plus_size.model_line(cat, " / ")
         (said,) = [line for line in lines if line.startswith("A macro runs at the settings it was saved with.")]
         assert '<macro name="NAME" size="...">the prompt</macro>' in said
 
@@ -909,7 +912,7 @@ class TestWhatTheModelIsToldOfTheSettings:
         assert "steps=" not in note and "seed=" not in note
 
     def test_a_list_where_nothing_may_be_set_says_a_call_carries_nothing_else(self, plus):
-        macro("krea.dog", sheet=SHEET)
+        macro("krea.dog", sheet=SHEET, editable=[])
         macro("krea.cat", sheet=SHEET, editable=[])
         note = mc_plus.plus_note(plus)
         assert "you may set" not in note and "steps=" not in note and "seed=" not in note
@@ -923,9 +926,11 @@ class TestWhatTheModelIsToldOfTheSettings:
         assert lines[2] == ('Settings you may change, as they are now: size="1024x768"; steps=30; '
                             'sampler="Euler" (one of: Euler, DPM++ 2M); seed=a new one each run; '
                             'cfg_scale=7.')
-        assert lines[3] == ('Change one only when the user asks for it: put it in the call, as '
+        # The sizes it may choose, by area, which the user's words pick from.
+        assert lines[3] == "Its sizes, by area: " + mc_plus_size.model_line(record) + "."
+        assert lines[4] == ('Change one only when the user asks for it: put it in the call, as '
                             '<macro name="krea.cat" size="...">the prompt</macro>.')
-        assert lines[4] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
+        assert lines[5] == 'Call it in your reply as <macro name="krea.cat">the prompt</macro>.'
         # The refine pass writes the prompt alone: it is told nothing of settings.
         assert "Settings you may change" not in mc_plus.refine_instruction(record, "a cat")
         assert "Settings you may change" not in mc_plus.guide_block(macro("krea.dog", sheet=SHEET,
@@ -942,11 +947,19 @@ class TestWhatTheModelIsToldOfTheSettings:
         assert how.endswith('<macro name="ltx.walk" num_inference_steps="...">the prompt</macro>.')
 
     def test_a_wangp_seed_is_said_as_it_is(self):
-        record = {"target": "wangp", "name": "ltx.walk"}
+        # A WanGP snapshot's own seed is kept by its runs, as before Conversation+ chose seeds;
+        # at -1, and on Forge (whose snapshot's seed no run uses), a new one each run.
+        row = {"key": "seed", "value": 42}
+        record = {"target": "wangp", "name": "ltx.walk", "sheet": [row]}
+        assert mc_plus.setting_value(record, row) == "42 (kept)"
+        record["sheet"] = [{"key": "seed", "value": -1}]
         assert mc_plus.setting_value(record, {"key": "seed", "value": -1}) == "a new one each run"
-        assert mc_plus.setting_value(record, {"key": "seed", "value": 42}) == "42"
-        assert mc_plus.setting_value({"target": "txt2img"}, {"key": "seed", "value": 42}) == \
-            "a new one each run"
+        assert mc_plus.setting_value({"target": "txt2img", "sheet": [row]}, row) == "a new one each run"
+        # One @NAME.update saved is kept, on either.
+        assert mc_plus.setting_value({"target": "txt2img", "sheet": [row], "saved": {"seed": 7}}, row) \
+            == "7 (kept)"
+        assert mc_plus.setting_value({"target": "wangp", "sheet": [row], "saved": {"seed": -1}}, row) \
+            == "a new one each run"
         assert mc_plus.setting_value(record, {"key": "x", "value": True}) == "on"
         assert mc_plus.setting_value(record, {"key": "x", "value": 0.25}) == "0.25"
         assert mc_plus.setting_value(record, {"key": "x", "value": " two\n lines "}) == '"two lines"'

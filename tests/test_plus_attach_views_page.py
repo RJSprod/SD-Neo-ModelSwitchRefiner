@@ -116,6 +116,9 @@ def test_a_video_held_in_the_studio_goes_by_its_name(studio):
     studio.evaluate(ATTACHES)
     # The video's address never answers, so it stays drawn as on its way.
     studio.evaluate("() => { fake.picture = () => new Promise(() => {}); }")
+    # A lone video as tall as a picture of a row of one (docs/28 §44), so the hold
+    # lands on it and not on its saves.
+    studio.evaluate("forgeAssistant.plus.setInView(1)")
     studio.evaluate("openStudio()")
     made = made_job(outputs=[{"kind": "video", "number": 1, "width": 320, "height": 240,
                               "url": OUTPUT}])

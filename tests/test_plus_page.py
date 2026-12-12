@@ -418,8 +418,8 @@ def test_ask_first_shows_the_prompt_to_change_and_run(page):
         acts: $$(".job-act").map((b) => b.textContent)})""")
 
     assert found["run"] == [{"prompt": "a ginger cat by a window, morning light"}]
-    # The answer is a queued job: Cancel now.
-    assert found["acts"] == ["Cancel"]
+    # The answer is a queued job: Cancel now, and its queue's Stop beside it.
+    assert found["acts"] == ["Cancel", "Stop all images"]
 
 
 def test_run_with_the_draft_untouched_sends_no_prompt_so_the_guide_still_writes_it(page):
@@ -450,7 +450,7 @@ def test_not_now_and_cancel_and_again_are_the_jobs_own(page):
     states = page.evaluate("$$('.job').map((c) => [c.dataset.state, c.querySelector('.job-state').textContent,"
                            " [...c.querySelectorAll('.job-act')].map((b) => b.textContent)])")
     assert states == [["proposed", "Waiting for Run", ["Run", "Not now"]],
-                      ["running", "Running in Forge…", ["Cancel"]],
+                      ["running", "Running in Forge…", ["Cancel", "Stop all images"]],
                       ["failed", "Failed", ["Again", "Re-roll prompt"]]]
     assert page.evaluate("$$('.job')[2].querySelector('.job-error').textContent") == "It needs a picture."
     page.locator("#mc-plus-room [data-job=j3][data-job-act=dismiss]").click()
@@ -979,6 +979,8 @@ def test_snapshot_presses_the_capture_and_saves_the_form(page):
                       "size": {"width": 1024, "height": 1024, "mode": "fixed"},
                       "loras": [{"name": "fluffy", "weight": 0.7}],
                       "editable": [], "guide": "Krea's guide.",
+                      # The recommended sizes unticked: none (this answer offers none).
+                      "sizes_off": [],
                       # A Forge macro's literals: none in this snapshot's answer.
                       "literals": {"positive": "", "negative": ""}}]
     assert page.evaluate("document.querySelector('.mc-sheet-plus')") is None

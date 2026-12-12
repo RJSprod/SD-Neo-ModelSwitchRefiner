@@ -58,6 +58,41 @@ def request_bias(logit_bias) -> dict:
     return {"logit_bias": found} if found else {}
 
 
+LENGTH_FINISH = "length"
+"""llama-server's ``finish_reason`` for a reply its ``max_tokens`` ended (b13007's
+``STOP_TYPE_LIMIT``), where ``"stop"`` is one the model ended itself."""
+
+
+def finish_reason_of(line) -> str:
+    """Why a streamed reply ended, from one of its lines: llama-server's
+    ``finish_reason`` in the chunk that ends it -- ``"stop"``, ``"length"`` -- or
+    ``""`` for a line that says nothing of it."""
+    import json
+
+    text = str(line or "").strip()
+    if not text.startswith("data:") or "finish_reason" not in text:
+        return ""
+    try:
+        payload = json.loads(text[5:].strip())
+    except ValueError:
+        return ""
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    first = choices[0] if isinstance(choices, list) and choices else None
+    reason = first.get("finish_reason") if isinstance(first, dict) else None
+    return reason if isinstance(reason, str) else ""
+
+
+def finishing(lines, on_finish):
+    """``lines``, unchanged, telling ``on_finish`` why the reply ended once a line
+    says so (:func:`finish_reason_of`). The extension's Conversation+ reads it: a call
+    a reply's limit cut off is never run."""
+    for line in lines:
+        reason = finish_reason_of(line)
+        if reason:
+            on_finish(reason)
+        yield line
+
+
 def assistant_parts(lines, progress=False):
     """``("content" | "reasoning", text)`` for every piece of a streamed reply.
 
@@ -131,7 +166,7 @@ class LlamaClient:
         # fields below, so an empty one is exactly upstream's body.
         self.request_fields = dict(request_fields or {})
 
-    def stream_chat(self, messages: list[dict], max_tokens: int, seed: int, on_text: Callable[[str], None], cancel: threading.Event | None = None, temperature: float = 0.85, top_p: float = 0.95, sampling: dict | None = None, logit_bias: list | None = None, fields: dict | None = None, on_reasoning: Callable[[str], None] | None = None, on_progress: Callable[[dict], None] | None = None) -> str:
+    def stream_chat(self, messages: list[dict], max_tokens: int, seed: int, on_text: Callable[[str], None], cancel: threading.Event | None = None, temperature: float = 0.85, top_p: float = 0.95, sampling: dict | None = None, logit_bias: list | None = None, fields: dict | None = None, on_reasoning: Callable[[str], None] | None = None, on_progress: Callable[[dict], None] | None = None, on_finish: Callable[[str], None] | None = None) -> str:
         # Before the body is built, so an image llama-server would have had to
         # fetch never reaches a request at all. See local_only.check_messages.
         check_messages(messages)
@@ -157,15 +192,20 @@ class LlamaClient:
         with httpx.Client(timeout=httpx.Timeout(600, connect=10), headers={"Authorization":f"Bearer {self.api_key}"}) as client:
             with client.stream("POST", f"{self.base_url}/v1/chat/completions", json=payload) as response:
                 response.raise_for_status()
+                lines = response.iter_lines()
+                # Why the reply ended, told to a caller that asks (the extension's
+                # Conversation+): the lines are read exactly as they would be anyway.
+                if on_finish is not None:
+                    lines = finishing(lines, on_finish)
                 if on_reasoning is None and on_progress is None:
-                    for chunk in assistant_chunks(response.iter_lines()):
+                    for chunk in assistant_chunks(lines):
                         if cancel and cancel.is_set(): return "".join(pieces)
                         pieces.append(chunk); on_text(chunk)
                     return "".join(pieces)
                 # Asked for the thinking: it goes to on_reasoning, never into
                 # the answer's text or on_text; and for the reading's reports,
                 # which go to on_progress.
-                for part, chunk in assistant_parts(response.iter_lines(), progress=on_progress is not None):
+                for part, chunk in assistant_parts(lines, progress=on_progress is not None):
                     if cancel and cancel.is_set(): return "".join(pieces)
                     if part == "progress":
                         on_progress(chunk)

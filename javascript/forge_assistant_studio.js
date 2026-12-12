@@ -409,7 +409,8 @@
         // @media, @image and @video list the thread's pictures and videos
         // (mc_media.js): the panel's list, here in the studio's own room.
         if (typeof NS.withMedia === "function") {
-            NS.withMedia(input, {whose: () => this.whose(), holder: () => composer});
+            NS.withMedia(input, {whose: () => this.whose(), holder: () => composer,
+                                 quiet: () => this.quietMedia()});
         }
 
         shell.appendChild(head);
@@ -673,6 +674,12 @@
     };
 
     /** The conversation this view is on, as the server names it. */
+    /** Whether the box's @ words are only words just now: no list of the thread's
+     *  pictures and videos opens (Conversation+'s room in Learn's conversation). */
+    Studio.prototype.quietMedia = function () {
+        return false;
+    };
+
     Studio.prototype.whose = function () {
         const store = this.store();
         const view = this.view || (store && typeof store.snapshot === "function" ? store.snapshot() : null);

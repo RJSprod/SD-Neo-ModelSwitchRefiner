@@ -562,8 +562,9 @@ def test_a_reply_that_made_nothing_says_why_where_its_cards_would_be(panel):
     both["conversation"]["conversation"]["revision"] = 5
     panel.evaluate("(v) => draw(v)", both)
     panel.wait_for_function("cardsOf(reply()).length === 1")
+    # Each by its own class: a card says more of itself in others (`compact-media`).
     order = panel.evaluate("""() => [...reply().querySelector(':scope > .forge-assistant-plus')
-        .shadowRoot.querySelector('.jobs').children].map((node) => node.className)""")
+        .shadowRoot.querySelector('.jobs').children].map((node) => node.classList[0])""")
     assert order == ["job", "made-nothing"]
     again = view({"on": True, "jobs": {}, "busy": False}, text="Written again.", ids=())
     again["conversation"]["conversation"]["revision"] = 6

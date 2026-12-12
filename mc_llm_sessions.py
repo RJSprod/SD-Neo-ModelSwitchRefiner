@@ -792,6 +792,11 @@ class ChatRequest:
     """Fields of this request alone, laid over its thinking's: Conversation+'s
     check asks for its answer in a schema (``response_format``,
     :func:`mc_plus.check_format`). Empty is the request as it always was."""
+    saved: bool = True
+    """Whether the reply's slot is saved to disk after it (:mod:`mc_llm_slot_cache`),
+    for a request that names its conversation. False for Learn's conversation
+    (:mod:`mc_plus_learn`): it is never written to disk, and llama-server's copy
+    in system RAM is what brings back the thread the user returns to."""
 
 
 class _Thought:
@@ -834,6 +839,15 @@ def _takes(method, name: str) -> bool:
         return False
     return name in parameters or any(p.kind is inspect.Parameter.VAR_KEYWORD
                                      for p in parameters.values())
+
+
+def _finish_to(method, finish: dict) -> dict:
+    """``{"on_finish": ...}`` keeping why the reply ended -- llama-server's
+    ``finish_reason`` -- in ``finish["reason"]``, for a client that can be asked;
+    ``{}`` otherwise, so a test double or an older client is called as it was."""
+    if not _takes(method, "on_finish"):
+        return {}
+    return {"on_finish": lambda reason: finish.__setitem__("reason", str(reason or ""))}
 
 
 def _reading_to(method, on_text) -> dict:
@@ -1016,17 +1030,20 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         # double, a server started without the folder, a reply with no
         # conversation -- streams exactly as it always has.
         saving = getattr(client, "stream_conversation", None)
+        # Why the reply ended (llama-server's finish_reason): a Conversation+ call
+        # its limit cut off is never run (mc_plus.settle's ``cut``).
+        finish: dict = {}
         if request.conversation and callable(saving):
             # Asked only of a prefilled reply, so a client from before the
             # keyword is called exactly as it always was.
-            unsaved = {"save": False} if request.prefilled else {}
+            unsaved = {"save": False} if request.prefilled or not request.saved else {}
 
             def work(on_text):
                 return saving(request.conversation, request.messages, request.max_tokens,
                               request.seed, on_text, cancel.event,
                               temperature=request.temperature, top_p=request.top_p,
                               **unsaved, **own_sampling, **_reasoning_to(heard, on_text),
-                              **_reading_to(saving, on_text))
+                              **_reading_to(saving, on_text), **_finish_to(saving, finish))
         else:
             def work(on_text):
                 return client.stream_chat(request.messages, request.max_tokens,
@@ -1034,7 +1051,8 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                                           temperature=request.temperature,
                                           top_p=request.top_p, **own_sampling,
                                           **_reasoning_to(heard, on_text),
-                                          **_reading_to(client.stream_chat, on_text))
+                                          **_reading_to(client.stream_chat, on_text),
+                                          **_finish_to(client.stream_chat, finish))
         # A llama-server that cannot read a video is sent its frames instead,
         # once and before anything of the reply has come (mc_llm_video).
         if request.needs_video:
@@ -1051,6 +1069,7 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         # How far the prompt has been read, on the status line while it is
         # read -- minutes for a conversation read again whole on a slow card.
         shown = _Shown()
+        read = None
         for chunk, result in _streamed(work, when_done=gpu.release):
             if chunk is None:
                 text = result or ""
@@ -1058,6 +1077,7 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                 if isinstance(chunk.report, dict) and chunk.report.get("restoring"):
                     yield Event(STATUS, RESTORING)
                     continue
+                read = _last_reading(chunk.report, read)
                 status = _read_status(chunk.report, shown)
                 if status is not None:
                     yield status
@@ -1075,19 +1095,70 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                 yield Event(CHUNK, held)
             text = mc_llm_emotions.without(line, text, trim=trim)
 
+        _say_cached(read)
         if cancel.is_set():
             # Not an error and not a discard: what was streamed before the stop
             # is a real partial reply and the caller keeps it.
             gpu.release()
             yield Event(CANCELLED, text)
             return
+        if finish.get("reason") == LENGTH_FINISH:
+            logger.info("Model Chain: a reply reached its length limit (%s tokens) before it "
+                        "ended", f"{int(request.max_tokens or 0):,}")
         gpu.release()
-        yield Event(DONE, text)
+        # ``data["finish"]``: why it ended, where the server said.
+        yield Event(DONE, text, data={"finish": finish["reason"]} if finish.get("reason") else None)
     except Exception as exc:
         gpu.release()
         yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
+
+
+LENGTH_FINISH = "length"
+"""llama-server's ``finish_reason`` for a reply its limit ended
+(``prompt_master.inference.llama_client.LENGTH_FINISH``)."""
+
+
+def finish_of(event) -> str:
+    """Why a run ended, as its ``DONE`` event says (:func:`_conversation`), or ``""``."""
+    data = getattr(event, "data", None)
+    return str(data.get("finish") or "") if isinstance(data, dict) else ""
+
+
+def _last_reading(report, before):
+    """The newest of a reply's reports of how far its prompt has been read
+    (:mod:`mc_llm_reading`), ``before`` when this one says nothing."""
+    try:
+        import mc_llm_reading
+
+        found = mc_llm_reading.reading(report)
+    except Exception:
+        return before
+    return found if found is not None else before
+
+
+def _say_cached(read) -> None:
+    """One line saying how much of a reply's prompt llama-server had already --
+    in the slot it ran on, or brought back from the copy it keeps in system RAM
+    (``--cache-ram``) -- and so did not read again. Counts only: a conversation
+    left for another and come back to shows here as read from the cache, or not
+    (2026-12-12: "rather than writing to disk, can we just go to system RAM?")."""
+    if not read:
+        return
+    total, cached = int(read["total"]), int(read["cache"])
+    held = ""
+    try:
+        import mc_llm_prompt_ram
+
+        held = mc_llm_prompt_ram.said(_runtime_for("").runtime.prompt_cache_bytes())
+    except Exception:
+        logger.debug("Model Chain: could not read what llama-server keeps in system RAM",
+                     exc_info=True)
+    logger.info("Model Chain: the reply's prompt was %s tokens, %s of them (%d%%) from "
+                "llama-server's cache%s", f"{total:,}", f"{cached:,}",
+                round(100 * cached / total) if total else 0,
+                f"; it keeps {held}" if held else "")
 
 
 # --------------------------------------------------------------------------- #

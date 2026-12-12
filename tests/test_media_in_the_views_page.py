@@ -515,7 +515,7 @@ def room(browser, described):
     made = browser.new_page(viewport={"width": 1000, "height": 760})
     made.route("http://plus.test/**",
                lambda route: route.fulfill(body=room_page.PAGE, content_type="text/html"))
-    answer_media(made, "http://plus.test")
+    made.served = answer_media(made, "http://plus.test")
     made.goto("http://plus.test/")
     for script in room_page.SCRIPTS + MEDIA_SCRIPTS[1:]:
         made.add_script_tag(content=script.read_text(encoding="utf-8"))
@@ -548,3 +548,25 @@ def test_the_rooms_own_list_stands_aside_for_media_and_offers_output_last(room):
     room_page.settle(room, 60)
     assert box.input_value() == "@video.1 "
     assert not room.evaluate("calls.filter((c) => c[0] === 'submit')")
+
+
+def test_in_learns_conversation_no_list_of_pictures_opens_and_nothing_is_asked(room):
+    """Learn's conversation (docs/28 §43) takes words: @video there is a word asked about,
+    so the room's media list stays shut and asks the server for nothing (``quiet``)."""
+    room.evaluate("""() => {
+        fake.view.selection = {character: 'Ada', thread: '.learn', epoch: 'el'};
+        fake.view.conversation = {conversation: {character: 'Ada', thread_id: '.learn',
+                                                 title: 'Learn', revision: 'rl'},
+                                  messages: [], threads: [], plus: {on: false}};
+    }""")
+    room.evaluate("openPlus()")
+    room_page.settle(room, 150)
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.type("what is @video")
+    room_page.settle(room, 400)
+
+    assert room.evaluate("$$('.mc-media-row').length") == 0
+    assert room.evaluate("$('.atlist').hidden")
+    assert [asked for asked in room.served.asked if asked[1].endswith("/media")] == []
+

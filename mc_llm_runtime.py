@@ -55,6 +55,7 @@ import mc_llm_control_vector
 import mc_llm_context
 import mc_llm_model_settings
 import mc_llm_paths
+import mc_llm_prompt_ram
 import mc_llm_slot_cache
 import mc_llm_state
 import mc_llm_template
@@ -2780,7 +2781,7 @@ OPTIONAL_FLAGS = frozenset({
     NO_KV_OFFLOAD_FLAG, OP_OFFLOAD_FLAG, FULL_ATTENTION_WINDOW_FLAG,
     CHECKPOINT_SPACING_FLAG, LOG_VERBOSITY_FLAG, mc_llm_slot_cache.SLOT_SAVE_FLAG,
     mc_llm_template.TEMPLATE_FILE_FLAG, mc_llm_control_vector.FLAG,
-    mc_llm_accel.SPEC_TYPE_FLAG, mc_llm_accel.SPEC_MAX_FLAG,
+    mc_llm_accel.SPEC_TYPE_FLAG, mc_llm_accel.SPEC_MAX_FLAG, mc_llm_prompt_ram.FLAG,
 })
 """Every flag this extension *chooses* to append, and none that it must.
 
@@ -3349,7 +3350,8 @@ def _launch_flags(configuration: Config, placement: mc_llm_context.Placement,
     special = _with_runtime(configuration, plan.runtime if plan is not None else None)
     flags = (accelerator_flags(special, placement) + _wangp_thread_flags(special, placement)
              + _template_flags(special) + _control_vector_flags(special)
-             + _pool_flags(placement) + _video_flags(special))
+             + _pool_flags(placement) + _prompt_ram_flags(special, placement)
+             + _video_flags(special))
     flags += _saved_cache_flags(special, flags)
     if plan is None or not plan.flags:
         return flags
@@ -3412,6 +3414,15 @@ def _pool_flags(placement: mc_llm_context.Placement) -> list[str]:
     if getattr(placement, "unified_extra", 0) > 0:
         return [UNIFIED_FLAG, IDLE_SLOTS_FLAG]
     return []
+
+
+def _prompt_ram_flags(configuration: Config, placement: mc_llm_context.Placement) -> list[str]:
+    """Room in system RAM for a long context's conversations. See :mod:`mc_llm_prompt_ram`."""
+    try:
+        return list(mc_llm_prompt_ram.flags(configuration, placement))
+    except Exception:
+        logger.debug("Model Chain: could not size llama-server's prompt cache", exc_info=True)
+        return []
 
 
 def _wangp_thread_flags(configuration: Config, placement: mc_llm_context.Placement) -> list[str]:
@@ -4429,6 +4440,9 @@ def _text_since(log_path, offset: int, tail: int = 0) -> str:
 
 _TIMING_TAIL = 64 * 1024
 """How far back to look for the last request's timings."""
+_PROMPT_CACHE_TAIL = 1024 * 1024
+"""How far back to look for what the prompt cache last said it holds: once a request,
+as it starts, with a reply's trace lines after it."""
 
 
 def read_speed(text: str) -> tuple[float, float]:
@@ -7856,6 +7870,16 @@ class Runtime:
                 return 0.0, 0.0
             path, offset = self._log
         return read_speed(_text_since(path, offset, tail=_TIMING_TAIL))
+
+    def prompt_cache_bytes(self):
+        """What llama-server's copies of conversations take in system RAM, as its log
+        last said (:mod:`mc_llm_prompt_ram`); ``None`` when it has not said, or no
+        server is running."""
+        with self._lock:
+            if self._log is None or not self._running:
+                return None
+            path, offset = self._log
+        return mc_llm_prompt_ram.held_bytes(_text_since(path, offset, tail=_PROMPT_CACHE_TAIL))
 
     def speed_note(self) -> str:
         """:meth:`speed` as one clause, and kept for whoever asks for it.

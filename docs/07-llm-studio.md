@@ -5193,7 +5193,7 @@ the box showed -1 again, and a request's -1 meant "no preference", which
   hold one (`value_of`); `carry` for a branch (`_branch_from`) -- the same
   conversation carried on; `forget` on delete. A new thread has none.
 - **The defaults** (`base`): the package's own for the four (a blank
-  `Character`'s: 0.85, 0.95, 512 tokens, a new seed each reply) -- never the
+  `Character`'s: 0.85, 0.95, 512 tokens -- 8,192 since §75 -- a new seed each reply) -- never the
   four in a character's file -- and for the rest llama-server's own order: its
   built-in default (b10621's `common_params_sampling`), the model file's
   recommendation (`general.sampling.*`, read with `mc_gguf.describe`;
@@ -6132,7 +6132,8 @@ every request is built. The model is the one LLM Studio is set to run
 recommended value: Qwen4's card (`qwen4exp`) for any Qwen4 file -- 0.7 / 0.8 / 20 / 0
 with a presence penalty of 1.5 without thinking, 1.0 / 0.95 / 20 / 0 with none with
 it, 131,072 reply tokens -- else the file's own `general.sampling.*`, else
-llama.cpp's, and **512** reply tokens where nothing names one. LLM Studio's own
+llama.cpp's, and **512** reply tokens where nothing names one (8,192 since 2026-12-12,
+§75). LLM Studio's own
 0.85 temperature is gone with that. A seed is *New each reply* or *Same every reply*;
 a stored −1 is forgotten.
 
@@ -8446,3 +8447,98 @@ Checks: `tests/test_llm_studio_paste_js.py` (node), and `tests/test_llm_studio_p
 on a real Gradio 4.40 page on both bundles, which pastes through headless Chromium's own
 clipboard (`navigator.clipboard.write` with the clipboard permissions, then Ctrl+V): a
 trusted paste whose picture lands in the chip and is sent with the message's words.
+
+## 74. llama-server's copies of conversations in system RAM (12 December 2026)
+
+> "rather than writing to disk, can we just go to system RAM? If I understand correctly,
+> Qwen4 cache is less than 1 GB, and I have plenty on my system RAM."
+
+Asked of Learn's conversation (docs/28 §43): a question asked there and the thread the user
+comes back to should each find their state, not be read again. llama.cpp b13007 already
+does this, and nothing here had to make it. When a request takes a slot whose conversation
+it would mostly lose, the server copies that conversation's state into system RAM -- its
+cache, its draft's cache, its checkpoints (`update_prompt_cache`, `prompt_save`) -- and
+loads the copy the new request extends furthest (`prompt_load`). That prompt cache is on
+for every model but the ones llama.cpp calls decision models, up to `--cache-ram` (8,192
+MiB unless told otherwise). Learn's conversation is therefore never written to disk (its
+slot is not saved, docs/28 §43.6); the copy in RAM is what brings the thread back.
+
+The user's reading is right for an ordinary thread. Qwen4's cache is 13,600 bytes a token
+at q8_0 (§54.2), so a 50,000-token thread's copy is about 0.7 GB, and under 1 GB up to about
+70,000 tokens. What `mc_llm_prompt_ram` adds around llama.cpp's copies:
+
+- **Room for a long context.** One conversation at a whole long context is larger than
+  llama.cpp's limit -- Qwen4's cache alone is 13.3 GB at a million tokens -- and a copy
+  larger than the limit is not made (*prompt state size … exceeds cache size limit*), so
+  that thread would be read whole again. A start of a long required context (131,072 tokens
+  and up, where the writers' room begins: `SIDE_CACHE_FROM`) is given `--cache-ram` room for
+  one conversation at its whole context and Learn's beside it (32,768 tokens), with a quarter
+  more for the draft's cache and the checkpoints a copy carries, never less than llama.cpp's
+  own 8,192 MiB and never more than a sixth of the machine's RAM (`flags`, `wanted_mib`). The
+  start says so: *llama-server may keep up to 17.2 GB of conversations in system RAM
+  (1,048,576 tokens of context)*, Qwen4 at a million on a machine of 96 GB. Every other start
+  keeps llama.cpp's own limit and is given no flag, as is a build that does not list it. The
+  limit is a ceiling the copies grow to, not memory taken: llama-server lets the oldest go
+  when it is reached.
+- **What came from the cache, after every reply.** `mc_llm_sessions` keeps the newest of a
+  reply's reports of how far its prompt has been read (`return_progress`, §62.4) and says,
+  when the reply ends: *the reply's prompt was 41,230 tokens, 41,180 of them (100%) from
+  llama-server's cache; it keeps 1.4 GB of conversations in system RAM* (`_say_cached`). A
+  return to a thread that was set aside for another conversation is read off that line:
+  nearly all from the cache, or not.
+- **What the copies take.** At the verbosity this extension starts llama-server with, b13007
+  writes *cache state: N prompts, X MiB* into llama-server.log as a request starts on a
+  slot. `Runtime.prompt_cache_bytes` reads the last of those since the server started
+  (`held_bytes`), which the line above ends with and LLM Studio's Setup shows beside what is
+  loaded: *System RAM: LLM · 12.0 GB, conversations kept by llama-server · 1.4 GB*.
+
+**Counted only where it is said.** What a start or a stop decides is unchanged. A server
+whose weights are on the card is never stopped for its copies, and the free RAM every
+decision reads is the operating system's, which has the copies in it.
+
+**Where a thread is still read again.** In the writers' room -- one cache of the
+conversation's context and 32,768 tokens beside it, shared by its two slots (§54.3) --
+llama-server clears an idle slot to make room, without a copy, when the cache runs out
+while a prompt is read (`try_clear_idle_slots`). That takes Learn's conversation past the
+writers' 32,768 tokens and a thread within that much of its whole context; the thread is
+then read again whole when the user returns to it.
+
+Checks: `tests/test_llm_prompt_ram.py`, two more in `tests/test_llm_reading.py` (the line
+after a reply, and none without a report) and one in `tests/test_llm_setup_panel.py`.
+
+## 75. Replies 8,192 tokens long where nothing names a length, and why a reply ended (12 December 2026)
+
+> "512 tokens is, by default, is a very low number ... can you please update those token
+> limits to be something that is a lot more useful for me, creating very long prompts and
+> long conversations? I have the VRAM."
+
+**8,192 where nothing names a length.** A reply's length where neither a thread, a
+character's Conversation+ settings (docs/28 §44), a model's saved defaults nor its card
+names one is 8,192 tokens (`mc_llm_generation.REPLY_DEFAULT`, the `reply_tokens` setting's
+default), where it was 512 at the user's word of 5 December (§54.8: "1. per model 2. 512").
+Qwen4's card still says 131,072, and a length a thread chose, or a model's defaults saved
+with **Save as defaults**, still goes over it: a saved default holds only what was chosen,
+so a model whose defaults were saved before keeps its 512 only if 512 was chosen. Reply
+length's choices are unchanged (512 to 131,072, never longer than the context). The limit
+costs no memory: llama-server reserves nothing for it, and a reply ends where the model
+ends it. The reply's room in the window for a thread with no reply yet is unchanged at
+512 (`mc_llm_window.RESERVE_NEW`, §50): the window measures the replies a thread has
+written and moves when a longer one would not fit. The other limits Conversation+ asks
+for -- its refine pass, its check, what the character saw of a video, a call's prompt --
+are docs/28 §45's.
+
+**Why a reply ended.** llama-server says it in a streamed reply's last chunk,
+`finish_reason`: `stop` where the model ended it, `length` where its limit did. The
+vendored client reads it (`llama_client.finish_reason_of`, `finishing`) and hands it to a
+caller that asks for it (`stream_chat`'s `on_finish`); the saving client does the same
+(`mc_llm_slot_cache.stream_conversation`'s `on_finish`); a client from before is called as
+it always was (`mc_llm_sessions._finish_to`). A reply's `DONE` carries it
+(`data["finish"]`; `mc_llm_sessions.finish_of`, `LENGTH_FINISH`), the conversation keeps it
+on the operation (`Operation.finish`) for Conversation+ to read (docs/28 §45.3), and a
+reply its limit ended says so in the log: *a reply reached its length limit (8,192 tokens)
+before it ended*. Nothing is shown on the page for an ordinary reply: what was written is
+the reply, and Continue writes on from it.
+
+Checks: `tests/test_plus_limits.py` (the two clients, `DONE`, the log line);
+`tests/test_llm_generation.py` and `tests/test_llm_generation_defaults.py` translated to
+the new default.

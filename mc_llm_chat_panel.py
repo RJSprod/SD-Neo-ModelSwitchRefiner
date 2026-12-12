@@ -3286,8 +3286,9 @@ def _length_choices(lengths, value, recommended) -> list:
 def _reply_control(mode: str):
     """Reply length: up to 131,072 tokens, never more than the context."""
     lengths = mc_llm_generation.REPLY_LENGTHS
-    control = gr.Dropdown(label="Reply length", choices=_length_choices(lengths, 512, 512),
-                          value=512, interactive=True, min_width=0,
+    default = mc_llm_generation.REPLY_DEFAULT
+    control = gr.Dropdown(label="Reply length", choices=_length_choices(lengths, default, default),
+                          value=default, interactive=True, min_width=0,
                           elem_id=ui.ident("chat", _which(mode) + "-reply-tokens"))
     control.do_not_save_to_config = True
     return control
@@ -3515,7 +3516,7 @@ def _top_values(state, mode: str, recommended: dict) -> dict:
     for key in mc_llm_generation.TOP_KEYS:
         found[key] = gr.update(value=values.get(key),
                                label=_marked(LABELS[key][0], key in own, mode))
-    reply = int(values.get("reply_tokens") or 512)
+    reply = int(values.get("reply_tokens") or mc_llm_generation.REPLY_DEFAULT)
     lengths = mc_llm_generation.choices_below(mc_llm_generation.REPLY_LENGTHS,
                                               _context_tokens())
     found["reply_tokens"] = gr.update(

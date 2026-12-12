@@ -187,15 +187,16 @@ class Configuration:
 
 
 class TestWhatAppliesWithoutAChoice:
-    def test_llama_servers_defaults_512_reply_tokens_and_a_new_seed(self):
+    def test_llama_servers_defaults_8192_reply_tokens_and_a_new_seed(self):
         """"It should be default until I override for a thread" (2026-11-09),
         and since 2026-12-05 the defaults are the model's recommended values:
-        for a model that names none, llama.cpp's own, with 512 reply tokens and
-        a new seed each reply -- whatever a character's file holds."""
+        for a model that names none, llama.cpp's own, with 8,192 reply tokens
+        (512 until 2026-12-12) and a new seed each reply -- whatever a
+        character's file holds."""
         found = generation.base(configuration=Configuration())
 
         assert (found["temperature"], found["top_p"], found["reply_tokens"],
-                found["seed"]) == (0.8, 0.95, 512, -1)
+                found["seed"]) == (0.8, 0.95, 8192, -1)
         assert found["top_k"] == 40 and found["min_p"] == 0.05
         assert found["dry_multiplier"] == 0.0 and found["repeat_last_n"] == 64
 
@@ -276,7 +277,7 @@ class TestEveryRequestInTheThread:
     def test_a_thread_that_chose_nothing_is_sampled_at_the_defaults(self, chats, thread,
                                                                     monkeypatch):
         """The model's recommended values -- llama.cpp's own for a model that
-        names none, 512 reply tokens -- never the four in the character's file,
+        names none, 8,192 reply tokens -- never the four in the character's file,
         which nothing shows any more, and nothing beyond them for the profile
         and llama-server to be overruled with."""
         from dataclasses import replace
@@ -294,7 +295,7 @@ class TestEveryRequestInTheThread:
 
         request = asked[-1]
         assert (request.temperature, request.top_p, request.max_tokens, request.seed) == (
-            0.8, characters.DEFAULT_TOP_P, characters.DEFAULT_MAX_REPLY_TOKENS, 1111)
+            0.8, characters.DEFAULT_TOP_P, generation.REPLY_DEFAULT, 1111)
         assert request.sampling == {}
 
     def test_every_view_and_every_way_of_asking_uses_them(self, chats, thread, monkeypatch):
@@ -418,7 +419,7 @@ class TestTheConversationReadAgain:
         generation.choose("Ada", thread.identifier, "reply_tokens", 900)
         ops._thread_request(key)
 
-        assert seen == [characters.DEFAULT_MAX_REPLY_TOKENS, 900]
+        assert seen == [generation.REPLY_DEFAULT, 900]
 
 
 class TestTheClientIsAskedOnlyWhenThereIsSomething:

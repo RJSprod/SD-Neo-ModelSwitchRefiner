@@ -13,7 +13,10 @@
  *                                          `box` lists the thread's pictures and
  *                                          videos, the newest at the bottom, as
  *                                          rows or a grid; each one chosen puts
- *                                          its name there, several in one go
+ *                                          its name there, several in one go;
+ *                                          `quiet()` true keeps it shut: the
+ *                                          words are only words there (Learn's
+ *                                          conversation, mc_plus_learn.py)
  *   window.mcMedia.query(value, caret)     the @media word before the caret
  *   window.mcMedia.named(text)             the pictures and videos text names
  *   window.mcMedia.sawFold(doc, saw, opts) "What <character> saw", folded, with
@@ -466,6 +469,15 @@ window.mcMedia = window.mcMedia || (function () {
         this.listeners.push(() => target.removeEventListener(type, handler, settings));
     };
 
+    /** Whether the box's words are only words just now (`attach`'s `quiet`). */
+    List.prototype.quiet = function () {
+        try {
+            return typeof this.options.quiet === "function" && !!this.options.quiet();
+        } catch (error) {
+            return false;
+        }
+    };
+
     List.prototype.whose = function () {
         try {
             return typeof this.options.whose === "function" ? this.options.whose() || {} : {};
@@ -584,6 +596,10 @@ window.mcMedia = window.mcMedia || (function () {
     };
 
     List.prototype.update = function () {
+        if (this.quiet()) {
+            this.close();
+            return;
+        }
         const value = String(this.box.value || "");
         const caret = caretOf(this.box);
         if (this.held) {
