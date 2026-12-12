@@ -1177,3 +1177,201 @@ class TestARunAtTheMacrosSettings:
                               seed=0)
         assert args[-1] == 0
 
+
+
+# -- a picture's settings run as Generate's button would hand them over ------------- #
+# 2026-12-12, the user's first runs of macros made of a pasted picture's settings
+# (@object.info.attach): Krea 2's failed in Forge with "TypeError: 'float' object cannot
+# be interpreted as an integer", MOSS-Image's with "TypeError: linspace() received an
+# invalid combination of arguments - got (Tensor, Tensor, float)". Forge's paste gives an
+# int control a float for the browser to send back whole; the macro handed it to Forge as
+# it was, and Forge counts the steps with range() and linspace().
+
+
+def forges_parse_info(output, key, params):
+    """Forge Neo's own ``infotext_utils._parse_info`` (``modules/infotext_utils.py``), line
+    for line but for ``gr.skip()``, which is ``{"__type__": "update"}``: what Send to
+    txt2img puts in a control."""
+    if not callable(key):
+        v = params.get(key, None)
+    else:
+        try:
+            v = key(params)
+        except Exception:
+            v = None
+    if v is None:
+        return {"__type__": "update"}
+    elif isinstance(v, dict):
+        return v
+    else:
+        try:
+            valtype = type(output.value)
+            if valtype == bool and v == "False":
+                val = False
+            elif valtype == int:
+                val = float(v)
+            else:
+                val = valtype(v)
+            return {"__type__": "update", "value": val}
+        except Exception:
+            return {"__type__": "update"}
+
+
+def gradio_slider_preprocess(payload):
+    """Gradio 4.40's ``Slider.preprocess``: the value as it came."""
+    return payload
+
+
+def gradio_number_preprocess(precision):
+    """Gradio 4.40's ``Number.preprocess`` through its ``_round_to_precision``."""
+    def preprocess(payload):
+        if payload is None:
+            return None
+        if precision is None:
+            return payload
+        if precision == 0:
+            return int(round(payload, precision))
+        return round(payload, precision)
+    return preprocess
+
+
+def forge_counts_its_steps(steps_at, made):
+    """Forge's txt2img as far as its schedulers: Forge Neo's ``simple_scheduler`` steps
+    through ``range(n)``, its ``beta_scheduler`` through ``numpy.linspace(0, 1, n)``."""
+    import numpy as np
+
+    def txt2img(id_task, request, *args):
+        steps = args[steps_at - 1]
+        list(range(steps))
+        np.linspace(0, 1, steps, endpoint=False)
+        return ({"value": list(made), "__type__": "update"}, None, "{}", "", "")
+    return txt2img
+
+
+def pasted_tab(monkeypatch, host, parse=True):
+    """Txt2Img as Forge Neo wires it, its controls holding Forge's kinds of value and
+    handing them on as Gradio 4.40's do, with Forge's own paste -- or, ``parse`` false,
+    a Forge without ``_parse_info``, which :mod:`mc_plus_forge` reads the same way."""
+    inputs, runner = txt2img_inputs(sampler=True)
+    at = {name: place(TXT2IMG_NAMES, name) for name in TXT2IMG_NAMES}
+    own = len(TXT2IMG_NAMES)
+    steps, seed = inputs[own + 1], inputs[-1]
+    width, height = inputs[at["width"]], inputs[at["height"]]
+    cfg, denoise = inputs[at["cfg_scale"]], inputs[at["denoising_strength"]]
+    width.value, height.value, cfg.value, denoise.value = 512, 512, 7.0, 0.7
+    for control in (steps, width, height, cfg, denoise):
+        control.preprocess = gradio_slider_preprocess
+    seed.preprocess = gradio_number_preprocess(0)
+    fields = [(cfg, "CFG scale"), (width, "Size-1"), (height, "Size-2"),
+              (denoise, "Denoising strength"), (steps, "Steps"), (seed, "Seed")]
+    monkeypatch.setattr(host.modules.infotext_utils, "paste_fields",
+                        {"txt2img": {"fields": fields}}, raising=False)
+    if parse:
+        monkeypatch.setattr(host.modules.infotext_utils, "_parse_info", forges_parse_info,
+                            raising=False)
+    else:
+        monkeypatch.delattr(host.modules.infotext_utils, "_parse_info", raising=False)
+    wire_tab(monkeypatch, "txt2img", inputs, runner)
+    return types.SimpleNamespace(inputs=inputs, at=at, own=own, steps_at=own + 1)
+
+
+PASTED = {"Steps": "8", "Size-1": "704", "Size-2": "960", "CFG scale": "1",
+          "Denoising strength": "0.35", "Seed": "296418350"}
+
+
+class TestAPicturesSettingsGoAsTheButtonSendsThem:
+    def test_a_whole_number_goes_as_an_int_as_a_page_sends_it(self):
+        for given, sent in ((8.0, 8), (-1.0, -1), (0.0, 0), (0.35, 0.35), (1e20, 10 ** 20)):
+            assert forge.as_sent(given) == sent and type(forge.as_sent(given)) is type(sent)
+        for kept in (True, False, None, "8.0", 8, b"8"):
+            assert forge.as_sent(kept) is kept
+        nan = forge.as_sent(float("nan"))
+        assert nan != nan
+        assert forge.as_sent(float("inf")) == float("inf")
+        found = forge.as_sent([1.0, (2.0, "a"), {"x": 3.0, "y": [4.5, 5.0]}])
+        assert found == [1, (2, "a"), {"x": 3, "y": [4.5, 5]}]
+        assert [type(each) for each in (found[0], found[1][0], found[2]["x"], found[2]["y"][1])] == [int] * 4
+        assert type(found[1]) is tuple
+
+    def test_anything_else_is_handed_on_as_it_is(self):
+        from PIL import Image
+
+        picture = Image.new("RGB", (8, 8))
+        assert forge.as_sent([picture])[0] is picture
+
+        class Mine(list):
+            pass
+
+        kept = Mine([1.0])
+        assert forge.as_sent(kept) is kept
+
+    def test_it_reads_no_deeper_than_its_bound(self):
+        deep = [8.0]
+        for _ in range(forge.AS_SENT_DEPTH):
+            deep = [deep]
+        found = forge.as_sent(deep)
+        for _ in range(forge.AS_SENT_DEPTH):
+            found = found[0]
+        assert found == [8.0] and type(found[0]) is float
+
+    @pytest.mark.parametrize("parse", [True, False], ids=["forges paste", "an older forge"])
+    def test_a_pictures_settings_are_kept_as_a_page_sends_them(self, host, monkeypatch, parse):
+        tab = pasted_tab(monkeypatch, host, parse)
+        values = forge.frozen_from("txt2img", PASTED)["values"]
+        found = {name: values[place] for name, place in (
+            ("steps", tab.steps_at), ("width", tab.at["width"]), ("height", tab.at["height"]),
+            ("cfg", tab.at["cfg_scale"]), ("denoise", tab.at["denoising_strength"]),
+            ("seed", len(tab.inputs) - 1))}
+        assert found == {"steps": 8, "width": 704, "height": 960, "cfg": 1, "denoise": 0.35,
+                         "seed": 296418350}
+        assert {name: type(value) for name, value in found.items()} == {
+            "steps": int, "width": int, "height": int, "cfg": int, "denoise": float, "seed": int}
+
+    def test_a_control_left_at_its_default_is_kept_as_a_page_sends_it(self, host, monkeypatch):
+        tab = pasted_tab(monkeypatch, host)
+        values = forge.frozen_from("txt2img", {"Steps": "8"})["values"]
+        # Forge's CFG Scale starts at 7.0; a page sends it as 7.
+        assert values[tab.at["cfg_scale"]] == 7 and type(values[tab.at["cfg_scale"]]) is int
+
+    def test_a_macro_of_a_pictures_settings_runs_where_forge_counts_its_steps(self, host, monkeypatch):
+        from PIL import Image
+
+        tab = pasted_tab(monkeypatch, host)
+        made = [Image.new("RGB", (8, 8))]
+        host.txt2img.txt2img = forge_counts_its_steps(tab.steps_at, made)
+        frozen = forge.frozen_from("txt2img", PASTED)
+        args = forge.prepared("txt2img", frozen, prompt="a cat", size=None, loras=[])
+        assert forge.run("txt2img", args, "task(plus-10)") == made
+
+    def test_one_kept_with_its_steps_a_float_runs_too(self, host, monkeypatch):
+        from PIL import Image
+
+        tab = pasted_tab(monkeypatch, host)
+        made = [Image.new("RGB", (8, 8))]
+        host.txt2img.txt2img = forge_counts_its_steps(tab.steps_at, made)
+        frozen = forge.frozen_from("txt2img", PASTED)
+        # As a macro made before this was kept: the paste's own float.
+        frozen["values"][tab.steps_at] = 8.0
+        args = forge.prepared("txt2img", frozen, prompt="a cat", size=None, loras=[])
+        assert forge.run("txt2img", args, "task(plus-11)") == made
+
+    def test_forge_is_handed_whole_numbers_as_ints_and_the_rest_as_it_is(self, host):
+        from PIL import Image
+
+        picture = Image.new("RGB", (8, 8))
+        host.pictures["made"] = [picture]
+        forge.run("txt2img", ["ignored", "a", 8.0, 0.35, [1.0, {"x": 2.0}], True, picture],
+                  "task(plus-12)")
+        (call,) = host.calls
+        assert call["args"] == ("a", 8, 0.35, [1, {"x": 2}], True, picture)
+        assert [type(each) for each in call["args"][:4]] == [str, int, float, list]
+        assert call["args"][4] is True and call["args"][5] is picture
+
+    def test_a_run_forges_own_thread_did_not_finish_says_so_by_its_kind(self, host):
+        host.txt2img.txt2img = lambda *args: None
+        host.main_thread.last_exception = "TypeError: 'float' object cannot be interpreted as an integer"
+        with pytest.raises(forge.Failed, match="^TypeError: 'float' object cannot"):
+            forge.run("txt2img", ["x"], "task(plus-13)")
+        host.main_thread.last_exception = None
+        with pytest.raises(forge.Failed, match="did not finish"):
+            forge.run("txt2img", ["x"], "task(plus-14)")

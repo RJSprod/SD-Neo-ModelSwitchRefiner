@@ -23,9 +23,19 @@ questions after it, and the guide's tokens stay cached from one question to the 
 NOTHING ACTS IN IT. No macro runs: it is never a Conversation+ thread (``mc_plus``
 answers so for it), so a name is a word asked about and no reply's call is read. No @
 name attaches or reads anything, no picture or video goes with a question, it never
-branches, it is not deleted (Start over empties it), and its replies are never saved to
-disk: llama-server keeps a copy of the conversation that leaves its slot in system RAM
-(``--cache-ram``), which is what brings the user's own thread back when they return.
+branches, and it is not deleted (Start over empties it).
+
+ITS OWN TOKEN LIMIT, AND NOTHING KEPT AFTER IT (2026-12-12: "whenever I start that chat,
+the token limit for that chat is different than the token limit for my normal
+conversation and the conversation+ mode"; "we can keep the history of the text (thread)
+that was put into the learn conversation, but let's not keep the cache around after it
+closes"). The guide alone is about 25,000 tokens, more than many a model's own context,
+so Learn's questions run the model on a start of its own (``mc_llm_runtime.sized``) at
+:func:`context_for`'s size, and the model's own context -- the user's threads and
+Conversation+'s -- is never changed for it. When Learn closes (:func:`close`: Back,
+another thread or character, the page closed, or :data:`IDLE_SECONDS` without a
+question) that start is stopped, and everything it held of the conversation goes with
+it; nothing of it was ever written to disk. The thread itself, ``.learn.json``, stays.
 
 Nothing here logs a question, an answer, the guide or a macro's words.
 """
@@ -36,6 +46,8 @@ import logging
 import threading
 import time
 from pathlib import Path
+
+import mc_llm_model_settings
 
 logger = logging.getLogger("model_chain")
 
@@ -264,19 +276,170 @@ def _macro_line(record: dict) -> str:
     return line + "."
 
 
-# -------------------------------------------------------------------- the fit --
+# ---------------------------------------------------------- its own context --
+
+CONTEXT_STEPS = tuple(sorted(mc_llm_model_settings.REQUIRED_CHOICES))
+"""The sizes Learn's context is chosen from, smallest first: the ones the Setup offers a
+required context in, 8,192 to 1,048,576 tokens."""
+ROOM_TOKENS = 16_384
+"""What Learn's context keeps beyond the guide, the macros, a question and room for its
+answer: room for the conversation itself before its window has to move."""
+
+_contexts: dict = {}
 
 
-def refusal_for_fit(needed: int, context: int) -> str:
-    """The sentence a question is refused with when the guide, the question and room for
-    the answer do not fit the model's context; ``""`` when they do."""
-    if int(needed) <= int(context):
+def context_for(needed: int, native: int = 0) -> int:
+    """Learn's own context for a prompt that needs ``needed`` tokens -- the character, the
+    guide, the macros, a question and room for its answer: the smallest of
+    :data:`CONTEXT_STEPS` that holds it and :data:`ROOM_TOKENS` more. Never more than
+    the model reads (``native``, its own length; 0 when unknown), which is all Learn gets
+    where that holds ``needed``; 0 where it does not."""
+    needed = max(int(needed or 0), 0)
+    native = max(int(native or 0), 0)
+    wanted = needed + ROOM_TOKENS
+    chosen = next((step for step in CONTEXT_STEPS if step >= wanted), -(-wanted // 1024) * 1024)
+    if native and chosen > native:
+        return native if native >= needed else 0
+    return chosen
+
+
+def remember(key, context: int) -> None:
+    """Keep the context ``key``'s questions run at, worked out at a Send, for everything
+    that sizes this conversation until the next (:func:`context_of`)."""
+    if is_learn(key) and int(context or 0) > 0:
+        with _lock:
+            _contexts[(str(key.character), LEARN_ID)] = int(context)
+
+
+def context_of(key) -> int:
+    """The context ``key``'s questions run at, as the last Send worked it out; 0 before any."""
+    if not is_learn(key):
+        return 0
+    with _lock:
+        return int(_contexts.get((str(key.character), LEARN_ID), 0))
+
+
+def refusal_for_fit(needed: int, native: int = 0) -> str:
+    """The sentence a question is refused with when the model cannot read the character,
+    the guide, the question and room for its answer at all -- its own length is shorter --
+    or ``""``. A model whose own context is merely smaller is no refusal: Learn runs it at
+    a context of its own (:func:`context_for`)."""
+    if context_for(needed, native):
         return ""
-    return (f"Learn's guide and your question need about {int(needed):,} tokens, and the model "
-            f"is running with {int(context):,}. Give it a larger context in Setup, then ask again.")
+    return (f"Learn's guide and your question need about {int(needed):,} tokens, and this "
+            f"model reads at most {int(native):,}. Choose a model that reads more in Setup "
+            f"to ask Learn.")
 
 
-__all__ = ["INTRO", "LEARN_ID", "NOT_PLUS", "NO_BRANCH", "NO_CARD", "NO_DELETE", "ONLY_ON",
-           "REFERENCE_FILE", "Refused", "TITLE", "WORDS_ONLY", "device_refusal", "fastest_card",
-           "is_learn", "key_for", "macros_block", "note", "offered", "open_for", "reference",
-           "refusal_for_fit"]
+# ------------------------------------------------------------ when it closes --
+
+IDLE_SECONDS = 15 * 60
+"""How long Learn's own start is kept after an answer with no question since: a page
+that closed without saying so (a phone's tab put away) still lets it go."""
+CLOSED = "Learn's conversation was closed"
+
+_state = {"asking": 0, "closing": False, "generation": 0}
+_timer = None
+
+
+def asking(key) -> None:
+    """A question was sent in ``key``, Learn's conversation: it is open, whatever closed it
+    before, and its own start is kept while the answer is written."""
+    if not is_learn(key):
+        return
+    with _lock:
+        _state["asking"] += 1
+        _state["closing"] = False
+        _state["generation"] += 1
+        _cancel_timer()
+
+
+def answered(key) -> None:
+    """The answer to a question in ``key`` ended, however it ended. Learn's own start is
+    stopped now when Learn was closed while it was written, else :data:`IDLE_SECONDS` from
+    now unless another question comes first."""
+    if not is_learn(key):
+        return
+    with _lock:
+        _state["asking"] = max(_state["asking"] - 1, 0)
+        closing = _state["closing"] and not _state["asking"]
+        if closing:
+            _state["closing"] = False
+        generation = _state["generation"]
+        if not closing and not _state["asking"]:
+            _arm_timer(generation)
+    if closing:
+        _stop(CLOSED)
+
+
+def close(reason: str = CLOSED) -> dict:
+    """Learn's conversation was left -- Back, another thread or character, the page put
+    away: the model's start of its own for it is stopped, and with it everything that start
+    holds of the conversation. The conversation itself, its thread, stays. While an answer
+    is still being written, when that answer ends: ``{ok, stopped, when}``."""
+    with _lock:
+        _cancel_timer()
+        if _state["asking"]:
+            _state["closing"] = True
+            return {"ok": True, "stopped": False, "when": "answered"}
+    return {"ok": True, "stopped": _stop(reason or CLOSED), "when": "now"}
+
+
+def _arm_timer(generation: int) -> None:
+    """Under the lock: close Learn :data:`IDLE_SECONDS` from now unless asked again."""
+    global _timer
+    _cancel_timer()
+    timer = threading.Timer(IDLE_SECONDS, _idle, args=(generation,))
+    timer.daemon = True
+    _timer = timer
+    timer.start()
+
+
+def _cancel_timer() -> None:
+    """Under the lock."""
+    global _timer
+    timer, _timer = _timer, None
+    if timer is not None:
+        timer.cancel()
+
+
+def _idle(generation: int) -> None:
+    """The idle close, unless a question came since it was armed: every question moves
+    the generation (:func:`asking`), and so does nothing else."""
+    with _lock:
+        if generation != _state["generation"]:
+            return
+    _stop(f"{CLOSED}: no question for {IDLE_SECONDS // 60} minutes")
+
+
+def _stop(reason: str) -> bool:
+    """Stop the model's start of its own for Learn, where one runs; whether one was."""
+    try:
+        import mc_llm_runtime
+
+        stopped = bool(mc_llm_runtime.runtime.stop_asked(reason))
+    except Exception:
+        logger.warning("Model Chain: Conversation+ — Learn's own start of the model could not "
+                       "be stopped", exc_info=True)
+        return False
+    if stopped:
+        logger.info("Model Chain: Conversation+ — %s: the model's start of its own for Learn "
+                    "was stopped, and nothing of the conversation is kept in memory; its "
+                    "thread stays", reason)
+    return stopped
+
+
+def forget() -> None:
+    """Every remembered context and closing forgotten, any timer cancelled. For tests."""
+    with _lock:
+        _contexts.clear()
+        _cancel_timer()
+        _state.update(asking=0, closing=False, generation=0)
+
+
+__all__ = ["CLOSED", "CONTEXT_STEPS", "IDLE_SECONDS", "INTRO", "LEARN_ID", "NOT_PLUS",
+           "NO_BRANCH", "NO_CARD", "NO_DELETE", "ONLY_ON", "REFERENCE_FILE", "ROOM_TOKENS",
+           "Refused", "TITLE", "WORDS_ONLY", "answered", "asking", "close", "context_for",
+           "context_of", "device_refusal", "fastest_card", "forget", "is_learn", "key_for",
+           "macros_block", "note", "offered", "open_for", "reference", "refusal_for_fit",
+           "remember"]

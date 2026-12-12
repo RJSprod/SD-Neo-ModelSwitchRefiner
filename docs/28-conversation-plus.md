@@ -2528,7 +2528,8 @@ LoRA whose model is not the macro's: *"realism.safetensors" is a Krea 2 LoRA, an
 read (`family_of`) from its card's *SD version*, yours to set; then the UI Preset whose
 LoRA folders alone hold it (LoRA Details' presets, docs/26); then the base model its file's
 metadata names; and, for one a message names, LoRA Details' library and the names of the
-tensors in its file. A LoRA nothing names is let through (`compatible`).
+tensors in its file. A LoRA nothing names is let through (`compatible`; since §57 `misfit`,
+which reads the folders the macro's UI Preset shows too).
 
 The message keeps what it added (`Message.loras`: `{name, file, weight, macro, macro_id}`
 each, read back only with a name, a macro's id and a strength from -10 to 10, 24 at most;
@@ -2562,7 +2563,8 @@ words leaves the LoRA references out (`mc_plus.your_words`).
 ### 38.5 The page
 
 The room's @ list (`loraMatches`): for `@`, `@f` and `@forge.l` the word `@forge.lora.`,
-which goes on without a space; after it Forge's LoRAs (`GET …/plus/loras`, from
+which goes on without a space; after it Forge's LoRAs -- since §57 only those the macros
+the message goes to can load, asked for with the message (`POST …/plus/loras`) -- from
 `mc_plus_loras.listing`: each file's name, the folder it is in under the LoRA folder
 holding it -- never a path on the machine -- its *Preferred weight* and its model), the
 names that start with what was typed, then those that hold it, then those whose folder
@@ -2819,7 +2821,9 @@ A Learn reply's slot is never written to disk (`ChatRequest.saved` is false for 
 question is llama-server's own copy of it in system RAM, which b13007 makes when a request
 takes the slot a conversation was on (docs/07 §74, at the user's word). After every reply
 the log says how much of its prompt came from llama-server's cache, so a return to the
-thread can be read off the log.
+thread can be read off the log. Since §56 Learn runs on a start of its own, which the
+model's own server makes way for: the thread comes back from its own saved cache when the
+model's own starts again, and Learn's start keeps nothing once Learn closes.
 
 ### 43.7 The fit
 
@@ -2839,6 +2843,9 @@ and another back: the user's thread is read again whole after it, and on a card 
 shares the placement is weighed again. The refusal says what to do instead, and the fit
 already knows the size Learn needs, which a raise would start from.
 
+Built in §56, as a start of its own at Learn's size rather than a raise of the model's own,
+and only a model that reads fewer tokens than Learn needs at all is refused now.
+
 ### 43.8 The detailed reference
 
 `guides/conversation-plus-reference.md` is Conversation+ in full, for the model: every label
@@ -2854,7 +2861,8 @@ changes what Conversation+ does, or what a label says, changes both in the same 
 - `Conversation+ — Learn's conversation was made for a character`, the first time.
 - `Conversation+ — a Learn question: the guide and the macros take N tokens, M with the
   question and its answer's room, of C`, at every question, with *(estimated)* when the
-  server could not count them.
+  server could not count them; since §56 it ends *Learn runs the model at S of its own
+  (its own context: C)*.
 - `Conversation+ — Learn's detailed guide could not be read; Learn answers from the macros
   alone`, once a start, when the file cannot be read.
 - `the reply's prompt was N tokens, M of them (P%) from llama-server's cache; it keeps X GB
@@ -3604,3 +3612,276 @@ to look at: only the words in `ASKED_WORDS` ask, and a name written with an `@` 
 If an old reply's size and seed still reach the model, the thread is not a Conversation+
 thread (`without_specs` reads those alone), or the line's form is not one `SPECS_SAID`
 knows.
+
+## 56. Learn on a start of its own, and nothing of it kept once it closes (2026-12-12)
+
+> "Alright, I just tried the Learn Guide chat and it said I didn't have enough tokens to
+> even start the chat. We mentioned about having a larger limit on my 5090. So what I want
+> is to ensure that whenever I start that chat, the token limit for that chat is different
+> than the token limit for my normal conversation and the conversation+ mode. And we can
+> keep the history of the text (thread) that was put into the learn conversation, but
+> let's not keep the cache around after it closes"; and "I want the token limit adjusted so
+> that I can actually do the learn chat. but not adjusted for the normal chat. they should
+> have different values."
+
+The guide is about 20,000 tokens, and the user's model ran at 16,384: §43.7's refusal said
+to give the model a larger context in Setup, which would have changed it for every thread.
+§43.7's *Not built* is built, in this form.
+
+### 56.1 Its own size
+
+At Send (`_learn_refusal`) the character's system prompt with Learn's note -- the guide and
+the macros -- the question and the answer's room are counted (`_learn_needed`), and Learn's
+context is the smallest of the sizes the Setup offers a required context in
+(`mc_plus_learn.CONTEXT_STEPS`, 8,192 to 1,048,576) that holds them and 16,384 tokens more
+for the conversation itself (`ROOM_TOKENS`); past the largest, the need in whole 1,024s
+(`context_for`). Never more than the model reads at all (`_native_context`: its file's own
+length, `mc_llm_model_settings.native_context`): where that still holds what is needed it
+is all Learn gets, and where it does not the question is refused at Send and stays in the
+box (`refusal_for_fit`): *Learn's guide and your question need about 40,000 tokens, and
+this model reads at most 32,768. Choose a model that reads more in Setup to ask Learn.* A
+model whose own context is merely smaller is no refusal any more.
+
+The size is kept for the conversation (`remember`, `context_of`: only Learn's) and sizes
+all of it -- its requests, its window, its meter and its answer's length
+(`ops._context_of`, which is the model's own context for every other thread, as it always
+was). A long question moves it up a step for that question and after. After a restart the
+meter's first reading works it out for an empty question (`_learn_context`).
+
+### 56.2 A start of its own
+
+`mc_llm_runtime.sized(configuration, context)`: the configuration at that many tokens,
+required, with `asked_context` set. Learn's requests carry it (`ChatRequest.context`, from
+`_capture` for Learn's conversation alone); `mc_llm_sessions` hands it to the runtime
+(`_client(context=)`) and to the wait for WanGP (`_Gpu(context=)`, `wangp_waits(cancel,
+context)`), and the status line names the size before a load (*Loading <MODEL> onto <CARD>
+at <N> tokens…*, `_loading`; *Preparing…* while Learn's own start runs, `Runtime.serves`).
+
+Its start is never the model's own, even at the same number of tokens: `_identity` and the
+start's signature carry `asked_context`. So a request of the model's own after it starts
+the model's own again, at the model's own context, and Learn's next question starts
+Learn's. The model's own context is never changed for it: `Runtime.context_for(0)` reads
+the model's own last start (`_own_report`), and LLM Studio's own reading of the context
+(`mc_llm_chat_panel._context_size`) asks it, so a thread of the model's own built while
+Learn's start runs is fitted to the model's own context. Learn's start neither runs at nor
+spends a *Start once at N tokens* (`_once`), keeps no writers' room beside it, and is given
+no `--cache-ram` (`mc_llm_prompt_ram.flags`: the room for copies is sized for the user's
+own conversations alone, docs/07 §74). It runs only on the fastest NVIDIA card, as before
+(§47). Learn's bar says both sizes: *Learn runs the model at 65,536 tokens; your threads
+keep 32,768.* (the open route's `context` and `own_context`).
+
+### 56.3 When it closes
+
+`mc_plus_learn.close` (`POST …/plus/learn/close`, `Plus.closeLearn`): on **‹ Back to**, when
+the room leaves Learn for another thread or character, when the page is put away
+(`pagehide`, sent with `keepalive`), and 15 minutes after an answer with no question since
+(`IDLE_SECONDS`; a timer every question cancels, guarded by a count of questions). It stops
+Learn's start (`Runtime.stop_asked`, which stops only a start of its own and never the
+model's own), and with it everything that start held of the conversation: its slots and
+llama-server's copies in system RAM, nothing of it ever having been written to disk
+(§43.6). An answer being written is finished first: the close waits for it, and for every
+answer still being written (`asking`, `answered`, from `ops.begin` and the end of `_run`,
+however the answer ended). The thread itself, `.learn.json`, stays: **Ask about this** opens
+it again, and its next question starts Learn's start again and reads it whole.
+
+The log: *Conversation+ — Learn's conversation was closed: the model's start of its own for
+Learn was stopped, and nothing of the conversation is kept in memory; its thread stays*,
+with *: no question for 15 minutes* for the idle close; *a Learn question: … Learn runs the
+model at 32,768 of its own (its own context: 8,192)* at every question.
+
+### 56.4 Moved to system RAM, it is still Learn's
+
+With Setup's *When the image side takes the VRAM back* on *Keep it running in system RAM*
+(not the default), a server the image side needs the card back from is started again in
+system RAM and keeps answering (`Runtime._restart_in_system_ram`). Learn's start is moved
+as itself: at its own size and still its own (`_asked` and the sized identity kept through
+the move), so the model's own next request starts the model's own and Learn's close stops
+it. Moved as the model's own, it would have answered the model's own threads at Learn's
+size and outlived Learn's close.
+
+Found on the way: the move read the server's placement after the stop had cleared it, so
+every server moved there came back at a placement's default of 8,192 tokens, whatever it
+had run at -- the model's own threads then sent prompts sized for their own context to a
+server that could not read them. It reads the placement first now, as it always read the
+projector. The one test of the move stubbed the stop out, which hid it (docs/07 §76). Found
+and not changed, for the user's word: the next request after a move never reuses the moved
+server, Learn's or the model's own, but stops it and starts again (docs/07 §76).
+
+## 57. @forge.lora lists only what the macro can load (2026-12-12)
+
+> "the forge.lora command is not respecting my model preset. I should only see lora for the
+> model i am using via last macro, or last temp macro, or temp macro being planned. The list
+> should only populate compatible lora! forge neo has this with presets, and wan2gp lora
+> should work through our lora plugin if needed, but overall, just what ever is compatible.
+> Maybe we dont need to touch hat lora plugin repo. You decide, just make sure the list is
+> only a list of compatible, not every lora in my library."
+
+Decided: Wan2GP_lora is not touched. `@forge.lora` adds a LoRA to a Forge macro (§38), and
+a WanGP macro's LoRAs, schedules and all, are set in its editor (§23).
+
+### 57.1 Which LoRAs fit a macro
+
+`mc_plus_loras.misfit(entry, family)` judges a LoRA as Forge's extra networks panel shows
+LoRAs under the macro's model's UI Preset (`PRESET_OF`: Forge Neo's `krea` for Krea 2,
+`moss` for MOSS-Image), and says why one does not fit, in a few words:
+
+- its card's **Preset** (Forge's *SD version*, yours to set), either way: *its card's Preset
+  is moss*;
+- else the LoRA folders the panel shows under that preset (LoRA Details' folders for each
+  UI Preset, docs/26, read by `mc_extra_networks_filter.rules_for`, which the panel's own
+  `active_rules` now reads too): a LoRA outside them does not fit (*it is not in the LoRA
+  folders the krea preset shows*), and a preset that shows none fits none; where the preset
+  shows every folder, a LoRA in folders only another preset of another model shows is that
+  preset's (`_held_by_another_preset`: *it is in the LoRA folders the moss preset shows*);
+  a preset of the same model -- `krea2` beside `krea` -- is not another's;
+- else the model its file's metadata names, and for one a message names LoRA Details'
+  library and its tensors' names too (`deep`).
+
+A LoRA none of these speaks about fits, as the panel shows a card whose Preset is Unknown.
+Send refuses what does not, in a sentence that says why and keeps the message in its box:
+*"anime.safetensors" cannot go to @krea.photo, which makes its pictures with Krea 2: its
+card's Preset is moss.* (`plan`, which replaced `compatible`).
+
+### 57.2 The list, for the macros the message goes to
+
+`mc_plus_loras.offered(key, text, history, uploads)`: the macros Send would give the LoRA
+to (`targets_for`) -- those the message names, a macro of an object it names among them
+(`mc_plus_objects.planned_macros`: the one the thread keeps under that name, else the one
+`@object.info` or `@object.info.attach` would make of it, read and kept nowhere, an
+attachment of the message itself read from its upload) -- else the thread's pin, else the
+Forge macro the thread ran last. It answers `{loras, for, note}`: the LoRAs those macros'
+models can load (`listing(families=)`), the macros by name, model and label, and, where
+there is no Forge macro to go to, Send's own sentence for it with no LoRAs -- a WanGP macro
+named alone among them: *@forge.lora adds a LoRA to a Forge macro, and @ltx.move makes its
+videos in WanGP: name a Krea 2 or MOSS-Image macro for it.*
+
+The route is `POST …/plus/loras` with `{character, thread, text, tokens}` (`mc_plus_api.loras`):
+the thread's history read from its file, the message's uploads by their tokens where they
+are staged and ready, sixteen at most (`_staged_uploads`), kept where they are.
+
+### 57.3 The page
+
+The room asks with the message as it is (`loadLoras`): its thread, its words, its uploads'
+tokens. It asks again only when what decides the list changes (`loraKeyOf`: the thread,
+the macros and objects the message names, its uploads) -- never for the LoRA being typed or
+a strength -- or after 15 seconds; one request at a time for a message, and a list that
+arrives for an earlier message is dropped. While the list for the message is on its way the
+list says *Listing Forge's LoRAs…* and offers nothing, never another macro's list. With no
+Forge macro to go to it says Send's sentence; where the macros can load none, *Forge has no
+LoRA @moss.cat or @krea.cat can load*. An `@` typed after a LoRA asks for the list too, so
+the strength offered first is its card's.
+
+## 58. A picture's settings run as Generate's button sends them, and a failed card is in the log (2026-12-12)
+
+> "I got this error, and i dont understand it! it just happened"; "and this error, what?"
+
+Two cards of `@object.info.attach` macros failed at once: a Krea 2 picture's with
+*TypeError: 'float' object cannot be interpreted as an integer*, a MOSS-Image picture's with
+*TypeError: linspace() received an invalid combination of arguments - got (Tensor, Tensor,
+float), but expected one of: …*. Every saved macro in the same log ran.
+
+### 58.1 Why
+
+Forge Neo's paste (`modules/infotext_utils._parse_info`) turns every value an int control
+takes into a float (`elif valtype == int: val = float(v)`), and Gradio 4.40's slider hands
+the value it is given on unchanged (`Slider.preprocess`). A press of Generate never meets
+that: the browser sends the value as JSON, in which `8.0` is written `8`, so Forge's
+function is handed an int. A macro of a picture's settings (§37, `mc_plus_forge.frozen_from`)
+is laid out from the paste itself, so it kept `8.0`, and Forge's samplers count their steps
+with it: `simple_scheduler` in `range(n)`, `beta_scheduler` in `np.linspace(0, 1, n)`,
+MOSS-Image's in `torch.linspace(start, end, steps)`. A macro snapshotted from the tab takes
+Generate's values as the page sent them, and never had a float.
+
+### 58.2 The fix
+
+`mc_plus_forge.as_sent`: a whole number held as a float comes as an int, as the browser
+sends it; anything else, a fraction among them, is left as it is, in lists, tuples and
+dicts to a depth of eight. A macro of a picture's settings keeps its values that way --
+those its paste gave and a control's default (`frozen_from`) -- and every run hands Forge
+every value that way (`run`), so a macro kept before the fix runs too: **Again** on the
+failed card works once Forge has restarted with the update.
+
+### 58.3 The failure in the log
+
+Forge's main thread catches what Forge's function raises, prints the traceback on Forge's
+console, keeps *TypeError: …*, and the function returns nothing
+(`modules_forge/main_thread.Task.work`). That ended the job with the words on its card, in
+amber, and one line in `model_chain.log` without them -- against the standing rule that
+every red or amber line the page shows has one there. Now:
+
+- Forge's own failure (`mc_plus_forge.Failed`): *Conversation+ macro @krea.cat: Forge's
+  Generate failed: TypeError: 'float' object cannot be interpreted as an integer -- Forge's
+  console has its traceback* (`_say_forge_failed`, a warning, its traceback where it is
+  this extension's own);
+- every card that ends failed or never started writes its words once, in the shared
+  manner (`mc_log_shown.shown`: once in five minutes, quoted text left out): *Conversation+'s
+  card for @krea.cat showed: The macro @krea.cat is gone.*; a failure already written with
+  its cause is not written again (`mc_log_shown.explained`);
+- an object's macro is named *object.info* in every line, never by the user's file
+  (`mc_plus.logged_words`).
+
+## 59. Checks, mutations, and what to look at first
+
+`tests/test_plus_learn_start.py` (36, new): `sized`; Learn's own start beside the model's
+own, either after the other, at its own number, a second question on the same start, a
+warm client never Learn's; what a request is told it runs at, before, during and after
+Learn's start, what llama.cpp granted; closing stops Learn's start alone; a one-time start
+and the writers' room left to the model's own; the reply asks for it -- the turn, the start,
+the status line, the client and the wait for WanGP; the status line's size; a start moved to
+system RAM at its own size and still Learn's, the model's own moved at its own size; and the
+WanGP wait asked at Learn's size, where the model's own would not wait.
+`tests/test_plus_learn_close.py` (26, new): closing now or when the answer ends, every
+answer still being written included, a question after closing, a plain thread's answers not
+counted, the idle close, the routes. `tests/test_plus_learn.py` gained 10: a model whose
+own context is smaller asked at Learn's, Learn's window, meter and answer length at its own
+size, a long question at the step it needs, what llama.cpp granted, the model's own length,
+and `context_for`'s steps. `tests/test_plus_learn_chat_page.py` gained 8 (Chromium): Back
+and another thread close it on the server once, a page put away on it closes it and one put
+away anywhere else closes nothing, opened and left again it closes again, and the bar's two
+sizes, or what it knows of them. `tests/test_llm_prompt_ram.py`: Learn's own start is given
+no `--cache-ram`, and a long context's room is for one conversation (translated).
+`tests/test_plus_loras_offered.py` (31, new): the preset's folders, the card's Preset first,
+a preset of the same model, the panel's folders off, what a file names, the list for the
+macros named, the pin, the last run, an object's macro, the route with an upload's token,
+the uploads read sixteen at most and never one that failed. `tests/test_plus_loras_page.py`
+gained 13 (Chromium): the room asks with the message and its uploads, only the macro's
+LoRAs, never another's while this one's comes, Send's sentence, the LoRA and its strength
+typed asking nothing, one request at a time, an earlier answer dropped, an `@` after a LoRA
+asking. `tests/test_plus_objects.py` gained 10: the macro a message would make, the thread's
+first. `tests/test_plus_forge.py` gained 10 and `tests/test_plus_jobs.py` 9: a picture's
+settings laid out as the page sends them, with Forge's own paste and Gradio's own
+preprocess, a macro of one running where Forge counts its steps, one kept with float steps
+running too, Forge's words as `Failed`; and every failure in the log once, with its cause,
+an object's macro by no file name. The guide's and the reference's checks were translated to
+the new words; the guide's cap is 4,400 words.
+
+Every check was put to the mutation that must break it: 175. Of the first 167, 35
+survived. 28 were caught once a test was written or tightened for each: the WanGP wait
+asked at Learn's size (three), the reply built at its size, its window and its meter, a long
+question kept at its step (two), what llama.cpp granted, the model's own length,
+`context_for`'s two edges, `remember` and `context_of` for Learn alone (two), two answers
+being written, the route's uploads read, ready and sixteen at most (three), a preset of the
+same model, an attachment's kept macro (two), and on the page one request at a time and an
+earlier answer arriving (two), a late answer dropped, a strength typed, an `@` after a LoRA,
+an upload not there yet, and a failure's words written once whatever they hold. One is
+equivalent: `_thread_request` builds its prompt untrimmed, and `build` reads the context
+only to trim. The code of six changed nothing and was taken out: the conversation's own
+check that a question is Learn's before telling `mc_plus_learn`, which checks it (two);
+`close`'s clearing of a closing that cannot be pending; `_stop_locked`'s clearing of
+Learn's size, which every start and every move now sets with the process;
+`_held_by_another_preset`'s check for rules, which match nothing when there are none; and
+`offered`'s dedupe of an object's macro against yours, which cannot share its name. The
+eight more of what that led to -- the move's placement, its size and its identity, the
+start's size, `mc_plus_learn`'s own two guards and two halves of the log's
+de-duplication -- each fail a test, the identity's once its test asked that a moved Learn
+start is never the client a background reading is given (`warm_client`). The first
+survivor of the move found the defect in §56.4.
+
+Not run on the user's machine, with a real llama-server starting at Learn's size, or
+against Forge's samplers. If Learn still says it needs more tokens, the log's *a Learn
+question* line says the counts and the size chosen, and the model's own length is the
+limit; if Learn's start stays after Back, the log's *Learn's conversation was closed* line
+(or its absence) says whether the page asked. If a LoRA is missing from the list, its card's
+Preset and the folders its macro's preset shows (Forge's extra networks panel under that
+preset shows the same) are the first things to look at. If a macro of a picture still fails
+in Forge, `model_chain.log` now has Forge's words, and Forge's console its traceback.

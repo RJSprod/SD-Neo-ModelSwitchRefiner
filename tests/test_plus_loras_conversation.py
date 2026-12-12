@@ -42,6 +42,8 @@ def networks(store, monkeypatch):
     monkeypatch.setattr(loras, "_roots", lambda: [folder])
     monkeypatch.setattr(loras, "_from_folders", lambda entry: "")
     monkeypatch.setattr(loras, "_from_library", lambda entry, stem: "")
+    monkeypatch.setattr(loras, "_panel_rules", lambda preset: None)
+    monkeypatch.setattr(loras, "_held_by_another_preset", lambda entry, preset: "")
     return found
 
 
@@ -176,8 +178,9 @@ class TestRefusedAtSend:
         Model(monkeypatch)
         outcome = submitted(plus, "@moss.cat @forge.lora.realism.safetensors")
         assert outcome["ok"] is False
-        assert outcome["error"]["message"].startswith('"realism.safetensors" is a Krea 2 LoRA, and '
-                                                      "@moss.cat makes its pictures with")
+        assert outcome["error"]["message"] == (
+            '"realism.safetensors" cannot go to @moss.cat, which makes its pictures with '
+            "MOSS-Image: its card's Preset is krea.")
 
     def test_an_update_with_more_words_is_refused_and_one_naming_no_macro_is_words(
             self, plus, photo, monkeypatch):
@@ -236,8 +239,9 @@ class TestSavingTheMacro:
 
 
 class TestTheRoutes:
-    def test_the_list_has_every_lora_with_its_small_pictures_address(self, networks):
-        status, answer = api.loras({})
+    def test_the_list_has_every_lora_with_its_small_pictures_address(self, plus, photo, networks):
+        status, answer = api.loras({"character": "Ada", "thread": key_of(plus).thread_id,
+                                    "text": "@krea.photo @forge.lora."})
         assert status == 200 and answer["default"] == 0.5
         assert [row["name"] for row in answer["loras"]] == ["detail.safetensors", "moss_skin.safetensors",
                                                            "realism.safetensors"]

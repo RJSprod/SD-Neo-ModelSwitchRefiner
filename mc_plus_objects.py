@@ -1089,6 +1089,76 @@ def named_macros(text, objects=None) -> list:
     return list(dict.fromkeys(names))
 
 
+def planned_macros(key, text, history=(), uploads=(), root=None) -> list:
+    """The macros of objects ``text`` names, as Send would have them, made of nothing and
+    kept nowhere: ``{name, target, family}`` each -- the macro the thread keeps under that
+    name, else what the object's settings say (a Forge picture's: its checkpoint's family;
+    a WanGP picture's or video's: WanGP). What the ``@forge.lora.`` list asks of a message
+    not sent yet (2026-12-12: "temp macro being planned"). One that cannot be read is left
+    out: Send says why. ``uploads``: the message's own, as staged
+    (:func:`mc_plus_attached.candidates`)."""
+    if not names_in(text):
+        return []
+    import mc_plus_attached
+
+    found, seen = [], set()
+
+    def add(record):
+        if record and record.get("name") and record["name"] not in seen:
+            seen.add(record["name"])
+            found.append(record)
+
+    if _folder_named(text):
+        root = Path(root) if root is not None else folder()
+        for ref in references(text, listing(root)):
+            if ref.status != OK or not ref.info:
+                continue
+            name = macro_name(ref.name)
+            add(temporary(key, name) or _peeked(name, ref.name, kind_of(ref.name),
+                                                path=path_of(ref.name, root)))
+    if mc_plus_attached.names_in(text):
+        attached = mc_plus_attached.candidates(uploads, history)
+        for ref in mc_plus_attached.references(text, [one.name for one in attached]):
+            if ref.status == mc_plus_attached.UNFINISHED or not ref.name:
+                continue
+            name = macro_name(ref.name, attach=True)
+            kept = temporary(key, name)
+            one = next((each for each in attached if each.name.lower() == ref.name.lower()), None)
+            if kept is not None or one is None:
+                add(kept)
+            elif one.settings == mc_plus_attached.WANGP:
+                add(_peeked(name, one.name, VIDEO))
+            elif one.settings == mc_plus_attached.FORGE:
+                add(_peeked(name, one.name, IMAGE, infotext=one.text if one.here else (
+                    mc_plus_attached.text_of(one.file) or "")))
+    return found
+
+
+def _peeked(macro, name, kind, path=None, infotext="") -> dict | None:
+    """``{name, target, family}`` of the macro ``@object.info`` would make of an object,
+    read and kept nowhere, or None for one that makes no macro. ``infotext``: an
+    attachment's Forge settings as it arrived; else the picture at ``path`` is read."""
+    import mc_plus_macros as macros
+
+    if kind == VIDEO:
+        return {"name": macro, "target": macros.WANGP, "family": ""}
+    if kind != IMAGE:
+        return None
+    item = Item(kind=IMAGE, name=str(name), written="", info=True, path=path,
+                attach="here" if infotext else "", infotext=infotext)
+    if path is None and not infotext:
+        return None
+    found = _forge_infotext(item)
+    if found is None:
+        return {"name": macro, "target": macros.WANGP, "family": ""}
+    try:
+        title, info = _checkpoint(found[1], str(name))
+    except ObjectRefused:
+        return None
+    family = family_of(info, title)
+    return {"name": macro, "target": macros.TXT2IMG, "family": family} if family else None
+
+
 # ------------------------------------------------- @object.info: the settings --
 
 HIRES_KEYS = ("Hires upscale", "Hires resize-1", "Hires steps", "Hires upscaler")

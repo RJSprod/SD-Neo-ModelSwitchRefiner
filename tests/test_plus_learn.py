@@ -516,21 +516,37 @@ class TestTheCacheUpdateSavesNothingEither:
 
 
 class TestTheFit:
-    def test_a_question_the_context_cannot_hold_with_the_guide_is_refused(self, monkeypatch,
-                                                                          guide):
+    def test_a_question_the_model_cannot_read_at_all_is_refused(self, monkeypatch, guide):
         model = Model(monkeypatch)
         guide.write_text("# Conversation+ in detail\n\n" + "A sentence of the guide. " * 400,
                          encoding="utf-8")
-        monkeypatch.setattr(ops, "_context_size", lambda: 2048)
+        monkeypatch.setattr(ops, "_native_context", lambda: 2048)
 
         outcome = submitted(learning(), "what is a macro?")
 
         assert outcome["ok"] is False
         said = outcome["error"]["message"]
         assert said.startswith("Learn's guide and your question need about ")
-        assert said.endswith("tokens, and the model is running with 2,048. Give it a larger "
-                             "context in Setup, then ask again.")
+        assert said.endswith("tokens, and this model reads at most 2,048. Choose a model that "
+                             "reads more in Setup to ask Learn.")
         assert model.requests == []
+
+    def test_a_model_whose_own_context_is_smaller_is_asked_at_learns_own(self, monkeypatch,
+                                                                        guide):
+        # The user's report (2026-12-12): "it said I didn't have enough tokens to even start
+        # the chat". The model's own context stays as it is; Learn's question runs at its own.
+        model = Model(monkeypatch)
+        guide.write_text("# Conversation+ in detail\n\n" + "A sentence of the guide. " * 400,
+                         encoding="utf-8")
+        monkeypatch.setattr(ops, "_context_size", lambda: 2048)
+
+        send(learning(), "what is a macro?")
+
+        (asked,) = model.requests
+        own = learn.context_of(learn.key_for("Ada"))
+        assert asked.context == own
+        assert own in learn.CONTEXT_STEPS and own > 2048
+        assert ops._context_size() == 2048
 
     def test_one_it_holds_is_asked(self, monkeypatch):
         model = Model(monkeypatch)
@@ -548,7 +564,9 @@ class TestTheFit:
         (line,) = [record.getMessage() for record in caplog.records
                    if "a Learn question" in record.getMessage()]
         assert ": Conversation+ — a Learn question: the guide and the macros take " in line
-        assert line.endswith("of 8,192")
+        # 859 tokens and the conversation's 16,384 of room: the next step up.
+        assert "; Learn runs the model at 32,768 of its own" in line
+        assert line.endswith("(its own context: 8,192)")
         assert "secret" not in line and "Snapshot" not in line
 
     def test_it_weighs_the_question_and_the_answers_room_together(self, monkeypatch, caplog):
@@ -567,8 +585,8 @@ class TestTheFit:
         question = "How does Ask first decide what waits for Run? " * 60
         counted = mc_llm_tokens.for_server(mc_llm_window.for_thread("Ada", ".learn").ratio).message(question)
         assert 300 < counted < 1000, counted
-        # More than either alone, less than both together.
-        monkeypatch.setattr(ops, "_context_size", lambda: fixed + 1000 + counted // 2)
+        # More than either alone, less than both together: the most the model reads.
+        monkeypatch.setattr(ops, "_native_context", lambda: fixed + 1000 + counted // 2)
 
         outcome = submitted(learning(), question, operation_id="op-10")
 
@@ -579,9 +597,10 @@ class TestTheFit:
 
     def test_the_sentence_itself(self):
         assert learn.refusal_for_fit(100, 100) == ""
+        assert learn.refusal_for_fit(9000, 0) == ""
         assert learn.refusal_for_fit(9000, 8192) == (
-            "Learn's guide and your question need about 9,000 tokens, and the model is "
-            "running with 8,192. Give it a larger context in Setup, then ask again.")
+            "Learn's guide and your question need about 9,000 tokens, and this model reads "
+            "at most 8,192. Choose a model that reads more in Setup to ask Learn.")
 
     def test_a_plain_thread_is_never_weighed_for_it(self, thread, monkeypatch, caplog):
         Model(monkeypatch)
@@ -591,3 +610,115 @@ class TestTheFit:
 
         assert outcome["ok"] is True
         assert not any("a Learn question" in record.getMessage() for record in caplog.records)
+
+
+class TestItsOwnContextSizesTheConversation:
+    """Learn's conversation runs at its own context, and so does everything that sizes it:
+    its window, its meter, its answer's length -- never the model's own, which every other
+    thread keeps (round 112)."""
+
+    @staticmethod
+    def small_own(monkeypatch, own=2048):
+        monkeypatch.setattr(ops, "_context_size", lambda: own)
+
+    def test_its_window_and_meter_are_learn_s_size(self, monkeypatch):
+        Model(monkeypatch)
+        self.small_own(monkeypatch)
+        conversation = learning()
+
+        send(conversation, "what is a macro?")
+
+        key = key_of(conversation)
+        reading = ops.context_reading(key)
+        assert reading["limit"] == learn.context_of(key) == 32_768
+        assert reading["front"] == 0 and reading["sent"] == 2
+
+    def test_its_meter_follows_its_size_when_a_question_moves_it(self, monkeypatch):
+        Model(monkeypatch)
+        self.small_own(monkeypatch)
+        conversation = learning()
+        send(conversation, "what is a macro?")
+        key = key_of(conversation)
+        assert ops.context_reading(key)["limit"] == 32_768
+
+        learn.remember(key, 65_536)
+
+        assert ops.context_reading(key)["limit"] == 65_536
+
+    def test_its_answer_may_be_longer_than_the_model_s_own_context(self, monkeypatch):
+        import mc_llm_generation
+
+        model = Model(monkeypatch)
+        self.small_own(monkeypatch)
+        mc_llm_generation.choose_for_character("Ada", "reply_tokens", 4096)
+
+        send(learning(), "what is a macro?")
+
+        (asked,) = model.requests
+        assert asked.max_tokens == 4096
+
+    def test_a_long_question_is_asked_at_the_size_it_needs(self, monkeypatch):
+        """Its size is worked out at Send from the question too, and kept for the request:
+        worked out again for an empty question, it would be a step too small."""
+        import mc_llm_tokens
+        import mc_llm_window
+
+        model = Model(monkeypatch)
+        counter = mc_llm_tokens.for_server(mc_llm_window.for_thread("Ada", ".learn").ratio)
+        question = "How does Ask first decide what waits for Run? " * 1500
+        assert 16_000 < counter.message(question) < 40_000
+
+        send(learning(), question)
+
+        (asked,) = model.requests
+        assert asked.context == learn.context_of(learn.key_for("Ada")) == 65_536
+
+    def test_the_size_llama_cpp_granted_is_what_sizes_it(self, monkeypatch):
+        import mc_llm_runtime
+
+        Model(monkeypatch)
+        self.small_own(monkeypatch)
+        conversation = learning()
+        send(conversation, "what is a macro?")
+        monkeypatch.setattr(mc_llm_runtime.runtime, "context_for",
+                            lambda asked=0: asked - 512 if asked else 2048)
+
+        assert ops.context_reading(key_of(conversation))["limit"] == 32_768 - 512
+
+    def test_the_most_a_model_reads_is_its_file_s_own_length(self, monkeypatch):
+        import mc_llm_model_settings
+        import mc_llm_runtime
+
+        lengths = {"qwen4.gguf": 262_144}
+        monkeypatch.setattr(mc_llm_model_settings, "native_context",
+                            lambda model: lengths.get(model, 0))
+        monkeypatch.setattr(mc_llm_runtime, "config",
+                            lambda *a, **k: SimpleNamespace(model="qwen4.gguf"))
+        assert ops._native_context() == 262_144
+
+        monkeypatch.setattr(mc_llm_runtime, "config", lambda *a, **k: SimpleNamespace(model=None))
+        assert ops._native_context() == 0
+
+
+class TestItsSize:
+    """:func:`mc_plus_learn.context_for`: the smallest of the Setup's sizes that holds what
+    Learn needs and room for the conversation, never past what the model reads."""
+
+    def test_a_need_that_fills_a_size_exactly_is_that_size(self):
+        assert learn.context_for(32_768 - learn.ROOM_TOKENS) == 32_768
+        assert learn.context_for(32_768 - learn.ROOM_TOKENS + 1) == 65_536
+
+    def test_past_the_largest_size_it_is_the_need_in_whole_kilotokens(self):
+        found = learn.context_for(2_000_000)
+
+        assert found == 2_017_280 and found % 1024 == 0
+        assert found >= 2_000_000 + learn.ROOM_TOKENS
+
+    def test_only_learn_s_conversation_has_one(self):
+        plain = SimpleNamespace(character="Ada", thread_id="t1")
+        learn.remember(learn.key_for("Ada"), 32_768)
+
+        learn.remember(plain, 1_048_576)
+
+        assert learn.context_of(learn.key_for("Ada")) == 32_768
+        assert learn.context_of(plain) == 0

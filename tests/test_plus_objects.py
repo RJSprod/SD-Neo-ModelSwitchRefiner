@@ -1149,3 +1149,99 @@ class TestTheList:
 
         assert mc_plus_api.object_picture("../secret.txt") is None
         assert mc_plus_api.object_picture("manual.txt") is None
+
+
+class TestTheMacroAMessageWouldMake:
+    """What the @forge.lora list asks before a message is sent (2026-12-12: "temp macro
+    being planned"): the macro an object it names would make, read and kept nowhere."""
+
+    def test_a_forge_picture_s_is_its_checkpoint_s_family_and_nothing_is_kept(
+            self, plus, monkeypatch, tmp_path):
+        Checkpoints(monkeypatch, tmp_path, family="moss")
+        infotext_of(monkeypatch)
+
+        found = objects.planned_macros(plus, "@object.info.cars/cary.png a dog")
+
+        assert found == [{"name": "object.info.cars-cary.png", "target": "txt2img",
+                          "family": "moss"}]
+        assert objects.temporaries(plus) == []
+
+    def test_the_one_the_thread_keeps_comes_first(self, plus, monkeypatch, tmp_path):
+        Checkpoints(monkeypatch, tmp_path, family="moss")
+        infotext_of(monkeypatch)
+        kept = objects.keep_macro(plus, macros.temporary(
+            target="txt2img", family="krea2", kind=macros.IMAGE,
+            name="object.info.cars-cary.png", source="cars/cary.png",
+            settings={"tab": "txt2img", "checkpoint": "k",
+                      "frozen": {"values": [], "descriptors": []}}))
+
+        found = objects.planned_macros(plus, "@object.info.cars/cary.png")
+
+        assert [(one["id"], one["family"]) for one in found] == [(kept["id"], "krea2")]
+
+    def test_a_video_s_is_wangp_s(self, plus):
+        assert objects.planned_macros(plus, "@object.info.clip.mp4") == [
+            {"name": "object.info.clip.mp4", "target": "wangp", "family": ""}]
+
+    def test_a_picture_with_no_forge_settings_is_wangp_s(self, plus, monkeypatch):
+        infotext_of(monkeypatch, text="")
+
+        assert objects.planned_macros(plus, "@object.info.cars/cary.png") == [
+            {"name": "object.info.cars-cary.png", "target": "wangp", "family": ""}]
+
+    def test_one_whose_checkpoint_this_forge_has_not_is_left_out(self, plus, monkeypatch,
+                                                                 tmp_path):
+        Checkpoints(monkeypatch, tmp_path, checkpoint=False)
+        infotext_of(monkeypatch)
+
+        assert objects.planned_macros(plus, "@object.info.cars/cary.png") == []
+
+    def test_one_made_with_neither_model_is_left_out(self, plus, monkeypatch, tmp_path):
+        Checkpoints(monkeypatch, tmp_path, family="sdxl")
+        infotext_of(monkeypatch)
+
+        assert objects.planned_macros(plus, "@object.info.cars/cary.png") == []
+
+    def test_an_object_named_without_info_and_a_text_file_make_none(self, plus):
+        assert objects.planned_macros(plus, "@object.cars/cary.png @object.info.manual.txt "
+                                            "@object.info.nowhere.png") == []
+
+    def test_an_attachment_of_the_message_is_read_from_its_upload(self, plus, monkeypatch,
+                                                                 tmp_path):
+        Checkpoints(monkeypatch, tmp_path, family="krea2")
+        infotext_of(monkeypatch)
+        picture = types.SimpleNamespace(name="photo.png", video=None, info="forge",
+                                        info_text=INFOTEXT, token="t1")
+        clip = types.SimpleNamespace(name="clip.mp4", video=object(), info="wangp",
+                                     info_text="{}", token="t2")
+
+        found = objects.planned_macros(plus, "@object.info.attach.photo.png and "
+                                             "@object.info.attach.clip.mp4", (), [picture, clip])
+
+        assert found == [
+            {"name": "object.info.attach.photo.png", "target": "txt2img", "family": "krea2"},
+            {"name": "object.info.attach.clip.mp4", "target": "wangp", "family": ""}]
+
+    def test_an_attachment_with_no_settings_makes_none(self, plus):
+        bare = types.SimpleNamespace(name="photo.png", video=None, info="", info_text="",
+                                     token="t1")
+
+        assert objects.planned_macros(plus, "@object.info.attach.photo.png", (), [bare]) == []
+
+    def test_an_attachment_the_thread_made_a_macro_of_is_that_macro(self, plus, monkeypatch,
+                                                                    tmp_path):
+        """The macro the thread keeps, whatever its picture's settings read as now -- here
+        with the checkpoint it was made with gone."""
+        Checkpoints(monkeypatch, tmp_path, checkpoint=False)
+        infotext_of(monkeypatch)
+        kept = objects.keep_macro(plus, macros.temporary(
+            target="txt2img", family="krea2", kind=macros.IMAGE,
+            name="object.info.attach.photo.png", source="photo.png",
+            settings={"tab": "txt2img", "checkpoint": "k",
+                      "frozen": {"values": [], "descriptors": []}}))
+        picture = types.SimpleNamespace(name="photo.png", video=None, info="forge",
+                                        info_text=INFOTEXT, token="t1")
+
+        found = objects.planned_macros(plus, "@object.info.attach.photo.png", (), [picture])
+
+        assert [(one["id"], one["family"]) for one in found] == [(kept["id"], "krea2")]

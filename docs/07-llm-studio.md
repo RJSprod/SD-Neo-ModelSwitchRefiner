@@ -8461,7 +8461,9 @@ cache, its draft's cache, its checkpoints (`update_prompt_cache`, `prompt_save`)
 loads the copy the new request extends furthest (`prompt_load`). That prompt cache is on
 for every model but the ones llama.cpp calls decision models, up to `--cache-ram` (8,192
 MiB unless told otherwise). Learn's conversation is therefore never written to disk (its
-slot is not saved, docs/28 §43.6); the copy in RAM is what brings the thread back.
+slot is not saved, docs/28 §43.6); the copy in RAM is what brings the thread back. (Since §76
+Learn's conversation runs on a start of its own, stopped when Learn closes, and its copies go
+with the process: a thread reopened there is read again.)
 
 The user's reading is right for an ordinary thread. Qwen4's cache is 13,600 bytes a token
 at q8_0 (§54.2), so a 50,000-token thread's copy is about 0.7 GB, and under 1 GB up to about
@@ -8472,7 +8474,8 @@ at q8_0 (§54.2), so a 50,000-token thread's copy is about 0.7 GB, and under 1 G
   larger than the limit is not made (*prompt state size … exceeds cache size limit*), so
   that thread would be read whole again. A start of a long required context (131,072 tokens
   and up, where the writers' room begins: `SIDE_CACHE_FROM`) is given `--cache-ram` room for
-  one conversation at its whole context and Learn's beside it (32,768 tokens), with a quarter
+  one conversation at its whole context (and, until §76, Learn's beside it: Learn has a start
+  of its own now, given no flag), with a quarter
   more for the draft's cache and the checkpoints a copy carries, never less than llama.cpp's
   own 8,192 MiB and never more than a sixth of the machine's RAM (`flags`, `wanted_mib`). The
   start says so: *llama-server may keep up to 17.2 GB of conversations in system RAM
@@ -8499,9 +8502,9 @@ decision reads is the operating system's, which has the copies in it.
 **Where a thread is still read again.** In the writers' room -- one cache of the
 conversation's context and 32,768 tokens beside it, shared by its two slots (§54.3) --
 llama-server clears an idle slot to make room, without a copy, when the cache runs out
-while a prompt is read (`try_clear_idle_slots`). That takes Learn's conversation past the
-writers' 32,768 tokens and a thread within that much of its whole context; the thread is
-then read again whole when the user returns to it.
+while a prompt is read (`try_clear_idle_slots`). That takes a thread within 32,768 tokens of
+its whole context (and, until §76, Learn's conversation past the writers' 32,768 tokens); the
+thread is then read again whole when the user returns to it.
 
 Checks: `tests/test_llm_prompt_ram.py`, two more in `tests/test_llm_reading.py` (the line
 after a reply, and none without a report) and one in `tests/test_llm_setup_panel.py`.
@@ -8542,3 +8545,77 @@ the reply, and Continue writes on from it.
 Checks: `tests/test_plus_limits.py` (the two clients, `DONE`, the log line);
 `tests/test_llm_generation.py` and `tests/test_llm_generation_defaults.py` translated to
 the new default.
+
+## 76. Learn on a start of its own, and a server moved to system RAM keeps its context (12 December 2026)
+
+> "I want the token limit adjusted so that I can actually do the learn chat. but not
+> adjusted for the normal chat. they should have different values."
+
+Learn's conversation (docs/28 §43) had run on the model's own server, so on the user's
+5090 its prompt -- the character, the whole reference, the user's macros -- did not fit the
+model's own context, and the only way through was a larger context for every thread. Since
+docs/28 §56 a Learn question asks for a context of its own, and this section is the
+runtime's half: what a start of its own is, and how it stays apart from the model's own.
+
+**A start of its own.** `sized(configuration, context)` is the configuration a request
+asking for `context` tokens of its own runs at: that many tokens, required (never shrunk to
+fit, §54.3), and `Config.asked_context` set; for 0 it is the configuration itself.
+`Runtime.client(context=…)` takes it, and the WanGP wait before it is asked at that size
+(`wangp_waits(cancel, context)`, `_wait_out_wangp`), so a Learn start long enough to step
+aside for WanGP waits for WanGP's floor as a long required context of the model's own does
+(§54.4), where the model's own short context would not. The signature a running server is
+compared against (`_signature_of`) and the identity of the settings it was started from
+(`_identity`) both carry `asked_context`, so Learn's start is never the model's own start and
+the model's own never Learn's: a request for one stops the other and starts its own, even
+where both placements came out the same. What a start of its own leaves to the model's own:
+the one-time start (*Start once at N tokens*, `_once`), the writers' room
+(`_wants_writers_room`), and the RAM copies' room (`mc_llm_prompt_ram.flags`, §74): its
+copies go with its process.
+
+**Which start is up.** `Runtime._asked` is the size the running server was started for, 0
+for the model's own, set with the process by every start and every move (below) and read
+only while a server runs. `serves(context)` says whether the running server is the start a
+request asking for `context` would get, which the status line asks before a reply to say the
+model is loaded again for it. `context_for(asked)` is what a request runs at: what llama.cpp
+granted the last start of that kind, else what that start asked for, else `asked` itself or
+the configuration's context -- the model's own last report kept apart (`_own_report`), so a
+request of the model's own built while Learn's start runs, or after it stopped, is fitted to
+the model's own context and not to Learn's. `stop_asked(reason)` stops the running server
+only when it is a start of its own, which is how Learn's close lets go of everything that
+start held of its conversation (docs/28 §56.3); the model's own server is never stopped
+there. `warm_client()` never hands Learn's start to a background job: its identity is not
+the configuration's.
+
+**Moved to system RAM, it keeps its context.** With Setup's *When the image side takes the
+VRAM back* set to *Keep it running in system RAM* (the default stops llama-server), a server
+on the card is moved off it by `_restart_in_system_ram`. That move read the server's
+placement after `_stop_locked` had cleared it with the rest of the process's state, so every
+server moved there came back at a placement's default of 8,192 tokens, whatever it had run
+at: the model's own threads then sent prompts sized for their own context to a server that
+could not read them. Found on 12 December 2026 by the first check that let the stop run (the
+checks before stubbed it); the placement, the projector and Learn's size are read before the
+stop now. A start of its own is moved as itself -- at its own size, `_asked` kept, its
+identity `sized` -- so the model's own next request starts the model's own and Learn's close
+stops the moved one.
+
+**Found, not changed.** A server moved there is never reused by the next request that
+reaches the runtime. `_stop_locked` clears the accelerator identity (`_accelerator`) that
+`client()`'s early return compares with the plan's, which is never empty, and the move puts
+nothing back; the negotiation's reuse check compares the signature the move records -- the
+seven parts the runtime used before the signature grew -- with what `_signature_of` builds
+now, and the two never match. So the next request stops the moved server and starts another
+wherever the negotiation then places it, back on the card when it finds room. And a moved
+server still reads as holding its VRAM: its placement keeps `on_gpu` with no layers
+(`with_layers(NO_LAYERS)`) and its report is the start on the card, so `resident_bytes` (and
+with it `counted_bytes` and the growth check) count memory it has given back. Both are older
+than this round and arise only under that non-default setting; they are left for the user's
+word. `tests/test_plus_learn_start.py`'s moved checks ask what the move itself sets, and
+stop before a later request.
+
+Checks: `tests/test_plus_learn_start.py` (36): `sized`; Learn's start beside the model's own,
+either after the other, at its own number; a second question on the same start; a warm
+client never Learn's; `context_for` before, during and after Learn's start, and what
+llama.cpp granted; closing stops Learn's start alone; a one-time start and the writers' room
+left to the model's own; the reply asking for it; the status line's size; a start moved at
+its own size and still Learn's, and the model's own moved at its own size; the WanGP wait at
+Learn's size. `tests/test_llm_prompt_ram.py`: Learn's own start is given no `--cache-ram`.

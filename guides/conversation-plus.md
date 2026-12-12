@@ -270,8 +270,8 @@ manager, to add, see and change them.
 Add a Forge LoRA to a Krea 2 or MOSS-Image macro:
 `@krea.photo @forge.lora.realism.safetensors @-0.5`.
 
-- Type `@forge.lora.` for Forge's LoRAs and their pictures. Type more to narrow
-  it.
+- Type `@forge.lora.` for the LoRAs that macro can load, with their pictures.
+  Type more to narrow it.
 - A LoRA goes in by its whole name, in quotes where it has a space:
   `@forge.lora."photo real".safetensors`.
 - Its strength follows, from -10 to 10. Without one, it gets its card's Preferred
@@ -279,7 +279,8 @@ Add a Forge LoRA to a Krea 2 or MOSS-Image macro:
 - It adds the LoRA, or changes the strength of one the macro has. It stays until
   you name the macro again.
 - Name no macro, and it goes to your pinned macro, else the last Forge macro run.
-- A LoRA for another model is refused.
+- A LoRA's model is its card's **Preset**, else the folders that preset shows. One
+  for another model is not listed, and is refused.
 
 ## Saving a run into a macro
 
@@ -402,6 +403,10 @@ video. Attach one, and its settings come along.
 - **Start over** empties that chat, after a second press.
 - It runs only on your fastest NVIDIA card. Set LLM Studio's model to run there in
   Setup → **Run on**; anywhere else **Ask about this** is greyed and says why.
+- It loads the model with room of its own for the guide; your threads keep theirs.
+  The bar says both.
+- Leaving it frees that room: **‹ Back to**, another thread, closing the page, or 15
+  minutes without a question. The chat itself is kept.
 
 ## What the waiting messages mean
 
@@ -446,8 +451,8 @@ Update both ModelSwitchRefiner and Mini Paint NEO, then restart Forge.
 
 ### The Learn chat says my question does not fit.
 
-Its longer guide needs room in the model's memory. Give the model a larger context
-in LLM Studio → **Setup**, then ask again.
+This model cannot read that much at all. Choose one that reads more in LLM Studio →
+**Setup**, then ask again.
 
 ### A card says Not started.
 
@@ -473,8 +478,13 @@ the same way if one of them goes later.
 
 ### My @forge.lora was refused.
 
-The sentence says why: no LoRA of that name, one for another model, or no Forge
-macro to add it to.
+The sentence says why: no LoRA of that name, one the macro cannot load, or no
+Forge macro to add it to.
+
+### My LoRA is not in the @forge.lora list.
+
+It lists only LoRAs the macro can load. Set the LoRA's card **Preset**, or keep it
+in a folder that preset shows.
 
 ### @krea.photo.update saved nothing.
 

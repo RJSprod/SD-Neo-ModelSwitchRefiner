@@ -51,8 +51,12 @@ SERVE = """([loras, attached]) => {
     NS.shell.pastedFiles = (event, input, options) => NS.pastedFiles(event, input, options);
     const serve = window.serve;
     window.serve = (method, path, body) => {
-        if (method === 'GET' && path === '/plus/loras') {
-            return window.lorasAnswer || {ok: true, loras: window.loras || loras, default: 0.5};
+        // Asked with the message (mc_plus_api.loras): the LoRAs the macros it goes to can
+        // load. `window.lorasBy(body)` answers by what the message names.
+        if (method === 'POST' && path === '/plus/loras') {
+            if (window.lorasBy) return window.lorasBy(body);
+            return window.lorasAnswer || {ok: true, loras: window.loras || loras, default: 0.5,
+                                          for: [], note: ''};
         }
         if (method === 'GET' && path.indexOf('/plus/attached?') === 0) {
             return {ok: true, attached: window.attached || attached};
@@ -108,8 +112,13 @@ def details(room):
     return room.evaluate("$$('.atlist .at-row').map((r) => (r.querySelector('.at-detail') || {}).textContent || '')")
 
 
-def asked(room, prefix):
-    return room.evaluate("(prefix) => requests('GET', prefix).length", prefix)
+def asked(room, prefix, method="GET"):
+    return room.evaluate("([method, prefix]) => requests(method, prefix).length", [method, prefix])
+
+
+def lora_asks(room):
+    """What the room asked for the LoRAs with: the bodies of its requests, in order."""
+    return room.evaluate("requests('POST', '/plus/loras').map((c) => c[3])")
 
 
 # -- @forge.lora --------------------------------------------------------------------- #
@@ -221,7 +230,7 @@ def test_the_list_is_asked_for_once_while_it_is_fresh(room):
     typed(room, "@forge.lora.r")
     typed(room, "@forge.lora.an")
     typed(room, "@forge.lora.")
-    assert asked(room, "/plus/loras") == 1
+    assert asked(room, "/plus/loras", "POST") == 1
 
 
 def test_a_list_that_cannot_be_had_says_so_and_enter_sends_the_words(room):
@@ -249,6 +258,206 @@ def test_a_lora_no_name_holds_says_so(room):
     room.evaluate("$('.atlist .at-row').click()")
     settle(room, 100)
     assert room.locator("#mc-plus-room .input").input_value() == "@forge.lora.zebra"
+
+
+# -- only the LoRAs the macro they go to can load ------------------------------------ #
+# 2026-12-12, the user's words: "I should only see lora for the model i am using via last
+# macro, or last temp macro, or temp macro being planned. The list should only populate
+# compatible lora!" The server decides (mc_plus_loras.offered); the room asks it with the
+# message, and asks again when what the message names changes.
+
+WANGP_NOTE = ("@forge.lora adds a LoRA to a Forge macro, and @ltx.move makes its videos in "
+              "WanGP: name a Krea 2 or MOSS-Image macro for it.")
+
+
+def by_what_it_names(room):
+    """The server's answer by what the message names, as ``offered`` gives it: @moss.cat
+    loads MOSS-Image's LoRAs, @ltx.move is refused as Send refuses it, anything else is
+    @krea.cat's, Krea 2's. A LoRA no model is known for goes to either."""
+    room.evaluate("""([loras, note]) => { window.lorasBy = (body) => {
+        const text = body.text || '';
+        if (text.indexOf('@ltx.move') !== -1) return {ok: true, loras: [], for: [], default: 0.5, note: note};
+        const moss = text.indexOf('@moss.cat') !== -1;
+        return {ok: true, default: 0.5, note: '',
+                loras: loras.filter((one) => one.family !== (moss ? 'krea2' : 'moss')),
+                for: [moss ? {name: 'moss.cat', family: 'moss', label: 'MOSS-Image'}
+                           : {name: 'krea.cat', family: 'krea2', label: 'Krea 2'}]};
+    }; }""", [LORAS, WANGP_NOTE])
+
+
+def test_the_room_asks_with_the_thread_the_words_and_the_messages_uploads(room):
+    attach_in_the_draft(room)
+    typed(room, "@krea.cat a dog @forge.lora.", 400)
+    # The uploads that have arrived: an @object.info.attach of one is read from them.
+    assert lora_asks(room) == [{"character": "Ada", "thread": "t1",
+                                "text": "@krea.cat a dog @forge.lora.", "tokens": ["t1", "t3"]}]
+
+
+def test_only_the_loras_the_macro_can_load_are_offered(room):
+    by_what_it_names(room)
+    typed(room, "@moss.cat a dog @forge.lora.", 400)
+    assert rows(room) == ["anime.safetensors", "detail tweaker.safetensors"]
+    typed(room, "@krea.cat a dog @forge.lora.", 400)
+    assert rows(room) == ["realism.safetensors", "photo real.safetensors", "detail tweaker.safetensors"]
+
+
+def test_another_macros_list_is_never_offered_while_this_ones_comes(room):
+    by_what_it_names(room)
+    typed(room, "@krea.cat a dog @forge.lora.", 400)
+    room.evaluate("window.hold = '/plus/loras'")
+    typed(room, "@moss.cat a dog @forge.lora.", 300)
+    assert rows(room) == ["Listing Forge's LoRAs…"]
+    assert room.evaluate("$('.atlist .at-row').getAttribute('aria-disabled')") == "true"
+    room.evaluate("window.release()")
+    settle(room, 300)
+    assert rows(room) == ["anime.safetensors", "detail tweaker.safetensors"]
+    assert [ask["text"] for ask in lora_asks(room)] == ["@krea.cat a dog @forge.lora.",
+                                                        "@moss.cat a dog @forge.lora."]
+
+
+def test_a_wangp_macro_alone_is_said_as_send_would_say_it(room):
+    by_what_it_names(room)
+    box = typed(room, "@ltx.move a dog @forge.lora.", 400)
+    assert rows(room) == [WANGP_NOTE]
+    assert room.evaluate("$('.atlist .at-row').getAttribute('aria-disabled')") == "true"
+    # Nothing to choose: Enter sends the words.
+    box.press("Enter")
+    settle(room, 200)
+    assert room.evaluate("calls.filter((c) => c[0] === 'submit').map((c) => c[1])") == [
+        "@ltx.move a dog @forge.lora."]
+
+
+def test_no_lora_its_macros_can_load_names_them(room):
+    room.evaluate("""window.lorasBy = () => ({ok: true, loras: [], default: 0.5, note: '',
+        for: [{name: 'moss.cat', family: 'moss', label: 'MOSS-Image'},
+              {name: 'krea.cat', family: 'krea2', label: 'Krea 2'}]})""")
+    typed(room, "@moss.cat @krea.cat @forge.lora.", 400)
+    assert rows(room) == ["Forge has no LoRA @moss.cat or @krea.cat can load"]
+
+
+def test_the_lora_and_its_strength_being_typed_ask_nothing_again(room):
+    box = typed(room, "@krea.cat @forge.lora.r", 400)
+    box.type("ealism.safetensors @")
+    settle(room, 300)
+    assert rows(room)[0] == "@0.5"
+    box.type("0.8 and a cat")
+    settle(room, 300)
+    assert asked(room, "/plus/loras", "POST") == 1
+
+
+def hold_each(room):
+    """Every list asked for held on its way, each let go by its place in ``window.heldLoras``
+    -- in any order, as answers come on a slow connection."""
+    room.evaluate("""() => {
+        const original = window.fake.request;
+        window.heldLoras = [];
+        window.fake.request = function (path, options) {
+            const answered = original.call(this, path, options);
+            if (path !== '/plus/loras') return answered;
+            return new Promise((resolve, reject) => {
+                window.heldLoras.push(() => answered.then(resolve, reject));
+            });
+        };
+    }""")
+
+
+def let_go(room, index, wait=300):
+    room.evaluate("(index) => window.heldLoras[index]()", index)
+    settle(room, wait)
+
+
+def test_a_list_on_its_way_is_not_asked_for_again_as_the_lora_is_typed(room):
+    hold_each(room)
+    box = typed(room, "@krea.cat @forge.lora.", 300)
+    box.type("rea")
+    settle(room, 300)
+
+    assert asked(room, "/plus/loras", "POST") == 1
+    let_go(room, 0)
+    assert rows(room)[0] == "realism.safetensors"
+
+
+def test_an_earlier_list_that_arrives_does_not_ask_for_the_later_one_again(room):
+    by_what_it_names(room)
+    hold_each(room)
+    typed(room, "@krea.cat a dog @forge.lora.", 300)
+    box = typed(room, "@moss.cat a dog @forge.lora.", 300)
+    assert asked(room, "/plus/loras", "POST") == 2
+
+    let_go(room, 0)
+    box.type("a")
+    settle(room, 300)
+
+    assert asked(room, "/plus/loras", "POST") == 2
+    let_go(room, 1)
+    assert rows(room) == ["anime.safetensors", "detail tweaker.safetensors"]
+
+
+def test_an_earlier_list_that_arrives_last_is_never_shown(room):
+    by_what_it_names(room)
+    hold_each(room)
+    typed(room, "@krea.cat a dog @forge.lora.", 300)
+    typed(room, "@moss.cat a dog @forge.lora.", 300)
+
+    let_go(room, 1)
+    let_go(room, 0)
+
+    assert rows(room) == ["anime.safetensors", "detail tweaker.safetensors"]
+    assert asked(room, "/plus/loras", "POST") == 2
+
+
+def test_a_strength_typed_is_not_what_is_listed_for(room):
+    """The list is for the macros the message names: a strength after a LoRA names none."""
+    typed(room, "@krea.cat @forge.lora.realism.safetensors @0.8 and @forge.lora.", 400)
+
+    assert asked(room, "/plus/loras", "POST") == 1
+
+
+def test_an_at_after_a_lora_asks_for_the_list_for_its_strength(room):
+    """With no list asked for yet -- the words put in at once -- the "@" after the LoRA
+    asks, so the strength offered is its card's."""
+    box = room.locator("#mc-plus-room .input")
+    box.click()
+    box.evaluate("""(input, text) => { input.value = text;
+        input.setSelectionRange(text.length, text.length); }""",
+                 '@forge.lora."photo real".safetensors')
+    assert asked(room, "/plus/loras", "POST") == 0
+
+    box.type(" @")
+    settle(room, 400)
+
+    assert asked(room, "/plus/loras", "POST") == 1
+    assert rows(room)[0] == "@0.8"
+
+
+def test_an_upload_not_there_yet_or_that_failed_is_not_asked_with(room):
+    """Its macro is read from the upload once it is there: until then it decides nothing,
+    and asks nothing again."""
+    room.evaluate("""(gif) => { window.fake.view.draft = {text: '', draftVersion: 1,
+        attachment: {localId: 'a1', state: 'ready', token: 't1', name: 'beach.png', preview: gif, info: 'forge'},
+        more: [{localId: 'a2', state: 'failed', token: 't2', name: 'sunset.png', preview: gif},
+               {localId: 'a3', state: 'uploading', token: 't3', name: 'scan.png', preview: gif}]};
+        window.fake.announce(); }""", room.evaluate("GIF"))
+    typed(room, "@object.info.attach.beach.png @forge.lora.", 400)
+
+    assert [ask["tokens"] for ask in lora_asks(room)] == [["t1"]]
+
+
+def test_an_upload_that_arrives_asks_again_with_it(room):
+    typed(room, "@object.info.attach.beach.png @forge.lora.", 400)
+    assert lora_asks(room)[-1]["tokens"] == []
+    attach_in_the_draft(room)
+    room.locator("#mc-plus-room .input").type("r")
+    settle(room, 400)
+    assert [ask["tokens"] for ask in lora_asks(room)] == [[], ["t1", "t3"]]
+
+
+def test_each_thread_is_asked_for_its_own_loras(room):
+    typed(room, "@forge.lora.", 400)
+    room.evaluate("""() => { window.fake.view.selection = {character: 'Ada', thread: 't7', epoch: 'e7'};
+        window.fake.announce(); }""")
+    typed(room, "@forge.lora.", 400)
+    assert [ask["thread"] for ask in lora_asks(room)] == ["t1", "t7"]
 
 
 # -- @NAME.update -------------------------------------------------------------------- #

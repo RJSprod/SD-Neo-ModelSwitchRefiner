@@ -2555,6 +2555,16 @@ def _forget_card_turns():
         queue.queue_lock = queue.FIFOLock()
 
 
+@pytest.fixture(autouse=True)
+def _forget_learn():
+    """No Learn context, question in flight, close waiting or idle timer survives a test
+    (``mc_plus_learn``): a timer left armed would stop a later test's server."""
+    yield
+    found = sys.modules.get("mc_plus_learn")
+    if found is not None:
+        found.forget()
+
+
 # The host's data directory is "." here (``modules.paths.data_path``), so a
 # voice or LLM path that a test forgot to point at its own folder lands in the
 # directory the suite was started from -- the repository. It is the one place

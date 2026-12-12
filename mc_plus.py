@@ -541,6 +541,18 @@ def logged(name) -> str:
     return "object.info" if text.lower().startswith(OBJECT_MACRO_PREFIX) else text
 
 
+_OBJECT_MACRO_NAME = re.compile(re.escape(OBJECT_MACRO_PREFIX) + r"[a-z0-9._-]*[a-z0-9_]",
+                                re.IGNORECASE)
+"""A macro of an object's settings by its name, which never ends in a full stop
+(``mc_plus_objects.macro_name``): a sentence's own stays."""
+
+
+def logged_words(text) -> str:
+    """Words a log line repeats -- a card's error -- with every macro of an object's
+    settings named as :func:`logged` names it: ``object.info``, never the file."""
+    return _OBJECT_MACRO_NAME.sub("object.info", str(text or ""))
+
+
 def mentions(text) -> list:
     """The macros a message names, in order, each once: names that are macros
     (:func:`resolve`)."""

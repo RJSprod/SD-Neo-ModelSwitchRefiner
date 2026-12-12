@@ -572,7 +572,10 @@ def begin(envelope, scope: str) -> dict:
     if plan.get("start_with"):
         _spend_start(store, envelope.conversation, plan["start_with"])
 
-    thread = threading.Thread(target=_execute, args=(operation, plan),
+    # A question in Learn's conversation keeps the model's start of its own for it until
+    # its answer ends (mc_plus_learn: Learn closed meanwhile stops it then).
+    _learn_asking(operation.key)
+    thread = threading.Thread(target=_run, args=(operation, plan),
                               name=f"mc-conversation-{operation.operation_id[:8]}",
                               daemon=True)
     thread.start()
@@ -644,7 +647,7 @@ def context_reading(key: Key) -> dict | None:
     counter = mc_llm_tokens.for_server(window.ratio)
     memo = (key.character, key.thread_id, str(store_module.token_of(conversation, raw)),
             repr(window.to_dict()), emotion, steer, _injection_note(key), tokens, every,
-            _context_size(), counter.server, counter.exact, _thinking_memo(key),
+            _context_of(key), counter.server, counter.exact, _thinking_memo(key),
             _descriptions_revision())
     with _readings_lock:
         found = _readings.get(memo)
@@ -987,12 +990,14 @@ MAX_PICTURES = 8
 
 
 def _learn_refusal(key: Key, text: str) -> str:
-    """Why a question in Learn's conversation cannot be asked, or ``""``: the
-    character's prompt with the guide and the macros (:func:`mc_plus_learn.note`), the
-    question and room for the answer have to fit the model's context. The window keeps
-    the rest of the conversation to what fits, as every thread's does."""
-    from prompt_master.chat.prompt import system_message
-
+    """Why a question in Learn's conversation cannot be asked, or ``""``. The character's
+    prompt with the guide and the macros (:func:`mc_plus_learn.note`), the question and
+    room for the answer are weighed, and Learn's own context worked out from them
+    (:func:`mc_plus_learn.context_for`) and kept for the question's request: the model
+    runs at it on a start of its own, whatever its own context (2026-12-12: "I want the
+    token limit adjusted so that I can actually do the learn chat. but not adjusted for
+    the normal chat"). Refused only where the model reads fewer tokens than that at all.
+    The window keeps the rest of the conversation to what fits, as every thread's does."""
     try:
         import mc_plus_learn
 
@@ -1003,32 +1008,79 @@ def _learn_refusal(key: Key, text: str) -> str:
     except Exception:
         logger.debug("Model Chain: could not read which card Learn may run on", exc_info=True)
     try:
-        import mc_llm_tokens
-        import mc_llm_window
         import mc_plus_learn
 
-        character = _character(key.character)
-        persona = _persona()
-        kept = mc_llm_window.for_thread(key.character, key.thread_id)
-        counter = mc_llm_tokens.for_server(kept.ratio)
-        extra = _window_extra(kept, _emotion_note(_emotion_of(key), character, persona,
-                                                  _emotion_mode()),
-                              _injection_note(key), _plus_note(key))
-        state = _thread_state(key)
-        chosen = state.values if state is not None else _generation_of(key)
-        fixed = counter.message(system_message(character, persona, extra))
-        needed = fixed + counter.message(text) + _reply_tokens(chosen)
-        context = _context_size()
-        said = mc_plus_learn.refusal_for_fit(needed, context)
+        fixed, needed, native, exact = _learn_needed(key, text)
+        context = mc_plus_learn.context_for(needed, native)
+        if context:
+            mc_plus_learn.remember(key, context)
         logger.info("Model Chain: Conversation+ — a Learn question: the guide and the macros "
-                    "take %s tokens%s, %s with the question and its answer's room, of %s",
-                    f"{fixed:,}", "" if counter.exact else " (estimated)", f"{needed:,}",
-                    f"{context:,}")
-        return said
+                    "take %s tokens%s, %s with the question and its answer's room; Learn runs "
+                    "the model at %s of its own (its own context: %s)", f"{fixed:,}",
+                    "" if exact else " (estimated)", f"{needed:,}",
+                    f"{context:,}" if context else "none", f"{_context_size():,}")
+        return mc_plus_learn.refusal_for_fit(needed, native)
     except Exception:
         logger.debug("Model Chain: could not weigh Learn's guide against the context",
                      exc_info=True)
         return ""
+
+
+def _learn_needed(key: Key, text: str) -> tuple:
+    """``(fixed, needed, native, exact)`` for a question ``text`` in Learn's conversation:
+    the character's prompt with the guide and the macros in tokens, that with the
+    question and room for its answer, the model's own length (0 unknown), and whether the
+    count is the running server's own."""
+    from prompt_master.chat.prompt import system_message
+
+    import mc_llm_tokens
+    import mc_llm_window
+
+    character = _character(key.character)
+    persona = _persona()
+    kept = mc_llm_window.for_thread(key.character, key.thread_id)
+    counter = mc_llm_tokens.for_server(kept.ratio)
+    extra = _window_extra(kept, _emotion_note(_emotion_of(key), character, persona,
+                                              _emotion_mode()),
+                          _injection_note(key), _plus_note(key))
+    state = _thread_state(key)
+    chosen = state.values if state is not None else _generation_of(key)
+    fixed = counter.message(system_message(character, persona, extra))
+    needed = fixed + counter.message(text) + _reply_tokens(chosen)
+    return fixed, needed, _native_context(), bool(counter.exact)
+
+
+def _native_context() -> int:
+    """The most tokens the model reads at all -- its header's length -- or 0 unknown."""
+    try:
+        import mc_llm_model_settings
+        import mc_llm_runtime
+
+        model = mc_llm_runtime.config().model
+        return int(mc_llm_model_settings.native_context(model) or 0) if model is not None else 0
+    except Exception:
+        logger.debug("Model Chain: could not read the model's own length", exc_info=True)
+        return 0
+
+
+def _learn_context(key: Key) -> int:
+    """Learn's own context for ``key``'s questions: as its last Send worked it out
+    (:func:`_learn_refusal`), else worked out now for an empty question -- the meter's
+    after a restart -- and kept. 0 where it cannot be."""
+    try:
+        import mc_plus_learn
+
+        found = mc_plus_learn.context_of(key)
+        if found:
+            return found
+        _, needed, native, _ = _learn_needed(key, "")
+        found = mc_plus_learn.context_for(needed, native)
+        if found:
+            mc_plus_learn.remember(key, found)
+        return found
+    except Exception:
+        logger.debug("Model Chain: could not work out Learn's own context", exc_info=True)
+        return 0
 
 
 def _tokens_of(payload) -> list:
@@ -1229,7 +1281,7 @@ def _objects_planned(envelope, key: Key, text: str, attached=None):
         except Exception:
             kept = None
         counter = mc_llm_tokens.for_server(getattr(kept, "ratio", 0.0) or 0.0)
-        planned = mc_plus_objects.plan(key, text, sees=_sees(), context=_context_size(),
+        planned = mc_plus_objects.plan(key, text, sees=_sees(), context=_context_of(key),
                                        counter=counter, attached=attached)
     except mc_plus_objects.ObjectRefused as refusal:
         logger.info("Model Chain: LLM conversation — a message was refused for an object it names")
@@ -1625,7 +1677,7 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     asked = _whole(settings.get("seed"), RANDOM_SEED)
 
     every = _every_picture(key)
-    context_size = _context_size()
+    context_size = _context_of(key)
     # The thread's emotion steers one of two ways (mc_llm_emotions): at the end
     # of its system prompt, for every request in it -- Continue too -- so the
     # front of the prompt, and llama-server's cache of it, stays the same from
@@ -1670,8 +1722,10 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     request = sessions.ChatRequest(
         messages=wire,
         conversation=service.conversation_name(key),
-        # Learn's conversation is never written to disk (mc_plus_learn).
+        # Learn's conversation is never written to disk (mc_plus_learn), and runs the
+        # model on a start of its own at its own context.
         saved=not _learn(key),
+        context=_learn_context(key) if _learn(key) else 0,
         prefilled=bool(prefill),
         start_with=start,
         needs_vision=needs_vision(wire),
@@ -1778,7 +1832,7 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
                                  every=every, emotion=_emotion_of(key),
                                  steer=_emotion_mode(), reasoning=reasoning, persist=False)
     wire = _video_wire(build(character, persona, _sent(history, window, every, key, draws=draws),
-                             context_size=_context_size(), reply_tokens=tokens,
+                             context_size=_context_of(key), reply_tokens=tokens,
                              every_picture=every, system_extra=extra, trim=False))
     wire = _with_thinking(wire, reasoning)
     if prefill is not None:
@@ -1790,7 +1844,7 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
         wire.append({"role": "user", "content": str(instruction or "")})
     return sessions.ChatRequest(
         messages=wire, needs_vision=needs_vision(wire), needs_video=_carries_video(wire),
-        max_tokens=_reply_budget(int(max_tokens), thinking, _context_size()),
+        max_tokens=_reply_budget(int(max_tokens), thinking, _context_of(key)),
         seed=draw_seed(),
         temperature=_fraction(chosen.get("temperature"), DEFAULT_TEMPERATURE),
         top_p=_fraction(chosen.get("top_p"), DEFAULT_TOP_P),
@@ -1983,7 +2037,7 @@ def _windowed(key: Key, history, character, persona, *, reply_limit: int, every:
     planner = mc_llm_window.lookahead if ahead else mc_llm_window.plan
     # A thread that keeps earlier thinking sends each reply's reasoning with it,
     # so the window makes room for it (mc_llm_thinking).
-    found = planner(_counted(history, reasoning), kept, counter, fixed, _context_size(),
+    found = planner(_counted(history, reasoning), kept, counter, fixed, _context_of(key),
                     reply_limit, every)
     if found.moved and persist:
         mc_llm_window.set_front(key.character, key.thread_id, found.front)
@@ -2294,7 +2348,7 @@ def _thread_request(key: Key):
                                  every=every, emotion=_emotion_of(key),
                                  steer=_emotion_mode(), reasoning=reasoning, spent=spent)
     wire = _video_wire(build(character, persona, _sent(history, window, every, key, spent),
-                             context_size=_context_size(), reply_tokens=tokens,
+                             context_size=_context_of(key), reply_tokens=tokens,
                              every_picture=every, system_extra=extra, trim=False))
     return sessions.ChatRequest(
         messages=_with_thinking(wire, reasoning), needs_vision=needs_vision(wire),
@@ -2302,6 +2356,38 @@ def _thread_request(key: Key):
         max_tokens=1, seed=0, temperature=DEFAULT_TEMPERATURE, top_p=DEFAULT_TOP_P,
         conversation=service.conversation_name(key), thinking=thinking,
         saved=not _learn(key))
+
+
+def _run(operation: Operation, plan: dict) -> None:
+    """:func:`_execute`, and then, for a question in Learn's conversation, its answer's
+    end told to :mod:`mc_plus_learn` however it ended."""
+    try:
+        _execute(operation, plan)
+    finally:
+        _learn_answered(operation.key)
+
+
+def _learn_asking(key: Key) -> None:
+    """A question asked in ``key``: :func:`mc_plus_learn.asking`, which counts only
+    Learn's."""
+    try:
+        import mc_plus_learn
+
+        mc_plus_learn.asking(key)
+    except Exception:
+        logger.debug("Model Chain: could not tell Learn a question was asked", exc_info=True)
+
+
+def _learn_answered(key: Key) -> None:
+    """The answer to a question in ``key`` ended: :func:`mc_plus_learn.answered`, which
+    counts only Learn's."""
+    try:
+        import mc_plus_learn
+
+        mc_plus_learn.answered(key)
+    except Exception:
+        logger.warning("Model Chain: Conversation+ — could not tell Learn its answer ended",
+                       exc_info=True)
 
 
 def _execute(operation: Operation, plan: dict) -> None:
@@ -2632,6 +2718,7 @@ def _describe_request(operation: Operation, whole: str, meta: dict):
     thinking = dict(getattr(request, "thinking", None) or {})
     return sessions.ChatRequest(
         messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
+        # Never Learn's: Learn takes words alone, so no reply there watches a video.
         max_tokens=_reply_budget(DESCRIBE_TOKENS, thinking, _context_size()),
         seed=draw_seed(), temperature=DESCRIBE_TEMPERATURE, top_p=DESCRIBE_TOP_P,
         conversation=request.conversation, prefilled=True, thinking=thinking)
@@ -3012,7 +3099,7 @@ def _cache_request(plan: dict, whole: str, thought: str = ""):
                                  steer=plan.get("emotion_mode") or _SYSTEM, persist=False,
                                  reasoning=reasoning if thinking else None)
     wire = _video_wire(build(character, persona, _sent(history, window, every, plan["key"]),
-                             context_size=plan.get("context_size") or _context_size(),
+                             context_size=plan.get("context_size") or _context_of(plan["key"]),
                              reply_tokens=tokens, every_picture=every, system_extra=extra,
                              trim=False))
     asked = plan["request"]
@@ -3442,7 +3529,26 @@ def _sees() -> bool:
         return True
 
 
+def _context_of(key: Key | None) -> int:
+    """The context a request of ``key``'s runs at: Learn's own for Learn's conversation
+    (:func:`_learn_context`, a start of its own), the model's own (:func:`_context_size`)
+    for every other thread."""
+    if key is not None and _learn(key):
+        asked = _learn_context(key)
+        if asked:
+            import mc_llm_runtime
+
+            try:
+                return int(mc_llm_runtime.runtime.context_for(asked))
+            except Exception:
+                logger.debug("Model Chain: could not ask what Learn's start runs at",
+                             exc_info=True)
+                return asked
+    return _context_size()
+
+
 def _context_size() -> int:
+    """The model's own context: what every thread but Learn's runs at."""
     import mc_llm_chat_panel
 
     return mc_llm_chat_panel._context_size()

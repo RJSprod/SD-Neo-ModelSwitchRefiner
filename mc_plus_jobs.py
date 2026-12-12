@@ -559,6 +559,7 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
         logger.info("Model Chain: Conversation+ reply called @%s (%s%s)", _logged(job["macro"]),
                     STATE_TEXT[job["state"]].lower(),
                     f", {runs} runs, each after the first with its prompt re-rolled" if runs > 1 else "")
+        _say_failure(job)
     _wake()
     return [describe(job) for job in made]
 
@@ -930,9 +931,11 @@ def _lane(lane: str) -> None:
         except Exception as exc:
             logger.warning("Model Chain: a Conversation+ job for @%s failed",
                            _logged(job.get("macro")), exc_info=True)
+            said = f"{type(exc).__name__}: {exc}"
+            _explained(said)
             with _lock:
                 if job["state"] not in OVER:
-                    _end_locked(job, FAILED, error=f"{type(exc).__name__}: {exc}")
+                    _end_locked(job, FAILED, error=said)
         finally:
             with _lock:
                 _cancels.pop(job["id"], None)
@@ -1008,10 +1011,14 @@ def _set(job: dict, state: str = "", **changes) -> None:
         _save_locked()
 
 
+ERROR_CHARS = 400
+"""The most of a failure's words a job keeps, and its card shows."""
+
+
 def _end_locked(job: dict, state: str, error: str = "") -> None:
     _touch(job)
     job["state"] = state
-    job["error"] = str(error or "")[:400]
+    job["error"] = str(error or "")[:ERROR_CHARS]
     job["status"] = ""
     job["progress"] = None
     job["finished"] = time.time()
@@ -1021,6 +1028,43 @@ def _end_locked(job: dict, state: str, error: str = "") -> None:
     _lanes.notify_all()
     logger.info("Model Chain: Conversation+ job for @%s %s", _logged(job.get("macro")),
                 STATE_TEXT.get(state, state).lower())
+    _say_failure(job)
+
+
+SAID_STATES = (FAILED, NOT_STARTED)
+"""The states whose words a card shows in amber, under the job's name."""
+
+
+def _say_failure(job: dict) -> None:
+    """The words of a job that failed or never started, in the log: its card shows them in
+    amber, and every red or amber line the page shows has a line in the log (the standing
+    rule; 2026-12-12, a card said "TypeError: 'float' object cannot be interpreted as an
+    integer" and the log only that the job failed). Once a window and words only
+    (``mc_log_shown``: what is quoted left out), an object macro's name without its file
+    (:func:`mc_plus.logged_words`), and nothing for a failure already written with its
+    cause (:func:`_explained`). Never raises."""
+    if job.get("state") not in SAID_STATES or not job.get("error"):
+        return
+    try:
+        import mc_log_shown
+        import mc_plus
+
+        mc_log_shown.shown(mc_plus.logged_words(job["error"]), "warn",
+                           where=f"Conversation+'s card for @{_logged(job.get('macro'))}")
+    except Exception:
+        pass
+
+
+def _explained(said: str) -> None:
+    """Say that a failure's words, as its card will show them, are in the log already with
+    their cause, so :func:`_say_failure` writes no second line."""
+    try:
+        import mc_log_shown
+        import mc_plus
+
+        mc_log_shown.explained(mc_plus.logged_words(str(said or "")[:ERROR_CHARS]))
+    except Exception:
+        pass
 
 
 def _end(job: dict, state: str, error: str = "") -> None:
@@ -1906,8 +1950,10 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     except Exception as exc:
         logger.warning("Model Chain: a Conversation+ macro's settings could not be laid out "
                        "for Generate", exc_info=True)
-        raise Refused(f"Its settings could not be laid out for Generate ({type(exc).__name__}). "
-                      "Take its snapshot again: Macros…, Edit, Retake snapshot.")
+        said = (f"Its settings could not be laid out for Generate ({type(exc).__name__}). "
+                "Take its snapshot again: Macros…, Edit, Retake snapshot.")
+        _explained(said)
+        raise Refused(said)
     literals = job.get("literals") or {}
     sides = [where for side, where in (("positive", "in front of"), ("negative", "after"))
              if str(literals.get(side) or "").strip()]
@@ -1938,12 +1984,35 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     except Exception as exc:
         if stop is not None and stop.is_set():
             raise _Cancelled()
-        raise Refused(str(exc) or "Forge did not finish the picture.")
+        said = str(exc) or "Forge did not finish the picture."
+        _say_forge_failed(record, said, exc)
+        raise Refused(said)
     if stop is not None and stop.is_set():
         raise _Cancelled()
     if len(images) > 1:
         _set(job, status=f"Keeping {len(images)} pictures…")
     return _keep_outputs(job, images, seed=seed)
+
+
+def _say_forge_failed(record: dict, said: str, error: BaseException) -> None:
+    """A run Forge did not finish, in the log with its words -- what its card shows -- and
+    where its traceback is: Forge's own main thread prints it to Forge's console and
+    hands back its words alone (:class:`mc_plus_forge.Failed`); anything else raised on
+    the way to Forge is this extension's, and its traceback goes with the line."""
+    try:
+        import mc_log_shown
+        import mc_plus
+        import mc_plus_forge as forge
+
+        theirs = isinstance(error, forge.Failed)
+        logger.warning("Model Chain: Conversation+ macro @%s: Forge's Generate failed: %s%s",
+                       _logged(record.get("name")),
+                       mc_log_shown.plain(mc_plus.logged_words(said)),
+                       " -- Forge's console has its traceback" if theirs else "",
+                       exc_info=None if theirs else mc_log_shown.trace(error))
+        _explained(said)
+    except Exception:
+        logger.debug("Model Chain: a Forge run's failure could not be logged", exc_info=True)
 
 
 def _loras_for(job: dict, record: dict) -> list:
