@@ -136,6 +136,23 @@ class TestTheHandlers:
         held = staging.resolve(payload["token"])
         assert held is not None and held.ready and held.video.clip.is_file()
 
+    def test_a_cut_keeps_the_settings_wangp_wrote_into_the_whole_video(
+            self, reads_video, tmp_path, monkeypatch):
+        # @object.info.attach: read from the whole video before it is let go of.
+        import mc_plus_attached
+
+        settings = ("wangp", '{"type": "WanGP v9.2 by DeepBeepMeep", "prompt": "a fox"}')
+        read = []
+        monkeypatch.setattr(mc_plus_attached, "settings_of_video",
+                            lambda path: read.append(Path(path)) or settings)
+        made = make_video(tmp_path / "in.mp4", seconds=2.0)
+        source = video.adopt_file(made, api.SCOPE)
+        status, payload = api.cut(source.token, {"start": 0, "end": 1, "name": "clip.mp4"})
+        assert status == 200 and payload["info"] == "wangp"
+        held = staging.resolve(payload["token"])
+        assert (held.info, held.info_text) == settings
+        assert read == [Path(source.path)]
+
     def test_a_cut_from_a_source_that_has_gone_is_said(self, reads_video):
         status, payload = api.cut("no-such-source", {"start": 0, "end": 5})
         assert (status, payload["error"]["code"]) == (404, "expired")

@@ -25,6 +25,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -116,6 +117,19 @@ class Message:
     more_urls: list = field(default_factory=list, repr=False, compare=False)
     """The second and later pictures read back for a request, as :attr:`image` is
     for the first: never written."""
+    loras: list = field(default_factory=list)
+    """The Forge LoRAs this turn's ``@forge.lora`` add to the thread's macros, read when
+    it was sent (the extension's ``mc_plus_loras``): ``{name, file, weight, macro,
+    macro_id}`` each -- the name a ``<lora:...>`` tag gives it, its file's name, its
+    strength, and the macro it goes to, by name and id -- in the order written. Every
+    run of that macro in the thread uses them until a turn names the macro again."""
+    infos: list = field(default_factory=list)
+    """The pictures and videos this turn attached that carry the settings they were
+    made with (``@object.info.attach``, the extension's ``mc_plus_attached``):
+    ``{record, name, kind, settings, file}`` each -- the picture's record, the name it
+    was attached under, ``image`` or ``video``, ``forge`` or ``wangp``, and the file
+    those settings are kept in. Never the picture as it was attached: its settings
+    alone."""
 
     @property
     def text(self) -> str:
@@ -188,6 +202,12 @@ class Message:
         objects = objects_of(self.objects)
         if objects:
             written["objects"] = objects
+        loras = loras_of(self.loras)
+        if loras:
+            written["loras"] = loras
+        infos = infos_of(self.infos)
+        if infos:
+            written["infos"] = infos
         return written
 
     @classmethod
@@ -210,7 +230,9 @@ class Message:
                    made_from=made_from_of(data.get("made_from")),
                    more_images=more_images_of(data.get("more_images")) if image_path else [],
                    drawn=drawn_of(data.get("drawn")),
-                   objects=objects_of(data.get("objects")))
+                   objects=objects_of(data.get("objects")),
+                   loras=loras_of(data.get("loras")),
+                   infos=infos_of(data.get("infos")))
 
 
 MADE_FROM_PROMPT = 6000
@@ -266,7 +288,76 @@ def objects_of(value) -> list:
                      "record": str(entry.get("record") or "")[:400],
                      "macro": str(entry.get("macro") or "")[:120],
                      "about": str(entry.get("about") or "")[:4000]})
+        # An attachment's (``@object.info.attach``): ``here`` or ``earlier``. Written only
+        # for one, so a file's entry keeps the shape it had.
+        if entry.get("attach") in ("here", "earlier"):
+            kept[-1]["attach"] = entry["attach"]
         if len(kept) >= MAX_OBJECTS:
+            break
+    return kept
+
+
+MAX_LORAS = 24
+"""The most LoRA entries one turn keeps: twelve LoRAs, each for up to two macros."""
+
+LORA_NAME = 200
+
+
+def loras_of(value) -> list:
+    """``value`` as :attr:`Message.loras` keeps it: each entry with a name, a macro's id
+    and a strength from -10 to 10, at most :data:`MAX_LORAS`."""
+    if not isinstance(value, list):
+        return []
+    kept = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            continue
+        name, macro_id, weight = entry.get("name"), entry.get("macro_id"), entry.get("weight")
+        if not isinstance(name, str) or not name.strip() or not isinstance(macro_id, str) \
+                or not macro_id.strip():
+            continue
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)) \
+                or not -10.0 <= float(weight) <= 10.0:
+            continue
+        file = entry.get("file")
+        macro = entry.get("macro")
+        kept.append({"name": name.strip()[:LORA_NAME],
+                     "file": (file.strip() if isinstance(file, str) and file.strip()
+                              else name.strip())[:LORA_NAME],
+                     "weight": round(float(weight), 3),
+                     "macro": macro.strip()[:96] if isinstance(macro, str) else "",
+                     "macro_id": macro_id.strip()[:64]})
+        if len(kept) >= MAX_LORAS:
+            break
+    return kept
+
+
+MAX_INFOS = 8
+INFO_KINDS = ("image", "video")
+INFO_SETTINGS = ("forge", "wangp")
+INFO_FILE = re.compile(r"[0-9a-f]{32}\.(?:txt|png)")
+
+
+def infos_of(value) -> list:
+    """``value`` as :attr:`Message.infos` keeps it: each entry with a known kind and
+    settings, a name and a kept file's name of the store's own shape, at most
+    :data:`MAX_INFOS`."""
+    if not isinstance(value, list):
+        return []
+    kept = []
+    for entry in value:
+        if not isinstance(entry, dict) or entry.get("kind") not in INFO_KINDS \
+                or entry.get("settings") not in INFO_SETTINGS:
+            continue
+        name, file = entry.get("name"), entry.get("file")
+        if not isinstance(name, str) or not name.strip() or not isinstance(file, str) \
+                or not INFO_FILE.fullmatch(file):
+            continue
+        record = entry.get("record")
+        kept.append({"record": record[:400] if isinstance(record, str) else "",
+                     "name": name.strip()[:200], "kind": entry["kind"],
+                     "settings": entry["settings"], "file": file})
+        if len(kept) >= MAX_INFOS:
             break
     return kept
 
@@ -420,13 +511,15 @@ class Conversation:
 
     def append(self, role: str, text: str = "", image: str = "", image_name: str = "",
                image_path: str = "", shown_as: str = "", made_from=None,
-               more_images=None, drawn=None, objects=None) -> Message:
+               more_images=None, drawn=None, objects=None, loras=None,
+               infos=None) -> Message:
         message = Message(role=role, versions=[text], image=image, image_name=image_name,
                           image_path=image_path,
                           shown_as=shown_as if shown_as in SHOWN_AS else "",
                           made_from=made_from_of(made_from),
                           more_images=more_images_of(more_images) if image_path else [],
-                          drawn=drawn_of(drawn), objects=objects_of(objects))
+                          drawn=drawn_of(drawn), objects=objects_of(objects),
+                          loras=loras_of(loras), infos=infos_of(infos))
         self.messages.append(message)
         self.retitle()
         return message

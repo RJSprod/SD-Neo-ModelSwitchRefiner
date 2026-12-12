@@ -449,6 +449,10 @@
             this.grow();
             this.paintSend(this.view);
         });
+        // A picture or a video pasted into the box goes with the message, as one picked
+        // with the paperclip does (2026-12-11: "i need the ability to copy and paste files
+        // into the reply box if they have accepted file types").
+        this.on(nodes.input, "paste", (event) => this.paste(event));
         this.on(nodes.input, "keydown", (event) => {
             if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.altKey) return;
             event.preventDefault();
@@ -1291,6 +1295,39 @@
     Studio.prototype.send = function (view) {
         if (this.sending || !this.canSend(view)) return Promise.resolve(false);
         const store = this.store();
+        const typed = String((this.nodes.input && this.nodes.input.value) || "");
+        // `@krea.photo.update` alone saves the macro and sends nothing (2026-12-11: "The
+        // confirmation message should just show up as a quick status where other LLM
+        // status are in our chat at the bottom status area"): the store's submitUpdates.
+        const updates = typeof NS.onlyUpdates === "function" ? NS.onlyUpdates(typed) : null;
+        if (!updates || typeof store.submitUpdates !== "function") return this.sendWords(view);
+        const key = conversationKey(view);
+        if (typeof store.setDraftText === "function") store.setDraftText(typed, key);
+        this.sending = true;
+        this.paintSend(view);
+        return Promise.resolve(store.submitUpdates(key)).then((outcome) => {
+            this.sending = false;
+            // No macro of that name: the words go to the model as any message does.
+            if (!outcome) return this.sendWords(this.store().snapshot());
+            if (this.nodes.input && !(store.draft && store.draft(key).text)) {
+                this.nodes.input.value = "";
+                this.grow();
+            }
+            this.tell(outcome.said, outcome.kind);
+            if (this.view) this.paintSend(this.store().snapshot());
+            return !!outcome.ok;
+        }, (error) => {
+            this.sending = false;
+            this.tell((error && error.message) || "That macro could not be saved.", "warn");
+            if (this.view) this.paintSend(this.store().snapshot());
+            return false;
+        });
+    };
+
+    /** A message of words, and what goes with it, sent. */
+    Studio.prototype.sendWords = function (view) {
+        if (this.sending || !this.canSend(view)) return Promise.resolve(false);
+        const store = this.store();
         const key = conversationKey(view);
         // What was typed is the store's draft before anything else happens.
         if (typeof store.setDraftText === "function" && this.nodes.input) {
@@ -1356,6 +1393,21 @@
             if (this.view) this.paintSend(this.store().snapshot());
             return done;
         });
+    };
+
+    /** Files pasted into the box: pictures and videos of the kinds a message takes go
+     *  with it (the panel's `pastedFiles` and `pickFiles`, into this view's draft), and any
+     *  other paste is the box's own. */
+    Studio.prototype.paste = function (event) {
+        const shell = NS.shell;
+        if (!shell || typeof shell.pastedFiles !== "function") return;
+        const files = shell.pastedFiles(event, this.nodes.input);
+        if (!files.length) return;
+        if (!this.view) {
+            this.tell("This conversation is not ready for a picture yet.", "warn");
+            return;
+        }
+        shell.pickFiles(files, this.store(), (words, kind) => this.tell(words, kind));
     };
 
     /** What a message sent from here says besides its words: nothing here;

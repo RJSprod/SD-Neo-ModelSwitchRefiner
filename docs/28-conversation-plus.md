@@ -2480,3 +2480,230 @@ what is read. If a named file is unknown, Settings → *Model Chain: Objects* na
 folder, and the @ list shows what it holds. If the model seems not to see a file, the
 log's *Conversation+ message sent with N object(s)* line says whether it went.
 
+
+## 38. @forge.lora: a Forge LoRA added to a macro for the thread (2026-12-11)
+
+> "So lets say i have a macro @krea.realism I should be to specify lora for it by
+> @forge.lora. That should render a list of lora just like the othe drop down. As i begin
+> to type, it should work the same as the extra networks search, render the results list
+> in real time. Once i select a lora, it should be applied at default weight, or i can
+> extra the model to apply a weight of my choice"; "create an image with @krea.photo with
+> @forge.lora.realism.safetensor @-0.5 strength"; "This should remain applied just that
+> same way to the macro, until i decide to name the macro again by name in the
+> conversation"; and, asked, "Lets go with lora preferred" and "Yes but only if last was
+> compatible. I cannot load a krea lora for moss for instance."
+
+### 38.1 How a message names one
+
+`mc_plus_loras.references`: `@forge.lora.` and a LoRA's name -- its file name with or
+without its extension, Forge's alias for it, or the beginning only one file has
+(`resolve`, "realism.safetensor" naming `realism.safetensors`) -- or the name in quotes
+before its extension where it holds a space (`@forge.lora."photo real".safetensors`; the
+quotes are no part of the name). A folder before the name is the file's own, which Forge
+does not tell LoRAs apart by. A mark that ends a sentence after the name is no part of it,
+and no strength follows it. The strength is `@` and a number right after the name, a space
+or none between (`@-0.5`, `@0.8`); without one the LoRA gets its card's *Preferred weight*
+(Forge's user metadata, `preferred weight`, where it is not 0), else `DEFAULT_WEIGHT`, 0.5.
+`@forge.lora` with no name is unfinished.
+
+### 38.2 Read at Send
+
+`mc_llm_conversation_ops._loras_planned`, only in a thread that is Conversation+ or that
+this message makes one (elsewhere a message goes as typed), after its objects are read:
+`mc_plus_loras.plan` resolves every LoRA against Forge's registry (`networks.available_networks`,
+through `mc_lora_viewer.forge_networks`) and goes to the macros it names (`targets_for`):
+the message's own (`mc_plus.mentions` of its words without the LoRAs, and the macro of
+every object it names: `@object.info` and `@object.info.attach`); else the thread's pin
+when that is a Forge macro; else the Forge macro the thread ran last (`last_forge`, the
+thread's newest job of one). Refused, in a sentence, with the message kept in its box: a
+LoRA Forge does not have, one with no name, a strength outside -10 to 10, more than 12 in
+one message (`MAX_PER_MESSAGE`), only WanGP macros named, no Forge macro to go to, and a
+LoRA whose model is not the macro's: *"realism.safetensors" is a Krea 2 LoRA, and
+@moss.cat makes its pictures with MOSS-Image, which cannot load it.* The LoRA's model is
+read (`family_of`) from its card's *SD version*, yours to set; then the UI Preset whose
+LoRA folders alone hold it (LoRA Details' presets, docs/26); then the base model its file's
+metadata names; and, for one a message names, LoRA Details' library and the names of the
+tensors in its file. A LoRA nothing names is let through (`compatible`).
+
+The message keeps what it added (`Message.loras`: `{name, file, weight, macro, macro_id}`
+each, read back only with a name, a macro's id and a strength from -10 to 10, 24 at most;
+a branch keeps them with the message).
+
+### 38.3 For the thread, until the macro is named again
+
+`layer(key, history)`: the LoRAs the thread's messages add to each Forge macro, in the
+order first added, a LoRA added again taking its new strength where it stands (`same`:
+the same file as Forge resolves each name, else the same name). A message that names the
+macro -- a saved macro by its name, a macro of an object by `@object.info` or
+`@object.info.attach` -- starts that macro's list again before adding its own ("lets try
+again with @krea.photo"). `@NAME.update` spends everything before it (§39).
+
+A Forge job keeps the thread's layer for its macro as it was when the job was made
+(`thread_loras`), and its run uses the macro's own LoRAs with it put in (`merged`: a LoRA
+the macro has takes the added strength where it stands; one it has not goes at the end),
+kept with the job as it runs (`ran_loras`). Again, a re-roll and a count's runs keep the
+job's layer and write their own `ran_loras`. A card says *LoRAs from this conversation: realism.safetensors -0.5
+· detail.safetensors 0.8*.
+
+### 38.4 What the model reads
+
+Every prompt the thread builds reads each `@forge.lora` of your messages in its place as
+what it did (`as_sent`): *[LoRA realism.safetensors at -0.5, added to @krea.photo for this
+conversation]*. The thread's system prompt says once what such a line is, and never to
+write a LoRA or a `<lora:...>` tag in a call (`NOTE`, after the objects' note, the same in
+every prompt so llama-server's cache of one serves the next). A macro's draft from your
+words leaves the LoRA references out (`mc_plus.your_words`).
+
+### 38.5 The page
+
+The room's @ list (`loraMatches`): for `@`, `@f` and `@forge.l` the word `@forge.lora.`,
+which goes on without a space; after it Forge's LoRAs (`GET …/plus/loras`, from
+`mc_plus_loras.listing`: each file's name, the folder it is in under the LoRA folder
+holding it -- never a path on the machine -- its *Preferred weight* and its model), the
+names that start with what was typed, then those that hold it, then those whose folder
+does, 24 at most, a typed quote left out of the search. Each row has its picture (`GET
+…/plus/loras/picture?name=`: a JPEG at most 128 pixels a side made of the picture Forge's
+card shows, else LoRA Details' first image, kept by the source's size and time; fetched
+with the conversation's key, kept by the page while it lives, drawn at once at the next
+key) or its initials, its folder, its model and the strength it would get. A choice goes
+in by its whole file name, in quotes before its extension where the name has a space
+(`written`). An `@` typed after a LoRA offers that strength first (`strengthRow`), only
+while nothing is typed after the `@` and not after a name that ended a sentence. The list
+is asked for when it is needed and not again for 15 seconds; one that cannot be had says
+so (*Forge's LoRAs could not be listed.*), as do a Forge with none and a search with no
+match, and a note offers nothing to choose: Enter sends.
+
+## 39. @NAME.update: a macro saved from the conversation (2026-12-11)
+
+> "this should also allow me to update the macro from the conversation ... If i type
+> "@krea.photo.update" that should update the macro to the last run. In this scenario, 4
+> lora values added to or overwriting existing lora values"; and, asked, "Yes, just the
+> lora. The confirmation message should just show up as a quick status where other LLM
+> status are in our chat at the bottom status area".
+
+`@krea.photo.update` alone in a message -- commas, semicolons and full stops between two
+of them aside -- is no message: the page saves each macro it names and sends nothing to
+the model. The store reads it as the server does (`NS.onlyUpdates` and `NS.updateNames`
+in `forge_assistant_store.js`, held to `mc_plus_loras.update_names` and `only_updates` by
+`tests/test_plus_loras_js.py`), saves the macros one after another (`saveUpdates`, `POST
+…/plus/loras/save`, `mc_plus_api.lora_save`) and empties the draft when every one saved,
+unless something newer was typed meanwhile (`submitUpdates`). What each answered is the
+status line's (*@krea.photo keeps 3 LoRAs now: base 1, realism -0.5, detail 0.8.*), in
+amber and in the log where one was refused. The panel's Send, the WanGP studio's and the
+room's all go through it; a second press while it saves does nothing.
+
+`mc_plus_loras.save_last_run`: the LoRAs the macro's newest run in this thread used
+(`mc_plus_jobs.last_run_loras`, from `ran_loras`); for a macro that has not run here, its
+own with what the thread adds to it put in; refused when it has neither (*@krea.photo has
+not run in this conversation and has no LoRAs from it, so there is nothing to save.*), for
+a WanGP macro, for a macro of an object (the thread's alone), and past 12 LoRAs. Saved, the
+thread's additions to it are spent (`mc_plus.clear_loras`: how many messages of yours there
+were and the newest one's digest, kept with the thread's switches), so the next run is the
+macro as saved.
+
+A name that is no macro's is words: the route answers 404 `unknown_macro`, the page sends
+the message as typed, and "the @weather.update is sunny" reaches the model. A message with
+`@NAME.update` among other words is refused at Send (`_update_refusal`, a Send or an edit of
+a message, in a Conversation+ thread and for names that are macros only), because a message
+cannot both save a macro and be answered.
+
+## 40. @object.info.attach: a picture or video attached in the thread (2026-12-11)
+
+> "If i attach an image that has png info, or content for wan2gp, it should be treated like
+> an object. @object.info.attach should be a way reference my attachments which have info.
+> This should not cause any of the information to be attached twice! the
+> @object.info.attach becomes the only copy. So i should be able to say "show me the prompt
+> from @object.info.attach.someimage.png""; and, asked, "This is only for attachments from
+> the conversation. SO anything i attached in that message thread shows up."
+
+**Read as it arrives.** The copy of a picture the thread keeps is made again without its
+metadata, so its settings are read from the bytes as they arrive
+(`mc_llm_attachment_staging`: `info`, `info_text`, from `mc_plus_attached.settings_of_picture`):
+Forge's infotext from a PNG's `parameters`, a JPEG's or WebP's EXIF UserComment (`UNICODE`
+in either byte order, or `ASCII`) or a JPEG's comment -- a parameter line with its *Steps*
+-- and WanGP's settings, a JSON object whose `type` names WanGP, from a PNG's `comment`;
+WanGP's is looked for first, since its prompt may read like Forge's. A clip's are read from
+the whole video's container before it is let go of (`mc_llm_video_api.cut`,
+`settings_of_video`). The page is told only which (`info`: `forge`, `wangp` or none).
+
+**Kept once.** Sent, a message keeps, beside each picture, which settings it carried and
+the file they are kept in (`Message.infos`: `{record, name, kind, settings, file}`, 8 at
+most): `mc_plus_attached.keep` writes Forge's infotext as text and WanGP's settings in a
+picture of one pixel, in the comment WanGP writes, so WanGP's own reader reads it --
+each by its digest, once, in `plus-attached` beside Conversation+'s state. Only a name of
+that shape is ever read back (`path_of`).
+
+**Named.** `@object.info.attach.NAME` (`mc_plus_attached.references`): the longest name of
+the thread's attachments the words begin with, case ignored, ending where a name can end,
+or a name in quotes before its extension -- among this message's uploads first, then the
+earlier messages of yours, newest first (`candidates`; a reply's pictures are not yours).
+It is `@object.info` for that attachment (§37.4), its macro `object.info.attach.NAME`, and
+the attachment's picture is not sent again: one on this message is the message's own
+picture, once; an earlier one stays where the thread's picture rules have it, and the model
+is told which (*[object 1: photo.png, the picture @image.1 the user attached earlier; its
+settings are the macro object.info.attach.photo.png, below]*). Named twice, it is read
+once. Refused at Send, in the page's words: no name, a name the thread has not, and one
+with no settings (*"photo.png" holds no settings it was made with, so @object.info.attach
+cannot read any.*), with `@object.info`'s refusals for a checkpoint, module or LoRA this
+Forge or WanGP lacks.
+
+**The page.** After `@object.info.`, the room offers `@object.info.attach.` when the thread
+has attachments, then what you attached (`GET …/plus/attached`, `mc_plus_attached.listing`,
+and the draft's own first, a name once; a picture held from the thread is the thread's,
+not an attachment), each with a small copy -- a video's first frame -- and what it holds
+(*Its Forge settings*, *Its WanGP settings*, *Holds no settings*, *Still uploading*). The
+thread's list is asked for again a while after, and for each thread.
+
+## 41. A picture or a video pasted into the box (2026-12-11)
+
+> "Also, i need the ability to copy and paste files into the reply box if they have
+> accepted file types."
+
+`NS.pastedFiles` (`forge_assistant.js`) reads a paste for every send box: the files of
+its items, else its `files`; the pictures the server takes (PNG, JPEG, WebP) and, where
+the box takes videos, a video; nothing else is taken, and a paste of words alone is the
+box's own. When there are files, the paste is cancelled and its words put back at the
+caret -- unless they are only the files' own names or paths, which a file manager pastes
+beside a copied file (a `file:` address read as its path) -- with an input event, so the
+draft keeps them. A picture with the name every pasted picture has (`image.png`) or none
+is named by the time it came (`pasted-143502.png`, `-2` and on for more in one paste), so
+`@object.info.attach` can tell one from the next. The panel hands what it took to its
+paperclip (`pickFiles`), the WanGP studio and the room to theirs, into their own draft;
+LLM Studio's send box hands a picture to its chip's Gradio input (a `DataTransfer` set on
+the input and its `change` sent, which Gradio's upload hears) and a video to the trimmer,
+the edit row a picture only, and says when more than one picture came that the first went,
+and when a video came with pictures that the video alone was taken, as the panel says it. A
+video keeps the name it came with, none included: the trimmer names a nameless one.
+
+## 42. Checks, mutations, and what to look at first
+
+`tests/test_plus_loras.py` (80), `tests/test_plus_loras_conversation.py` (23),
+`tests/test_plus_attached.py` (52), `tests/test_plus_loras_js.py` (62, node),
+`tests/test_plus_loras_page.py` (36, Chromium), `tests/test_llm_studio_paste_js.py` (13,
+node), the live paste on a real Gradio 4.40 page on both bundles
+(`tests/test_llm_studio_paste_live.py`, which skips without `MC_GRADIO_PYTHON`: a picture
+pasted through headless Chromium's own clipboard arrives as a trusted paste named
+`image.png`), one more in `tests/test_llm_video_api.py`, and three in
+`tests/test_plus_guide.py` for Learn's new sections.
+
+Every check was put to the mutation that must break it: 120 on the server's side, each
+failing a test -- 34 only once a test was written for each, and two that changed nothing
+had their code taken out (a flag that marked a name cut at a sentence's end, which the mark
+left in place already stops a strength after, and a second reading that kept LoRA
+references out of the macros a message names, which `MENTION` never matches) -- and 123
+on the page's, each failing a test but three, which took out code that changed nothing and
+was removed: a trailing slash cut off a pasted path (no file manager writes one), the
+settings an attachment carried withheld until it was uploaded (an attachment uploading is
+said to be uploading first), and LLM Studio's paste read only in a text area (Gradio draws
+a one-line box as an input, which the box's own test already holds). Eleven failed one only
+once a test was written for each -- among them an update put in the box by a script, an
+update whose save failed on its way and the press after it, a paste before the
+conversation is drawn, and another thread's attachments while this one's are asked for --
+and one found a fault: a video pasted with no name was named `pasted-….png`, now left to
+the trimmer, which names it.
+
+Not run on the user's machine, against a real Forge's LoRAs or with llama-server reading
+the lines. If a LoRA is refused as another model's, its card's *SD version* (Forge's
+Edit Metadata) is the first thing to look at; if `@object.info.attach` says a picture holds
+no settings, the picture's PNG Info (a picture saved by another tool may carry none); if a
+paste does nothing, whether the box took the focus.

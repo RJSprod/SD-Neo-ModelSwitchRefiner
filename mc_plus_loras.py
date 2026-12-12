@@ -1,0 +1,948 @@
+"""``@forge.lora``: a Forge LoRA a Conversation+ message adds to a macro, for the thread.
+
+Asked for on 2026-12-11: "lets say i have a macro @krea.realism I should be to specify
+lora for it by @forge.lora. That should render a list of lora just like the othe drop
+down ... Once i select a lora, it should be applied at default weight". Settled with the
+user that day:
+
+* **Written** ``@forge.lora.NAME`` with the LoRA's file name and its extension --
+  ``@forge.lora.realism.safetensors`` -- and a name with a space in quotes, which are
+  not part of it: ``@forge.lora."this lora".safetensors`` ("Our extension should
+  understand that "" are not apart of the real name, just their to maintain syntax").
+  The page's list puts the full name in as it is on disk, whatever was typed
+  (:func:`references`, :func:`resolve`).
+* **Its strength** after it, ``@-0.5``, with or without a space before it ("The lora
+  format is to always be followed by an @ symbol to define strength"); without one, the
+  LoRA's own *Preferred weight* from its card ("Lets go with lora preferred"), and 0.5
+  for a LoRA whose card names none (:data:`DEFAULT_WEIGHT`).
+* **Added to the macro, or its strength changed** where the macro has that LoRA already
+  ("adding the lora to, or overwritting values in my macro"): only for this thread, on
+  every run of the macro in it (:func:`layer`, :func:`merged`), "until i decide to name
+  the macro again by name in the conversation. That would be like resetting the macro
+  and removing any additions i made in the conversation". A message that names the
+  macro starts it again, with the LoRAs that message itself adds.
+* **For a Forge macro** -- Krea 2 or MOSS-Image -- and only one its model can load: "I
+  cannot load a krea lora for moss for instance". A LoRA whose model cannot be told is
+  let through; one whose model can be (:func:`family_of`) and is not the macro's is
+  refused at Send, in a sentence, the message kept in its box. A message that names no
+  macro adds its LoRAs to the Forge macro the thread ran last -- "only if last was
+  compatible" -- or to the thread's pin.
+* ``@NAME.update`` saves the LoRAs the macro's last run in the thread used into the
+  macro, and the thread's additions to it are then spent ("Yes, just the lora"; its
+  answer is a line on the status line, never a message to the model):
+  :func:`save_last_run`.
+
+The model is told what each one did, in its place in your message (:func:`as_sent`),
+and never writes a LoRA itself (:data:`NOTE`). Nothing here logs a LoRA's name with a
+path, a prompt or a word of the user's: a LoRA is named as Forge names it.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import logging
+import os
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+logger = logging.getLogger("model_chain")
+
+WORD = "forge.lora"
+"""What a message writes after ``@``: ``@forge.lora.NAME``."""
+
+DEFAULT_WEIGHT = 0.5
+"""A LoRA's strength when its message names none and its card has no Preferred weight
+("or it just applies it at 0.5 as default")."""
+
+MIN_WEIGHT = -10.0
+MAX_WEIGHT = 10.0
+MAX_PER_MESSAGE = 12
+"""The most LoRAs one message adds: a macro keeps at most as many
+(:data:`mc_plus_macros.MAX_LORAS`)."""
+
+MAX_NAME = 200
+LIST_MAX = 5000
+THUMB_SIDE = 128
+STORE_DIRNAME = "plus-loras"
+
+KREA2 = "krea2"
+MOSS = "moss"
+OTHER = "other"
+FAMILY_WORDS = {KREA2: "a Krea 2 LoRA", MOSS: "a MOSS-Image LoRA",
+                OTHER: "a LoRA for another model"}
+FAMILY_LABELS = {KREA2: "Krea 2", MOSS: "MOSS-Image", OTHER: "Other"}
+
+PRESET_FAMILY = {"krea": KREA2, "krea2": KREA2, "moss": MOSS}
+"""Forge's UI Presets (``modules_forge.presets.PresetArch``) that are a macro family's
+model: a card's *SD version* says one of these, or a preset whose LoRA folders hold it."""
+
+BASE_NAMES = ((KREA2, "Krea 2"), (MOSS, "MOSS Image"))
+"""How a base model is written for each family, in a LoRA's own metadata or Civitai's,
+read loosely (:func:`mc_lora_civitai.matches_base_model`)."""
+
+PREVIEW_SUFFIXES = ("png", "jpg", "jpeg", "webp", "gif")
+"""A card's picture beside its file, in Forge's order (``find_preview``), less the kinds
+no picture reader here opens."""
+
+AT = re.compile(r"(?<![\w@./-])@forge\.lora(?![\w-])", re.IGNORECASE)
+_QUOTED = re.compile(r'"([^"\n]{1,%d})"(\.[A-Za-z0-9]{1,16}(?![\w]))?' % MAX_NAME)
+_TOKEN = re.compile(r'[^\s@"<>]+')
+_TRAILING = re.compile(r"[.,;:!?)\]}'*`]+$")
+_WEIGHT = re.compile(r"[ \t]*@[ \t]*([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?!\w|\.\d)")
+
+# A full stop after it ends a sentence; a dot and a word would go on with the name.
+UPDATE = re.compile(r"(?<![\w@./-])@([a-z0-9][a-z0-9._-]{0,47}?)\.update(?![\w-]|\.\w)", re.IGNORECASE)
+"""``@NAME.update`` in a message: save the LoRAs the macro's last run used into it."""
+
+OK = "ok"
+UNFINISHED = "unfinished"
+
+
+class LoraRefused(ValueError):
+    """A message's LoRAs that cannot go, with the page's sentence. ``code``: what kind of
+    refusal -- ``unknown_macro`` for a name that is no macro's, which the page then sends
+    as words."""
+
+    def __init__(self, message: str = "", code: str = "invalid_input"):
+        super().__init__(message)
+        self.code = code
+
+
+UNKNOWN_MACRO = "unknown_macro"
+
+
+def saves(name) -> bool:
+    """Whether ``@NAME.update`` names a macro to save -- one of yours, or one of a file's
+    settings, which is refused in a sentence -- rather than words that happen to read so."""
+    import mc_plus
+
+    wanted = str(name or "").strip().lstrip("@").lower()
+    return wanted.startswith(mc_plus.OBJECT_MACRO_PREFIX) or mc_plus.resolve(wanted) is not None
+
+
+# ------------------------------------------------------------------ reading --
+
+
+@dataclass
+class Ref:
+    """One ``@forge.lora`` in a message: where it stands, as written, what it names and
+    the strength it gives, None for none."""
+
+    start: int
+    end: int
+    written: str
+    name: str = ""
+    weight: float | None = None
+    status: str = OK
+    weight_text: str = ""
+
+
+def _number(text: str) -> float | None:
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def references(text) -> list:
+    """Every ``@forge.lora`` in ``text``, in order (:class:`Ref`). A name in quotes is
+    the words inside them, and the extension after the closing one; a name without is
+    every character up to a space, an ``@`` or a quote, less a mark that ends a
+    sentence. ``unfinished`` for one with no name after it."""
+    text = str(text or "")
+    found = []
+    for match in AT.finditer(text):
+        start, after = match.start(), match.end()
+        if after >= len(text) or text[after] != ".":
+            found.append(Ref(start, after, match.group(0), status=UNFINISHED))
+            continue
+        at = after + 1
+        quoted = _QUOTED.match(text, at)
+        if quoted:
+            name = quoted.group(1).strip() + (quoted.group(2) or "")
+            end = quoted.end()
+        else:
+            token = _TOKEN.match(text, at)
+            word = token.group(0) if token else ""
+            # A mark that ends a sentence is no part of the name -- and, left where it
+            # stands, no strength follows it.
+            name = _TRAILING.sub("", word)
+            end = at + len(name)
+            if not name:
+                found.append(Ref(start, at, text[start:at], status=UNFINISHED))
+                continue
+        weight, weight_text = None, ""
+        # A strength stands right after the name: "x.safetensors @-0.5",
+        # "x.safetensors@0.8".
+        strength = _WEIGHT.match(text, end)
+        if strength:
+            weight = _number(strength.group(1))
+            weight_text = strength.group(1)
+            end = strength.end()
+        found.append(Ref(start, end, text[start:end], name=name.strip(), weight=weight,
+                         weight_text=weight_text))
+    return found
+
+
+def names_in(text) -> bool:
+    """Whether ``text`` has an ``@forge.lora`` in it at all (cheap)."""
+    return "@forge.lora" in str(text or "").lower()
+
+
+def update_names(text) -> list:
+    """The macros ``text`` asks to save with ``@NAME.update``, each once, as written."""
+    found = []
+    for match in UPDATE.finditer(str(text or "")):
+        name = match.group(1).lower()
+        if name not in found:
+            found.append(name)
+    return found
+
+
+def only_updates(text) -> bool:
+    """Whether ``text`` is ``@NAME.update`` and nothing else: what the page saves without
+    sending a message."""
+    text = str(text or "")
+    return bool(update_names(text)) and not UPDATE.sub("", text).strip(" \t\r\n,;.")
+
+
+def without(text) -> str:
+    """``text`` with every ``@forge.lora`` and its strength taken out: a message as a
+    macro's draft, and as the macros it names are read."""
+    text = str(text or "")
+    refs = references(text)
+    if not refs:
+        return text
+    out, last = [], 0
+    for ref in refs:
+        out.append(text[last:ref.start])
+        last = ref.end
+    out.append(text[last:])
+    return re.sub(r"[ \t]{2,}", " ", "".join(out))
+
+
+# ------------------------------------------------------------ Forge's LoRAs --
+
+
+def _networks():
+    import mc_lora_viewer
+
+    return mc_lora_viewer.forge_networks()
+
+
+def _entries(networks) -> list:
+    return list((getattr(networks, "available_networks", None) or {}).items()) if networks else []
+
+
+def file_name(entry) -> str:
+    """A LoRA's file name, with its extension: what the page lists and a message names."""
+    return os.path.basename(str(getattr(entry, "filename", "") or ""))
+
+
+def tag_name(entry, stem: str) -> str:
+    """The name a ``<lora:...>`` tag gives the LoRA, as a card press writes it."""
+    import mc_lora_viewer
+
+    return mc_lora_viewer.tag_name(entry, stem)
+
+
+def resolve(name, networks=None):
+    """``(stem, entry)`` of the LoRA ``name`` means, or None: its file name with its
+    extension, ignoring case; its name without one; Forge's alias for it; else the one
+    file whose name begins with it ("realism.safetensor"). A folder before the name is
+    the file's own, which Forge does not tell LoRAs apart by."""
+    wanted = str(name or "").strip().strip('"').replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if not wanted:
+        return None
+    networks = networks if networks is not None else _networks()
+    entries = _entries(networks)
+    if not entries:
+        return None
+    for stem, entry in entries:
+        if file_name(entry).lower() == wanted:
+            return str(stem), entry
+    for stem, entry in entries:
+        if str(stem).lower() == wanted:
+            return str(stem), entry
+    for stem, entry in entries:
+        if str(getattr(entry, "alias", "") or "").lower() == wanted:
+            return str(stem), entry
+    started = [(stem, entry) for stem, entry in entries if file_name(entry).lower().startswith(wanted)]
+    if len(started) == 1:
+        return str(started[0][0]), started[0][1]
+    return None
+
+
+def _roots() -> list:
+    try:
+        from mc_lora_common import lora_directories
+
+        return [Path(root) for root in lora_directories()]
+    except Exception:
+        return []
+
+
+def folder_of(entry, roots=None) -> str:
+    """The folder a LoRA is in, under the LoRA folder that holds it, with ``/``: what the
+    list shows and searches. Never a path on the machine: ``""`` when it is in no LoRA
+    folder, or at the top of one."""
+    path = Path(str(getattr(entry, "filename", "") or ""))
+    for root in (roots if roots is not None else _roots()):
+        try:
+            relative = path.parent.resolve().relative_to(Path(root).resolve())
+        except (OSError, ValueError):
+            continue
+        found = relative.as_posix()
+        return "" if found == "." else found
+    return ""
+
+
+_card_lock = threading.Lock()
+_cards: dict = {}
+
+
+def card(entry) -> dict:
+    """A LoRA's card as Forge keeps it beside its file (``NAME.json``: its user metadata):
+    ``{}`` when it has none or it cannot be read. Read again when the file changes."""
+    filename = str(getattr(entry, "filename", "") or "")
+    if not filename:
+        return {}
+    path = os.path.splitext(filename)[0] + ".json"
+    try:
+        stamp = os.stat(path).st_mtime_ns
+    except OSError:
+        return {}
+    with _card_lock:
+        held = _cards.get(path)
+        if held is not None and held[0] == stamp:
+            return held[1]
+    try:
+        with open(path, encoding="utf-8") as handle:
+            found = json.load(handle)
+    except (OSError, ValueError):
+        found = {}
+    if not isinstance(found, dict):
+        found = {}
+    with _card_lock:
+        if len(_cards) > 20000:
+            _cards.clear()
+        _cards[path] = (stamp, found)
+    return found
+
+
+def preferred_weight(entry) -> float | None:
+    """The card's *Preferred weight*, which a press on the card writes into its tag;
+    None when it names none (0 is none to Forge)."""
+    try:
+        value = float(card(entry).get("preferred weight") or 0)
+    except (TypeError, ValueError):
+        return None
+    return round(value, 3) if value else None
+
+
+def default_weight(entry) -> float:
+    found = preferred_weight(entry)
+    return found if found is not None and MIN_WEIGHT <= found <= MAX_WEIGHT else DEFAULT_WEIGHT
+
+
+def _from_card(entry) -> str:
+    version = str(card(entry).get("sd version") or "").strip().lower()
+    if not version or version == "unknown":
+        return ""
+    return PRESET_FAMILY.get(version, OTHER)
+
+
+def _from_folders(entry) -> str:
+    """The family of the one macro family's UI Preset whose LoRA folders hold it."""
+    try:
+        import mc_extra_networks_folders as folders
+
+        store = folders.get_store()
+        filename = str(getattr(entry, "filename", "") or "")
+        held = set()
+        for preset, family in PRESET_FAMILY.items():
+            rules = store.rules(preset, "lora")
+            if rules and folders.file_allowed(filename, rules):
+                held.add(family)
+        return held.pop() if len(held) == 1 else ""
+    except Exception:
+        return ""
+
+
+def _from_words(values) -> str:
+    """The family a base model's words name, when they name one alone."""
+    try:
+        import mc_lora_civitai as civitai
+    except Exception:
+        return ""
+    held = set()
+    for value in values:
+        text = str(value or "").strip()
+        if not text:
+            continue
+        for family, words in BASE_NAMES:
+            if civitai.matches_base_model(text, words):
+                held.add(family)
+    return held.pop() if len(held) == 1 else ""
+
+
+def _from_metadata(entry) -> str:
+    try:
+        import mc_lora_civitai as civitai
+
+        metadata = getattr(entry, "metadata", None) or {}
+        values = [value for key, value in metadata.items()
+                  if civitai.normalize_key(key) in civitai.LOCAL_BASE_KEYS]
+    except Exception:
+        return ""
+    return _from_words(values)
+
+
+def _from_library(entry, stem: str) -> str:
+    try:
+        import mc_lora_details
+        import mc_lora_viewer
+
+        item = {"name": stem, "filename": str(getattr(entry, "filename", "") or "")}
+        details = mc_lora_details.gather(mc_lora_viewer.lora_page(), stem, item=item,
+                                         hash_files=False)
+        return _from_words([getattr(record, "base_model", "") for record in
+                            details.get("records") or ()])
+    except Exception:
+        logger.debug("Model Chain: a LoRA's library record could not be read", exc_info=True)
+        return ""
+
+
+def _from_tensors(entry) -> str:
+    try:
+        import mc_lora_civitai as civitai
+
+        _metadata, names = civitai.read_safetensors_header(Path(str(entry.filename)))
+        found = civitai.local_architecture(names)
+    except Exception:
+        return ""
+    return _from_words([found]) if found else ""
+
+
+def family_of(entry, stem: str = "", deep: bool = False) -> str:
+    """The model a LoRA is for, as a macro family: ``krea2``, ``moss``, ``other`` or
+    ``""`` when it cannot be told. Its card's *SD version* first -- yours to set --
+    then the UI Preset whose LoRA folders hold it, then the base model its own file
+    names. ``deep``, for one a message names: LoRA Details' library and the tensors in
+    its file too, which take longer."""
+    for found in (_from_card(entry), _from_folders(entry), _from_metadata(entry)):
+        if found:
+            return found
+    if deep:
+        for found in (_from_library(entry, stem), _from_tensors(entry)):
+            if found:
+                return found
+    return ""
+
+
+def compatible(lora_family: str, macro_family: str) -> bool:
+    """Whether a LoRA of ``lora_family`` loads on a macro of ``macro_family``: one that
+    cannot be told is let through."""
+    if not lora_family:
+        return True
+    return lora_family == macro_family
+
+
+def listing(networks=None, roots=None) -> list:
+    """Every LoRA Forge has, for the page's ``@forge.lora.`` list: ``{name, folder,
+    weight, family}`` each -- its file name, the folder it is in, its Preferred weight
+    (None for none) and the model it is for (``""`` when that cannot be told) -- by
+    name. Nothing of a path on the machine."""
+    networks = networks if networks is not None else _networks()
+    roots = roots if roots is not None else _roots()
+    found = []
+    for stem, entry in _entries(networks):
+        name = file_name(entry)
+        if not name:
+            continue
+        found.append({"name": name, "folder": folder_of(entry, roots),
+                      "weight": preferred_weight(entry), "family": family_of(entry, str(stem))})
+    found.sort(key=lambda row: (row["name"].casefold(), row["folder"].casefold()))
+    return found[:LIST_MAX]
+
+
+def _thumbs_root() -> Path:
+    import mc_plus
+
+    return mc_plus.path().parent / STORE_DIRNAME / "pictures"
+
+
+def picture_file(entry, stem: str = "") -> Path | None:
+    """The picture a LoRA's card shows: beside its file, as Forge finds it; else LoRA
+    Details' first image of it. None for none."""
+    filename = str(getattr(entry, "filename", "") or "")
+    if filename:
+        base = os.path.splitext(filename)[0]
+        for suffix in PREVIEW_SUFFIXES:
+            for candidate in (f"{base}.{suffix}", f"{base}.preview.{suffix}"):
+                if os.path.isfile(candidate):
+                    return Path(candidate)
+    try:
+        import mc_lora_details
+        import mc_lora_images
+        import mc_lora_viewer
+
+        item = {"name": stem or file_name(entry), "filename": filename}
+        details = mc_lora_details.gather(mc_lora_viewer.lora_page(), item["name"], item=item,
+                                         hash_files=False)
+        first = details.get("first_image")
+        if first:
+            found = mc_lora_images.find_local(*first)
+            if found is not None and not mc_lora_images.is_video(found):
+                return Path(found)
+    except Exception:
+        logger.debug("Model Chain: a LoRA's first image could not be looked up", exc_info=True)
+    return None
+
+
+def thumbnail(name, networks=None):
+    """A small copy of the picture of the LoRA ``name`` names: ``(path, type)`` of a file
+    kept for it, or None. Only a LoRA Forge has is ever read."""
+    found = resolve(name, networks)
+    if found is None:
+        return None
+    stem, entry = found
+    source = picture_file(entry, stem)
+    if source is None:
+        return None
+    try:
+        stamp = source.stat()
+    except OSError:
+        return None
+    key = hashlib.sha256(f"{source}|{stamp.st_size}|{stamp.st_mtime_ns}".encode("utf-8")).hexdigest()[:32]
+    target = _thumbs_root() / f"{key}.jpg"
+    if target.is_file():
+        return target, "image/jpeg"
+    try:
+        from PIL import Image
+
+        with Image.open(source) as opened:
+            opened.seek(0)
+            picture = opened.convert("RGB")
+        picture.thumbnail((THUMB_SIDE, THUMB_SIDE))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(target.name + ".part")
+        picture.save(partial, "JPEG", quality=85)
+        partial.replace(target)
+    except Exception:
+        logger.debug("Model Chain: a LoRA's small picture could not be made", exc_info=True)
+        return None
+    return target, "image/jpeg"
+
+
+# ------------------------------------------------------------ at Send --
+
+
+def _quoted_name(name: str) -> str:
+    return f'"{name}"'
+
+
+def _macro_words(record) -> str:
+    import mc_plus_macros
+
+    return mc_plus_macros.FAMILIES.get(record.get("family") or "", "another model")
+
+
+def _refused_for(name: str, family: str, record: dict) -> str:
+    return (f"{_quoted_name(name)} is {FAMILY_WORDS.get(family, 'a LoRA for another model')}, and "
+            f"@{record['name']} makes its pictures with {_macro_words(record)}, which cannot "
+            "load it.")
+
+
+def _forge(record) -> bool:
+    import mc_plus
+
+    return isinstance(record, dict) and record.get("target") in mc_plus.FORGE_TARGETS
+
+
+def last_forge(key, history) -> dict | None:
+    """The Forge macro the thread ran last: the newest reply that calls one, its last
+    such call -- a macro of an object's included. None for a thread that has called
+    none."""
+    import mc_plus
+    import mc_plus_macros
+
+    for message in reversed(list(history or ())):
+        if getattr(message, "role", "") != "assistant":
+            continue
+        for call in reversed(mc_plus.calls(getattr(message, "text", "") or "")):
+            record = mc_plus_macros.get(call["name"]) or mc_plus.resolve(call["name"])
+            if record is None and key is not None:
+                try:
+                    import mc_plus_objects
+
+                    record = mc_plus_objects.temporary(key, call["name"])
+                except Exception:
+                    record = None
+            if _forge(record):
+                return record
+    return None
+
+
+def targets_for(key, text, named_records, last_forge=None, pinned=None) -> list:
+    """The Forge macros a message's LoRAs go to: those it names; when it names none, the
+    thread's pin when that is a Forge macro, else the Forge macro the thread ran last.
+    Raises :class:`LoraRefused` for a message that names only macros that are not
+    Forge's, or that names none in a thread with no Forge macro to go to."""
+    named_records = [record for record in named_records or () if isinstance(record, dict)]
+    if named_records:
+        forge = [record for record in named_records if _forge(record)]
+        if not forge:
+            raise LoraRefused(
+                f"@forge.lora adds a LoRA to a Forge macro, and @{named_records[0]['name']} makes "
+                "its videos in WanGP: name a Krea 2 or MOSS-Image macro for it.")
+        return forge
+    for record in (pinned, last_forge):
+        if _forge(record):
+            return [record]
+    raise LoraRefused("Name the macro the LoRA is for, such as @krea.photo: this thread has run "
+                      "no Forge macro yet.")
+
+
+def plan(key, text, *, named_records=(), last_forge=None, pinned=None, networks=None) -> list | None:
+    """What a message's ``@forge.lora`` add, read at Send: ``{name, file, weight,
+    macro, macro_id}`` for each LoRA and each macro it goes to, in the order written,
+    or None for a message that names none. Raises :class:`LoraRefused` with the page's
+    sentence -- a LoRA Forge does not have, a strength outside -10 to 10, one whose
+    model is not the macro's, too many, or no Forge macro to go to."""
+    if not names_in(text):
+        return None
+    refs = references(text)
+    if not refs:
+        return None
+    for ref in refs:
+        if ref.status == UNFINISHED:
+            raise LoraRefused("Choose a LoRA after @forge.lora. -- type @forge.lora. to list "
+                              "Forge's LoRAs.")
+    if len(refs) > MAX_PER_MESSAGE:
+        raise LoraRefused(f"A message adds at most {MAX_PER_MESSAGE} LoRAs.")
+    targets = targets_for(key, text, named_records, last_forge=last_forge, pinned=pinned)
+    networks = networks if networks is not None else _networks()
+    if networks is None:
+        raise LoraRefused("Forge's LoRAs could not be read, so @forge.lora cannot add one.")
+    found = []
+    for ref in refs:
+        resolved = resolve(ref.name, networks)
+        if resolved is None:
+            try:
+                import mc_lora_viewer
+
+                mc_lora_viewer.resolve([os.path.splitext(ref.name)[0]], networks)
+            except Exception:
+                pass
+            resolved = resolve(ref.name, networks)
+        if resolved is None:
+            raise LoraRefused(f"Forge has no LoRA named {_quoted_name(ref.name[:120])}. Type "
+                              "@forge.lora. to choose one.")
+        stem, entry = resolved
+        weight = ref.weight if ref.weight is not None else default_weight(entry)
+        if not MIN_WEIGHT <= weight <= MAX_WEIGHT:
+            raise LoraRefused(f"{_quoted_name(file_name(entry))}: a LoRA's strength is from "
+                              f"{MIN_WEIGHT:g} to {MAX_WEIGHT:g}.")
+        family = family_of(entry, stem, deep=True)
+        fits = [record for record in targets if compatible(family, record.get("family") or "")]
+        if not fits:
+            raise LoraRefused(_refused_for(file_name(entry), family, targets[0]))
+        for record in fits:
+            found.append({"name": tag_name(entry, stem), "file": file_name(entry),
+                          "weight": round(float(weight), 3), "macro": record["name"],
+                          "macro_id": record["id"]})
+    logger.info("Model Chain: Conversation+ message adds %d LoRA(s) to %s", len(refs),
+                ", ".join(sorted({_logged(entry["macro"]) for entry in found})))
+    return found
+
+
+def _logged(name) -> str:
+    import mc_plus
+
+    return "@" + mc_plus.logged(name)
+
+
+# --------------------------------------------------------- the thread's layer --
+
+
+def entries_of(raw) -> list:
+    """A message's kept LoRAs, as they are read back: each ``{name, file, weight, macro,
+    macro_id}`` with a name, a macro and a strength in range."""
+    kept = []
+    for entry in raw or ():
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()[:MAX_NAME]
+        macro_id = str(entry.get("macro_id") or "").strip()[:64]
+        try:
+            weight = round(float(entry.get("weight")), 3)
+        except (TypeError, ValueError):
+            continue
+        if not name or not macro_id or not MIN_WEIGHT <= weight <= MAX_WEIGHT:
+            continue
+        kept.append({"name": name, "file": str(entry.get("file") or name)[:MAX_NAME],
+                     "weight": weight, "macro": str(entry.get("macro") or "")[:96],
+                     "macro_id": macro_id})
+    return kept
+
+
+def _named_ids(key, message, catalog) -> set:
+    """The ids of the macros a message names -- a macro of an object's included -- read
+    against ``catalog``, once for the whole thread."""
+    import mc_plus
+
+    found = set()
+    text = without(getattr(message, "text", "") or "")
+    for match in mc_plus.MENTION.finditer(text):
+        name = match.group(1).lower().rstrip(".")
+        if name.split(".", 1)[0] in mc_plus.RESERVED:
+            continue
+        record = mc_plus.resolve(name, catalog)
+        if record is not None:
+            found.add(record["id"])
+    if key is not None and ("@object" in text.lower() or getattr(message, "objects", None)):
+        try:
+            import mc_plus_objects
+
+            for name in mc_plus_objects.named_macros(text, getattr(message, "objects", None)):
+                record = mc_plus_objects.temporary(key, name)
+                if record is not None:
+                    found.add(record["id"])
+        except Exception:
+            pass
+    return found
+
+
+def _digest(text) -> str:
+    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()[:24]
+
+
+def _cut(users: list, marker) -> int:
+    """How many of the thread's messages of yours a saved macro's marker spends: those
+    up to the one that was the newest when it was saved, found by its words."""
+    if not isinstance(marker, dict):
+        return 0
+    try:
+        count = int(marker.get("count") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    digest = str(marker.get("digest") or "")
+    if 0 < count <= len(users) and _digest(users[count - 1].text) == digest:
+        return count
+    for index in range(len(users) - 1, -1, -1):
+        if digest and _digest(users[index].text) == digest:
+            return index + 1
+    return min(max(count, 0), len(users))
+
+
+def same(one: dict, other: dict, networks=None) -> bool:
+    """Whether two LoRA entries are the same LoRA: the same file, as Forge resolves each
+    name, else the same name."""
+    first = _identity(one, networks)
+    second = _identity(other, networks)
+    return bool(first) and first == second
+
+
+def _identity(entry: dict, networks=None) -> str:
+    for name in (entry.get("file"), entry.get("name")):
+        if not name:
+            continue
+        found = resolve(name, networks) if networks is not False else None
+        if found is not None:
+            return os.path.normcase(str(getattr(found[1], "filename", "") or found[0]))
+    return str(entry.get("file") or entry.get("name") or "").strip().lower()
+
+
+def layer(key, history, networks=None) -> dict:
+    """The LoRAs the thread's messages add to each Forge macro, as the thread stands at
+    the end of ``history``: ``{macro_id: [{name, file, weight}]}``, in the order first
+    added, a LoRA added again taking its new strength. A message that names the macro
+    starts its list again before adding its own; ``@NAME.update`` spends what came
+    before it (:func:`save_last_run`)."""
+    import mc_plus
+
+    history = list(history or ())
+    users = [message for message in history if getattr(message, "role", "") == "user"]
+    if not any(getattr(message, "loras", None) for message in users):
+        return {}
+    cleared = mc_plus.lora_cleared(key) if key is not None else {}
+    cuts = {macro_id: _cut(users, marker) for macro_id, marker in cleared.items()}
+    catalog = None
+    found: dict = {}
+    for index, message in enumerate(users):
+        entries = entries_of(getattr(message, "loras", None))
+        if found or entries:
+            if catalog is None:
+                import mc_plus_macros
+
+                catalog = mc_plus_macros.catalog()
+                if key is not None:
+                    try:
+                        import mc_plus_objects
+
+                        catalog = catalog + mc_plus_objects.temporaries(key)
+                    except Exception:
+                        pass
+            for macro_id in _named_ids(key, message, catalog):
+                found.pop(macro_id, None)
+        for entry in entries:
+            macro_id = entry["macro_id"]
+            if index < cuts.get(macro_id, 0):
+                continue
+            kept = found.setdefault(macro_id, [])
+            added = {"name": entry["name"], "file": entry["file"], "weight": entry["weight"]}
+            for at, held in enumerate(kept):
+                if same(held, added, networks):
+                    kept[at] = added
+                    break
+            else:
+                kept.append(added)
+    return {macro_id: entries for macro_id, entries in found.items() if entries}
+
+
+def merged(own, added, networks=None) -> list:
+    """``own`` -- a macro's LoRAs -- with ``added`` put in: a LoRA it has takes the added
+    strength, where it stands; one it has not goes at the end. ``{name, weight}`` each,
+    as a macro keeps them."""
+    result = [{"name": str(item.get("name") or ""), "weight": float(item.get("weight", 1.0))}
+              for item in own or () if isinstance(item, dict) and item.get("name")]
+    for entry in added or ():
+        fresh = {"name": entry["name"], "weight": float(entry["weight"])}
+        for at, held in enumerate(result):
+            if same(held, entry, networks):
+                result[at] = {"name": held["name"], "weight": fresh["weight"]}
+                break
+        else:
+            result.append(fresh)
+    return result
+
+
+def words(entries) -> str:
+    """``realism.safetensors -0.5, detail.safetensors 0.8``: LoRAs as a card and a status
+    line say them."""
+    return ", ".join(f"{entry.get('file') or entry.get('name')} {float(entry['weight']):g}"
+                     for entry in entries or ())
+
+
+# -------------------------------------------------------- as every prompt sends --
+
+
+def as_sent(key, history) -> list:
+    """``history`` as every prompt of a Conversation+ thread sends it: each
+    ``@forge.lora`` of a message of yours said in its place as what it did -- ``[LoRA
+    realism.safetensors at -0.5, added to @krea.photo for this conversation]`` -- and
+    each ``@NAME.update`` as nothing to act on. Copies; never raises."""
+    history = list(history or ())
+    try:
+        import mc_plus
+
+        if not history or not mc_plus.is_plus(key):
+            return history
+    except Exception:
+        return history
+    shown = []
+    for message in history:
+        text = str(getattr(message, "text", "") or "")
+        if getattr(message, "role", "") != "user" or not names_in(text):
+            shown.append(message)
+            continue
+        try:
+            entries = entries_of(getattr(message, "loras", None))
+            copied = copy.copy(message)
+            copied.versions = list(message.versions)
+            copied.text = _labelled(text, entries)
+            shown.append(copied)
+        except Exception:
+            logger.debug("Model Chain: a message's LoRAs were not put in their place",
+                         exc_info=True)
+            shown.append(message)
+    return shown
+
+
+def _labelled(text: str, entries: list) -> str:
+    refs = references(text)
+    out, last = [], 0
+    for ref in refs:
+        out.append(text[last:ref.start])
+        name = ref.name.lower()
+        mine = [entry for entry in entries
+                if name and (entry["file"].lower() == name or entry["name"].lower() == name
+                             or entry["file"].lower().startswith(name))]
+        if mine:
+            macros = ", ".join(f"@{entry['macro']}" for entry in mine if entry["macro"])
+            out.append(f"[LoRA {mine[0]['file']} at {mine[0]['weight']:g}, added to "
+                       f"{macros or 'a macro'} for this conversation]")
+        else:
+            out.append(f"[LoRA {ref.name or 'with no name'}]")
+        last = ref.end
+    out.append(text[last:])
+    return "".join(out)
+
+
+NOTE = (
+    "[LoRAs]\n"
+    "A [LoRA FILE at W, added to @MACRO for this conversation] in a message is a LoRA the "
+    "user added to that macro with @forge.lora: every run of the macro in this conversation "
+    "uses it, until the user names the macro again. The extension applies it for you: "
+    "never write a LoRA or a <lora:...> tag in a call or a prompt."
+)
+"""What a Conversation+ thread's system prompt says about ``@forge.lora``: the same in
+every prompt, so llama-server's cache of one serves the next."""
+
+
+# ------------------------------------------------------------ @NAME.update --
+
+
+def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
+    """``@NAME.update``: the LoRAs the macro's last run in the thread used saved into the
+    macro, and the thread's additions to it spent. ``last_run(macro_id)``: the LoRAs that
+    run used, or None when it has not run in the thread
+    (:func:`mc_plus_jobs.last_run_loras`) -- what the thread adds to it now over its own
+    LoRAs is saved then. Answers ``{name, loras, said}``; raises :class:`LoraRefused`
+    with the status line's sentence."""
+    import mc_plus
+    import mc_plus_macros as macros
+
+    wanted = str(name or "").strip().lstrip("@").lower()
+    if wanted.startswith(mc_plus.OBJECT_MACRO_PREFIX):
+        raise LoraRefused(f"@{wanted} is a macro of a file's settings, for this conversation "
+                          "alone: it cannot be saved.")
+    record = mc_plus.resolve(wanted)
+    if record is None:
+        raise LoraRefused(f"There is no macro called @{wanted}.", UNKNOWN_MACRO)
+    if not _forge(record):
+        raise LoraRefused(f"@{record['name']} makes its videos in WanGP: @forge.lora adds Forge "
+                          "LoRAs, so there are none to save into it.")
+    ran = last_run(record["id"]) if callable(last_run) else None
+    if ran is None:
+        thread_loras = layer(key, history, networks).get(record["id"], [])
+        if not thread_loras:
+            raise LoraRefused(f"@{record['name']} has not run in this conversation and has no "
+                              "LoRAs from it, so there is nothing to save.")
+        loras = merged(record.get("loras") or [], thread_loras, networks)
+    else:
+        loras = [{"name": str(item["name"]), "weight": float(item["weight"])}
+                 for item in ran if isinstance(item, dict) and item.get("name")]
+    if len(loras) > macros.MAX_LORAS:
+        raise LoraRefused(f"@{record['name']}'s last run used {len(loras)} LoRAs, and a macro "
+                          f"keeps at most {macros.MAX_LORAS}.")
+    try:
+        saved = macros.update(record["id"], {"loras": loras})
+    except macros.Refused as refusal:
+        raise LoraRefused(str(refusal))
+    users = [message for message in history or () if getattr(message, "role", "") == "user"]
+    marker = {"count": len(users), "digest": _digest(users[-1].text) if users else ""}
+    if key is not None:
+        mc_plus.clear_loras(key, record["id"], marker)
+    logger.info("Model Chain: Conversation+ saved %d LoRA(s) into @%s from %s",
+                len(saved.get("loras") or []), saved["name"],
+                "its last run" if ran is not None else "the conversation")
+    kept = saved.get("loras") or []
+    said = (f"@{saved['name']} keeps {len(kept)} LoRA{'' if len(kept) == 1 else 's'} now: "
+            f"{words(kept)}." if kept else f"@{saved['name']} keeps no LoRAs now.")
+    return {"name": saved["name"], "loras": kept, "said": said}

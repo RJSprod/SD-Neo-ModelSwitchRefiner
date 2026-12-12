@@ -280,3 +280,38 @@ class TestWildcardsAndLayouts:
         assert layout.LAYOUT_KINDS == {layout.KREA2: (layout.IMAGE, layout.EDIT), layout.MOSS: (layout.IMAGE,)}
         assert "@wildcard." in decoded(SOURCES["room"]), "the room offers the wildcards after @wildcard."
 
+
+
+class TestLorasAttachmentsAndPaste:
+    """@forge.lora, @NAME.update, @object.info.attach and a paste (docs/28 §38 to §41), in
+    the words the room and the server use."""
+
+    def test_it_says_how_to_add_a_lora_save_it_and_name_an_attachment(self):
+        for words in ("`@forge.lora.`", "`@krea.photo @forge.lora.realism.safetensors @-0.5`",
+                      '`@forge.lora."photo real".safetensors`', "from -10 to 10",
+                      "card's Preferred weight, else 0.5", "until you name the macro again",
+                      "else the last Forge macro run", "A LoRA for another model is refused",
+                      "`@krea.photo.update` alone", "The status line says so",
+                      "`@object.info.attach.photo.png`", "It is not sent again",
+                      "**Paste** pictures or a video", "### My @forge.lora was refused."):
+            assert words in FLAT, words
+
+    def test_the_names_it_gives_are_ones_a_message_is_read_by(self):
+        import mc_plus_attached as attached
+        import mc_plus_loras as loras
+
+        refs = loras.references('`@krea.photo @forge.lora.realism.safetensors @-0.5` '
+                                '`@forge.lora."photo real".safetensors`')
+        assert [(ref.name, ref.weight) for ref in refs] == [("realism.safetensors", -0.5),
+                                                            ("photo real.safetensors", None)]
+        assert loras.update_names("@krea.photo.update") == ["krea.photo"]
+        assert loras.only_updates("@krea.photo.update")
+        found = attached.references("`@object.info.attach.photo.png`", ["photo.png"])
+        assert [(ref.name, ref.status) for ref in found] == [("photo.png", attached.OK)]
+
+    def test_the_strengths_it_names_are_the_servers_and_the_rooms(self):
+        import mc_plus_loras as loras
+
+        assert loras.DEFAULT_WEIGHT == 0.5 and (loras.MIN_WEIGHT, loras.MAX_WEIGHT) == (-10.0, 10.0)
+        room = decoded(SOURCES["room"])
+        assert "Its card's Preferred weight" in room and "from -10 to 10" in room

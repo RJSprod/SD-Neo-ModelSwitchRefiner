@@ -2478,6 +2478,14 @@
         // Gradio's picture component never hears of it.
         event.stopImmediatePropagation();
         try { input.value = ""; } catch (ignored) { /* a list the browser keeps */ }
+        takeVideo(file);
+    }
+
+    /** A video for the next message: cut in the trimmer, and the clip handed
+     *  to Python by its token, which draws its contact sheet in the chip. */
+    function takeVideo(file) {
+        const found = videoTrimmer();
+        if (!found) return;
         // Whose conversation the clip goes to, by its thread: a part its
         // character watched before is sent as what it wrote down about it.
         const thread = threadOf(byId("mc-llm-chat-transcript")) || "";
@@ -2505,6 +2513,65 @@
         if (videoWired) return;
         videoWired = true;
         window.addEventListener("change", onPickedVideo, true);
+        window.addEventListener("paste", onPasted, true);
+    }
+
+    // -- a picture or a video pasted into the send box ---------------------- //
+
+    // Asked on 2026-12-11: "i need the ability to copy and paste files into
+    // the reply box if they have accepted file types". A picture pasted into
+    // the send box goes into its chip as one picked with the paperclip does --
+    // handed to Gradio's own file input, which uploads it -- and a video to
+    // the trimmer, as the paperclip's does. The edit row's box takes a
+    // picture, as its chip does. The words pasted with them stay in the box
+    // (the Forge Assistant's `pastedFiles`, which reads every reply box's
+    // paste); any other paste is the box's own.
+    const PASTE_BOXES = [
+        {box: "mc-llm-chat-message", picker: "mc-llm-chat-image", videos: true},
+        {box: "mc-llm-chat-editor", picker: "mc-llm-chat-edit-image", videos: false},
+    ];
+
+    function onPasted(event) {
+        const target = event.target;
+        const pair = PASTE_BOXES.find(function (one) {
+            const holder = byId(one.box);
+            return !!holder && (holder === target || holder.contains(target));
+        });
+        const shared = window.forgeAssistant;
+        if (!pair || !shared || typeof shared.pastedFiles !== "function") return;
+        const files = shared.pastedFiles(event, target, {videos: pair.videos && !!videoTrimmer()});
+        if (!files.length) return;
+        const trimmer = videoTrimmer();
+        const video = trimmer && typeof trimmer.isVideo === "function"
+            ? files.find(function (file) { return trimmer.isVideo(file); }) : null;
+        if (video) {
+            takeVideo(video);
+            if (files.length > 1) noteHeld("A video goes alone in its message, so only the video was taken.");
+            return;
+        }
+        const input = pickerInput(pair.picker);
+        if (!input) {
+            sayHeld("The picture could not be attached here. Use the paperclip.");
+            return;
+        }
+        handTo(input, files[0]);
+        if (files.length > 1) {
+            noteHeld("A message here takes one picture: the first one you pasted is attached.");
+        }
+    }
+
+    /** `file` handed to a Gradio file input as a picked file is: set on it,
+     *  and its change sent, which Gradio's upload hears (`target.files`). */
+    function handTo(input, file) {
+        try {
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            input.files = transfer.files;
+        } catch (ignored) {
+            sayHeld("This browser cannot attach a pasted picture. Use the paperclip.");
+            return;
+        }
+        input.dispatchEvent(new Event("change", {bubbles: true}));
     }
 
     // -- a Send pressed while its picture is still uploading --------------- //
@@ -2612,6 +2679,17 @@
             const shown = window.mcShown;
             if (shown && typeof shown.say === "function") shown.say(text, "warn", "LLM Studio");
         } catch (ignored) { /* the log is never a second failure */ }
+    }
+
+    /** A line on the status line that tells and warns of nothing, as the
+     *  server's own notes are drawn. */
+    function noteHeld(text) {
+        const status = byId(HELD_STATUS);
+        const line = status ? status.querySelector(".mc-llm-notice") : null;
+        if (line) {
+            line.className = "mc-llm-notice mc-llm-notice-info";
+            line.textContent = text;
+        }
     }
 
     function holdUntilUploaded(hold) {

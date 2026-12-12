@@ -6153,3 +6153,23 @@ failed a check except four, which tests were then added or tightened for:
 - **The Conversation tab's density** (*Comfortable*, *Compact*) is drawn at last, in the
   panel too: *Compact* puts about half the room between messages and less inside a
   bubble (docs/28 §29; `tests/test_assistant_density.py`).
+
+## 3.79 A paste, @NAME.update and what an attachment carried (2026-12-11)
+
+- **A paste.** A picture (PNG, JPEG, WebP) or a video pasted into the panel's composer
+  goes with the next message as one picked with the paperclip does (`Shell.paste`,
+  `pastedFiles`, then `pickFiles`); the WanGP studio's box (`Studio.paste`) and
+  Conversation+'s room the same, into their own draft. Words pasted with them stay; a
+  picture with the browser's `image.png` is named by the time it came. docs/28 §41.
+- **@NAME.update** alone in the composer saves the macro and sends nothing: Send asks
+  the store (`submitUpdates`), says what it answered on the status line, empties the
+  composer when every macro saved, and sends the words as a message when no name is a
+  macro's (`sendWords`); a second press while it saves does nothing. The studio's Send
+  does the same. docs/28 §39.
+- **What an attachment carried.** A staged picture's or clip's answer says which settings
+  it carried (`info`: `forge`, `wangp` or none), kept on the draft's attachment, where
+  Conversation+'s @object.info.attach list reads it before the message is sent (docs/28
+  §40).
+
+Checks: `tests/test_plus_loras_js.py` (node) and `tests/test_plus_loras_page.py`
+(Chromium, through the room, which is a studio).

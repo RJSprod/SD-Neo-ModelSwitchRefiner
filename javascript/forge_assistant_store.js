@@ -305,6 +305,38 @@
         return String(character || "") + "\u0000" + String(thread || "");
     }
 
+    // @NAME.update, alone in a message (2026-12-11: "If i type "@krea.photo.update" that
+    // should update the macro to the last run ... The confirmation message should just
+    // show up as a quick status where other LLM status are in our chat at the bottom
+    // status area"): the server's own reading of it (mc_plus_loras.UPDATE and
+    // only_updates), which saves a macro and sends nothing to the model.
+    const UPDATE = /(^|[^\w@.\/-])@([a-z0-9][a-z0-9._-]{0,47}?)\.update(?![\w-]|\.\w)/gi;
+
+    /** The macros `text` asks to save with `@NAME.update`, each once, in lower case. */
+    function updateNames(text) {
+        const found = [];
+        const source = String(text || "");
+        UPDATE.lastIndex = 0;
+        let match = UPDATE.exec(source);
+        while (match) {
+            const name = match[2].toLowerCase();
+            if (found.indexOf(name) === -1) found.push(name);
+            match = UPDATE.exec(source);
+        }
+        UPDATE.lastIndex = 0;
+        return found;
+    }
+
+    /** The macros a message saves, when it is `@NAME.update` and nothing else -- a
+     *  comma or a full stop between two of them aside -- else null. */
+    function onlyUpdates(text) {
+        const names = updateNames(text);
+        if (!names.length) return null;
+        const rest = String(text || "").replace(UPDATE, "$1").replace(/[ \t\r\n,;.]+/g, "");
+        UPDATE.lastIndex = 0;
+        return rest ? null : names;
+    }
+
     function uuid() {
         const random = window.crypto && window.crypto.getRandomValues
             ? window.crypto.getRandomValues(new Uint8Array(16))
@@ -1719,6 +1751,68 @@
         this.threadMoved(key);
     };
 
+    /** `@NAME.update`: each macro `names` names saved with the LoRAs of its last run
+     *  in this thread (mc_plus_api.lora_save), one after another, and nothing sent to
+     *  the model. Answers `{ok, said, kind}` -- the status line's words, a line a
+     *  macro -- or `{ok: false, unknown: true}` when no name is a macro at all, which
+     *  is then sent as words. Never rejects. */
+    Store.prototype.saveUpdates = function (names, key) {
+        const parts = String(key || conversationKey(this.selection.character, this.selection.thread))
+            .split("\u0000");
+        const character = parts[0] || "";
+        const thread = parts.slice(1).join("\u0000");
+        const said = [];
+        let unknown = 0;
+        let refused = 0;
+        let chain = Promise.resolve();
+        (names || []).forEach((name) => {
+            chain = chain.then(() => this.request("/plus/loras/save", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({character, thread, name}),
+            }).then((answer) => {
+                said.push(String((answer && answer.said) || ("@" + name + " was saved.")));
+            }, (error) => {
+                if (error && error.code === "unknown_macro") {
+                    unknown += 1;
+                    return;
+                }
+                refused += 1;
+                said.push((error && error.message) || ("@" + name + " could not be saved."));
+            }));
+        });
+        return chain.then(() => {
+            if (unknown && unknown === (names || []).length) return {ok: false, unknown: true};
+            if (unknown) said.push("The rest of what you typed names no macro.");
+            return {ok: !refused, said: said.join(" "), kind: refused ? "warn" : "info"};
+        });
+    };
+
+    /** What the next message of `key` does when it is `@NAME.update` alone: saved here
+     *  (`saveUpdates`), its words taken out of the draft once every macro is saved --
+     *  left there, to be put right, when one was refused -- and nothing sent. Answers
+     *  null for any other message, which is sent; and for one whose names are no
+     *  macro's, which is sent as words. */
+    Store.prototype.submitUpdates = function (key) {
+        const at = key || conversationKey(this.selection.character, this.selection.thread);
+        const draft = this.draft(at);
+        const names = onlyUpdates(draft.text);
+        if (!names) return Promise.resolve(null);
+        const version = draft.draftVersion;
+        return this.saveUpdates(names, at).then((outcome) => {
+            if (outcome.unknown) return null;
+            const current = this.draft(at);
+            // Only if nothing newer was typed while it was saved.
+            if (outcome.ok && current.draftVersion === version) {
+                current.text = "";
+                current.draftVersion += 1;
+                this.scheduleDraftSave();
+            }
+            this.announce();
+            return Object.assign({saved: true}, outcome);
+        });
+    };
+
     // The one submission that has to be idempotent under a shaking hand: Send.
     // The id is latched with the text, so a second click, a second Enter, and a
     // retry after a lost response are all the same request.
@@ -2503,6 +2597,8 @@
     NS.Store = Store;
     NS.bounded = bounded;
     NS.conversationKey = conversationKey;
+    NS.updateNames = updateNames;
+    NS.onlyUpdates = onlyUpdates;
 
     /** A reading's report as the server describes it (mc_llm_reading.view):
      *  `{share, read, of, left}` with the share from 0 to 1, or null for

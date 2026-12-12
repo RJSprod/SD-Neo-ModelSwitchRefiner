@@ -316,6 +316,9 @@ def references(text, names=None) -> list:
         rest = text[after + 1:]
         if rest.lower().startswith(WILDCARD + "."):
             continue
+        if re.match(r"info\.attach(?![\w-])", rest, re.IGNORECASE):
+            # A picture or video attached in the thread (mc_plus_attached).
+            continue
         if names is None:
             names = listing()
         info = False
@@ -368,6 +371,14 @@ class Item:
     about: str = ""
     record: str = ""
     """The record the message keeps its picture or video under, once kept."""
+    attach: str = ""
+    """For ``@object.info.attach`` (:mod:`mc_plus_attached`): ``here`` -- attached to this
+    message, which carries it once -- or ``earlier``, attached to an earlier one. Its
+    picture is never sent again: only its settings."""
+    infotext: str = ""
+    """An attachment's Forge infotext, kept as it arrived."""
+    token: str = ""
+    """The upload an attachment of this message arrived as."""
 
 
 @dataclass
@@ -387,7 +398,7 @@ class Planned:
                  "info": item.info, "digest": item.digest, "tokens": item.tokens,
                  "record": item.record,
                  "macro": (item.macro or {}).get("name", "") if item.macro else "",
-                 "about": item.about} for item in self.items]
+                 "about": item.about, "attach": item.attach} for item in self.items]
 
 
 def _quoted(name: str) -> str:
@@ -518,20 +529,29 @@ def _tokens_words(count: int) -> str:
 
 
 def plan(key, text, *, sees: bool = True, context: int = 0, counter=None,
-         root: Path | None = None) -> Planned | None:
+         root: Path | None = None, attached=None) -> Planned | None:
     """What a message's objects are, read now: ``None`` for a message that names none.
     Raises :class:`ObjectRefused` with the page's sentence for one that cannot go --
     a name the folder does not hold, a kind switched off, ``info`` of a text file or of
     a picture or video that holds no settings, a checkpoint, module or LoRA the
     settings name that is not here, a picture or video for a model that sees none, or
-    objects that together take more than their share of the context window."""
+    objects that together take more than their share of the context window.
+
+    ``attached``: the pictures and videos ``@object.info.attach`` can name -- this
+    message's uploads and the thread's earlier ones (:func:`mc_plus_attached.candidates`)."""
     if not names_in(text):
         return None
+    import mc_plus_attached
+
     root = Path(root) if root is not None else folder()
-    refs = references(text, listing(root, fresh=True))
-    if not refs:
+    refs = references(text, listing(root, fresh=True)) if _folder_named(text) else []
+    attached = list(attached or ())
+    attach_refs = mc_plus_attached.references(text, [one.name for one in attached]) \
+        if mc_plus_attached.names_in(text) else []
+    if not refs and not attach_refs:
         return None
     planned = Planned(unfinished=sum(1 for ref in refs if ref.status == UNFINISHED))
+    _attach_items(planned, attach_refs, attached)
     taken = {}
     for ref in refs:
         if ref.status == UNFINISHED:
@@ -561,7 +581,7 @@ def plan(key, text, *, sees: bool = True, context: int = 0, counter=None,
         if seen is not None:
             seen.info = seen.info or ref.info
             continue
-        if len(taken) >= MAX_PER_MESSAGE:
+        if len(planned.items) >= MAX_PER_MESSAGE:
             raise ObjectRefused(f"A message names at most {MAX_PER_MESSAGE} objects.")
         path = path_of(ref.name, root)
         if path is None:
@@ -571,6 +591,8 @@ def plan(key, text, *, sees: bool = True, context: int = 0, counter=None,
         taken[ref.name] = item
         planned.items.append(item)
     for item in planned.items:
+        if item.attach:
+            continue
         if item.kind == TEXT:
             item.text = _read_text(item.path, item.name)
             item.digest = hashlib.sha256(item.text.encode("utf-8")).hexdigest()
@@ -595,14 +617,64 @@ def plan(key, text, *, sees: bool = True, context: int = 0, counter=None,
         if item.info:
             item.macro, item.about = info_macro(key, item)
     for item in planned.items:
-        if item.kind == VIDEO:
+        if item.kind == VIDEO and not item.attach:
             item.clip = _cut(item.path, item.name)
             item.meta = item.clip.meta()
             item.tokens = int(getattr(item.clip, "tokens", 0) or item.tokens)
     logger.info("Model Chain: Conversation+ message sent with %d object(s): %s", len(planned.items),
                 ", ".join(f"{item.kind}{' and its settings' if item.info else ''}"
+                          f"{' (attached)' if item.attach else ''}"
                           for item in planned.items) or "none")
     return planned
+
+
+def _folder_named(text) -> bool:
+    """Whether ``text`` names an object of the folder, or leaves one unfinished: any
+    ``@object`` but ``@object.info.attach`` and ``@object.wildcard``."""
+    text = str(text or "")
+    for match in AT.finditer(text):
+        after = match.end()
+        rest = text[after + 1:] if text[after:after + 1] == "." else ""
+        if not re.match(r"(?:info\.attach(?![\w-])|wildcard\.)", rest, re.IGNORECASE):
+            return True
+    return False
+
+
+def _attach_items(planned: Planned, refs: list, attached: list) -> None:
+    """The attachments ``refs`` name, as the message's items: the settings each was made
+    with, its picture not sent again. Raises :class:`ObjectRefused` for one with no name,
+    one the thread has not, and one with no settings."""
+    import mc_plus_attached
+
+    taken = set()
+    for ref in refs:
+        if ref.status == mc_plus_attached.UNFINISHED:
+            raise ObjectRefused("Name the attachment after @object.info.attach. -- type "
+                                "@object.info.attach. to list this thread's.")
+        found = next((one for one in attached if one.name.lower() == ref.name.lower()), None)
+        if ref.status == mc_plus_attached.UNKNOWN or found is None:
+            raise ObjectRefused(f"Nothing named {_quoted(ref.name[:120])} is attached in this "
+                                "thread. Type @object.info.attach. to choose one.")
+        if found.name.lower() in taken:
+            continue
+        settings = found.settings if found.settings in mc_plus_attached.SETTINGS else ""
+        text = found.text if found.here else (mc_plus_attached.text_of(found.file) or "")
+        carrier = None
+        if settings == mc_plus_attached.WANGP:
+            carrier = (mc_plus_attached.path_of(mc_plus_attached.keep(settings, found.text))
+                       if found.here and found.text else mc_plus_attached.path_of(found.file))
+        if not settings or (settings == mc_plus_attached.FORGE and not text) or (
+                settings == mc_plus_attached.WANGP and carrier is None):
+            raise ObjectRefused(f"{_quoted(found.name)} holds no settings it was made with, so "
+                                "@object.info.attach cannot read any.")
+        if len(planned.items) >= MAX_PER_MESSAGE:
+            raise ObjectRefused(f"A message names at most {MAX_PER_MESSAGE} objects.")
+        taken.add(found.name.lower())
+        planned.items.append(Item(
+            kind=VIDEO if found.kind == VIDEO else IMAGE, name=found.name, written=ref.written,
+            info=True, path=carrier, attach="here" if found.here else "earlier",
+            infotext=text if settings == mc_plus_attached.FORGE else "",
+            record="" if found.here else found.record, token=found.token))
 
 
 def release(planned: Planned | None) -> None:
@@ -626,6 +698,9 @@ def found_of(planned: Planned) -> list:
 
     found = []
     for item in planned.media:
+        if item.picture is None and item.clip is None:
+            # An attachment's: the message's own picture, or an earlier one's.
+            continue
         entry = mc_llm_media.Found(
             kind=mc_llm_media.VIDEO if item.kind == VIDEO else mc_llm_media.IMAGE,
             number=0, word=item.written, again=item.kind == VIDEO,
@@ -697,6 +772,19 @@ def _label(key, entry: dict, at: int, going: bool) -> str:
     name, kind = entry["name"], entry["kind"]
     number = _number(key, entry)
     macro = entry.get("macro") or ""
+    attach = entry.get("attach") or ""
+    if attach:
+        thing = "picture" if kind == IMAGE else "video"
+        where = (f"the {thing} {number} attached to this message" if attach == "here" and number
+                 else f"the {thing} attached to this message" if attach == "here"
+                 else f"the {thing} {number} the user attached earlier" if number
+                 else f"a {thing} the user attached earlier")
+        if going:
+            return (f"[object {at}: {name}, {where}"
+                    + (f"; its settings are the macro {macro}, below]" if macro else "]"))
+        return (f"[object {name}: {where.replace('this message', 'a message')}"
+                + (f"; its macro {macro} can still be called" if macro else "")
+                + "; to read its settings again the user names it again]")
     if going:
         words = {TEXT: "a text file: its words follow this message",
                  IMAGE: f"the picture {number} with this message" if number else "a picture with this message",
@@ -818,7 +906,8 @@ def as_sent(key, history, spent: bool = False) -> list:
             copied.text = words_for(key, text, entries, index == going)
             if index != going:
                 records = {entry.get("record") for entry in entries
-                           if entry["kind"] == IMAGE and entry.get("record")}
+                           if entry["kind"] == IMAGE and entry.get("record")
+                           and not entry.get("attach")}
                 if records:
                     _without_pictures(copied, records)
             copied.objects_shown = True
@@ -845,6 +934,9 @@ NOTE = (
     "are drawn again for you), or with a different picture the user gives you as "
     'picture="@image.N". It makes something like the original, never the same: each run '
     "has a new seed.\n"
+    "@object.info.attach.NAME is a picture or video the user attached in this conversation: "
+    "its settings come as @object.info's do, as a macro named in that message, "
+    "object.info.attach.NAME; the picture itself is the one attached, never sent twice.\n"
     "@object.wildcard.FILE.txt is a line drawn from the user's wildcard file, read as "
     "[wildcard NAME: ...] where it stands.\n"
     "A bare @object, or @object.info with no file after it, is a reference the user did "
@@ -889,12 +981,17 @@ def _thread(key) -> str:
     return mc_plus.thread_key(key.character, key.thread_id)
 
 
-def macro_name(name: str) -> str:
+def macro_name(name: str, attach: bool = False) -> str:
     """The macro ``@object.info.NAME`` makes: ``object.info.`` and the file's name in
-    lower case, every character a macro's name does not take a ``-``."""
+    lower case, every character a macro's name does not take a ``-``; one an attachment
+    makes (``@object.info.attach.NAME``) has ``attach.`` before the name."""
     slug = re.sub(r"[^a-z0-9._-]+", "-", str(name).lower()).strip("-.")
     slug = re.sub(r"-{2,}", "-", slug)[:80] or "file"
-    return MACRO_PREFIX + slug
+    return MACRO_PREFIX + ("attach." if attach else "") + slug
+
+
+def _item_macro_name(item: Item) -> str:
+    return macro_name(item.name, attach=bool(item.attach))
 
 
 def keep_macro(key, record: dict) -> dict:
@@ -962,18 +1059,31 @@ def carry(source, target) -> None:
         _write_macros(data)
 
 
-def named_macros(text) -> list:
-    """The macros of objects a message names with ``@object.info.FILE``: what it asked
-    for, so a call of one runs at once with the model's prompt (:func:`mc_plus.decide`)."""
+def named_macros(text, objects=None) -> list:
+    """The macros of objects a message names with ``@object.info.FILE`` and
+    ``@object.info.attach.NAME``: what it asked for, so a call of one runs at once with the
+    model's prompt (:func:`mc_plus.decide`). ``objects``: the message's own record of them
+    (:attr:`Message.objects`), which names an attachment's macro whatever its name holds."""
+    names = [str(entry.get("macro")) for entry in objects or ()
+             if isinstance(entry, dict) and entry.get("macro")]
     if not names_in(text):
-        return []
-    names = []
-    for ref in references(text):
-        if ref.status == OK and ref.info:
-            name = macro_name(ref.name)
+        return list(dict.fromkeys(names))
+    if _folder_named(text):
+        for ref in references(text):
+            if ref.status == OK and ref.info:
+                name = macro_name(ref.name)
+                if name not in names:
+                    names.append(name)
+    import mc_plus_attached
+
+    if not mc_plus_attached.names_in(text):
+        return list(dict.fromkeys(names))
+    for ref in mc_plus_attached.references(text):
+        if ref.status != mc_plus_attached.UNFINISHED and ref.name:
+            name = macro_name(ref.name, attach=True)
             if name not in names:
                 names.append(name)
-    return names
+    return list(dict.fromkeys(names))
 
 
 # ------------------------------------------------- @object.info: the settings --
@@ -999,20 +1109,25 @@ def info_macro(key, item: Item) -> tuple:
 
 
 def _forge_infotext(item: Item):
-    """``(text, params, raw)`` of a picture's Forge infotext, or None for none."""
-    try:
-        import io
+    """``(text, params, raw)`` of a picture's Forge infotext, or None for none: an
+    attachment's as it was kept when it arrived (:mod:`mc_plus_attached`), a file's read
+    from it."""
+    if item.attach:
+        text = item.infotext
+    else:
+        try:
+            import io
 
-        from PIL import Image
+            from PIL import Image
 
-        from modules import images
+            from modules import images
 
-        with Image.open(io.BytesIO(item.picture or item.path.read_bytes())) as picture:
-            picture.load()
-            text, _items = images.read_info_from_image(picture)
-    except Exception:
-        logger.debug("Model Chain: an object's infotext could not be read", exc_info=True)
-        return None
+            with Image.open(io.BytesIO(item.picture or item.path.read_bytes())) as picture:
+                picture.load()
+                text, _items = images.read_info_from_image(picture)
+        except Exception:
+            logger.debug("Model Chain: an object's infotext could not be read", exc_info=True)
+            return None
     if not isinstance(text, str) or not text.strip():
         return None
     try:
@@ -1227,7 +1342,7 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     settings = {"tab": tab, "checkpoint": title, "modules": modules, "frozen": frozen,
                 "options": held, "references": {key: found["value"] for key, found in references.items()}}
     record = macros.temporary(
-        target=tab, family=family, kind=kind, name=macro_name(item.name), settings=settings,
+        target=tab, family=family, kind=kind, name=_item_macro_name(item), settings=settings,
         label=f"the settings of {item.name}", size=read["size"], loras=read["loras"],
         sheet=sheet, literals=literals, optional_picture=tab == macros.TXT2IMG,
         source=item.name)
@@ -1300,7 +1415,7 @@ def _wangp_macro(item: Item, picture: bool) -> tuple:
     fields = [str(each) for each in found.get("fields") or []]
     kind = macros.FRAME_VIDEO if "start" in fields else macros.VIDEO
     record = macros.temporary(
-        target=macros.WANGP, family=family, kind=kind, name=macro_name(item.name),
+        target=macros.WANGP, family=family, kind=kind, name=_item_macro_name(item),
         settings={"target": found.get("target"), "model": found.get("model"),
                   "snapshot": found.get("snapshot")},
         label=f"the settings of {item.name}", size=found.get("size"),

@@ -1419,7 +1419,7 @@ def _drawn_for(text) -> list:
 
 
 def _branch_from(store, key: Key, expected, index: int, operation_id: str,
-                 issued_at: str, digest: str, edit: str | None = None):
+                 issued_at: str, digest: str, edit: str | None = None, loras=None):
     """The shared half of every branching action. Returns the new conversation.
 
     Used by Branch from here, by mid-thread Regenerate, by Continue on an
@@ -1431,7 +1431,8 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     edited message of yours, sent again in a branch (Conversation+'s Edit,
     2026-12-11: "If I edit my message ... a branch is created and I arrive at
     that new branch. The old thread stays as is"). Written in the same write
-    that makes the branch, as the message's one version; its pictures stay.
+    that makes the branch, as the message's one version; its pictures stay, and
+    ``loras`` -- what its new words' ``@forge.lora`` add -- take the old words' place.
     """
     source, raw = store_module.read(store, key)
     if source.damaged:
@@ -1462,6 +1463,7 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
             edited.versions = [edit]
             edited.active = 0
             edited.drawn = list(drawn or [])
+            edited.loras = list(loras or [])
         return copy
 
     committed = store_module.create(store, made, branch, receipt=receipt)

@@ -7464,17 +7464,95 @@
     }
 
     Shell.prototype.paste = function (event) {
-        const data = event.clipboardData;
-        if (!data || !data.items) return;
-        const images = Array.prototype.filter.call(data.items, (item) =>
-            item.kind === "file" && /^image\/(png|jpeg|webp)$/.test(item.type));
-        if (!images.length) return;          // ordinary text paste, untouched
-        // Only the image half is intercepted. Text pasted alongside it still
-        // lands in the box, because taking somebody's words away to keep their
-        // picture is not a trade anybody asked for.
-        event.preventDefault();
-        this.pickFiles(images.map((item) => item.getAsFile()));
+        const files = this.pastedFiles(event, this.nodes && this.nodes.input);
+        if (files.length) this.pickFiles(files);
     };
+
+    // What a paste may carry into a message: the pictures the server takes
+    // (mc_llm_attachment_staging: PNG, JPEG, WebP) and the videos the trimmer
+    // cuts (2026-12-11: "i need the ability to copy and paste files into the
+    // reply box if they have accepted file types").
+    const PASTED_PICTURE = /^image\/(png|jpeg|webp)$/i;
+    // The name a browser gives a picture pasted from the clipboard, which every
+    // such picture shares: a pasted one is named by the time it came instead, so
+    // @object.info.attach can tell one from the next.
+    const PASTED_NAME = /^image\.(png|jpe?g|webp)$/i;
+
+    /** The files `event` pastes that a message takes, in order -- a picture with
+     *  the name every pasted picture shares (`pastedGeneric`) named by the time it
+     *  came instead -- or none. When there are some, the paste is taken
+     *  from the box, and the words pasted with them put back in it at the caret
+     *  (`input`): taking somebody's words to keep their picture is not a trade
+     *  anybody asked for. A file's own name or path pasted as words with it --
+     *  what a file manager puts beside a copied file -- is not put back.
+     *  `options.videos` false takes pictures alone (LLM Studio's edit row). The
+     *  panel's, the studio's, the room's and LLM Studio's send boxes read a
+     *  paste here (`NS.pastedFiles`). */
+    function pastedFiles(event, input, options) {
+        const data = event && event.clipboardData;
+        if (!data) return [];
+        const videos = !options || options.videos !== false;
+        const items = Array.prototype.slice.call(data.items || []);
+        let files = items.filter((item) => item.kind === "file").map((item) => item.getAsFile()).filter(Boolean);
+        if (!files.length) files = Array.prototype.slice.call(data.files || []);
+        const taken = files.filter((file) => PASTED_PICTURE.test(String(file.type))
+            || (videos && isVideoFile(file)));
+        if (!taken.length) return [];          // ordinary text paste, untouched
+        event.preventDefault();
+        const words = typeof data.getData === "function" ? String(data.getData("text/plain") || "") : "";
+        const names = files.map((file) => String(file.name || "")).filter(Boolean);
+        const lines = words.split(/\r\n|\r|\n/).map(plainLine).filter(Boolean);
+        const own = lines.length > 0 && lines.every((line) => names.some((name) =>
+            line === name || line.slice(-name.length - 1) === "/" + name
+            || line.slice(-name.length - 1) === "\\" + name));
+        if (words && !own && input && typeof input.setRangeText === "function") {
+            const start = input.selectionStart === null || input.selectionStart === undefined
+                ? input.value.length : input.selectionStart;
+            const end = input.selectionEnd === null || input.selectionEnd === undefined ? start : input.selectionEnd;
+            input.setRangeText(words, start, end, "end");
+            input.dispatchEvent(new Event("input", {bubbles: true}));
+        }
+        const at = new Date();
+        const stamp = [at.getHours(), at.getMinutes(), at.getSeconds()]
+            .map((part) => String(part).padStart(2, "0")).join("");
+        let count = 0;
+        return taken.map((file) => {
+            if (!pastedGeneric(file)) return file;
+            count += 1;
+            const ext = (/\/(png|jpeg|webp)$/i.exec(String(file.type)) || [])[1] || "png";
+            const name = "pasted-" + stamp + (count > 1 ? "-" + count : "") + "."
+                + (ext.toLowerCase() === "jpeg" ? "jpg" : ext.toLowerCase());
+            try {
+                return new File([file], name, {type: file.type, lastModified: file.lastModified});
+            } catch (error) {
+                return file;          // a browser with no File constructor: its own name
+            }
+        });
+    }
+    NS.pastedFiles = pastedFiles;
+
+    Shell.prototype.pastedFiles = function (event, input, options) {
+        return pastedFiles(event, input, options);
+    };
+
+    /** A line pasted beside a file, as a file's name or path is compared with it:
+     *  trimmed, a file address read as its path. */
+    function plainLine(line) {
+        let text = String(line || "").trim();
+        if (/^file:/i.test(text)) {
+            try {
+                text = decodeURIComponent(text);
+            } catch (error) { /* left as it came */ }
+        }
+        return text;
+    }
+
+    /** Whether `file` is a picture that came with the name every pasted picture
+     *  has, or with none. A video keeps whatever name it came with. */
+    function pastedGeneric(file) {
+        const name = String((file && file.name) || "");
+        return PASTED_PICTURE.test(String((file && file.type) || "")) && (!name || PASTED_NAME.test(name));
+    }
 
     /** Files for the next message, from the paperclip or pasted, into `into`'s
      *  draft -- Conversation+'s room hands its own store, the bank its threads
@@ -7527,7 +7605,10 @@
             return "full";
         }
         store.upload(file).then((found) => {
-            const ready = {localId, state: "ready", token: found.token, name: found.name || name, preview};
+            // `info`: the settings it carried as it arrived -- Forge's or WanGP's -- which
+            // @object.info.attach names it by (mc_plus_attached).
+            const ready = {localId, state: "ready", token: found.token, name: found.name || name, preview,
+                           info: String(found.info || "")};
             // Taken off while it uploaded: nothing will send what was staged.
             if (!store.updateAttachment(localId, ready, key)) giveUp(store, [ready]);
         }).catch((error) => {
@@ -7603,7 +7684,7 @@
     function videoAttachment(staged) {
         const video = staged.video || {};
         return {localId: NS.uuid(), state: "ready", token: staged.token, kind: "video",
-                name: staged.name || "Video", preview: video.preview || "",
+                name: staged.name || "Video", preview: video.preview || "", info: String(staged.info || ""),
                 video: {seconds: Number(video.seconds) || 0, frames: Number(video.frames) || 0,
                         tokens: Number(video.tokens) || 0}};
     }
@@ -7623,6 +7704,36 @@
     // -- sending --------------------------------------------------------------- //
 
     Shell.prototype.send = function () {
+        const view = this.store.snapshot();
+        if (!this.canSend(view) || this.savingUpdates) return;
+        // `@krea.photo.update` alone saves the macro and sends nothing, its answer
+        // on the status line (the store's submitUpdates; 2026-12-11: "The
+        // confirmation message should just show up as a quick status where other
+        // LLM status are in our chat at the bottom status area").
+        const updates = typeof NS.onlyUpdates === "function" ? NS.onlyUpdates(this.nodes.input.value) : null;
+        if (updates && typeof this.store.submitUpdates === "function") {
+            this.store.setDraftText(this.nodes.input.value);
+            const key = NS.conversationKey(view.selection.character, view.selection.thread);
+            this.savingUpdates = true;
+            this.store.submitUpdates(key).then((outcome) => {
+                this.savingUpdates = false;
+                if (!outcome) {
+                    this.sendWords();
+                    return;
+                }
+                this.emptyComposer(key);
+                this.tell(outcome.said, outcome.kind);
+            }, (error) => {
+                this.savingUpdates = false;
+                this.tell((error && error.message) || "That macro could not be saved.", "warn");
+            });
+            return;
+        }
+        this.sendWords();
+    };
+
+    /** A message of words, and what goes with it, sent. */
+    Shell.prototype.sendWords = function () {
         const view = this.store.snapshot();
         if (!this.canSend(view)) return;
         this.store.setDraftText(this.nodes.input.value);

@@ -1,0 +1,379 @@
+"""``@object.info.attach``: a picture or video attached in a Conversation+ thread, with
+the settings it was made with.
+
+Asked for on 2026-12-11: "If i attach an image that has png info, or content for
+wan2gp, it should be treated like an object. @object.info.attach should be a way
+reference my attachments which have info. This should not cause any of the information
+to be attached twice! the @object.info.attach becomes the only copy. So i should be able
+to say "show me the prompt from @object.info.attach.someimage.png"", and of which
+attachments: "This is only for attachments from the conversation. SO anything i
+attached in that message thread shows up."
+
+* **What is kept.** A picture you attach is rebuilt before anything keeps it
+  (:mod:`mc_llm_attachment_staging`: "nothing of the original container -- its
+  metadata ... travels any further"), so the settings it carries are read from its bytes
+  as it arrives (:func:`settings_of_picture`) -- Forge's infotext, or the settings WanGP
+  writes -- and a video's as it is cut (:func:`settings_of_video`). The settings alone are
+  kept, by their digest (:func:`keep`): Forge's infotext as text, WanGP's in a picture of
+  one pixel that WanGP's own reader reads (``get_settings_from_file``). Never the picture
+  or the video as it was attached: the model is shown the copy every attachment is, and
+  the settings as words.
+* **Which.** The pictures and videos of this thread's messages of yours, and of the
+  message you are writing (:func:`candidates`): its own first, then the newest.
+* **Once.** ``@object.info.attach.NAME`` hands the model the settings the attachment was
+  made with, as ``@object.info`` hands a file's, and a macro of them for the thread
+  (``mc_plus_objects.info_macro``). The picture is not sent again: one attached to this
+  message goes with it once, where the name stands; one attached earlier is named by its
+  number.
+
+A file that holds no settings is refused at Send, as is one whose settings name a
+checkpoint or a LoRA that is not here. Nothing here logs a name of a file of yours, a
+path or a setting's value.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+logger = logging.getLogger("model_chain")
+
+STORE_DIRNAME = "plus-attached"
+FORGE = "forge"
+WANGP = "wangp"
+SETTINGS = (FORGE, WANGP)
+IMAGE = "image"
+VIDEO = "video"
+FILE = re.compile(r"[0-9a-f]{32}\.(?:txt|png)")
+MAX_TEXT = 512 * 1024
+"""The most of a file's settings kept, as text: WanGP reserves 50 KiB for them."""
+
+WORD = "info.attach"
+AT = re.compile(r"(?<![\w@./-])@object\.info\.attach(?![\w-])", re.IGNORECASE)
+_BOUNDARY = re.compile(r"(?:$|[\s,;:!?)\]}'\"`*]|\.(?![\w-]))")
+_TOKEN = re.compile(r"[^\s<>\"'`*()\[\]{},;!?]+")
+_QUOTED = re.compile(r'"([^"\n]{1,200})"(\.[A-Za-z0-9]{1,16}(?![\w]))?')
+_STEPS = re.compile(r"(?:^|\n|,\s*)Steps:\s*\d")
+
+OK = "ok"
+UNFINISHED = "unfinished"
+UNKNOWN = "unknown"
+
+
+# ------------------------------------------------------------- reading settings --
+
+
+def _wangp(text) -> str:
+    """``text`` when it is the settings WanGP writes -- a JSON object whose ``type`` says
+    WanGP -- else ``""``."""
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8", "ignore")
+    payload = str(text or "").replace("﻿", "").rstrip("\0").strip()
+    if not payload.startswith("{"):
+        return ""
+    try:
+        found = json.loads(payload)
+    except ValueError:
+        return ""
+    if isinstance(found, dict) and isinstance(found.get("type"), str) and "WanGP" in found["type"]:
+        return payload
+    return ""
+
+
+def _forge(text) -> str:
+    """``text`` when it reads as a Forge infotext -- a parameter line with its steps --
+    else ``""``."""
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8", "ignore")
+    text = str(text or "").replace("\0", "").strip()
+    return text if text and _STEPS.search(text) else ""
+
+
+def _user_comment(raw) -> str:
+    """An EXIF UserComment's words: ``ASCII`` or ``UNICODE`` after its eight-byte mark --
+    UTF-16 in the order its bytes show (Forge writes it big-endian, WanGP little) -- or
+    the bytes as UTF-8."""
+    if isinstance(raw, str):
+        return raw
+    try:
+        raw = bytes(raw)
+    except Exception:
+        return ""
+    if raw.startswith(b"ASCII\0\0\0"):
+        return raw[8:].decode("ascii", "ignore")
+    if raw.startswith(b"UNICODE\0"):
+        body = raw[8:]
+        sample = body[:64]
+        big = sum(1 for at in range(0, len(sample), 2) if sample[at] == 0)
+        little = sum(1 for at in range(1, len(sample), 2) if sample[at] == 0)
+        return body.decode("utf-16-be" if big > little else "utf-16-le", "ignore")
+    return raw.decode("utf-8", "ignore")
+
+
+def settings_of_picture(raw: bytes):
+    """``(settings, text)`` of a picture's own bytes -- ``("forge", infotext)`` or
+    ``("wangp", JSON)`` -- or None for a picture that carries neither. Read where Forge's
+    PNG Info and WanGP's own reader look: a PNG's ``parameters`` and ``comment``, a
+    JPEG's or WebP's EXIF UserComment, a JPEG's comment. Never raises."""
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as picture:
+            info = dict(picture.info or {})
+            comment = None
+            try:
+                exif = picture.getexif()
+                comment = exif.get_ifd(0x8769).get(0x9286) if exif else None
+            except Exception:
+                comment = None
+    except Exception:
+        return None
+    found = []
+    if info.get("parameters") is not None:
+        found.append(info.get("parameters"))
+    if comment:
+        found.append(_user_comment(comment))
+    if info.get("comment") is not None:
+        found.append(info.get("comment"))
+    for text in found:
+        wangp = _wangp(text)
+        if wangp:
+            return WANGP, wangp[:MAX_TEXT]
+        forge = _forge(text)
+        if forge:
+            return FORGE, forge[:MAX_TEXT]
+    return None
+
+
+def settings_of_video(path):
+    """``("wangp", JSON)`` of the settings WanGP writes into a video it made -- its
+    container's comment -- or None. Never raises."""
+    try:
+        import av
+
+        with av.open(str(path)) as container:
+            tags = dict(container.metadata or {})
+    except Exception:
+        return None
+    for name in ("comment", "COMMENT", "description", "DESCRIPTION"):
+        wangp = _wangp(tags.get(name))
+        if wangp:
+            return WANGP, wangp[:MAX_TEXT]
+    return None
+
+
+# ------------------------------------------------------------------- kept --
+
+
+def store_root() -> Path:
+    import mc_plus
+
+    return mc_plus.path().parent / STORE_DIRNAME
+
+
+def keep(settings: str, text: str) -> str:
+    """Keep ``text`` -- ``settings``' own -- by its digest, once; the kept file's name.
+    Forge's infotext as text; WanGP's in a picture of one pixel, in the comment WanGP
+    writes, so its own reader reads it as it reads a picture it made."""
+    if settings not in SETTINGS or not text:
+        raise ValueError("no settings")
+    digest = hashlib.sha256(f"{settings}\n{text}".encode("utf-8")).hexdigest()[:32]
+    name = f"{digest}.txt" if settings == FORGE else f"{digest}.png"
+    target = store_root() / name
+    if target.is_file():
+        return name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".part")
+    if settings == FORGE:
+        partial.write_text(text, encoding="utf-8")
+    else:
+        from PIL import Image, PngImagePlugin
+
+        meta = PngImagePlugin.PngInfo()
+        meta.add_itxt("comment", text)
+        Image.new("RGB", (1, 1), (0, 0, 0)).save(partial, "PNG", pnginfo=meta)
+    partial.replace(target)
+    return name
+
+
+def path_of(file) -> Path | None:
+    """The kept file ``file`` names, or None: only a name of the store's own shape."""
+    name = str(file or "")
+    if not FILE.fullmatch(name):
+        return None
+    found = store_root() / name
+    return found if found.is_file() else None
+
+
+def text_of(file) -> str | None:
+    """A kept Forge infotext's words, or None."""
+    found = path_of(file)
+    if found is None or found.suffix != ".txt":
+        return None
+    try:
+        return found.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+# ------------------------------------------------------------- which --
+
+
+@dataclass
+class Candidate:
+    """A picture or video of the thread's, as ``@object.info.attach`` reaches it."""
+
+    name: str
+    kind: str = IMAGE
+    settings: str = ""
+    text: str = ""
+    """Forge's infotext or WanGP's JSON, for one on the message being written."""
+    file: str = ""
+    """The kept file of its settings, for one attached earlier."""
+    record: str = ""
+    """Where the thread keeps it, for one attached earlier."""
+    token: str = ""
+    """Its upload's token, for one on the message being written."""
+    here: bool = False
+
+
+def candidates(uploads=(), history=()) -> list:
+    """Every picture and video ``@object.info.attach`` can name: the message's own
+    uploads first, then the earlier messages' of yours, newest first."""
+    found = []
+    for upload in uploads or ():
+        name = str(getattr(upload, "name", "") or "").strip()
+        if not name:
+            continue
+        found.append(Candidate(name=name, kind=VIDEO if getattr(upload, "video", None) is not None
+                               else IMAGE, settings=str(getattr(upload, "info", "") or ""),
+                               text=str(getattr(upload, "info_text", "") or ""),
+                               token=str(getattr(upload, "token", "") or ""), here=True))
+    for message in reversed(list(history or ())):
+        if getattr(message, "role", "") != "user":
+            continue
+        infos = {entry.get("record"): entry for entry in getattr(message, "infos", None) or ()
+                 if isinstance(entry, dict)}
+        pictures = []
+        if getattr(message, "image_path", ""):
+            pictures.append((message.image_path, getattr(message, "image_name", "") or ""))
+        for more in getattr(message, "more_images", None) or ():
+            if isinstance(more, dict) and more.get("path"):
+                pictures.append((more["path"], more.get("name") or ""))
+        for record, name in pictures:
+            name = str(name or "").strip()
+            if not name:
+                continue
+            entry = infos.get(record) or {}
+            found.append(Candidate(name=name, kind=entry.get("kind") or _kind_of(record),
+                                   settings=str(entry.get("settings") or ""),
+                                   file=str(entry.get("file") or ""), record=str(record)))
+    return found
+
+
+def _kind_of(record: str) -> str:
+    try:
+        import mc_plus
+
+        return VIDEO if mc_plus._is_video_record(record) else IMAGE
+    except Exception:
+        return IMAGE
+
+
+# ------------------------------------------------------------- reading names --
+
+
+@dataclass
+class Ref:
+    """One ``@object.info.attach`` in a message: where it stands, as written, and the
+    attachment it names, by name."""
+
+    start: int
+    end: int
+    written: str
+    name: str = ""
+    status: str = OK
+
+
+def names_in(text) -> bool:
+    return "@object.info.attach" in str(text or "").lower()
+
+
+def _match(rest: str, names) -> str:
+    folded = rest.lower()
+    best = ""
+    for name in names or ():
+        if len(name) <= len(best) or not folded.startswith(name.lower()):
+            continue
+        if _BOUNDARY.match(rest, len(name)):
+            best = name
+    return best
+
+
+def references(text, names=()) -> list:
+    """Every ``@object.info.attach`` in ``text``, in order (:class:`Ref`): the longest of
+    ``names`` its words begin with, ignoring case; a name in quotes; ``unknown`` for a
+    name that is none of them, ``unfinished`` for none at all."""
+    text = str(text or "")
+    names = [str(name) for name in names or () if str(name or "").strip()]
+    found = []
+    for match in AT.finditer(text):
+        start, after = match.start(), match.end()
+        if after >= len(text) or text[after] != ".":
+            found.append(Ref(start, after, match.group(0), status=UNFINISHED))
+            continue
+        rest = text[after + 1:]
+        quoted = _QUOTED.match(rest)
+        if quoted:
+            name = quoted.group(1).strip() + (quoted.group(2) or "")
+            end = after + 1 + quoted.end()
+            held = next((each for each in names if each.lower() == name.lower()), "")
+            found.append(Ref(start, end, text[start:end], name=held or name,
+                             status=OK if held else UNKNOWN))
+            continue
+        name = _match(rest, names)
+        if name:
+            end = after + 1 + len(name)
+            found.append(Ref(start, end, text[start:end], name=name))
+            continue
+        token = _TOKEN.match(rest)
+        word = token.group(0).rstrip(".:") if token else ""
+        end = after + 1 + len(word)
+        found.append(Ref(start, end, text[start:end], name=word,
+                         status=UNKNOWN if word else UNFINISHED))
+    return found
+
+
+def macro_word(name: str) -> str:
+    """What follows ``object.info.`` in the name of the macro an attachment makes."""
+    return "attach." + str(name or "")
+
+
+# ------------------------------------------------------------- the page's list --
+
+
+def listing(key, history) -> list:
+    """The thread's pictures and videos of yours, newest first, for the page's
+    ``@object.info.attach.`` list: ``{name, kind, info, url}`` each -- ``info`` the
+    settings it carries (``forge``, ``wangp``, ``""`` for none) and ``url`` a small copy.
+    The message being written adds its own on the page."""
+    import mc_llm_attachments
+
+    rows, seen = [], set()
+    for candidate in candidates((), history):
+        if candidate.name.lower() in seen:
+            continue
+        seen.add(candidate.name.lower())
+        served = mc_llm_attachments.serving_url(candidate.record) if candidate.record else ""
+        if served and candidate.kind == VIDEO:
+            served += "?first=1"
+        rows.append({"name": candidate.name, "kind": candidate.kind,
+                     "info": candidate.settings if candidate.settings in SETTINGS and
+                     path_of(candidate.file) is not None else "",
+                     "url": served})
+    return rows[:500]
