@@ -905,12 +905,13 @@ def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
     macro, and the thread's LoRA additions to it spent (2026-12-12: "all of the settings
     should be capable of being recorded as default by .update"): the size the call asked
     for, the LoRAs it ran with, every other setting the call changed, and its seed where
-    the call fixed one -- "save it only when that run's seed was fixed on purpose", so a
-    macro that draws a new seed each run goes on doing so; ``seed="new"`` saves a new one
-    each run again. A WanGP macro's LoRAs are its own as it runs them: they are kept.
+    a call fixed one, for that run or the thread -- "save it only when that run's seed was
+    fixed on purpose", so a macro that draws a new seed each run goes on doing so;
+    ``seed="new"`` saves a new one each run again. A WanGP macro's LoRAs are its own as it
+    runs them: they are kept.
 
     ``last_run(macro_id)``: what that run ran with, ``{size, size_asked, seed, seed_fixed,
-    seed_asked, changes, loras}`` (:func:`mc_plus_jobs.last_run`) -- or the list of its
+    seed_asked, seed_here, changes, loras}`` (:func:`mc_plus_jobs.last_run`) -- or the list of its
     LoRAs alone -- or None when it has not run in the thread: what the thread adds to a
     Forge macro's LoRAs now is saved then. Answers ``{name, loras, said}``; raises
     :class:`LoraRefused` with the status line's sentence."""
@@ -956,7 +957,7 @@ def save_last_run(key, name, history, *, last_run=None, networks=None) -> dict:
             if setting not in ("size", "seed"):
                 saved[setting] = value
                 said.append(f"{setting} {value}")
-        if ran.get("seed_asked"):
+        if ran.get("seed_asked") or ran.get("seed_here"):
             fixed = bool(ran.get("seed_fixed")) and isinstance(ran.get("seed"), int)
             saved["seed"] = int(ran["seed"]) if fixed else -1
             said.append(f"seed {int(ran['seed'])}" if fixed else "a new seed each run")

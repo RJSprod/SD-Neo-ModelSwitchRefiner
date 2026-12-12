@@ -951,13 +951,13 @@ class TestWhatTheModelIsToldOfTheSettings:
         # at -1, and on Forge (whose snapshot's seed no run uses), a new one each run.
         row = {"key": "seed", "value": 42}
         record = {"target": "wangp", "name": "ltx.walk", "sheet": [row]}
-        assert mc_plus.setting_value(record, row) == "42 (kept)"
+        assert mc_plus.setting_value(record, row) == "42 (fixed)"
         record["sheet"] = [{"key": "seed", "value": -1}]
         assert mc_plus.setting_value(record, {"key": "seed", "value": -1}) == "a new one each run"
         assert mc_plus.setting_value({"target": "txt2img", "sheet": [row]}, row) == "a new one each run"
         # One @NAME.update saved is kept, on either.
         assert mc_plus.setting_value({"target": "txt2img", "sheet": [row], "saved": {"seed": 7}}, row) \
-            == "7 (kept)"
+            == "7 (fixed)"
         assert mc_plus.setting_value({"target": "wangp", "sheet": [row], "saved": {"seed": -1}}, row) \
             == "a new one each run"
         assert mc_plus.setting_value(record, {"key": "x", "value": True}) == "on"

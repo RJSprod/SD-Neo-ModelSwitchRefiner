@@ -3269,7 +3269,8 @@ Each picture keeps its own seed: the one its infotext says (`seed_in`), else the
 and one more for each picture after the first, as Forge counts a batch's; every file of a
 WanGP run says the run's. The card's size-and-seed line says the seed, "(kept)" after one
 that was not drawn and why on pointing at it, and a batch's as a range; the result line
-says `, seed 2210483` or `, seeds 2210483 to 2210486`. Size and seed are no longer in
+says `, seed 2210483` or `, seeds 2210483 to 2210486`. (Since §54 a call's seed stays
+fixed for the thread, and the word is "(fixed)".) Size and seed are no longer in
 *Changed:* or in the result line's `with ...`, being said there already.
 
 **Ticked on every macro.** Size and seed are ticked for the model on every new macro
@@ -3357,3 +3358,69 @@ resolution list. If a WanGP macro offers no sizes, whether the hello said `resol
 the first things to look at, then WanGP's console's `resolutions:` line; if a Forge size
 lands off the size asked, the card's sentence names the grid it was put on, which is
 Settings → Resolution Step's.
+
+## 54. A fixed seed stays fixed (2026-12-12)
+
+> "also, lets give llm the ability to fix or set a seed instead if random."
+
+§50 let a call keep a seed for that one run: the next call that gave none drew a new one,
+so the model had to write `seed="same"` on every call to hold a picture's look, and a model
+that forgot did not. A fixed seed now stays, as a seed typed into Forge's own Seed box does:
+
+- **The call fixes it for the thread.** A seed a call gives -- a number, `same` (the seed
+  this macro's newest run in the thread used) or `@image.N` -- is kept for every later run
+  of that macro in the thread (`mc_plus.fix_seed`, a thread's `fixed_seeds`, by the macro's
+  id), and a call that gives none runs at it (`_seed_for`'s `here`). `same` where the macro
+  has not run in the thread draws a new seed and fixes it, and says so: *seed="same":
+  @krea.cat has not run in this conversation yet, so a new seed was drawn and fixed.*
+- **`new` goes back.** `seed="new"` (`random`, `-1`) keeps -1 for the macro in the thread:
+  a new seed each run there, over a seed the macro keeps (`seed_of`), which every other
+  thread still runs at. A seed asked for that cannot be had -- a picture no macro here
+  made, a number past the lane's top -- is a new one for that run, said on the card, and
+  the seed fixed before stays.
+- **The thread's, the macro's, then a new one.** A call's seed, else the thread's, else
+  the seed `@NAME.update` saved, else a WanGP snapshot's own, else a new one each run.
+  Kept with the thread's switches in `plus-threads.json`: a branch carries them
+  (`carry`), a deleted thread takes them away (`forget`). Read only while the macro's
+  Seed is ticked (`mc_plus._fixed_here`, through `allowed_keys`): unticked, the macro's
+  own way; ticked again, the thread's fixed seed is back.
+- **Again and Re-roll.** Again still draws a new seed, another take, and leaves the fixed
+  one as it was for the runs after it; Re-roll prompt runs at the fixed seed.
+- **What the model reads.** The note says it in one sentence: *Each run draws a new seed
+  until a call fixes one ... A fixed seed stays for every later run of that macro in this
+  conversation, until a call gives seed="new" ... Fix one when the user wants to keep a
+  picture's look or names a seed, and give seed="new" when they want something different
+  again.* A run's result line says ` (fixed)` after a fixed seed, and the settings that go
+  with a message naming the macro say the thread's seed: `seed=1234 (fixed in this
+  conversation)` (`settings_lines(record, key)`, through `guide_block`'s `key` from
+  `decide`). Nothing of it is in the system prompt's front, which the cache keeps.
+- **What the page says.** "(fixed)" after a fixed seed on the card and the Last line,
+  where "(kept)" was, and in the editor's Seed row; pointing at it says why: *Its seed was
+  fixed: the call asked for seed="same"*, *Its seed was fixed: the macro keeps it*, or *Its
+  seed is fixed in this conversation, until a call asks for seed="new"* (`seed_here`, a
+  run's record, which Again and a count's runs start without: `RAN_KEYS`).
+- **`@NAME.update`** saves a seed the thread fixed as it saves one a call fixed, and -1
+  after the thread's `new` (`ran.seed_here`).
+
+`tests/test_plus_seeds.py` (16 more): a number fixed for the later runs and the result
+line's word; `same` on a drawn seed and before any run; a picture's seed; `new`, `random`
+and `-1` over a seed the macro keeps, another thread at the macro's own; one macro and
+one thread apart; a branch and a delete; Again and Re-roll; unticked and ticked again; a
+seed that cannot be had; a thread that cannot keep it; `.update` of a thread's seed and of
+its `new`; what the model is told; a garbled file. `tests/test_plus_sizes_page.py` (3
+more, Chromium): the thread's fixed seed and why, the macro's, and a seed the thread
+draws each run unmarked. Translated, none loosened: `same` before a run is fixed; the
+run's seed record gains `here`; a count's run starts without `seed_here` too; the note's
+words; "(kept)" is "(fixed)" in the model's settings, the card and the editor.
+
+Every check was put to the mutation that must break it: 31, 29 at first. One was caught
+once a test was written for it (a call fixing a seed over a thread's damaged entry), and
+one was written again: its first form stored the seed under a second key nothing reads,
+so it changed nothing; read for every macro instead, it fails a test. A guard on a missing
+thread in `_fixed_here` was taken out before the run, since reading no thread already
+answers none.
+
+Not run on the user's machine, or with a real model deciding when to fix a seed: if a
+model keeps writing `seed="same"` on every call, that is harmless; if pictures look alike
+when they should not, the card's "(fixed)" and the thread's `fixed_seeds` in
+`plus-threads.json` are the first things to look at.

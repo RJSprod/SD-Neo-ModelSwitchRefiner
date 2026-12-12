@@ -23,6 +23,7 @@ import mc_plus_loras as loras
 import mc_plus_macros as macros
 from mc_llm_conversation_store import Key
 from prompt_master.chat.history import Message
+from test_plus import message
 from test_plus_jobs import (RESOLUTIONS, SHEET, Forge, Mini, call, conversation, data, job, key,  # noqa: F401
                             lines, macro, made, sides)
 
@@ -121,9 +122,10 @@ class TestASeedKept:
         macro("krea.dog", sheet=SHEET)
         made(key, [call("krea.cat", settings={"seed": "same"})], named=["krea.cat"])
         first = run()
-        assert (first["seed"], first["seed_fixed"]) == (500, False)
+        # Nothing of it ran here to be the same as: the seed drawn is the one kept from now on.
+        assert (first["seed"], first["seed_fixed"]) == (500, True)
         assert first["note"] == ('seed="same": @krea.cat has not run in this conversation yet, so a new '
-                                 "seed was drawn.")
+                                 "seed was drawn and fixed.")
         # Another macro's run is not this one's.
         made(key, [call("krea.dog")], named=["krea.dog"])
         assert run()["seed"] == 501
@@ -196,7 +198,7 @@ class TestAgainAndReroll:
         again = jobs.again(first)
         assert again["seed_new"] is True and "seed" not in again
         assert jobs._seed_for(job(again["id"]), macros.get("krea.cat")) == {
-            "value": 500, "fixed": False, "asked": "", "note": ""}
+            "value": 500, "fixed": False, "asked": "", "here": False, "note": ""}
         rerolled = jobs.again(first, reroll=True)
         assert rerolled["seed_new"] is False
         assert jobs._seed_for(job(rerolled["id"]), macros.get("krea.cat"))["value"] == 1234
@@ -334,7 +336,7 @@ class TestUpdateSavesTheLastRun:
         run()
         found = jobs.last_run(key, macros.get("krea.photo")["id"])
         assert found["size"] == {"width": 1344, "height": 768} and found["size_asked"] is True
-        assert (found["seed"], found["seed_fixed"], found["seed_asked"]) == (500, False, "same")
+        assert (found["seed"], found["seed_fixed"], found["seed_asked"]) == (500, True, "same")
         assert found["changes"] == {} and found["loras"] == [{"name": "base", "weight": 1.0}]
         # A run at the macro's own size asked for none, which an update then leaves as it is.
         made(key, [call("krea.photo")], named=["krea.photo"])
@@ -391,12 +393,221 @@ class TestTheSeedsGaps:
 
     def test_a_count_run_starts_with_nothing_of_a_run_recorded(self):
         ran = {"id": "j1", "state": "done", "seed": 5, "seed_fixed": True, "seed_asked": "same",
-               "ran": {"seed": 5}, "ran_loras": [], "prompt": "x", "chosen": False, "draft": "x"}
+               "seed_here": True, "ran": {"seed": 5}, "ran_loras": [], "prompt": "x", "chosen": False,
+               "draft": "x"}
         fresh = jobs._count_run(ran, 2, "j2")
-        assert not set(jobs.RAN_KEYS) & set(fresh)
+        assert not set(jobs.RAN_KEYS) & set(fresh) and "seed_here" not in fresh
 
     def test_a_seed_past_any_lanes_is_refused_as_the_call_wrote_it(self):
         assert macros.read_seed(str(macros.SEED_ROW_TOP)) == macros.SEED_ROW_TOP
         with pytest.raises(macros.Refused) as said:
             macros.read_seed(str(macros.SEED_ROW_TOP + 1))
         assert str(said.value) == 'seed "4294967295" is not a whole number from -1 to 4294967294.'
+
+
+# ------------------------------------------------------- a fixed seed stays --
+
+
+class TestAFixedSeedStays:
+    """2026-12-12: "lets give llm the ability to fix or set a seed instead if random". A
+    seed a call gives is fixed: every later run of its macro in the thread uses it, until a
+    call gives seed="new" (docs/28 §54)."""
+
+    def test_a_number_a_call_gives_is_every_later_runs(self, key, monkeypatch, drawn):
+        forge = Forge(monkeypatch)
+        record = macro("krea.cat", sheet=SHEET)
+        made(key, [call("krea.cat", settings={"seed": "1234"})], named=["krea.cat"])
+        run()
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        later = run()
+        assert forge.prepared[1]["seed"] == 1234
+        assert (later["seed"], later["seed_fixed"], later["seed_asked"], later["seed_here"]) == (
+            1234, True, "", True)
+        assert later["ran"]["seed_here"] is True
+        assert mc_plus.fixed_seed(key, record["id"]) == 1234
+        # The line the model reads after the call says it is fixed; a drawn one says nothing.
+        assert mc_plus.run_words(later) == ", seed 1234 (fixed)"
+        assert mc_plus.run_words(dict(later, seed_fixed=False)) == ", seed 1234"
+
+    def test_same_fixes_the_seed_the_macro_last_drew(self, key, monkeypatch, drawn):
+        Forge(monkeypatch)
+        macro("krea.cat", sheet=SHEET)
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        first = run()
+        assert (first["seed"], first["seed_fixed"], first["seed_here"]) == (500, False, False)
+        made(key, [call("krea.cat", settings={"seed": "same"})], named=["krea.cat"])
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        assert [run()["seed"], run()["seed"]] == [500, 500]
+
+    def test_same_before_any_run_keeps_the_seed_it_draws(self, key, monkeypatch, drawn):
+        Forge(monkeypatch)
+        macro("krea.cat", sheet=SHEET)
+        made(key, [call("krea.cat", settings={"seed": "same"})], named=["krea.cat"])
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        first, second = run(), run()
+        assert (first["seed"], first["seed_fixed"], first["seed_here"]) == (500, True, False)
+        assert (second["seed"], second["seed_fixed"], second["seed_here"]) == (500, True, True)
+
+    def test_a_pictures_seed_is_fixed_too(self, key, monkeypatch, drawn):
+        Forge(monkeypatch, pictures=[seeded(4242)])
+        macro("krea.cat", sheet=SHEET)
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        assert run()["outputs"][0]["number"] == 1
+        made(key, [call("krea.cat", settings={"seed": "@image.1"})], named=["krea.cat"])
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        assert [run()["seed"], run()["seed"]] == [4242, 4242]
+
+    @pytest.mark.parametrize("word", ["new", "random", "-1"])
+    def test_new_goes_back_to_a_new_seed_each_run_over_the_macros_own(self, key, monkeypatch, drawn, word):
+        Forge(monkeypatch)
+        record = macro("krea.cat", sheet=SHEET)
+        macros.update(record["id"], {"saved": {"seed": 77}})
+        made(key, [call("krea.cat", settings={"seed": "1234"})], named=["krea.cat"])
+        assert run()["seed"] == 1234
+        made(key, [call("krea.cat", settings={"seed": word})], named=["krea.cat"])
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        fresh, later = run(), run()
+        assert (fresh["seed"], fresh["seed_fixed"]) == (500, False)
+        # The thread's word stands over the seed the macro keeps: a new one each run here.
+        assert (later["seed"], later["seed_fixed"], later["seed_here"]) == (501, False, True)
+        assert mc_plus.fixed_seed(key, record["id"]) == -1
+        # Another thread runs the macro as it keeps its seed.
+        other = Key(character="Ada", thread_id="t2")
+        mc_plus.set_state(other, on=True)
+        made(other, [call("krea.cat")], named=["krea.cat"])
+        assert run()["seed"] == 77
+
+    def test_one_macros_seed_is_its_own_and_one_threads_its_own(self, key, monkeypatch, drawn):
+        Forge(monkeypatch)
+        macro("krea.cat", sheet=SHEET)
+        macro("krea.dog", sheet=SHEET)
+        made(key, [call("krea.cat", settings={"seed": "1234"})], named=["krea.cat"])
+        made(key, [call("krea.dog")], named=["krea.dog"])
+        assert [run()["seed"], run()["seed"]] == [1234, 500]
+        other = Key(character="Ada", thread_id="t2")
+        mc_plus.set_state(other, on=True)
+        made(other, [call("krea.cat")], named=["krea.cat"])
+        assert run()["seed"] == 501
+
+    def test_a_branch_keeps_it_and_a_deleted_thread_takes_it_away(self, key, monkeypatch, drawn):
+        Forge(monkeypatch)
+        record = macro("krea.cat", sheet=SHEET)
+        made(key, [call("krea.cat", settings={"seed": "1234"})], named=["krea.cat"])
+        run()
+        branch = Key(character="Ada", thread_id="t9")
+        mc_plus.carry(key, branch)
+        assert mc_plus.fixed_seed(branch, record["id"]) == 1234
+        mc_plus.forget(key)
+        assert mc_plus.fixed_seed(key, record["id"]) is None
+        assert mc_plus.fixed_seed(branch, record["id"]) == 1234
+
+    def test_again_is_a_take_of_its_own_and_re_roll_keeps_the_fixed_seed(self, conversation, drawn):
+        first, _ = conversation.ids
+        record = macros.get("krea.cat")
+        here = jobs._key(job(first))
+        mc_plus.fix_seed(here, record["id"], 1234)
+        with jobs._lock:
+            job(first)["prompt"] = "a tabby cat"
+            jobs._end_locked(job(first), jobs.DONE)
+        again = jobs.again(first)
+        assert jobs._seed_for(job(again["id"]), record)["value"] == 500
+        # Another take leaves the seed the thread fixed as it was.
+        assert mc_plus.fixed_seed(here, record["id"]) == 1234
+        rerolled = jobs.again(first, reroll=True)
+        assert jobs._seed_for(job(rerolled["id"]), record) == {
+            "value": 1234, "fixed": True, "asked": "", "here": True, "note": ""}
+
+    def test_unticked_the_seed_is_the_macros_own_until_ticked_again(self, key, monkeypatch, drawn):
+        Forge(monkeypatch)
+        record = macro("krea.cat", sheet=SHEET)
+        made(key, [call("krea.cat", settings={"seed": "1234"})], named=["krea.cat"])
+        run()
+        macros.update(record["id"], {"editable": ["size"]})
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        unticked = run()
+        assert (unticked["seed"], unticked["seed_fixed"], unticked["seed_here"]) == (500, False, False)
+        macros.update(record["id"], {"editable": ["size", "seed"]})
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        assert run()["seed"] == 1234
+
+    def test_a_seed_that_cannot_be_had_leaves_the_one_fixed(self, key, monkeypatch, drawn):
+        Forge(monkeypatch)
+        macro("krea.cat", sheet=SHEET)
+        made(key, [call("krea.cat", settings={"seed": "1234"})], named=["krea.cat"])
+        made(key, [call("krea.cat", settings={"seed": "@image.99"})], named=["krea.cat"])
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        _fixed, missing, later = run(), run(), run()
+        assert (missing["seed"], missing["seed_fixed"]) == (500, False)
+        assert missing["note"] == "@image.99 was not made by a macro here, so a new seed was drawn."
+        assert later["seed"] == 1234
+
+    def test_a_thread_that_cannot_keep_it_still_runs_at_it(self, key, monkeypatch, drawn, caplog):
+        Forge(monkeypatch)
+        macro("krea.cat", sheet=SHEET)
+
+        def broken(*_args):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(mc_plus, "fix_seed", broken)
+        made(key, [call("krea.cat", settings={"seed": "1234"})], named=["krea.cat"])
+        with caplog.at_level(logging.WARNING, logger="model_chain"):
+            assert run()["seed"] == 1234
+        assert "could not keep the seed a call fixed for @krea.cat" in caplog.text
+
+    def test_update_saves_the_seed_the_thread_fixed_or_its_new_one_each_run(self, key, monkeypatch, drawn):
+        Forge(monkeypatch)
+        macro("krea.photo", sheet=SHEET)
+        made(key, [call("krea.photo", settings={"seed": "1234"})], named=["krea.photo"])
+        made(key, [call("krea.photo")], named=["krea.photo"])
+        run(), run()
+
+        def last(macro_id):
+            return jobs.last_run(key, macro_id)
+
+        loras.save_last_run(key, "krea.photo", [you("x")], last_run=last)
+        assert macros.get("krea.photo")["saved"] == {"seed": 1234}
+        made(key, [call("krea.photo", settings={"seed": "new"})], named=["krea.photo"])
+        made(key, [call("krea.photo")], named=["krea.photo"])
+        run(), run()
+        assert loras.save_last_run(key, "krea.photo", [you("x")], last_run=last)["said"] == (
+            "@krea.photo keeps a new seed each run and no LoRAs now.")
+        assert macros.get("krea.photo")["saved"] == {"seed": -1}
+
+    def test_the_model_is_told_how_and_the_seed_its_thread_has(self, key):
+        record = macro("krea.cat", sheet=SHEET, guide="Describe the cat.")
+        note = mc_plus.plus_note(key)
+        assert ('seed="same" fixes the seed the macro last used here, seed="@image.N" the seed that '
+                "picture was made with, and a number that number. A fixed seed stays for every later "
+                'run of that macro in this conversation, until a call gives seed="new"') in note
+        # Its settings, as they go with a message that names it, say the thread's seed.
+        assert "seed=a new one each run" in mc_plus.settings_lines(record, key)[0]
+        mc_plus.fix_seed(key, record["id"], 1234)
+        assert "seed=1234 (fixed in this conversation)" in mc_plus.settings_lines(record, key)[0]
+        found = mc_plus.decide(key, [message("user", "@krea.cat a cat")], "send")
+        assert "seed=1234 (fixed in this conversation)" in found["guides"]
+        mc_plus.fix_seed(key, record["id"], -1)
+        assert "seed=a new one each run" in mc_plus.settings_lines(record, key)[0]
+        # Unticked, its seed is the macro's own, whatever the thread fixed.
+        mc_plus.fix_seed(key, record["id"], 1234)
+        macros.update(record["id"], {"editable": ["size", "seed", "steps"]})
+        assert "seed=1234 (fixed in this conversation)" in mc_plus.settings_lines(macros.get("krea.cat"), key)[0]
+        macros.update(record["id"], {"editable": ["size", "steps"]})
+        assert mc_plus._fixed_here(key, macros.get("krea.cat")) is None
+        # Without a thread, the macro's own way.
+        assert mc_plus._fixed_here(None, macros.get("krea.cat")) is None
+
+    def test_a_fixed_seed_the_file_garbles_is_none(self, key):
+        found = json.loads(mc_plus.path().read_text())
+        found["threads"]["Ada/t1"]["fixed_seeds"] = {"a": True, "b": -5, "c": "12", "d": 7, "e": -1, "f": 0}
+        mc_plus.path().write_text(json.dumps(found))
+        assert [mc_plus.fixed_seed(key, name) for name in "abcdef"] == [None, None, None, 7, -1, 0]
+        found["threads"]["Ada/t1"]["fixed_seeds"] = ["d"]
+        mc_plus.path().write_text(json.dumps(found))
+        assert mc_plus.fixed_seed(key, "d") is None
+        # A call fixing one over it writes the thread's fixed seeds again.
+        mc_plus.fix_seed(key, "d", 4)
+        assert mc_plus.fixed_seed(key, "d") == 4
+        # A thread nothing was written for has none.
+        assert mc_plus.fixed_seed(Key(character="Ada", thread_id="t5"), "d") is None
+        mc_plus.fix_seed(Key(character="Ada", thread_id="t5"), "d", 3)
+        assert mc_plus.fixed_seed(Key(character="Ada", thread_id="t5"), "d") == 3

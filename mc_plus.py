@@ -289,6 +289,37 @@ def clear_loras(key, macro_id: str, marker: dict) -> None:
         _write(data)
 
 
+def fixed_seed(key, macro_id) -> int | None:
+    """The seed a call fixed for ``macro_id`` in ``key``'s thread, which every later run
+    of that macro there uses (2026-12-12: "lets give llm the ability to fix or set a seed
+    instead if random"): a number, -1 where a call asked for a new one each run again, or
+    None where no call has said, and the macro's own way stands
+    (:func:`mc_plus_macros.seed_of`)."""
+    with _lock:
+        found = _read()["threads"].get(thread_key(key.character, key.thread_id)) or {}
+    seeds = found.get("fixed_seeds") if isinstance(found.get("fixed_seeds"), dict) else {}
+    value = seeds.get(str(macro_id))
+    if isinstance(value, bool) or not isinstance(value, int) or value < -1:
+        return None
+    return value
+
+
+def fix_seed(key, macro_id, seed: int) -> None:
+    """Keep ``seed`` for every later run of ``macro_id`` in the thread: a number, or -1
+    for a new one each run. Kept with the thread's switches, so a branch carries it and a
+    delete takes it away."""
+    seed = int(seed)
+    with _lock:
+        data = _read()
+        name = thread_key(key.character, key.thread_id)
+        found = data["threads"].get(name) or _blank()
+        seeds = found.get("fixed_seeds") if isinstance(found.get("fixed_seeds"), dict) else {}
+        seeds[str(macro_id)] = seed
+        found["fixed_seeds"] = seeds
+        data["threads"][name] = found
+        _write(data)
+
+
 def adopt(key, text, *, asked: bool = False) -> bool:
     """Make a thread Conversation+ when its message asks for it; whether it is one now.
 
@@ -1169,11 +1200,15 @@ def plus_note(key) -> str:
             "wider or taller, a shape such as 16:9 or portrait -- from the size the macro made "
             "last here, which its result line says.")
     if any("seed" in settable_keys(record) for record in catalog):
+        # 2026-12-12: "lets give llm the ability to fix or set a seed instead if random" --
+        # a seed a call gives is fixed for that macro here until a call says new again.
         lines.append(
-            "Each run draws a new seed unless the call gives one: seed=\"same\" keeps the seed "
+            "Each run draws a new seed until a call fixes one: seed=\"same\" fixes the seed "
             "the macro last used here, seed=\"@image.N\" the seed that picture was made with, "
-            "seed=\"new\" a new one, or a number. Give one only when the user wants to keep "
-            "a picture's look.")
+            "and a number that number. A fixed seed stays for every later run of that macro in "
+            "this conversation, until a call gives seed=\"new\": a new one each run again. Fix "
+            "one when the user wants to keep a picture's look or names a seed, and give "
+            "seed=\"new\" when they want something different again.")
     if not ticked:
         lines.append("A macro runs at the settings it was saved with: a call carries its name, "
                      "its prompt and its pictures, and nothing else.")
@@ -1218,14 +1253,19 @@ def plus_note(key) -> str:
     return "\n".join(lines)
 
 
-def setting_value(record: dict, row: dict) -> str:
-    """A setting's value as the model is told it: as a call would write it."""
+def setting_value(record: dict, row: dict, key=None) -> str:
+    """A setting's value as the model is told it: as a call would write it. A seed is
+    the one the runs in ``key``'s thread use: the one a call fixed there, else the
+    macro's own."""
     import mc_plus_macros
 
     value = (record.get("saved") or {}).get(row["key"], row.get("value"))
     if row["key"] == "seed":
+        here = _fixed_here(key, record)
+        if here is not None:
+            return "a new one each run" if here < 0 else f"{here} (fixed in this conversation)"
         fixed = mc_plus_macros.seed_of(record)
-        return "a new one each run" if fixed is None else f"{fixed} (kept)"
+        return "a new one each run" if fixed is None else f"{fixed} (fixed)"
     if row["key"] == "size" and isinstance(record.get("size"), dict):
         value = f"{record['size']['width']}x{record['size']['height']}"
     if isinstance(value, bool):
@@ -1235,18 +1275,34 @@ def setting_value(record: dict, row: dict) -> str:
     return '"' + " ".join(str(value).split())[:120] + '"' if isinstance(value, str) else str(value)
 
 
-def settings_lines(record: dict) -> list:
+def _fixed_here(key, record: dict) -> int | None:
+    """The seed ``key``'s thread fixed for ``record`` (:func:`fixed_seed`), where its
+    Seed is ticked: an unticked Seed is the macro's own, whatever a call fixed before."""
+    import mc_plus_macros
+
+    if "seed" not in mc_plus_macros.allowed_keys(record):
+        return None
+    try:
+        return fixed_seed(key, record.get("id"))
+    except Exception:
+        # No thread (a guide read without one), or a file that cannot be read: none fixed.
+        logger.debug("Model Chain: could not read a thread's fixed seed", exc_info=True)
+        return None
+
+
+def settings_lines(record: dict, key=None) -> list:
     """What the model is told of a macro's settings when it is used: the ones it may
-    change, with their values now, and how to change one."""
+    change, with their values now -- its seed as ``key``'s thread has it -- and how to
+    change one."""
     import mc_plus_size
 
     rows = {row["key"]: row for row in record.get("sheet") or []}
     shown = []
-    for key in settable_keys(record):
-        row = rows.get(key)
+    for setting in settable_keys(record):
+        row = rows.get(setting)
         if row is None:
             continue
-        said = f"{key}={setting_value(record, row)}"
+        said = f"{setting}={setting_value(record, row, key)}"
         if row.get("hint"):
             said += f" ({row['hint']})"
         if row.get("type") == "choice":
@@ -1262,16 +1318,17 @@ def settings_lines(record: dict) -> list:
     return lines
 
 
-def guide_block(record: dict, settings: bool = True) -> str:
+def guide_block(record: dict, settings: bool = True, key=None) -> str:
     """A macro's guide, as it goes with your message for one request: and, with
-    ``settings``, the settings it lets the model change (:func:`settings_lines`)."""
+    ``settings``, the settings it lets the model change (:func:`settings_lines`), as
+    ``key``'s thread has them."""
     import mc_plus_macros
 
     kind = mc_plus_macros.KIND_LABELS[record["kind"]].lower()
     family = mc_plus_macros.FAMILIES[record["family"]]
     lines = [f"[How to prompt @{record['name']} ({family}, {kind})]", record["guide"].strip()]
     if settings:
-        lines += settings_lines(record)
+        lines += settings_lines(record, key)
     lines.append(f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
     return "\n".join(line for line in lines if line)
 
@@ -1460,7 +1517,7 @@ def decide(key, history, target_kind: str) -> dict:
             lines.append(f'<macro name="{record["name"]}"{given}/>')
         found["canned"] = "\n".join(lines)
         return found
-    found["guides"] = "\n\n".join(guide_block(record) for record in records
+    found["guides"] = "\n\n".join(guide_block(record, key=key) for record in records
                                   if record["prompt"]["mode"] != mc_plus_macros.FIXED)
     return found
 
@@ -1707,6 +1764,9 @@ def run_words(job: dict) -> str:
     if seeds:
         low, high = min(seeds), max(seeds)
         said += f", seed {low}" if low == high else f", seeds {low} to {high}"
+        # A fixed seed is the next run's too, until a call gives seed="new".
+        if job.get("seed_fixed"):
+            said += " (fixed)"
     return said
 
 
