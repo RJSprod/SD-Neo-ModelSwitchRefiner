@@ -991,39 +991,86 @@
         });
     }
 
-    // Forge's LoRAs: asked for when the list needs them and has not asked for a while, so
-    // a LoRA put in Forge's folder is offered soon after (the server looks again).
-    const loraFiles = {loras: [], fallback: 0.5, at: 0, loading: null, failed: ""};
+    // Forge's LoRAs that the macros the message being written goes to can load (2026-12-12:
+    // "I should only see lora for the model i am using via last macro, or last temp macro,
+    // or temp macro being planned. The list should only populate compatible lora!"):
+    // asked for with the message (mc_plus_loras.offered), again when the macros and objects
+    // it names change (`key`), and a while after, so a LoRA put in Forge's folder is
+    // offered soon after (the server looks again).
+    const loraFiles = {loras: [], fallback: 0.5, at: 0, loading: null, failed: "",
+                       key: null, asking: null, note: "", for: []};
 
-    function loadLoras() {
-        if (loraFiles.loading) return loraFiles.loading;
-        loraFiles.loading = api("/loras", {deadline: 30000}).then((found) => {
+    /** What decides which LoRAs are offered: the thread, the macros and objects the
+     *  message names and the uploads it carries -- never the LoRA being typed or a
+     *  strength. */
+    function loraKeyOf(view, text, tokens) {
+        const selection = (view && view.selection) || {};
+        const named = (String(text || "").match(/@[^\s@]+/g) || [])
+            .filter((word) => !/^@forge\.lora/i.test(word) && !/^@[+-]?\.?\d/.test(word))
+            .join(" ").toLowerCase();
+        return keyOf(selection.character, selection.thread) + "\u0000" + named + "\u0000"
+            + (tokens || []).join(" ");
+    }
+
+    function loadLoras(view, text, tokens) {
+        const selection = (view && view.selection) || {};
+        const key = loraKeyOf(view, text, tokens);
+        if (loraFiles.loading && loraFiles.asking === key) return loraFiles.loading;
+        loraFiles.asking = key;
+        const asked = api("/loras", {json: {character: selection.character || "",
+                                            thread: selection.thread || "",
+                                            text: String(text || ""), tokens: tokens || []},
+                                     deadline: 30000}).then((found) => {
+            if (loraFiles.asking !== key) return loraFiles;
             loraFiles.loras = (Array.isArray(found && found.loras) ? found.loras : [])
                 .filter((one) => one && one.name)
                 .map((one) => ({name: String(one.name), folder: String(one.folder || ""),
                                 weight: one.weight === null || one.weight === undefined ? null : Number(one.weight),
                                 family: String(one.family || ""), url: String(one.url || "")}));
+            loraFiles.for = (Array.isArray(found && found.for) ? found.for : [])
+                .filter((one) => one && one.name).map((one) => String(one.name));
+            loraFiles.note = String((found && found.note) || "");
             const fallback = Number(found && found.default);
             if (isFinite(fallback)) loraFiles.fallback = fallback;
             loraFiles.failed = "";
+            loraFiles.key = key;
             loraFiles.at = Date.now();
             return loraFiles;
         }).catch((error) => {
-            loraFiles.failed = failure(error, "Forge's LoRAs could not be listed.");
-            loraFiles.at = Date.now();
+            if (loraFiles.asking === key) {
+                loraFiles.failed = failure(error, "Forge's LoRAs could not be listed.");
+                loraFiles.loras = [];
+                loraFiles.key = key;
+                loraFiles.at = Date.now();
+            }
             return loraFiles;
         }).finally(() => {
-            loraFiles.loading = null;
+            if (loraFiles.loading === asked) loraFiles.loading = null;
         });
-        return loraFiles.loading;
+        loraFiles.loading = asked;
+        return asked;
+    }
+
+    /** The LoRAs offered for the message as it is now: none while they are asked for
+     *  again for other macros. */
+    function lorasFor(key) {
+        return loraFiles.key === key ? loraFiles.loras : [];
     }
 
     /** What the list says when no LoRA is offered: it is still being asked for, it could
-     *  not be, Forge has none, or none holds what was typed. Nothing to choose. */
-    function loraNote() {
-        if (!loraFiles.at) return {name: "", kind: "note", label: "Listing Forge's LoRAs…"};
+     *  not be, there is no Forge macro for one to go to, none of Forge's loads on the
+     *  macros it goes to, or none holds what was typed. Nothing to choose. */
+    function loraNote(key) {
+        if (!loraFiles.at || loraFiles.key !== key) {
+            return {name: "", kind: "note", label: "Listing Forge's LoRAs…"};
+        }
         if (loraFiles.failed) return {name: "", kind: "note", label: loraFiles.failed};
-        if (!loraFiles.loras.length) return {name: "", kind: "note", label: "Forge has no LoRAs"};
+        if (loraFiles.note) return {name: "", kind: "note", label: loraFiles.note};
+        if (!loraFiles.loras.length) {
+            const names = loraFiles.for.map((name) => "@" + name);
+            return {name: "", kind: "note", label: names.length
+                ? "Forge has no LoRA " + names.join(" or ") + " can load" : "Forge has no LoRAs"};
+        }
         return {name: "", kind: "note", label: "No LoRA's name holds that"};
     }
 
@@ -1032,11 +1079,11 @@
      *  added at unless you type another -- its card's Preferred weight, else the default
      *  ("Lets go with lora preferred"). `found` is LORA_BEFORE's match; null where the
      *  LoRA's name ended a sentence, which no strength follows. */
-    function strengthRow(found) {
+    function strengthRow(found, loras) {
         if (!found || (found[3] && /[.,;:!?)\]}'*`]$/.test(found[3]))) return null;
         const name = String(found[1] ? found[1] + (found[2] || "") : found[3]).toLowerCase();
-        const lora = loraFiles.loras.find((one) => one.name.toLowerCase() === name)
-            || loraFiles.loras.find((one) => one.name.toLowerCase().replace(/\.[A-Za-z0-9]{1,16}$/, "") === name)
+        const lora = (loras || []).find((one) => one.name.toLowerCase() === name)
+            || (loras || []).find((one) => one.name.toLowerCase().replace(/\.[A-Za-z0-9]{1,16}$/, "") === name)
             || null;
         const own = !!lora && lora.weight !== null && isFinite(lora.weight);
         const weight = own ? lora.weight : loraFiles.fallback;
@@ -4002,6 +4049,12 @@
             // The thread Ask about this was pressed on: `{character, thread, title}`,
             // where Back puts the room (`leaveLearn`).
             this.learnBack = null;
+            // The tokens Learn runs the model at, and the model's own, as opening it
+            // said: `{own, model}` (mc_plus_learn.context_for).
+            this.learnContext = null;
+            // Whether the room was on Learn's conversation when last drawn: leaving it,
+            // however it is left, closes Learn on the server (`closeLearn`).
+            this.wasLearning = false;
             // Stop pressed while the model writes, until it has stopped: `{key, send,
             // timer}`, `send` when what the box holds goes after it (`afterStop`).
             this.stopAsked = null;
@@ -4185,6 +4238,8 @@
             this.tell("Opening Learn with " + character + "…", "info");
             return api("/learn", {json: {character}}).then((found) => {
                 this.learnBack = {character, thread, title};
+                this.learnContext = {own: Number((found && found.context) || 0),
+                                     model: Number((found && found.model_context) || 0)};
                 // The store's selection is Learn's as select is asked, so the bank
                 // leaves it alone from the first redraw (`keepToBank`).
                 return Promise.resolve(store.select(character, String((found && found.thread_id) || LEARN_ID)))
@@ -4216,6 +4271,14 @@
             if (!store || !character) return Promise.resolve(false);
             return Promise.resolve(store.select(character, back ? back.thread : "")).catch(() => null)
                 .then(() => true);
+        };
+
+        /** Learn's conversation was left -- Back, another thread or character, the page
+         *  put away: the model's start of its own for it is stopped on the server, and
+         *  nothing of it is kept; its thread stays (mc_plus_learn.close). Sent as the page
+         *  goes too (`keepalive`), and nothing waits for its answer. */
+        Plus.prototype.closeLearn = function () {
+            return api("/learn/close", {json: {}, keepalive: true}).catch(() => null);
         };
 
         /** Start over: every message of Learn's conversation deleted, on a second press,
@@ -4262,6 +4325,8 @@
         Plus.prototype.renderLearn = function (view) {
             const nodes = this.nodes;
             const learning = this.inLearn(view);
+            if (this.wasLearning && !learning) this.closeLearn();
+            this.wasLearning = learning;
             const character = String((view.selection && view.selection.character) || "");
             nodes.shell.classList.toggle("learning", learning);
             nodes.learnbar.hidden = !learning;
@@ -4278,7 +4343,11 @@
             const back = this.learnBack;
             const label = "\u2039 Back to " + (back && back.title ? back.title : "your thread");
             if (nodes.learnBack.textContent !== label) nodes.learnBack.textContent = label;
-            const said = character + " answers from Conversation+'s detailed guide. Nothing is made here.";
+            const sizes = this.learnContext || {};
+            const said = character + " answers from Conversation+'s detailed guide. Nothing is made here."
+                + (sizes.own ? " Learn runs the model at " + Number(sizes.own).toLocaleString("en-US")
+                   + " tokens" + (sizes.model ? "; your threads keep "
+                                  + Number(sizes.model).toLocaleString("en-US") : "") + "." : "");
             if (nodes.learnText.textContent !== said) nodes.learnText.textContent = said;
             const busy = !!(view.operation && !view.operation.terminal);
             const messages = (view.conversation && view.conversation.messages) || [];
@@ -4609,6 +4678,10 @@
             this.on(nodes.gallery, "click", () => openGallery(this));
             this.on(nodes.bannerLearn, "click", () => openLearn(this));
             this.on(nodes.learnBack, "click", () => this.leaveLearn());
+            // A page put away on Learn's conversation closes it too.
+            this.on(window, "pagehide", () => {
+                if (this.inLearn()) this.closeLearn();
+            });
             this.on(nodes.learnStart, "click", () => this.startOver(nodes.learnStart));
             this.on(nodes.ask, "change", () => this.setThread({ask_first: nodes.ask.checked}));
             this.on(nodes.bbox, "change", () => this.setThread({bbox: nodes.bbox.checked}));
@@ -5301,6 +5374,16 @@
 
         // -- the @ list -------------------------------------------------------------------- //
 
+        /** The tokens of the message's uploads that have arrived: what an
+         *  @object.info.attach of one of them is read from, for the LoRAs it can load. */
+        Plus.prototype.uploadTokens = function () {
+            const store = this.store();
+            if (!store || typeof store.draft !== "function" || !this.view) return [];
+            const draft = store.draft(draftKeyOf(this.view));
+            return draft ? attachedTo(draft).filter((one) => one && one.state === "ready" && one.token)
+                .map((one) => String(one.token)) : [];
+        };
+
         Plus.prototype.updateAt = function () {
             const input = this.nodes.input;
             if (!input) return;
@@ -5324,16 +5407,23 @@
                 return;
             }
             if (!catalog.at) loadCatalog(false).then(() => this.updateAt()).catch(() => null);
+            // Forge's LoRAs the macros the message goes to can load: asked for with the
+            // message, its uploads among it, and again when what it names changes.
+            const loraKey = this.view ? loraKeyOf(this.view, input.value, this.uploadTokens()) : null;
+            const offered = lorasFor(loraKey);
             // An "@" typed after a LoRA gives it a strength: the strength it is added at
             // unless you type another is offered first.
-            const strength = found.query ? null : strengthRow(LORA_BEFORE.exec(input.value.slice(0, found.start)));
+            const before = found.query ? null : LORA_BEFORE.exec(input.value.slice(0, found.start));
+            const strength = strengthRow(before, offered);
             const loraing = found.query.indexOf(LORA_WORD + ".") === 0;
-            if ((loraing || strength) && Date.now() - loraFiles.at >= CATALOG_FRESH_MS) {
-                loadLoras().then(() => this.updateAt()).catch(() => null);
+            if ((loraing || before) && this.view
+                && (loraFiles.key !== loraKey || Date.now() - loraFiles.at >= CATALOG_FRESH_MS)) {
+                loadLoras(this.view, input.value, this.uploadTokens()).then(() => this.updateAt())
+                    .catch(() => null);
             }
             if (loraing) {
-                const loras = loraMatches(found.query, loraFiles.loras, loraFiles.fallback);
-                this.showAt(found, loras.length ? loras : [loraNote()]);
+                const loras = loraMatches(found.query, offered, loraFiles.fallback);
+                this.showAt(found, loras.length ? loras : [loraNote(loraKey)]);
                 return;
             }
             const wild = wildcardMatches(found.query, wildcardNames.names);

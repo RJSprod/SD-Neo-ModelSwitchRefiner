@@ -8,19 +8,24 @@ llama.cpp b13007 keeps such copies already, and nothing here makes it do so. Whe
 request starts on a slot holding a conversation it would mostly lose, the server copies
 that conversation's state -- its cache, its draft's, its checkpoints -- into system RAM
 (its prompt cache, ``--cache-ram``, 8192 MiB unless told otherwise) and brings back the
-copy the new request extends. So a question in Learn's conversation, and the user's own
-thread after it, each find their state in RAM rather than read their whole prompt again;
-and Learn's conversation is never written to disk (``mc_plus_learn``). What this module
-adds around it:
+copy the new request extends. So a conversation the user comes back to finds its state
+in RAM rather than reads its whole prompt again. What this module adds around it:
 
 SIZED. One conversation at a whole long context is larger than 8 GiB -- Qwen4's cache
 alone is 13.3 GB at a million tokens (docs/07 §54.2), and a copy carries its draft's
 cache and its checkpoints too -- and llama.cpp skips a copy larger than its limit. A
 start of a long required context (:data:`mc_llm_model_settings.SIDE_CACHE_FROM` and up)
-is given room for one conversation at its whole context and Learn's beside it
-(:func:`flags`), never less than llama.cpp's own 8192 MiB and never more than
-:data:`MOST_SHARE` of the machine's RAM. Every other start keeps llama.cpp's default
-and is given no flag. The limit is a ceiling the copies grow to, not memory taken.
+is given room for one conversation at its whole context (:func:`flags`), never less than
+llama.cpp's own 8192 MiB and never more than :data:`MOST_SHARE` of the machine's RAM.
+Every other start keeps llama.cpp's default and is given no flag. The limit is a ceiling
+the copies grow to, not memory taken.
+
+NOT LEARN'S. Until 2026-12-12 Learn's conversation (``mc_plus_learn``) ran on the model's
+own server and its copy was kept here beside the user's thread. Since then it runs on a
+start of its own, at its own context ("the token limit for that chat is different than
+the token limit for my normal conversation"), which is given no flag and is stopped when
+Learn closes, so nothing of it is kept ("let's not keep the cache around after it
+closes"): the model's own copies are sized for the user's own conversations alone.
 
 SAID. After every reply the log says how much of its prompt llama-server had already
 (``mc_llm_sessions._say_cached``) and, from the server's own log at the verbosity
@@ -45,8 +50,6 @@ LLAMA_DEFAULT_MIB = 8192
 """llama.cpp b13007's own limit (``common_params.cache_ram_mib``)."""
 MOST_SHARE = 1 / 6
 """The most of the machine's RAM the copies may be given room for."""
-LEARN_ROOM_TOKENS = 32_768
-"""Room beside a long conversation's copy for Learn's (its guide and a conversation)."""
 STATE_MARGIN = 1.25
 """A conversation's copy is more than its cache: its draft's cache and its
 checkpoints go with it (``server_prompt_cache::alloc``)."""
@@ -57,9 +60,8 @@ _STATE = re.compile(r"cache state:\s*(\d+)\s+prompts?,\s*([\d.]+)\s*MiB", re.IGN
 
 def wanted_mib(per_token_bytes: float, context: int, total_ram_bytes: int) -> int:
     """The limit a long context's copies are given, in MiB: one conversation at the
-    whole ``context`` and Learn's beside it, held between llama.cpp's default and
-    :data:`MOST_SHARE` of ``total_ram_bytes``; llama.cpp's default when either is
-    unknown."""
+    whole ``context``, held between llama.cpp's default and :data:`MOST_SHARE` of
+    ``total_ram_bytes``; llama.cpp's default when either is unknown."""
     try:
         per_token = float(per_token_bytes)
         tokens = int(context)
@@ -68,14 +70,17 @@ def wanted_mib(per_token_bytes: float, context: int, total_ram_bytes: int) -> in
         return LLAMA_DEFAULT_MIB
     if per_token <= 0 or tokens <= 0:
         return LLAMA_DEFAULT_MIB
-    wanted = per_token * STATE_MARGIN * (tokens + LEARN_ROOM_TOKENS) / _MIB
+    wanted = per_token * STATE_MARGIN * tokens / _MIB
     most = total * MOST_SHARE / _MIB
     return int(max(LLAMA_DEFAULT_MIB, min(wanted, most)))
 
 
 def flags(configuration, placement) -> list[str]:
     """``--cache-ram N`` for a long required context on a build that takes it; nothing
-    for any other start, which keeps llama.cpp's own limit."""
+    for any other start, which keeps llama.cpp's own limit -- Learn's own start among
+    them (``asked_context``), whose copies go with it when Learn closes."""
+    if getattr(configuration, "asked_context", 0):
+        return []
     try:
         import mc_llm_model_settings
 
@@ -124,5 +129,5 @@ def said(held) -> str:
     return f"{int(held) / 1e9:.1f} GB of conversations in system RAM"
 
 
-__all__ = ["FLAG", "LEARN_ROOM_TOKENS", "LLAMA_DEFAULT_MIB", "MOST_SHARE", "STATE_MARGIN", "flags",
+__all__ = ["FLAG", "LLAMA_DEFAULT_MIB", "MOST_SHARE", "STATE_MARGIN", "flags",
            "held_bytes", "said", "wanted_mib"]

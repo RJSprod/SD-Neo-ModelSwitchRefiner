@@ -55,10 +55,18 @@ def active_rules(page):
     An empty list is meaningful: it means *hide everything* (strict mode with
     nothing assigned to the active preset).
     """
+    return rules_for(mc_extra_networks_folders.current_preset(), page)
+
+
+def rules_for(preset, page):
+    """The rules the panel applies to ``page`` under the UI Preset ``preset``, read as
+    :func:`active_rules` reads them for the one Forge is on: what Conversation+'s
+    ``@forge.lora.`` list asks for the preset of the macro a LoRA goes to
+    (``mc_plus_loras.misfit``), whichever preset Forge is on."""
     if not opt(OPT_FILTER, True):
         return None
 
-    preset = mc_extra_networks_folders.current_preset()
+    preset = str(preset or "").strip()
     if not preset:
         return None
 

@@ -34,8 +34,10 @@ import mc_plus_macros as macros
 from mc_llm_conversation_store import Key
 from prompt_master.chat.history import Message
 
-# The two readers the autouse fixture stands in for, as the module has them.
+# The readers the autouse fixture stands in for, as the module has them.
 FROM_FOLDERS = loras._from_folders
+PANEL_RULES = loras._panel_rules
+HELD_BY_ANOTHER = loras._held_by_another_preset
 SETTINGS = {"tab": "txt2img", "frozen": {"values": [], "descriptors": []}, "checkpoint": "k.st"}
 WANGP_SETTINGS = {"snapshot": {"model_type": "ltx23"}, "target": {"model": "ltx23"}, "model": "ltx23"}
 
@@ -77,6 +79,8 @@ def data(tmp_path, monkeypatch, host):
     # LoRA Details' presets and library are their own tests': here they tell nothing.
     monkeypatch.setattr(loras, "_from_folders", lambda entry: "")
     monkeypatch.setattr(loras, "_from_library", lambda entry, stem: "")
+    monkeypatch.setattr(loras, "_panel_rules", lambda preset: None)
+    monkeypatch.setattr(loras, "_held_by_another_preset", lambda entry, preset: "")
     jobs.reset()
     yield tmp_path
     jobs.reset()
@@ -306,11 +310,16 @@ class TestForgesLoras:
         assert loras.family_of(entry, "realistic_eyes") == ""
         assert loras.family_of(entry, "realistic_eyes", deep=True) == "moss"
 
-    def test_one_that_cannot_be_told_loads_anywhere(self):
-        assert loras.compatible("", "moss") is True
-        assert loras.compatible("krea2", "krea2") is True
-        assert loras.compatible("krea2", "moss") is False
-        assert loras.compatible("other", "krea2") is False
+    def test_one_that_cannot_be_told_goes_anywhere(self, networks):
+        entry = loras.resolve("realistic_eyes", networks)[1]
+        assert loras.misfit(entry, "moss") == "" and loras.misfit(entry, "krea2") == ""
+
+    def test_one_whose_card_says_whose_it_is_goes_there_alone(self, networks):
+        entry = card(networks, "realism", **{"sd version": "krea"})
+        assert loras.misfit(entry, "krea2") == ""
+        assert loras.misfit(entry, "moss") == "its card's Preset is krea"
+        card(networks, "realism", **{"sd version": "xl"})
+        assert loras.misfit(entry, "krea2") == "its card's Preset is xl"
 
     def test_the_list_is_every_lora_by_name_with_nothing_of_a_path(self, networks, folder):
         card(networks, "realism", **{"preferred weight": 0.75, "sd version": "krea"})
@@ -404,10 +413,8 @@ class TestThePlanAtSend:
         with pytest.raises(loras.LoraRefused) as caught:
             loras.plan(key, "@moss.cat @forge.lora.realism.safetensors", named_records=[moss],
                        networks=networks)
-        said = str(caught.value)
-        assert said.startswith('"realism.safetensors" is a Krea 2 LoRA, and @moss.cat makes its '
-                               "pictures with ")
-        assert said.endswith("which cannot load it.")
+        assert str(caught.value) == ('"realism.safetensors" cannot go to @moss.cat, which makes '
+                                     "its pictures with MOSS-Image: its card's Preset is krea.")
 
     def test_of_two_macros_named_it_goes_to_the_one_that_loads_it(self, key, networks):
         card(networks, "moss_skin", **{"sd version": "moss"})
@@ -770,10 +777,12 @@ class TestKeptWithTheMessage:
 
 
 class TestTheList:
-    def test_a_name_with_a_space_is_whole_in_its_pictures_address(self, networks):
+    def test_a_name_with_a_space_is_whole_in_its_pictures_address(self, key, networks):
         import mc_plus_api as api
 
-        status, answer = api.loras({})
+        macro("krea.photo")
+        status, answer = api.loras({"character": "Ada", "thread": "t1",
+                                    "text": "@krea.photo @forge.lora."})
         assert status == 200
         found = {row["name"]: row["url"] for row in answer["loras"]}
         assert found["detail tweaker.safetensors"] == (

@@ -1158,7 +1158,8 @@ The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
 - A name with a space goes in quotes before its extension: `@forge.lora."photo real".safetensors`.
 - The strength is from -10 to 10: `@0.8`, `@-0.5`, or with spaces, `@forge.lora.detail.safetensors @ 0.8`. Without one, the LoRA's card's Preferred weight is used, else 0.5.
 - A message adds up to 12 LoRAs.
-- `@forge.lora.` lists Forge's LoRAs with their pictures, folders, the model each is for, and the strength it is added at. Typing more narrows it, as the extra networks' search does. The list shows up to 24 at a time.
+- `@forge.lora.` lists the LoRAs the macro it goes to can load, with their pictures, folders, the model each is for, and the strength it is added at. The macro is the one Send gives the LoRA (below): one the message names -- a macro of an object it names among them, as Send would make it -- else the pinned Forge macro, else the last Forge macro this thread ran. The list is asked for again when the macros or objects the message names change, never while a LoRA's name or its strength is typed. Typing more narrows it, as the extra networks' search does. The list shows up to 24 at a time.
+- Where the LoRA has no Forge macro to go to, the list says so in the words Send refuses with, and offers nothing.
 
 ### Which macro it goes to
 
@@ -1167,7 +1168,11 @@ The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
 - It stays for this thread until a message names the macro again. That message starts the macro's list again, with only its own LoRAs.
 - Every run of the macro in this thread uses it. The card says "LoRAs from this conversation: …".
 - The model reads a line in its place, such as "[LoRA realism.safetensors at -0.5, added to @krea.photo for this conversation]". It is told never to write a LoRA in a call or a prompt.
-- A LoRA for another model is refused. A LoRA's model is read from its card's SD version, the UI Preset folders that hold it, its metadata, LoRA Details' library and its tensors. A LoRA nothing names is let through.
+- A LoRA the macro cannot load is not listed, and is refused at Send. Whether it can is read as Forge's extra networks panel shows LoRAs under the macro's UI Preset -- krea for Krea 2, moss for MOSS-Image -- whichever preset Forge is on:
+  - its card's Preset, which you set in Forge, decides it either way;
+  - else the LoRA folders that preset shows (LoRA Details' folders for each UI Preset): a LoRA outside them is not this model's, and where the preset shows every folder, one kept only in another preset's folders is that preset's;
+  - else the model its file names: its metadata, and at Send also LoRA Details' library and its tensors.
+- A LoRA none of these speaks about is listed and goes, as the panel shows a card whose Preset is Unknown.
 
 ### When it is refused
 
@@ -1181,9 +1186,9 @@ MIN is -10 and MAX is 10.
 
 > A message adds at most <N> LoRAs.
 
-> <FILE> is <WHAT>, and @<NAME> makes its pictures with <FAMILY>, which cannot load it.
+> <FILE> cannot go to @<NAME>, which makes its pictures with <FAMILY>: <WHY>.
 
-WHAT says which model the LoRA is for, such as "a Krea 2 LoRA".
+WHY says how it was told, such as "its card's Preset is krea", "it is not in the LoRA folders the moss preset shows" or "it is a MOSS-Image LoRA".
 
 > @forge.lora adds a LoRA to a Forge macro, and @<NAME> makes its videos in WanGP: name a Krea 2 or MOSS-Image macro for it.
 
@@ -1352,7 +1357,9 @@ The model was already running, and the reply is about to start.
 
 > Loading <MODEL> onto <CARD>…
 
-The model is being started. This can take a minute.
+The model is being started. This can take a minute. In Learn's conversation it says the size Learn runs the model at too:
+
+> Loading <MODEL> onto <CARD> at <N> tokens…
 
 > Restoring this conversation's saved cache…
 
@@ -1479,9 +1486,11 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 > Learn's conversation does not branch. Ask again here instead.
 
-- A question is refused when this reference, your macros, the question and room for the answer do not fit the model's context:
+- Learn runs the model at a size of its own, on a start of its own: the smallest of the Setup's sizes (8,192 to 1,048,576 tokens) that holds this reference, your macros, the question, room for the answer and 16,384 tokens more, and never more than the model reads at all. Your threads and Conversation+ keep the model's own size, which Learn never changes. The bar under Learn's title says both, such as "Learn runs the model at 65,536 tokens; your threads keep 32,768."
+- When Learn is left -- **‹ Back to**, another thread or character, the page closed -- or after 15 minutes without a question, its start is stopped, and nothing of the conversation is kept in memory. Its messages stay. An answer still being written is finished first. The next question anywhere starts the model at the size it needs.
+- A question is refused only when the model cannot read this reference, your macros, the question and room for the answer at all:
 
-> Learn's guide and your question need about <N> tokens, and the model is running with <CONTEXT>. Give it a larger context in Setup, then ask again.
+> Learn's guide and your question need about <N> tokens, and this model reads at most <MOST>. Choose a model that reads more in Setup to ask Learn.
 
 - It runs only while LLM Studio's model is set to run on the NVIDIA card with the most memory, in Setup → **Run on**: on the user's machine the RTX 5090. Anywhere else **Ask about this** is greyed, and a question is refused at Send, before anything loads:
 
@@ -1489,7 +1498,7 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 > Learn runs only on an NVIDIA card, so it never loads anywhere slower, and LLM Studio has none to run on here.
 
-- It is never saved to disk. When you go back to your thread, the language model's server picks it up from the copy it keeps in system RAM, so neither conversation is read again whole.
+- It is never saved to disk, and nothing of it is kept once Learn is left. Your thread, when you go back to it, comes back from its own saved cache.
 
 ## Troubleshooting
 

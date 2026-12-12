@@ -36,8 +36,9 @@ STATE = ("srv        update:  - cache state: 2 prompts, 1234.500 MiB (limits: 81
 
 
 class TestTheRoomALongContextIsGiven:
-    def test_a_million_tokens_on_a_large_machine_is_one_conversation_and_learns(self):
-        wanted = QWEN4_PER_TOKEN * ram.STATE_MARGIN * (MILLION + ram.LEARN_ROOM_TOKENS) / MIB
+    def test_a_million_tokens_on_a_large_machine_is_one_conversation(self):
+        # Learn's beside it until 2026-12-12; Learn has a start of its own since.
+        wanted = QWEN4_PER_TOKEN * ram.STATE_MARGIN * MILLION / MIB
 
         assert ram.wanted_mib(QWEN4_PER_TOKEN, MILLION, 192 * GIB) == int(wanted)
         assert int(wanted) > ram.LLAMA_DEFAULT_MIB
@@ -91,6 +92,15 @@ class TestTheFlag:
 
         assert ram.flags(SimpleNamespace(model="m.gguf"), placed(shortest))[:1] == [ram.FLAG]
         assert ram.flags(SimpleNamespace(model="m.gguf"), placed(shortest - 1)) == []
+
+    def test_learns_own_start_is_given_nothing(self, build):
+        """Learn's conversation runs on a start of its own (2026-12-12) that is stopped
+        when Learn closes: it keeps llama.cpp's own limit, at any context."""
+        learns = SimpleNamespace(model="m.gguf", asked_context=MILLION)
+
+        assert ram.flags(learns, placed(MILLION)) == []
+        assert ram.flags(SimpleNamespace(model="m.gguf", asked_context=0),
+                         placed(MILLION))[:1] == [ram.FLAG]
 
     def test_a_build_that_does_not_list_it_is_given_nothing(self, build):
         build.clear()

@@ -200,6 +200,13 @@ class Config:
     manual install has none, which is what leaves the Settings page in charge
     of context and cache types exactly as it was before the catalogue existed.
     """
+    asked_context: int = 0
+    """A context a request asked for that is not the model's own, or 0: Learn's
+    conversation's (:mod:`mc_plus_learn`; 2026-12-12: "the token limit for that chat is
+    different than the token limit for my normal conversation and the conversation+
+    mode"). Set by :func:`sized` alone. Part of :func:`_identity`, so such a start is
+    always one of its own -- never the model's own start, even at the same number of
+    tokens -- and :meth:`Runtime.stop_asked` stops it when that conversation closes."""
 
     @property
     def profile_id(self) -> str:
@@ -424,6 +431,18 @@ def required(configuration: "Config | None") -> bool:
     """Whether ``configuration``'s context is required: never shrunk to fit.
     See :func:`mc_llm_model_settings.required`."""
     return mc_llm_model_settings.required(configuration)
+
+
+def sized(configuration: Config, context: int) -> Config:
+    """``configuration`` for a request that asks for ``context`` tokens of its own --
+    Learn's conversation (:mod:`mc_plus_learn`) -- rather than the model's own context:
+    that many tokens, required (never shrunk to fit), with :attr:`Config.asked_context`
+    set, so its start is one of its own. ``configuration`` itself for 0."""
+    context = int(context or 0)
+    if context <= 0:
+        return configuration
+    return _replaced(configuration, context_size=context, context_mode="fixed",
+                     asked_context=context)
 
 
 def _managed(state: dict) -> tuple:
@@ -1328,6 +1347,10 @@ IDLE_SLOTS_FLAG = "--no-cache-idle-slots"
 
 
 def _once(configuration: Config) -> int:
+    if getattr(configuration, "asked_context", 0):
+        # Learn's start asks for its own number, and leaves the model's one-time
+        # start ("Start once at N tokens") to the model's own next start.
+        return 0
     try:
         return mc_llm_model_settings.once(configuration.model) if configuration.model else 0
     except Exception:
@@ -1348,6 +1371,10 @@ def _wants_writers_room(configuration: Config, placement: mc_llm_context.Placeme
     wrote -- the opposite of what the pool is for.
     """
     if not required(configuration):
+        return False
+    if getattr(configuration, "asked_context", 0):
+        # A start of its own serves its own conversation alone: a writer asks for
+        # the model's own context, and so for the model's own start.
         return False
     if placement.context < mc_llm_model_settings.SIDE_CACHE_FROM:
         return False
@@ -5077,7 +5104,10 @@ def _identity(configuration: Config, projector=None) -> tuple:
             # compared beside it -- see :meth:`Runtime.client` and
             # :attr:`mc_llm_accel.Plan.identity` -- because ``auto`` resolves
             # against the catalogue and the binary rather than against this.
-            str(configuration.accelerator), str(configuration.memory_priority))
+            str(configuration.accelerator), str(configuration.memory_priority),
+            # A context a request asked for of its own (Learn's, :func:`sized`): its
+            # start is never the model's own start, and the model's own never its.
+            int(getattr(configuration, "asked_context", 0) or 0))
 
 
 def _offloaded_layers(placement: mc_llm_context.Placement, total: int) -> int:
@@ -5173,6 +5203,10 @@ class Report:
     this server holds were still counted as free by every later reading, and
     adding them back as well counted them twice: 22.7 + 18.5 GB on a 24 GB card.
     See :meth:`Runtime._counted`."""
+    asked_context: int = 0
+    """The context a request of its own asked this start for (Learn's,
+    :attr:`Config.asked_context`), or 0 for the model's own start: what
+    :meth:`Runtime.context_for` tells a request it runs at."""
 
 
 SYSTEM_RAM_MARGIN = 1.15
@@ -5607,7 +5641,11 @@ def _signature_of(configuration: Config, projector, placement,
             # --ctx-size are fixed when the process starts, so a server holding
             # one cache cannot be given three without being replaced.
             placement.slots,
-            plan.identity if plan is not None else ())
+            plan.identity if plan is not None else (),
+            # Learn's start is a process of its own even where its placement came
+            # out the same as the model's own: closing Learn stops it, and with it
+            # everything it holds of that conversation (:meth:`Runtime.stop_asked`).
+            int(getattr(configuration, "asked_context", 0) or 0))
 
 
 def _next_expert_floor(placement) -> int:
@@ -5764,6 +5802,16 @@ class Runtime:
         of the process's state, so a conversation's cache is only ever saved
         from, and restored into, a server that was started able to do it."""
         self.report = Report()
+        self._own_report = self.report
+        """The report of the model's own last start -- never of a start a request asked a
+        context of its own for (Learn's, :attr:`Report.asked_context`): what a request of
+        the model's own is told it runs at while Learn's server runs, and after it
+        stopped (:meth:`context_for`)."""
+        self._asked = 0
+        """The context of its own the running server was started for (Learn's), or 0 for
+        the model's own start. Set with the process by every start and every move to
+        system RAM (:meth:`_restart_in_system_ram`), and read only while a server runs
+        (:meth:`serves`, :meth:`stop_asked`)."""
         self.residency_key = residency_key or RESIDENCY_KEY
         """This server's line in the broker's register.
 
@@ -5892,7 +5940,7 @@ class Runtime:
     """What a start is waiting for right now, in a sentence; "" when nothing.
     Read by the status lines while :meth:`_wait_out_wangp` waits."""
 
-    def _wait_out_wangp(self, cancel=None) -> None:
+    def _wait_out_wangp(self, cancel=None, context: int = 0) -> None:
         """Wait while WanGP holds the room a long required context needs.
 
         :meth:`wangp_waits`, run to its end: what :meth:`client` does for a
@@ -5901,10 +5949,10 @@ class Runtime:
         the sentence on its status line, so this finds the room there unless
         WanGP took it back in the moment between.
         """
-        for _sentence in self.wangp_waits(cancel):
+        for _sentence in self.wangp_waits(cancel, context):
             pass
 
-    def wangp_waits(self, cancel=None):
+    def wangp_waits(self, cancel=None, context: int = 0):
         """Generator: the sentence to show, once a poll, while WanGP holds the room.
 
         Yields nothing at all when no wait is needed, so a caller can run it
@@ -5922,10 +5970,11 @@ class Runtime:
         has to stay for :data:`WANGP_SETTLE_SECONDS`, so a start does not land
         between two tasks of WanGP's queue. Polled every
         :data:`WANGP_POLL_SECONDS`, given up after :data:`WANGP_WAIT_SECONDS`
-        (the start then says why), ended at once by ``cancel``.
+        (the start then says why), ended at once by ``cancel``. ``context``: a context
+        of the request's own (Learn's, :func:`sized`), whose start is the one asked about.
         """
         try:
-            configuration = self.configuration()
+            configuration = sized(self.configuration(), context)
         except Exception:
             return
         if (not configuration.configured or not required(configuration)
@@ -5976,8 +6025,15 @@ class Runtime:
             self.waiting = ""
 
     def client(self, needs_vision: bool = False, reserve: int = 0, cancel=None,
-               image_reclaim: bool = True, needs_video: bool = False):
+               image_reclaim: bool = True, needs_video: bool = False, context: int = 0):
         """A client for a ready server, started or restarted as placement requires.
+
+        ``context`` is a context this request asks for of its own -- Learn's
+        conversation's (:mod:`mc_plus_learn`) -- rather than the model's own: the
+        server is started at that many tokens, required, as a start of its own
+        (:func:`sized`), so the model's own context is never changed for it and a
+        request of the model's own after it starts the model's own server again.
+        0, the default, is every other request, exactly as it always was.
 
         ``reserve`` is VRAM this request promises not to take: room for a
         workload the caller knows is coming. Krea Creative Mode is the caller
@@ -6065,10 +6121,10 @@ class Runtime:
         # leaves no room for waits here for WanGP to finish, and a wait of
         # minutes must not hold the lock every other question about this server
         # takes. See :meth:`_wait_out_wangp`.
-        self._wait_out_wangp(cancel)
+        self._wait_out_wangp(cancel, context)
 
         with self._lock:
-            configuration = self.configuration()
+            configuration = sized(self.configuration(), context)
             if not configuration.configured:
                 raise NotConfigured(
                     "No local model is configured yet. Choose a GGUF and a llama.cpp runtime "
@@ -6355,6 +6411,7 @@ class Runtime:
                                    "to the driver" if reclaimed else "")
 
             self._process, self._signature, self._placement = process, signature, placement
+            self._asked = int(getattr(configuration, "asked_context", 0) or 0)
             self._working = _Working(negotiated, launched, signature)
             if _once(configuration):
                 # Spent: the next start asks for the required context again.
@@ -7193,6 +7250,52 @@ class Runtime:
         with self._lock:
             return self._running
 
+    def serves(self, context: int = 0) -> bool:
+        """Whether the running server is the start a request asking for ``context`` of
+        its own would get: Learn's own start for Learn's (:func:`sized`), the model's
+        own for 0. What the status line asks before a reply, to say whether the model
+        is loaded again for it."""
+        with self._lock:
+            return self.running() and self._asked == max(int(context or 0), 0)
+
+    def context_for(self, asked: int = 0) -> int:
+        """The context a request runs at: ``asked`` tokens of its own (Learn's) or, for 0,
+        the model's own context.
+
+        What llama.cpp granted the last start made for it -- the last start, where that
+        was Learn's own at ``asked``; the model's own last start, kept apart
+        (``_own_report``), for 0 -- else what that start asked for; else ``asked`` itself,
+        or the configuration's context for the model's own. A request of the model's own
+        built while Learn's server runs, or after it stopped, is fitted to the model's own
+        context: fitted to Learn's larger one, it would not fit the start it gets."""
+        asked = max(int(asked or 0), 0)
+        report = self.report if asked else self._own_report
+        if asked and int(getattr(report, "asked_context", 0) or 0) != asked:
+            return asked
+        granted = report.offload.granted_context if report.offload else 0
+        if granted:
+            return int(granted)
+        if report.placement is not None:
+            return int(report.placement.context)
+        if asked:
+            return asked
+        try:
+            return int(self.configuration().context_size)
+        except Exception:
+            return int(config().context_size)
+
+    def stop_asked(self, reason: str) -> bool:
+        """Stop the running server when it is a start of its own (Learn's, :func:`sized`),
+        and say whether one was stopped. Everything that start held of its conversation
+        goes with the process -- its slots and llama-server's copies in system RAM, and
+        nothing of it was ever written to disk (``ChatRequest.saved``). The model's own
+        server is never stopped here."""
+        with self._lock:
+            if not self._running or not self._asked:
+                return False
+            self._stop_locked(reason)
+            return True
+
     def warm_client(self, needs_vision: bool = False, needs_video: bool = False):
         """A client for the server already up from the settings in force, or None.
 
@@ -7254,7 +7357,10 @@ class Runtime:
             model=Path(configuration.model).name if configuration.model else "",
             fits=negotiated.fits, offload=offload or Offload(),
             plan=plan or mc_llm_accel.Plan(), seen_bytes=int(seen),
+            asked_context=int(getattr(configuration, "asked_context", 0) or 0),
         )
+        if not self.report.asked_context:
+            self._own_report = self.report
         for text in notes:
             mc_broker.note(mc_broker.FAMILY_LLM, text)
 
@@ -7733,9 +7839,15 @@ class Runtime:
         if not configuration.configured:
             return 0
 
-        wanted = host_ram_demand(configuration,
-                                 (self._placement or mc_llm_context.Placement()).with_layers(
-                                     mc_llm_context.NO_LAYERS))
+        # The placement it is moved with is the one it runs with, read before the stop
+        # clears it with the rest of the process's state. Read after it, it was nothing,
+        # and every server moved here came back at a placement's default of 8,192 tokens,
+        # whatever it had run at: the model's own threads then sent prompts sized for its
+        # own context to a server that could not read them, and Learn's guide did not
+        # fit at all (found 2026-12-12, by the first check that let the stop run).
+        placement = (self._placement or mc_llm_context.Placement()).with_layers(
+            mc_llm_context.NO_LAYERS)
+        wanted = host_ram_demand(configuration, placement)
         if wanted > 0 and not mc_broker.host_ram_fits(wanted):
             admission = mc_broker.admit_host_ram(
                 wanted,
@@ -7758,13 +7870,17 @@ class Runtime:
         # take vision away from a conversation that is mid-picture, which
         # section 7 lists nowhere among the ways stickiness ends.
         projector = self._projector
+        # Read before the stop too: a start of its own (Learn's, :func:`sized`) is moved as
+        # itself, at its own size and still its own, so the model's own next request starts
+        # the model's own and Learn's close stops this one (:meth:`stop_asked`). Moved as
+        # the model's own, it answered the model's own threads at Learn's size and outlived
+        # Learn's close, holding the conversation that close is there to let go of.
+        asked = self._asked
         try:
             self._stop_locked("moving the LLM to system RAM")
             process = self._new_process()
             paths = mc_llm_paths.app_paths()
             paths.logs.mkdir(parents=True, exist_ok=True)
-            placement = (self._placement or mc_llm_context.Placement()).with_layers(
-                mc_llm_context.NO_LAYERS)
             process.start(configuration.runtime, configuration.model, projector,
                           configuration.gpu_index, configuration.device, placement.context,
                           paths.logs / "llama-server.log", gpu_layers=NO_OFFLOAD)
@@ -7790,12 +7906,13 @@ class Runtime:
             return 0
 
         self._process = process
+        self._asked = asked
         self._placement = placement
         self._projector = projector
         self._signature = (configuration.runtime, configuration.model, projector,
                            configuration.gpu_index, configuration.device,
                            placement.context, placement.gpu_layers)
-        self._identity = _identity(configuration, projector)
+        self._identity = _identity(sized(configuration, asked), projector)
         # A relocated placement is a new placement, so the boundary it was
         # reconciled against no longer describes anything (section 8.3).
         self._placed_for = None

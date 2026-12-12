@@ -227,8 +227,9 @@ class TestWhatTheGuideSays:
         # round 107 added ("a highly detailed guide that the LLM can read and a simple
         # one for me, the human": this is the simple one). And for round 108's Settings,
         # Stop and Learn's card (2026-12-10: "I don't want any of it to get lost"). And for
-        # round 109's sizes, seeds and the whole run .update saves.
-        assert len(GUIDE.split()) < 4200
+        # round 109's sizes, seeds and the whole run .update saves. And for round 112's
+        # Learn with room of its own and the @forge.lora list of what a macro can load.
+        assert len(GUIDE.split()) < 4400
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""
@@ -312,7 +313,9 @@ class TestLorasAttachmentsAndPaste:
         for words in ("`@forge.lora.`", "`@krea.photo @forge.lora.realism.safetensors @-0.5`",
                       '`@forge.lora."photo real".safetensors`', "from -10 to 10",
                       "card's Preferred weight, else 0.5", "until you name the macro again",
-                      "else the last Forge macro run", "A LoRA for another model is refused",
+                      "else the last Forge macro run", "A LoRA's model is its card's **Preset**",
+                      "for another model is not listed, and is refused",
+                      "### My LoRA is not in the @forge.lora list.",
                       "`@krea.photo.update` alone", "The status line says what was saved",
                       "`@object.info.attach.photo.png`", "never sends the picture again",
                       "**Paste** pictures or a video", "### My @forge.lora was refused.",
@@ -346,16 +349,20 @@ class TestLorasAttachmentsAndPaste:
         assert "16:9" in [label for label, _, _ in mc_plus_size.SHAPES]
 
     def test_it_says_how_to_talk_about_it(self):
-        """Learn's conversation (docs/28 §43): where it opens, what it is, how to leave it,
-        and what to do when a question does not fit -- in the refusal's own advice."""
+        """Learn's conversation (docs/28 §43, §56): where it opens, what it is, the room it
+        runs with and when that goes, how to leave it, and what to do when a question does
+        not fit -- in the refusal's own advice."""
         import mc_plus_learn
 
         for words in ("## Asking about Conversation+", "**Ask about this**, at the foot of this guide",
                       "knows your macros by name", "**‹ Back to** returns you to your thread",
                       "**Start over** empties that chat", "### The Learn chat says my question does not fit.",
-                      "Give the model a larger context in LLM Studio → **Setup**"):
+                      "loads the model with room of its own for the guide; your threads keep theirs",
+                      "Leaving it frees that room", "or 15 minutes without a question",
+                      "The chat itself is kept", "Choose one that reads more in LLM Studio → **Setup**"):
             assert words in FLAT, words
-        assert "Give it a larger context in Setup" in mc_plus_learn.refusal_for_fit(2, 1)
+        assert mc_plus_learn.IDLE_SECONDS == 15 * 60
+        assert "Choose a model that reads more in Setup" in mc_plus_learn.refusal_for_fit(40_000, 32_768)
 
     def test_what_it_says_a_paste_and_an_update_do_is_what_they_do(self):
         shell = decoded(ROOT / "javascript" / "forge_assistant.js")

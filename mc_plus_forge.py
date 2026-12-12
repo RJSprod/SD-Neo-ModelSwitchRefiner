@@ -398,6 +398,38 @@ def _default(component):
 
 PREPROCESSED = ("Dropdown", "Radio", "Slider", "Number", "Checkbox", "CheckboxGroup", "Textbox")
 
+AS_SENT_DEPTH = 8
+"""How deep :func:`as_sent` reads into lists, tuples and dictionaries."""
+
+
+def as_sent(value, depth: int = 0):
+    """``value`` as a page hands it to Generate: a whole number held as a float --
+    ``8.0`` -- comes as an int, ``8``.
+
+    A page's values travel to Forge as JSON, and a browser writes the number 8.0 as
+    ``8``, which Python reads back as an int: every whole number Generate is handed from
+    its button is an int, and Forge counts on it -- its schedulers step through
+    ``range(steps)`` and ``numpy.linspace(..., steps)``. Forge's own paste
+    (``infotext_utils._parse_info``) gives every int control a float -- ``Steps: 8``
+    becomes ``float("8")`` -- for the browser to send back whole, and Gradio 4.40's
+    Slider hands its value on as it came. So a macro made of a picture's settings
+    (:func:`frozen_from`, ``@object.info``) held ``8.0``, and Forge's run of it failed:
+    "TypeError: 'float' object cannot be interpreted as an integer" (2026-12-12, the
+    user's first run of one). Plain lists, tuples and dictionaries are read through;
+    anything else -- a picture, a string, a bool -- is handed on as it is."""
+    if isinstance(value, float):
+        # Never true of inf or nan, which JSON has no number for.
+        return int(value) if value.is_integer() else value
+    if depth >= AS_SENT_DEPTH:
+        return value
+    if type(value) is list:
+        return [as_sent(item, depth + 1) for item in value]
+    if type(value) is tuple:
+        return tuple(as_sent(item, depth + 1) for item in value)
+    if type(value) is dict:
+        return {key: as_sent(item, depth + 1) for key, item in value.items()}
+    return value
+
 
 def _pasted(component, key, params: dict):
     """What Send to txt2img puts in ``component`` for ``params`` -- Forge's own
@@ -456,10 +488,13 @@ def frozen_from(tab: str, params: dict) -> dict:
             continue
     values = []
     for component in inputs:
-        value = _default(component)
+        # As the page would send it, so the macro runs as Send to txt2img and Generate
+        # would have run it: whole numbers as ints (:func:`as_sent`).
+        value = as_sent(_default(component))
         if id(component) in keys:
             pasted = _pasted(component, keys[id(component)], params)
             if pasted is not SKIP and not _skipped(pasted):
+                pasted = as_sent(pasted)
                 try:
                     value = component.preprocess(pasted) if type(component).__name__ in PREPROCESSED \
                         else pasted
@@ -1281,6 +1316,12 @@ class Stopped(RuntimeError):
     """The job was stopped before Forge began it."""
 
 
+class Failed(RuntimeError):
+    """A run Forge's own main thread did not finish: its words alone, as Forge keeps them
+    (``modules_forge.main_thread.last_exception``, "TypeError: ..."). Forge printed the
+    traceback to its own console, and keeps nothing more of it."""
+
+
 def run(tab: str, args: list, id_task: str, stop=None, settings: dict | None = None,
         wanted: int = 1) -> list:
     """Generate on ``tab`` with ``args``, as the button would. Returns the pictures.
@@ -1320,7 +1361,9 @@ def run(tab: str, args: list, id_task: str, stop=None, settings: dict | None = N
             # Forge's: :func:`interrupt` could not have known it was ours.
             if stop is not None and stop.is_set():
                 shared.state.interrupt()
-            result = function(id_task, _Request(), *args[1:])
+            # As the button would hand them over (:func:`as_sent`): a macro kept before
+            # its values were taken that way runs too.
+            result = function(id_task, _Request(), *as_sent(list(args[1:])))
             progress.record_results(id_task, result)
         finally:
             _for_run.update(task="", settings={})
@@ -1331,7 +1374,7 @@ def run(tab: str, args: list, id_task: str, stop=None, settings: dict | None = N
             _settled(shared.state)
     if result is None:
         said = getattr(main_thread, "last_exception", None)
-        raise RuntimeError(str(said or "Forge did not finish the picture."))
+        raise Failed(str(said or "Forge did not finish the picture."))
     pictures = made_pictures(result, wanted)
     if not pictures:
         if getattr(shared.opts, "do_not_show_images", False):

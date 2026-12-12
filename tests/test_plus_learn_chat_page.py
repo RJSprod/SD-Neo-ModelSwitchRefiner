@@ -33,21 +33,41 @@ ASKED = [{"index": 0, "role": "user", "text": "What is a macro?"},
          {"index": 3, "role": "assistant", "text": "It waits for Run."}]
 
 
-def serve_learn(page, refusal=""):
+def serve_learn(page, refusal="", context=0, model_context=0):
     """``POST /plus/learn`` answered as the route answers it, or refused with ``refusal``;
-    and the two threads the store reads."""
-    page.evaluate("""([learn, cats, refusal]) => {
+    ``POST /plus/learn/close`` as it answers with nothing being written; and the two
+    threads the store reads. Each close is counted in ``calls`` with whether it was sent
+    to outlive the page (``keepalive``)."""
+    page.evaluate("""([learn, cats, refusal, context, modelContext]) => {
         window.threads = Object.assign({}, window.threads, {".learn": learn, t1: cats});
         const serve = window.serve;
         window.serve = (method, path, body) => {
             if (path === "/plus/learn" && method === "POST") {
                 return refusal ? new Error(refusal)
                     : {ok: true, character: body.character, thread_id: ".learn", title: "Learn",
-                       created: true};
+                       created: true, context: context, model_context: modelContext};
+            }
+            if (path === "/plus/learn/close" && method === "POST") {
+                return {ok: true, stopped: true, when: "now"};
             }
             return serve(method, path, body);
         };
-    }""", [LEARN, CATS, refusal])
+        if (!window.fake.closesCounted) {
+            const request = window.fake.request.bind(window.fake);
+            window.fake.request = (path, options) => {
+                if (path === "/plus/learn/close") {
+                    calls.push(["close", !!(options && options.keepalive)]);
+                }
+                return request(path, options);
+            };
+            window.fake.closesCounted = true;
+        }
+    }""", [LEARN, CATS, refusal, context, model_context])
+
+
+def closes(page):
+    """Each close of Learn the page sent: whether it was sent to outlive the page."""
+    return page.evaluate("calls.filter((c) => c[0] === 'close').map((c) => c[1])")
 
 
 def ask(page):
@@ -58,9 +78,9 @@ def ask(page):
     settle(page, 150)
 
 
-def in_learn(page, messages=None):
+def in_learn(page, messages=None, **contexts):
     serve_guide(page, SMALL)
-    serve_learn(page)
+    serve_learn(page, **contexts)
     if messages is not None:
         page.evaluate("(rows) => { window.threads['.learn'].messages = rows; }", messages)
     page.evaluate("openPlus()")
@@ -195,6 +215,89 @@ def test_with_nothing_remembered_back_leaves_it_to_the_room(page):
 
     assert selects(page)[:2] == [["Ada", ""], ["Ada", "t1"]]
     assert drawn(page)["learnbar"] is False
+
+
+# ------------------------------------------------------------ closing Learn --
+# 2026-12-12: "we can keep the history of the text (thread) that was put into the learn
+# conversation, but let's not keep the cache around after it closes". However the room
+# leaves Learn's conversation, the page says so once (POST /plus/learn/close), and the
+# server stops the model's start of its own for it (mc_plus_learn.close).
+
+
+def test_back_closes_it_on_the_server_once(page):
+    in_learn(page)
+    assert closes(page) == []
+
+    page.click("#mc-plus-room >> .learn-back")
+    settle(page, 150)
+    page.evaluate("fake.announce()")
+    settle(page, 100)
+
+    assert closes(page) == [True]
+
+
+def test_another_thread_closes_it_too(page):
+    in_learn(page)
+
+    page.evaluate("fake.select('Ada', 't1')")
+    settle(page, 150)
+
+    assert closes(page) == [True]
+
+
+def test_a_page_put_away_on_it_closes_it(page):
+    in_learn(page)
+
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    settle(page, 50)
+
+    assert closes(page) == [True]
+
+
+def test_a_page_put_away_anywhere_else_closes_nothing(page):
+    serve_learn(page)
+    page.evaluate("openPlus()")
+    settle(page)
+
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    settle(page, 50)
+
+    assert closes(page) == []
+
+
+def test_opened_again_and_left_again_it_is_closed_again(page):
+    in_learn(page)
+    page.click("#mc-plus-room >> .learn-back")
+    settle(page, 150)
+    ask(page)
+    assert drawn(page)["learning"]
+
+    page.click("#mc-plus-room >> .learn-back")
+    settle(page, 150)
+
+    assert closes(page) == [True, True]
+
+
+def test_the_bar_says_learns_limit_and_the_threads(page):
+    """Two numbers, at the user's word: "they should have different values"."""
+    in_learn(page, context=65_536, model_context=8_192)
+
+    assert drawn(page)["text"] == ("Ada answers from Conversation+'s detailed guide. Nothing is "
+                                   "made here. Learn runs the model at 65,536 tokens; your "
+                                   "threads keep 8,192.")
+
+
+def test_the_bar_says_what_it_knows(page):
+    in_learn(page, context=65_536)
+
+    assert drawn(page)["text"].endswith(" Learn runs the model at 65,536 tokens.")
+
+
+def test_without_the_numbers_it_says_neither(page):
+    in_learn(page, model_context=8_192)
+
+    assert drawn(page)["text"] == ("Ada answers from Conversation+'s detailed guide. Nothing is "
+                                   "made here.")
 
 
 # --------------------------------------------------------------- words only --

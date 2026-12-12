@@ -5084,11 +5084,20 @@ character you are talking to, about Conversation+ alone: they answer in their ow
 from a detailed guide written for the model -- far longer than the one you read -- and know
 your macros by name. It takes words only and makes nothing: an `@` name there is a word to
 ask about. No list of threads shows it. **‹ Back to** your thread returns to where you were,
-and **Start over** empties it. It is never saved to disk: llama-server keeps the
-conversation you left in system RAM and picks it up from there when you return (*Your
-conversations in system RAM*, below). A question that would not fit the model's context
-with the guide is refused at Send, saying how many tokens it needs; give the model a larger
-context in Setup ([docs/28 §43](docs/28-conversation-plus.md)).
+and **Start over** empties it.
+
+It runs the model at a size of its own (2026-12-12: "the token limit for that chat is
+different than the token limit for my normal conversation ... they should have different
+values"): the smallest of Setup's sizes that holds the guide, your macros, your question
+and room for the conversation, on a start of the model's own for Learn, so every other
+thread keeps its own context; the Learn bar says both (*Learn runs the model at 65,536
+tokens; your threads keep 32,768.*). A question is refused at Send only where the model
+reads fewer tokens than Learn needs at all, saying how many it needs. Leaving it -- **‹ Back
+to**, another thread or character, closing the page, or 15 minutes without a question --
+stops that start once an answer being written ends, and nothing of the conversation stays
+in memory ("let's not keep the cache around after it closes"); it was never saved to disk,
+and the thread itself is kept for next time. Your thread comes back from its own saved
+cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-conversation-plus.md)).
 
 **A very short tutorial**
 
@@ -5232,7 +5241,10 @@ ignored, and a name ends at a space, a mark or a sentence's full stop.
   Called with no prompt it makes another from its own, so "make another one of these"
   is enough. Every run has a new seed, a video's macro's too -- something like the
   original -- unless a call fixes one: `seed="@image.N"` of the picture is the seed it
-  was made with. Until 2026-12-12 a WanGP video's macro ran at the video's own seed. A checkpoint, VAE/TE module or LoRA it names that this Forge
+  was made with. Until 2026-12-12 a WanGP video's macro ran at the video's own seed. Its
+  numbers go to Forge as Generate's own button sends them, a whole number as one: Forge's
+  paste reads a picture's *Steps: 8* as `8.0`, which its samplers cannot count steps with,
+  and two picture macros failed in Forge on it until 2026-12-12; one kept before runs too. A checkpoint, VAE/TE module or LoRA it names that this Forge
   (or WanGP) does not have refuses the message at Send, naming it, and a run whose
   checkpoint, module or LoRA has gone since fails with the same sentence.
 - **`@object.wildcard.FILE.txt`** is a line of the Wildcards folder's `FILE.txt`, drawn
@@ -5280,9 +5292,16 @@ LoRA this Forge or WanGP lacks refuses the message at Send, as `@object.info` do
 lora for it by @forge.lora ... As i begin to type, it should work the same as the extra
 networks search"). `@krea.photo @forge.lora.realism.safetensors @-0.5` adds a Forge LoRA to
 a Krea 2 or MOSS-Image macro for this thread, at the strength after its `@`, from -10 to
-10. Type `@forge.lora.` and the room's @ list offers Forge's LoRAs, each with its picture,
-its folder, the model it is for and the strength it would get: the names that start with
-what you typed first, then those that hold it, then those whose folder does. A choice goes
+10. Type `@forge.lora.` and the room's @ list offers the Forge LoRAs the macro your
+message goes to can load (2026-12-12: "The list should only populate compatible lora!"),
+each with its picture, its folder, the model it is for and the strength it would get: the
+names that start with what you typed first, then those that hold it, then those whose
+folder does. That macro is Send's: the one your message names, or the macro of a picture
+or attachment it names with `@object.info`, else the thread's pin, else the Forge macro the
+thread ran last. A LoRA fits as Forge's extra networks panel shows LoRAs under that model's
+UI Preset (`krea` for Krea 2, `moss` for MOSS-Image): its card's **Preset** first, then the
+LoRA folders that preset shows, then the model its file names; one nothing tells about
+fits. With only a WanGP macro named, the list says what Send would. A choice goes
 in by its whole file name, in quotes before its extension where the name has a space
 (`@forge.lora."photo real".safetensors`; the quotes are no part of the name). An `@` typed
 after it offers its strength: its card's Preferred weight, else 0.5, which is what it gets
@@ -5291,10 +5310,10 @@ otherwise, for every run of that macro in the thread, until a message names the 
 again: that message starts it afresh, with only the LoRAs it adds itself ("lets try again
 with @krea.photo"). Naming no macro, the LoRAs go to the thread's pin if it is a Forge
 macro, else to the Forge macro the thread ran last. Refused at Send, kept in the box: a
-LoRA Forge does not have, one made for another model than the macro's (a Krea 2 LoRA for a
-MOSS-Image macro: by its card's *SD version*, its UI Preset folder, its metadata, LoRA
-Details' library, then its tensors' names; one nothing names is let through), a strength outside -10 to 10, more than 12 in a message, a
-WanGP macro, or no Forge macro to go to. The model reads each as *[LoRA realism.safetensors
+LoRA Forge does not have, one the macro cannot load, judged as the list is (a Krea 2 LoRA
+for a MOSS-Image macro: by its card's Preset, the folders the macro's preset shows, its
+metadata, LoRA Details' library, then its tensors' names), saying why, a strength outside
+-10 to 10, more than 12 in a message, a WanGP macro, or no Forge macro to go to. The model reads each as *[LoRA realism.safetensors
 at -0.5, added to @krea.photo for this conversation]* and never writes one into a call; a
 card says *LoRAs from this conversation: …* ([docs/28 §38](docs/28-conversation-plus.md)).
 
@@ -5769,6 +5788,13 @@ runs only while LLM Studio's model is set to run on the NVIDIA card with the mos
 the RTX 5090 here -- in Setup → **Run on**. Anywhere else **Ask about this** is greyed and
 says where to move it, and a question there is refused at Send before anything loads
 ([docs/28 §47](docs/28-conversation-plus.md)).
+
+**A failed card is in the log** (2026-12-12: "I got this error, and i dont understand it!").
+The words a card shows when its run failed or never started are in `model_chain.log` too,
+once, as every amber line of the page's is: *Conversation+'s card for @krea.cat showed: …*,
+and where Forge itself failed, Forge's own words -- *Conversation+ macro @krea.cat: Forge's
+Generate failed: TypeError: … -- Forge's console has its traceback*. A macro of a file of
+yours is `@object.info` there ([docs/28 §58](docs/28-conversation-plus.md)).
 
 **Reference to image: ImageStitch and the model's reference setting.** Forge reads
 ImageStitch's picture -- and on Img2Img makes its picture the edit's reference
@@ -7492,7 +7518,12 @@ When the image side does need the VRAM back, you choose what happens to the LLM:
 stop the server, which releases every byte and leaves the weights warm in the
 system page cache so a restart reads from RAM rather than disk; or keep it
 running with its weights in system RAM, which avoids the reload and is much
-slower to generate with.
+slower to generate with. Kept running, it keeps the context it ran at, and Learn's start
+stays Learn's; until 2026-12-12 it came back at 8,192 tokens whatever it had run at.
+Found the same day and not yet changed: the next request after such a move does not
+reuse the moved server but stops it and starts the model again, wherever the placement
+then finds room, so the reload is put off until the next message rather than avoided
+([docs/07 §76](docs/07-llm-studio.md)).
 
 ### Gemma's last reply is not read again
 
@@ -7545,11 +7576,12 @@ the match would then stop where the reply begins rather than where it ends.
 When a reply takes the warm cache another conversation was using, llama-server copies
 that conversation into system RAM first, and a later reply that continues it picks it up
 from there instead of reading it again (llama.cpp b13007's own prompt cache, up to 8 GiB).
-That is how a question in Learn's conversation, or in another thread, leaves your thread as
-it was. Qwen4's copy is about 0.7 GB for a 50,000-token thread.
+That is how a question in another thread leaves your thread as it was. Qwen4's copy is
+about 0.7 GB for a 50,000-token thread. Conversation+'s Learn runs on a start of its own
+since 2026-12-12, which keeps nothing once Learn closes ([docs/28 §56](docs/28-conversation-plus.md)).
 
 - **Room for a long context.** A model started with a required context of 131,072 tokens or
-  more gets room for one conversation at its whole length and Learn's beside it -- never less
+  more gets room for one conversation at its whole length -- never less
   than llama.cpp's 8 GiB and never more than a sixth of your RAM -- and the console says so
   (`llama-server may keep up to 17.2 GB of conversations in system RAM`). It is a ceiling, not
   memory taken: llama-server lets the oldest copy go when it is full.

@@ -22,11 +22,18 @@ user that day:
   and removing any additions i made in the conversation". A message that names the
   macro starts it again, with the LoRAs that message itself adds.
 * **For a Forge macro** -- Krea 2 or MOSS-Image -- and only one its model can load: "I
-  cannot load a krea lora for moss for instance". A LoRA whose model cannot be told is
-  let through; one whose model can be (:func:`family_of`) and is not the macro's is
-  refused at Send, in a sentence, the message kept in its box. A message that names no
-  macro adds its LoRAs to the Forge macro the thread ran last -- "only if last was
-  compatible" -- or to the thread's pin.
+  cannot load a krea lora for moss for instance". A message that names no macro adds its
+  LoRAs to the thread's pin, or to the Forge macro the thread ran last -- "only if last
+  was compatible".
+* **Only the LoRAs that macro can load are offered** (2026-12-12: "the forge.lora command
+  is not respecting my model preset. I should only see lora for the model i am using via
+  last macro, or last temp macro, or temp macro being planned. The list should only
+  populate compatible lora! forge neo has this with presets"): the page's list is of the
+  LoRAs for the macros the message being written goes to (:func:`offered`), judged as
+  Forge's extra networks panel shows LoRAs under that model's UI Preset
+  (:func:`misfit`), and Send refuses the rest in a sentence that says why, the message
+  kept in its box. A LoRA nothing tells about is offered, as the panel shows a card whose
+  Preset is Unknown.
 * ``@NAME.update`` saves the macro's last run in the thread into the macro -- its LoRAs
   ("Yes, just the lora", 2026-12-11), and since 2026-12-12 the size its call asked for,
   the settings it changed and a seed it fixed ("all of the settings should be capable of
@@ -351,9 +358,16 @@ def default_weight(entry) -> float:
     return found if found is not None and MIN_WEIGHT <= found <= MAX_WEIGHT else DEFAULT_WEIGHT
 
 
-def _from_card(entry) -> str:
+def _card_preset(entry) -> str:
+    """The UI Preset a LoRA's card names -- Forge's *Preset*, kept as ``sd version`` --
+    lower-cased, or ``""`` for none and for Unknown."""
     version = str(card(entry).get("sd version") or "").strip().lower()
-    if not version or version == "unknown":
+    return "" if version in ("", "unknown") else version
+
+
+def _from_card(entry) -> str:
+    version = _card_preset(entry)
+    if not version:
         return ""
     return PRESET_FAMILY.get(version, OTHER)
 
@@ -446,30 +460,156 @@ def family_of(entry, stem: str = "", deep: bool = False) -> str:
     return ""
 
 
-def compatible(lora_family: str, macro_family: str) -> bool:
-    """Whether a LoRA of ``lora_family`` loads on a macro of ``macro_family``: one that
-    cannot be told is let through."""
-    if not lora_family:
-        return True
-    return lora_family == macro_family
+PRESET_OF = {KREA2: "krea", MOSS: "moss"}
+"""Each macro family's UI Preset in Forge Neo (``modules_forge.presets.PresetArch``:
+``krea`` is Krea2's, ``moss`` MOSS-Image's)."""
 
 
-def listing(networks=None, roots=None) -> list:
-    """Every LoRA Forge has, for the page's ``@forge.lora.`` list: ``{name, folder,
+def _panel_rules(preset: str):
+    """The LoRA folders Forge's extra networks panel shows under ``preset``
+    (``mc_extra_networks_filter.rules_for``, LoRA Details' folders for each UI Preset): a
+    list of them -- empty where the panel shows none at all -- or None where it shows
+    every folder."""
+    try:
+        import mc_extra_networks_filter as panel
+
+        return panel.rules_for(preset, "lora")
+    except Exception:
+        logger.debug("Model Chain: the UI Presets' LoRA folders could not be read",
+                     exc_info=True)
+        return None
+
+
+def _held_by_another_preset(entry, preset: str) -> str:
+    """Another UI Preset whose LoRA folders hold ``entry`` -- the first by name -- or
+    ``""``: a LoRA kept in folders only other presets show is theirs."""
+    try:
+        import mc_extra_networks_folders as folders
+
+        filename = str(getattr(entry, "filename", "") or "")
+        if not filename:
+            return ""
+        store = folders.get_store()
+        for other in store.presets_in_use():
+            if other == preset or PRESET_FAMILY.get(other) == PRESET_FAMILY.get(preset, "-"):
+                continue
+            if folders.file_allowed(filename, store.rules(other, "lora")):
+                return other
+    except Exception:
+        logger.debug("Model Chain: the UI Presets' LoRA folders could not be read",
+                     exc_info=True)
+    return ""
+
+
+def misfit(entry, family: str, stem: str = "", deep: bool = False) -> str:
+    """Why a LoRA cannot go to a macro of ``family``, in a few words, or ``""`` when it
+    can -- judged as Forge's extra networks panel shows LoRAs under that model's UI
+    Preset (:data:`PRESET_OF`):
+
+    * its card's *Preset* -- yours to set in Forge -- says whose it is, either way;
+    * else the LoRA folders the panel shows under that preset (:func:`_panel_rules`): a
+      LoRA outside them is not this model's, and where the preset shows every folder, one
+      in folders only another preset shows is that preset's;
+    * else the model its file names (:func:`family_of`'s last ways): another of the macro
+      families is not this one. ``deep`` reads LoRA Details' library and the file's
+      tensors too, which take longer, for one a message names.
+
+    A LoRA none of these tells about can go, as the panel shows a card whose Preset is
+    Unknown."""
+    preset = PRESET_OF.get(family, "")
+    named = _card_preset(entry)
+    if named:
+        if PRESET_FAMILY.get(named, OTHER) == family:
+            return ""
+        return f"its card's Preset is {named}"
+    if preset:
+        rules = _panel_rules(preset)
+        if rules is not None:
+            if not rules:
+                return f"the {preset} preset shows no LoRA folders"
+            try:
+                import mc_extra_networks_folders as folders
+
+                inside = folders.file_allowed(str(getattr(entry, "filename", "") or ""), rules)
+            except Exception:
+                inside = True
+            if inside:
+                return ""
+            return f"it is not in the LoRA folders the {preset} preset shows"
+        other = _held_by_another_preset(entry, preset)
+        if other:
+            return f"it is in the LoRA folders the {other} preset shows"
+    told = _from_metadata(entry)
+    if not told and deep:
+        told = _from_library(entry, stem) or _from_tensors(entry)
+    if told and told != family:
+        return "it is " + FAMILY_WORDS.get(told, FAMILY_WORDS[OTHER])
+    return ""
+
+
+def listing(networks=None, roots=None, families=None) -> list:
+    """The LoRAs Forge has, for the page's ``@forge.lora.`` list: ``{name, folder,
     weight, family}`` each -- its file name, the folder it is in, its Preferred weight
     (None for none) and the model it is for (``""`` when that cannot be told) -- by
-    name. Nothing of a path on the machine."""
+    name. With ``families``, only those a macro of one of them can load
+    (:func:`misfit`). Nothing of a path on the machine."""
     networks = networks if networks is not None else _networks()
     roots = roots if roots is not None else _roots()
+    families = [family for family in (families or ()) if family]
     found = []
     for stem, entry in _entries(networks):
         name = file_name(entry)
         if not name:
             continue
+        if families and all(misfit(entry, family, str(stem)) for family in families):
+            continue
         found.append({"name": name, "folder": folder_of(entry, roots),
                       "weight": preferred_weight(entry), "family": family_of(entry, str(stem))})
     found.sort(key=lambda row: (row["name"].casefold(), row["folder"].casefold()))
     return found[:LIST_MAX]
+
+
+def offered(key, text="", history=(), uploads=(), networks=None, roots=None) -> dict:
+    """The ``@forge.lora.`` list for a message being written in ``key``: ``{loras, for,
+    note}`` -- the LoRAs the macros it goes to can load (:func:`listing` with their
+    families), ``for`` those macros (``{name, family, label}``), and ``note`` the sentence
+    Send would refuse a LoRA with where there is no Forge macro to go to, ``loras`` then
+    empty. The macros are Send's (:func:`targets_for`): those ``text`` names -- a macro of
+    an object it names among them, as the thread keeps it or as Send would make it
+    (``mc_plus_objects.planned_macros``) -- else the thread's pin, else the Forge macro
+    the thread ran last."""
+    import mc_plus
+    import mc_plus_macros
+
+    bare = without(text)
+    named = [mc_plus_macros.get(name) for name in mc_plus.mentions(bare)]
+    named = [record for record in named if record is not None]
+    try:
+        import mc_plus_objects
+
+        # Never one of yours by name: an object's macro is named object.info, which no
+        # macro you save may be.
+        named.extend(mc_plus_objects.planned_macros(key, bare, history, uploads))
+    except Exception:
+        logger.debug("Model Chain: the macros of a message's objects could not be read for "
+                     "its LoRAs", exc_info=True)
+    pinned = None
+    try:
+        settings = mc_plus.state(key)
+        pinned = mc_plus_macros.get(settings["pin"]) if settings.get("pin") else None
+    except Exception:
+        logger.debug("Model Chain: a thread's pin could not be read for its LoRAs",
+                     exc_info=True)
+    try:
+        targets = targets_for(key, text, named, last_forge=last_forge(key, history),
+                              pinned=pinned)
+    except LoraRefused as refusal:
+        return {"loras": [], "for": [], "note": str(refusal)}
+    families = [record.get("family") or "" for record in targets]
+    return {"loras": listing(networks, roots, families),
+            "for": [{"name": record["name"], "family": record.get("family") or "",
+                     "label": _macro_words(record)} for record in targets],
+            "note": ""}
 
 
 def _thumbs_root() -> Path:
@@ -554,10 +694,9 @@ def _macro_words(record) -> str:
     return mc_plus_macros.FAMILIES.get(record.get("family") or "", "another model")
 
 
-def _refused_for(name: str, family: str, record: dict) -> str:
-    return (f"{_quoted_name(name)} is {FAMILY_WORDS.get(family, 'a LoRA for another model')}, and "
-            f"@{record['name']} makes its pictures with {_macro_words(record)}, which cannot "
-            "load it.")
+def _refused_for(name: str, why: str, record: dict) -> str:
+    return (f"{_quoted_name(name)} cannot go to @{record['name']}, which makes its pictures "
+            f"with {_macro_words(record)}: {why}.")
 
 
 def _forge(record) -> bool:
@@ -650,10 +789,10 @@ def plan(key, text, *, named_records=(), last_forge=None, pinned=None, networks=
         if not MIN_WEIGHT <= weight <= MAX_WEIGHT:
             raise LoraRefused(f"{_quoted_name(file_name(entry))}: a LoRA's strength is from "
                               f"{MIN_WEIGHT:g} to {MAX_WEIGHT:g}.")
-        family = family_of(entry, stem, deep=True)
-        fits = [record for record in targets if compatible(family, record.get("family") or "")]
+        why = [misfit(entry, record.get("family") or "", stem, deep=True) for record in targets]
+        fits = [record for record, said in zip(targets, why) if not said]
         if not fits:
-            raise LoraRefused(_refused_for(file_name(entry), family, targets[0]))
+            raise LoraRefused(_refused_for(file_name(entry), why[0], targets[0]))
         for record in fits:
             found.append({"name": tag_name(entry, stem), "file": file_name(entry),
                           "weight": round(float(weight), 3), "macro": record["name"],

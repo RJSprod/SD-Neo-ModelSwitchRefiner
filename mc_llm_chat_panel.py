@@ -6260,7 +6260,15 @@ def _context_size() -> int:
     adjusts the context downwards and then answers with 6,912 tokens against a
     conversation trimmed to fit 7,168. What it was asked for beats the setting,
     for the same reason one step earlier.
+
+    The model's own start's, never Learn's: Learn's conversation runs the model on a
+    start of its own at a larger context (:meth:`mc_llm_runtime.Runtime.context_for`,
+    2026-12-12), and a thread of the model's own fitted to that would not fit the start
+    it gets.
     """
+    answer = getattr(mc_llm_runtime.runtime, "context_for", None)
+    if callable(answer):
+        return int(answer(0))
     report = mc_llm_runtime.runtime.report
     granted = report.offload.granted_context if report.offload else 0
     if granted:

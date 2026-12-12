@@ -202,8 +202,11 @@ def _streamed(work, when_done=None):
 class _Gpu:
     """The workload lock, acquired with something to say while it waits."""
 
-    def __init__(self, label: str, cancel: Cancellation, role: str = ""):
+    def __init__(self, label: str, cancel: Cancellation, role: str = "", context: int = 0):
         self.label, self.cancel, self.role = label, cancel, role
+        self.context = int(context or 0)
+        """A context the request asks for of its own (Learn's, :attr:`ChatRequest.context`):
+        the start the wait for WanGP asks about."""
         self._held = None
         self._workload = None
         self._releasing = threading.Lock()
@@ -282,7 +285,11 @@ class _Gpu:
         is what says what is wrong.
         """
         try:
-            waits = _runtime_for(self.role).runtime.wangp_waits(self.cancel.event)
+            runtime = _runtime_for(self.role).runtime
+            # Asked with a context only for a request that has one of its own, so a
+            # runtime from before the word is asked exactly as it always was.
+            waits = (runtime.wangp_waits(self.cancel.event, self.context) if self.context
+                     else runtime.wangp_waits(self.cancel.event))
             yield from waits
         except Exception:
             logger.debug("Model Chain: could not ask whether this start waits for WanGP",
@@ -434,7 +441,7 @@ class _Gpu:
 
 
 def _client(needs_vision: bool, reserve: int = 0, role: str = "", cancel=None,
-            image_reclaim: bool = True, needs_video: bool = False):
+            image_reclaim: bool = True, needs_video: bool = False, context: int = 0):
     """A ready client, optionally promising to leave ``reserve`` bytes of VRAM.
 
     Only Krea's Creative Mode passes anything: it is the one caller that knows
@@ -464,6 +471,10 @@ def _client(needs_vision: bool, reserve: int = 0, role: str = "", cancel=None,
     reply whose messages carry a video clip (:mod:`mc_llm_video`), which the
     runtime refuses in a sentence while there is no ffmpeg and otherwise reads
     with the one the Setup installed (:mod:`mc_llm_ffmpeg`).
+
+    ``context`` the same, passed on only when it is said: a context of the request's own
+    -- Learn's conversation's (:attr:`ChatRequest.context`) -- which the runtime starts a
+    server of its own at, leaving the model's own context as it is.
     """
     chosen = _runtime_for(role)
     # The shared server as much as a role's: taking turns has to work in both
@@ -478,6 +489,8 @@ def _client(needs_vision: bool, reserve: int = 0, role: str = "", cancel=None,
         words["image_reclaim"] = False
     if needs_video:
         words["needs_video"] = True
+    if context:
+        words["context"] = int(context)
     return chosen.runtime.client(needs_vision, reserve=reserve, cancel=cancel, **words)
 
 
@@ -502,7 +515,18 @@ def _runtime_for(role: str = "") -> _Resolved:
     return _Resolved(registry.for_role(role, configuration), configuration, registry)
 
 
-def _preparing(role: str = "") -> str:
+def _serving(runtime, context: int = 0) -> bool:
+    """Whether ``runtime``'s running server is the start a request asking ``context`` of
+    its own gets -- Learn's own start, or the model's own for 0 -- so that nothing is
+    loaded for it. A runtime from before :meth:`~mc_llm_runtime.Runtime.serves` is asked
+    whether it runs, as it always was."""
+    serves = getattr(runtime, "serves", None)
+    if callable(serves):
+        return bool(serves(context))
+    return bool(runtime.running()) and not context
+
+
+def _preparing(role: str = "", context: int = 0) -> str:
     """What to say before asking for a client, which may not start anything.
 
     Every mode used to announce "Starting llama-server…" before every request,
@@ -515,7 +539,7 @@ def _preparing(role: str = "") -> str:
     """
     try:
         resolved = _runtime_for(role)
-        if resolved.runtime.running():
+        if _serving(resolved.runtime, context):
             return "Preparing…"
         # A build of ours from an older llama.cpp release is replaced before
         # this start (mc_llm_runtime._bring_up_to_date): minutes of download
@@ -537,13 +561,15 @@ RESTORING = "Restoring this conversation's saved cache…"
 the status line")."""
 
 
-def _loading(role: str = "") -> str:
+def _loading(role: str = "", context: int = 0) -> str:
     """What a conversation's reply says before asking for its server: :func:`_preparing`'s
     words, but a cold start named -- "Loading Qwen4 35B-A3B onto the NVIDIA GeForce RTX
     5090…" -- the model by its catalogue name or its own, and the card it goes to (2026-12-11:
-    "Name each step on the status line"). The writers', Prompt Studio's and Krea's say
-    "Starting llama-server…" still: their progress is read from those words."""
-    said = _preparing(role)
+    "Name each step on the status line"); with the context a request asks of its own after
+    it, "… at 65,536 tokens…" -- Learn's, whose start is its own. The writers', Prompt
+    Studio's and Krea's say "Starting llama-server…" still: their progress is read from
+    those words."""
+    said = _preparing(role, context) if context else _preparing(role)
     if said != "Starting llama-server…":
         return said
     try:
@@ -559,9 +585,10 @@ def _loading(role: str = "") -> str:
             name = mc_gguf.describe(configuration.model).name
         if not name:
             return said
+        at = f" at {int(context):,} tokens" if context else ""
         if getattr(configuration, "mode", "gpu") == "cpu":
-            return f"Loading {name}…"
-        return f"Loading {name} onto {mc_llm_runtime._where(configuration)}…"
+            return f"Loading {name}{at}…"
+        return f"Loading {name} onto {mc_llm_runtime._where(configuration)}{at}…"
     except Exception:
         logger.debug("Model Chain: could not name the model a reply starts", exc_info=True)
         return said
@@ -795,8 +822,15 @@ class ChatRequest:
     saved: bool = True
     """Whether the reply's slot is saved to disk after it (:mod:`mc_llm_slot_cache`),
     for a request that names its conversation. False for Learn's conversation
-    (:mod:`mc_plus_learn`): it is never written to disk, and llama-server's copy
-    in system RAM is what brings back the thread the user returns to."""
+    (:mod:`mc_plus_learn`): it is never written to disk, and runs on a start of
+    its own (:attr:`context`) that is stopped when Learn closes."""
+    context: int = 0
+    """A context this request asks for of its own, or 0 for the model's own: Learn's
+    conversation's (:mod:`mc_plus_learn`), which runs the model on a start of its own
+    at that many tokens (``mc_llm_runtime.sized``) and leaves the model's own context
+    as it is (2026-12-12: "I want the token limit adjusted so that I can actually do
+    the learn chat. but not adjusted for the normal chat. they should have different
+    values")."""
 
 
 class _Thought:
@@ -981,7 +1015,7 @@ def _frames_if_refused(work, request: ChatRequest):
 
 def _conversation(request: ChatRequest, cancel: Cancellation):
     """One streamed reply. Conversation's whole runtime story is this function."""
-    gpu = _Gpu("a conversation reply", cancel)
+    gpu = _Gpu("a conversation reply", cancel, context=request.context)
     try:
         if request.conversation:
             # The last reply in this conversation being read again, which is
@@ -999,9 +1033,12 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
             yield Event(CANCELLED, "Cancelled")
             return
 
-        yield Event(STATUS, _loading())
+        # Asked with a context only for a request that has one of its own (Learn's), as
+        # every word this function passes on.
+        yield Event(STATUS, _loading(context=request.context) if request.context else _loading())
         client = _client(request.needs_vision or request.needs_video, cancel=cancel.event,
-                         **({"needs_video": True} if request.needs_video else {}))
+                         **({"needs_video": True} if request.needs_video else {}),
+                         **({"context": request.context} if request.context else {}))
         for event in _placement_notes():
             yield event
         yield Event(STATUS, "Replying…")

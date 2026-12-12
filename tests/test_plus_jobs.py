@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import types
@@ -1163,3 +1164,171 @@ class TestACallsSettings:
             "note": mc_plus_size.UNKNOWN.format(name="ltx.walk")}
         assert jobs._size_for(unknown, {}, {"steps": 3}) is None
 
+
+
+class TestAFailureIsInTheLog:
+    """Every red or amber line the page shows has a line in the log (the standing rule).
+    2026-12-12: a card said "TypeError: 'float' object cannot be interpreted as an
+    integer" and model_chain.log only "Conversation+ job for @object.info failed"."""
+
+    FORGES = "TypeError: 'float' object cannot be interpreted as an integer"
+
+    @pytest.fixture(autouse=True)
+    def fresh(self):
+        import mc_log_shown
+
+        mc_log_shown.forget()
+        yield
+        mc_log_shown.forget()
+
+    @staticmethod
+    def said(record) -> str:
+        """A record's line without the time the logger stamps into it."""
+        return re.sub(r"^Model Chain \[[\d:.]+\]:", "Model Chain:", record.getMessage())
+
+    def lines(self, caplog, level=None):
+        return [self.said(record) for record in caplog.records
+                if record.name == "model_chain" and (level is None or record.levelno == level)]
+
+    def test_forges_own_failure_says_its_words_and_where_its_traceback_is(self, key, monkeypatch,
+                                                                          caplog):
+        import mc_plus_forge
+
+        Forge(monkeypatch, fail=mc_plus_forge.Failed(self.FORGES))
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            jobs._work(jobs._next("forge"))
+        assert job(found["id"])["error"] == self.FORGES
+        (record,) = [one for one in caplog.records if "Generate failed" in self.said(one)]
+        assert self.said(record) == ("Model Chain: Conversation+ macro @krea.cat: Forge's Generate "
+                                       f"failed: {self.FORGES} -- Forge's console has its traceback")
+        assert record.levelno == logging.WARNING and record.exc_info is None
+        # Written once: the card that shows the same words adds no line of its own.
+        assert not [line for line in self.lines(caplog) if " showed: " in line]
+
+    def test_one_raised_on_the_way_to_forge_goes_with_its_traceback(self, key, monkeypatch, caplog):
+        Forge(monkeypatch, fail=ValueError("the arguments did not fit"))
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            jobs._work(jobs._next("forge"))
+        (record,) = [one for one in caplog.records if "Generate failed" in self.said(one)]
+        assert self.said(record) == ("Model Chain: Conversation+ macro @krea.cat: Forge's Generate "
+                                       "failed: the arguments did not fit")
+        assert record.exc_info is not None and record.exc_info[0] is ValueError
+        assert job(found["id"])["error"] == "the arguments did not fit"
+        assert not [line for line in self.lines(caplog) if " showed: " in line]
+
+    @pytest.mark.parametrize("words", [
+        "TypeError: " + "the arguments did not fit; " * 30,
+        "RuntimeError: @object.info.attach.tmpcnssi7yx.png could not be run",
+    ], ids=["longer than a card keeps", "naming an object's macro"])
+    def test_forges_words_are_written_once_whatever_they_hold(self, key, monkeypatch, caplog,
+                                                             words):
+        """The card keeps the words cut to what it shows, an object's macro named without
+        its file, and the log's line with their cause stands for them as they are there."""
+        import mc_plus_forge
+
+        Forge(monkeypatch, fail=mc_plus_forge.Failed(words))
+        macro("krea.cat")
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            jobs._work(jobs._next("forge"))
+        lines = self.lines(caplog)
+        assert len([line for line in lines if "Generate failed" in line]) == 1
+        assert not [line for line in lines if " showed: " in line]
+        assert not [line for line in lines if "tmpcnssi7yx" in line]
+
+    def test_a_cards_error_is_a_line_of_its_own_once(self, key, monkeypatch, caplog):
+        Forge(monkeypatch)
+        record = macro("krea.cat")
+        made(key, [call("krea.cat"), call("krea.cat", "a dog")], named=["krea.cat"])
+        macros.delete(record["id"])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            jobs._work(jobs._next("forge"))
+            jobs._work(jobs._next("forge"))
+        assert self.lines(caplog, logging.WARNING) == [
+            "Model Chain: Conversation+'s card for @krea.cat showed: The macro @krea.cat is gone."]
+
+    def test_one_made_failed_says_why_too(self, key, caplog):
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            made(key, [call("krea.nowhere")], named=["krea.nowhere"])
+        assert ("Model Chain: Conversation+'s card for @krea.nowhere showed: There is no macro "
+                "called @krea.nowhere.") in self.lines(caplog, logging.WARNING)
+
+    def test_one_that_never_started_says_why_too(self, key, caplog):
+        import mc_log_shown
+
+        macro("krea.cat")
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            (found,) = made(key, [dict(call("krea.cat"), cut=True)], named=["krea.cat"])
+        assert job(found["id"])["state"] == jobs.NOT_STARTED
+        assert (f"Model Chain: Conversation+'s card for @krea.cat showed: "
+                f"{mc_log_shown.plain(jobs.CUT_CALL)}") in self.lines(caplog, logging.WARNING)
+
+    def test_an_objects_macro_is_named_without_its_file(self, key, caplog):
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            made(key, [call("object.info.attach.tmpcnssi7yx.png")],
+                 named=["object.info.attach.tmpcnssi7yx.png"])
+        lines = self.lines(caplog)
+        assert ("Model Chain: Conversation+'s card for @object.info showed: There is no macro "
+                "called @object.info.") in lines
+        assert not [line for line in lines if "tmpcnssi7yx" in line]
+
+    def test_what_a_card_quotes_is_left_out(self, key, monkeypatch, caplog):
+        Forge(monkeypatch, fail=RuntimeError('No LoRA named "my secret.safetensors" here'))
+        macro("krea.cat")
+        made(key, [call("krea.cat")], named=["krea.cat"])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            jobs._work(jobs._next("forge"))
+        assert not [line for line in self.lines(caplog) if "secret" in line]
+
+    def test_settings_that_could_not_be_laid_out_are_written_once_with_their_cause(
+            self, key, monkeypatch, caplog):
+        import mc_plus_forge
+
+        Forge(monkeypatch)
+
+        def broken(tab, frozen, **given):
+            raise IndexError("list index out of range")
+
+        monkeypatch.setattr(mc_plus_forge, "prepared", broken)
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            jobs._work(jobs._next("forge"))
+        assert job(found["id"])["error"].startswith("Its settings could not be laid out for "
+                                                    "Generate (IndexError).")
+        warnings = [one for one in caplog.records if one.levelno == logging.WARNING]
+        assert [self.said(one) for one in warnings] == [
+            "Model Chain: a Conversation+ macro's settings could not be laid out for Generate"]
+        assert warnings[0].exc_info is not None
+
+    def test_a_job_that_raised_is_written_once_with_its_traceback(self, key, monkeypatch, caplog):
+        class Over(BaseException):
+            pass
+
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat")], named=["krea.cat"])
+        taken = jobs._next("forge")
+        handed = iter([taken])
+
+        def next_one(lane):
+            try:
+                return next(handed)
+            except StopIteration:
+                raise Over() from None
+
+        def broken(job):
+            raise ValueError("boom")
+
+        monkeypatch.setattr(jobs, "_next", next_one)
+        monkeypatch.setattr(jobs, "_work", broken)
+        with caplog.at_level(logging.INFO, logger="model_chain"), pytest.raises(Over):
+            jobs._lane("forge")
+        assert job(found["id"])["error"] == "ValueError: boom"
+        warnings = [one for one in caplog.records if one.levelno == logging.WARNING]
+        assert [self.said(one) for one in warnings] == [
+            "Model Chain: a Conversation+ job for @krea.cat failed"]
+        assert warnings[0].exc_info is not None

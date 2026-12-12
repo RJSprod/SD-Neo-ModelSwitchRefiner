@@ -42,9 +42,13 @@ wrote into it), each a request and its answer -- nothing is held open
     GET    {PREFIX}/objects                 the files a message can name, ``@object.NAME``:
                                             ``{name, kind}`` each (``mc_plus_objects``)
     GET    {PREFIX}/objects/picture?name    a small picture of one of them, for its row
-    GET    {PREFIX}/loras                   Forge's LoRAs, for the ``@forge.lora.`` list:
-                                            ``{name, folder, weight, family, url}`` each
-                                            (``mc_plus_loras``)
+    POST   {PREFIX}/loras                   ``{character, thread, text, tokens}``: Forge's
+                                            LoRAs the macros the message being written goes
+                                            to can load, for the ``@forge.lora.`` list --
+                                            ``{name, folder, weight, family, url}`` each --
+                                            with ``for``, those macros, and ``note`` where
+                                            there is none (``mc_plus_loras.offered``); GET
+                                            with the thread alone
     GET    {PREFIX}/loras/picture?name      a small picture of one of them, for its row
     POST   {PREFIX}/loras/save              ``{character, thread, name}``: ``@NAME.update``,
                                             the LoRAs of the macro's last run in the thread
@@ -56,6 +60,11 @@ wrote into it), each a request and its answer -- nothing is held open
                                             conversation, made when it has none:
                                             ``{ok, character, thread_id, title, created}``
                                             (``mc_plus_learn``)
+    POST   {PREFIX}/learn/close             Learn's conversation was left: the model's start
+                                            of its own for it is stopped -- now, or when the
+                                            answer being written ends -- and nothing of it is
+                                            kept; its thread stays: ``{ok, stopped, when}``
+                                            (``mc_plus_learn.close``)
     GET    {PREFIX}/settings?character      the character's Conversation+ settings, for
                                             the room's Settings: ``{ok, character, model, controls}``
                                             (``mc_llm_generation.character_in_force``)
@@ -110,12 +119,13 @@ LORA_PICTURE_ROUTE = f"{PREFIX}/loras/picture"
 LORA_SAVE_ROUTE = f"{PREFIX}/loras/save"
 ATTACHED_ROUTE = f"{PREFIX}/attached"
 LEARN_ROUTE = f"{PREFIX}/learn"
+LEARN_CLOSE_ROUTE = f"{PREFIX}/learn/close"
 SETTINGS_ROUTE = f"{PREFIX}/settings"
 LANE_ROUTE = f"{PREFIX}/lanes/{{lane}}/stop"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
-          ATTACHED_ROUTE, LEARN_ROUTE, SETTINGS_ROUTE, LANE_ROUTE)
+          ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE, LANE_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -595,21 +605,61 @@ def object_picture(name: str):
 
 
 def loras(query: dict) -> tuple:
-    """Forge's LoRAs, for the ``@forge.lora.`` list (:func:`mc_plus_loras.listing`), each
-    with the ``url`` of its small picture (:func:`lora_picture`)."""
+    """Forge's LoRAs the macros the message being written goes to can load, for the
+    ``@forge.lora.`` list (:func:`mc_plus_loras.offered`; 2026-12-12: "The list should only
+    populate compatible lora!"), each with the ``url`` of its small picture
+    (:func:`lora_picture`), with ``for``, those macros, and ``note``, why there are none
+    to go to. ``query``: ``character`` and ``thread``, the message's ``text`` so far and
+    ``tokens``, its uploads -- a macro of an attachment of its own it names is read from
+    them."""
     from urllib.parse import quote
 
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
     import mc_plus_loras
 
+    query = query or {}
     try:
-        found = mc_plus_loras.listing()
+        key = _key(query.get("character"), query.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    try:
+        conversation, _raw = store_module.read(service.chats(), key)
+        history = list(conversation.messages)
+    except Exception:
+        logger.debug("Model Chain: a thread could not be read for its @forge.lora list",
+                     exc_info=True)
+        history = []
+    try:
+        found = mc_plus_loras.offered(key, str(query.get("text") or ""), history,
+                                      _staged_uploads(query.get("tokens")))
     except Exception:
         logger.warning("Model Chain: Forge's LoRAs could not be listed for the @forge.lora list",
                        exc_info=True)
         return _error("Forge's LoRAs could not be listed.")
-    for row in found:
+    for row in found["loras"]:
         row["url"] = f"{LORA_PICTURE_ROUTE}?name={quote(row['name'], safe='')}"
-    return 200, {"ok": True, "loras": found, "default": mc_plus_loras.DEFAULT_WEIGHT}
+    return 200, {"ok": True, "loras": found["loras"], "for": found["for"],
+                 "note": found["note"], "default": mc_plus_loras.DEFAULT_WEIGHT}
+
+
+def _staged_uploads(tokens) -> list:
+    """The message's own uploads, as staged, by their tokens: what an
+    ``@object.info.attach`` of one of them reads its settings from. Kept where they are."""
+    if isinstance(tokens, str):
+        tokens = [tokens]
+    found = []
+    try:
+        import mc_llm_attachment_staging as staging
+
+        for token in list(tokens or ())[:16]:
+            staged = staging.resolve(str(token or ""))
+            if staged is not None and staged.ready:
+                found.append(staged)
+    except Exception:
+        logger.debug("Model Chain: a message's uploads could not be read for its LoRAs",
+                     exc_info=True)
+    return found
 
 
 def lora_picture(name: str):
@@ -785,11 +835,15 @@ def output_save(job_id: str, index, body: dict) -> tuple:
 
 def learn(body: dict) -> tuple:
     """Learn's **Ask about this**: the character's Learn conversation, made when it has
-    none (:func:`mc_plus_learn.open_for`), ``(status, body)``."""
+    none (:func:`mc_plus_learn.open_for`), ``(status, body)``; with ``context``, the tokens
+    its questions run the model at, and ``model_context``, the model's own, which the
+    user's threads keep -- 0 for either that cannot be worked out."""
     try:
         import mc_plus_learn
 
-        return 200, mc_plus_learn.open_for((body or {}).get("character"))
+        found = mc_plus_learn.open_for((body or {}).get("character"))
+        found.update(_learn_contexts(found.get("character")))
+        return 200, found
     except Exception as exc:
         try:
             import mc_plus_learn
@@ -801,6 +855,33 @@ def learn(body: dict) -> tuple:
         logger.warning("Model Chain: Conversation+ — Learn's conversation could not be opened",
                        exc_info=True)
         return _error("Learn's conversation could not be opened; the log says why.", 500, "failed")
+
+
+def _learn_contexts(character) -> dict:
+    """``{context, model_context}`` for the character's Learn conversation: the tokens
+    its questions run the model at, and the model's own; 0 for what cannot be said."""
+    try:
+        import mc_llm_conversation_ops as ops
+        import mc_plus_learn
+
+        return {"context": int(ops._learn_context(mc_plus_learn.key_for(character)) or 0),
+                "model_context": int(ops._context_size() or 0)}
+    except Exception:
+        logger.debug("Model Chain: could not say Learn's context", exc_info=True)
+        return {"context": 0, "model_context": 0}
+
+
+def learn_close(_body: dict | None = None) -> tuple:
+    """Learn's conversation was left -- Back, another thread or character, the page put
+    away: the model's start of its own for it stopped, and nothing of it kept; its thread
+    stays (:func:`mc_plus_learn.close`), ``(status, body)``. Asked again, it stops nothing."""
+    try:
+        import mc_plus_learn
+
+        return 200, mc_plus_learn.close()
+    except Exception:
+        logger.warning("Model Chain: Conversation+ — Learn could not be closed", exc_info=True)
+        return _error("Learn could not be closed; the log says why.", 500, "failed")
 
 
 LANES = {"image": "forge", "video": "wangp"}
@@ -1111,6 +1192,9 @@ def install(_demo=None, app=None) -> bool:
         refused = gate(request)
         if refused is not None:
             return refused
+        if request.method == "POST":
+            body = await _json_body(request)
+            return answered(await _offload(loras, body))
         return answered(await _offload(loras, dict(request.query_params)))
 
     async def lora_picture_route(request: Request):  # type: ignore[valid-type]
@@ -1144,6 +1228,12 @@ def install(_demo=None, app=None) -> bool:
         body = await _json_body(request)
         return answered(await _offload(learn, body))
 
+    async def learn_close_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(learn_close, {}))
+
     async def settings_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1174,11 +1264,12 @@ def install(_demo=None, app=None) -> bool:
                                        (WILDCARDS_ROUTE, wildcards_route, ["GET"]),
                                        (OBJECTS_ROUTE, objects_route, ["GET"]),
                                        (OBJECT_PICTURE_ROUTE, object_picture_route, ["GET"]),
-                                       (LORAS_ROUTE, loras_route, ["GET"]),
+                                       (LORAS_ROUTE, loras_route, ["GET", "POST"]),
                                        (LORA_PICTURE_ROUTE, lora_picture_route, ["GET"]),
                                        (LORA_SAVE_ROUTE, lora_save_route, ["POST"]),
                                        (ATTACHED_ROUTE, attached_route, ["GET"]),
                                        (LEARN_ROUTE, learn_route, ["POST"]),
+                                       (LEARN_CLOSE_ROUTE, learn_close_route, ["POST"]),
                                        (SETTINGS_ROUTE, settings_route, ["GET", "POST"]),
                                        (LANE_ROUTE, lane_route, ["POST"])):
             if path not in existing:
@@ -1190,11 +1281,13 @@ def install(_demo=None, app=None) -> bool:
 
 
 __all__ = ["ATTACHED_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
-           "LANES", "LANE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE", "LORA_PICTURE_ROUTE",
+           "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
+           "LORA_PICTURE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
            "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_ROUTE", "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
-           "THREAD_ROUTE", "attached", "guide", "install", "lane_stop", "learn", "lora_save",
+           "THREAD_ROUTE", "attached", "guide", "install", "lane_stop", "learn", "learn_close",
+           "lora_save",
            "loras", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",
