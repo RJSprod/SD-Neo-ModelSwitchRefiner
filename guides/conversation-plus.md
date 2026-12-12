@@ -137,6 +137,8 @@ Each macro that runs is a card under the reply.
   at once. A short bar under a run marks the one the card is on.
 - The row follows the run being made, with Forge's live preview, until you move
   it yourself.
+- A single picture or video is as tall as one picture of that row, so **In
+  view** sizes it too. **Settings** has the same slider.
 - **▦** switches a card to one run at a time, and back. One at a time, swipe the
   picture or press **‹ ›** to see each run.
 - **Re-roll prompt** writes a new prompt from the same message and runs it.
@@ -144,6 +146,24 @@ Each macro that runs is a card under the reply.
   Folder** when the Gallery Quadrant setting saves to a folder instead.
 - **💾 Save** saves a picture the way Forge's Save button does.
 - Cards show in Conversation+, the Forge Assistant's panel and the WanGP studio.
+
+## Stopping
+
+- While the model writes a reply, or a card's prompt, **Send** turns into
+  **Stop**.
+- With words or a picture in the box, it says **Stop & send**: the model stops,
+  then your message goes.
+- Until the model has stopped, the button says **Stopping…**.
+- If the model has not stopped after 20 seconds, the button comes back. Your
+  message stays in the box.
+- Enter never stops the model. It sends once the model is done.
+- A card being made, or waiting its turn, has a second button beside **Cancel**.
+- **Stop all images** stops every picture Conversation+ is making or waiting to
+  make, in every thread. **Stop all videos** does the same for videos.
+- Neither touches a card waiting for **Run**, your own Generate in Forge, or your
+  own jobs in WanGP.
+- A run stopped before it made anything leaves a soft tile with a stop mark.
+  Point at it to read *Cancelled*.
 
 ## Full screen
 
@@ -309,6 +329,20 @@ video. Attach one, and its settings come along.
   **Branch and send** makes a new thread with your new words and a new reply.
   The old thread stays as it is.
 
+## How your character writes
+
+- **⚙**, after **New thread**, opens **Settings** for the character you are
+  talking to.
+- It has **Temperature**, **Top-k**, **Top-p** and **Reply length**, and
+  **Thinking** when the model thinks.
+- They belong to that character. Every Conversation+ thread with them uses the
+  same ones, and so does the chat about Conversation+.
+- LLM Studio's Conversation keeps its own settings, apart from these.
+- A setting you never changed is the model's own. **Back to the model's
+  defaults** forgets every one you changed.
+- A reply can be 8,192 tokens long, unless you choose another **Reply length**.
+- A change is kept as soon as you let go. **Done** closes it.
+
 ## Reading size
 
 - Conversation+ is as wide as the Conversation tab. It follows the same
@@ -325,6 +359,8 @@ video. Attach one, and its settings come along.
   name. Nothing is made there, and it takes words only.
 - **‹ Back to** returns you to your thread, as you left it.
 - **Start over** empties that chat, after a second press.
+- It runs only on your fastest NVIDIA card. Set LLM Studio's model to run there in
+  Setup → **Run on**; anywhere else **Ask about this** is greyed and says why.
 
 ## What the waiting messages mean
 
@@ -371,6 +407,11 @@ Update both ModelSwitchRefiner and Mini Paint NEO, then restart Forge.
 
 Its longer guide needs room in the model's memory. Give the model a larger context
 in LLM Studio → **Setup**, then ask again.
+
+### A card says Not started.
+
+The reply ran out of length while it was writing that card's call. A call cut
+short is never run. Raise **Reply length** in **Settings**, then **Retry** the reply.
 
 ### The model changed a setting I didn't want changed.
 

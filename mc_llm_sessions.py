@@ -841,6 +841,15 @@ def _takes(method, name: str) -> bool:
                                      for p in parameters.values())
 
 
+def _finish_to(method, finish: dict) -> dict:
+    """``{"on_finish": ...}`` keeping why the reply ended -- llama-server's
+    ``finish_reason`` -- in ``finish["reason"]``, for a client that can be asked;
+    ``{}`` otherwise, so a test double or an older client is called as it was."""
+    if not _takes(method, "on_finish"):
+        return {}
+    return {"on_finish": lambda reason: finish.__setitem__("reason", str(reason or ""))}
+
+
 def _reading_to(method, on_text) -> dict:
     """``{"on_progress": ...}`` putting each report of the prompt's reading on
     the reply's own queue, marked (:class:`_Reading`), for a client that can be
@@ -1021,6 +1030,9 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         # double, a server started without the folder, a reply with no
         # conversation -- streams exactly as it always has.
         saving = getattr(client, "stream_conversation", None)
+        # Why the reply ended (llama-server's finish_reason): a Conversation+ call
+        # its limit cut off is never run (mc_plus.settle's ``cut``).
+        finish: dict = {}
         if request.conversation and callable(saving):
             # Asked only of a prefilled reply, so a client from before the
             # keyword is called exactly as it always was.
@@ -1031,7 +1043,7 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                               request.seed, on_text, cancel.event,
                               temperature=request.temperature, top_p=request.top_p,
                               **unsaved, **own_sampling, **_reasoning_to(heard, on_text),
-                              **_reading_to(saving, on_text))
+                              **_reading_to(saving, on_text), **_finish_to(saving, finish))
         else:
             def work(on_text):
                 return client.stream_chat(request.messages, request.max_tokens,
@@ -1039,7 +1051,8 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
                                           temperature=request.temperature,
                                           top_p=request.top_p, **own_sampling,
                                           **_reasoning_to(heard, on_text),
-                                          **_reading_to(client.stream_chat, on_text))
+                                          **_reading_to(client.stream_chat, on_text),
+                                          **_finish_to(client.stream_chat, finish))
         # A llama-server that cannot read a video is sent its frames instead,
         # once and before anything of the reply has come (mc_llm_video).
         if request.needs_video:
@@ -1089,13 +1102,28 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
             gpu.release()
             yield Event(CANCELLED, text)
             return
+        if finish.get("reason") == LENGTH_FINISH:
+            logger.info("Model Chain: a reply reached its length limit (%s tokens) before it "
+                        "ended", f"{int(request.max_tokens or 0):,}")
         gpu.release()
-        yield Event(DONE, text)
+        # ``data["finish"]``: why it ended, where the server said.
+        yield Event(DONE, text, data={"finish": finish["reason"]} if finish.get("reason") else None)
     except Exception as exc:
         gpu.release()
         yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()
+
+
+LENGTH_FINISH = "length"
+"""llama-server's ``finish_reason`` for a reply its limit ended
+(``prompt_master.inference.llama_client.LENGTH_FINISH``)."""
+
+
+def finish_of(event) -> str:
+    """Why a run ended, as its ``DONE`` event says (:func:`_conversation`), or ``""``."""
+    data = getattr(event, "data", None)
+    return str(data.get("finish") or "") if isinstance(data, dict) else ""
 
 
 def _last_reading(report, before):

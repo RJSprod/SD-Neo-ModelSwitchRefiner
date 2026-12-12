@@ -460,10 +460,17 @@ window.makeClip = async (ms) => {
 """
 
 
+# A lone video is as tall as a picture of the row of runs would be at its card's width
+# (docs/28 §44): one to a row, so the test page's narrow card leaves the tap its room
+# under the saves and over the video's own controls.
+ONE_IN_VIEW = "localStorage.setItem('forge-assistant:/:plus-gallery-in-view', '1')"
+
+
 def with_a_video(page):
     page.add_script_tag(content=CLIP)
     page.evaluate("makeClip(1500)")
     page.evaluate("fake.picture = () => Promise.resolve(window.clip)")
+    page.evaluate(ONE_IN_VIEW)
     shown(page, ["j2"], {"j2": job(id="j2", call="j2", seq=2, outputs=[
         {"kind": "video", "number": 1, "type": "webm", "width": 160, "height": 120, "url": OUT.format("j2")}])})
     page.wait_for_function("!!$('.job-out video[src]') && $('.job-out video').readyState >= 1")

@@ -4624,7 +4624,9 @@ A model's defaults start at its **recommended** values:
   1.0, top-p 0.95, top-k 20, min-p 0, presence penalty 0. Replies up to 131,072
   tokens.
 - **Every other model** gets the values its file recommends (`general.sampling.*`),
-  else llama.cpp's own, and **512 reply tokens** where nothing names a length.
+  else llama.cpp's own, and **8,192 reply tokens** where nothing names a length
+  (512 until 2026-12-12, at the user's word: "512 tokens is, by default, is a very
+  low number"; [docs/07 §75](docs/07-llm-studio.md)).
 
 A model's saved defaults are kept in `generation-defaults.json` in the LLM data
 folder, by what the model is: its architecture and name as its file states
@@ -5605,6 +5607,64 @@ keeps it. Tap a video to play it in its tile and again to pause it; tap anything
 else, or double tap anything, for full screen, which moves through the whole Gallery
 with the same controls as every video. Escape, ✕ or a double tap leaves full screen,
 and the Gallery is still there under it ([docs/28 §31](docs/28-conversation-plus.md)).
+
+**Settings** (2026-12-12: "a very lightweight version of the conversation button ... top K
+and temperature and response token length ... separate from the Regular conversation mode.
+I want my characters to be consistent across all the conversation+ conversations"). **⚙**,
+after **New thread** in Conversation+, opens **Settings** for the character you are talking
+to: **Temperature**, **Top-k**, **Top-p** and **Reply length**, and **Thinking** for a
+model that thinks. They are the character's, the same in every Conversation+ thread with
+them and in their Learn conversation; LLM Studio's Conversation keeps its own. A setting you
+have not changed is the model's default, and **Back to the model's defaults** forgets the
+ones you changed. They are kept in `plus-generation.json` in the LLM data folder, a set a
+character. **In view** under **Pictures** is the row of runs' own (below)
+([docs/28 §44](docs/28-conversation-plus.md)).
+
+**A picture's size** (2026-12-12: "I want that size to be in sync with the size of media
+that appears in the gallery view. Height-wise, with fixed aspect ratio"). A card's lone
+picture or video, and Forge's live preview in its place, is as tall as a picture of its row
+of runs would be at the card's width, its own shape kept. So **In view**, on a row or in
+Settings, sizes both at once, in Conversation+, the Forge Assistant's panel and the WanGP
+studio, and this browser keeps it. It was up to 22 em tall. A picture smaller than 240
+pixels keeps its **⬇** and **💾** to their glyphs.
+
+**Longer replies, and a call that was cut off** (2026-12-12: "512 tokens is, by default, is
+a very low number ... I have the VRAM"). Where nothing names a length a reply is 8,192
+tokens long, as in LLM Studio. A card's prompt written by the refine pass or a re-roll may
+be 4,096 tokens, the check after a reply 4,096, what the character saw of a video 2,048,
+and a call's prompt or a fixed prompt 24,000 characters. A limit takes no memory: the model
+stops where it ends. A reply its limit cut off inside a call never runs that call: the card
+says **Not started**, *The reply reached its length limit before this call was finished, so
+it was not run. Raise Reply length in ⚙ Settings, then Retry the reply.* A card's prompt the
+refine pass or a re-roll was cut off in fails, saying so; half a prompt never runs
+([docs/28 §45](docs/28-conversation-plus.md)).
+
+**Stop, and Stop & send** (2026-12-12: "stop and send nothing, or stop and send something
+if there is text inside of the user input field"). While the model writes in Conversation+
+-- its reply, or a card's prompt -- Send says **Stop**, or **Stop & send** while the box
+holds words or a picture. It stops the model and, for Stop & send, then sends your message
+on the thread you typed it in; until then it says **Stopping…**. A model that has not
+stopped in 20 seconds gives the button back with a line saying so, and your message stays
+in the box. Enter sends, never stops.
+
+**Stop all images, Stop all videos** (2026-12-12: "I can see the queue breaker being right
+on the media being generated"). A card being made or waiting has its queue's breaker beside
+**Cancel**: **Stop all images** on a Forge macro's, **Stop all videos** on a WanGP macro's.
+It cancels every Conversation+ job of that queue in every thread -- waiting, writing its
+prompt or being made -- and leaves the other queue, a card waiting for **Run**, your own
+Generate in Forge and your own jobs in WanGP's queue alone. A run stopped before it made
+anything leaves a soft tile in its place, the shape its picture would have had, with a
+quiet stop mark ("those media placheholder should have a simple soft graphic for
+cancelled"); a pointer resting on it says *Cancelled*. **Cancel** on a WanGP card stops
+the video WanGP is making for it, as it always did: only that one task, never another of
+WanGP's queue ([docs/28 §46](docs/28-conversation-plus.md)).
+
+**Learn on the fastest card** (2026-12-12: "it has to live on a 5090 ... Do not allow me
+to have that chat and waste time loading it on any other processor"). Learn's conversation
+runs only while LLM Studio's model is set to run on the NVIDIA card with the most memory --
+the RTX 5090 here -- in Setup → **Run on**. Anywhere else **Ask about this** is greyed and
+says where to move it, and a question there is refused at Send before anything loads
+([docs/28 §47](docs/28-conversation-plus.md)).
 
 **Reference to image: ImageStitch and the model's reference setting.** Forge reads
 ImageStitch's picture -- and on Img2Img makes its picture the edit's reference

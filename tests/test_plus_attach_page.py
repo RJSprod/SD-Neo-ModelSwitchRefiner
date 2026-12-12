@@ -266,6 +266,11 @@ def test_a_video_takes_the_place_of_what_is_attached_only_when_you_say_so(room):
     room.evaluate("""() => { fake.view.draft.more = fake.view.draft.more.concat([{localId: "u1",
         state: "ready", token: "tok-1", name: "photo.png", preview: GIF}]); window.confirmAnswer = false;
         fake.announce(); }""")
+    # The upload's chip grows the composer, and the room keeps the conversation at its end
+    # a frame later, 34 pixels up. A hold is made on what the page shows: since a lone video
+    # is as tall as a picture of the row of runs (docs/28 §44), its tap is 48 pixels here,
+    # and a hold begun in that frame would end under it.
+    settle(room, 80)
     hold(room, ".job-out.video .job-tap", 0)
     assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 1}, "tok-1"]
     room.evaluate("window.confirmAnswer = true")

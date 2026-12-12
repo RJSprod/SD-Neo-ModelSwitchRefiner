@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 
 import mc_llm_attachments
+import mc_llm_generation as generation
 import mc_llm_conversation_ops as ops
 import mc_llm_media
 import mc_llm_video
@@ -111,8 +112,9 @@ def test_learn_reads_this_file():
 
 
 def test_it_stays_within_its_words():
-    """Read whole with every question; 15,000 words is about 20,000 tokens."""
-    assert len(text().split()) <= 15_000
+    """Read whole with every question; 16,000 words is about 21,000 tokens. (15,000 until
+    round 108 added Settings, the breakers and where Learn runs, 2026-12-12.)"""
+    assert len(text().split()) <= 16_000
 
 
 def test_it_names_nothing_of_the_code():
@@ -224,7 +226,7 @@ def prose():
         (f"At most {mc_plus_api.MAX_PREVIEWS} snapshots wait at once", True),
         (f"up to {_n(mc_plus.CHECK_TOKENS)} tokens, within {int(ops.CHECK_LIMIT_SECONDS)} seconds", True),
         (f"It takes up to {int(mc_plus_jobs.REFINE_LIMIT_SECONDS)} seconds and "
-         f"{mc_plus_jobs.REFINE_TOKENS} tokens", True),
+         f"{_n(mc_plus_jobs.REFINE_TOKENS)} tokens", True),
         (f"At most {_n(mc_plus_jobs.MAX_KEPT)} jobs are kept", True),
         (f"two lists from 1 to {mc_plus.MAX_BATCH}", True),
         (f"Up to {mc_plus.MAX_BATCH} × {mc_plus.MAX_BATCH}", True),
@@ -247,6 +249,13 @@ def prose():
         (f"A description is kept up to {_n(mc_llm_video_descriptions.MAX_CHARS)} characters", True),
         (f"A thread shows up to {mc_llm_media.GALLERY_MOST} pictures and videos", True),
         (f"The room's list shows up to {_script_constant('AT_MOST')} rows at a time", True),
+        # Round 108 (docs/28 §44-§47).
+        (f"Where nothing names a length, a reply is up to {_n(generation.REPLY_DEFAULT)} tokens",
+         True),
+        (f"**Reply length** offers {_n(min(generation.REPLY_LENGTHS))} to "
+         f"{_n(max(generation.REPLY_LENGTHS))} tokens", True),
+        (f"If it has not stopped in {_script_constant('STOP_SEND_MS') // 1000} seconds", True),
+        (f"ran out of length ({_n(mc_plus_jobs.REFINE_TOKENS)} tokens)", True),
     ]
 
 
@@ -322,3 +331,12 @@ def test_its_pictures_read_as_a_message_names_them():
 def test_its_lora_schedules_are_ones_a_macro_keeps(schedule):
     assert f"`{schedule}`" in text()
     assert mc_plus_macros.clean_multiplier(schedule) == schedule
+
+
+def test_its_breakers_are_the_rooms_own_buttons():
+    """The breakers it explains (docs/28 §46) are the words the room draws on them, not
+    words a comment or a card's status happens to hold: the corpus above finds both."""
+    page = (ROOT / "javascript" / "forge_assistant_plus.js").read_text(encoding="utf-8")
+    for label in ("Stop", "Stop & send", "Stopping…", "Stop all images", "Stop all videos"):
+        assert f"**{label}**" in text(), label
+        assert f'"{label}"' in page, label

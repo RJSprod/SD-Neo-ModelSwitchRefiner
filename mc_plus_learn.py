@@ -84,6 +84,67 @@ class Refused(ValueError):
     """Why Learn's conversation could not be opened, in a sentence for the page."""
 
 
+# ------------------------------------------------------------------ the card --
+#
+# "if I need to keep it fast, it has to live on a 5090. Let's make that option only
+# available in the 5090. So yeah, a GPU dependent feature. Do not allow me to have that
+# chat and waste time loading it on any other processor" (2026-12-12). Learn's prompt is
+# the whole reference, read again whenever its cache is gone: on the RTX 3090, the Arc or
+# the processor that is minutes before the first word. So Learn runs only while LLM
+# Studio's model is set to run (Setup -> Run on) on the NVIDIA card with the most memory
+# -- the 5090 on the user's machine, found by its memory rather than its name -- and is
+# refused before anything loads anywhere else.
+
+ONLY_ON = ("Learn runs only on the {card}, so it never loads anywhere slower. LLM Studio's "
+           "model is set to run on {here}: move it there in Setup → Run on, then ask again.")
+NO_CARD = ("Learn runs only on an NVIDIA card, so it never loads anywhere slower, and LLM "
+           "Studio has none to run on here.")
+
+
+def fastest_card(places):
+    """The NVIDIA card with the most memory among Setup's places, or None."""
+    cards = [place for place in places or () if getattr(place, "kind", "") == "card"]
+    return max(cards, key=lambda place: int(getattr(place, "total_bytes", 0) or 0)) if cards else None
+
+
+def device_refusal() -> str:
+    """Why Learn's conversation cannot run where LLM Studio's model is set to run, in a
+    sentence for the page, or ``""`` where it can: on the NVIDIA card with the most
+    memory (:func:`fastest_card`). Never raises: a device list that cannot be read
+    refuses nothing, and says so in the log."""
+    try:
+        import mc_llm_setup_panel as setup
+
+        places = list(setup.places())
+        here = setup.current_place()
+    except Exception:
+        places = []
+    # The processor is always listed: none at all is a list that could not be read.
+    if not places:
+        logger.warning("Model Chain: Conversation+ — the devices could not be read, so Learn "
+                       "was not held to the fastest card")
+        return ""
+    card = fastest_card(places)
+    if card is None:
+        return NO_CARD
+    if str(here or "") == card.token:
+        return ""
+    where = next((place for place in places if place.token == here), None)
+    if str(here or "") == "cpu":
+        # Run on's tile says "Processor"; a sentence says "the processor".
+        shown = "the processor"
+    else:
+        shown = where.name if where is not None else "another device"
+    return ONLY_ON.format(card=card.name, here=shown)
+
+
+def offered() -> dict:
+    """``{offered, reason}``: whether **Ask about this** can start Learn's conversation,
+    and the sentence it is greyed with when not (:func:`device_refusal`)."""
+    said = device_refusal()
+    return {"offered": not said, "reason": said}
+
+
 def open_for(character) -> dict:
     """The character's Learn conversation, made empty when it has none: ``{ok, character,
     thread_id, title, created}``. Refused for a character LLM Studio does not have."""
@@ -93,6 +154,9 @@ def open_for(character) -> dict:
     name = str(character or "").strip()
     if not name or name not in service.character_names():
         raise Refused("Choose who you are talking to in LLM Studio's Conversation first.")
+    said = device_refusal()
+    if said:
+        raise Refused(said)
     key = key_for(name)
     store = service.chats()
     created = False
@@ -212,6 +276,7 @@ def refusal_for_fit(needed: int, context: int) -> str:
             f"is running with {int(context):,}. Give it a larger context in Setup, then ask again.")
 
 
-__all__ = ["INTRO", "LEARN_ID", "NOT_PLUS", "NO_BRANCH", "NO_DELETE", "REFERENCE_FILE",
-           "Refused", "TITLE", "WORDS_ONLY", "is_learn", "key_for",
-           "macros_block", "note", "open_for", "reference", "refusal_for_fit"]
+__all__ = ["INTRO", "LEARN_ID", "NOT_PLUS", "NO_BRANCH", "NO_CARD", "NO_DELETE", "ONLY_ON",
+           "REFERENCE_FILE", "Refused", "TITLE", "WORDS_ONLY", "device_refusal", "fastest_card",
+           "is_learn", "key_for", "macros_block", "note", "offered", "open_for", "reference",
+           "refusal_for_fit"]

@@ -141,6 +141,20 @@
     // defaults to single and i dont like that"): ▦ turns a card to one run at a time,
     // and back, for as long as the page lives.
     const ROW_FIRST = true;
+    // A card's lone picture or video -- and the tile a run stopped before it made anything
+    // leaves -- as tall as a picture of the row of runs would be at the card's width
+    // (2026-12-12: "I want that size to be in sync with the size of media that appears in
+    // the gallery view. Height-wise, with fixed aspect ratio, just scale it"): every
+    // place's cards, the room's, the panel's and the studio's, sized again together when
+    // In view changes, in a row or on Settings (`setInView`).
+    const EVERY_CARDS = new Set();
+    // Under this many pixels tall, a lone picture's two saves are their glyphs alone, as a
+    // tile of the row's are: a pill's words would cover what is under them.
+    const COMPACT_TILE = 240;
+    // Stop & send (2026-12-12: "stop and send nothing, or stop and send something if there
+    // is text inside of the user input field"): how long the room waits for the model to
+    // stop before it gives the button back and leaves the message in its box.
+    const STOP_SEND_MS = 20000;
     // A scroll of the row this soon after the reader's hand was on it is the reader's own
     // -- and so is the next, so a fling stays theirs for as long as it goes on.
     const ROW_HAND_MS = 400;
@@ -1918,6 +1932,11 @@
         // Your pictures on your messages, as drawn: each figure's name, so the one
         // attached to the next message is marked (`markAttached`).
         this.figures = new Map();
+        // The cards drawn, watched for a change of width: a card's lone picture is as
+        // tall as a picture of its row of runs would be (`fitCardMedia`).
+        this.mediaWatch = null;
+        this.watched = new Set();
+        EVERY_CARDS.add(this);
     }
 
     Cards.prototype.ask = function (name) {
@@ -2084,6 +2103,13 @@
         this.strips.forEach(dropStrip);
         this.strips = new Map();
         this.figures = new Map();
+        if (this.mediaWatch) {
+            try {
+                this.mediaWatch.disconnect();
+            } catch (error) { /* its document is gone */ }
+        }
+        this.mediaWatch = null;
+        this.watched = new Set();
         this.view = null;
     };
 
@@ -2317,10 +2343,16 @@
         });
         this.drawnCards = drawn;
         drawn.forEach((entry, id) => this.paintLive(id));
-        // Rows of runs laid out once they are in the page, where they were scrolled to.
+        // Rows of runs laid out once they are in the page, where they were scrolled to;
+        // a lone picture as tall as a picture of the row would be.
         this.settleStrips();
+        this.fitMedia();
+        this.watchMedia();
         this.markAttached();
         if (moved) this.ask("drawn");
+        // What the place's Send says may follow the jobs: Stop while a prompt is being
+        // written (the room's `paintSend`).
+        this.ask("painted");
         // A view full screen of this conversation moves through what it has now.
         if (viewing && viewing.cards === this) viewing.refresh();
     };
@@ -2596,6 +2628,145 @@
         return Math.max(1, (Math.max(0, width) - (count - 1) * GALLERY_GAP) / count);
     }
 
+    /** In view, kept by this browser, and every row and every card's lone picture sized
+     *  to it at once, in every place that draws cards. The count kept. */
+    function setInView(count) {
+        const kept = Math.max(1, Math.round(Number(count) || 1));
+        keep(GALLERY_KEY, String(kept));
+        EVERY_CARDS.forEach((cards) => cards.fitAll());
+        return kept;
+    }
+
+    /** The width a card lays what it made out in: its own, less its padding -- the
+     *  row of runs' width, since the row spans it. 0 while it is not laid out. */
+    function cardInner(card) {
+        const width = card ? card.clientWidth || 0 : 0;
+        if (!width) return 0;
+        let padding = 0;
+        try {
+            const style = card.ownerDocument.defaultView.getComputedStyle(card);
+            padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+        } catch (error) { /* laid out with none */ }
+        return Math.max(0, width - padding);
+    }
+
+    /** A card's lone picture or video, its live preview and a cancelled run's tile as
+     *  tall as a picture of the card's row of runs would be at its width: `--job-tile`
+     *  on the card (`CARD_STYLE`), written only when it changed. Whether it changed. */
+    function fitCardMedia(card) {
+        const width = cardInner(card);
+        if (!width) return false;
+        const count = Math.min(galleryMost(width), galleryCount());
+        const side = Math.floor(galleryTile(width, count) * 100) / 100;
+        const tile = side + "px";
+        const compact = side < COMPACT_TILE;
+        if (card.classList.contains("compact-media") !== compact) card.classList.toggle("compact-media", compact);
+        if (card.style.getPropertyValue("--job-tile") === tile) return false;
+        card.style.setProperty("--job-tile", tile);
+        return true;
+    }
+
+    /** Every row, and every card's lone picture, sized to In view again. */
+    Cards.prototype.fitAll = function () {
+        this.strips.forEach((kept) => {
+            if (kept.node.isConnected) this.fitStrip(kept);
+        });
+        this.fitMedia();
+    };
+
+    Cards.prototype.fitMedia = function () {
+        let moved = false;
+        this.drawnCards.forEach((entry) => {
+            if (entry && entry.node && fitCardMedia(entry.node)) moved = true;
+        });
+        if (moved) this.ask("drawn");
+    };
+
+    /** The cards drawn, watched for a change of their width -- a window, a panel or a
+     *  bubble made wider or narrower -- and a lone picture sized again after it. The size
+     *  is written in the next frame, never in the observer's own: a card made taller in
+     *  its own notification would be one the browser could not tell again in that frame
+     *  (CLAUDE.md: never observe the box you resize, unless the write waits). */
+    Cards.prototype.watchMedia = function () {
+        const doc = this.ask("doc");
+        const win = (doc && doc.defaultView) || window;
+        if (typeof win.ResizeObserver !== "function") return;
+        if (!this.mediaWatch) {
+            this.mediaWatch = new win.ResizeObserver((entries) => {
+                const cards = entries.map((entry) => entry.target);
+                win.requestAnimationFrame(() => {
+                    let moved = false;
+                    cards.forEach((card) => {
+                        if (card.isConnected && fitCardMedia(card)) moved = true;
+                    });
+                    if (moved) this.ask("drawn");
+                });
+            });
+        }
+        const now = new Set();
+        this.drawnCards.forEach((entry) => {
+            const card = entry && entry.node;
+            if (!card) return;
+            now.add(card);
+            if (!this.watched.has(card)) this.mediaWatch.observe(card);
+        });
+        this.watched.forEach((card) => {
+            if (!now.has(card)) this.mediaWatch.unobserve(card);
+        });
+        this.watched = now;
+    };
+
+    /** The shape a job's picture or video has, or would have had: its own size, else
+     *  its macro's, else square. Width over height. */
+    function ratioOf(job) {
+        const macro = job ? macroNamed(job.macro) : null;
+        const sized = (job && job.size) || (macro && macro.size) || null;
+        const width = Number(sized && sized.width) || 0;
+        const height = Number(sized && sized.height) || 0;
+        return width > 0 && height > 0 ? width / height : 1;
+    }
+
+    /** What a run stopped before it made anything leaves in its place: a soft tile,
+     *  the shape its picture would have had, with a quiet stop mark (2026-12-12: "if i
+     *  stop a queue so media is abandoned, those media placheholder should have a simple
+     *  soft graphic for cancelled"). Words only for a pointer resting on it and a screen
+     *  reader: the view is kept compact. */
+    function cancelledTile(doc, job, title) {
+        const tile = make(doc, "div", "job-cancelled");
+        const said = title || "Cancelled";
+        tile.setAttribute("role", "img");
+        tile.setAttribute("aria-label", said);
+        tile.title = said;
+        tile.style.setProperty("--job-ratio", String(Math.round(ratioOf(job) * 1000) / 1000));
+        tile.appendChild(stopMark(doc));
+        return tile;
+    }
+
+    /** The stop mark: a rounded square in a ring, drawn in the text's own colour. */
+    function stopMark(doc) {
+        const svg = doc.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", "job-stopped-mark");
+        const ring = doc.createElementNS(SVG_NS, "circle");
+        ring.setAttribute("cx", "12");
+        ring.setAttribute("cy", "12");
+        ring.setAttribute("r", "9.25");
+        ring.setAttribute("fill", "none");
+        ring.setAttribute("stroke", "currentColor");
+        ring.setAttribute("stroke-width", "1.5");
+        const square = doc.createElementNS(SVG_NS, "rect");
+        square.setAttribute("x", "8.5");
+        square.setAttribute("y", "8.5");
+        square.setAttribute("width", "7");
+        square.setAttribute("height", "7");
+        square.setAttribute("rx", "1.5");
+        square.setAttribute("fill", "currentColor");
+        svg.appendChild(ring);
+        svg.appendChild(square);
+        return svg;
+    }
+
     /** Whether a call's runs show as the row: from the first, until ▦ says otherwise. */
     Cards.prototype.rowOpen = function (call) {
         const state = this.galleries.get(call);
@@ -2633,7 +2804,8 @@
         // none has ended ("Nothing made") or not ("Not yet made").
         const key = JSON.stringify(group.ids.map((runId) => {
             const job = this.jobs.get(runId);
-            return [runId, ((job && job.outputs) || []).map((output) => output.url || ""), isOver(job)];
+            return [runId, ((job && job.outputs) || []).map((output) => output.url || ""), isOver(job),
+                    !!job && job.state === "cancelled"];
         }));
         if (!kept || kept.key !== key || kept.node.ownerDocument !== doc) {
             const grew = !!kept && kept.ids.length < group.ids.length;
@@ -2693,12 +2865,20 @@
             };
             if (!outputs.length) {
                 const empty = make(doc, "div", "strip-item empty");
-                const note = isOver(job) ? "Nothing made" : "Not yet made";
+                // A run stopped before it made anything: the soft stop mark in its place,
+                // and the word for a pointer resting on it alone.
+                const stopped = job.state === "cancelled";
+                const note = stopped ? "Cancelled" : (isOver(job) ? "Nothing made" : "Not yet made");
                 empty.setAttribute("data-run", runId);
                 empty.setAttribute("role", "listitem");
                 empty.title = "Run " + (at + 1) + " \u00b7 " + note;
                 empty.setAttribute("aria-label", empty.title);
-                empty.appendChild(make(doc, "span", "strip-note", note));
+                if (stopped) {
+                    empty.classList.add("cancelled");
+                    empty.appendChild(stopMark(doc));
+                } else {
+                    empty.appendChild(make(doc, "span", "strip-note", note));
+                }
                 onTaps(empty, {single: choose});
                 row.appendChild(empty);
                 return;
@@ -2756,11 +2936,8 @@
         // row is moved to the card's run (`revealRun`, the mark), which ends the hand's turn.
         kept.moving = () => !!held || touching || Date.now() - handAt < ROW_HAND_MS;
         kept.letGo = () => { handAt = 0; };
-        size.addEventListener("input", () => {
-            const count = Math.max(1, Math.round(Number(size.value) || 1));
-            keep(GALLERY_KEY, String(count));
-            this.strips.forEach((other) => this.fitStrip(other));
-        });
+        // Every row and every card's lone picture, in every place, follow it at once.
+        size.addEventListener("input", () => setInView(size.value));
         row.addEventListener("scroll", () => {
             if (row.isConnected && row.clientWidth > 0) kept.scroll = row.scrollLeft;
             if (kept.moving()) {
@@ -3219,6 +3396,9 @@
         if (many) media.classList.add("many");
         (job.outputs || []).forEach((output, at) => media.appendChild(this.output(output, doc, job, at + 1,
                                                                                  {small: many})));
+        // Stopped before it made anything -- its Cancel, its queue's Stop, the run of a
+        // count after one cancelled: a soft tile where the picture would have been.
+        if (job.state === "cancelled" && !(job.outputs || []).length) media.appendChild(cancelledTile(doc, job));
         this.wireSwipe(media, job);
         card.appendChild(media);
         const meter = make(doc, "div", "job-meter");
@@ -3248,6 +3428,21 @@
             act("dismiss", "Not now", "Leave it unrun; the model is told so");
         } else if (isActive(job)) {
             act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
+            // Its whole queue, on the media being made (2026-12-12: "if there's a bunch of
+            // image or video requests sitting in the pipeline, it's going to stop me from
+            // doing something that I might want to do immediately. So I can see the queue
+            // breaker being right on the media being generated").
+            const video = job.lane === "wangp";
+            const lane = button(doc, "job-act lane", video ? "Stop all videos" : "Stop all images",
+                                video ? "Stop the video queue: every video Conversation+ is making or has "
+                                    + "waiting, in every thread, is cancelled"
+                                    : "Stop the image queue: every picture Conversation+ is making or has "
+                                    + "waiting, in every thread, is cancelled");
+            lane.setAttribute("data-lane", video ? "video" : "image");
+            lane.addEventListener("click", () => {
+                if (!lane.disabled) this.stopLane(video ? "video" : "image", lane);
+            });
+            acts.appendChild(lane);
         } else if (isOver(job) && job.state !== "gone" && !job.starting) {
             act("again", "Again", "Run it once more, with the prompt it ran");
             // A new prompt from the same place in the conversation, with a new seed
@@ -3583,6 +3778,43 @@
         });
     };
 
+    /** Stop all images, or Stop all videos, pressed on a card: every Conversation+ job of
+     *  that queue -- waiting, writing its prompt or running, in every thread -- is
+     *  cancelled on the server (mc_plus_jobs.stop_lane), and said on the line. `queue` is
+     *  "image" or "video". */
+    Cards.prototype.stopLane = function (queue, node) {
+        const video = queue === "video";
+        const word = video ? "video" : "image";
+        const acts = this.laneButtons(video ? "video" : "image");
+        acts.forEach((one) => { one.disabled = true; });
+        if (node) node.disabled = true;
+        return api("/lanes/" + word + "/stop", {json: {}}).then((found) => {
+            const stopped = Math.max(0, Number(found && found.stopped) || 0);
+            this.tell(stopped ? "Stopped " + stopped + " " + word + (stopped === 1 ? "" : "s") + "."
+                : "Nothing was waiting in the " + word + " queue.", "info");
+            if (this.view) this.busyByKey.set(viewKey(this.view), true);
+            this.afterJob();
+            return Promise.resolve(this.poll()).then(() => true);
+        }).catch((error) => {
+            acts.forEach((one) => { one.disabled = false; });
+            if (node) node.disabled = false;
+            this.tell(failure(error, "The " + word + " queue could not be stopped."), "warn");
+            return false;
+        });
+    };
+
+    /** Every Stop all images, or Stop all videos, this place draws. */
+    Cards.prototype.laneButtons = function (queue) {
+        const found = [];
+        this.drawnCards.forEach((entry) => {
+            const card = entry && entry.node;
+            if (!card || typeof card.querySelectorAll !== "function") return;
+            Array.prototype.forEach.call(card.querySelectorAll("[data-lane=\"" + queue + "\"]"),
+                                         (one) => found.push(one));
+        });
+        return found;
+    };
+
     function cssId(id) {
         return String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
     }
@@ -3724,6 +3956,9 @@
             // The thread Ask about this was pressed on: `{character, thread, title}`,
             // where Back puts the room (`leaveLearn`).
             this.learnBack = null;
+            // Stop pressed while the model writes, until it has stopped: `{key, send,
+            // timer}`, `send` when what the box holds goes after it (`afterStop`).
+            this.stopAsked = null;
         }
         Plus.prototype = Object.create(base);
         Plus.prototype.constructor = Plus;
@@ -4019,6 +4254,135 @@
             return undefined;
         };
 
+        // -- the breaker on Send (2026-12-12: "Sometimes it's possible to throw the LLM
+        //    into an infinite loop, so I need the ability to pull the breaker ... for LLM
+        //    covering the send button. basically stop and send nothing, or stop and send
+        //    something if there is text inside of the user input field") ------------- //
+
+        /** The cards, told to say when they are drawn: what the Send button says follows
+         *  a prompt being written for one of them. */
+        Plus.prototype.plusCards = function () {
+            const made = !this.cards;
+            const cards = base.plusCards.call(this);
+            if (cards && made) {
+                cards.owner.painted = () => {
+                    if (!this.view) return;
+                    this.paintSend(this.view);
+                    this.afterStop(this.view);
+                };
+            }
+            return cards;
+        };
+
+        /** The thread's cards whose prompt the model is writing now: a draft refined by
+         *  its macro's guide, a prompt re-rolled. */
+        Plus.prototype.writingJobs = function (view) {
+            const cards = this.cards;
+            if (!cards || !view || !cards.view || viewKey(cards.view) !== viewKey(view)) return [];
+            return cards.idsOf().filter((id) => {
+                const job = cards.jobs.get(id);
+                return !!job && job.state === "writing";
+            });
+        };
+
+        /** Whether the model is writing for this thread: its reply -- the check and the
+         *  description after it are the reply's -- or a card's prompt. */
+        Plus.prototype.modelBusy = function (view) {
+            if (view && view.operation && !view.operation.terminal) return true;
+            return this.writingJobs(view).length > 0;
+        };
+
+        /** Whether the box holds something to send: words, or a picture attached. */
+        Plus.prototype.carries = function (view) {
+            const typed = String((this.nodes.input && this.nodes.input.value) || "").trim();
+            return !!typed || attachedTo((view && view.draft) || {}).length > 0;
+        };
+
+        /** While the model writes, Send is the breaker: Stop, or Stop & send while the box
+         *  holds something; Stopping… once pressed, until the model has stopped. */
+        Plus.prototype.paintSend = function (view) {
+            base.paintSend.call(this, view);
+            const send = this.nodes.send;
+            if (!send || !view || !this.modelBusy(view)) return;
+            const asked = this.stopAsked && this.stopAsked.key === viewKey(view) ? this.stopAsked : null;
+            let label = "Stop";
+            let title = "Stop the model: the reply it is writing, and any prompt it is writing for a card";
+            if (asked) {
+                label = "Stopping…";
+                title = asked.send ? "Your message goes as soon as the model has stopped"
+                    : "Waiting for the model to stop";
+            } else if (this.carries(view)) {
+                label = "Stop & send";
+                title = "Stop the model, then send what is in the box";
+            }
+            if (send.textContent !== label) send.textContent = label;
+            send.setAttribute("data-stop", "1");
+            send.title = title;
+            send.disabled = !!this.sending || !!asked;
+        };
+
+        /** Send pressed: sent; or, while the model writes, the model stopped -- the reply,
+         *  and every card's prompt being written -- and what the box holds sent once it
+         *  has (`afterStop`). */
+        Plus.prototype.pressSend = function () {
+            const store = this.store();
+            const view = store ? store.snapshot() : null;
+            if (!view) return;
+            if (!this.modelBusy(view)) {
+                this.send(view);
+                return;
+            }
+            if (this.stopAsked && this.stopAsked.key === viewKey(view)) return;
+            const asked = {key: viewKey(view), send: this.carries(view), timer: 0};
+            this.stopAsked = asked;
+            if (view.operation && !view.operation.terminal) base.stop.call(this, view);
+            const cards = this.cards;
+            this.writingJobs(view).forEach((id) => cards.act(id, "cancel"));
+            asked.timer = window.setTimeout(() => this.stopTimedOut(asked), STOP_SEND_MS);
+            this.paintSend(view);
+        };
+
+        /** The model has stopped -- or the room is on another thread: Stop's wait is over,
+         *  and Stop & send's message goes, on the thread it was typed in. */
+        Plus.prototype.afterStop = function (view) {
+            const asked = this.stopAsked;
+            if (!asked || !view) return;
+            if (asked.key !== viewKey(view)) {
+                this.endStop(asked);
+                return;
+            }
+            if (this.modelBusy(view)) return;
+            this.endStop(asked);
+            this.paintSend(view);
+            if (!asked.send) return;
+            window.setTimeout(() => {
+                const store = this.store();
+                const now = store ? store.snapshot() : null;
+                if (!now || viewKey(now) !== asked.key || this.modelBusy(now)) return;
+                if (!this.canSend(now)) {
+                    this.tell("The model stopped. Your message is still in the box: press Send when it is "
+                        + "ready.", "info");
+                    return;
+                }
+                this.send(now);
+            }, 0);
+        };
+
+        Plus.prototype.endStop = function (asked) {
+            if (asked.timer) window.clearTimeout(asked.timer);
+            if (this.stopAsked === asked) this.stopAsked = null;
+        };
+
+        /** The model did not stop in time: the button is Stop again, and a message waiting
+         *  to go stays in its box. */
+        Plus.prototype.stopTimedOut = function (asked) {
+            if (this.stopAsked !== asked) return;
+            this.stopAsked = null;
+            this.tell(asked.send ? "The model has not stopped yet, so your message is still in the box. "
+                + "Press Stop & send again." : "The model has not stopped yet. Press Stop again.", "warn");
+            if (this.view) this.paintSend(this.view);
+        };
+
         // -- building -------------------------------------------------------------- //
 
         Plus.prototype.build = function () {
@@ -4052,6 +4416,16 @@
                 + "find, open, star, rename or delete them");
             nodes.manage = manage;
             this.on(manage, "click", () => openThreads(this));
+            // Settings (the gear): how the character writes in every Conversation+ thread, apart
+            // from LLM Studio's Conversation, and the size of the pictures (2026-12-12:
+            // "a very lightweight version of the conversation button ... Just the simple
+            // stuff like top K and temperature and response token length").
+            // A gear: the head keeps one line on a phone.
+            const settings = button(doc, "new plus-settings", "⚙", "Settings: how the model writes in "
+                + "your Conversation+ threads with this character, and how big pictures are");
+            settings.setAttribute("aria-label", "Settings");
+            nodes.settings = settings;
+            this.on(settings, "click", () => openSettings(this));
             // They go to a line of their own, at its end, where the room is too narrow for
             // them beside the thread list (ROOM_STYLE's `.head`).
             const extras = make(doc, "span", "extras");
@@ -4059,6 +4433,8 @@
             extras.appendChild(gallery);
             extras.appendChild(macros);
             extras.appendChild(learn);
+            // The gear beside New thread, at the end of the first line.
+            head.appendChild(settings);
             head.appendChild(extras);
 
             // Every thread here is a Conversation+ thread (its bank, docs/28 §19):
@@ -4254,6 +4630,7 @@
             this.renderPlus(view);
             this.renderLearn(view);
             this.keepToBank(view);
+            this.afterStop(view);
         };
 
         /** Pictures from WanGP's page are the studio's, not Conversation+'s. */
@@ -5285,6 +5662,8 @@
         ".head .threads { flex: 1 1 140px; }",
         ".head .extras { display: flex; gap: 6px; margin-left: auto; }",
         ".head .macros { height: 32px; }",
+        // The gear, as narrow as its glyph lets it be (docs/28 §44).
+        ".head > .plus-settings { min-width: 32px; padding: 0 8px; font-size: 1.05em; }",
         ".plusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex: 0 0 auto;",
         "  font-size: 0.9em; }",
         ".switch { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; cursor: pointer;",
@@ -5435,6 +5814,28 @@
         "  max-height: 22em; border-radius: 8px; object-fit: contain; }",
         ".job-out.missing .note { opacity: 0.7; font-size: 0.9em; }",
         ".job-preview { max-height: 14em; opacity: 0.9; }",
+        // A lone picture or video, and the live preview in its place, as tall as a picture
+        // of the row of runs at the card's width (`fitCardMedia`): its shape kept, and
+        // never wider than the card.
+        ".job-media:not(.many) > .job-out:not(.small) .job-frame > img,",
+        ".job-media:not(.many) > .job-out:not(.small) .job-frame > video,",
+        ".job-media:not(.many) > .job-preview { height: var(--job-tile, 14em); width: auto; max-height: none; }",
+        // As small as a tile of the row, its saves are the row's: their glyphs alone.
+        ".job.compact-media .job-media:not(.many) .job-saves { top: 4px; left: 4px; right: 4px; }",
+        ".job.compact-media .job-media:not(.many) .job-save { min-height: 24px; padding: 0 6px; font-size: 0; }",
+        ".job.compact-media .job-media:not(.many) .job-save::before { content: attr(data-glyph);",
+        "  font-size: 13px; line-height: 24px; }",
+        // A run stopped before it made anything: a soft tile the shape its picture would
+        // have had, with a quiet stop mark -- in a card, and in its row of runs.
+        ".job-cancelled { display: flex; align-items: center; justify-content: center; max-width: 100%;",
+        "  height: var(--job-tile, 14em); aspect-ratio: var(--job-ratio, 1); border-radius: 8px;",
+        "  color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8));",
+        "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08));",
+        "  border: 1px dashed var(--border-color-primary, rgba(127, 127, 127, 0.35)); }",
+        ".job-stopped-mark { display: block; width: 36%; max-width: 44px; height: auto; opacity: 0.5; }",
+        ".strip-item.empty.cancelled { color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8));",
+        "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
+        ".strip-item.cancelled .job-stopped-mark { width: 30%; }",
         ".job-meter { position: relative; height: 3px; border-radius: 3px; overflow: hidden;",
         "  background: var(--border-color-primary, transparent); }",
         ".job-fill { display: block; height: 100%; width: 0; background: var(--color-accent, currentColor); }",
@@ -6384,6 +6785,186 @@
         });
     }
 
+    // -- Settings: the character's Conversation+ settings (2026-12-12: "I want this to be
+    //    a very lightweight version of the conversation button we currently have in the
+    //    conversation mode. Less options, just the important ones ... in conversation+
+    //    mode, I want these settings to be separate from the Regular conversation mode. I
+    //    want my characters to be consistent across all the conversation+
+    //    conversations"), kept per character on the server (mc_llm_generation's
+    //    Conversation+ layer), and In view, the size of the pictures in every card,
+    //    kept by this browser. ----------------------------------------------------------- //
+
+    let settingsOpen = null;
+
+    /** Where a slider of In view stops: as many as fit across the widest card drawn, or
+     *  SETTINGS_IN_VIEW_MOST while none is. */
+    const SETTINGS_IN_VIEW_MOST = 8;
+
+    function inViewMost(room) {
+        let width = 0;
+        const cards = room && room.cards;
+        if (cards && cards.drawnCards) {
+            cards.drawnCards.forEach((entry) => {
+                width = Math.max(width, cardInner(entry && entry.node));
+            });
+        }
+        return width ? galleryMost(width) : SETTINGS_IN_VIEW_MOST;
+    }
+
+    /** A setting's value as the sheet says it: a number at its step's precision. */
+    function settingWords(control, raw) {
+        if (control.kind === "choice") {
+            const chosen = (control.choices || []).filter((choice) => String(choice.value) === String(raw))[0];
+            return chosen ? String(chosen.label) : String(raw);
+        }
+        const decimals = (String(control.step || 1).split(".")[1] || "").length;
+        const value = Number(raw);
+        return isFinite(value) ? value.toFixed(decimals) : String(raw);
+    }
+
+    /** Settings on the pop-over, the one open already when it is. */
+    function openSettings(room) {
+        const sheets = sheetApi();
+        if (!sheets) {
+            logged("The pop-over did not load, so the settings cannot be shown. Reload the page.", "warn");
+            return null;
+        }
+        if (settingsOpen && !settingsOpen.closed) return settingsOpen;
+        const view = (room && room.view) || {};
+        const character = String((view.selection && view.selection.character) || "");
+        if (!character) {
+            if (room) room.tell("Choose who you are talking to in LLM Studio's Conversation first.", "warn");
+            return null;
+        }
+        const sheet = sheets.open({name: "plus-settings", title: "Settings",
+                                   subtitle: character + "’s Conversation+ threads", kind: "plus"});
+        settingsOpen = sheet;
+        const writes = docMake("section", "mc-plus-settings-part");
+        writes.appendChild(docMake("h3", "mc-plus-settings-head", "How " + character + " writes"));
+        writes.appendChild(docMake("p", "mc-plus-note", "The same in every Conversation+ thread with "
+            + character + ". LLM Studio's Conversation keeps its own."));
+        const box = docMake("div", "mc-plus-settings");
+        box.appendChild(docMake("p", "mc-plus-note", "Reading the settings…"));
+        writes.appendChild(box);
+        const reset = docButton("mc-plus-settings-reset", "Back to the model's defaults",
+                                "Forget every setting chosen here for " + character);
+        reset.disabled = true;
+        writes.appendChild(reset);
+        const pictures = docMake("section", "mc-plus-settings-part");
+        pictures.appendChild(docMake("h3", "mc-plus-settings-head", "Pictures"));
+        const row = docMake("label", "mc-plus-settings-row mc-plus-settings-in-view");
+        row.appendChild(docMake("span", "mc-plus-settings-label", "In view"));
+        const range = docMake("input", "mc-plus-settings-range");
+        range.type = "range";
+        range.min = "1";
+        range.step = "1";
+        range.max = String(inViewMost(room));
+        range.value = String(Math.min(Number(range.max), galleryCount()));
+        range.setAttribute("aria-label", "How many pictures fit across a card");
+        row.appendChild(range);
+        const count = docMake("span", "mc-plus-settings-value", range.value);
+        row.appendChild(count);
+        pictures.appendChild(row);
+        pictures.appendChild(docMake("p", "mc-plus-note", "How many pictures fit across a card. A lone "
+            + "picture or video is as tall as one of them, and a row of runs shows that many."));
+        range.addEventListener("input", () => {
+            count.textContent = String(setInView(range.value));
+        });
+        sheet.body.appendChild(writes);
+        sheet.body.appendChild(pictures);
+        const done = docButton("mc-sheet-done", "Done");
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+        const draw = (found) => drawSettings(sheet, box, reset, character, found);
+        api("/settings?character=" + encodeURIComponent(character)).then(draw, (error) => {
+            if (sheet.closed) return;
+            while (box.firstChild) box.removeChild(box.firstChild);
+            sheet.say(failure(error, "The settings could not be read."), "warn");
+        });
+        reset.addEventListener("click", () => {
+            if (reset.disabled) return;
+            reset.disabled = true;
+            api("/settings", {json: {character, reset: true}}).then((found) => {
+                draw(found);
+                if (!sheet.closed) sheet.say(character + " writes with the model's defaults again.");
+            }, (error) => {
+                if (sheet.closed) return;
+                reset.disabled = false;
+                sheet.say(failure(error, "The settings could not be put back."), "warn");
+            });
+        });
+        return sheet;
+    }
+
+    /** The character's settings as the server answered: a row each, and Back to the
+     *  model's defaults offered while one of them is the character's own. */
+    function drawSettings(sheet, box, reset, character, found) {
+        if (sheet.closed) return;
+        while (box.firstChild) box.removeChild(box.firstChild);
+        const controls = (found && Array.isArray(found.controls)) ? found.controls : [];
+        if (found && found.model) {
+            box.appendChild(docMake("p", "mc-plus-note mc-plus-settings-model", "Unchanged ones are "
+                + found.model + "'s own."));
+        }
+        controls.forEach((control) => box.appendChild(settingRow(sheet, box, reset, character, control)));
+        reset.disabled = !(found && Number(found.own) > 0);
+    }
+
+    function settingRow(sheet, box, reset, character, control) {
+        const row = docMake("label", "mc-plus-settings-row" + (control.own ? " own" : ""));
+        row.setAttribute("data-setting", control.key);
+        row.title = (control.info ? control.info + " " : "") + (control.own ? "Chosen for " + character
+            + ": Back to the model's defaults forgets it." : "The model's own.");
+        row.appendChild(docMake("span", "mc-plus-settings-label", control.label));
+        let input;
+        if (control.kind === "choice") {
+            input = docMake("select", "mc-plus-settings-choice");
+            (control.choices || []).forEach((choice) => {
+                const option = docMake("option", "", String(choice.label));
+                option.value = String(choice.value);
+                input.appendChild(option);
+            });
+        } else {
+            input = docMake("input", "mc-plus-settings-range");
+            input.type = "range";
+            input.min = String(control.min);
+            input.max = String(control.max);
+            input.step = String(control.step);
+        }
+        input.value = String(control.value);
+        input.setAttribute("data-key", control.key);
+        input.setAttribute("aria-label", control.label);
+        row.appendChild(input);
+        const said = docMake("span", "mc-plus-settings-value", control.kind === "choice" ? ""
+            : settingWords(control, control.value));
+        row.appendChild(said);
+        if (control.kind !== "choice") {
+            input.addEventListener("input", () => {
+                said.textContent = settingWords(control, input.value);
+            });
+        }
+        input.addEventListener("change", () => {
+            let value = input.value;
+            if (control.kind === "choice") {
+                const chosen = (control.choices || []).filter((choice) => String(choice.value) === input.value)[0];
+                value = chosen ? chosen.value : input.value;
+            } else {
+                value = Number(input.value);
+            }
+            input.disabled = true;
+            api("/settings", {json: {character, key: control.key, value}}).then((found) => {
+                drawSettings(sheet, box, reset, character, found);
+            }, (error) => {
+                if (sheet.closed) return;
+                input.disabled = false;
+                input.value = String(control.value);
+                said.textContent = control.kind === "choice" ? "" : settingWords(control, control.value);
+                sheet.say(failure(error, "That setting could not be kept."), "warn");
+            });
+        });
+        return row;
+    }
+
     /** Gallery: every picture and video of the character's Conversation+ threads on the
      *  pop-over, read afresh; the one open already when it is. */
     function openGallery(room) {
@@ -6456,10 +7037,11 @@
                                    subtitle: "How everything works, in short", kind: "plus"});
         learning = sheet;
         const asker = room || plus;
+        let ask = null;
         if (asker && typeof asker.enterLearn === "function" && !asker.inLearn()) {
             const view = asker.view || {};
             const character = String((view.selection && view.selection.character) || "");
-            const ask = docButton("mc-sheet-use mc-plus-learn-ask", "Ask about this", character
+            ask = docButton("mc-sheet-use mc-plus-learn-ask", "Ask about this", character
                 ? "Talk with " + character + " about Conversation+: they answer from its detailed guide"
                 : "Choose who you are talking to in LLM Studio's Conversation first");
             ask.disabled = !character;
@@ -6485,7 +7067,19 @@
         const done = docButton("mc-sheet-done", "Done");
         done.addEventListener("click", () => sheet.close("done"));
         sheet.end.appendChild(done);
-        api("/guide").then((found) => drawGuide(sheet, box, find, guideParts(found.text)), (error) => {
+        api("/guide").then((found) => {
+            // Learn's conversation runs only on the largest NVIDIA card (2026-12-12: "if I
+            // need to keep it fast, it has to live on a 5090 ... Do not allow me to have
+            // that chat and waste time loading it on any other processor"): greyed, with
+            // the server's reason, while LLM Studio's model is set to run elsewhere.
+            const learn = found && found.learn;
+            if (ask && learn && learn.offered === false) {
+                ask.disabled = true;
+                ask.title = String(learn.reason || "Learn's conversation cannot run here.");
+                if (!sheet.closed) sheet.say(ask.title);
+            }
+            drawGuide(sheet, box, find, guideParts(found.text));
+        }, (error) => {
             if (sheet.closed) return;
             while (box.firstChild) box.removeChild(box.firstChild);
             sheet.say(failure(error, "The guide could not be read."), "warn");
@@ -7293,6 +7887,11 @@
         openManager,
         openLearn,
         openGallery,
+        openSettings,
+        // In view: how many pictures fit across a card, kept by this browser, and every
+        // row and lone picture sized to it at once (docs/28 §44).
+        setInView,
+        inView: galleryCount,
         guideParts,
         current,
         look,

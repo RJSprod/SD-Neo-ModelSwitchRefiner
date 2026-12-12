@@ -158,7 +158,9 @@ pictures and videos (:mod:`mc_llm_media`), and ``@wildcard.NAME``, a line of the
 wildcard file (:func:`mc_plus.wildcard_refs`)."""
 MAX_LABEL = 120
 MAX_GUIDE = 6000
-MAX_FIXED = 6000
+MAX_FIXED = 24000
+"""A fixed prompt, in characters: a call's own (``mc_plus.MAX_PROMPT``) since 2026-12-12,
+6,000 until then ("creating very long prompts")."""
 MAX_LORAS = 12
 LITERAL_SIDES = ("positive", "negative")
 MAX_LITERAL = 2000

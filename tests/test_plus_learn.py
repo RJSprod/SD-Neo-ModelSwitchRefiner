@@ -40,6 +40,20 @@ def guide(store, monkeypatch):
     return found
 
 
+@pytest.fixture(autouse=True)
+def on_the_fastest_card(monkeypatch, store):
+    """LLM Studio's model on the card Learn may run on (mc_plus_learn.device_refusal):
+    the rule itself is test_plus_learn_card's. And the room these tests were written with
+    for an answer, 512 tokens of the 8,192 the conversation tests run at -- where nothing
+    names one it is 8,192 since 2026-12-12 -- kept where Learn reads it: its character's
+    Conversation+ settings (mc_llm_generation.for_character)."""
+    import mc_llm_generation
+
+    monkeypatch.setattr(learn, "device_refusal", lambda: "")
+    for name in ("Ada", "Bo"):
+        mc_llm_generation.choose_for_character(name, "reply_tokens", 512)
+
+
 def learning(character="Ada"):
     """The character's Learn conversation, opened as Ask about this opens it."""
     answer = learn.open_for(character)

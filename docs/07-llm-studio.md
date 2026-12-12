@@ -5193,7 +5193,7 @@ the box showed -1 again, and a request's -1 meant "no preference", which
   hold one (`value_of`); `carry` for a branch (`_branch_from`) -- the same
   conversation carried on; `forget` on delete. A new thread has none.
 - **The defaults** (`base`): the package's own for the four (a blank
-  `Character`'s: 0.85, 0.95, 512 tokens, a new seed each reply) -- never the
+  `Character`'s: 0.85, 0.95, 512 tokens -- 8,192 since §75 -- a new seed each reply) -- never the
   four in a character's file -- and for the rest llama-server's own order: its
   built-in default (b10621's `common_params_sampling`), the model file's
   recommendation (`general.sampling.*`, read with `mc_gguf.describe`;
@@ -6132,7 +6132,8 @@ every request is built. The model is the one LLM Studio is set to run
 recommended value: Qwen4's card (`qwen4exp`) for any Qwen4 file -- 0.7 / 0.8 / 20 / 0
 with a presence penalty of 1.5 without thinking, 1.0 / 0.95 / 20 / 0 with none with
 it, 131,072 reply tokens -- else the file's own `general.sampling.*`, else
-llama.cpp's, and **512** reply tokens where nothing names one. LLM Studio's own
+llama.cpp's, and **512** reply tokens where nothing names one (8,192 since 2026-12-12,
+§75). LLM Studio's own
 0.85 temperature is gone with that. A seed is *New each reply* or *Same every reply*;
 a stored −1 is forgotten.
 
@@ -8504,3 +8505,40 @@ then read again whole when the user returns to it.
 
 Checks: `tests/test_llm_prompt_ram.py`, two more in `tests/test_llm_reading.py` (the line
 after a reply, and none without a report) and one in `tests/test_llm_setup_panel.py`.
+
+## 75. Replies 8,192 tokens long where nothing names a length, and why a reply ended (12 December 2026)
+
+> "512 tokens is, by default, is a very low number ... can you please update those token
+> limits to be something that is a lot more useful for me, creating very long prompts and
+> long conversations? I have the VRAM."
+
+**8,192 where nothing names a length.** A reply's length where neither a thread, a
+character's Conversation+ settings (docs/28 §44), a model's saved defaults nor its card
+names one is 8,192 tokens (`mc_llm_generation.REPLY_DEFAULT`, the `reply_tokens` setting's
+default), where it was 512 at the user's word of 5 December (§54.8: "1. per model 2. 512").
+Qwen4's card still says 131,072, and a length a thread chose, or a model's defaults saved
+with **Save as defaults**, still goes over it: a saved default holds only what was chosen,
+so a model whose defaults were saved before keeps its 512 only if 512 was chosen. Reply
+length's choices are unchanged (512 to 131,072, never longer than the context). The limit
+costs no memory: llama-server reserves nothing for it, and a reply ends where the model
+ends it. The reply's room in the window for a thread with no reply yet is unchanged at
+512 (`mc_llm_window.RESERVE_NEW`, §50): the window measures the replies a thread has
+written and moves when a longer one would not fit. The other limits Conversation+ asks
+for -- its refine pass, its check, what the character saw of a video, a call's prompt --
+are docs/28 §45's.
+
+**Why a reply ended.** llama-server says it in a streamed reply's last chunk,
+`finish_reason`: `stop` where the model ended it, `length` where its limit did. The
+vendored client reads it (`llama_client.finish_reason_of`, `finishing`) and hands it to a
+caller that asks for it (`stream_chat`'s `on_finish`); the saving client does the same
+(`mc_llm_slot_cache.stream_conversation`'s `on_finish`); a client from before is called as
+it always was (`mc_llm_sessions._finish_to`). A reply's `DONE` carries it
+(`data["finish"]`; `mc_llm_sessions.finish_of`, `LENGTH_FINISH`), the conversation keeps it
+on the operation (`Operation.finish`) for Conversation+ to read (docs/28 §45.3), and a
+reply its limit ended says so in the log: *a reply reached its length limit (8,192 tokens)
+before it ended*. Nothing is shown on the page for an ordinary reply: what was written is
+the reply, and Continue writes on from it.
+
+Checks: `tests/test_plus_limits.py` (the two clients, `DONE`, the log line);
+`tests/test_llm_generation.py` and `tests/test_llm_generation_defaults.py` translated to
+the new default.

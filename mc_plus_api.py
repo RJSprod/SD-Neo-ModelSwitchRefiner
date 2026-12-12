@@ -56,6 +56,15 @@ wrote into it), each a request and its answer -- nothing is held open
                                             conversation, made when it has none:
                                             ``{ok, character, thread_id, title, created}``
                                             (``mc_plus_learn``)
+    GET    {PREFIX}/settings?character      the character's Conversation+ settings, for
+                                            the room's Settings: ``{ok, character, model, controls}``
+                                            (``mc_llm_generation.character_in_force``)
+    POST   {PREFIX}/settings                ``{character, key, value}`` keeps one (a
+                                            ``null`` value forgets it), ``{character,
+                                            reset: true}`` forgets them all; the same answer
+    POST   {PREFIX}/lanes/{lane}/stop       ``image``'s or ``video``'s queue stopped: every
+                                            Conversation+ job in it waiting or running,
+                                            from every thread (``mc_plus_jobs.stop_lane``)
 
 What blocks -- a file read, a snapshot that waits for its values -- runs off the event
 loop. Nothing here logs a prompt, a value or a path.
@@ -101,10 +110,12 @@ LORA_PICTURE_ROUTE = f"{PREFIX}/loras/picture"
 LORA_SAVE_ROUTE = f"{PREFIX}/loras/save"
 ATTACHED_ROUTE = f"{PREFIX}/attached"
 LEARN_ROUTE = f"{PREFIX}/learn"
+SETTINGS_ROUTE = f"{PREFIX}/settings"
+LANE_ROUTE = f"{PREFIX}/lanes/{{lane}}/stop"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
-          ATTACHED_ROUTE, LEARN_ROUTE)
+          ATTACHED_ROUTE, LEARN_ROUTE, SETTINGS_ROUTE, LANE_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -775,6 +786,112 @@ def learn(body: dict) -> tuple:
         return _error("Learn's conversation could not be opened; the log says why.", 500, "failed")
 
 
+LANES = {"image": "forge", "video": "wangp"}
+"""A queue by its word on the page, and its lane in mc_plus_jobs."""
+
+
+def settings_answer(character: str) -> dict:
+    """What the room's Settings draws for ``character``: each of its simple controls
+    (:data:`mc_llm_generation.PLUS_KEYS`) with its value in force, its range or its
+    choices, and whether the character chose it (``own``) -- Thinking only for a model
+    that thinks, Reply length never longer than the context."""
+    import mc_llm_generation as generation
+
+    state = generation.character_in_force(character)
+    model = state.model
+    controls = []
+    for key in generation.PLUS_KEYS:
+        own = key in state.own
+        if key == generation.THINKING_KEY:
+            if model is None or not model.thinks:
+                continue
+            import mc_llm_thinking as thinking
+
+            controls.append({"key": key, "label": "Thinking", "kind": "choice", "own": own,
+                             "value": state.level,
+                             "choices": [{"value": level, "label": thinking.LEVEL_NAMES[level]}
+                                         for level in thinking.LEVELS]})
+            continue
+        setting = generation.BY_KEY[key]
+        value = state.values.get(key)
+        if key == "reply_tokens":
+            lengths = generation.choices_below(generation.REPLY_LENGTHS, _context_now())
+            value = int(value or generation.REPLY_DEFAULT)
+            if value not in lengths:
+                lengths = sorted(set(lengths) | {value})
+            controls.append({"key": key, "label": setting.label, "kind": "choice", "own": own,
+                             "value": value,
+                             "choices": [{"value": length, "label": f"{length:,} tokens"}
+                                         for length in lengths]})
+            continue
+        controls.append({"key": key, "label": setting.label, "kind": "number", "own": own,
+                         "value": value, "min": setting.minimum, "max": setting.maximum,
+                         "step": setting.step, "info": setting.info})
+    return {"ok": True, "character": character, "model": model.name if model is not None else "",
+            "controls": controls,
+            "own": sum(1 for key in generation.PLUS_KEYS if key in state.own)}
+
+
+def _context_now() -> int:
+    """The context the model runs at, for Reply length's choices; 0 when unknown."""
+    try:
+        import mc_llm_conversation_ops as ops
+
+        return int(ops._context_size())  # noqa: SLF001 - the one reading of it
+    except Exception:
+        return 0
+
+
+def settings(query: dict) -> tuple:
+    """Settings' controls for a character: ``(status, body)``."""
+    character = str(query.get("character") or "").strip()
+    if not character:
+        return _error("Choose who you are talking to first.")
+    try:
+        return 200, settings_answer(character)
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s settings could not be read", exc_info=True)
+        return _error("The settings could not be read; the log says why.", 500, "failed")
+
+
+def settings_set(body: dict) -> tuple:
+    """Keep one of a character's Conversation+ settings, forget it, or forget them all."""
+    import mc_llm_generation as generation
+
+    body = body or {}
+    character = str(body.get("character") or "").strip()
+    if not character:
+        return _error("Choose who you are talking to first.")
+    try:
+        if body.get("reset"):
+            generation.reset_character(character)
+            logger.info("Model Chain: Conversation+ — a character's settings went back to the "
+                        "model's defaults")
+        else:
+            key = str(body.get("key") or "")
+            generation.choose_character_value(character, key, body.get("value"))
+            logger.info("Model Chain: Conversation+ — a character's %s was changed", key)
+        return 200, settings_answer(character)
+    except generation.Refused as said:
+        return _error(str(said), 409, "refused")
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s settings could not be changed", exc_info=True)
+        return _error("The setting could not be kept; the log says why.", 500, "failed")
+
+
+def lane_stop(lane: str) -> tuple:
+    """Stop Conversation+'s image or video queue: ``(status, body)``."""
+    import mc_plus_jobs
+
+    found = LANES.get(str(lane or ""))
+    if found is None:
+        return _error("A queue is images or videos.", 404, "not_found")
+    try:
+        return 200, mc_plus_jobs.stop_lane(found)
+    except mc_plus_jobs.Refused as said:
+        return _error(str(said), 409, "refused")
+
+
 def guide() -> tuple:
     """Learn's guide as written, for the page to draw: ``(status, body)``. Read at
     every ask, so an edit of the file shows at the next Learn without a restart."""
@@ -783,7 +900,16 @@ def guide() -> tuple:
     except OSError:
         logger.warning("Model Chain: Conversation+'s guide could not be read")
         return _error("The guide could not be read; the log says so.", 500, "unreadable")
-    return 200, {"ok": True, "text": raw.decode("utf-8", "replace")}
+    # Whether Ask about this can start Learn's conversation where LLM Studio's model is
+    # set to run (mc_plus_learn.offered): its button is greyed with the reason when not.
+    try:
+        import mc_plus_learn
+
+        learn = mc_plus_learn.offered()
+    except Exception:
+        logger.debug("Model Chain: could not read whether Learn can run", exc_info=True)
+        learn = {"offered": True, "reason": ""}
+    return 200, {"ok": True, "text": raw.decode("utf-8", "replace"), "learn": learn}
 
 
 # ---------------------------------------------------------------- the routes --
@@ -1001,6 +1127,21 @@ def install(_demo=None, app=None) -> bool:
         body = await _json_body(request)
         return answered(await _offload(learn, body))
 
+    async def settings_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        if request.method == "POST":
+            body = await _json_body(request)
+            return answered(await _offload(settings_set, body))
+        return answered(await _offload(settings, dict(request.query_params)))
+
+    async def lane_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(lane_stop, request.path_params.get("lane", "")))
+
     try:
         for path, handler, methods in ((MACROS_ROUTE, macros_route, ["GET", "POST"]),
                                        (MACRO_ROUTE, macro_route, ["POST", "DELETE"]),
@@ -1020,7 +1161,9 @@ def install(_demo=None, app=None) -> bool:
                                        (LORA_PICTURE_ROUTE, lora_picture_route, ["GET"]),
                                        (LORA_SAVE_ROUTE, lora_save_route, ["POST"]),
                                        (ATTACHED_ROUTE, attached_route, ["GET"]),
-                                       (LEARN_ROUTE, learn_route, ["POST"])):
+                                       (LEARN_ROUTE, learn_route, ["POST"]),
+                                       (SETTINGS_ROUTE, settings_route, ["GET", "POST"]),
+                                       (LANE_ROUTE, lane_route, ["POST"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -1030,9 +1173,12 @@ def install(_demo=None, app=None) -> bool:
 
 
 __all__ = ["ATTACHED_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
-           "LEARN_ROUTE", "LORAS_ROUTE", "LORA_PICTURE_ROUTE", "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
-           "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_ROUTE", "SNAPSHOT_ROUTE", "THREADS_ROUTE",
-           "THREAD_ROUTE", "attached", "guide", "install", "learn", "lora_save", "loras",
+           "LANES", "LANE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE", "LORA_PICTURE_ROUTE",
+           "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
+           "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_ROUTE", "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
+           "THREADS_ROUTE",
+           "THREAD_ROUTE", "attached", "guide", "install", "lane_stop", "learn", "lora_save",
+           "loras", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",
            "where_now"]

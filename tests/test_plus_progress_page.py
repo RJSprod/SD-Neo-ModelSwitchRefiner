@@ -55,7 +55,7 @@ def test_a_running_card_offers_no_reroll(page):
     page.evaluate("openPlus()")
     draw(page, {"j1": job(id="j1", state="running", state_text="Running…", over=False,
                           wrote="reply")})
-    assert page.evaluate("$$('.job-act').map((b) => b.textContent)") == ["Cancel"]
+    assert page.evaluate("$$('.job-act').map((b) => b.textContent)") == ["Cancel", "Stop all images"]
 
 
 def test_a_wangp_cards_steps_line_share_and_time_are_painted_into_the_card_it_has(page):

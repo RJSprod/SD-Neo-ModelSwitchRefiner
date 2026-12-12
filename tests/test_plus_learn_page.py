@@ -78,9 +78,10 @@ def test_learn_is_beside_new_thread_and_opens_the_guide(page):
     serve_guide(page)
     page.evaluate("openPlus()")
     settle(page)
-    # Threads… (docs/28 §35) and the Gallery (docs/28 §31) are in the head too, before Macros….
+    # Threads… (docs/28 §35) and the Gallery (docs/28 §31) are in the head too, before Macros…,
+    # and Settings, the gear, beside New thread (docs/28 §44).
     assert page.evaluate("[...$('.head').querySelectorAll('button')].map((b) => b.textContent)") == [
-        "New thread", "Threads…", "Gallery", "Macros…", "Learn"]
+        "New thread", "⚙", "Threads…", "Gallery", "Macros…", "Learn"]
     assert page.evaluate("requests('GET', '/plus/guide').length") == 0, "nothing is read until it is asked for"
     page.evaluate("$('.head .learn').click()")
     settle(page, 150)
@@ -264,10 +265,10 @@ def test_on_a_phone_macros_and_learn_go_under_the_thread_list(page):
         return page.evaluate("""() => { const at = (n) => n.getBoundingClientRect();
             const box = at($('.head')), threads = at($('.threads')), fresh = at($('.head > .new'));
             const macros = at($('.head .macros')), learn = at($('.head .learn'));
-            const manage = at($('.head .manage-threads'));
+            const manage = at($('.head .manage-threads')), gear = at($('.head .plus-settings'));
             return {right: box.right, threads: threads.width, top: threads.top, fresh: fresh.top,
                     macros: [macros.top, macros.right], learn: [learn.top, learn.left, learn.right],
-                    manage: manage.top,
+                    manage: manage.top, gear: [gear.top, gear.right],
                     wide: $('.head').scrollWidth <= $('.head').clientWidth}; }""")
     page.evaluate("openPlus()")
     settle(page)
@@ -275,6 +276,8 @@ def test_on_a_phone_macros_and_learn_go_under_the_thread_list(page):
     narrow = head(320)
     assert narrow["threads"] >= 140, "the thread list keeps its room"
     assert abs(narrow["fresh"] - narrow["top"]) < 8, "New thread stays beside it"
+    # Settings, the gear, beside New thread at the end of that line (docs/28 §44).
+    assert abs(narrow["gear"][0] - narrow["top"]) < 8 and abs(narrow["gear"][1] - narrow["right"]) <= 1
     assert narrow["learn"][0] > narrow["top"] + 20 and narrow["macros"][0] == narrow["learn"][0]
     # Threads… (docs/28 §35) on the same one line under it: the head is no taller for it.
     assert narrow["manage"] == narrow["learn"][0]

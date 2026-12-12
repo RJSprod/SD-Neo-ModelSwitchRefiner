@@ -171,28 +171,29 @@ class TestRecommendedValues:
             assert found["sets"][name]["repeat_last_n"] == 64
             assert found["sets"][name]["seed"] == -1
 
-    def test_another_model_has_one_set_its_files_own_and_512_reply_tokens(self, gemma):
+    def test_another_model_has_one_set_its_files_own_and_8192_reply_tokens(self, gemma):
         found = generation.recommended(generation.model_of(gemma))
 
         assert set(found["sets"]) == {"off"}
         values = found["sets"]["off"]
         assert (values["temperature"], values["top_k"], values["top_p"]) == (1.0, 64, 0.95)
         assert values["min_p"] == 0.05, "llama.cpp's own where the file names none"
-        assert values["reply_tokens"] == 512
+        assert values["reply_tokens"] == 8192
         assert found["model"]["thinking"] == "off"
 
-    def test_no_model_is_llama_cpps_defaults_and_512(self):
+    def test_no_model_is_llama_cpps_defaults_and_8192(self):
         found = generation.recommended(None)
 
         values = found["sets"]["off"]
         assert (values["temperature"], values["top_p"], values["top_k"], values["min_p"],
-                values["reply_tokens"], values["seed"]) == (0.8, 0.95, 40, 0.05, 512, -1)
+                values["reply_tokens"], values["seed"]) == (0.8, 0.95, 40, 0.05, 8192, -1)
         assert set(found["sets"]) == {"off"}
 
     def test_the_reply_lengths_reach_qwen4s_answer_length(self):
         setting = generation.BY_KEY["reply_tokens"]
 
-        assert setting.default == 512 and setting.maximum == 131072
+        assert setting.default == 8192 and setting.maximum == 131072
+        assert generation.REPLY_DEFAULT == 8192
         assert generation.REPLY_LENGTHS[0] == 512 and generation.REPLY_LENGTHS[-1] == 131072
         assert thinking.DEFAULT_LENGTH == max(thinking.LENGTHS) == 262144
 

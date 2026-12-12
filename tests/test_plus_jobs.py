@@ -605,7 +605,7 @@ class TestThePromptWrittenAgain:
         assert jobs.clean_prompt("```\nline one\nline two\n```", False) == "line one\nline two"
         assert jobs.clean_prompt("Final prompt: one\n\ntwo", True) == "one two"
         assert jobs.clean_prompt("“curly”", False) == "curly"
-        assert len(jobs.clean_prompt("x" * 9000, False)) == jobs.MAX_PROMPT
+        assert len(jobs.clean_prompt("x" * 30000, False)) == jobs.MAX_PROMPT == 24000
 
 
 class TestTheRefinePass:

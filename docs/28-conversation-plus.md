@@ -402,8 +402,11 @@ others by a swipe or **‹ ›** (§19).
 - a queued job is never run;
 - a job being refined stops its question;
 - a running Forge job is interrupted with Forge's own Interrupt;
-- a WanGP job is taken out of WanGP's queue if WanGP has not begun it. If WanGP
-  has begun it, it runs on, because WanGP's queue is yours too.
+- a WanGP job is taken out of WanGP's queue if WanGP has not begun it, and stopped
+  if WanGP is making it: Mini Paint NEO asks WanGP to stop that one task, never
+  another of WanGP's queue, which is yours too. (Until 2026-12-12 this record said
+  a begun WanGP job ran on. Read against Mini Paint's code that day, its cancel
+  aborts the task it started, §46.4.)
 
 **What a job made.** A picture is kept whole in `plus-outputs`, with its
 infotext, and is numbered in its thread. Forge also saves it where your
@@ -2905,3 +2908,268 @@ thing to look at, then whether the log says the guide could not be read; if a qu
 refused for its size, the log's *a Learn question* line has the counts; if the thread is
 read again whole after a question, the log's cache line for that reply, and
 llama-server.log's *cache state* lines (docs/07 §74).
+
+## 44. Settings: how the character writes, and how big pictures are (2026-12-12)
+
+> "There's no setting available to set the generation settings in Conversation+ mode right
+> now ... I want this to be a very lightweight version of the conversation button we
+> currently have in the conversation mode. Less options, just the important ones ... Just
+> the simple stuff like top K and temperature and response token length. in conversation+
+> mode, I want these settings to be separate from the Regular conversation mode. I want my
+> characters to be consistent across all the conversation+ conversations." And: "when
+> there's a single media response, that media size needs to be configurable. It's too big
+> right now. I want that size to be in sync with the size of media that appears in the
+> gallery view. Height-wise, with fixed aspect ratio, just scale it. Remember, this is
+> supposed to be compact."
+
+### 44.1 One set a character
+
+A Conversation+ thread has no generation settings of its own: its character's are its, one
+set for every Conversation+ thread with that character (`mc_llm_generation.for_character`,
+`plus-generation.json` in the LLM data folder, `{"version": 1, "characters": {name: {key:
+value}}}`), over the model's defaults as a thread's own are over them (`character_in_force`).
+The character's Learn conversation (§43) reads the same set. LLM Studio's threads keep
+theirs in `generation.json` as before, and neither reaches the other: `for_thread`,
+`choose` and `reset` turn to the character's set for a thread `is_plus_thread` names (a
+Conversation+ thread, or `.learn`), so a Conversation+ thread shown in LLM Studio's
+Generation changes its character's set too, and its **Back to defaults** puts the
+character's back. Deleting a Conversation+ thread forgets nothing of its character's
+(`forget` drops the thread's own record alone, `_forget_thread`); a branch of one is
+Conversation+'s too and reads the same set. A value put back to what the model's defaults
+give is the character's no longer (`choose_character_value`). A file that cannot be read
+is read as none, and the log says so once a read (*Conversation+'s generation settings
+could not be read; every character follows the model's defaults until one is changed
+again*). A future mood of the day, which the user mentioned, would be a layer of its own:
+nothing here is per thread.
+
+### 44.2 The gear and its sheet
+
+The room's head has a gear, **⚙**, beside **New thread** at the end of the first line
+(`plus-settings`, *Settings*), which opens **Settings** on the pop-over (`openSettings`;
+the one open already when it is), named for the character (*Ada’s Conversation+
+threads*):
+
+- **How Ada writes**, with *The same in every Conversation+ thread with Ada. LLM Studio's
+  Conversation keeps its own.*: **Temperature**, **Top-k** and **Top-p** as sliders, and
+  **Reply length** as a choice (512 to 131,072 tokens, never longer than the context the
+  model runs at, a length chosen for a longer context still listed), and **Thinking** first
+  for a model that thinks (Qwen4: **Off**, **Low**, **High**, **Extra high**). The penalties,
+  DRY, XTC and the seed are LLM Studio's Generation's alone, at the user's word. Each row
+  is drawn from the server's answer (`GET …/plus/settings?character=`, `settings_answer`),
+  marked in the accent while it is the character's own, with *Unchanged ones are
+  <model>'s own.* above them. A change is kept as it is let go (`POST …/plus/settings`
+  `{character, key, value}`, a number as a number), and a refused one put back with its
+  reason on the sheet (*That is not one of Conversation+'s settings.*, *This model does not
+  think.*), drawn as a failure and written in the log.
+- **Back to the model's defaults** forgets them all (`{character, reset: true}`,
+  `reset_character`), offered only while one is chosen: *Ada writes with the model's
+  defaults again.*
+- **Pictures**: **In view**, the slider of the row of runs (§32), here too.
+- **Done**.
+
+The routes log *Conversation+ — a character's temperature was changed* and *Conversation+ —
+a character's settings went back to the model's defaults*: never the character, never a
+value.
+
+### 44.3 A lone picture or video at the row's size
+
+A card's lone picture or video -- and Forge's live preview in its place, and the tile a
+stopped run leaves (§46.5) -- is as tall as a picture of the card's row of runs would be at
+the card's width, its own shape kept (`fitCardMedia`: `--job-tile` on the card, the
+height of `.job-frame > img` and `> video`). Until now it was at most 22 em tall, as wide
+as the card allowed: "too big". The row's own **In view** and Settings' **In view** are
+one setting, kept by this browser (`forge-assistant:<base>:plus-gallery-in-view`, 3 until
+moved) and capped at what fits across the card; moving either sizes every card's row and
+every lone picture of every place that draws cards at once (`setInView`, `EVERY_CARDS`):
+the room, the panel and the studio. A card drawn is drawn at its size, never at a
+stand-in size first (`fitMedia` in `paint`), and a card whose width changes -- a window, a
+panel, a bubble -- is sized again by a ResizeObserver of its place, the write waiting for
+the next frame (`watchMedia`; CLAUDE.md, *Never observe the box you resize*). A lone
+picture smaller than 240 pixels keeps its **⬇** and **💾** to their glyphs, as the row's
+do (`compact-media`). Settings' slider ends at as many as fit across the widest card
+drawn, 8 while none is.
+
+## 45. Longer limits, and a call its limit cut off (2026-12-12)
+
+> "512 tokens is, by default, is a very low number ... can you please update those token
+> limits to be something that is a lot more useful for me, creating very long prompts and
+> long conversations? I have the VRAM." -- after a BBox layout prompt "abruptly stopped".
+
+### 45.1 The limits
+
+A limit is a ceiling, not memory: llama-server reserves nothing for it, and a reply stops
+where the model ends it.
+
+| What | Was | Now |
+|---|---|---|
+| A reply, where nothing names a length (`REPLY_DEFAULT`) | 512 | 8,192 |
+| The refine pass and a re-roll (`REFINE_TOKENS`) | 700 | 4,096 |
+| The check after a reply that called nothing (`CHECK_TOKENS`) | 400 | 4,096 |
+| What the character saw of a video (`DESCRIBE_TOKENS`) | 900 | 2,048 |
+| A call's prompt, a fixed prompt (`MAX_PROMPT`, `MAX_FIXED`) | 6,000 characters | 24,000 |
+
+The 8,192 is every model's default and LLM Studio's too (docs/07 §75), reversing the
+user's own "1. per model 2. 512" of 2026-12-05 at their word; Qwen4's card still gives it
+131,072, and a thread's or a character's own Reply length goes over either. On Qwen4 the
+reply's limit was never the cut-off: the layout was cut by the refine pass's 700.
+
+### 45.2 Why a reply ended
+
+llama-server says why a streamed reply ended in its last chunk's `finish_reason`: `stop`,
+or `length` where its limit ended it. The vendored client reads it
+(`llama_client.finish_reason_of`, `finishing`) for a caller that asks (`stream_chat`'s and
+`stream_conversation`'s `on_finish`; a client from before is called as it was,
+`_finish_to`), and a reply's `DONE` says it (`data["finish"]`, `mc_llm_sessions.finish_of`,
+`LENGTH_FINISH`). A reply its limit ended is logged with the limit (*a reply reached its
+length limit (8,192 tokens) before it ended*).
+
+### 45.3 What a limit cut off is never run
+
+- **A call left open**: a reply whose limit ended it inside its last call (§13's open form:
+  a layout cut off mid-box) has that call marked `cut` (`mc_plus.settle(cut=…)`, from
+  `Operation.finish`), saved in the asked-for form like any other, and its job never run:
+  **Not started**, *The reply reached its length limit before this call was finished, so it
+  was not run. Raise Reply length in ⚙ Settings, then Retry the reply.* A count makes no
+  runs of it (`count_runs`). The log says *the reply reached its length limit inside its
+  call of @NAME, which was cut off and is not run*. A call that closed before the limit
+  runs: the words after it are the reply's.
+- **A prompt cut off**: the refine pass or a re-roll its limit ended (a re-roll written on
+  from the reply's call before the call closed) fails its job with *The model reached its
+  length limit (4,096 tokens) while writing this prompt, so it was not run.* -- never a
+  half prompt run as the whole.
+
+## 46. The breakers: Stop, Stop & send, Stop all images, Stop all videos (2026-12-12)
+
+> "Sometimes it's possible to throw the LLM into an infinite loop, so I need the ability
+> to pull the breaker. And if there's a bunch of image or video requests sitting in the
+> pipeline, it's going to stop me from doing something that I might want to do
+> immediately. So I can see the queue breaker being right on the media being generated,
+> and then for LLM covering the send button. basically stop and send nothing, or stop and
+> send something if there is text inside of the user input field." Then: "if i stop a
+> queue so media is abandoned, those media placheholder should have a simple soft graphic
+> for cancelled".
+
+### 46.1 Send is the breaker
+
+While the model writes for the room's thread -- its reply, with the check and the
+description after it, or a card's prompt (the refine pass, a re-roll: a job `writing`) --
+Send is **Stop**, and **Stop & send** while the box holds words or a picture
+(`Plus.paintSend`, `modelBusy`, `carries`). Pressed (`pressSend`), it stops the reply as
+the panel's Stop does and presses Cancel on every card whose prompt is being written, and says
+**Stopping…**, pressed no more, until the model has stopped; then Stop & send sends what
+the box holds, on the thread it was typed in (`afterStop`). A message that cannot go yet
+-- a picture still uploading -- stays in the box: *The model stopped. Your message is still
+in the box: press Send when it is ready.* A model that has not stopped in 20 seconds gives
+the button back (`STOP_SEND_MS`): *The model has not stopped yet, so your message is still
+in the box. Press Stop & send again.*, or *The model has not stopped yet. Press Stop
+again.*, in amber and in the log. Enter never stops: it sends, as it always did, once the
+model has stopped. The panel and the studio keep their own Stop.
+
+### 46.2 A queue's breaker, on what is being made
+
+Every card being made or waiting has, beside **Cancel**, its queue's breaker: **Stop all
+images** on a Forge job's, **Stop all videos** on a WanGP job's (`Cards.stopLane`, `POST
+…/plus/lanes/image/stop` or `…/video/stop`, `mc_plus_api.lane_stop`,
+`mc_plus_jobs.stop_lane`). It cancels every Conversation+ job of that queue, in every
+thread: those waiting first, under one lock, so none starts as the running one stops; then
+the one writing its prompt or running, where it is, as its card's Cancel does. One waiting
+for **Run** under Ask first is no part of the queue and is left. The other queue is not
+touched. Every breaker of that queue is held while it is asked, and the room says *Stopped
+2 images.*, *Stopped 1 image.* or *Nothing was waiting in the video queue.*, asks after the
+jobs at once and reads the conversation again a moment later (`afterJob`); a refusal
+says *The image queue could not be stopped.* in amber. The log says
+*Conversation+ — the image queue was stopped: 2 job(s)*, nothing else. A word that is no
+queue is refused: *A queue is images or videos.*
+
+### 46.3 Forge's run
+
+A running Forge job is stopped with Forge's own Interrupt, and only while Forge's run is
+that job's task (`mc_plus_forge.interrupt`): a macro stopped while the user's own Generate
+runs never stops theirs.
+
+### 46.4 WanGP's job
+
+A WanGP job is told to stop through Mini Paint NEO (`minipaint_neo.wangp.macros.cancel`):
+taken out of WanGP's queue when WanGP has not begun it, and stopped where it is when WanGP
+is making it -- Mini Paint asks WanGP to stop that one task, never another of WanGP's
+queue. This was so before this round; the record (§8) and the reference said a begun job
+ran on, and both are corrected. A cancel Mini Paint refuses is logged (*WanGP could not be
+told to stop a Conversation+ job for @NAME (CODE)*).
+
+### 46.5 What a stopped run leaves
+
+A run stopped before it made anything -- its Cancel, its queue's breaker, a count's runs
+after one cancelled -- leaves a soft tile where its picture would have been: the shape it
+would have had (its size, else its macro's, else square, `ratioOf`), as tall as a picture
+of the row (§44.3), a dashed edge on the secondary surface and a quiet stop mark in the
+middle, a rounded square in a ring in the quiet text colour at half strength
+(`cancelledTile`, `stopMark`). It says *Cancelled* to a pointer resting on it and to a screen reader alone:
+the view is kept compact. In a row of runs the run is the same mark (*Run 2 · Cancelled*);
+a run that failed or ended with nothing still says *Nothing made*.
+
+## 47. Learn on the fastest NVIDIA card (2026-12-12)
+
+> "this new Learn chat takes a lot of RAM, and if I need to keep it fast, it has to live on
+> a 5090. Let's make that option only available in the 5090. So yeah, a GPU dependent
+> feature. Do not allow me to have that chat and waste time loading it on any other
+> processor."
+
+Learn's prompt is the whole reference (§43.8), read again whenever its cache is gone, so
+Learn's conversation runs only while LLM Studio's model is set to run (Setup → **Run on**)
+on the NVIDIA card with the most memory -- the RTX 5090 on the user's machine, found by
+its memory, never its name (`mc_plus_learn.fastest_card`, over `mc_llm_setup_panel.places`)
+-- and is refused before anything loads anywhere else (`device_refusal`):
+
+- **Ask about this** is greyed with the sentence, which the sheet says too, as a note
+  (`GET …/plus/guide`'s `learn: {offered, reason}`, `offered`): *Learn runs only on the RTX
+  5090, so it never loads anywhere slower. LLM Studio's model is set to run on RTX 3090:
+  move it there in Setup → Run on, then ask again.* (*… on the processor …* for the
+  processor, a name for the Intel GPU.)
+- **Ask about this** pressed anyway, or the route asked, answers 409 with it (`open_for`).
+- A question sent in Learn's conversation while the model is set anywhere else is refused
+  at Send with it, before the fit is weighed (`_learn_refusal`).
+- A machine with no NVIDIA card cannot run it: *Learn runs only on an NVIDIA card, so it
+  never loads anywhere slower, and LLM Studio has none to run on here.*
+- A device list that cannot be read refuses nothing, and the log says so (*Conversation+ —
+  the devices could not be read, so Learn was not held to the fastest card*).
+
+## 48. Checks, mutations, and what to look at first
+
+`tests/test_plus_settings.py` (27): one set a character, shared by its Conversation+
+threads and Learn and never an LLM Studio thread's; forgetting, Back to defaults and a
+value put back; the file's shape and an unreadable one; every request of the character's
+threads made from it; Settings' answer, its order, its lengths and Thinking; the routes,
+their refusals and their log lines. `tests/test_plus_limits.py` (27): `finish_reason`
+read by both clients and said by a reply's `DONE`; a call its limit cut off never run, a
+closed one run, a count of a cut call; a refine pass and a re-roll cut off refused; the
+limits. `tests/test_plus_lanes.py` (13): each queue's breaker, Ask first's jobs left, the
+running one stopped, the other queue untouched, the log and the route.
+`tests/test_plus_learn_card.py` (16): the fastest card by memory, every device it may run
+on or not, the sentences, an unreadable list, and Ask about this, the route, the guide and
+a question refused. `tests/test_plus_breakers_page.py` (18, Chromium): Stop, Stop & send,
+Stopping…, a second press, the time-out on the page's own clock held still, Enter, a
+card's prompt stopped, both queues' breakers, the cancelled tile in a card and in the
+row. `tests/test_plus_settings_page.py` (17, Chromium): the gear, the sheet, a change, a
+refusal, Back to the model's defaults, Thinking, In view from Settings and from a row, a
+lone picture at the row's height at once, from its first frame and after its card
+narrows with no ResizeObserver loop, its saves as glyphs, and Learn greyed. Translated,
+none loosened: an active card's buttons gain its queue's breaker; the video checks of three
+files set In view to 1, so a lone video is as wide as the test page's narrow card leaves it
+and a tap lands on it rather than its saves; the
+head's order gains the gear; a card's first class is checked, as it may carry
+`compact-media`; Learn's tests keep the 512-token room they were written with; the limits'
+tests read the new constants.
+
+Every check was put to the mutation that must break it: 65 on the server's side, each
+failing a test (one anchor written again once, matching two places); 55 on the page's, 52
+at first. The three that survived were the tests' own blind spots, each tightened: a
+reply that goes on after Stop & send was pressed, which no test drew; a row's In view
+sizing a lone picture only after a later resize, which the end state hid; and a card drawn
+at its size from its first frame, which the ResizeObserver's later pass hid.
+
+Not run on the user's machine, with llama-server ending a reply at its limit, or with
+WanGP stopping a task. If a call is said to be cut off when it was not, the log's *a reply
+reached its length limit* line for that reply is the first thing to look at; if a queue's
+breaker leaves a WanGP video running, WanGP's console's cancel line and the log's *WanGP
+could not be told to stop* line; if Learn is greyed on the 5090, Setup → Run on says where
+LLM Studio's model is set to run.

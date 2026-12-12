@@ -25,8 +25,8 @@ whichever view sends it (``mc_llm_conversation_ops._capture``).
 "It should be default until I override for a thread. And then kept for that
 thread through sessions" (the same day). A setting a thread has not chosen is
 the default (:func:`base`): the package's own for the four LLM Studio has
-always sent -- temperature 0.85, top-p 0.95, 512 reply tokens, a new seed each
-reply -- and for the rest what llama-server uses for a request that does not
+always sent -- temperature 0.85, top-p 0.95, 512 reply tokens (8,192 since
+2026-12-12), a new seed each reply -- and for the rest what llama-server uses for a request that does not
 say: the managed profile's sampler fields (sent with every request), else the
 model file's own recommendation (``general.sampling.*``, which llama-server
 takes as its default), else llama-server's built-in default. That is what is
@@ -142,7 +142,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("dry_allowed_length", "DRY allowed length", REPETITION, 0, 20, 1, 2, whole=True,
             info="Tokens repeated before it starts"),
     # -- length and seed --------------------------------------------------- #
-    Setting("reply_tokens", "Reply length", LENGTH, 64, 131072, 64, 512, whole=True,
+    Setting("reply_tokens", "Reply length", LENGTH, 64, 131072, 64, 8192, whole=True,
             vendored="max_reply_tokens"),
     Setting("seed", "Seed", LENGTH, -1, 2 ** 31 - 2, 1, -1, whole=True,
             info="-1: a new seed each reply", vendored="seed"),
@@ -173,6 +173,24 @@ THINKING_LENGTH_MIN, THINKING_LENGTH_MAX = 1024, 262144
 REPLY_LENGTHS = (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072)
 """The reply lengths offered: up to Qwen4's card's 131,072, and never more than
 the context (``choices_below``)."""
+
+REPLY_DEFAULT = BY_KEY["reply_tokens"].default
+"""A reply's length where nothing names one: 8,192 tokens since 2026-12-12, at the
+user's word ("512 tokens is, by default, is a very low number ... update those token
+limits to be something that is a lot more useful for me, creating very long prompts and
+long conversations? I have the VRAM"); 512 until then. A limit costs no memory: the
+window keeps room for what the thread's replies are (mc_llm_window.reserve), and a
+reply ends where the model ends it -- the limit only stops one that would not."""
+
+PLUS_FILE = "plus-generation.json"
+"""Each character's Conversation+ settings, under the LLM data root beside
+``generation.json`` (:func:`for_character`)."""
+
+PLUS_KEYS = (THINKING_KEY, "temperature", "top_k", "top_p", "reply_tokens")
+"""What Conversation+'s Settings sheet shows, in its order: the simple ones, never
+the penalties (2026-12-12: "start with generation settings, the simple ones, not the
+stuff with penalties. Just the simple stuff like top K and temperature and response
+token length")."""
 
 TOP_KEYS = ("temperature", "top_p", "top_k", "min_p")
 """The four drawn on top, in Generation itself; the rest is More settings."""
@@ -209,7 +227,8 @@ top_p=0.80, top_k=20, min_p=0.0, presence_penalty=1.5,
 repetition_penalty=1.0``; 131,072 tokens for the answer and 262,144 for the
 reasoning. Its own default effort is High; the user chose Off ("keep off as
 default", 2026-12-05). Every other model: the file's ``general.sampling.*``,
-else llama.cpp's own, and 512 reply tokens where neither names a length."""
+else llama.cpp's own, and 8,192 reply tokens where neither names a length (512 until
+2026-12-12: :data:`REPLY_DEFAULT`)."""
 
 DEFAULTS_FILE = "generation-defaults.json"
 """The user's defaults, per model, under the LLM data root beside
@@ -319,7 +338,10 @@ def _write(threads: dict) -> None:
 
 
 def for_thread(character, thread_id) -> dict:
-    """What this thread chose, by key; ``{}`` for a thread that chose nothing."""
+    """What this thread chose, by key; ``{}`` for a thread that chose nothing. A
+    Conversation+ thread's, and Learn's, are its character's (:func:`for_character`)."""
+    if is_plus_thread(character, thread_id):
+        return for_character(character)
     with _lock:
         return dict(_read().get(_key(character, thread_id), {}))
 
@@ -332,10 +354,31 @@ def choose(character, thread_id, key, value) -> dict:
     a value that is no number, is refused.
     """
     setting = BY_KEY.get(str(key or ""))
-    if setting is None and str(key or "") not in MODEL_KEYS:
-        raise Refused("That is not a generation setting.")
     if not str(character or "").strip() or not str(thread_id or "").strip():
         raise Refused("Open a thread first: its settings are kept with it.")
+    if is_plus_thread(character, thread_id):
+        return choose_for_character(character, key, value)
+    setting, kept = _kept_value(key, value)
+    name = _key(character, thread_id)
+    with _lock:
+        threads = _read()
+        record = _changed(dict(threads.get(name, {})), setting, kept)
+        if record is None:
+            return dict(threads.get(name, {}))
+        if record:
+            threads[name] = record
+        else:
+            threads.pop(name, None)
+        _write(threads)
+    return record
+
+
+def _kept_value(key, value) -> tuple:
+    """``(setting, kept)``: the setting ``key`` names and ``value`` as it is kept --
+    ``None`` to forget it -- or Refused, in a sentence for the screen."""
+    setting = BY_KEY.get(str(key or ""))
+    if setting is None and str(key or "") not in MODEL_KEYS:
+        raise Refused("That is not a generation setting.")
     if setting is None:
         kept = None if value is None else _clean_model({key: value}).get(key)
         if value is not None and kept is None:
@@ -345,28 +388,34 @@ def choose(character, thread_id, key, value) -> dict:
         kept = None if value is None else value_of(setting, value)
     if value is not None and kept is None:
         raise Refused(f"{setting.label} takes a number.")
-    name = _key(character, thread_id)
-    with _lock:
-        threads = _read()
-        record = dict(threads.get(name, {}))
-        if kept is None:
-            if setting.key not in record:
-                return record
-            del record[setting.key]
-        else:
-            if record.get(setting.key) == kept:
-                return record
-            record[setting.key] = kept
-        if record:
-            threads[name] = record
-        else:
-            threads.pop(name, None)
-        _write(threads)
+    return setting, kept
+
+
+def _changed(record: dict, setting: Setting, kept):
+    """``record`` with ``setting`` kept as ``kept`` (forgotten for ``None``), or
+    ``None`` when that changes nothing."""
+    if kept is None:
+        if setting.key not in record:
+            return None
+        del record[setting.key]
+    else:
+        if record.get(setting.key) == kept:
+            return None
+        record[setting.key] = kept
     return record
 
 
 def reset(character, thread_id) -> None:
-    """Forget every choice of this thread: it follows its defaults again."""
+    """Forget every choice of this thread: it follows its defaults again. A
+    Conversation+ thread's are its character's, which go back to the model's
+    defaults for every Conversation+ thread of that character."""
+    if is_plus_thread(character, thread_id):
+        reset_character(character)
+        return
+    _forget_thread(character, thread_id)
+
+
+def _forget_thread(character, thread_id) -> None:
     name = _key(character, thread_id)
     with _lock:
         threads = _read()
@@ -395,12 +444,139 @@ def carry(character, source_thread, made_thread) -> None:
 
 
 def forget(character, thread_id) -> None:
-    """Drop a deleted thread's choices. Never fails a caller."""
+    """Drop a deleted thread's choices -- its own, never its character's
+    Conversation+ settings, which its other threads go on using. Never fails a
+    caller."""
     try:
-        reset(character, thread_id)
+        _forget_thread(character, thread_id)
     except Exception:
         logger.debug("Model Chain: could not forget a deleted thread's generation settings",
                      exc_info=True)
+
+
+# -- each character's Conversation+ settings ---------------------------------------- #
+#
+# "in conversation+ mode, I want these settings to be separate from the Regular
+# conversation mode. I want my characters to be consistent across all the conversation+
+# conversations" (2026-12-12). So a Conversation+ thread -- and the character's Learn
+# conversation -- has no settings of its own: its character's are its, kept once for
+# every Conversation+ thread of that character, over the model's defaults as a thread's
+# own are. LLM Studio's threads keep theirs; neither reaches the other.
+
+
+def plus_path() -> Path:
+    import mc_llm_paths
+
+    return mc_llm_paths.data_root() / PLUS_FILE
+
+
+def is_plus_thread(character, thread_id) -> bool:
+    """Whether a thread's settings are its character's: a Conversation+ thread
+    (``mc_plus.is_plus``) or the character's Learn conversation. Never raises."""
+    if not str(character or "").strip() or not str(thread_id or "").strip():
+        return False
+    try:
+        from mc_llm_conversation_store import Key
+
+        import mc_plus
+        import mc_plus_learn
+
+        key = Key(character=str(character).strip(), thread_id=str(thread_id).strip())
+        return bool(mc_plus_learn.is_learn(key) or mc_plus.is_plus(key))
+    except Exception:
+        logger.debug("Model Chain: could not read whether a thread is Conversation+",
+                     exc_info=True)
+        return False
+
+
+def _read_plus() -> dict:
+    where = plus_path()
+    if not where.is_file():
+        return {}
+    try:
+        from prompt_master.core.config import read_json
+
+        data = read_json(where)
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s generation settings could not be read; "
+                       "every character follows the model's defaults until one is changed again")
+        return {}
+    characters = data.get("characters") if isinstance(data, dict) else None
+    if not isinstance(characters, dict):
+        return {}
+    found = {}
+    for name, record in characters.items():
+        kept = _clean(record)
+        if isinstance(name, str) and name.strip() and kept:
+            found[name.strip()] = kept
+    return found
+
+
+def _write_plus(characters: dict) -> None:
+    from prompt_master.core.config import atomic_write_json
+
+    atomic_write_json(plus_path(), {"version": VERSION, "characters": dict(characters)})
+
+
+def for_character(character) -> dict:
+    """What ``character``'s Conversation+ threads chose, by key; ``{}`` for none."""
+    name = str(character or "").strip()
+    if not name:
+        return {}
+    with _lock:
+        return dict(_read_plus().get(name, {}))
+
+
+def choose_for_character(character, key, value) -> dict:
+    """Keep ``value`` for one of ``character``'s Conversation+ settings, or forget it
+    with ``None``; what the character has chosen now. Every setting a thread can
+    keep: Settings shows the simple ones (:data:`PLUS_KEYS`), and a Conversation+
+    thread shown in LLM Studio's Generation writes here too."""
+    name = str(character or "").strip()
+    if not name:
+        raise Refused("Choose who you are talking to first.")
+    setting, kept = _kept_value(key, value)
+    with _lock:
+        characters = _read_plus()
+        record = _changed(dict(characters.get(name, {})), setting, kept)
+        if record is None:
+            return dict(characters.get(name, {}))
+        if record:
+            characters[name] = record
+        else:
+            characters.pop(name, None)
+        _write_plus(characters)
+    return record
+
+
+def reset_character(character) -> None:
+    """Back to the model's defaults: forget every Conversation+ setting ``character``
+    chose."""
+    name = str(character or "").strip()
+    with _lock:
+        characters = _read_plus()
+        if name in characters:
+            del characters[name]
+            _write_plus(characters)
+
+
+def character_in_force(character, configuration=None,
+                       model: "Model | None" = None) -> "InForce":
+    """``character``'s Conversation+ settings in force: its own, else the user's
+    defaults for the model, else the model's recommended values."""
+    return _in_force(for_character(character), configuration, model)
+
+
+def choose_character_value(character, key, value, configuration=None) -> "InForce":
+    """Keep ``value`` as one of ``character``'s Conversation+ settings -- or forget it
+    when it is what the model's defaults give anyway, so a value put back is no longer
+    the character's -- and the settings in force after. Settings asks for the simple
+    ones alone (:data:`PLUS_KEYS`)."""
+    if str(key or "") not in PLUS_KEYS:
+        raise Refused("That is not one of Conversation+'s settings.")
+    state = character_in_force(character, configuration)
+    _choose_in(state, key, value, lambda name, kept: choose_for_character(character, name, kept))
+    return character_in_force(character, configuration, state.model)
 
 
 # -- what applies ------------------------------------------------------------------ #
@@ -527,9 +703,10 @@ def label(record) -> str:
 # "1. per model 2. 512" (2026-12-05): generation defaults are kept per model,
 # starting at that model's recommended values (:data:`RECOMMENDED`, else the
 # file's own, else llama.cpp's), with 512 reply tokens where nothing names a
-# length. A model is known by what it is, not where it is -- models move
-# between drives -- so its defaults are filed under its GGUF architecture and
-# ``general.name``, else its file name without its tier and shard suffix.
+# length -- 8,192 since 2026-12-12 (:data:`REPLY_DEFAULT`). A model is known by
+# what it is, not where it is -- models move between drives -- so its defaults
+# are filed under its GGUF architecture and ``general.name``, else its file name
+# without its tier and shard suffix.
 
 
 @dataclass(frozen=True)
@@ -623,7 +800,7 @@ def server_defaults(configuration=None, model: "Model | None" = None) -> dict:
 def recommended(model: "Model | None", configuration=None) -> dict:
     """``{"model": {...}, "sets": {"off": {...}[, "on": {...}]}}``: a model's
     recommended values -- the card's (:data:`RECOMMENDED`), over the managed
-    profile's, the file's own and llama.cpp's -- with 512 reply tokens and a
+    profile's, the file's own and llama.cpp's -- with 8,192 reply tokens and a
     new seed each reply where nothing names them."""
     if configuration is None:
         configuration = _configuration()
@@ -843,11 +1020,17 @@ def thread_in_force(character, thread_id, configuration=None,
                     model: "Model | None" = None) -> InForce:
     """A thread's settings in force: its own, else the user's defaults for the
     model it runs on at its thinking level, else the model's recommended."""
+    own = for_thread(character, thread_id) if str(thread_id or "").strip() else {}
+    return _in_force(own, configuration, model)
+
+
+def _in_force(own: dict, configuration=None, model: "Model | None" = None) -> InForce:
+    """``own`` over the user's defaults for the model at its thinking level, over
+    the model's recommended values."""
     if configuration is None:
         configuration = _configuration()
     if model is None:
         model = current(configuration)
-    own = for_thread(character, thread_id) if str(thread_id or "").strip() else {}
     defaults = defaults_for(model, configuration)
     thinking = _thinking()
     thinks = model is not None and model.thinks
@@ -869,13 +1052,20 @@ def choose_value(character, thread_id, key, value, configuration=None) -> InForc
     thread would have anyway (its defaults at its level), so a value put back
     is no longer its own."""
     state = thread_in_force(character, thread_id, configuration)
+    _choose_in(state, key, value, lambda name, kept: choose(character, thread_id, name, kept))
+    return thread_in_force(character, thread_id, configuration, state.model)
+
+
+def _choose_in(state: InForce, key, value, keep) -> None:
+    """``keep(key, value)`` -- or ``keep(key, None)`` when ``value`` is what
+    ``state``'s defaults give anyway at its thinking level."""
     if key == THINKING_KEY:
         if state.model is None or not state.model.thinks:
             raise Refused("This model does not think.")
         level = _thinking().level_of(value)
         same = level == state.base.get(THINKING_KEY)
-        choose(character, thread_id, key, None if same else level)
-        return thread_in_force(character, thread_id, configuration, state.model)
+        keep(key, None if same else level)
+        return
     setting = BY_KEY.get(str(key or ""))
     if setting is not None:
         kept = value_of(setting, value)
@@ -884,8 +1074,7 @@ def choose_value(character, thread_id, key, value, configuration=None) -> InForc
     else:
         kept = _clean_model({key: value}).get(key)
     same = kept is not None and kept == state.base.get(key)
-    choose(character, thread_id, key, None if same else value)
-    return thread_in_force(character, thread_id, configuration, state.model)
+    keep(key, None if same else value)
 
 
 def save_as_defaults(character, thread_id, configuration=None) -> InForce:
@@ -928,10 +1117,13 @@ def choices_below(lengths, limit: int) -> list:
 
 __all__ = ["BY_KEY", "DEFAULTS_FILE", "DRY_ON", "FILE_NAME", "GROUPS", "InForce", "KEEP_KEY",
            "KEYS", "LENGTH", "LENGTH_KEY", "MODEL_KEYS", "MORE_KEYS", "Model", "OFF_SET",
-           "ON_SET", "RECOMMENDED", "REPETITION", "REPLY_LENGTHS", "Refused", "SAME_SEED",
+           "ON_SET", "PLUS_FILE", "PLUS_KEYS", "RECOMMENDED", "REPETITION", "REPLY_DEFAULT",
+           "REPLY_LENGTHS", "Refused", "SAME_SEED",
            "SENT_ALWAYS", "SENT_IF_CHOSEN", "SETTINGS", "Setting", "THINKING_KEY", "TOP_KEYS",
-           "VARIETY", "base", "carry", "choices_below", "choose", "choose_value", "current",
-           "defaults_for", "defaults_path", "differing", "for_thread", "forget", "in_force",
+           "VARIETY", "base", "carry", "character_in_force", "choices_below", "choose",
+           "choose_character_value", "choose_for_character", "choose_value", "current",
+           "defaults_for", "defaults_path", "differing", "for_character", "for_thread", "forget",
+           "in_force", "is_plus_thread", "plus_path", "reset_character",
            "known_models", "label", "model_of", "model_recommendations", "path", "plain_name",
            "profile_fields", "recommended", "request_fields", "reset", "reset_defaults",
            "save_as_defaults", "saved", "server_defaults", "set_default", "set_of", "shown",

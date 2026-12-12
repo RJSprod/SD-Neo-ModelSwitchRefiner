@@ -285,6 +285,9 @@ class Operation:
     stop_requested: bool = False
     result_revision: int = 0
     recovery: str = ""
+    finish: str = ""
+    """Why the reply ended, as llama-server said (``"stop"``, ``"length"``), or ``""``:
+    a Conversation+ call its length limit cut off is never run (:func:`_plus_calls`)."""
 
     def describe(self) -> dict:
         return {"operation_id": self.operation_id, "phase": self.phase,
@@ -990,6 +993,15 @@ def _learn_refusal(key: Key, text: str) -> str:
     the rest of the conversation to what fits, as every thread's does."""
     from prompt_master.chat.prompt import system_message
 
+    try:
+        import mc_plus_learn
+
+        # Only on the fastest card, before anything is weighed or loaded.
+        said = mc_plus_learn.device_refusal()
+        if said:
+            return said
+    except Exception:
+        logger.debug("Model Chain: could not read which card Learn may run on", exc_info=True)
     try:
         import mc_llm_tokens
         import mc_llm_window
@@ -2142,13 +2154,14 @@ def _counted(history, reasoning: dict):
 
 def _reply_tokens(chosen: dict, settings=None) -> int:
     """The reply's budget -- and so the prompt's window: what a request names,
-    else what the thread chose, else the package's default. One answer for the
+    else what the thread chose, else the default where nothing names a length
+    (mc_llm_generation.REPLY_DEFAULT, 8,192 since 2026-12-12). One answer for the
     reply and for the conversation read again after a change of emotion, so
     both trim the history to the same window."""
-    from prompt_master.chat.characters import DEFAULT_MAX_REPLY_TOKENS
+    import mc_llm_generation
 
     return _whole((settings or {}).get("reply_tokens"), chosen.get("reply_tokens"),
-                  DEFAULT_MAX_REPLY_TOKENS)
+                  mc_llm_generation.REPLY_DEFAULT)
 
 
 def _generation_of(key: Key) -> dict:
@@ -2380,6 +2393,8 @@ def _execute(operation: Operation, plan: dict) -> None:
                 _advance(operation, PREPARING if operation.phase in (WAITING, ACCEPTED)
                          else operation.phase, status=event.text, progress=found)
             elif event.kind in (sessions.DONE, sessions.CANCELLED):
+                if event.kind == sessions.DONE:
+                    operation.finish = sessions.finish_of(event)
                 whole = event.text if event.kind == sessions.DONE and not opening else streamed
                 streamed = whole or streamed
                 _finish(operation, plan, streamed,
@@ -2490,7 +2505,9 @@ DESCRIBING_TEXT = "Describing the video…"
 watched (:func:`_describe`)."""
 
 DESCRIBE_LIMIT_SECONDS = 180.0
-DESCRIBE_TOKENS = 900
+DESCRIBE_TOKENS = 2048
+"""What the character may write of a video it watched: 2,048 tokens since 2026-12-12
+(900 until then), with "I have the VRAM" -- a timeline of a long clip needs the room."""
 DESCRIBE_TEMPERATURE = 0.5
 DESCRIBE_TOP_P = 0.9
 
@@ -2677,11 +2694,14 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
         import mc_plus_jobs
 
         said = []
+        # A reply its length limit ended mid-call: that call was cut off, and is never run.
+        cut = operation.finish == sessions_length()
         settled, found, notes = mc_plus.settle(whole, mentioned=plus.get("mentioned") or (),
                                                pinned=plus.get("pinned") or "",
                                                words=plus.get("words") or "",
                                                picture=plus.get("picture") or "",
-                                               said=said, extra=_object_macros(operation.key))
+                                               said=said, extra=_object_macros(operation.key),
+                                               cut=cut)
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
         if not found:
@@ -2701,6 +2721,13 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
         logger.warning("Model Chain: a Conversation+ reply's calls could not be read",
                        exc_info=True)
         return whole
+
+
+def sessions_length() -> str:
+    """llama-server's word for a reply its limit ended (mc_llm_sessions.LENGTH_FINISH)."""
+    import mc_llm_sessions
+
+    return mc_llm_sessions.LENGTH_FINISH
 
 
 def _plus_check(operation: Operation, plan: dict, text: str) -> tuple:
@@ -2973,7 +3000,7 @@ def _cache_request(plan: dict, whole: str, thought: str = ""):
     every = bool(plan.get("every_picture"))
     history = list(plan.get("history") or []) + [Message(role=ASSISTANT, versions=[whole])]
     character, persona = plan["character"], plan["persona"]
-    tokens = plan.get("reply_tokens") or 512
+    tokens = plan.get("reply_tokens") or _reply_tokens({})
     thinking = dict(plan.get("thinking") or {})
     reasoning = dict(plan.get("reasoning") or {})
     if thinking and reasoning is not None and thought:

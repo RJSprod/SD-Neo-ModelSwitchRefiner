@@ -32,6 +32,9 @@ SOURCES = {
     "trimmer": ROOT / "javascript" / "mc_video_trimmer.js",
     "studio": ROOT / "mc_llm_studio.py",
     "setup": ROOT / "mc_llm_setup_panel.py",
+    "generation": ROOT / "mc_llm_generation.py",
+    "api": ROOT / "mc_plus_api.py",
+    "jobs": ROOT / "mc_plus_jobs.py",
 }
 
 LABELS = (
@@ -60,6 +63,12 @@ LABELS = (
     ("trimmer", "Watch it again"), ("setup", "Install ffmpeg"),
     # Learn's chat: Ask about this, Back and Start over (docs/28 §43).
     ("room", "Ask about this"), ("room", "\u2039 Back to"), ("room", "Start over"),
+    # Settings, the breakers and where Learn runs (docs/28 §44-§47).
+    ("room", "\u2699"), ("generation", "Temperature"), ("generation", "Top-k"),
+    ("generation", "Top-p"), ("generation", "Reply length"), ("api", "Thinking"),
+    ("room", "Back to the model's defaults"), ("room", "Done"), ("room", "Stop"),
+    ("room", "Stop & send"), ("room", "Stopping\u2026"), ("room", "Stop all images"),
+    ("room", "Stop all videos"), ("jobs", "Not started"), ("setup", "Run on"),
 )
 """Every label the guide names, and the file that draws it."""
 
@@ -79,7 +88,9 @@ class TestTheRoute:
     def test_it_answers_the_file_as_written(self):
         assert api.GUIDE_FILE.resolve() == GUIDE_PATH.resolve()
         status, body = api.guide()
-        assert status == 200 and body == {"ok": True, "text": GUIDE}
+        assert status == 200 and body["ok"] is True and body["text"] == GUIDE
+        # And whether Ask about this can start Learn here (mc_plus_learn.offered).
+        assert set(body["learn"]) == {"offered", "reason"}
 
     def test_an_edit_shows_at_the_next_ask(self, monkeypatch, tmp_path):
         where = tmp_path / "guide.md"
@@ -212,8 +223,9 @@ class TestWhatTheGuideSays:
         # Room for a section each of what round 106 added (2026-12-12: "make sure you have
         # sections in the learn guides for all this"), and for the chat about it that
         # round 107 added ("a highly detailed guide that the LLM can read and a simple
-        # one for me, the human": this is the simple one).
-        assert len(GUIDE.split()) < 3400
+        # one for me, the human": this is the simple one). And for round 108's Settings,
+        # Stop and Learn's card (2026-12-10: "I don't want any of it to get lost").
+        assert len(GUIDE.split()) < 3800
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""
@@ -351,3 +363,36 @@ class TestLorasAttachmentsAndPaste:
         assert loras.DEFAULT_WEIGHT == 0.5 and (loras.MIN_WEIGHT, loras.MAX_WEIGHT) == (-10.0, 10.0)
         room = decoded(SOURCES["room"])
         assert "Its card's Preferred weight" in room and "from -10 to 10" in room
+
+
+class TestSettingsAndStopping:
+    """Settings, the breakers, a call cut off and where Learn runs (docs/28 §44-§47), in
+    the numbers and words the code uses."""
+
+    def test_the_settings_it_names_are_the_ones_settings_draws(self):
+        import mc_llm_generation as generation
+
+        for key in generation.PLUS_KEYS:
+            setting = generation.BY_KEY.get(key)
+            label = setting.label if setting is not None else "Thinking"
+            assert f"**{label}**" in FLAT, label
+
+    def test_the_length_and_the_wait_it_gives_are_the_codes(self):
+        import mc_llm_generation as generation
+
+        assert f"{generation.REPLY_DEFAULT:,} tokens long" in FLAT
+        page = SOURCES["room"].read_text(encoding="utf-8")
+        waited = int(re.search(r"const STOP_SEND_MS = (\d+);", page).group(1))
+        assert f"after {waited // 1000} seconds" in FLAT
+
+    def test_its_advice_for_a_call_cut_off_is_the_cards(self):
+        import mc_plus_jobs as jobs
+
+        assert "Raise Reply length in \u2699 Settings, then Retry the reply." in jobs.CUT_CALL
+        assert "Raise **Reply length** in **Settings**, then **Retry** the reply." in FLAT
+
+    def test_it_sends_you_where_learns_refusal_does(self):
+        import mc_plus_learn as learn
+
+        assert "Setup \u2192 Run on" in learn.ONLY_ON
+        assert "fastest NVIDIA card" in FLAT and "Setup \u2192 **Run on**" in FLAT

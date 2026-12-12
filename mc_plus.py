@@ -87,6 +87,9 @@ MAX_SETTINGS = 12
 MAX_BATCH = 10
 """A thread's Batch size and Batch count, each 1 to this (2026-12-10: "batch size and
 count for forge image only, up to a 10 x 10")."""
+MAX_PROMPT = 24000
+"""The longest prompt a call carries, in characters: 24,000 since 2026-12-12 (6,000 until
+then), for "creating very long prompts" -- a layout of twelve boxes is about 5,000."""
 
 _lock = threading.RLock()
 
@@ -825,7 +828,7 @@ def _call(attrs_text, body, span, closed: bool = True) -> dict | None:
     elif not quoted:
         form = "quotes"
     settings = {key: value[:200] for key, value in attrs.items() if key not in CALL_WORDS}
-    return {"name": name[:48], "prompt": (body or "").strip()[:6000], "inputs": inputs,
+    return {"name": name[:48], "prompt": (body or "").strip()[:MAX_PROMPT], "inputs": inputs,
             "fixed": body is None, "span": span, "form": form,
             "settings": dict(list(settings.items())[:MAX_SETTINGS])}
 
@@ -939,7 +942,7 @@ def _from_tool(body, every) -> dict | None:
         if (word not in own and isinstance(value, (str, int, float, bool))
                 and re.match(r"^[a-z][a-z0-9_]{0,39}$", word)):
             settings[word] = str(value).strip()[:200]
-    return {"name": record["name"], "prompt": prompt.strip()[:6000], "inputs": inputs,
+    return {"name": record["name"], "prompt": prompt.strip()[:MAX_PROMPT], "inputs": inputs,
             "fixed": not prompt.strip(), "settings": dict(list(settings.items())[:MAX_SETTINGS])}
 
 
@@ -960,7 +963,7 @@ def _settings_kept(record, settings) -> tuple:
 
 
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
-           said: list | None = None, extra=()) -> tuple:
+           said: list | None = None, extra=(), cut: bool = False) -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
 
     Added on 2026-12-09, when a reply to a message naming a macro called nothing the
@@ -981,8 +984,13 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     anyway is left out of the reply and handed to its job as ``refused``, which says on
     its card that it ran as the macro has it.
 
+    ``cut``: the reply's length limit ended it (llama-server's ``finish_reason`` was
+    ``length``), so its last call, left open, was cut off where it stood -- marked
+    ``cut``, it is never run (2026-12-12: a BBox layout cut short ran as words).
+
     ``calls``: as :func:`calls` reads the settled text, those added last marked
-    ``added``, and those that set what their macro does not let them ``refused``.
+    ``added``, those that set what their macro does not let them ``refused``, and one
+    the limit cut off ``cut``.
     ``notes``: what was done, in a few words each, for the log -- never the reply's
     text, a prompt or the file a macro of an object was made of (:func:`logged`)."""
     import mc_plus_macros
@@ -1005,6 +1013,10 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         text = text[:start] + piece + text[end:]
     refused = {}
     read = calls(text)
+    cut_at = len(read) - 1 if cut and read and read[-1]["form"] == "open" else None
+    if cut_at is not None:
+        notes.append(f"the reply reached its length limit inside its call of "
+                     f"@{logged(read[cut_at]['name'])}, which was cut off and is not run")
     for index in reversed(range(len(read))):
         call = read[index]
         record = resolve(call["name"], every)
@@ -1062,6 +1074,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     for index, dropped in refused.items():
         if index < len(found):
             found[index]["refused"] = dropped
+    if cut_at is not None and cut_at < len(found):
+        found[cut_at]["cut"] = True
     read = [call["span"] for call in found]
     if any(not any(start <= at.start() < end for start, end in read)
            for at in re.finditer(r"<\s*macro\b", text, re.IGNORECASE)):
@@ -1242,8 +1256,9 @@ def refine_instruction(record: dict, draft: str, layout: bool = False) -> str:
 
 # --------------------------------------------------------------- asked again --
 
-CHECK_TOKENS = 400
-"""The most the check's answer may take: a macro's name and what to make, in plain words."""
+CHECK_TOKENS = 4096
+"""The most the check's answer may take: a macro's name and what to make -- a prompt, a
+layout with it -- 4,096 tokens since 2026-12-12 (400 until then, short of a layout)."""
 
 CHECK_MARK = "[Conversation+ check]"
 

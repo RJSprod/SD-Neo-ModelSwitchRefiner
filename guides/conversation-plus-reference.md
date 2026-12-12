@@ -21,7 +21,7 @@ Conversation+ is a conversation with your character in which the character can m
 
 ### The room's head
 
-From left to right: the character's name, the list of the room's threads, **New thread**, then **Threads…**, **Gallery**, **Macros…** and **Learn**. On a narrow room the last four move to a line of their own.
+From left to right: the character's name, the list of the room's threads, **New thread**, **⚙**, then **Threads…**, **Gallery**, **Macros…** and **Learn**. On a narrow room the last four move to a line of their own; the gear stays beside **New thread**.
 
 - **New thread** starts a new Conversation+ thread with this character. The line under the conversation says:
 
@@ -33,6 +33,7 @@ From left to right: the character's name, the list of the room's threads, **New 
 - **Gallery** shows every picture and video of the character's Conversation+ threads (see *The Gallery*).
 - **Macros…** lists your macros, edits them, deletes them and makes new ones (see *Macros*).
 - **Learn** opens Learn.
+- **⚙** opens **Settings**: how the character writes, and how big pictures are on the cards (see *Settings*).
 
 ### The bar
 
@@ -55,9 +56,32 @@ You have no macros. The banner offers **Macros…**.
 - The paperclip attaches pictures, or one video to cut a part of.
 - **Aa** sets the room's two text sizes (see *Reading size*).
 - The box says "Message…  @ for a macro". Enter sends. Shift+Enter makes a new line. Enter never stops a reply: only **Stop** does.
-- **Send** turns into **Stop** while a reply is being written.
+- While the model writes -- its reply, or a card's prompt -- **Send** turns into **Stop**, or **Stop & send** while the box holds words or a picture (see *Stopping*).
 - **Send again** shows when your last message has no reply, and sends it again.
 - **Jump to latest** shows when you have scrolled up, and goes back to the newest message.
+
+### Settings
+
+**⚙** opens **Settings** for the character you are talking to. Its first part, How <character> writes, has **Temperature**, **Top-k**, **Top-p** and **Reply length**, and **Thinking** for a model that thinks (Qwen4: Off, Low, High, Extra high). No penalties: those are LLM Studio's.
+
+- They are the character's: the same in every Conversation+ thread with them, and in their Learn conversation. LLM Studio's Conversation keeps its own, and neither changes the other. Deleting a thread forgets none of them.
+- A setting not changed is the model's default, and the sheet says so:
+
+> Unchanged ones are <MODEL>'s own.
+
+- A change is kept as you let go of it. One that is refused is put back, and the sheet says why:
+
+> That is not one of Conversation+'s settings.
+
+> This model does not think.
+
+- **Back to the model's defaults** forgets every setting chosen for the character, and says:
+
+> <CHARACTER> writes with the model's defaults again.
+
+- **Reply length** offers 512 to 131,072 tokens, never longer than the context the model runs at. Where nothing names a length, a reply is up to 8,192 tokens.
+- **In view**, under **Pictures**, is the row of runs' **In view**: how many pictures fit across a card. A lone picture or video is as tall as one of them (see *Again's runs: the row and one at a time*).
+- **Done** closes it.
 
 ### Conversation+ threads are a bank of their own
 
@@ -183,7 +207,7 @@ The same form is used for a new snapshot and for **Edit**.
 - **Name**: what you and the model call it, after an `@`. The hint says: "What the model and you call it with: lower-case letters, digits, dots, dashes." Up to 48 characters. A new snapshot suggests a name such as `krea.image`, `moss.edit`, `minimax.video` or `ltx23.animate`, with a number when the name is taken (`krea.image2`).
 - **About**: what it is for, in a few words, up to 120 characters. The model reads it to choose a macro.
 - **Makes**: the kind. Only a WanGP macro has a choice: New video or First frame to video.
-- **Prompt**: **The model writes it, by the guide**, or **Always this prompt** with a box for the words (up to 6,000 characters). A fixed prompt runs as written: nothing the model writes is used.
+- **Prompt**: **The model writes it, by the guide**, or **Always this prompt** with a box for the words (up to 24,000 characters). A fixed prompt runs as written: nothing the model writes is used.
 - **Positive Literal** and **Negative Literal** (Forge macros only): words put round the prompt (see *Literals*). Up to 2,000 characters each.
 - **Size**: tick **Set a size** to give a width and a height, each from 64 to 4096 (the boxes move in steps of 16). Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area.
 - **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out. Up to 12. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
@@ -299,7 +323,7 @@ Press it once on a macro whose settings line says:
 | Macros | 100 |
 | Name | 1 to 48 characters |
 | About | 120 characters |
-| Fixed prompt | 6,000 characters |
+| Fixed prompt | 24,000 characters |
 | Guide | 6,000 characters |
 | Each literal | 2,000 characters |
 | LoRAs in a macro | 12 |
@@ -407,7 +431,7 @@ The model writes a call in its reply like this:
 
 When the model chose a macro itself, its call's prompt is a draft. Before the run, the model is asked once more for the final prompt, with that macro's guide.
 
-- It takes up to 300 seconds and 700 tokens.
+- It takes up to 300 seconds and 4,096 tokens.
 - If it fails, the draft runs as written, and the card says:
 
 > Its draft ran as written: <REASON>.
@@ -420,7 +444,7 @@ When the reply calls no macro, and the choice was the model's (you named none an
 
 > Checking whether to make something…
 
-- The answer is held to a fixed form, up to 400 tokens, within 90 seconds. **Stop** ends it.
+- The answer is held to a fixed form, up to 4,096 tokens, within 90 seconds. **Stop** ends it.
 - If the model says nothing was asked, nothing more happens.
 - If it names a macro, that macro is called at the end of the reply. It is written by its guide and waits under **Ask first**, and its card says:
 
@@ -511,11 +535,37 @@ The page asks for the cards every 2 seconds while they are on screen. A card for
 
 - **Run**: runs a card waiting for it.
 - **Not now**: leaves it unrun. The model is told so.
-- **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP's job is cancelled in its queue. A job WanGP has begun runs on in WanGP.
+- **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP is asked to stop that one task -- taken out of its queue if WanGP has not begun it, stopped where it is if WanGP is making it. Nothing else in WanGP's queue is touched.
 - **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's batch now, and keeps only the setting changes the macro still allows. With a count above 1, its prompt runs once more and the runs after it re-roll.
 - **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation is set aside for that moment and read again after (see *Waiting lines*). The card says:
 
 > Its prompt was re-rolled: written again with a new seed.
+
+### Stopping
+
+While the model writes for the open thread -- its reply, the check and the description after it, or a card's prompt -- **Send** is the breaker:
+
+- **Stop** stops the reply, and presses **Cancel** on every card whose prompt is being written.
+- **Stop & send**, while the box holds words or a picture, does the same, then sends your message on the thread you typed it in.
+- **Stopping…** shows from the press until the model has stopped. If it has not stopped in 20 seconds, the button comes back:
+
+> The model has not stopped yet, so your message is still in the box. Press Stop & send again.
+
+> The model has not stopped yet. Press Stop again.
+
+- A message that cannot go yet, such as a picture still uploading, stays in the box:
+
+> The model stopped. Your message is still in the box: press Send when it is ready.
+
+- Enter never stops the model. It sends once the model has stopped.
+
+Every card being made or waiting has its queue's breaker beside **Cancel**: **Stop all images** on a Forge macro's card, **Stop all videos** on a WanGP macro's. It cancels every Conversation+ job of that queue, in every thread: the waiting ones first, so none starts as the running one stops, then the one writing its prompt or running. A card waiting for **Run** is left, and so is the other queue. Forge is interrupted only while it is making that job, never your own Generate; WanGP stops only that task. The line says how many were stopped, such as "Stopped 2 images.", or:
+
+> Nothing was waiting in the <QUEUE> queue.
+
+> The <QUEUE> queue could not be stopped.
+
+A run stopped before it made anything leaves a soft tile where its picture would have been, the shape that picture would have had, with a quiet stop mark. It says "Cancelled" only to a pointer resting on it; in a row of runs, "Run 2 · Cancelled".
 
 ### Progress
 
@@ -556,6 +606,14 @@ The value is shown in quotes. A wrong value is followed by:
 ### Errors on a card
 
 A card that failed or did not start says why:
+
+> The reply reached its length limit before this call was finished, so it was not run. Raise Reply length in ⚙ Settings, then Retry the reply.
+
+The reply ran out of length inside its call, so the call never runs, and the card says "Not started". A call that closed before the limit runs.
+
+> The model reached its length limit (<TOKENS> tokens) while writing this prompt, so it was not run.
+
+The refine pass or **Re-roll prompt** ran out of length (4,096 tokens) before the prompt was whole.
 
 > @<NAME> needs a picture, and none was given or named.
 
@@ -1320,6 +1378,12 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 > Learn's guide and your question need about <N> tokens, and the model is running with <CONTEXT>. Give it a larger context in Setup, then ask again.
 
+- It runs only while LLM Studio's model is set to run on the NVIDIA card with the most memory, in Setup → **Run on**: on the user's machine the RTX 5090. Anywhere else **Ask about this** is greyed, and a question is refused at Send, before anything loads:
+
+> Learn runs only on the <CARD>, so it never loads anywhere slower. LLM Studio's model is set to run on <HERE>: move it there in Setup → Run on, then ask again.
+
+> Learn runs only on an NVIDIA card, so it never loads anywhere slower, and LLM Studio has none to run on here.
+
 - It is never saved to disk. When you go back to your thread, the language model's server picks it up from the copy it keeps in system RAM, so neither conversation is read again whole.
 
 ## Troubleshooting
@@ -1434,4 +1498,4 @@ In the conversation, numbered in the order they came, such as `@image.3`. Forge 
 
 ### Can I stop a running macro?
 
-Yes, with **Cancel** on its card. A job WanGP has begun runs on in WanGP.
+Yes, with **Cancel** on its card, or every one of its queue with **Stop all images** or **Stop all videos**. WanGP stops only that task, never another of its queue.

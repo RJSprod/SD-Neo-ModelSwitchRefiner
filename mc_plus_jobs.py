@@ -86,6 +86,14 @@ WROTE_FIXED = "fixed"
 with the macro's guide, or not at all (a fixed prompt). A job from before this was
 kept is read by :func:`wrote`."""
 
+CUT_CALL = ("The reply reached its length limit before this call was finished, so it was not "
+            "run. Raise Reply length in ⚙ Settings, then Retry the reply.")
+"""A call the reply's limit cut off (``mc_plus.settle``'s ``cut``): never run, its card
+says why."""
+CUT_PROMPT = ("The model reached its length limit ({tokens} tokens) while writing this "
+              "prompt, so it was not run.")
+"""A card's prompt the refine pass or a re-roll was writing when its limit ended it."""
+
 REROLL_READING = "Re-rolling its prompt: setting the conversation aside, reading it up to this call…"
 REROLL_WRITING = "Re-rolling its prompt: writing it again…"
 """What a re-rolled job's card says while its prompt is written again: the
@@ -99,13 +107,18 @@ WANGP_LIMIT_SECONDS = 4 * 3600.0
 """How long a WanGP job is followed before it is called failed."""
 REFINE_LIMIT_SECONDS = 300.0
 """How long the refine pass may take before the draft is run as it was."""
-REFINE_TOKENS = 700
+REFINE_TOKENS = 4096
+"""The most a card's prompt may take when the model writes it again -- the refine pass,
+Re-roll prompt, Count's runs: 4,096 tokens since 2026-12-12 (700 until then, which cut
+a twelve-box layout short; the user: "my bbox promot abruptly stopped"). A prompt the
+limit cuts off is never run (:data:`CUT_PROMPT`)."""
 RESULT_RETRY_SECONDS = 2.0
 RESULT_LIMIT_SECONDS = 3600.0
 """How long a result waits for its thread to be free before it is given up."""
 FORGE_ALIGN = 16
 WANGP_ALIGN = 32
-MAX_PROMPT = 6000
+MAX_PROMPT = 24000
+"""A job's prompt, in characters: :data:`mc_plus.MAX_PROMPT`'s."""
 OUTPUT_PREFIX = "plus:"
 OUTPUT_RECORD = re.compile(r"^plus:(j[0-9a-f]{16}):(\d{1,3})$")
 """What a job made, by the job and its place among what it made: up to a hundred
@@ -345,6 +358,8 @@ def count_runs(key, calls: list, ids: list) -> dict:
 
     runs = {}
     for call, job_id in zip(calls, ids):
+        if call.get("cut"):
+            continue
         record = macros.get(call.get("name")) or mc_plus.resolve(call.get("name"))
         if not rerolls_its_count(record):
             continue
@@ -470,6 +485,11 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
         if record is None:
             job["state"] = FAILED
             job["error"] = f"There is no macro called @{call['name']}."
+            job["finished"] = now
+        elif call.get("cut"):
+            # Its prompt -- a layout, likely -- ends where the reply's limit ended it.
+            job["state"] = NOT_STARTED
+            job["error"] = CUT_CALL
             job["finished"] = now
         else:
             if record["prompt"]["mode"] == macros.FIXED:
@@ -643,8 +663,9 @@ def dismiss(job_id: str) -> dict:
 
 def cancel(job_id: str) -> dict:
     """Stop a job: one waiting is not run, one writing its prompt or running is stopped
-    where it is -- Forge's run interrupted, WanGP's job cancelled in its queue (a job WanGP
-    has begun runs on in WanGP, which is the user's queue too)."""
+    where it is -- Forge's run interrupted, WanGP's job taken out of WanGP's queue, or
+    stopped if WanGP is making it: Mini Paint NEO asks WanGP to stop that one task, and
+    never another of WanGP's queue, which is the user's too."""
     import mc_plus_forge as forge
 
     with _lock:
@@ -669,6 +690,39 @@ def cancel(job_id: str) -> dict:
         forge.interrupt(task)
     _wake()
     return describe(job)
+
+
+LANE_WORDS = {FORGE: "image", WANGP: "video"}
+
+
+def stop_lane(lane: str) -> dict:
+    """Stop a queue: every Conversation+ job of ``lane`` -- Forge's pictures or WanGP's
+    videos -- waiting for its turn, writing its prompt or running, from every thread,
+    each ended as Cancelled (2026-12-12: "if there's a bunch of image or video requests
+    sitting in the pipeline, it's going to stop me from doing something that I might
+    want to do immediately. So I can see the queue breaker being right on the media
+    being generated"). Those waiting go first, under one lock, so none starts as the
+    running one stops; then the running one is stopped where it is, as its card's
+    Cancel does -- Forge's run interrupted, WanGP's aborted (only ever ours). One
+    waiting for Run under Ask first is no part of the queue and is left as it is.
+    ``{ok, lane, stopped}``."""
+    if lane not in LANES:
+        raise Refused("A queue is images or videos.")
+    _load()
+    with _lock:
+        waiting = [job for job in _jobs.values()
+                   if _lane_of(job) == lane and job["state"] == QUEUED]
+        for job in waiting:
+            _end_locked(job, CANCELLED)
+        busy = [job["id"] for job in _jobs.values()
+                if _lane_of(job) == lane and job["state"] in (WRITING, RUNNING)]
+    for job_id in busy:
+        cancel(job_id)
+    stopped = len(waiting) + len(busy)
+    logger.info("Model Chain: Conversation+ — the %s queue was stopped: %s job(s)",
+                LANE_WORDS[lane], stopped)
+    _wake()
+    return {"ok": True, "lane": lane, "stopped": stopped}
 
 
 def _allowed(record: dict, changes) -> dict:
@@ -1166,17 +1220,20 @@ def _refine(job: dict, record: dict, token):
     timer = threading.Timer(REFINE_LIMIT_SECONDS, token.cancel)
     timer.daemon = True
     timer.start()
-    written, failure = "", ""
+    written, failure, cut = "", "", False
     try:
         for event in sessions.conversation(request, token):
             if event.kind == sessions.DONE:
                 written = event.text or ""
+                cut = sessions.finish_of(event) == sessions.LENGTH_FINISH
             elif event.kind == sessions.FAILED:
                 failure = event.text or "the model failed"
             elif event.kind == sessions.CANCELLED:
                 failure = "the model took too long"
     finally:
         timer.cancel()
+    if cut:
+        raise Refused(CUT_PROMPT.format(tokens=f"{REFINE_TOKENS:,}"))
     final = clean_prompt(written, record["kind"] in macros.MAKES_VIDEO)
     if final:
         return final, ""
@@ -1296,7 +1353,7 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
     timer = threading.Timer(REFINE_LIMIT_SECONDS, token.cancel)
     timer.daemon = True
     timer.start()
-    written, failure, closed, pieces = "", "", False, []
+    written, failure, closed, pieces, cut = "", "", False, [], False
     logger.info("Model Chain: Conversation+ job for @%s: its prompt is re-rolled from %s", _logged(job.get("macro")),
                 "its reply's call" if prefill is not None else "the refine pass")
     try:
@@ -1319,6 +1376,7 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
                     token.cancel()
             elif event.kind == sessions.DONE:
                 written = event.text or ""
+                cut = not closed and sessions.finish_of(event) == sessions.LENGTH_FINISH
             elif event.kind == sessions.FAILED:
                 failure = event.text or "the model failed"
             elif event.kind == sessions.CANCELLED:
@@ -1333,6 +1391,8 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
         raise _Cancelled()
     if failure and not closed:
         raise Refused(f"Its prompt could not be re-rolled: {failure}.")
+    if cut:
+        raise Refused(CUT_PROMPT.format(tokens=f"{REFINE_TOKENS:,}"))
     one_line = record["kind"] in macros.MAKES_VIDEO
     if prefill is not None:
         opening = mc_plus.TAG.match(prefill, prefill.rfind("<"))
@@ -1620,8 +1680,9 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop)
         if stop is not None and stop.is_set():
             said = mini.cancel(wangp_job)
             if isinstance(said, dict) and not said.get("ok"):
-                logger.info("Model Chain: WanGP had begun a Conversation+ job for @%s; it runs "
-                            "on in WanGP's queue", _logged(job.get("macro")))
+                logger.info("Model Chain: WanGP could not be told to stop a Conversation+ job "
+                            "for @%s (%s)", _logged(job.get("macro")),
+                            str(said.get("code") or "no code")[:40])
             raise _Cancelled()
         found = mini.status(wangp_job) or {}
         phase = found.get("phase")
