@@ -8610,7 +8610,7 @@ server still reads as holding its VRAM: its placement keeps `on_gpu` with no lay
 with it `counted_bytes` and the growth check) count memory it has given back. Both are older
 than this round and arise only under that non-default setting; they are left for the user's
 word. `tests/test_plus_learn_start.py`'s moved checks ask what the move itself sets, and
-stop before a later request.
+stop before a later request. (Changed in the next round, at the user's word: §77.)
 
 Checks: `tests/test_plus_learn_start.py` (36): `sized`; Learn's start beside the model's own,
 either after the other, at its own number; a second question on the same start; a warm
@@ -8619,3 +8619,75 @@ llama.cpp granted; closing stops Learn's start alone; a one-time start and the w
 left to the model's own; the reply asking for it; the status line's size; a start moved at
 its own size and still Learn's, and the model's own moved at its own size; the WanGP wait at
 Learn's size. `tests/test_llm_prompt_ram.py`: Learn's own start is given no `--cache-ram`.
+
+## 77. A server moved to system RAM is the server it was, and is reused (12 December 2026)
+
+> "For the next round, I want the RAM fix"
+
+§76 found it: with Setup's *When the image side takes the VRAM back* on *Keep it running in
+system RAM* (the default stops llama-server), a server the image side took the card from was
+started again in system RAM (`Runtime._restart_in_system_ram`) and never reused. Reading the
+move against a start found more than §76 said. The move started the process bare -- the
+launcher's fixed arguments and nothing else -- so it ran with llama.cpp's default cache types
+where the start may have had q8_0, one slot where it may have had more, and without
+`--jinja`, the patched chat template, the control vector, `--slot-save-path`, `--cache-ram`,
+the video folder and the accelerator. A moved server was another server, and
+reusing it as it was would have answered a conversation with no control vector, a different
+template and a cache that could not be saved.
+
+**The same start, in system RAM.** The move now starts the server through `_launch`, as a
+start of that placement is: the placement it ran with made system RAM's
+(`_moved_to_system_ram`: no layers, `on_gpu` false, no expert split; the context, cache
+types, caches and draft kept), the configuration it ran from (`sized` with `_asked`, so
+Learn's start stays Learn's), the projector it had loaded and the plan it was started with,
+so every flag a start of that placement gets is given (`_launch_flags`, `_profile_arguments`).
+The card stays named on `--device`, as for Mixed Conservative's placement -- llama.cpp can
+still hand it the operations it hands a card holding no layers -- and like that placement it
+is counted as holding no VRAM: `resident_bytes` and `counted_bytes` answer 0, the register
+holds nothing for it (`_record` retires the key), `_touch` declares nothing, a reclaim finds
+nothing to give (`release` answers 0 for a placement off the card, and stops nothing), and
+`host_ram_bytes` counts the model. `_launch(..., moving=True)` leaves out the line that says
+the card is idle for want of room, which is advice for a placement nothing was free for.
+
+**Recorded as a start is.** The process, the placement, the signature (`_signature_of`, which
+the negotiation's reuse check compares), the identity, `_asked`, the projector, `_working`
+(what a failed upgrade falls back to), the report (`_record`, with a note saying why it is
+there: *moved to system RAM for <what took the card>; it stays loaded and answering, more
+slowly*) and the accelerator identity it ran with, which `client()`'s early return compares.
+A move whose card reading has not caught up answers what the server held on the card, and is
+kept running either way: `release` no longer stops a server it has just moved because the
+reading said 0.
+
+**When it goes back onto the card.** The move notes the plan in force (`_note_placement`):
+the plan that took the card is the plan this placement answers. Under it, every request
+reuses the moved server -- room in the middle of a generation is not an offer (`_outgrown`).
+At the next plan, or with no plan and no image job on its card, the growth check previews a
+placement, and `_worth_restarting` now answers the one case it had answered by the card
+alone: from system RAM back onto the card only for at least a quarter of the model's blocks
+(`_worthwhile_layer_gain`) and never for less context than the moved server holds -- a
+preview that lands on no layers, or shrinks the context to fit, would stop a server that is
+answering for one that is no better, or forgets the front of the conversation. A move back
+that runs out of memory starts the moved placement again (`_working`), as any upgrade does,
+and is not tried again until the card has the room it was short of (`_RefusedUpgrade`). Left
+unnoted, as the move left it before, no later plan was a boundary, and the server would have
+stayed in system RAM for as long as any plan was in force -- once one generation has run,
+always.
+
+**And a start that cannot be read is stopped.** A failure between a start's answer and its
+report (reading the card, the load report, the slots) now stops the process it started
+before the failure leaves `_launch`, for the move and for every start: nothing is left running
+that no handle reaches (§21.2).
+
+Checks: `tests/test_llm_moved_to_ram.py` (29): the next request reuses it while the image side
+holds the card, under the plan that took it even with room, while an image job runs with no
+plan, for Learn's start and for a background job; it goes back at a plan that leaves room, not
+at one that leaves none (and the plan is recorded as considered), with no plan and no job when
+the card has room, and back to system RAM when the move back runs out of memory; what is worth
+going back for, on `_worth_restarting` itself; the moved placement; the flags, cache types,
+slots, card and projector of the start; no idle-card line; the identity, accelerator and
+signature recorded; no VRAM held and the model counted in system RAM; the report's note; a
+reclaim that finds it moved; a move whose reading has not caught up, and what it reports
+freed; a start that cannot be read after it answered, and a move that fails. Twenty-three
+mutations of the move, the launch, the reclaim and `_worth_restarting` each fail one.
+`tests/test_llm_studio.py`'s check of a move whose process fails its health check builds a
+real configuration now: the move reads the whole of one, where the bare start read six fields.

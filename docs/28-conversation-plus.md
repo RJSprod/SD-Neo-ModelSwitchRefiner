@@ -3704,8 +3704,10 @@ every server moved there came back at a placement's default of 8,192 tokens, wha
 had run at -- the model's own threads then sent prompts sized for their own context to a
 server that could not read them. It reads the placement first now, as it always read the
 projector. The one test of the move stubbed the stop out, which hid it (docs/07 §76). Found
-and not changed, for the user's word: the next request after a move never reuses the moved
-server, Learn's or the model's own, but stops it and starts again (docs/07 §76).
+and left for the user's word the same day, and changed in the next round at it ("For the
+next round, I want the RAM fix"): the next request after a move never reused the moved
+server, Learn's or the model's own, but stopped it and started again. A moved server is
+the server it was now, and the next question reuses it (docs/07 §77).
 
 ## 57. @forge.lora lists only what the macro can load (2026-12-12)
 

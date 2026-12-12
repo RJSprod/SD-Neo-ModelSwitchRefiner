@@ -7518,12 +7518,17 @@ When the image side does need the VRAM back, you choose what happens to the LLM:
 stop the server, which releases every byte and leaves the weights warm in the
 system page cache so a restart reads from RAM rather than disk; or keep it
 running with its weights in system RAM, which avoids the reload and is much
-slower to generate with. Kept running, it keeps the context it ran at, and Learn's start
-stays Learn's; until 2026-12-12 it came back at 8,192 tokens whatever it had run at.
-Found the same day and not yet changed: the next request after such a move does not
-reuse the moved server but stops it and starts the model again, wherever the placement
-then finds room, so the reload is put off until the next message rather than avoided
-([docs/07 §76](docs/07-llm-studio.md)).
+slower to generate with. Kept running, it is the same server: the context it ran at,
+the same cache types, chat template, control vector, saved prompt caches and
+accelerator, the vision projector it had loaded, and Learn's start stays Learn's. Your
+next message is answered by it, with no reload, for as long as the image job that took
+the card is the one in force; when a later image job leaves room for at least a quarter
+of the model on the card at the same context, the next message moves it back there, and
+otherwise it stays where it is. A move back that runs out of memory goes back to system
+RAM. Until 2026-12-12 a moved server came back at 8,192 tokens whatever it had run at,
+was started without those settings, and was never reused: the next message stopped it
+and loaded the model again, so the reload was only put off
+([docs/07 §77](docs/07-llm-studio.md)).
 
 ### Gemma's last reply is not read again
 
