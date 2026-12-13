@@ -5813,6 +5813,18 @@ picture arriving above you, a window grown under you or a message you send leave
 where it is, and the browser putting you at the end does not dock you -- your own
 scroll there, or **Jump to latest**, does. Docked, it stays at the end.
 
+**Taps and scrolling while pictures are being made** (2026-12-13). A double tap on a
+picture opens it even when a run ends or the next starts between your two taps: the
+row of runs does not slide to the new run while you are pressing or tapping, and
+goes to it once you have let go; a picture drawn again meanwhile counts as the one
+you tapped. A single tap on a run in the row makes it the card's without moving the
+row or anything under it, and so do runs starting and ending: while the row shows,
+a card keeps room for a line another run had -- a seed, a re-rolled prompt -- and
+never grows shorter. Scrolling yourself, what changes above you meanwhile is put
+back as it is when you are not, and the **Last:** line coming over the room leaves
+you where you were on the screen. Your own picture in a message keeps its height
+while it is drawn again for a new revision.
+
 **The Gallery** (2026-12-11). **Gallery**, beside Threads… and Macros…, shows every
 picture and video of the character's Conversation+ threads, a group a thread: the
 newest thread first, and each thread's oldest first. A group's head says its title,

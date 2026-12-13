@@ -214,6 +214,17 @@
         return "wangp-" + (picture.kind === "reference" ? "reference" : picture.kind + "-frame") + ".png";
     }
 
+    // How tall each message picture was last drawn, by its address (`figure`): the
+    // newest PICTURE_HEIGHTS of them.
+    const PICTURE_HEIGHTS = 200;
+    const pictureHeights = new Map();
+
+    function keepPictureHeight(url, height) {
+        pictureHeights.delete(url);
+        pictureHeights.set(url, height);
+        while (pictureHeights.size > PICTURE_HEIGHTS) pictureHeights.delete(pictureHeights.keys().next().value);
+    }
+
     // -- the studio ----------------------------------------------------------- //
 
     function Studio(source) {
@@ -906,6 +917,7 @@
         const missing = () => {
             if (figure.classList.contains("missing")) return;
             while (figure.firstChild) figure.removeChild(figure.firstChild);
+            figure.style.minHeight = "";
             figure.classList.add("missing");
             figure.appendChild(make(doc, "span", "note", "Picture unavailable"));
         };
@@ -916,6 +928,19 @@
         }
         const image = make(doc, "img");
         image.alt = "Attached picture";
+        // Drawn again for a new revision, the picture is a new element, and without a size
+        // until the browser has it again, a moment later: the conversation was shorter
+        // for that moment, the browser pulled its scroll in, and a reader's tap or wheel
+        // just before read it as theirs -- the room undocked and the picture moved under
+        // their second tap (2026-12-13: "Tapping an image cause unexpected scroll
+        // jumps"). It holds the height it was last drawn at until it is there.
+        const held = pictureHeights.get(attachment.url);
+        if (held) figure.style.minHeight = held + "px";
+        image.addEventListener("load", () => {
+            figure.style.minHeight = "";
+            const height = image.getBoundingClientRect().height;
+            if (height > 0) keepPictureHeight(attachment.url, height);
+        });
         image.addEventListener("error", missing);
         figure.appendChild(image);
         // A double tap shows it full screen, as a macro's picture is
@@ -924,7 +949,8 @@
         const plus = NS.plus;
         if (plus && typeof plus.whenDoubleTapped === "function" && typeof plus.fullScreen === "function") {
             plus.whenDoubleTapped(figure, () => plus.fullScreen(image, {cards: this.plusCards(),
-                                                                       url: attachment.url}));
+                                                                       url: attachment.url}),
+                                  attachment.url);
         }
         store.picture(attachment.url).then((made) => {
             if (image.parentNode) image.src = made;
@@ -1200,12 +1226,16 @@
         return {node: row, offset: place.offset};
     };
 
-    /** The reader's place put back: never against their own scroll. */
+    /** The reader's place put back, while they scroll too: their scroll notes the
+     *  place as it goes (`scrolled`), so what moved it besides -- a card above drawn
+     *  again taller or shorter as the pictures come -- is all that is put back
+     *  (2026-12-13: "Simple scrolling while generation are actively coming in causes
+     *  unexpected scroll jumps!"). Nothing is written while nothing moved it, so a
+     *  fling of theirs goes on. */
     Studio.prototype.keepPlace = function () {
         const transcript = this.nodes.transcript;
         const place = this.place;
         if (!transcript || !place || this.following) return;
-        if (!this.placeHeld && this.readerScrolling()) return;
         const found = this.placeNow(place);
         if (!found) return;
         const moved = found.node.getBoundingClientRect().top - transcript.getBoundingClientRect().top - found.offset;
@@ -1213,6 +1243,31 @@
         const end = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
         const to = Math.max(0, Math.min(end, transcript.scrollTop + moved));
         if (Math.abs(to - transcript.scrollTop) >= 0.5) transcript.scrollTop = to;
+    };
+
+    /** `change` made to what stands above the conversation -- a line come or gone
+     *  there moves its box down or up -- and the reader who is not docked left where
+     *  they were on the screen: the conversation scrolled by as much as its box moved
+     *  (2026-12-13: "Simple scrolling while generation are actively coming in causes
+     *  unexpected scroll jumps!"). Docked, its end is followed as ever. */
+    Studio.prototype.keepAcross = function (change) {
+        const transcript = this.nodes.transcript;
+        if (!transcript || this.following || !transcript.isConnected) {
+            change();
+            return;
+        }
+        const top = transcript.getBoundingClientRect().top;
+        change();
+        const shift = transcript.getBoundingClientRect().top - top;
+        if (Math.abs(shift) < 0.5) return;
+        const was = transcript.scrollTop;
+        transcript.scrollTop = was + shift;
+        const scrolled = transcript.scrollTop - was;
+        const place = this.place;
+        if (place) {
+            place.offset -= scrolled;
+            place.rowOffset -= scrolled;
+        }
     };
 
     /** The full-screen view opened on a picture or video of this conversation:

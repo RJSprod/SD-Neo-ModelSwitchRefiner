@@ -37,6 +37,9 @@ DOCK = """() => { const t = $('.transcript');
             jump: !$('.jump').hidden}; }"""
 
 
+ON_SCREEN = "Math.round($('.transcript').firstElementChild.getBoundingClientRect().top)"
+
+
 def making(identifier):
     return job(id=identifier, call=identifier, seq=1, state="running", state_text="Running…",
                over=False, outputs=[], started=100.0)
@@ -97,7 +100,10 @@ def test_a_reader_who_scrolled_away_is_left_where_they_are(page):
     page.mouse.move(*box)
     page.mouse.wheel(0, -400)
     settle(page, 400)
-    top = page.evaluate("$('.transcript').scrollTop")
+    # Where the first message is on the screen: the Last line coming over the room
+    # with the first picture moves the room's box, and the reader is left where they
+    # were on the screen, not at the same scroll.
+    top = page.evaluate(ON_SCREEN)
     left = page.evaluate(DOCK)
 
     jobs["j1"] = made("j1", 1)
@@ -105,7 +111,7 @@ def test_a_reader_who_scrolled_away_is_left_where_they_are(page):
     settle(page, 600)
 
     assert left["end"] > 100 and left["jump"] is True
-    assert page.evaluate("$('.transcript').scrollTop") == top
+    assert page.evaluate(ON_SCREEN) == top
     assert page.evaluate(DOCK)["jump"] is True
 
     # Jump to latest docks it again, and the next picture keeps it there.

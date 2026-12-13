@@ -114,6 +114,8 @@
     const TAP_SLOP_PX = 10;
     const DOUBLE_TAP_MS = 300;
     const DOUBLE_TAP_PX = 32;
+    // A press longer than this is no tap whatever comes of it (`tapping`).
+    const TAP_DOWN_MS = 5000;
     // How much of the prompt a macro was made with its editor's fold shows shut, on one line.
     const MADE_WITH_GLANCE = 80;
     // A press held still HOLD_MS -- a finger's, a pen's, a mouse's left button -- or the
@@ -488,50 +490,98 @@
         node.style.setProperty("user-select", "none");
     }
 
+    // The press and the tap a double tap is counted from, for the whole page. While
+    // pictures are being made, what a tap lands on can be drawn again between the press
+    // and its release, or between the two taps of a double tap -- a run ended, its card
+    // or the row of runs made again -- and the new element shows the same picture: a
+    // press or a tap on one counts on the other when both say the same `key` (2026-12-13:
+    // "when I double tap an image sometimes to expand it, usually during multiple images
+    // being created, I still get a jump in the scroll").
+    let tapDown = null;
+    let tapLast = null;
+
+    function sameTapped(was, node, key) {
+        return was.node === node || (!!key && was.key === key);
+    }
+
+    /** Whether a tap is under way: a press not let go yet, or a tap a second may still
+     *  follow. What is under it is left where it is meanwhile (`settleStrips`). */
+    function tapping() {
+        const now = Date.now();
+        return !!(tapDown && now - tapDown.at <= TAP_DOWN_MS)
+            || !!(tapLast && !tapLast.done && now - tapLast.at <= DOUBLE_TAP_MS);
+    }
+
+    // A press let go of anywhere -- dragged off the picture, say -- is over.
+    const tapWindows = new WeakSet();
+
+    function watchTapEnds(win) {
+        if (!win || tapWindows.has(win)) return;
+        tapWindows.add(win);
+        const ended = (event) => {
+            const was = tapDown;
+            if (!was || was.id !== event.pointerId) return;
+            // After the press's own element has heard it.
+            win.setTimeout(() => {
+                if (tapDown === was) tapDown = null;
+            }, 0);
+        };
+        win.addEventListener("pointerup", ended, true);
+        win.addEventListener("pointercancel", ended, true);
+    }
+
     /** One tap and two on `node`: `single(event)` once no second has followed
      *  within DOUBLE_TAP_MS (only when given), `double(event)` on the second, and
      *  `hold(event)` on a hold (`pressHolds`), which is never a tap as well. A
      *  press that moves is a drag, never a tap; one on a button, a field or a link
      *  is the control's. The browser's own double click is never taken: it would
-     *  be a video's full screen, or a selection of words. */
+     *  be a video's full screen, or a selection of words. `key`, a string or a
+     *  function, is what the node shows: a node drawn again in its place with the
+     *  same key takes over its press and its taps (`tapDown`, `tapLast`). */
     function onTaps(node, handlers) {
-        let down = null;
-        let last = null;
-        let timer = 0;
+        const keyOf = () => String((typeof handlers.key === "function" ? handlers.key() : handlers.key) || "");
+        watchTapEnds(node.ownerDocument && node.ownerDocument.defaultView);
         node.addEventListener("pointerdown", (event) => {
-            down = (event.button && event.button !== 0) || ownedPress(event) ? null
-                : {id: event.pointerId, x: event.clientX, y: event.clientY};
+            tapDown = (event.button && event.button !== 0) || ownedPress(event) ? null
+                : {node, key: keyOf(), id: event.pointerId, x: event.clientX, y: event.clientY, at: Date.now()};
         });
         node.addEventListener("pointercancel", () => {
-            down = null;
+            if (tapDown && tapDown.node === node) tapDown = null;
         });
         node.addEventListener("pointerup", (event) => {
-            const was = down;
-            down = null;
-            if (!was || was.id !== event.pointerId) return;
-            if (heldPresses.get(node) === event.pointerId) {
+            const key = keyOf();
+            const was = tapDown;
+            if (!was || was.id !== event.pointerId || !sameTapped(was, node, key)) return;
+            tapDown = null;
+            if (heldPresses.get(was.node) === event.pointerId || heldPresses.get(node) === event.pointerId) {
+                heldPresses.delete(was.node);
                 heldPresses.delete(node);
-                last = null;
+                tapLast = null;
                 return;
             }
             if (Math.hypot(event.clientX - was.x, event.clientY - was.y) > TAP_SLOP_PX) return;
             const now = Date.now();
-            if (last && now - last.at <= DOUBLE_TAP_MS
+            const last = tapLast;
+            if (last && !last.done && sameTapped(last, node, key) && now - last.at <= DOUBLE_TAP_MS
                 && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= DOUBLE_TAP_PX) {
-                last = null;
-                window.clearTimeout(timer);
-                timer = 0;
+                last.done = true;
+                window.clearTimeout(last.timer);
+                tapLast = null;
                 handlers.double(event);
                 return;
             }
-            const tapped = {at: now, x: event.clientX, y: event.clientY};
-            last = tapped;
+            // A tap too far from the one before on the same picture takes its place.
+            if (last && !last.done && sameTapped(last, node, key)) {
+                last.done = true;
+                window.clearTimeout(last.timer);
+            }
+            const tapped = {node, key, at: now, x: event.clientX, y: event.clientY, timer: 0, done: false};
+            tapLast = tapped;
             if (typeof handlers.single !== "function") return;
-            window.clearTimeout(timer);
-            timer = window.setTimeout(() => {
-                timer = 0;
-                if (last !== tapped) return;
-                last = null;
+            tapped.timer = window.setTimeout(() => {
+                if (tapped.done) return;
+                tapped.done = true;
+                if (tapLast === tapped) tapLast = null;
                 handlers.single(event);
             }, DOUBLE_TAP_MS);
         });
@@ -2424,6 +2474,11 @@
         const bubbles = this.ask("bubbles") || [];
         const drawn = new Map();
         let moved = false;
+        // Each call's card as it was drawn, before any is drawn again.
+        const before = new Map();
+        this.drawnCards.forEach((entry) => {
+            if (entry.call) before.set(entry.call, entry);
+        });
         bubbles.forEach((entry) => {
             const node = entry && entry.node;
             const row = entry && entry.row;
@@ -2452,6 +2507,7 @@
                 const kept = this.drawnCards.get(id);
                 const card = kept && kept.key === key && kept.node.ownerDocument === doc
                     ? kept.node : this.card(job, doc);
+                this.keepCardShape(card, before.get(group.call), group);
                 this.paintLabel(card, job, doc);
                 this.paintPager(card, group, id, doc);
                 this.paintGallery(card, group, id, doc);
@@ -2478,12 +2534,86 @@
         this.fitMedia();
         this.watchMedia();
         this.markAttached();
+        this.noteCardShapes();
         if (moved) this.ask("drawn");
         // What the place's Send says may follow the jobs: Stop while a prompt is being
         // written (the room's `paintSend`).
         this.ask("painted");
         // A view full screen of this conversation moves through what it has now.
         if (viewing && viewing.cards === this) viewing.refresh();
+    };
+
+    // The lines over a card's pictures that differ from run to run: its prompt, what
+    // the call changed, its size and seed, the conversation's LoRAs (`card`).
+    const RUN_LINES = ["job-words", "job-changes", "job-specs"];
+
+    /** What a card that shows a call's runs as the row looks like, to keep: how tall it
+     *  is, and the lines over its pictures, each `{line, height}` in their order -- a
+     *  line kept for a run without it (`keepCardShape`) as the line it keeps. */
+    function cardShape(card) {
+        const lines = [];
+        Array.prototype.some.call(card.children, (child) => {
+            const list = child.classList;
+            if (list.contains("job-strip") || list.contains("job-media")) return true;
+            const line = list.contains("job-line-kept") ? child.getAttribute("data-line")
+                : (RUN_LINES.some((name) => list.contains(name)) ? child.className : "");
+            if (line) lines.push({line, height: child.offsetHeight});
+            return false;
+        });
+        return {height: card.offsetHeight, lines};
+    }
+
+    /** A card whose runs show as the row keeps its shape as it is drawn again for
+     *  another of its runs -- one the reader tapped in the row, the next of a count that
+     *  started, a run that ended -- since the runs' lines differ: one's prompt was
+     *  re-rolled, one has no seed yet. Its row and all under it moved with every tap and
+     *  every run (2026-12-13: "single tap shows / hides a status line such as status
+     *  "it's prompt was re-rolled...". That show / hide makes the content shift"). A
+     *  line over its pictures the card before it had and this run has not is kept as
+     *  room of the same height, so the row stays where it was; and the card is at
+     *  least as tall as the one before, so nothing under it moves up. Until the row is
+     *  turned to one run at a time. */
+    Cards.prototype.keepCardShape = function (card, was, group) {
+        const open = this.rowOpen(group.call) && group.ids.length > 1;
+        if (!open) {
+            Array.prototype.slice.call(card.querySelectorAll(":scope > .job-line-kept"))
+                .forEach((kept) => card.removeChild(kept));
+            if (card.style.minHeight) card.style.minHeight = "";
+            return;
+        }
+        if (!was || was.node === card) return;
+        // Its reply drawn again for a new revision, the card it takes the place of is out
+        // of the page: as it was last drawn (`noteCardShapes`).
+        const shape = was.node.isConnected ? cardShape(was.node) : was.shape;
+        if (!shape) return;
+        let after = card.querySelector(":scope > .job-head");
+        shape.lines.forEach((wanted) => {
+            const found = Array.prototype.find.call(card.children, (child) =>
+                child.className === wanted.line
+                || (child.classList.contains("job-line-kept") && child.getAttribute("data-line") === wanted.line));
+            if (found) {
+                after = found;
+                return;
+            }
+            const room = card.ownerDocument.createElement("div");
+            room.className = "job-line-kept";
+            room.setAttribute("data-line", wanted.line);
+            room.setAttribute("aria-hidden", "true");
+            room.style.height = wanted.height + "px";
+            room.style.visibility = "hidden";
+            card.insertBefore(room, after ? after.nextSibling : card.firstChild);
+            after = room;
+        });
+        if (shape.height > 0) card.style.minHeight = shape.height + "px";
+    };
+
+    /** The shape of each card whose runs show as the row, once drawn. */
+    Cards.prototype.noteCardShapes = function () {
+        this.drawnCards.forEach((entry) => {
+            if (entry.ids && entry.ids.length > 1 && entry.node.isConnected && this.rowOpen(entry.call)) {
+                entry.shape = cardShape(entry.node);
+            }
+        });
     };
 
     /** Every picture and video of the conversation this place draws, in its order:
@@ -3010,7 +3140,7 @@
                 } else {
                     empty.appendChild(make(doc, "span", "strip-note", note));
                 }
-                onTaps(empty, {single: choose});
+                onTaps(empty, {single: choose, key: "run:" + runId});
                 row.appendChild(empty);
                 return;
             }
@@ -3191,12 +3321,25 @@
                 const wanted = Math.min(room, Math.max(0, kept.scroll || 0));
                 if (Math.abs(row.scrollLeft - wanted) >= 1) row.scrollLeft = wanted;
             }
-            if (kept.reveal && kept.laid) {
+            // Not under a tap: the row slid along between the two taps of a double tap
+            // put the second on another picture, or none. Once the tap is over.
+            if (kept.reveal && kept.laid && tapping()) {
+                this.settleAfterTap();
+            } else if (kept.reveal && kept.laid) {
                 kept.reveal = false;
                 this.revealRun(kept);
             }
             this.drawScrubber(kept);
         });
+    };
+
+    /** The rows settled again once the tap under way is over. */
+    Cards.prototype.settleAfterTap = function () {
+        if (this.afterTap) return;
+        this.afterTap = window.setTimeout(() => {
+            this.afterTap = 0;
+            this.settleStrips();
+        }, DOUBLE_TAP_MS + 20);
     };
 
     /** The card's run in the row brought into view -- every picture of it that fits,
@@ -3698,9 +3841,10 @@
                 }),
                 double: full,
                 hold,
+                key: output.url,
             });
         } else {
-            onTaps(frame, {single: chosen, double: full, hold});
+            onTaps(frame, {single: chosen, double: full, hold, key: output.url});
         }
         if (job && index) frame.appendChild(this.saves(output, doc, job, index, video));
         const tag = make(doc, "span", "job-attached", "Attached");
@@ -4982,8 +5126,13 @@
             const job = view ? this.lastJob(view) : null;
             const specs = job ? specsWords(job) : "";
             const words = specs ? "Last: " + specs + (job.macro ? " \u00b7 @" + job.macro : "") : "";
-            nodes.lastrow.hidden = !words;
-            if (nodes.lastText.textContent !== words) nodes.lastText.textContent = words;
+            // Above the conversation: coming or going, it moves the conversation's box,
+            // and the reader's place is kept where it is on the screen (`keepAcross`).
+            if (nodes.lastrow.hidden === !words && nodes.lastText.textContent === words) return;
+            this.keepAcross(() => {
+                nodes.lastrow.hidden = !words;
+                if (nodes.lastText.textContent !== words) nodes.lastText.textContent = words;
+            });
         };
 
         /** The thread's newest job that made something, by when it ended. */
@@ -8567,7 +8716,7 @@
         // A double tap shows a picture or a video full screen (`openViewer`); the
         // studio's own pictures are given the same.
         fullScreen: openViewer,
-        whenDoubleTapped: (node, open) => onTaps(node, {double: open}),
+        whenDoubleTapped: (node, open, key) => onTaps(node, {double: open, key}),
         viewing: () => viewing,
     };
 })();
