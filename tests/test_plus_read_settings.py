@@ -279,10 +279,12 @@ class TestTheValuesAskedFor:
         assert lines == ["Its LoRAs: Fur at 0.7; Grain at 0.4.",
                          "Its literals: in front of the prompt you write, masterpiece; after it, "
                          "__mood__."]
-        # Asked about them all: both.
+        # Asked about them all: both -- and, since 2026-12-13, the prompt it was made with,
+        # a look at the macro as a whole (docs/28 §64; this one was made with none).
         assert mc_plus.data_lines(record, asked=asked("show me all its settings")) == [
             "Its LoRAs: Fur at 0.7.",
-            "Its literals: in front of the prompt you write, masterpiece; after it, __mood__."]
+            "Its literals: in front of the prompt you write, masterpiece; after it, __mood__.",
+            "It was made with no prompt."]
         # Without the thread, its own; and nothing for a message that asks for neither.
         assert mc_plus.data_lines(record, asked=asked("loras")) == ["Its LoRAs: Fur at 0.7."]
         assert mc_plus.data_lines(record, key, asked("which seed"), history=[]) == []

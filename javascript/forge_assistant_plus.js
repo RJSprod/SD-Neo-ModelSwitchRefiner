@@ -114,6 +114,8 @@
     const TAP_SLOP_PX = 10;
     const DOUBLE_TAP_MS = 300;
     const DOUBLE_TAP_PX = 32;
+    // How much of the prompt a macro was made with its editor's fold shows shut, on one line.
+    const MADE_WITH_GLANCE = 80;
     // A press held still HOLD_MS -- a finger's, a pen's, a mouse's left button -- or the
     // browser's context menu however it comes (a right click, the menu key, a touch
     // screen's own long press) is a hold, which attaches a picture or video to your
@@ -4888,6 +4890,14 @@
             });
         };
 
+        /** The room on one of its own threads now, as `keepToBank` puts it there, asked
+         *  again even when the same move was asked before: a picture sent here from
+         *  elsewhere on the page needs a thread to go with (`attachFromPage`). */
+        Plus.prototype.findThread = function () {
+            this.lastMove = "";
+            this.keepToBank(this.view);
+        };
+
         Plus.prototype.plusOf = function (view) {
             const conversation = view && view.conversation;
             const plus = (conversation && conversation.plus) || {};
@@ -7652,6 +7662,31 @@
                 + "Negative Prompt. A __wildcard__ in the tab's prompt starts here.");
         }
 
+        // The prompt the macro's snapshot was taken with (2026-12-13: "i would like the prompt
+        // that that macro was created with to be in the macro"), read-only: it comes from the
+        // snapshot, so this form never saves it, and it is drawn again when the snapshot is
+        // taken again. It follows Prompt and the two literals, which go round the prompt that
+        // runs and stay together. The model is told it only when a message asks to look at the
+        // macro or to edit it (mc_plus.asked_in's "prompt").
+        const madeWith = docMake("details", "mc-plus-made-with");
+        const madeHead = docMake("summary", "mc-plus-made-with-head");
+        const madeGlance = docMake("span", "mc-plus-made-with-glance");
+        const madeText = docMake("div", "mc-plus-made-with-text");
+        madeHead.appendChild(madeGlance);
+        madeWith.appendChild(madeHead);
+        madeWith.appendChild(madeText);
+        const madeRow = field("Made with", madeWith, "The prompt its snapshot was taken with. The model "
+            + "sees it only when you ask it to look at this macro or to edit it.", "div");
+        const showMadeWith = (text) => {
+            const words = String(text || "").trim();
+            const line = words.replace(/\s+/g, " ");
+            madeGlance.textContent = line.length > MADE_WITH_GLANCE
+                ? line.slice(0, MADE_WITH_GLANCE).trimEnd() + "\u2026" : line;
+            madeText.textContent = words;
+            madeRow.hidden = !words;
+        };
+        showMadeWith(model.made_with);
+
         const size = model.size || null;
         // Its sides as its generator takes them: Forge's sliders' range and step, WanGP's
         // block (mc_plus_size). A size off the grid is refused at Save with the nearest.
@@ -7817,7 +7852,7 @@
         };
         return {node: form, read, dirty: () => changed, focus: () => name.focus(),
                 setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target),
-                setSizes: (found) => choices.draw(found)};
+                setSizes: (found) => choices.draw(found), setMadeWith: showMadeWith};
     }
 
     /** Where a Forge tab's capture is not on the page, said as the page can be put right. */
@@ -7896,6 +7931,7 @@
             if (sheet.closed || !changed) return null;
             form.setSettings(changed.sheet, changed.editable);
             form.setSizes(changed.size_table);
+            form.setMadeWith(changed.made_with);
             sheet.say("@" + macro.name + "'s settings were taken again from " + label + " as it is now.");
             return loadCatalog(true).then(() => {
                 if (typeof after === "function") after();
@@ -8090,7 +8126,7 @@
                                 sheet: found.sheet || [], editable: found.editable || [],
                                 literals: found.literals || null, target: found.target,
                                 size_table: found.size_table || [], allowed_sizes: found.allowed_sizes || "",
-                                size_limits: found.size_limits || null}, facts);
+                                size_limits: found.size_limits || null, made_with: found.made_with || ""}, facts);
         sheet.body.appendChild(form.node);
         let saving = false;
         const save = () => {
@@ -8176,6 +8212,176 @@
     function boot() {
         look();
     }
+
+    // -- a picture sent here from elsewhere on the page ----------------------------------- //
+    // 2026-12-13: "I want an option within clipboard to send to Conversation+, and in that
+    // mode it should just attach whatever I wanted to send as a part of the sending message,
+    // as if I attached it manually. So I could also delete it from the Conversation+ ui."
+    // Mini Paint NEO's Clipboard calls `window.mcPlus.attach` (docs/28 §63).
+
+    const STUDIO_TAB = "tab_llm_studio";
+    const MODE_RADIO = "mc-llm-mode";
+    const ROOM_WAIT_MS = 20000;
+    const ROOM_LOOK_MS = 100;
+
+    /** What `ready` answers once it answers anything, looked at on this page alone
+     *  every ROOM_LOOK_MS -- no request, nothing held open -- else null after `ms`. */
+    function waitFor(ready, ms) {
+        return new Promise((resolve) => {
+            const until = Date.now() + ms;
+            const again = () => {
+                let found = null;
+                try {
+                    found = ready();
+                } catch (error) {
+                    found = null;
+                }
+                if (found) resolve(found);
+                else if (Date.now() >= until) resolve(null);
+                else window.setTimeout(again, ROOM_LOOK_MS);
+            };
+            again();
+        });
+    }
+
+    /** LLM Studio's tab, opened as its own tab button opens it (the Forge Assistant's
+     *  `switchWorkspace`, which leaves and takes up focus mode as a switch does). */
+    function openStudioTab(shell) {
+        return Promise.resolve(shell.switchWorkspace(STUDIO_TAB)).then((id) => id === STUDIO_TAB);
+    }
+
+    /** LLM Studio on Conversation+: its workspace radio's own choice pressed, as a hand
+     *  presses it, so the tab's server hears the change (a press on the choice already
+     *  made changes nothing). */
+    function chooseRoomMode() {
+        const holder = document.getElementById(MODE_RADIO);
+        const choice = holder ? holder.querySelector('input[type="radio"][value="plus"]') : null;
+        if (!choice) return false;
+        choice.click();
+        return true;
+    }
+
+    /** The room on screen with its own store read, or null. */
+    function roomReady() {
+        look();
+        const room = current();
+        return room && room.shown && room.view.ready ? room : null;
+    }
+
+    /** Where the room's message is: `{thread}` once it is on a thread of its own bank,
+     *  read; `{none}` once it is on no thread with its bank read; else null, the room
+     *  still on its way to one. */
+    function roomWhere(room) {
+        const view = room.view;
+        const selection = view.selection || {};
+        const character = String(selection.character || "");
+        const thread = String(selection.thread || "");
+        const about = view.conversation && view.conversation.conversation;
+        // The bank's threads as the room keeps them: listed by the server, or read and
+        // turned on (`keepToBank`). Learn's conversation is never one of them.
+        if (thread && about && String(about.thread_id || "") === thread && room.plusThreads.has(thread)) {
+            return {thread};
+        }
+        if (!thread && room.plusLoaded === character) return {none: true};
+        return null;
+    }
+
+    /** The thread the room's message is on: the one it is on; on none, the one it
+     *  would open (`findThread`), else a new one when the character has no
+     *  Conversation+ thread at all. Null when there is none in time, or a new one
+     *  could not be started (the room has said why). */
+    function threadToWriteIn(room) {
+        let started = null;
+        let failed = false;
+        return waitFor(() => {
+            const where = roomWhere(room);
+            if (!where || where.thread) return where;
+            if (room.bankOf(room.view).length) {
+                room.findThread();
+            } else if (!started) {
+                started = Promise.resolve(room.newThread()).then((made) => {
+                    if (!made) failed = true;
+                });
+            }
+            return failed ? {failed: true} : null;
+        }, ROOM_WAIT_MS);
+    }
+
+    /** A refusal said where the sender now is -- LLM Studio's tab, opened for it: on the
+     *  room's line while the room is on screen, else on the Forge Assistant's (both are
+     *  logged, being amber). The sender says it too. */
+    function sayThere(answer, room) {
+        const shown = room || current();
+        if (shown && shown.shown) shown.tell(answer.message, "warn");
+        else NS.shell.tell(answer.message, "warn");
+        return answer;
+    }
+
+    /**
+     * Files from elsewhere on the page -- Mini Paint NEO's Clipboard's Send to Conversation+ --
+     * attached to the message being written in Conversation+'s room exactly as its paperclip
+     * attaches them (the Forge Assistant's `pickFiles`, into the room's own draft): a picture
+     * beside the others, each a chip with its ✕; a video to the trimmer. LLM Studio's tab is
+     * opened on the room first; a character with no Conversation+ thread gets a new one, and
+     * Learn's conversation, which takes words only, is left for the thread it came from.
+     * `options.from` names where they came from, for the room's line. Answers
+     * `{ok, code, message}`, the message a sentence the sender can show.
+     */
+    function attachFromPage(files, options) {
+        const list = Array.prototype.slice.call(files || []).filter((file) =>
+            !!file && typeof Blob !== "undefined" && file instanceof Blob);
+        const from = String((options && options.from) || "").trim().slice(0, 40);
+        const refuse = (code, message) => ({ok: false, code, message});
+        if (!list.length) return Promise.resolve(refuse("nothing", "Nothing was given to attach."));
+        const shell = NS.shell;
+        if (!shell || typeof shell.pickFiles !== "function" || typeof shell.switchWorkspace !== "function") {
+            return Promise.resolve(refuse("no_assistant",
+                "The Forge Assistant did not load, so nothing can be attached in Conversation+."));
+        }
+        return openStudioTab(shell).then((opened) => {
+            if (!opened) return refuse("no_tab", "LLM Studio's tab did not open, so Conversation+ could not take it.");
+            if (!chooseRoomMode()) {
+                return sayThere(refuse("no_room", "LLM Studio has no Conversation+ on this page."));
+            }
+            return waitFor(roomReady, ROOM_WAIT_MS).then((room) => {
+                if (!room) {
+                    return sayThere(refuse("no_room", "Conversation+ did not open in time. Open it, then send it again."));
+                }
+                const character = String((room.view.selection || {}).character || "");
+                if (!character) {
+                    return sayThere(refuse("no_character",
+                        "Choose who you are talking to in LLM Studio's Conversation, then send it again."), room);
+                }
+                const back = room.inLearn(room.view) ? Promise.resolve(room.leaveLearn()) : Promise.resolve(true);
+                return back.then(() => threadToWriteIn(room)).then((where) => {
+                    if (!where || !where.thread) {
+                        const answer = refuse("no_thread", "Conversation+ is on no thread it can write in. "
+                            + "Start one with New thread, then send it again.");
+                        // A thread that could not be started has said why on the room's line.
+                        return where && where.failed ? answer : sayThere(answer, room);
+                    }
+                    const names = list.map((file) => file.name || "a picture").join(", ");
+                    room.tell((from ? "From " + from + ": " : "Attached: ") + names + ".", "info");
+                    // Into the room's own draft, and what happened said on its own line, as
+                    // the paperclip does.
+                    shell.pickFiles(list, room.store(), (words, kind) => room.tell(words, kind));
+                    return {ok: true, code: "attached",
+                            message: "Attached to the message you are writing in Conversation+."};
+                });
+            });
+        }).catch((error) => sayThere(refuse("failed", "It could not be attached in Conversation+: "
+            + String((error && error.message) || error || "an error").replace(/[.\s]+$/, "") + ".")));
+    }
+
+    /** Whether Conversation+'s room is on this page -- LLM Studio built, Conversation+ in
+     *  it -- for a sender to offer it at all. */
+    function roomOnPage() {
+        return !!document.getElementById(ROOM_ID);
+    }
+
+    // The way in for another extension's page script: Mini Paint NEO's Clipboard reads it by
+    // name (docs/28 §63). `version` moves only when `attach` changes what it takes or answers.
+    window.mcPlus = {version: 1, available: roomOnPage, attach: attachFromPage};
 
     if (typeof onUiLoaded === "function") onUiLoaded(boot);
     else if (document.readyState !== "loading") window.setTimeout(boot, 0);

@@ -139,6 +139,8 @@ A snapshot with ImageStitch on is refused when the model would not read the pict
 
 Every Forge macro keeps the edit model's reference setting and runs with it. **Macros…** and the cards say it as "Reference on", "Reference off" or "Reference:" with MOSS-Image's method.
 
+A Krea 2 or MOSS-Image picture made from pictures -- on Img2Img, or with ImageStitch -- keeps in its settings the reference setting and the reference size it was made with, because Forge itself writes neither into a picture. A macro made of that picture (`@object.info`, `@object.info.attach`, and `.new` from either) runs under them again, whatever the Settings page says now. A Krea 2 picture made with Krea 2 Edit V2 before this was kept counts as made with Enable Reference on. A picture that says neither runs under the Settings page's, as before.
+
 ### Making a macro: Snapshot as macro
 
 1. Set the tab up the way you want it: model, size, steps, LoRAs, and ImageStitch for a reference. For WanGP, load the model on WanGP's page and set its form.
@@ -211,6 +213,7 @@ The same form is used for a new snapshot and for **Edit**.
 - **Makes**: the kind. Only a WanGP macro has a choice: New video or First frame to video.
 - **Prompt**: **The model writes it, by the guide**, or **Always this prompt** with a box for the words (up to 24,000 characters). A fixed prompt runs as written: nothing the model writes is used.
 - **Positive Literal** and **Negative Literal** (Forge macros only): words put round the prompt (see *Literals*). Up to 2,000 characters each.
+- **Made with**: after **Prompt** and its literals, the prompt the snapshot was taken with, to read and never to change: what WanGP's form held, or what the tab's Prompt box held without its LoRA tags, a wildcard in it as it was typed. A macro saved with `.new` from a picture's settings shows the picture's own prompt. It is folded to its first line; open it for the whole. **Retake snapshot** brings the new one, and `@NAME.update` leaves it. The hint says: "The prompt its snapshot was taken with. The model sees it only when you ask it to look at this macro or to edit it." A macro made with no prompt shows no **Made with**.
 - **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders, a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
 - **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
 - **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out. Up to 12. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
@@ -281,6 +284,11 @@ Each number is from -10 to 10. A schedule is up to 400 characters. While a WanGP
 
 > As the user asked, as they are now: <SETTINGS>.
 
+- The prompt a macro was made with (**Made with**) goes only with a message that names or pins the macro and asks to look at it ("look at @ltx.walk", or inspect, examine, review), to edit it ("edit @ltx.walk so it is night", "change the macro"), about its prompt ("what was its prompt?", "the original prompt", "the same prompt, but at dawn"), or about all its settings. It goes for that one reply, and the conversation never keeps it:
+
+> As the user asked, the prompt it was made with:
+
+- A macro made with no prompt is said so: "It was made with no prompt." "Make an edit of @image.3" asks nothing of it, nor does "look at @image.3": a picture is no macro. Nor does "what is in the negative prompt?": that asks about the Negative Prompt alone. A macro of a file's settings (`@object.info`) gives its prompt with its guide already. A macro with a fixed prompt runs when named, as always, with no guide to carry it.
 - Asked to change a locked one, the model says only you can, by ticking it.
 - A WanGP macro's settings carry WanGP's own names, with a plainer word beside some: steps, frames, guidance, shift, negative prompt.
 
@@ -860,7 +868,7 @@ A message carries up to 8 pictures, or one video alone.
 - The paperclip picks one or several pictures, or one video. A video opens the trimmer.
 - A hold on a picture or video in the chat attaches it (see *Hold to attach*).
 - A name attaches: `@image.3` in your words sends that picture with the message. Several names send several. A picture already attached by a hold is not sent twice.
-- A paste of pictures or a video attaches them (see *Pasting*).
+- A paste of pictures or a video attaches them (see *Pasting*), and so does Mini Paint NEO's Clipboard (see *From the Clipboard*).
 - The order is: uploads first, then holds, then pictures your words name, then pictures of your objects.
 - `@video.2` attaches that video only when the message carries nothing else and that is the first name in it. A video named after anything else is words alone.
 - Each attached picture has its own **✕** to take it off.
@@ -908,6 +916,21 @@ Wait for the upload to finish.
 > Write a message first.
 
 ## Videos
+
+### From the Clipboard
+
+Mini Paint NEO's Clipboard sends a picture here too: select it there, open its Send menu and choose **Conversation+**, its last choice. It is listed only while LLM Studio's Conversation+ is on the page.
+
+- LLM Studio's tab opens on Conversation+, and the picture is attached to the message you are writing, as the paperclip attaches one: beside what the message already carries, with its own **✕**.
+- It goes as the file it is, so the settings it was made with go too, and `@object.info.attach` can read them.
+- With no Conversation+ thread for the character yet, a new one is started for it. From Learn's conversation, the room first goes back to the thread it came from.
+- The room's line says where it came from. When it cannot be attached, the room's line and the Clipboard both say why:
+
+> Choose who you are talking to in LLM Studio's Conversation, then send it again.
+
+> Conversation+ is on no thread it can write in. Start one with New thread, then send it again.
+
+> Conversation+ did not open in time. Open it, then send it again.
 
 ### Attaching a video and the trimmer
 

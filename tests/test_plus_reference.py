@@ -113,12 +113,15 @@ def test_learn_reads_this_file():
 
 
 def test_it_stays_within_its_words():
-    """Read whole with every question; 18,500 words is about 24,000 tokens, on a start of
+    """Read whole with every question; 18,800 words is about 24,500 tokens, on a start of
     Learn's own sized to it. (15,000 until round 108 added Settings, the breakers and where
     Learn runs, 2026-12-12; 16,000 until round 109 added sizes, seeds and saving a whole
     run, the same day; 17,500 until round 111 added what the model is told of a setting
-    only when asked, the same day; 18,000 until round 114 added ``.new``, the same day.)"""
-    assert len(text().split()) <= 18_500
+    only when asked, the same day; 18,000 until round 114 added ``.new``, the same day;
+    18,500 until round 116 added a picture sent from Mini Paint NEO's Clipboard and the
+    reference settings a picture keeps, 2026-12-13; 18,800 until round 117 added the prompt
+    a macro was made with, the same day.)"""
+    assert len(text().split()) <= 19_100
 
 
 def test_it_names_nothing_of_the_code():

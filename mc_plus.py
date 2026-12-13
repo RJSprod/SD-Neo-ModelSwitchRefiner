@@ -1367,6 +1367,29 @@ ASKED = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in AS
 EVERY_SETTING = re.compile(r"\b(?:settings?|info|infotext|parameters?|metadata)\b", re.IGNORECASE)
 """A message that asks about a macro's or a picture's settings as a whole asks about all
 of them."""
+NOT_A_MACRO = re.compile(r"@(?:image|video|media|object|wildcard|forge)(?:\.\S*)?$", re.IGNORECASE)
+"""An ``@`` name that is no macro's: a picture, a video, a file, a wildcard, a LoRA."""
+LOOK_AT = re.compile(r"\b(?:look(?:s|ed|ing)?\s+(?:at|over|into)|inspect\w*|examin\w*|review\w*)\b"
+                     r"(?!\s+MEDIAREF)", re.IGNORECASE)
+NEGATIVE_PROMPT = re.compile(r"\bnegative\s+prompts?\b", re.IGNORECASE)
+"""Forge's Negative Prompt, a setting of its own (:data:`ASKED_WORDS`' ``negative``): "what
+is in the negative prompt?" asks about that, never about the prompt a macro was made with."""
+EDIT_A_MACRO = re.compile(r"\b(?:edit|rewrit|revis|modif|tweak|chang|adjust|updat|improv|rework|alter)\w*"
+                          r"\s+(?:(?:the|this|that|my|your)\s+)?(?:MACROREF|macros?\b|its\s+prompt\b)",
+                          re.IGNORECASE)
+PROMPT_WORD = re.compile(r"\bprompts?\b", re.IGNORECASE)
+ABOUT_A_PROMPT = re.compile(r"\b(?:look\w*|see|show\w*|read\w*|view\w*|check\w*|review\w*|what|which|tell"
+                            r"|edit\w*|rewrit\w*|revis\w*|modif\w*|tweak\w*|chang\w*|adjust\w*|refin\w*"
+                            r"|improv\w*|updat\w*|fix\w*|alter\w*|rework\w*|reus\w*|same|original|made"
+                            r"|created|used)\b", re.IGNORECASE)
+"""When a message asks about the prompt a macro was made with (2026-12-13: "The LLM should be
+able to see it when i ask it to look at it or edit, but otherwise, it should not"): one that
+asks to look at something that is no picture or video (:data:`LOOK_AT`: "look at @ltx.walk"),
+to edit a macro (:data:`EDIT_A_MACRO`: "edit @ltx.walk so it is night"), or says "prompt"
+with a word that reads or changes one (:data:`ABOUT_A_PROMPT`): "what was its prompt",
+"change the prompt", "the original prompt". "Make one with this prompt: ..." asks nothing,
+nor does "make an edit of @image.3" (an edit of a picture is no edit of a macro), nor "what
+is in the negative prompt?" (:data:`NEGATIVE_PROMPT`)."""
 
 ASKED_KEYS = {
     "seed": ("seed",), "size": ("size",), "steps": ("steps", "num_inference_steps"),
@@ -1380,12 +1403,22 @@ ASKED_KEYS = {
 
 def asked_in(text) -> frozenset:
     """What ``text`` asks to read or change (:data:`ASKED_WORDS`): ``all`` with them all
-    for a message that asks about the settings as a whole. Names written with an ``@`` --
-    ``@object.info.cat.png``, ``@image.3`` -- ask nothing."""
+    for a message that asks about the settings as a whole; ``prompt`` for one that asks to
+    look at a macro or edit it, or about its prompt (:data:`ABOUT_A_PROMPT`). Names written
+    with an ``@`` -- ``@object.info.cat.png``, ``@image.3`` -- ask nothing."""
     words = re.sub(r"@\S+", " ", str(text or ""))
     if EVERY_SETTING.search(words):
-        return frozenset([name for name, _ in ASKED] + ["all"])
-    return frozenset(name for name, pattern in ASKED if pattern.search(words))
+        return frozenset([name for name, _ in ASKED] + ["prompt", "all"])
+    found = {name for name, pattern in ASKED if pattern.search(words)}
+    # Each @name as a word that says what it names, so "look at @image.3" asks nothing of
+    # a macro, and "edit @ltx.walk" is an edit of one.
+    marked = re.sub(r"@\S+", lambda name: " MEDIAREF " if NOT_A_MACRO.match(name.group(0)) else " MACROREF ",
+                    str(text or ""))
+    prompts = NEGATIVE_PROMPT.sub(" ", words)
+    if (LOOK_AT.search(marked) or EDIT_A_MACRO.search(marked)
+            or (PROMPT_WORD.search(prompts) and ABOUT_A_PROMPT.search(prompts))):
+        found.add("prompt")
+    return frozenset(found)
 
 
 def _thread_seeds(key) -> dict:
@@ -1619,7 +1652,9 @@ def _asked_rows(record: dict, sheet: list, asked) -> tuple:
 def data_lines(record: dict, key=None, asked=frozenset(), history=None) -> list:
     """The LoRAs and literals of a macro, for a message that asks about them: the LoRAs
     it runs with in ``key``'s thread -- its own, with those the thread's ``@forge.lora``
-    added -- and the words it puts in front of the prompt and after it."""
+    added -- and the words it puts in front of the prompt and after it; and the prompt it
+    was made with (:func:`mc_plus_macros.made_with`), for one that asks to look at it or edit
+    it -- a macro of an object says its prompt in its guide always, and here never again."""
     import mc_plus_macros
 
     lines = []
@@ -1641,6 +1676,10 @@ def data_lines(record: dict, key=None, asked=frozenset(), history=None) -> list:
         after = " ".join(str(literals.get("negative") or "").split())
         lines.append(f"Its literals: in front of the prompt you write, {front or 'nothing'}; "
                      f"after it, {after or 'nothing'}.")
+    if "prompt" in asked and not record.get("temporary"):
+        made = mc_plus_macros.made_with(record)
+        lines.append("As the user asked, the prompt it was made with:\n" + made if made
+                     else "It was made with no prompt.")
     return lines
 
 

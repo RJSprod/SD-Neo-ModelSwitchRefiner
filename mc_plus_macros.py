@@ -151,9 +151,11 @@ SEED_ROW_TOP = 4294967294
 MAX_SAVED = 40
 WANGP_LEFT_OUT = ("prompt", "activated_loras", "loras_multipliers", "model_type", "base_model_type",
                   "model_filename", "type", "settings_version", "state", "mode", "lset_name",
-                  "client_id", "resolution")
+                  "lset_filter", "lset_picks", "client_id", "resolution")
 """WanGP's keys a sheet leaves out: the prompt and the LoRAs are the macro's own fields, the
-size is one row, and the rest say what the settings are, not how they generate."""
+size is one row, and the rest say what the settings are, not how they generate -- the three
+``lset`` keys are WanGP's own form, its lists of LoRA presets, which WanGP takes off before
+it queues a task (and since WanGP 21.10 refuses ``lset_picks`` in one)."""
 WANGP_NAMES = {"num_inference_steps": "steps", "video_length": "frames", "guidance_scale": "guidance",
                "flow_shift": "shift", "negative_prompt": "negative prompt"}
 """A word for the model beside some of WanGP's keys."""
@@ -883,9 +885,41 @@ def seed_of(record: dict) -> int | None:
 # ----------------------------------------------------------------------- reading --
 
 
+def made_with(record: dict) -> str:
+    """The prompt the macro's snapshot was taken with (2026-12-13: "i would like the prompt
+    that that macro was created with to be in the macro. The LLM should be able to see it when
+    i ask it to look at it or edit, but otherwise, it should not"): what WanGP's form or the
+    tab's Prompt box held, read from the snapshot the macro keeps, so a macro saved before
+    has it too, and a snapshot taken again is the new one's. Nothing a run writes changes it:
+    ``@NAME.update`` saves beside the snapshot. Without its LoRA tags on Forge, which the macro
+    keeps apart; ``""`` for none, or for a snapshot that cannot be read. Never raises."""
+    prompt = record.get("prompt") if isinstance(record.get("prompt"), dict) else {}
+    own = prompt.get("own")
+    if isinstance(own, str) and own.strip():
+        # A macro of a picture's or a video's own settings, or one saved from it (.new):
+        # the prompt that picture was made with.
+        return own.strip()[:MAX_FIXED]
+    settings = record.get("settings") if isinstance(record.get("settings"), dict) else {}
+    try:
+        if record.get("target") == WANGP:
+            snapshot = settings.get("snapshot") if isinstance(settings.get("snapshot"), dict) else {}
+            held = snapshot.get("settings") if isinstance(snapshot.get("settings"), dict) else {}
+            text = held.get("prompt")
+            return text.strip()[:MAX_FIXED] if isinstance(text, str) else ""
+        import mc_plus_forge
+
+        return mc_plus_forge.prompt_held(settings.get("frozen"),
+                                         str(settings.get("tab") or record.get("target") or ""))[:MAX_FIXED]
+    except Exception:
+        logger.debug("Model Chain: could not read the prompt a macro was made with", exc_info=True)
+        return ""
+
+
 def public(record: dict) -> dict:
-    """A macro as a page may see it: everything but its hidden settings."""
+    """A macro as a page may see it: everything but its hidden settings, and the prompt it
+    was made with, which its editor shows (:func:`made_with`)."""
     shown = {key: copy.deepcopy(value) for key, value in record.items() if key != "settings"}
+    shown["made_with"] = made_with(record)
     shown["kind_label"] = kind_label(record["kind"], bool(record.get("stitch")))
     # Set up with ImageStitch: said beside its kind, with the model's own reference
     # setting it keeps (mc_plus_forge.reference_rows), in every list of macros.

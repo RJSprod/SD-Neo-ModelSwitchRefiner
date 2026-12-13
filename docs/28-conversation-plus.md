@@ -4090,3 +4090,248 @@ took out a check in `_note_ran` that `keep_loaded_model` makes again, which was 
 Not run on the user's machine or against a real Forge. If back-to-back runs still reload,
 the log's *Conversation+ kept … on the card* line (or its absence) says whether the model was
 kept, and Forge's own *Stage 1 has … GB of weights in system RAM* says it was not.
+
+## 62. A picture keeps the reference settings it was made under (2026-12-13)
+
+The user, of Krea 2 Edit V2 (eduardoabreu81's krea2-edit-forge-neo, read and never copied):
+"I just need them to be set again when I load a macro ... Subject boost and subject
+placement are really important for recreating an image again with the edit ... if those
+aren't being set in the PNG info today, then I need it to be saved by our extension so it
+can be reloaded or fetched again for Conversation+"; then, of the gap found, "Yeah, let's fix
+that."
+
+### 62.1 What was there and what was not
+
+A snapshot macro replays all eight of V2's controls by their element ids, as it does every
+script's (§15), and V2 writes its own keys into a picture it ran in (`Krea2 Edit V2: <fit>`
+always, the boosts and placements when they are not the defaults), which Forge's paste --
+and `frozen_from`, which reads a picture's infotext as Forge's paste does (§37) -- hands
+back to V2's controls. What no picture carried was the two settings an edit is read under:
+Krea 2's `[Krea2] Enable Reference` (`krea2_do_reference`) and MOSS-Image's Reference
+Method (`moss_do_reference`), and the reference size (`reference_max_side`). They are
+Settings-page options with no infotext name, so a macro made of a picture ran under
+whatever the Settings page said when the macro was made (`references_now`, §20): a picture
+made with Enable Reference on, made into a macro on a day it was off, edited nothing.
+
+### 62.2 The fix
+
+The card turns script's `process` -- after Forge has applied the run's override settings
+and loaded its model -- calls `mc_plus_forge.record_references`: for a generation from
+pictures (img2img's, or ImageStitch's gallery with ImageStitch on) on a Krea 2 or MOSS-Image
+model, it writes the family's reference setting and the reference size into the picture's
+infotext as `msr_<key>` (`msr_krea2_do_reference: True`, `msr_reference_max_side: 1024`),
+never over a key already there, never a value that is not a plain one, and never raising.
+Every generation that makes such a picture records it, Conversation+'s and the tab's alike.
+
+`mc_plus_objects._forge_macro` reads them back through `picture_references`: each recorded
+value is read as its setting's own kind (a switch from its words, a number as an int where
+the setting is one, a choice only among the setting's choices) and taken over the Settings
+page's; a Krea 2 picture with no record but V2's own key (`MADE_WITH_REFERENCE`) was made
+with Enable Reference on, since V2 runs only then, and says so. What the picture does not
+say is the Settings page's, as before. One log line says which settings a macro took from
+its picture, by Forge's names; nothing of the user's is in it.
+
+### 62.3 Checks and mutations
+
+`tests/test_plus_picture_references.py` (29, new): what a picture records (img2img, the
+three ImageStitch cases, no picture, MOSS-Image, another family, an unregistered size, a key
+already there, a value that is not plain, a failure that is swallowed, the record read back
+through a stand-in of Forge's parser); what a macro of it runs under (the record taken with
+its kind, choices, words that cannot be read, V2's key, which only a switch takes, the
+record winning, nothing said, nothing changed in place); a macro of a picture through
+`@object.info`, with its log line; and the turns script's hook. Of 27 mutations, 25 were
+caught at first; one more once a test gave a choiceless MOSS-Image setting, and the 27th
+took out a guard `record_references` already makes, which was removed.
+
+Not run on the user's machine or against a real Forge. If a macro of a picture still edits
+nothing, the picture's PNG Info says whether it carries `msr_krea2_do_reference`, and the
+log's *runs under the reference settings the picture was made with* line whether the macro
+took it.
+
+## 63. Send to Conversation+ from Mini Paint NEO's Clipboard (2026-12-13)
+
+The user: "I want an option within clipboard to send to Conversation+, and in that mode it
+should just attach whatever I wanted to send as a part of the sending message, as if I
+attached it manually. So I could also delete it from the Conversation+ ui. Does that make
+sense? It should be the same location as the other send to options. Just one more option."
+
+### 63.1 The way in: `window.mcPlus`
+
+`javascript/forge_assistant_plus.js` gives other page scripts one object, read by name:
+`window.mcPlus = {version: 1, available, attach}`.
+
+- `available()` says whether the room is on the page (LLM Studio built, Conversation+ in it),
+  for a sender to offer it at all.
+- `attach(files, {from})` takes Blobs (Files keep their names) and answers
+  `{ok, code, message}`, the message a sentence the sender can show. It opens LLM Studio's
+  tab through the Forge Assistant's own switch (`switchWorkspace`, which leaves and takes up
+  focus mode as a press does), presses Conversation+ on LLM Studio's workspace radio as a hand
+  presses it, waits for the room to be on screen with its store read, leaves Learn's
+  conversation for the thread it came from, and waits for a thread of the room's own bank,
+  read: the one it is on; on none, the one `keepToBank` would open, asked again even when the
+  same move was asked before (`findThread`); a new one only when the character has no
+  Conversation+ thread at all, started once. Then it hands the files to the Forge Assistant's
+  `pickFiles` into the room's own draft -- the room's paperclip, exactly: a picture beside
+  what the message carries, each a chip with its ✕, a video to the trimmer -- and says on the
+  room's line where they came from.
+- Every wait looks at the page alone every 100 ms, holds nothing open, and gives up after 20
+  seconds. A refusal after the tab opened is also said where the sender now is -- the room's
+  line, else the Forge Assistant's -- and so is in the log; a thread that could not be started
+  has said why already. Codes: `nothing`, `no_assistant`, `no_tab`, `no_room`,
+  `no_character`, `no_thread`, `failed`.
+
+### 63.2 Mini Paint NEO's half
+
+Its Clipboard offers **Conversation+** as the last entry of Send selection to
+(`PAGE_DESTINATIONS`), listed only while `mcPlus.available()` says so. The send plan hands
+over the file's own bytes, as PNG Info's does, so a picture's settings go with it and
+`@object.info.attach` reads them; the page makes them a File and calls `attach` with
+`{from: "the Clipboard"}`; a refusal is that sentence, toasted and in Mini Paint's journal,
+and the server records the send as it records PNG Info's. Its `docs/clipboard/CONTRACTS.md`
+is the other half.
+
+### 63.3 Checks and mutations
+
+`tests/test_plus_from_page_page.py` (27, new) runs the room of `test_plus_page` with the
+Forge Assistant's tab switch and LLM Studio's radio stood in for: attached into the room's
+draft as the paperclip attaches, several at once, the line, the radio pressed only when not
+already on Conversation+, a room not on screen and a store still reading waited for, a thread
+not read yet, an ordinary conversation's thread never taken, no thread started before the
+bank is read, one started once (and a refusal said at once), a thread of the bank whatever
+its switches, a room left on no thread, Learn left, every refusal and where it is said, a
+failure an answer, a view unreadable at one look, and `available()`. Of 37 mutations of
+the first build, 36 were caught; the 37th took out the tab switch's own guard, which the
+shell's check makes too, so the guard was moved into that check and a test of a shell
+without the switch catches it. Twelve more, of what followed -- where each refusal is said,
+`available()` -- were all caught. Two rejection handlers nothing could reach had been
+removed before.
+
+The radio is the one thing those checks stand in for that Gradio decides: LLM Studio's
+workspace list is one `gr.Radio` in a sheet it keeps hidden, so `attach` presses a control
+nobody can see. `tests/test_plus_mode_radio_live.py` (opt-in through `MC_GRADIO_PYTHON`,
+on both bundles with `MC_FORGE_ROOT`) builds that list as `mc_llm_studio` does -- its own
+choices, read from its source, in the hidden sheet, Conversation+'s workspace holding the
+room `mc_plus_panel` builds -- and runs `chooseRoomMode` as the page script has it: the
+press is made, Gradio runs the list's change once with Conversation+, Conversation+'s
+workspace shows and no other, the room is on screen as its own IntersectionObserver judges
+it, and the sheet stays shut. Four mutations each fail it: the choice's label asked for in
+place of its value, the choice checked without a press (Gradio hears nothing), another
+list's id and another room's. Mini Paint NEO's checks are its own (its CLAUDE.md).
+
+## 64. The prompt a macro was made with, told only when asked (2026-12-13)
+
+The user: "Also, i would like the prompt that that macro was created with to be in the
+macro. The LLM should be able to see it when i ask it to look at it or edit, but
+otherwise, it should not."
+
+### 64.1 What it is, and where it is read from
+
+`mc_plus_macros.made_with(record)`. A macro saved with `.new` from a picture's or a video's
+settings answers the prompt that picture was made with (`prompt.own`, §60). A WanGP macro
+answers the prompt WanGP's form held, from its snapshot's settings. A Forge macro answers
+what the tab's Prompt box held, found among Generate's frozen values by its element id
+(`mc_plus_forge.prompt_held`: `txt2img_prompt` or `img2img_prompt`, as the literals are
+found). Its LoRA tags are taken out, as the snapshot showed it, since the macro keeps its
+LoRAs apart. A `__wildcard__` stays where it was typed: the snapshot moved it to the Negative
+Literal, but the box held it.
+
+It is read from the snapshot the macro keeps, so every macro saved before has it.
+**Retake snapshot** brings the new one, and `@NAME.update`, which saves beside the
+snapshot, leaves it. It is held to a fixed prompt's length, `""` for none or for a snapshot
+it cannot read, and it never raises.
+
+### 64.2 When the model is told it
+
+`mc_plus.asked_in` gains `prompt`, for a message that:
+
+- asks to look at something that is no picture or video (`LOOK_AT`: look at, over or into;
+  inspect, examine, review). Each `@` name is read as a macro's (`MACROREF`) or not
+  (`MEDIAREF`, `NOT_A_MACRO`: `@image`, `@video`, `@media`, `@object`, `@wildcard`,
+  `@forge`), so "look at @image.3" asks nothing of a macro;
+- asks to edit a macro (`EDIT_A_MACRO`: edit, rewrite, revise, modify, tweak, change,
+  adjust, update, improve, rework or alter, followed by a macro's name, "the macro" or
+  "its prompt"). A bare "edit" is no edit of a macro: "make an edit of @image.3" is an
+  edit of a picture;
+- says "prompt" with a word that reads or changes one (`ABOUT_A_PROMPT`): "what was its
+  prompt", "change the prompt", "the original prompt", "the same prompt". The words
+  "negative prompt" are taken out first (`NEGATIVE_PROMPT`): "what is in the negative
+  prompt?" asks about Forge's Negative Prompt, a setting of its own (§55), and nothing of
+  this;
+- or asks about all the settings (`EVERY_SETTING`).
+
+Then `data_lines` adds, after the macro's other values, *As the user asked, the prompt it
+was made with:* with the prompt on the lines after it (or *It was made with no prompt.*).
+It goes with the macro's guide for that request alone, as §55's values do: never saved
+with the message, so llama-server's cache of the conversation is as it was.
+
+It goes only for the macros a message names or the thread pins, since only theirs go with
+guides. It never goes for a macro of an object (`temporary`), whose guide states its
+prompt already (§55.5). A macro with a fixed prompt still runs when named, with no model
+and no guide (§16, way D), so nothing carries it there; its editor shows it.
+
+### 64.3 The editor
+
+**Made with** follows **Prompt** and, on a Forge macro, its two literals, which go round
+the prompt that runs and stay together; a WanGP macro has none, so there it sits under
+**Prompt**. It is a `<details>`. Shut, it shows its first line
+(`MADE_WITH_GLANCE`, 80 characters, then an ellipsis); open, it shows the whole as
+written. It is read-only: the form's `read()` never sends it, and it is hidden for a macro
+made with no prompt. **Retake snapshot** draws it again (`setMadeWith`). Its hint: *The
+prompt its snapshot was taken with. The model sees it only when you ask it to look at this
+macro or to edit it.*
+
+A new snapshot's form shows it too: the snapshot's answer carries `made_with`
+(`mc_plus_api._shown`), from the same function the saved macro answers with. The page gets
+it through `public()`, never the settings it comes from, and Learn's list of macros does
+not say it.
+
+### 64.4 Checks and mutations
+
+`tests/test_plus_made_with.py` (56, new) holds what a macro keeps -- WanGP's form's prompt,
+the tab's box by its id on either tab without its LoRA tags, a wildcard as typed, a picture's
+own for a macro saved of one, none from a snapshot it cannot read and nothing raised, a fixed
+prompt's length, an update that leaves it, the page shown it and never the settings -- what
+a message asks (fifteen that ask, thirteen that do not -- the negative prompt among them --
+all the settings), what goes with a
+guide and when (asked, not asked, no prompt, a macro of an object, a whole message's
+decision named and pinned), and WanGP's form state off a Settings list.
+`tests/test_plus_made_with_page.py` (8, new, Chromium, with the extension's own stylesheet)
+holds the editor's fold: after the literals on a Forge macro and under Prompt on a WanGP one,
+shut to a line, open to the whole as written, a short one whole, none for no prompt, nothing
+of it saved, a retake and a new snapshot's form.
+`tests/test_plus_api.py` gains three: the snapshot's answer, the saved macro and the list,
+the Forge tab's box, a retake. Of 30 mutations -- the rule's four ways in, a picture's names
+read as macros, an edit of anything, the temporaries and the always-told, the no-prompt
+sentence, a picture's own, the cap, the strip, a raise, the public view, the Settings list,
+the tab, the LoRA tags, the lines, the snapshot's answer, the retake, the hidden row, the
+glance, the new form, the collapsed text, the open fold's glance, the negative prompt read as
+a prompt and the fold put back between Prompt and the literals -- every one fails a check.
+
+The first full run found the last two. The fold first stood between **Prompt** and the
+literals, and the literals' own check (`tests/test_plus_page.py`, §20) holds the two right
+after **Prompt**; and "what is in the negative prompt?" read as asking for the prompt, which
+a check of §55 (`tests/test_plus_read_settings.py`) holds to the Negative Prompt alone. A
+message that asks about all of a macro's settings is told the prompt it was made with too,
+and that check was translated to say so.
+
+## 65. A WanGP macro refused with "Unknown setting: lset_picks" (2026-12-13)
+
+The user's `@ltx25.new` (LTX 2.5, first frame to video, with a LoRA schedule) was refused
+at its press with *WanGP declined the queue request; check the WanGP page for details.
+Unknown setting: lset_picks. Model-specific options belong in custom_settings.*. It was
+refused the same way after a restart, a new video and a fresh snapshot ("I didnt get this
+error in earlier repo commits").
+
+The schedule was not the cause. Wan2GP v21.10 (`9dd430f`, 2026-12-10) checks every task's
+setting names (`shared/utils/setting_names.py`), at the press (`validate_task`) as when its
+queue loads the task. The form WanGP records for a model carries its LoRA-preset box's
+memory beside the settings (`lset_name`, `lset_filter`, `lset_picks`). WanGP's own Generate
+takes all three out (`process_prompt_and_add_tasks`); nothing of Mini Paint's did. So every
+snapshot froze them, and every Clipboard press composed them too.
+
+The fix is in Mini Paint NEO's control plane: no compose answer, and no task it checks or
+submits, carries the three (`control.FORM_STATE_KEYS`), whatever the task was composed
+from, a macro frozen before included. No bridge is reinstalled; Forge is restarted. Here, a
+WanGP macro's Settings list leaves them out too (`WANGP_LEFT_OUT`), for macros
+snapshotted before. Mini Paint's CLAUDE.md has the trap, and its
+`tests/test_clipboard_executor.py` (`form_state_checks`) stands in for v21.10's check.

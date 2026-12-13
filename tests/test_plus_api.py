@@ -825,3 +825,32 @@ class TestASnapshotsSizes:
         assert status == 200 and found["macro"]["sizes_off"] == ["1344x768"]
         assert {row["value"]: row["on"] for row in found["macro"]["size_table"]}["1344x768"] is False
         assert api.macro_update(record["id"], {"sizes_off": "1344x768"})[0] == 400
+
+
+class TestWhatASnapshotWasMadeWith:
+    """The prompt a snapshot was taken with reaches a new macro's form, as the saved macro's
+    editor will show it, and a retake's answer brings the new one (docs/28 §64)."""
+
+    def test_a_wangp_snapshot_says_wangps_form_prompt_and_the_saved_macro_keeps_it(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        found = api.snapshot({"source": "wangp"})[1]
+        assert found["made_with"] == "a cat walks"
+        saved = api.macro_save({"preview": found["preview"], "name": "ltx.walk", "kind": "video"})[1]["macro"]
+        assert saved["made_with"] == "a cat walks"
+        assert api.macros_list()[1]["macros"][0]["made_with"] == "a cat walks"
+
+    def test_a_forge_snapshot_says_the_tabs_prompt_box_without_its_lora_tags(self, monkeypatch):
+        held = generates_own("txt2img")
+        held["values"][1] = "a cat on a roof <lora:Fur:0.5>"
+        TestASnapshotOfForge().captured(monkeypatch, frozen=held)
+        found = api.snapshot({"source": "txt2img", "token": "t" * 32})[1]
+        assert found["made_with"] == "a cat on a roof"
+
+    def test_a_retake_answers_the_new_one(self, wangp):
+        wangp["module"] = Mini(a_wangp_snapshot())
+        found = api.snapshot({"source": "wangp"})[1]
+        saved = api.macro_save({"preview": found["preview"], "name": "ltx.walk", "kind": "video"})[1]["macro"]
+        wangp["module"] = Mini(a_wangp_snapshot(snapshot={"model_type": "ltx2_22B_distilled",
+                                                          "settings": {"prompt": "a dog runs"}}))
+        status, changed = api.snapshot({"source": "wangp", "macro": saved["id"]})
+        assert status == 200 and changed["macro"]["made_with"] == "a dog runs"
