@@ -1428,6 +1428,8 @@
         this.scrubbing = false;
         this.before = null;
         this.undo = [];
+        // The conversation it was opened from, holding the reader's place at it.
+        this.holder = null;
     }
 
     Viewer.prototype.on = function (target, type, handler, options) {
@@ -1480,6 +1482,21 @@
         this.host = host;
         this.nodes = {host, viewer, stage, tap, back, next, corner, count, close};
         this.before = doc.activeElement;
+        // Where it was opened from is where the reader comes back to, whatever came
+        // in, was drawn again or moved meanwhile and whichever one the view moved on
+        // to (2026-12-13: "i just care about when i exit full media, i return to
+        // where i clicked to open"): the conversation holds its place at it
+        // (`holdPlace`), and a row of runs it is in stays where it is, as it does
+        // once the reader has moved it.
+        const owner = this.cards && this.cards.owner;
+        if (owner && typeof owner.hold === "function" && owner.hold(source)) this.holder = owner;
+        if (this.cards && this.cards.strips) {
+            this.cards.strips.forEach((kept) => {
+                if (!kept.node || !kept.node.contains(source)) return;
+                kept.moved = true;
+                kept.reveal = false;
+            });
+        }
         (doc.body || doc.documentElement).appendChild(host);
         this.readList();
         this.wire();
@@ -1955,6 +1972,9 @@
                     before.focus({preventScroll: true});
                 } catch (error) { /* fine */ }
             }
+            const holder = this.holder;
+            this.holder = null;
+            if (holder && typeof holder.letGo === "function") holder.letGo();
         };
         if (byBrowser || fullscreenOf(doc) !== this.host) {
             remove();
@@ -2921,8 +2941,10 @@
             const before = kept;
             if (kept) dropStrip(kept);
             kept = {node: this.strip(group, doc), key, ids: group.ids.slice(), call,
-                    // A run that came while it was open is shown: the row goes to its end.
-                    scroll: grew ? Infinity : (before ? before.scroll : 0), laid: false,
+                    // A run that came while it was open is shown: the row goes to its end
+                    // -- unless the reader has moved it, which only they move again.
+                    scroll: grew && !(before && before.moved) ? Infinity : (before ? before.scroll : 0),
+                    laid: false,
                     // Drawn again, it keeps the reader's hand: a row they moved stays put.
                     moved: !!(before && before.moved)};
             this.strips.set(call, kept);

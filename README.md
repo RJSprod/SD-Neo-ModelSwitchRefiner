@@ -5802,6 +5802,17 @@ remembers; Shift with ← → moves five seconds (the arrows alone used to). On 
 a tap plays or pauses its video, and its own controls along its foot are its own
 ([docs/28 §28](docs/28-conversation-plus.md)).
 
+**Where you are stays where you are** (2026-12-13). Leaving full screen puts the room
+back on the picture or video you opened, where it was on screen, whatever you moved
+to in the view and whatever came meanwhile -- runs of a count made, messages added,
+the window grown by the browser's full screen. A row of runs you opened it from
+stays where it was, as one you have moved does. Opened at the end with nothing new
+since, the room is docked again; with something new, **Jump to latest** says so.
+Away from the end, only your own scroll moves the room: a message drawn again, a
+picture arriving above you, a window grown under you or a message you send leave it
+where it is, and the browser putting you at the end does not dock you -- your own
+scroll there, or **Jump to latest**, does. Docked, it stays at the end.
+
 **The Gallery** (2026-12-11). **Gallery**, beside Threads… and Macros…, shows every
 picture and video of the character's Conversation+ threads, a group a thread: the
 newest thread first, and each thread's oldest first. A group's head says its title,
