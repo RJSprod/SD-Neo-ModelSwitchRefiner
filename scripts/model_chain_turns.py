@@ -8,9 +8,9 @@ not started waits for it (:mod:`mc_turns`). img2img and inpaint load the same
 checkpoint onto the same card, and an inpaint started while VibeVoice renders on
 it is two eighteen-gigabyte tenants on a twenty-four-gigabyte card.
 
-So this is a third always-on script, shown on both tabs, with no controls and
-three hooks. It draws nothing, adds nothing to presets or infotext, and costs a
-dictionary check per generation until a speech guest has ever asked for a card.
+So this is a third always-on script, shown on both tabs, with no controls. It
+draws nothing, adds nothing to presets, and costs a dictionary check per
+generation until a speech guest has ever asked for a card.
 
 On txt2img it is redundant on purpose. Model Chain's ``before_process`` calls the
 gate first thing, because the host orders these hooks by script and a user can
@@ -19,7 +19,10 @@ reorder them; whichever call comes second in a job returns at once.
 Since 2026-12-10 its ``before_process`` also hands a Conversation+ macro's run the
 reference settings its snapshot kept (:func:`mc_plus_forge.before_process`): it is the
 one script of this extension's on both tabs, and Forge reads a run's override settings
-right after the hook.
+right after the hook. Since 2026-12-13 its ``process`` writes the reference settings
+into the infotext of every Krea 2 or MOSS-Image picture made from pictures
+(:func:`mc_plus_forge.record_references`), which Forge writes nowhere, so a macro made of
+the picture runs under them again.
 
 Since Cold LoRA (:mod:`mc_lora_ram`) it carries that rule's other hooks too, for
 the same reason: a model with a LoRA baked in is the same model on img2img and
@@ -71,6 +74,16 @@ class ScriptModelChainTurns(scripts.Script):
         except Exception:
             errors.report("Model Chain: a Conversation+ macro's reference settings could not "
                           "be handed to Forge", exc_info=True)
+
+    def process(self, p, *args):
+        # After the host has applied the run's override settings and loaded its
+        # model: the reference settings a picture read as a reference is read
+        # under, into its infotext, which Forge writes nowhere else.
+        try:
+            mc_plus_forge.record_references(p)
+        except Exception:
+            errors.report("Model Chain: the reference settings could not be recorded",
+                          exc_info=True)
 
     def process_batch(self, p, *args, **kwargs):
         # After the host's LoRA pass and before sampling: the net under the

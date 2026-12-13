@@ -109,6 +109,16 @@ REFERENCE_SIZE = "reference_max_side"
 REFERENCE_OFF = {"moss_do_reference": "Disable"}
 """The value that leaves the picture unread, for a setting that is not a switch."""
 REFERENCE_NAMES = {"moss": "MOSS-Image's Reference Method", "krea2": "Krea 2's Enable Reference"}
+RECORDED = "msr_"
+"""A picture's own record of the reference settings it was made under, in its infotext: the
+Settings page's key after ``msr_`` -- ``msr_krea2_do_reference: True``,
+``msr_reference_max_side: 1024`` (:func:`record_references`). Forge writes neither setting
+into a picture: they have no infotext name."""
+MADE_WITH_REFERENCE = {"krea2": ("Krea2 Edit V2",)}
+"""Infotext keys only a picture made with the family's reference setting on carries: Krea 2
+Edit V2 (eduardoabreu81's krea2-edit-forge-neo) writes its own key only for a generation it
+ran in, and it runs only while Krea 2's Enable Reference is on. What a picture made before
+:func:`record_references` says of that setting."""
 
 CAPTURE_TTL = 600.0
 MAX_CAPTURES = 8
@@ -794,6 +804,106 @@ def reference_refusal(family: str, stitch: bool, references: dict) -> str:
     return ("ImageStitch is on, but Krea 2's Enable Reference is off on the Settings page, so the "
             "picture would not be used. Turn on [Krea2] Enable Reference (it needs Krea 2's Edit "
             "LoRA) and take the snapshot again.")
+
+
+def _with_references(p) -> bool:
+    """Whether a generation reads pictures as references: Img2Img's picture, or
+    ImageStitch's switched on with pictures in it, as ImageStitch itself asks."""
+    if getattr(p, "init_images", None):
+        return True
+    import mc_references
+
+    found = mc_references.stitch_arguments(p)
+    return bool(found and found[0] and found[1])
+
+
+def record_references(p) -> dict:
+    """Write into ``p``'s infotext the reference settings its pictures are read under -- the
+    loaded edit model's own (Krea 2's Enable Reference, MOSS-Image's Reference Method) and
+    Forge's reference size -- as :data:`RECORDED` keys, for a generation that reads pictures
+    (:func:`_with_references`) on a family a macro can be made of.
+
+    Forge writes neither setting into a picture, and a macro made of the picture
+    (``@object.info``, :mod:`mc_plus_objects`) runs under them: until 2026-12-13 it took them
+    from the Settings page as it was when the macro was made, so a Krea 2 edit's picture read
+    while Enable Reference was off ran as a plain img2img (2026-12-12: "if those aren't being
+    set in the PNG info today, then I need it to be saved by our extension so it can be
+    reloaded or fetched again for Conversation+"). Called from the card turns script's
+    ``process``, after Forge has applied the run's override settings and loaded its model,
+    so a macro's run records what it ran under. Answers what was written; never raises."""
+    written = {}
+    try:
+        params = getattr(p, "extra_generation_params", None)
+        if not isinstance(params, dict) or not _with_references(p):
+            return written
+        option = REFERENCE_OPTIONS.get(model_now()["family"])
+        if not option:
+            return written
+        from modules import shared
+
+        # As references_now reads them: a run's override settings are in ``data`` by now
+        # (Forge's set_config writes them there), and one never saved is its default.
+        labels, data = shared.opts.data_labels, shared.opts.data
+        for key in (option, REFERENCE_SIZE):
+            info = labels.get(key)
+            if info is None:
+                continue
+            value = data.get(key, getattr(info, "default", None))
+            if isinstance(value, (bool, int, float, str)):
+                params.setdefault(RECORDED + key, value)
+                written[RECORDED + key] = params[RECORDED + key]
+    except Exception:
+        logger.debug("Model Chain: the reference settings were not recorded", exc_info=True)
+    return written
+
+
+def _setting(text, now, choices=None):
+    """An infotext value as the setting ``now`` is held -- a switch, a number, or one of its
+    ``choices`` -- or None for a value no such setting could hold."""
+    if isinstance(now, bool):
+        word = str(text).strip().lower()
+        if word in ("true", "1", "yes", "on"):
+            return True
+        if word in ("false", "0", "no", "off"):
+            return False
+        return None
+    if isinstance(now, (int, float)):
+        try:
+            number = float(str(text).strip())
+        except (TypeError, ValueError):
+            return None
+        return int(number) if isinstance(now, int) else number
+    word = str(text).strip()
+    if not word or (choices and word not in choices):
+        return None
+    return word
+
+
+def picture_references(family: str, params: dict, references: dict) -> tuple:
+    """``(references, taken)``: ``references`` -- :func:`references_now`'s, for a macro made
+    of a picture -- with what the picture says it was made under, and the keys taken from it.
+
+    Its own record (:data:`RECORDED`) of each setting the host still registers; else, for a
+    picture made before that record, the family's reference setting on where the picture
+    carries a key only such a picture has (:data:`MADE_WITH_REFERENCE`). A setting the
+    picture says nothing of stays as the Settings page has it now, and a value no such
+    setting could hold is not taken."""
+    found = {key: dict(held) for key, held in (references or {}).items() if isinstance(held, dict)}
+    params = params if isinstance(params, dict) else {}
+    taken = []
+    for key, held in found.items():
+        if RECORDED + key not in params:
+            continue
+        value = _setting(params[RECORDED + key], held.get("value"), held.get("choices"))
+        if value is not None:
+            held["value"] = value
+            taken.append(key)
+    option = REFERENCE_OPTIONS.get(family)
+    if option in found and option not in taken and isinstance(found[option].get("value"), bool) \
+            and any(mark in params for mark in MADE_WITH_REFERENCE.get(family, ())):
+        found[option]["value"] = True
+        taken.append(option)
+    return found, taken
 
 
 _for_run: dict = {"task": "", "settings": {}}

@@ -4090,3 +4090,130 @@ took out a check in `_note_ran` that `keep_loaded_model` makes again, which was 
 Not run on the user's machine or against a real Forge. If back-to-back runs still reload,
 the log's *Conversation+ kept … on the card* line (or its absence) says whether the model was
 kept, and Forge's own *Stage 1 has … GB of weights in system RAM* says it was not.
+
+## 62. A picture keeps the reference settings it was made under (2026-12-13)
+
+The user, of Krea 2 Edit V2 (eduardoabreu81's krea2-edit-forge-neo, read and never copied):
+"I just need them to be set again when I load a macro ... Subject boost and subject
+placement are really important for recreating an image again with the edit ... if those
+aren't being set in the PNG info today, then I need it to be saved by our extension so it
+can be reloaded or fetched again for Conversation+"; then, of the gap found, "Yeah, let's fix
+that."
+
+### 62.1 What was there and what was not
+
+A snapshot macro replays all eight of V2's controls by their element ids, as it does every
+script's (§15), and V2 writes its own keys into a picture it ran in (`Krea2 Edit V2: <fit>`
+always, the boosts and placements when they are not the defaults), which Forge's paste --
+and `frozen_from`, which reads a picture's infotext as Forge's paste does (§37) -- hands
+back to V2's controls. What no picture carried was the two settings an edit is read under:
+Krea 2's `[Krea2] Enable Reference` (`krea2_do_reference`) and MOSS-Image's Reference
+Method (`moss_do_reference`), and the reference size (`reference_max_side`). They are
+Settings-page options with no infotext name, so a macro made of a picture ran under
+whatever the Settings page said when the macro was made (`references_now`, §20): a picture
+made with Enable Reference on, made into a macro on a day it was off, edited nothing.
+
+### 62.2 The fix
+
+The card turns script's `process` -- after Forge has applied the run's override settings
+and loaded its model -- calls `mc_plus_forge.record_references`: for a generation from
+pictures (img2img's, or ImageStitch's gallery with ImageStitch on) on a Krea 2 or MOSS-Image
+model, it writes the family's reference setting and the reference size into the picture's
+infotext as `msr_<key>` (`msr_krea2_do_reference: True`, `msr_reference_max_side: 1024`),
+never over a key already there, never a value that is not a plain one, and never raising.
+Every generation that makes such a picture records it, Conversation+'s and the tab's alike.
+
+`mc_plus_objects._forge_macro` reads them back through `picture_references`: each recorded
+value is read as its setting's own kind (a switch from its words, a number as an int where
+the setting is one, a choice only among the setting's choices) and taken over the Settings
+page's; a Krea 2 picture with no record but V2's own key (`MADE_WITH_REFERENCE`) was made
+with Enable Reference on, since V2 runs only then, and says so. What the picture does not
+say is the Settings page's, as before. One log line says which settings a macro took from
+its picture, by Forge's names; nothing of the user's is in it.
+
+### 62.3 Checks and mutations
+
+`tests/test_plus_picture_references.py` (29, new): what a picture records (img2img, the
+three ImageStitch cases, no picture, MOSS-Image, another family, an unregistered size, a key
+already there, a value that is not plain, a failure that is swallowed, the record read back
+through a stand-in of Forge's parser); what a macro of it runs under (the record taken with
+its kind, choices, words that cannot be read, V2's key, which only a switch takes, the
+record winning, nothing said, nothing changed in place); a macro of a picture through
+`@object.info`, with its log line; and the turns script's hook. Of 27 mutations, 25 were
+caught at first; one more once a test gave a choiceless MOSS-Image setting, and the 27th
+took out a guard `record_references` already makes, which was removed.
+
+Not run on the user's machine or against a real Forge. If a macro of a picture still edits
+nothing, the picture's PNG Info says whether it carries `msr_krea2_do_reference`, and the
+log's *runs under the reference settings the picture was made with* line whether the macro
+took it.
+
+## 63. Send to Conversation+ from Mini Paint NEO's Clipboard (2026-12-13)
+
+The user: "I want an option within clipboard to send to Conversation+, and in that mode it
+should just attach whatever I wanted to send as a part of the sending message, as if I
+attached it manually. So I could also delete it from the Conversation+ ui. Does that make
+sense? It should be the same location as the other send to options. Just one more option."
+
+### 63.1 The way in: `window.mcPlus`
+
+`javascript/forge_assistant_plus.js` gives other page scripts one object, read by name:
+`window.mcPlus = {version: 1, available, attach}`.
+
+- `available()` says whether the room is on the page (LLM Studio built, Conversation+ in it),
+  for a sender to offer it at all.
+- `attach(files, {from})` takes Blobs (Files keep their names) and answers
+  `{ok, code, message}`, the message a sentence the sender can show. It opens LLM Studio's
+  tab through the Forge Assistant's own switch (`switchWorkspace`, which leaves and takes up
+  focus mode as a press does), presses Conversation+ on LLM Studio's workspace radio as a hand
+  presses it, waits for the room to be on screen with its store read, leaves Learn's
+  conversation for the thread it came from, and waits for a thread of the room's own bank,
+  read: the one it is on; on none, the one `keepToBank` would open, asked again even when the
+  same move was asked before (`findThread`); a new one only when the character has no
+  Conversation+ thread at all, started once. Then it hands the files to the Forge Assistant's
+  `pickFiles` into the room's own draft -- the room's paperclip, exactly: a picture beside
+  what the message carries, each a chip with its ✕, a video to the trimmer -- and says on the
+  room's line where they came from.
+- Every wait looks at the page alone every 100 ms, holds nothing open, and gives up after 20
+  seconds. A refusal after the tab opened is also said where the sender now is -- the room's
+  line, else the Forge Assistant's -- and so is in the log; a thread that could not be started
+  has said why already. Codes: `nothing`, `no_assistant`, `no_tab`, `no_room`,
+  `no_character`, `no_thread`, `failed`.
+
+### 63.2 Mini Paint NEO's half
+
+Its Clipboard offers **Conversation+** as the last entry of Send selection to
+(`PAGE_DESTINATIONS`), listed only while `mcPlus.available()` says so. The send plan hands
+over the file's own bytes, as PNG Info's does, so a picture's settings go with it and
+`@object.info.attach` reads them; the page makes them a File and calls `attach` with
+`{from: "the Clipboard"}`; a refusal is that sentence, toasted and in Mini Paint's journal,
+and the server records the send as it records PNG Info's. Its `docs/clipboard/CONTRACTS.md`
+is the other half.
+
+### 63.3 Checks and mutations
+
+`tests/test_plus_from_page_page.py` (27, new) runs the room of `test_plus_page` with the
+Forge Assistant's tab switch and LLM Studio's radio stood in for: attached into the room's
+draft as the paperclip attaches, several at once, the line, the radio pressed only when not
+already on Conversation+, a room not on screen and a store still reading waited for, a thread
+not read yet, an ordinary conversation's thread never taken, no thread started before the
+bank is read, one started once (and a refusal said at once), a thread of the bank whatever
+its switches, a room left on no thread, Learn left, every refusal and where it is said, a
+failure an answer, a view unreadable at one look, and `available()`. Of 37 mutations of
+the first build, 36 were caught; the 37th took out the tab switch's own guard, which the
+shell's check makes too, so the guard was moved into that check and a test of a shell
+without the switch catches it. Twelve more, of what followed -- where each refusal is said,
+`available()` -- were all caught. Two rejection handlers nothing could reach had been
+removed before.
+
+The radio is the one thing those checks stand in for that Gradio decides: LLM Studio's
+workspace list is one `gr.Radio` in a sheet it keeps hidden, so `attach` presses a control
+nobody can see. `tests/test_plus_mode_radio_live.py` (opt-in through `MC_GRADIO_PYTHON`,
+on both bundles with `MC_FORGE_ROOT`) builds that list as `mc_llm_studio` does -- its own
+choices, read from its source, in the hidden sheet, Conversation+'s workspace holding the
+room `mc_plus_panel` builds -- and runs `chooseRoomMode` as the page script has it: the
+press is made, Gradio runs the list's change once with Conversation+, Conversation+'s
+workspace shows and no other, the room is on screen as its own IntersectionObserver judges
+it, and the sheet stays shut. Four mutations each fail it: the choice's label asked for in
+place of its value, the choice checked without a press (Gradio hears nothing), another
+list's id and another room's. Mini Paint NEO's checks are its own (its CLAUDE.md).

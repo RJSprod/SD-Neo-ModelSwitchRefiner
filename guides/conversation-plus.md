@@ -249,6 +249,15 @@ Each macro that runs is a card under the reply.
   video is taken.
 - LLM Studio's box takes one picture. Paste more, and the first one goes.
 
+## From the Clipboard
+
+- In Mini Paint's Clipboard, select a picture and send it to **Conversation+**. It is
+  the last choice in the Clipboard's Send menu.
+- LLM Studio opens here, and the picture is attached to the message you are writing,
+  as if you had attached it. Its ✕ takes it off again.
+- With no thread yet, a new one is started for it.
+- It goes as the file it is, so its settings go with it.
+
 ## Wildcards in your message
 
 A wildcard is a text file of lines in the **Wildcards** folder. Type
@@ -331,6 +340,8 @@ video. Attach one, and its settings come along.
   their only copy.
 - Only what you attached is listed, never a reply's pictures.
 - A picture with no settings is refused, and the sentence says so.
+- A Krea 2 or MOSS-Image picture made from other pictures keeps its reference
+  settings too, and its macro runs with them again.
 
 ## Saving a new macro
 

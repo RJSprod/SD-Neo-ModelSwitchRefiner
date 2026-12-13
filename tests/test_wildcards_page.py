@@ -673,7 +673,12 @@ class TestBringingFilesIn:
         page, _served = opened
         monkeypatch.setattr(api, "dynamic_prompts_folder", lambda opts=None: None)
         page.click(f"{ROW} .mc-wildcards-import")
-        page.wait_for_selector(f"{ROW} .mc-wildcards-status:not([hidden])")
+        # The page says it is copying as it asks, and the server's answer takes that
+        # line's place: wait for the answer, not for the status to show -- read as it
+        # showed, this was the copying line whenever the answer came a moment later.
+        page.wait_for_function(f"""() => {{
+            const node = document.querySelector('{ROW} .mc-wildcards-status-text');
+            return !!node && !node.textContent.startsWith("Copying from"); }}""")
         assert status(page)["text"].startswith("Dynamic Prompts' wildcards folder was not found")
 
     def test_refresh_reads_the_folder_again(self, opened, root):

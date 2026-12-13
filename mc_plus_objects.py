@@ -1469,7 +1469,15 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     missing = missing_loras([lora["name"] for lora in read["loras"]])
     if missing:
         raise ObjectRefused(_lora_refusal(item.name, missing))
-    references = forge.references_now(family)
+    # The reference settings it was made under, where the picture says (its own record, or
+    # a key only a picture made with them carries); the Settings page's as it is now where
+    # it does not. Forge writes neither into a picture (mc_plus_forge.record_references).
+    references, taken = forge.picture_references(family, params, forge.references_now(family))
+    if taken:
+        logger.info("Model Chain: a macro of a picture's settings runs under the reference "
+                    "settings the picture was made with: %s",
+                    "; ".join(f"{references[key].get('name') or key} {references[key]['value']}"
+                              for key in taken))
     options = forge.options_now()
     held = {name: found["value"] for name, found in options.items()}
     for name in held:

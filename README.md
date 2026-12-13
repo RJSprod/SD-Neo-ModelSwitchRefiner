@@ -5376,6 +5376,19 @@ pasted from the clipboard, which every browser names `image.png`, is named by th
 came, `pasted-143502.png`, so `@object.info.attach` can tell one from the next
 ([docs/28 §41](docs/28-conversation-plus.md)).
 
+**From Mini Paint NEO's Clipboard** (2026-12-13: "it should just attach whatever I wanted
+to send as a part of the sending message, as if I attached it manually. So I could also
+delete it from the Conversation+ ui"). The Clipboard's Send selection to lists
+**Conversation+** last, while LLM Studio's Conversation+ is on the page. It opens LLM
+Studio on Conversation+ and attaches the picture to the message being written, as the
+room's paperclip does: beside what the message carries, a chip its ✕ takes off. It goes
+as the file it is, so the settings it was made with go too and `@object.info.attach`
+reads them. With no Conversation+ thread for the character yet, a new one is started for
+it, and from Learn's conversation the room first goes back to the thread it came from. A
+refusal -- nobody chosen, no thread, the room not opened -- is said on the room's line and
+by the Clipboard. Mini Paint NEO calls this extension's `window.mcPlus.attach`
+([docs/28 §63](docs/28-conversation-plus.md)).
+
 **BBox** (2026-12-11). The bar's **BBox**, after Ask first, is the thread's, off until
 you turn it on. While it is on, a Krea 2 or MOSS-Image macro is called with a layout as
 its prompt -- one line of JSON, the same for both models: the whole picture described,
@@ -5562,6 +5575,20 @@ the last run left it, that mark is cleared and the model stays where it is, its 
 it; Forge's own LoRA loader still decides whether the LoRAs change. Nothing on the tab is
 touched, and a run of another checkpoint or VAE/TE loads as Forge decides. The log says it
 once a model: *Conversation+ kept … on the card with its LoRAs* ([docs/28 §61](docs/28-conversation-plus.md)).
+
+**A picture keeps its reference settings** (2026-12-13: "if those aren't being set in the
+PNG info today, then I need it to be saved by our extension so it can be reloaded or
+fetched again for Conversation+"). Forge writes neither Krea 2's `[Krea2] Enable
+Reference` nor MOSS-Image's Reference Method, nor the reference size, into a picture. So
+every Krea 2 or MOSS-Image picture made from pictures -- on Img2Img, or with ImageStitch
+-- now carries them in its PNG Info as `msr_krea2_do_reference` (or
+`msr_moss_do_reference`) and `msr_reference_max_side`, and a macro made of that picture
+(`@object.info`, `@object.info.attach`, `.new`) runs under them again, whatever the
+Settings page says now. A Krea 2 picture made with Krea 2 Edit V2 before this, which
+carries V2's own `Krea2 Edit V2` key, counts as made with Enable Reference on. V2's own
+settings -- subject and scene boost and placement, fit, grounding -- were already in the
+picture and come back as Forge's paste brings them back
+([docs/28 §62](docs/28-conversation-plus.md)).
 
 **What it keeps.** A picture is numbered in its thread (`@image.N`) and kept
 whole beside the threads. Forge also saves it where your settings have

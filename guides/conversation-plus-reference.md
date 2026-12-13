@@ -139,6 +139,8 @@ A snapshot with ImageStitch on is refused when the model would not read the pict
 
 Every Forge macro keeps the edit model's reference setting and runs with it. **Macros…** and the cards say it as "Reference on", "Reference off" or "Reference:" with MOSS-Image's method.
 
+A Krea 2 or MOSS-Image picture made from pictures -- on Img2Img, or with ImageStitch -- keeps in its settings the reference setting and the reference size it was made with, because Forge itself writes neither into a picture. A macro made of that picture (`@object.info`, `@object.info.attach`, and `.new` from either) runs under them again, whatever the Settings page says now. A Krea 2 picture made with Krea 2 Edit V2 before this was kept counts as made with Enable Reference on. A picture that says neither runs under the Settings page's, as before.
+
 ### Making a macro: Snapshot as macro
 
 1. Set the tab up the way you want it: model, size, steps, LoRAs, and ImageStitch for a reference. For WanGP, load the model on WanGP's page and set its form.
@@ -860,7 +862,7 @@ A message carries up to 8 pictures, or one video alone.
 - The paperclip picks one or several pictures, or one video. A video opens the trimmer.
 - A hold on a picture or video in the chat attaches it (see *Hold to attach*).
 - A name attaches: `@image.3` in your words sends that picture with the message. Several names send several. A picture already attached by a hold is not sent twice.
-- A paste of pictures or a video attaches them (see *Pasting*).
+- A paste of pictures or a video attaches them (see *Pasting*), and so does Mini Paint NEO's Clipboard (see *From the Clipboard*).
 - The order is: uploads first, then holds, then pictures your words name, then pictures of your objects.
 - `@video.2` attaches that video only when the message carries nothing else and that is the first name in it. A video named after anything else is words alone.
 - Each attached picture has its own **✕** to take it off.
@@ -908,6 +910,21 @@ Wait for the upload to finish.
 > Write a message first.
 
 ## Videos
+
+### From the Clipboard
+
+Mini Paint NEO's Clipboard sends a picture here too: select it there, open its Send menu and choose **Conversation+**, its last choice. It is listed only while LLM Studio's Conversation+ is on the page.
+
+- LLM Studio's tab opens on Conversation+, and the picture is attached to the message you are writing, as the paperclip attaches one: beside what the message already carries, with its own **✕**.
+- It goes as the file it is, so the settings it was made with go too, and `@object.info.attach` can read them.
+- With no Conversation+ thread for the character yet, a new one is started for it. From Learn's conversation, the room first goes back to the thread it came from.
+- The room's line says where it came from. When it cannot be attached, the room's line and the Clipboard both say why:
+
+> Choose who you are talking to in LLM Studio's Conversation, then send it again.
+
+> Conversation+ is on no thread it can write in. Start one with New thread, then send it again.
+
+> Conversation+ did not open in time. Open it, then send it again.
 
 ### Attaching a video and the trimmer
 
