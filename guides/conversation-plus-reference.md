@@ -1564,6 +1564,10 @@ The model changes only ticked settings -- size and seed at first -- and only whe
 
 A seed is fixed: the card says "(fixed)" after it. Ask for a new seed, or a random one, and each run draws one again. **Again** always draws a new seed for one more take.
 
+### Each picture waits for the model to load again
+
+Pictures made one after another keep the model loaded, with its LoRAs, while the macro's checkpoint, VAE/TE and LoRAs stay the same, even when the tab has another VAE/TE selected. A run of another checkpoint, another VAE/TE or another LoRA strength loads what it needs, as Generate does.
+
 ### The picture is not the size I asked for
 
 The model chooses among the macro's ticked sizes, and a size its generator cannot make runs at the nearest one it can: the card says so. Tick more sizes in **Sizes it may choose**, or give the size in numbers. A WanGP macro that offers no sizes needs Mini Paint NEO's bridge 1.24.0 and **Retake snapshot**.

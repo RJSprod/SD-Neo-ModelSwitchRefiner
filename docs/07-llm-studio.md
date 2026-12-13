@@ -8691,3 +8691,87 @@ freed; a start that cannot be read after it answered, and a move that fails. Twe
 mutations of the move, the launch, the reclaim and `_worth_restarting` each fail one.
 `tests/test_llm_studio.py`'s check of a move whose process fails its health check builds a
 real configuration now: the move reads the whole of one, where the bare start read six fields.
+
+## 78. The model's own overfill, and a server in system RAM, are not WanGP's (12 December 2026)
+
+> "If the model does not change, and the LLM is running on my 5090, there should have been
+> no reloading."
+
+The user's `model_chain.log` and `llama-server.log`, read with WanGP's own log ("wan2gp did
+not have any models in memory"): at 15:21:41 WanGP held 1.0 GB of the 5090, idle, with no
+model loaded; its ceiling left the language model 28.8 GB, and the model held 28.7. A
+message's first picture allocated the vision encoder's buffers past what the start had
+measured, and the card's free memory fell to 1.9 GB of the 2.0 GB kept for WanGP. The watch
+read the reserve filled by the model itself (§54.10's `_ours_filled_it`) and stopped the
+server -- under *Keep it running in system RAM*, moved it (§77) -- in the middle of the reply,
+whose connection was reset. In system RAM the server still held 2.4 GB of the card, its CUDA
+context and the buffers llama.cpp keeps for the card it names, and the watch filed that as
+WanGP's: WanGP at 3.2 GB, a peak for the rest of the session, and the next start onto the card
+put seven layers' experts in system RAM to leave WanGP room it never used.
+
+### 78.1 The model's own, while WanGP rests
+
+`mc_wangp.observe`: with a server of ours on the card and WanGP not generating, what the card
+holds above WanGP at rest before this reading (`rested`), by no more than `GROWTH_TOLERANCE`
+(512 MB, what an idle WanGP moves by), is ours -- added to `ours` and recorded as the
+reading's `grown`, never to `others`. So it is never filed as WanGP's peak or floor, the
+ceiling stays where it was, and the next start is placed against the WanGP there is. Past the
+tolerance, or while WanGP generates, every byte is WanGP's, as before.
+
+`_squeeze` asks `_overfilled(seen, reserve, answering, generating)` for an overfill of ours
+(the reserve gone with WanGP no bigger than at rest), on both of its paths -- a server placed
+under WanGP's peak, and one that steps aside (§54.4). While WanGP rests it stops the server
+only when the overfill leaves WanGP less than half its reserve (`OVERFILL_LEFT`) and no reply
+is being written on the card: `_answering_on` finds a turn of the language model holding that
+card's processor, compared by the server's own execution domain, else by the card. A reply
+being written is waited for, and the next tick after it decides. While WanGP generates, the
+reserve is its working room, and the server steps off at once, as before; WanGP grown into the
+reserve stops it at once, reply or not. Each case that keeps the server is said once a card
+(`_say_overfill`): *… WanGP is at rest, so the server stays where it is*, or *… a reply is
+being written, so the server is looked at again when the reply ends*.
+
+Under a peak of WanGP's above its rest, from an earlier generation, a server over the ceiling
+only by what it took after it was placed (`ours - grown <= cap`), with the whole reserve still
+free, stays: counted as ours, the same few hundred megabytes would otherwise read as *WanGP's
+peak … leaves the LLM …* and stop it.
+
+### 78.2 What a server in system RAM keeps on the card
+
+`Runtime.off_card_bytes(card=)`: what a running server placed off the card, on CUDA, still
+holds on the card it names -- its report's `observed_bytes`. Zero for a server on the card, a
+process that has died or been stopped, another card, the processor, and settings that cannot
+be read. It is not `resident_bytes`: a reclaim gives none of it back (§77). The watch takes it
+out of what it files as WanGP's (`mc_wangp._off_card`), and `_counted` adds it to the room a
+placement counts as the server's own, so the server moving back onto the card is placed
+against what its stop gives back -- still no more than the card's reading saw it take
+(`seen_bytes`, §63).
+
+### 78.3 Checks and mutations
+
+`tests/test_wangp_ours_at_rest.py` (25, new): the user's buffer kept and said once, and said
+again after the watch forgets; counted as ours and never as WanGP's peak, the ceiling 29 GB
+again once it is gone; with nothing of ours on the card, every byte WanGP's; half the reserve
+still free enough; WanGP past the tolerance stopping it; an overfill that takes most of the
+reserve waiting for the reply and stopped after it; WanGP growing into the reserve and a reply
+on the other card not waited for; a reply found by its card when the server cannot name its
+processor; WanGP generating, its growth its own; under a remembered peak, a server over the
+ceiling only by its own buffer kept and one placed above it stopped; a server in system RAM
+not filed as WanGP's, given nothing to stop, and another card's not taken off this one. Nine
+of them run twice, for a server placed under WanGP's peak and one that steps aside.
+`tests/test_llm_moved_to_ram.py` gains ten (`TestWhatItKeepsOnTheCard`): what a moved server
+keeps, on its own card alone; counted as room its stop gives back, unless the card's reading
+never saw it; nothing for a server on the card, a stopped one, a dead one, one on the
+processor or one whose settings cannot be read; the server back on the card as big as the
+card allows with 2 GB read free beside it; a reclaim that still gives back nothing. Two
+checks of `tests/test_wangp.py` are translated to an overfill that takes most of the reserve,
+as on the 5090 of 2026-12-06 (0.3 of 2.0 GB left), which the rule they hold still stops.
+
+Every check was put to the mutation that must break it: 41, of which 40 were caught at first
+and the last once the on-card server's check gave it a measurement of its own -- its stand-in
+held nothing, so it read 0 for the wrong reason. Code that changed nothing was taken out while
+choosing them: two guards of `mc_wangp._off_card` that its `try` already covers, and an Intel
+GPU's check in `Runtime._off_card` that the CUDA check already makes.
+
+Not run on the user's machine or against a real WanGP. If a reply is still cut off on WanGP's
+card, the console's *stopped llama-server on GPU … for WanGP* line says which rule stopped it,
+and WanGP's own log says whether WanGP had grown.

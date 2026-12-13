@@ -88,6 +88,7 @@ import re
 import secrets
 import threading
 import time
+import weakref
 
 logger = logging.getLogger("model_chain")
 
@@ -824,6 +825,208 @@ def before_process(p) -> None:
     for key, value in settings.items():
         if key in known:
             overrides[key] = value
+
+
+# ------------------------------------------------------------ the model kept loaded --
+
+_MANAGE_MARK = "_mc_plus_keeps_the_loaded_model"
+"""Set on the wrapper :func:`install` puts in place of Forge's
+``processing.manage_model_and_prompt_cache``."""
+
+_last_ran: dict = {"model": None, "hash": "", "online": None}
+"""The model Forge last made a generation with, as :func:`_note_ran` read it after Forge's
+``manage_model_and_prompt_cache``: a weak reference to it, the loading parameters it had
+then (Forge's ``forge_hash``) and Forge's on-the-fly LoRA flag then."""
+
+_said: dict = {"model": None}
+"""The model :func:`keep_loaded_model` last said it kept, so the log says it once a model."""
+
+
+def _this_run() -> bool:
+    """True while the generation Forge is making is the one :func:`run` started."""
+    task = _for_run.get("task") or ""
+    if not task:
+        return False
+    try:
+        from modules import shared
+
+        return str(getattr(shared.state, "job", "") or "") == task
+    except Exception:
+        return False
+
+
+def _online_lora():
+    """Forge's on-the-fly LoRA flag (``dynamic_args.online_lora``), or None unread."""
+    try:
+        from backend.args import dynamic_args
+
+        return bool(getattr(dynamic_args, "online_lora", False))
+    except Exception:
+        return None
+
+
+def _reference(model):
+    """A weak reference to ``model``, or None for one that takes none: it is then
+    never kept, which is Forge's own behaviour."""
+    try:
+        return weakref.ref(model)
+    except TypeError:
+        return None
+
+
+def _real(model) -> bool:
+    return model is not None and type(model).__name__ != "FakeInitialModel"
+
+
+def _model_name(model) -> str:
+    """The checkpoint's name as Forge has it, for a log line."""
+    info = getattr(model, "sd_checkpoint_info", None)
+    return str(getattr(info, "model_name", "") or getattr(info, "name", "") or "the model")
+
+
+def _note_ran() -> None:
+    """Remember the model Forge holds once its ``manage_model_and_prompt_cache`` has
+    run: what the next run is compared with. Never raises."""
+    try:
+        from modules.sd_models import model_data
+
+        # Whatever is loaded, a placeholder or nothing included: keep_loaded_model never
+        # keeps one of those, and a weak reference to None is no reference.
+        _last_ran.update(model=_reference(getattr(model_data, "sd_model", None)),
+                         hash=str(getattr(model_data, "forge_hash", "") or ""),
+                         online=_online_lora())
+    except Exception:
+        _last_ran.update(model=None, hash="", online=None)
+
+
+def keep_loaded_model() -> bool:
+    """Lower Forge's ``need_global_unload`` before its ``manage_model_and_prompt_cache``
+    reads it, when nothing about the model it holds has changed. True when it did.
+
+    A macro runs on its own checkpoint and VAE/TE (``Model:`` and ``VAE/TE:`` among its
+    override settings, :func:`prepared`). Forge applies them before it loads the model
+    and puts the page's own back after the run, and each of the two raises the flag
+    (``refresh_model_loading_parameters``) whenever they differ from the page's. So the
+    next run found the very model it asks for loaded, with the very LoRAs it asks for
+    merged, and Forge still obeyed the flag: ``unload_all_models`` moved every weight
+    off the card and took its LoRAs out (``detach`` -> ``unpatch_model``), and the run
+    moved them back and merged them again. From the user's log on 2026-12-12, three
+    pictures of one macro on an unchanged checkpoint::
+
+        Stage 1 has 13.1 GB of weights in system RAM and 42.0 GB free ...
+        Stage 1 has 13.1 GB of weights in system RAM and 26.8 GB free ...
+        Stage 1 has 13.1 GB of weights in system RAM and 26.8 GB free ...
+
+    with about three and a half seconds before each pass (the user: "If the model that
+    is currently loaded is the same, and the lora are the same values and strength,
+    there should be no reload!"). The same settings generated from the tab took none,
+    because no override put anything back.
+
+    Lowered only during a run of :func:`run`'s, and only when Forge's own loader will
+    not load anything (the model it holds was loaded with exactly the loading
+    parameters this run asks for), and the model is the one the last generation was
+    made with, under the same on-the-fly LoRA flag: everything the flag stands for is
+    then as it was. Forge's LoRA loader puts a changed LoRA, strength or on-the-fly
+    mode right by itself; its prompt cache is keyed on the loading parameters. Any
+    other change -- another checkpoint or VAE/TE, a model loaded or dropped in between
+    -- leaves the flag to Forge. This extension lowers it in two other places for the
+    same reason (``mc_memory``'s warm swaps and the warm-up's own load)."""
+    if not _this_run():
+        return False
+    try:
+        from modules import processing
+        from modules.sd_models import model_data
+    except Exception:
+        return False
+    if not getattr(processing, "need_global_unload", False):
+        return False
+    model = getattr(model_data, "sd_model", None)
+    if not _real(model):
+        return False
+    held = str(getattr(model_data, "forge_hash", "") or "")
+    if not held or held != str(getattr(model_data, "forge_loading_parameters", None)):
+        return False
+    ref = _last_ran.get("model")
+    if ref is None or ref() is not model or _last_ran.get("hash") != held:
+        return False
+    online = _online_lora()
+    if online is None or _last_ran.get("online") != online:
+        return False
+    processing.need_global_unload = False
+    said = _said.get("model")
+    if said is None or said() is not model:
+        _said["model"] = _reference(model)
+        logger.info("Model Chain: Conversation+ kept %s on the card with its LoRAs — Forge "
+                    "would have unloaded it only because the run's checkpoint or VAE/TE is "
+                    "not the one selected on the page, which Forge puts back after each run",
+                    _model_name(model))
+    return True
+
+
+def manage_function(module=None):
+    """``(module, function)``: Forge's ``manage_model_and_prompt_cache``, or ``(None, None)``
+    on a host without one."""
+    if module is None:
+        try:
+            from modules import processing as module
+        except Exception:
+            return None, None
+    found = getattr(module, "manage_model_and_prompt_cache", None)
+    return (module, found) if callable(found) else (None, None)
+
+
+def install(module=None) -> bool:
+    """Wrap Forge's ``manage_model_and_prompt_cache``, once: :func:`keep_loaded_model`
+    before it, :func:`_note_ran` after it. True when the wrapper is in place."""
+    module, original = manage_function(module)
+    if original is None:
+        return False
+    if getattr(original, _MANAGE_MARK, False):
+        return True
+
+    def wrapper(p, *args, **kwargs):
+        try:
+            keep_loaded_model()
+        except Exception:
+            logger.debug("Model Chain: could not tell whether Forge's model can stay loaded",
+                         exc_info=True)
+        try:
+            return original(p, *args, **kwargs)
+        finally:
+            _note_ran()
+
+    setattr(wrapper, _MANAGE_MARK, True)
+    wrapper.__wrapped__ = original
+    wrapper.__name__ = "manage_model_and_prompt_cache"
+    wrapper.__doc__ = original.__doc__
+    module.manage_model_and_prompt_cache = wrapper
+    return True
+
+
+def uninstall(module=None) -> bool:
+    """Put Forge's own function back. True when there was a wrapper to take off."""
+    if module is None:
+        try:
+            from modules import processing as module
+        except Exception:
+            return False
+    current = getattr(module, "manage_model_and_prompt_cache", None)
+    if not getattr(current, _MANAGE_MARK, False):
+        return False
+    module.manage_model_and_prompt_cache = current.__wrapped__
+    _last_ran.update(model=None, hash="", online=None)
+    _said["model"] = None
+    return True
+
+
+def on_app_started(_demo=None, _app=None) -> None:
+    """Install the wrapper. Never raises. ``script_callbacks.on_app_started``'s signature."""
+    try:
+        if not install():
+            logger.debug("Model Chain: Forge has no manage_model_and_prompt_cache to wrap; "
+                         "a macro's run unloads the model as Forge decides")
+    except Exception:
+        logger.debug("Model Chain: could not wrap Forge's model manager", exc_info=True)
 
 
 def pairs(texts) -> dict:

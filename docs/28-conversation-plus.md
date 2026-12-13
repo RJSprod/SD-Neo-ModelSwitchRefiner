@@ -4018,3 +4018,75 @@ filter for an upload on its way, which holds no settings yet.
 Not run on the user's machine or against a real Forge. If a `.new` says nothing, the log's
 *Conversation+ saved @NAME, a new macro of ...* line (or its absence) says whether the server
 saved it, and the status line says why not.
+
+## 61. Back to back, the model a run finds loaded stays loaded (2026-12-12)
+
+The user, with `model_chain.log` after updating: "I asked the LLM to make 3 images, and it
+seems that my ram / vram is being impacted even though the model does not change"; then "And
+that does not explain why Forge Neo is reloading models", and "If the model that is
+currently loaded is the same, and the lora are the same values and strength, there should
+be no reload!" They had noticed that a Generate on the tab at the same settings had no
+delay, and offered to have Conversation+ "artificially nudge" Forge with one first: "I hope
+there is an easier way, but lets consider that if we have to." There was an easier way.
+
+### 61.1 Why
+
+Read against Forge Neo's own `process_images` (its head, `8ab9917`): the run's override
+settings go in through `set_config`, and a change of `sd_model_checkpoint` or of
+`forge_additional_modules` -- the VAE/TE list -- calls `main_entry`'s `checkpoint_change` or
+`modules_change` and then `refresh_model_loading_parameters`, which raises
+`processing.need_global_unload`. After the run, `set_config(stored_opts)` puts the page's own
+selection back the same way, and raises it again. At the next run's start,
+`manage_model_and_prompt_cache` asks `forge_model_reload`, which returns at once when the
+loaded model's `forge_hash` is the parameters asked for, and then, with the flag raised and
+nothing just reloaded, calls `unload_all_models`: every model is freed, every patched weight
+unpatched -- a LoRA merge undone -- and the prompt cache cleared.
+
+A macro made from a picture carries the picture's VAE/TE list (§37, §40); the user's tab had
+another selected. So every run set the macro's list (flag raised, the model the last run's),
+every restore set the tab's (raised again), and every next run unloaded the very model it
+then asked for: in the log, Stage 1's 13.1 GB moved back from system RAM and the five LoRAs
+merged again, run after run. A Generate on the tab changed nothing, so it unloaded nothing.
+
+### 61.2 The fix
+
+`mc_plus_forge.keep_loaded_model`, which a wrapper of Forge's `manage_model_and_prompt_cache`
+asks before Forge's own function runs (`install`, from `on_app_started`; `uninstall`, from
+the script's unload hook, puts Forge's back). It lowers the flag only during a Conversation+
+run (`_this_run`: the run's task is Forge's current job), only while Forge's loader holds a
+real model (`_real`, not Forge's placeholder) whose `forge_hash` is the parameters this run
+asks for, and only when that model is the very one, at the same hash and the same online
+LoRA mode, that the last Conversation+ run left (`_note_ran`, after Forge's function returns,
+keeps a weak reference). Then `forge_model_reload` keeps the model, nothing is unloaded, and
+Forge's own LoRA loader compares its own hash -- the files, their strengths, the online mode
+-- and merges again only when one of them changed. `mc_memory`'s warm swaps lower the same
+flag for the same reason (handoff 27). Everything else is Forge's to decide: another
+checkpoint or VAE/TE, a model Forge has freed, a run of the tab's, the online-LoRA switch
+changed, a flag that cannot be read. Nothing on the tab changes, and no nudge is needed.
+
+The log says it once a model: *Model Chain: Conversation+ kept krea2 on the card with its
+LoRAs — Forge would have unloaded it only because the run's checkpoint or VAE/TE is not the
+one selected on the page, which Forge puts back after each run*. The model is named as Forge
+names it; nothing of the user's is in it.
+
+### 61.3 Checks and mutations
+
+`tests/test_plus_keeps_the_model.py` (24, new) stands in for Forge Neo's own decisions --
+`set_config`, `refresh_model_loading_parameters`, `forge_model_reload`, `unload_all_models`,
+`manage_model_and_prompt_cache` and `process_images`, in the order the head runs them -- and
+first shows Forge alone unloading the model in two runs of three for a macro whose VAE/TE is
+not the tab's, and nothing for the tab's own settings. Then: the wrapper keeps it; what is
+left to Forge (another checkpoint, another VAE/TE, a freed model, a placeholder, a run of the
+tab's, the online-LoRA switch, an unreadable flag); the wrapper installed once and put back,
+never stopping a generation, and Forge's failure forgetting the model; the registration at
+app start and the unload hook; the log line once a model.
+
+Every check was put to the mutation that must break it: 25. Of the first 24, 20 were caught
+at first; three more once the tests put the macro's VAE/TE in place before asking -- the
+hash check had refused first -- and ran a macro twice before the uninstall; and the fourth
+took out a check in `_note_ran` that `keep_loaded_model` makes again, which was removed. The
+25th, written after, is caught.
+
+Not run on the user's machine or against a real Forge. If back-to-back runs still reload,
+the log's *Conversation+ kept … on the card* line (or its absence) says whether the model was
+kept, and Forge's own *Stage 1 has … GB of weights in system RAM* says it was not.

@@ -7994,10 +7994,38 @@ class Runtime:
         see the server take its memory (``Report.seen_bytes``).
         """
         with self._lock:
-            return self._counted(self.resident_bytes(card=card))
+            return self._counted(self.resident_bytes(card=card), card)
 
-    def _counted(self, ours: int) -> int:
-        """``ours``, less what the card's free reading never saw this server take.
+    def off_card_bytes(self, *, card=mc_broker.ANY_CARD) -> int:
+        """VRAM a server placed off the card still holds on it, or 0.
+
+        A server in system RAM that still names its card -- one moved there
+        (:meth:`_restart_in_system_ram`), or Mixed Conservative's -- keeps its CUDA
+        context and the buffers llama.cpp keeps for the work it hands the card: 2.4 GB
+        on the user's 5090 (2026-12-12). None of it is :meth:`resident_bytes`, because a
+        reclaim can give none of it back (:meth:`release` answers 0 for such a server);
+        but it is not anybody else's either. The WanGP watch filed it as WanGP's -- a
+        WanGP holding 1.0 GB read as 3.2 GB for the rest of the session -- and every
+        "room without this server" left it out, so the server moved back onto the card
+        smaller than it had been. Both read it here now."""
+        with self._lock:
+            return self._off_card(card)
+
+    def _off_card(self, card=mc_broker.ANY_CARD) -> int:
+        placement = self._placement
+        if not self._running or placement is None or placement.on_gpu or not self.on_card(card):
+            return 0
+        try:
+            if not self.configuration().uses_cuda_compute:
+                return 0
+        except Exception:
+            return 0
+        return int(self.report.observed_bytes)
+
+    def _counted(self, ours: int, card=mc_broker.ANY_CARD) -> int:
+        """``ours``, less what the card's free reading never saw this server take; with
+        what a server placed off ``card`` still holds there (:meth:`off_card_bytes`),
+        which the server's stop gives back as well.
 
         ``ours`` is what the server holds. A free reading that saw it all
         reads that much lower while the server runs, and adding it back is what
@@ -8009,7 +8037,7 @@ class Runtime:
         for a placement 5.3 GB larger than the card, because 22.7 GB free plus
         18.5 GB ours said 41 GB.
         """
-        ours = max(int(ours), 0)
+        ours = max(int(ours), 0) + self._off_card(card)
         seen = int(getattr(self.report, "seen_bytes", -1))
         if seen < 0:
             return ours
