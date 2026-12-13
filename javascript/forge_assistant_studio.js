@@ -69,7 +69,13 @@
     // A scroll is the reader's only while their hand is on the transcript: a
     // wheel or a finger within this long, a press for as long as it lasts.
     const HAND_MS = 300;
+    // And a fling it set going: its scroll keeps coming, a frame at a time, after
+    // the finger has left. A gap this long ends it.
+    const FLING_GAP_MS = 150;
     const FOLLOW_END_PX = 2;
+    // How long after the full-screen view has gone the place it was opened from is
+    // still held, while the window settles back from the browser's full screen.
+    const PLACE_SETTLE_MS = 600;
     const TOLD_FOR = 6000;
     const COMPOSER_MAX_LINES = 8;
     const WHERE = "the WanGP studio's conversation";
@@ -220,7 +226,13 @@
         this.view = null;
         this.following = true;
         this.handUntil = 0;
+        this.flingUntil = 0;
         this.pressing = false;
+        // Where the reader is while the conversation is not docked at its end
+        // (`notePlace`), and whether the full-screen view holds it (`holdPlace`).
+        this.place = null;
+        this.placeHeld = 0;
+        this.heldDocked = false;
         this.pictures = [];
         this.picturesKey = "";
         // The video WanGP's gallery shows, `{src, name, seconds}`, or null.
@@ -435,8 +447,10 @@
         this.on(nodes.fresh, "click", () => this.newThread());
         this.on(nodes.jump, "click", () => {
             this.following = true;
+            this.place = null;
             this.pressing = false;
             this.handUntil = 0;
+            this.flingUntil = 0;
             this.pin();
             this.showJump();
         });
@@ -525,6 +539,7 @@
         if (typeof Watch === "function") {
             const sized = new Watch(() => {
                 if (this.following) this.pin();
+                else this.keepPlace();
             });
             sized.observe(transcript);
             this.observers.push(sized);
@@ -626,8 +641,10 @@
         if (epoch !== this.shownEpoch) {
             this.shownEpoch = epoch;
             this.following = true;
+            this.place = null;
             this.pressing = false;
             this.handUntil = 0;
+            this.flingUntil = 0;
             this.lastRendered = "";
             this.opened = -1;
         }
@@ -682,6 +699,7 @@
                 if (!node) node = this.bubble(row, acts);
                 else this.updateBubble(node, row);
                 node.dataset.key = key;
+                node.dataset.row = String(row.index);
                 wanted.push(node);
             });
             const keep = new Set(wanted);
@@ -837,6 +855,10 @@
             drawn: () => {
                 if (this.following) this.pin();
             },
+            // The full-screen view opened on one of this conversation's pictures or
+            // videos, and gone again (`holdPlace`, `letPlaceGo`).
+            hold: (source) => this.holdPlace(source),
+            letGo: () => this.letPlaceGo(),
         });
         return this.cards;
     };
@@ -1083,25 +1105,161 @@
         if (Math.abs(transcript.scrollTop - end) > 0.5) transcript.scrollTop = end;
     };
 
-    /** A scroll: the reader's while their hand is on the transcript, the
-     *  layout's otherwise -- and the layout's is put back at the end while
-     *  the conversation is followed. */
+    /** Whether the reader is scrolling: their hand on the transcript, or a
+     *  fling of theirs still going. */
+    Studio.prototype.readerScrolling = function () {
+        const now = Date.now();
+        return this.pressing || now < this.handUntil || now < this.flingUntil;
+    };
+
+    /** A scroll: the reader's while their hand is on the transcript or their
+     *  fling goes on, the layout's otherwise. Only the reader's docks the
+     *  conversation at its end or leaves it where they put it; the layout's is put
+     *  back at the end while docked (2026-12-13: "If i am not scroll locked to the
+     *  bottom, nothing should auto scroll or force the position to jump. Only user
+     *  action should! ... It should either stay docked or move when i move it!"):
+     *  a window grown under a reader near the end no longer docks them. While the
+     *  full-screen view holds the place, every scroll is the layout's -- the tap
+     *  that opened it included. Away from the end, what moves the reader's place
+     *  is put back where it moves it (`keepPlace`, from the size watcher), and
+     *  nothing else is: the browser's own find in the page is the reader's. */
     Studio.prototype.scrolled = function () {
         if (!this.nodes.transcript) return;
-        const hand = this.pressing || Date.now() < this.handUntil;
-        if (this.distanceToEnd() <= FOLLOW_END_PX) {
-            this.following = true;
-        } else if (hand) {
-            this.following = false;
+        if (!this.placeHeld && this.readerScrolling()) {
+            this.flingUntil = Date.now() + FLING_GAP_MS;
+            if (this.distanceToEnd() <= FOLLOW_END_PX) {
+                this.following = true;
+                this.place = null;
+            } else {
+                this.following = false;
+                this.notePlace();
+            }
         } else if (this.following) {
             this.pin();
         }
         this.showJump();
     };
 
+    // -- the reader's place, while not docked ------------------------------------ //
+    //
+    // What is at the top of the view -- the first message whose foot is below the
+    // view's top, by its place in the thread (a message drawn again for a new
+    // revision is a new element), or inside a message taller than that the first
+    // picture or video of it still in view -- and how far its top is from the
+    // view's. The browser's own anchoring is off (`overflow-anchor: none`) and could
+    // not follow a message drawn again; this puts it back wherever a message grows,
+    // is drawn again or a picture arrives above it.
+
+    Studio.prototype.placeOf = function (node, row) {
+        const top = this.nodes.transcript.getBoundingClientRect().top;
+        const media = node !== row && node.getAttribute ? node.getAttribute("data-media") || "" : "";
+        return {node, row: (row && row.dataset && row.dataset.row) || "", media,
+                offset: node.getBoundingClientRect().top - top,
+                rowOffset: row ? row.getBoundingClientRect().top - top : 0};
+    };
+
+    Studio.prototype.notePlace = function () {
+        const transcript = this.nodes.transcript;
+        if (!transcript || this.following || this.placeHeld) return;
+        const top = transcript.getBoundingClientRect().top;
+        const row = Array.prototype.find.call(transcript.children,
+            (node) => node.getBoundingClientRect().bottom > top + 1);
+        if (!row) {
+            this.place = null;
+            return;
+        }
+        let node = row;
+        if (row.getBoundingClientRect().top < top) {
+            const media = Array.prototype.find.call(row.querySelectorAll("figure[data-media]"),
+                (figure) => figure.getClientRects().length > 0 && figure.getBoundingClientRect().bottom > top + 1);
+            if (media) node = media;
+        }
+        this.place = this.placeOf(node, row);
+    };
+
+    /** The place's element now: itself, else the same message's -- and in it the
+     *  same picture or video -- drawn again; with the offset it is to be at. */
+    Studio.prototype.placeNow = function (place) {
+        const transcript = this.nodes.transcript;
+        if (place.node && place.node.isConnected && transcript.contains(place.node)) {
+            return {node: place.node, offset: place.offset};
+        }
+        const row = place.row ? Array.prototype.find.call(transcript.children,
+            (node) => node.dataset && node.dataset.row === place.row) : null;
+        if (!row) return null;
+        if (place.media) {
+            const media = Array.prototype.find.call(row.querySelectorAll("figure[data-media]"),
+                (figure) => figure.getAttribute("data-media") === place.media && figure.getClientRects().length > 0);
+            if (media) {
+                place.node = media;
+                return {node: media, offset: place.offset};
+            }
+            return {node: row, offset: place.rowOffset};
+        }
+        place.node = row;
+        return {node: row, offset: place.offset};
+    };
+
+    /** The reader's place put back: never against their own scroll. */
+    Studio.prototype.keepPlace = function () {
+        const transcript = this.nodes.transcript;
+        const place = this.place;
+        if (!transcript || !place || this.following) return;
+        if (!this.placeHeld && this.readerScrolling()) return;
+        const found = this.placeNow(place);
+        if (!found) return;
+        const moved = found.node.getBoundingClientRect().top - transcript.getBoundingClientRect().top - found.offset;
+        if (Math.abs(moved) < 1) return;
+        const end = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
+        const to = Math.max(0, Math.min(end, transcript.scrollTop + moved));
+        if (Math.abs(to - transcript.scrollTop) >= 0.5) transcript.scrollTop = to;
+    };
+
+    /** The full-screen view opened on a picture or video of this conversation:
+     *  the reader's place is that picture where it is now, held while the view
+     *  shows and put back when it goes, whatever came in or was drawn again
+     *  meanwhile (2026-12-13: "i just care about when i exit full media, i return
+     *  to where i clicked to open ... even if i swipe through the media, just
+     *  return to the original position"). */
+    Studio.prototype.holdPlace = function (source) {
+        const transcript = this.nodes.transcript;
+        if (!transcript || !source || !transcript.contains(source)) return false;
+        const node = (source.closest && source.closest("figure[data-media]")) || source;
+        let row = node;
+        while (row && row.parentNode !== transcript) row = row.parentNode;
+        if (!row) return false;
+        if (!this.placeHeld) this.heldDocked = this.following;
+        this.placeHeld += 1;
+        this.following = false;
+        this.place = this.placeOf(node, row);
+        this.showJump();
+        return true;
+    };
+
+    /** The view gone: the place put back, and held a moment longer while the
+     *  window settles from the browser's full screen. Docked again when it was
+     *  docked and is at the end still. */
+    Studio.prototype.letPlaceGo = function () {
+        if (!this.placeHeld) return;
+        const win = (this.doc && this.doc.defaultView) || window;
+        win.setTimeout(() => {
+            this.placeHeld = Math.max(0, this.placeHeld - 1);
+            if (this.placeHeld || !this.nodes.transcript) return;
+            this.keepPlace();
+            if (this.heldDocked && this.distanceToEnd() <= FOLLOW_END_PX) {
+                this.following = true;
+                this.place = null;
+            }
+            this.heldDocked = false;
+            this.showJump();
+        }, PLACE_SETTLE_MS);
+    };
+
     Studio.prototype.showJump = function () {
         const jump = this.nodes.jump;
-        if (!jump) return;
+        // Left as it is while the full-screen view holds the place: the button takes
+        // its room from the conversation, which would move it under the view.
+        if (!jump || this.placeHeld) return;
         const hidden = !!this.following;
         if (jump.hidden !== hidden) jump.hidden = hidden;
     };
@@ -1142,7 +1300,6 @@
         const store = this.store();
         if (!store || typeof store.sendAgain !== "function") return Promise.resolve(null);
         if (this.nodes.retry) this.nodes.retry.hidden = true;
-        this.following = true;
         return Promise.resolve(store.sendAgain()).then((outcome) => {
             if (outcome && !outcome.ok) {
                 this.tell((outcome.error && outcome.error.message) || "That could not be sent again.",
@@ -1403,8 +1560,11 @@
                         this.nodes.input.value = "";
                         this.grow();
                     }
-                    this.following = true;
-                    this.pin();
+                    // Docked, it stays docked; away from the end, it stays where the
+                    // reader is (2026-12-13: "just submitting a reply causing a scroll
+                    // jump! ... It should either stay docked or move when i move it!").
+                    if (this.following) this.pin();
+                    else this.keepPlace();
                     return true;
                 }
                 if (outcome && outcome.lost) {
