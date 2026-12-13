@@ -5812,6 +5812,12 @@ keeps it. Tap a video to play it in its tile and again to pause it; tap anything
 else, or double tap anything, for full screen, which moves through the whole Gallery
 with the same controls as every video. Escape, ✕ or a double tap leaves full screen,
 and the Gallery is still there under it ([docs/28 §31](docs/28-conversation-plus.md)).
+In full screen a hold or a right click attaches what it shows to your next message
+(2026-12-13): one of the thread the room is on by its number, as a hold on its card
+does; another thread's picture as its file, and its video through the trimmer, full
+screen left first; a second hold takes it off. A clip of yours from another thread is
+attached in its own thread. Only one video plays at a time -- in the room, the Gallery
+and full screen: one that starts stops the one that was playing, back at its start.
 
 **Settings** (2026-12-12: "a very lightweight version of the conversation button ... top K
 and temperature and response token length ... separate from the Regular conversation mode.

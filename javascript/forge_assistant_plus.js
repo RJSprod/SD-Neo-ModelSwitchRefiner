@@ -1369,6 +1369,26 @@
 
     let viewing = null;
 
+    // One video plays at a time (2026-12-13: "please ensure only one video can play in
+    // the conversation view at a time. If i try to play one while one is playing, the
+    // other stops. Not pause, but stop so it has to start over"): the room's, its full
+    // view's and its Gallery's, each heard as it starts (`onePlays`, on the room's and
+    // the full view's shadow roots and on each Gallery tile's video). The one that was
+    // playing is paused and put back to its start; one already paused is left as it is.
+    let playingVideo = null;
+
+    function onePlays(event) {
+        const video = event && event.target;
+        if (!video || video.tagName !== "VIDEO") return;
+        const other = playingVideo;
+        playingVideo = video;
+        if (!other || other === video || other.paused) return;
+        try {
+            other.pause();
+            other.currentTime = 0;
+        } catch (error) { /* gone, or not seekable yet */ }
+    }
+
     function fullscreenOf(doc) {
         return (doc && (doc.fullscreenElement || doc.webkitFullscreenElement)) || null;
     }
@@ -1429,6 +1449,7 @@
         host.style.cssText = "position: fixed; inset: 0; z-index: " + VIEWER_LAYER + "; margin: 0; padding: 0;"
             + " border: 0; background: #000; touch-action: none;";
         const root = host.attachShadow({mode: "open"});
+        this.on(root, "play", onePlays, true);
         const style = make(doc, "style");
         style.textContent = VIEWER_STYLE;
         root.appendChild(style);
@@ -1677,6 +1698,8 @@
      *  does; a message's picture's where it is drawn; and what a card made, by its
      *  number, whether or not its run is drawn on the page. Null when it does nothing. */
     Viewer.prototype.attacherOf = function (item) {
+        // The Gallery's own: each of its pictures and videos says what a hold does to it.
+        if (item.attacher) return item.attacher;
         if (item.opened) return attachers.get(this.source) || null;
         const cards = this.cards;
         if (item.own) {
@@ -1698,7 +1721,7 @@
     Viewer.prototype.attach = function () {
         const attacher = this.attacherOf(this.item);
         if (!attacher || this.closed) return "";
-        const done = attacher.attach();
+        const done = attacher.attach(this);
         if (done) {
             this.say(done === "attached" ? attacher.word + " is attached to your next message"
                 : attacher.word + " is no longer attached");
@@ -4123,6 +4146,8 @@
             this.draftKey = null;
             this.following = true;
             this.build();
+            // A video that starts stops the one that was playing (`onePlays`).
+            this.on(root, "play", onePlays, true);
             this.catalogListener = () => {
                 if (this.view) this.render(this.view);
             };
@@ -6902,6 +6927,92 @@
         }
     }
 
+    // A file's ending by its type, for one the Gallery hands over (`galleryFile`).
+    const FILE_ENDINGS = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
+                          "image/gif": ".gif", "video/mp4": ".mp4", "video/webm": ".webm"};
+
+    /** A Gallery item's file as the room's store hands it over, named `base`. */
+    function galleryFile(url, base, store) {
+        return Promise.resolve(store.picture(url)).then((made) => fetch(made)).then((answer) => answer.blob())
+            .then((blob) => new File([blob], base + (FILE_ENDINGS[blob.type]
+                || (String(blob.type).indexOf("video/") === 0 ? ".mp4" : ".png")), {type: blob.type || ""}));
+    }
+
+    /** What a hold in the Gallery's full view does to `item` of `group` (2026-12-13:
+     *  "When i am looking at image / video full screen in the conversations+ gallery, i
+     *  need a way of attaching that to my message. So lets make right click / long press
+     *  touch screen / etc the trigger to attach that media quickly"). One of the thread
+     *  the room is on is attached by its number, as a hold on its card attaches it. A
+     *  number is its own thread's, so another thread's picture goes as its file, as the
+     *  paperclip's does, and its video to the trimmer, as a video file does -- the full
+     *  view left first, or the trimmer would show under it. A second hold takes off what
+     *  the first attached. A clip of yours from another thread, frames no browser plays,
+     *  is attached in its own thread. */
+    function galleryAttacher(item, group, room) {
+        const kind = item.kind === "video" ? "video" : "image";
+        const number = Number(item.number) || 0;
+        const thread = String((group && group.thread_id) || "");
+        const base = String((group && group.title) || "Untitled thread") + " " + kind + "." + number;
+        const view = () => room.view || {};
+        const here = () => {
+            const about = view().conversation && view().conversation.conversation;
+            const selection = view().selection || {};
+            return !!thread && thread === String((about && about.thread_id) || selection.thread || "");
+        };
+        const cards = () => (typeof room.plusCards === "function" ? room.plusCards() : room.cards) || null;
+        // Another thread's picture, once handed over: the upload of its name in the draft.
+        const uploaded = () => {
+            const into = room.store();
+            if (!into || typeof into.draft !== "function") return null;
+            return attachedTo(into.draft(draftKeyOf(view()))).find((one) => !one.ref && one.state !== "failed"
+                && String(one.name || "").indexOf(base + ".") === 0) || null;
+        };
+        return {
+            get word() {
+                return here() ? mediaWord({kind, number}) : (kind === "video" ? "This video" : "This picture");
+            },
+            attach(viewer) {
+                const media = viewer && viewer.nodes ? viewer.nodes.media : null;
+                if (here()) {
+                    const found = cards();
+                    return found && number ? found.attach({kind, number}, media, null) : "";
+                }
+                const shell = NS.shell;
+                const into = room.store();
+                if (!shell || typeof shell.pickFiles !== "function" || !into) return "";
+                if (kind === "video" && !item.playable) {
+                    if (viewer) viewer.say("A clip of yours is attached in its own thread: Open thread, then hold it there");
+                    return "";
+                }
+                const held = kind === "image" ? uploaded() : null;
+                if (held) {
+                    if (typeof shell.dropAttachment === "function") {
+                        shell.dropAttachment(draftKeyOf(view()), into, held.localId);
+                    }
+                    return "taken off";
+                }
+                galleryFile(item.url, base, into).then((file) => {
+                    if (kind === "video" && viewer && !viewer.closed) viewer.close();
+                    shell.pickFiles([file], into, (words, how) => room.tell(words, how));
+                    if (viewer && !viewer.closed) viewer.paint();
+                }, () => {
+                    if (viewer && !viewer.closed) viewer.say("It could not be attached");
+                    room.tell("That " + (kind === "video" ? "video" : "picture")
+                              + " from the Gallery could not be attached.", "warn");
+                });
+                return kind === "video" ? "" : "attached";
+            },
+            attached() {
+                if (here()) {
+                    const found = cards();
+                    return !!found && found.attachedRefs().some((one) => one.kind === kind
+                                                                && Number(one.number) === number);
+                }
+                return !!uploaded();
+            },
+        };
+    }
+
     /** One tile: a picture's small copy, or a video's first frame marked ▶ -- a clip of
      *  yours, kept for the model as frames no browser plays, its first frame marked
      *  Clip. A tap plays a video in its tile and pauses it again; a tap on a picture,
@@ -6943,6 +7054,7 @@
                 if (still.getAttribute("src")) video.poster = still.getAttribute("src");
                 tile.insertBefore(video, still.nextSibling);
                 tile.setAttribute("data-playing", "loading");
+                video.addEventListener("play", onePlays);
                 video.addEventListener("play", () => tile.setAttribute("data-playing", "true"));
                 video.addEventListener("pause", () => tile.setAttribute("data-playing", "false"));
                 store.picture(item.url).then((made) => {
@@ -6978,14 +7090,20 @@
         while (box.firstChild) box.removeChild(box.firstChild);
         const store = room.store();
         const items = [];
-        groups.forEach((group) => (group.items || []).forEach((item) => items.push(item)));
+        // What a hold in the full view does to each (`galleryAttacher`).
+        const attaching = new Map();
+        groups.forEach((group) => (group.items || []).forEach((item) => {
+            items.push(item);
+            attaching.set(item, galleryAttacher(item, group, room));
+        }));
         if (!items.length || !store) {
             box.appendChild(docMake("p", "mc-plus-note", "No pictures or videos yet. What your macros make, "
                 + "and the pictures you send, show here, a thread at a time."));
             return;
         }
         // What the full view moves through: every one, a thread after another.
-        const list = () => items.map((item) => ({kind: item.playable ? "video" : "image", url: item.url}));
+        const list = () => items.map((item) => ({kind: item.playable ? "video" : "image", url: item.url,
+                                                 attacher: attaching.get(item)}));
         groups.forEach((group) => {
             const shown = group.items || [];
             if (!shown.length) return;

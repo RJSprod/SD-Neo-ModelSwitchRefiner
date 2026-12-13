@@ -515,8 +515,13 @@
         this.on(transcript, "scroll", (event) => this.scrolledFold(event), true);
         // The transcript and what is in it, sized again -- the room fitted to
         // the window, a picture loaded, the composer grown: followed while
-        // docked at the end.
+        // docked at the end. Every message is watched too (`observeRows`): a
+        // picture that arrives after its bubble was drawn -- a card's, or a
+        // message's own, fetched again for every bubble a new revision makes --
+        // grows the bubble and not the transcript's own box (2026-12-13: "each
+        // time one is finished and draws into our chat, the scroll jumps").
         const Watch = win.ResizeObserver || window.ResizeObserver;
+        this.observedRows = [];
         if (typeof Watch === "function") {
             const sized = new Watch(() => {
                 if (this.following) this.pin();
@@ -525,6 +530,27 @@
             this.observers.push(sized);
             this.sized = sized;
         }
+    };
+
+    /** Every message in the transcript watched for its size, as the Forge
+     *  Assistant's panel watches its rows: once a bubble is drawn, and no
+     *  longer once it is gone. */
+    Studio.prototype.observeRows = function () {
+        const sized = this.sized;
+        const transcript = this.nodes && this.nodes.transcript;
+        if (!sized || !transcript) return;
+        const rows = Array.prototype.slice.call(transcript.children || []);
+        const had = this.observedRows || [];
+        if (had.length === rows.length && had.every((node, at) => node === rows[at])) return;
+        const keep = new Set(rows);
+        const old = new Set(had);
+        had.forEach((node) => {
+            if (!keep.has(node)) sized.unobserve(node);
+        });
+        rows.forEach((node) => {
+            if (!old.has(node)) sized.observe(node);
+        });
+        this.observedRows = rows;
     };
 
     // -- rendering ------------------------------------------------------------ //
@@ -608,6 +634,7 @@
         if (!conversation || !conversation.messages) {
             while (transcript.firstChild) transcript.removeChild(transcript.firstChild);
             this.lastRendered = "";
+            this.observeRows();
             this.showJump();
             return;
         }
@@ -669,6 +696,7 @@
             this.keepFolds();
             this.typeset();
         }
+        this.observeRows();
         if (this.following) this.pin();
         this.showJump();
     };
