@@ -5448,6 +5448,20 @@ now: seed=1234 (fixed in this conversation).*), so llama-server's cache of the
 conversation is left as it was. A name written with an `@` asks nothing. A picture's
 prompt is the one thing the model sees of its settings by default.
 
+**Made with** (2026-12-13: "i would like the prompt that that macro was created with to be
+in the macro. The LLM should be able to see it when i ask it to look at it or edit, but
+otherwise, it should not"). A macro's editor shows, after Prompt and a Forge macro's two
+literals, the prompt its snapshot was taken with: what WanGP's form held, or what the tab's Prompt box held without its LoRA
+tags, or, for a macro saved with `.new` from a picture's settings, the picture's own. It is
+read-only and folded to its first line, and a new snapshot's form shows it too. It is read
+from the snapshot the macro keeps, so macros saved before have it; Retake snapshot brings
+the new one, and `@NAME.update` leaves it. The model is told it only with a message that
+names or pins the macro and asks to look at it ("look at @ltx.walk", inspect, examine,
+review), to edit it ("edit @ltx.walk so it is night", "change the macro"), about its prompt
+("what was its prompt?", "the same prompt") or about all its settings -- for that request
+alone, never saved (*As the user asked, the prompt it was made with: ...*). "Make an edit
+of @image.3", "look at @image.3" and "what is in the negative prompt?" ask nothing of it.
+
 **Sizes** (2026-12-12: "the resolution needs to be based on what the generator
 deeme acceptable ... from that list of allowable, our LLM should be left to
 decide from whast is recommmended... which is a subset table"). Every macro has

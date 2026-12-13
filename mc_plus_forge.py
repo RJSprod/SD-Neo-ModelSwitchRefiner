@@ -1371,6 +1371,20 @@ def literals_held(frozen: dict) -> dict:
     return held
 
 
+def prompt_held(frozen: dict, tab: str) -> str:
+    """What the tab's Prompt box held when ``frozen`` was taken, found by its id
+    (``txt2img_prompt``, ``img2img_prompt``) as the literals are, so a Forge that has since
+    moved Generate's inputs reads it all the same; its LoRA tags taken out, as the snapshot
+    showed it (:func:`read`), the macro keeping its LoRAs apart. ``""`` where it holds none."""
+    frozen = frozen if isinstance(frozen, dict) else {}
+    wanted = f"{tab}_prompt"
+    for descriptor, value in zip(frozen.get("descriptors") or [], frozen.get("values") or []):
+        if isinstance(descriptor, dict) and descriptor.get("elem_id") == wanted and isinstance(value, str):
+            text = LORA_TAG.sub("", value)
+            return "\n".join(line.rstrip() for line in text.splitlines()).strip()
+    return ""
+
+
 def snapshot_literals(frozen: dict, wildcards: list) -> dict:
     """A new macro's literals: what Txt2Img's Literal boxes held, with each wildcard taken
     out of the prompt (:func:`take_wildcards`) after the Negative Literal's own words,

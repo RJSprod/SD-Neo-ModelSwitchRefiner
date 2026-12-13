@@ -263,6 +263,8 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
     answer["size_table"] = mc_plus_size.table(as_macro)
     answer["allowed_sizes"] = mc_plus_size.allowed_words(as_macro)
     answer["size_limits"] = mc_plus_size.limits(as_macro) if target != macros.WANGP else None
+    # The prompt the snapshot was taken with, as the saved macro's editor will show it.
+    answer["made_with"] = macros.made_with({"target": target, "settings": hold.get("settings") or {}})
     answer.update(shown)
     return answer
 

@@ -56,6 +56,9 @@ Press **Macros…** to see every macro. **Edit** opens one:
   macro.
 - **Prompt**: the model writes it, or it always runs the same words.
 - **Positive Literal** and **Negative Literal** (Forge macros): see *Literals*.
+- **Made with**: the prompt the snapshot was taken with, to read. The model sees
+  it only when you ask: "look at @ltx.walk", "edit @ltx.walk so it is night",
+  or "what was its prompt?".
 - **Size**: leave it unset to use the snapshot's size.
 - **Sizes it may choose**: the sizes the model picks from when you ask for
   another size. Untick one to keep the model off it.

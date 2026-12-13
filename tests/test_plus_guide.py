@@ -230,8 +230,9 @@ class TestWhatTheGuideSays:
         # round 109's sizes, seeds and the whole run .update saves. And for round 112's
         # Learn with room of its own and the @forge.lora list of what a macro can load.
         # And for a picture sent from Mini Paint NEO's Clipboard, and the reference
-        # settings a picture keeps (2026-12-13).
-        assert len(GUIDE.split()) < 4500
+        # settings a picture keeps (2026-12-13). And for the prompt a macro was made with,
+        # the same day.
+        assert len(GUIDE.split()) < 4600
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

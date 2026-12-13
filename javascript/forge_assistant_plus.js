@@ -114,6 +114,8 @@
     const TAP_SLOP_PX = 10;
     const DOUBLE_TAP_MS = 300;
     const DOUBLE_TAP_PX = 32;
+    // How much of the prompt a macro was made with its editor's fold shows shut, on one line.
+    const MADE_WITH_GLANCE = 80;
     // A press held still HOLD_MS -- a finger's, a pen's, a mouse's left button -- or the
     // browser's context menu however it comes (a right click, the menu key, a touch
     // screen's own long press) is a hold, which attaches a picture or video to your
@@ -7660,6 +7662,31 @@
                 + "Negative Prompt. A __wildcard__ in the tab's prompt starts here.");
         }
 
+        // The prompt the macro's snapshot was taken with (2026-12-13: "i would like the prompt
+        // that that macro was created with to be in the macro"), read-only: it comes from the
+        // snapshot, so this form never saves it, and it is drawn again when the snapshot is
+        // taken again. It follows Prompt and the two literals, which go round the prompt that
+        // runs and stay together. The model is told it only when a message asks to look at the
+        // macro or to edit it (mc_plus.asked_in's "prompt").
+        const madeWith = docMake("details", "mc-plus-made-with");
+        const madeHead = docMake("summary", "mc-plus-made-with-head");
+        const madeGlance = docMake("span", "mc-plus-made-with-glance");
+        const madeText = docMake("div", "mc-plus-made-with-text");
+        madeHead.appendChild(madeGlance);
+        madeWith.appendChild(madeHead);
+        madeWith.appendChild(madeText);
+        const madeRow = field("Made with", madeWith, "The prompt its snapshot was taken with. The model "
+            + "sees it only when you ask it to look at this macro or to edit it.", "div");
+        const showMadeWith = (text) => {
+            const words = String(text || "").trim();
+            const line = words.replace(/\s+/g, " ");
+            madeGlance.textContent = line.length > MADE_WITH_GLANCE
+                ? line.slice(0, MADE_WITH_GLANCE).trimEnd() + "\u2026" : line;
+            madeText.textContent = words;
+            madeRow.hidden = !words;
+        };
+        showMadeWith(model.made_with);
+
         const size = model.size || null;
         // Its sides as its generator takes them: Forge's sliders' range and step, WanGP's
         // block (mc_plus_size). A size off the grid is refused at Save with the nearest.
@@ -7825,7 +7852,7 @@
         };
         return {node: form, read, dirty: () => changed, focus: () => name.focus(),
                 setSettings: (sheet, editable) => settings.draw(sheet, editable, model.target),
-                setSizes: (found) => choices.draw(found)};
+                setSizes: (found) => choices.draw(found), setMadeWith: showMadeWith};
     }
 
     /** Where a Forge tab's capture is not on the page, said as the page can be put right. */
@@ -7904,6 +7931,7 @@
             if (sheet.closed || !changed) return null;
             form.setSettings(changed.sheet, changed.editable);
             form.setSizes(changed.size_table);
+            form.setMadeWith(changed.made_with);
             sheet.say("@" + macro.name + "'s settings were taken again from " + label + " as it is now.");
             return loadCatalog(true).then(() => {
                 if (typeof after === "function") after();
@@ -8098,7 +8126,7 @@
                                 sheet: found.sheet || [], editable: found.editable || [],
                                 literals: found.literals || null, target: found.target,
                                 size_table: found.size_table || [], allowed_sizes: found.allowed_sizes || "",
-                                size_limits: found.size_limits || null}, facts);
+                                size_limits: found.size_limits || null, made_with: found.made_with || ""}, facts);
         sheet.body.appendChild(form.node);
         let saving = false;
         const save = () => {

@@ -119,8 +119,9 @@ def test_it_stays_within_its_words():
     run, the same day; 17,500 until round 111 added what the model is told of a setting
     only when asked, the same day; 18,000 until round 114 added ``.new``, the same day;
     18,500 until round 116 added a picture sent from Mini Paint NEO's Clipboard and the
-    reference settings a picture keeps, 2026-12-13.)"""
-    assert len(text().split()) <= 18_800
+    reference settings a picture keeps, 2026-12-13; 18,800 until round 117 added the prompt
+    a macro was made with, the same day.)"""
+    assert len(text().split()) <= 19_100
 
 
 def test_it_names_nothing_of_the_code():

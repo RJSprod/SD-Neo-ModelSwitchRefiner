@@ -4217,3 +4217,121 @@ workspace shows and no other, the room is on screen as its own IntersectionObser
 it, and the sheet stays shut. Four mutations each fail it: the choice's label asked for in
 place of its value, the choice checked without a press (Gradio hears nothing), another
 list's id and another room's. Mini Paint NEO's checks are its own (its CLAUDE.md).
+
+## 64. The prompt a macro was made with, told only when asked (2026-12-13)
+
+The user: "Also, i would like the prompt that that macro was created with to be in the
+macro. The LLM should be able to see it when i ask it to look at it or edit, but
+otherwise, it should not."
+
+### 64.1 What it is, and where it is read from
+
+`mc_plus_macros.made_with(record)`. A macro saved with `.new` from a picture's or a video's
+settings answers the prompt that picture was made with (`prompt.own`, §60). A WanGP macro
+answers the prompt WanGP's form held, from its snapshot's settings. A Forge macro answers
+what the tab's Prompt box held, found among Generate's frozen values by its element id
+(`mc_plus_forge.prompt_held`: `txt2img_prompt` or `img2img_prompt`, as the literals are
+found). Its LoRA tags are taken out, as the snapshot showed it, since the macro keeps its
+LoRAs apart. A `__wildcard__` stays where it was typed: the snapshot moved it to the Negative
+Literal, but the box held it.
+
+It is read from the snapshot the macro keeps, so every macro saved before has it.
+**Retake snapshot** brings the new one, and `@NAME.update`, which saves beside the
+snapshot, leaves it. It is held to a fixed prompt's length, `""` for none or for a snapshot
+it cannot read, and it never raises.
+
+### 64.2 When the model is told it
+
+`mc_plus.asked_in` gains `prompt`, for a message that:
+
+- asks to look at something that is no picture or video (`LOOK_AT`: look at, over or into;
+  inspect, examine, review). Each `@` name is read as a macro's (`MACROREF`) or not
+  (`MEDIAREF`, `NOT_A_MACRO`: `@image`, `@video`, `@media`, `@object`, `@wildcard`,
+  `@forge`), so "look at @image.3" asks nothing of a macro;
+- asks to edit a macro (`EDIT_A_MACRO`: edit, rewrite, revise, modify, tweak, change,
+  adjust, update, improve, rework or alter, followed by a macro's name, "the macro" or
+  "its prompt"). A bare "edit" is no edit of a macro: "make an edit of @image.3" is an
+  edit of a picture;
+- says "prompt" with a word that reads or changes one (`ABOUT_A_PROMPT`): "what was its
+  prompt", "change the prompt", "the original prompt", "the same prompt". The words
+  "negative prompt" are taken out first (`NEGATIVE_PROMPT`): "what is in the negative
+  prompt?" asks about Forge's Negative Prompt, a setting of its own (§55), and nothing of
+  this;
+- or asks about all the settings (`EVERY_SETTING`).
+
+Then `data_lines` adds, after the macro's other values, *As the user asked, the prompt it
+was made with:* with the prompt on the lines after it (or *It was made with no prompt.*).
+It goes with the macro's guide for that request alone, as §55's values do: never saved
+with the message, so llama-server's cache of the conversation is as it was.
+
+It goes only for the macros a message names or the thread pins, since only theirs go with
+guides. It never goes for a macro of an object (`temporary`), whose guide states its
+prompt already (§55.5). A macro with a fixed prompt still runs when named, with no model
+and no guide (§16, way D), so nothing carries it there; its editor shows it.
+
+### 64.3 The editor
+
+**Made with** follows **Prompt** and, on a Forge macro, its two literals, which go round
+the prompt that runs and stay together; a WanGP macro has none, so there it sits under
+**Prompt**. It is a `<details>`. Shut, it shows its first line
+(`MADE_WITH_GLANCE`, 80 characters, then an ellipsis); open, it shows the whole as
+written. It is read-only: the form's `read()` never sends it, and it is hidden for a macro
+made with no prompt. **Retake snapshot** draws it again (`setMadeWith`). Its hint: *The
+prompt its snapshot was taken with. The model sees it only when you ask it to look at this
+macro or to edit it.*
+
+A new snapshot's form shows it too: the snapshot's answer carries `made_with`
+(`mc_plus_api._shown`), from the same function the saved macro answers with. The page gets
+it through `public()`, never the settings it comes from, and Learn's list of macros does
+not say it.
+
+### 64.4 Checks and mutations
+
+`tests/test_plus_made_with.py` (56, new) holds what a macro keeps -- WanGP's form's prompt,
+the tab's box by its id on either tab without its LoRA tags, a wildcard as typed, a picture's
+own for a macro saved of one, none from a snapshot it cannot read and nothing raised, a fixed
+prompt's length, an update that leaves it, the page shown it and never the settings -- what
+a message asks (fifteen that ask, thirteen that do not -- the negative prompt among them --
+all the settings), what goes with a
+guide and when (asked, not asked, no prompt, a macro of an object, a whole message's
+decision named and pinned), and WanGP's form state off a Settings list.
+`tests/test_plus_made_with_page.py` (8, new, Chromium, with the extension's own stylesheet)
+holds the editor's fold: after the literals on a Forge macro and under Prompt on a WanGP one,
+shut to a line, open to the whole as written, a short one whole, none for no prompt, nothing
+of it saved, a retake and a new snapshot's form.
+`tests/test_plus_api.py` gains three: the snapshot's answer, the saved macro and the list,
+the Forge tab's box, a retake. Of 30 mutations -- the rule's four ways in, a picture's names
+read as macros, an edit of anything, the temporaries and the always-told, the no-prompt
+sentence, a picture's own, the cap, the strip, a raise, the public view, the Settings list,
+the tab, the LoRA tags, the lines, the snapshot's answer, the retake, the hidden row, the
+glance, the new form, the collapsed text, the open fold's glance, the negative prompt read as
+a prompt and the fold put back between Prompt and the literals -- every one fails a check.
+
+The first full run found the last two. The fold first stood between **Prompt** and the
+literals, and the literals' own check (`tests/test_plus_page.py`, §20) holds the two right
+after **Prompt**; and "what is in the negative prompt?" read as asking for the prompt, which
+a check of §55 (`tests/test_plus_read_settings.py`) holds to the Negative Prompt alone. A
+message that asks about all of a macro's settings is told the prompt it was made with too,
+and that check was translated to say so.
+
+## 65. A WanGP macro refused with "Unknown setting: lset_picks" (2026-12-13)
+
+The user's `@ltx25.new` (LTX 2.5, first frame to video, with a LoRA schedule) was refused
+at its press with *WanGP declined the queue request; check the WanGP page for details.
+Unknown setting: lset_picks. Model-specific options belong in custom_settings.*. It was
+refused the same way after a restart, a new video and a fresh snapshot ("I didnt get this
+error in earlier repo commits").
+
+The schedule was not the cause. Wan2GP v21.10 (`9dd430f`, 2026-12-10) checks every task's
+setting names (`shared/utils/setting_names.py`), at the press (`validate_task`) as when its
+queue loads the task. The form WanGP records for a model carries its LoRA-preset box's
+memory beside the settings (`lset_name`, `lset_filter`, `lset_picks`). WanGP's own Generate
+takes all three out (`process_prompt_and_add_tasks`); nothing of Mini Paint's did. So every
+snapshot froze them, and every Clipboard press composed them too.
+
+The fix is in Mini Paint NEO's control plane: no compose answer, and no task it checks or
+submits, carries the three (`control.FORM_STATE_KEYS`), whatever the task was composed
+from, a macro frozen before included. No bridge is reinstalled; Forge is restarted. Here, a
+WanGP macro's Settings list leaves them out too (`WANGP_LEFT_OUT`), for macros
+snapshotted before. Mini Paint's CLAUDE.md has the trap, and its
+`tests/test_clipboard_executor.py` (`form_state_checks`) stands in for v21.10's check.

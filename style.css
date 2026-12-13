@@ -16104,6 +16104,28 @@ div.form > div.mc-lv-launch {
 }
 .mc-sheet-plus .mc-plus-modes .mc-plus-text,
 .mc-sheet-plus .mc-plus-guide-wrap .mc-plus-text { align-self: stretch; }
+/* The prompt a macro was made with: read-only, shut to one line, open to the whole of it. */
+.mc-sheet-plus .mc-plus-made-with {
+    border-radius: var(--radius-md, 6px);
+    border: 1px solid var(--border-color-primary, currentColor);
+    padding: 6px 10px;
+}
+.mc-sheet-plus .mc-plus-made-with-head {
+    cursor: pointer;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-plus .mc-plus-made-with[open] .mc-plus-made-with-glance { display: none; }
+.mc-sheet-plus .mc-plus-made-with-text {
+    margin-top: 4px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 16em;
+    overflow-y: auto;
+    line-height: 1.5;
+}
 .mc-sheet-plus .mc-plus-radio {
     display: inline-flex;
     align-items: center;
