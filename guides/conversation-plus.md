@@ -397,9 +397,10 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - **Retry** writes the newest reply again, in its place. **‹ ›** under it turns
   between the old and the new. On an earlier reply, Retry makes a branch.
 - A reply written again runs its macros again.
-- **Edit** your message to change its words. A note says this makes a branch.
+- **Edit** your message to change its words. A note says what each choice does.
   **Branch and send** makes a new thread with your new words and a new reply.
-  The old thread stays as it is.
+  The old thread stays as it is. **Send here** keeps you in this thread. It deletes
+  every message after yours, then sends your new words.
 
 ## How your character writes
 

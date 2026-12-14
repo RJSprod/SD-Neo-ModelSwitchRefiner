@@ -1333,13 +1333,17 @@ The room says where it went:
 
 > Deleted.
 
-### Edit makes a branch
+### Edit: a branch, or the same thread
 
-**Edit** on your message opens the editor titled **Edit your message**, with this note:
+**Edit** on your message opens the editor titled **Edit your message**, with a note that starts:
 
-> Editing makes a branch: a new thread with everything before this message, your message with these words, and a new reply. This thread stays as it is.
+> Branch and send makes a new thread with everything before this message, your new words and a new reply; this thread stays as it is.
 
-- **Branch and send** makes the branch: everything before the message, the message with its new words and its own pictures, and a new reply. The room goes there.
+- **Branch and send** makes the branch: everything before the message, the message with its new words and its own pictures, and a new reply. The room goes there. Enter is Branch and send.
+- **Send here** stays in this thread. Every message after yours is deleted, the note saying how many, and a new reply is written. The room says:
+
+> Your edited message, sent again in this thread.
+
 - **Cancel** keeps everything as it was.
 - An edit adding `@forge.lora` reads its LoRAs as a new message would.
 
@@ -1515,7 +1519,7 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 ### Threads
 
-- **Edit** makes a branch, and the calls of its new reply run there.
+- **Edit** with **Branch and send** makes a branch, and the calls of its new reply run there.
 - **Retry** runs the reply's macros again.
 - A branch keeps the thread's bar settings, its picture numbers and its macros of objects.
 

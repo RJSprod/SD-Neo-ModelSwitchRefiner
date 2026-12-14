@@ -1590,7 +1590,9 @@ def _plan_resend(store, envelope) -> dict:
     this could cause a branch. And if I agree, then a branch is created and I
     arrive at that new branch. The old thread stays as is"): the branch holds
     everything before the message, the message with these words and its own
-    pictures, and the reply written to it.
+    pictures, and the reply written to it. With ``in_place`` as well it stays in
+    its thread (2026-12-14: "I don't want to always branch"): every message after
+    it is deleted and the reply written after it (:func:`_edited_in_place`).
     """
     from prompt_master.chat.history import USER
 
@@ -1622,6 +1624,8 @@ def _plan_resend(store, envelope) -> dict:
         # The LoRAs its new words add, read as a message sent anew reads them.
         loras = _loras_planned(envelope, envelope.conversation, edited,
                                list(conversation.messages[:index]), None)
+        if envelope.payload.get("in_place"):
+            return _edited_in_place(store, envelope, index, edited, loras)
         made, revision = _branched(store, envelope, index, edit=edited, loras=loras)
         return _capture(envelope, _key_of(made), len(made.messages), APPEND, 0, revision,
                         list(made.messages), made.response_prefix, persisted=True,
@@ -1637,6 +1641,55 @@ def _plan_resend(store, envelope) -> dict:
     return _capture(envelope, _key_of(made), len(made.messages), APPEND, 0, revision,
                     list(made.messages), made.response_prefix, persisted=True,
                     result_revision=revision)
+
+
+def _edited_in_place(store, envelope, index: int, edited: str, loras) -> dict:
+    """An edited message of yours sent again in its own thread: everything after it
+    deleted, the message given these words as its one version, and the reply
+    written after it -- in one write, so the thread is never seen half done
+    (2026-12-14: "If i perform an edit, it should give me option to start a new
+    branch, or delete all the messages after and resend the edited message in the
+    same thread"). Its pictures stay; ``loras`` take the old words' place, and its
+    wildcards draw again, as a message sent anew does. The thread's context window
+    keeps pointing at the messages it has left (:func:`mc_llm_window.removed`)."""
+    import mc_llm_conversation_service as service
+
+    key = envelope.conversation
+    receipt = Receipt(operation_id=envelope.operation_id, action=envelope.action,
+                      issued_at=envelope.issued_at, payload_digest=envelope.digest())
+    drawn = service._drawn_for(edited)
+    removed = {"count": 0}
+
+    def change(conversation):
+        if not 0 <= index < len(conversation.messages):
+            raise service.Refused(service.STALE_REVISION, "That message is not there any more.")
+        removed["count"] = len(conversation.messages) - index - 1
+        conversation.truncate_after(index)
+        message = conversation.messages[index]
+        message.versions = [edited]
+        message.active = 0
+        message.drawn = list(drawn or [])
+        message.loras = list(loras or [])
+        return True
+
+    committed = store_module.transaction(store, key, envelope.expected_revision, change,
+                                         receipt=receipt)
+    made = committed.conversation
+    if committed.written and removed["count"]:
+        try:
+            import mc_llm_window
+
+            mc_llm_window.removed(key.character, key.thread_id, index + 1, removed["count"],
+                                  len(made.messages))
+        except Exception:
+            logger.debug("Model Chain: could not keep a thread's window after an edit",
+                         exc_info=True)
+    logger.info("Model Chain: LLM conversation — an edited message is sent again in its "
+                "thread, %d message(s) after it deleted", removed["count"])
+    service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
+    return _capture(envelope, key, len(made.messages), APPEND, 0, committed.revision,
+                    list(made.messages), made.response_prefix, persisted=True,
+                    result_revision=committed.revision)
 
 
 def _branched(store, envelope, index: int, edit: str | None = None, loras=None):

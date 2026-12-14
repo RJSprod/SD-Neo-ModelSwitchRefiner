@@ -5663,15 +5663,27 @@ it), **New thread**, **Copy**, **Delete** and **Delete from here**. The two dele
 ask for a second press within three seconds (*Delete 2? Press again*). Branch, and
 Continue on an earlier reply, open the new thread.
 
-**Edit makes a branch** (2026-12-11: "If I edit my message, then I should see a
+**Edit can make a branch** (2026-12-11: "If I edit my message, then I should see a
 pop-up or something that instructs me that this could cause a branch. And if I
 agree, then a branch is created and I arrive at that new branch. The old thread
 stays as is."). Edit opens the message editor with your words and, above them,
-*Editing makes a branch: a new thread with everything before this message, your
-message with these words, and a new reply. This thread stays as it is.* **Branch
-and send** makes that branch, sends your new words in it and takes you there;
+a note saying what each choice does. **Branch
+and send** makes a branch, sends your new words in it and takes you there;
 Cancel leaves everything as it was. Words left as they were, or no words and no
 picture, keep the editor open with the reason.
+
+**Or Send here, in the same thread** (2026-12-14: "I don't want to always branch ...
+If i perform an edit, it should give me option to start a new branch, or delete all
+the messages after and resend the edited message in the same thread"). Beside
+**Branch and send** the editor has **Send here**, and its note says what each does:
+*Branch and send makes a new thread with everything before this message, your new
+words and a new reply; this thread stays as it is. Send here keeps this thread: the 3
+messages after this one are deleted, and a new reply is written.* Send here deletes
+every message after yours, gives yours the new words as its one version and writes the
+reply after it, in one write against the revision on screen, so an edit made after the
+thread moved in another window deletes nothing. You stay in the thread; Enter is still
+Branch and send. The thread's context window keeps pointing at the messages left
+([docs/28 §30](docs/28-conversation-plus.md)).
 
 **Retry** writes a reply again. The newest is written again where it is, and the
 one it replaced is kept behind ‹ › under the reply (*1 / 2*); an earlier reply is

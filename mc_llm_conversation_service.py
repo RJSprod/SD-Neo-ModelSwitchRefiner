@@ -471,8 +471,10 @@ def _payload(raw, action: str) -> dict:
         found["words"] = _text(raw.get("words"), "words", 16 * 1024)
     # ``plus``: the message was sent from Conversation+'s room, which makes its thread
     # Conversation+ unless it was turned off by hand (mc_plus.adopt). ``favourite``:
-    # the thread's star (SET_FAVOURITE).
-    for name in ("odds", "prompt", "plus", "favourite"):
+    # the thread's star (SET_FAVOURITE). ``in_place``: an edited message sent again in
+    # its own thread, every message after it deleted, rather than in a branch
+    # (RESEND_FROM_USER with ``text``, 2026-12-14).
+    for name in ("odds", "prompt", "plus", "favourite", "in_place"):
         if name in raw:
             if not isinstance(raw.get(name), bool):
                 raise Refused(INVALID_INPUT, f"{name} must be true or false.")
