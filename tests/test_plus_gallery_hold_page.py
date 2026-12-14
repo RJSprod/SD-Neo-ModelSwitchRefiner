@@ -73,52 +73,45 @@ def test_one_of_this_threads_is_attached_by_its_number_and_a_second_hold_takes_i
     assert room.evaluate(SHOWN) == {"open": True, "toast": "@image.1 is no longer attached", "ringed": "false"}
 
 
-def test_another_threads_picture_goes_as_its_file_and_its_clip_is_attached_in_its_own_thread(room):
-    # The shell's own way with a file: an upload of its name in the draft.
-    room.evaluate("""() => { window.picked = 0; forgeAssistant.shell.pickFiles = (files, into, tell) => {
-        calls.push(["picked", files.map((file) => file.name + "|" + file.type).join(","), into === fake]);
-        fake.addAttachment({localId: "u" + (++window.picked), state: "ready", token: "tok-" + window.picked,
-                            name: files[0].name, preview: GIF}); }; }""")
+def test_another_threads_picture_and_clip_are_attached_by_reference_to_that_thread(room):
+    # 2026-12-14: "it should be stored on my host machine, So it should be recallable by
+    # any thread that needs that content": its number and its thread, never a second
+    # upload of its file.
+    room.evaluate("""() => { forgeAssistant.shell.pickFiles = () => { calls.push(["picked"]); }; }""")
     opened(room)
     full_view(room, 4)
     hold_the_view(room)
-    room.wait_for_function("calls.some((call) => call[0] === 'picked')")
     settle(room, 100)
 
-    assert room.evaluate("calls.filter((call) => call[0] === 'picked')") == [
-        ["picked", "Untitled thread image.1.gif|image/gif", True]]
     assert room.evaluate(SHOWN) == {"open": True, "toast": "This picture is attached to your next message",
                                     "ringed": "true"}
-    # Its number is t3's, never t1's: nothing is attached by it.
-    assert room.evaluate("attachedAll()") == ["tok-1"]
+    assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 1, "thread": "t3"}]
 
     hold_the_view(room)
-    assert room.evaluate("calls.filter((call) => call[0] === 'dropped').map((call) => call[3])") == ["u1"]
+    assert room.evaluate("attachedAll()") == []
     assert room.evaluate(SHOWN)["toast"] == "This picture is no longer attached"
 
-    # The clip before it: frames no browser plays, attached in its own thread.
+    # The clip before it: attached the same way, its frames the server's own.
     room.keyboard.press("ArrowLeft")
     settle(room, 200)
     hold_the_view(room)
-    assert room.evaluate(SHOWN)["toast"] == ("A clip of yours is attached in its own thread: "
-                                             "Open thread, then hold it there")
-    assert len(room.evaluate("calls.filter((call) => call[0] === 'picked')")) == 1
+    assert room.evaluate(SHOWN)["toast"] == "This video is attached to your next message"
+    assert room.evaluate("attachedAll()") == [{"kind": "video", "number": 1, "thread": "t3"}]
+    assert room.evaluate("calls.filter((call) => call[0] === 'picked')") == []
 
 
-def test_another_threads_video_leaves_the_full_view_for_the_trimmer(room):
+def test_another_threads_video_is_attached_by_reference_and_the_view_stays(room):
+    room.evaluate("""() => { forgeAssistant.shell.pickFiles = () => { calls.push(["picked"]); }; }""")
     opened(room)
     full_view(room, 4)
     room.keyboard.press("ArrowRight")
     room.wait_for_function(f"!!{VIEWER}.shadowRoot.querySelector('video.media')")
     hold_the_view(room)
-    room.wait_for_function("calls.some((call) => call[0] === 'picked')")
     settle(room, 100)
 
-    # The shell's pickFiles takes a video to the trimmer, which the full view would hide.
-    assert room.evaluate("calls.filter((call) => call[0] === 'picked')") == [
-        ["picked", "Untitled thread video.2.webm", True]]
-    assert room.evaluate(SHOWN)["open"] is False
-    assert room.evaluate("attachedAll()") == []
+    assert room.evaluate("attachedAll()") == [{"kind": "video", "number": 2, "thread": "t3"}]
+    assert room.evaluate(SHOWN)["open"] is True
+    assert room.evaluate("calls.filter((call) => call[0] === 'picked')") == []
 
 
 # -- one video at a time --------------------------------------------------------------- #

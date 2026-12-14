@@ -461,6 +461,10 @@ def test_not_now_and_cancel_and_again_are_the_jobs_own(page):
     assert "/plus/jobs/j3/dismiss" in done
     assert "/plus/jobs/j4/cancel" in done
     assert "/plus/jobs/j5/again" in done
+    # Again runs in the thread whose card was pressed: a branch's card is the branch's.
+    bodies = page.evaluate("calls.filter((c) => c[0] === 'request' && c[2] === '/plus/jobs/j5/again')"
+                           ".map((c) => c[3])")
+    assert [body.get("thread") for body in bodies] == ["t1"]
 
 
 def test_an_active_job_is_asked_after_until_it_ends_and_the_reply_is_read_again(page):

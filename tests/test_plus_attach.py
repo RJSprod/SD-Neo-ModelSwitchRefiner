@@ -19,6 +19,7 @@ import time
 
 import pytest
 
+import mc_llm_attachments
 import mc_llm_conversation_ops as ops
 
 import mc_llm_conversation_service as service
@@ -269,3 +270,52 @@ class TestAMessageKeepsIt:
         assert kept == {"word": "", "macro": "", "prompt": "w" * MADE_FROM_PROMPT}
         assert made_from_of({"word": "@image.1" * 9, "macro": "m" * 99, "prompt": "p"}) == {
             "word": ("@image.1" * 9)[:24], "macro": "m" * 64, "prompt": "p"}
+
+
+class TestAttachedFromAnotherThread:
+    """2026-12-14: "whenever I upload an attachment or have the LLM generate a new image
+    or video, it should be stored on my host machine, So it should be recallable by any
+    thread that needs that content." A hold in the Gallery on another thread's picture
+    sends its number and that thread: nothing is uploaded again."""
+
+    def other(self, chats):
+        from prompt_master.chat.history import ASSISTANT, USER
+
+        found = chats.new("Ada")
+        found.append(USER, "make one")
+        found.append(ASSISTANT, "made")
+        chats.save(found)
+        mc_plus.set_state(key_of(found), on=True)
+        return found
+
+    def test_one_of_yours_is_the_same_file_numbered_here(self, plus, chats, monkeypatch):
+        model = Model(monkeypatch)
+        other = self.other(chats)
+        record = mc_llm_attachments.store(png(), "Ada")
+        number = mc_plus.number_pictures(key_of(other), [record])[record]
+        send(plus, "this one", media={"kind": "image", "number": number,
+                                      "thread": other.identifier})
+        kept = last_message(plus)
+        assert kept.image_path == record
+        assert kept.image_name == "A picture from another thread"
+        assert record in mc_plus.state(key_of(plus))["pictures"]
+        assert has_picture(model.requests[-1])
+
+    def test_one_a_macro_made_shares_its_number_with_what_made_it(self, plus, chats, monkeypatch):
+        Model(monkeypatch)
+        other = self.other(chats)
+        job_id, number = made_picture(other)
+        send(plus, "this one", media={"kind": "image", "number": number,
+                                      "thread": other.identifier})
+        kept = last_message(plus)
+        numbers = mc_plus.state(key_of(plus))["pictures"]
+        assert numbers[kept.image_path] == numbers[f"{jobs.OUTPUT_PREFIX}{job_id}:1"]
+        assert kept.made_from["prompt"] == PROMPT
+
+    def test_a_number_that_thread_has_not_given_is_refused_in_its_words(self, plus, chats,
+                                                                         monkeypatch):
+        Model(monkeypatch)
+        other = self.other(chats)
+        found = refused(plus, {"text": "this", "media": {"kind": "image", "number": 9,
+                                                         "thread": other.identifier}})
+        assert "in that thread" in found["message"]

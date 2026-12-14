@@ -179,14 +179,18 @@ ATTACHMENT_ROUTE = "/model-chain/conversation/v2/attachment"
 """Where the assistant asks for one stored picture. See :func:`serving_url`."""
 
 _tickets: dict = {}
+_ticket_of: dict = {}
 _tickets_lock = threading.Lock()
 
-MAX_TICKETS = 4096
+MAX_TICKETS = 200000
 """How many picture tickets are remembered. Oldest dropped first.
 
-A thousand-message thread with a picture on every turn would want a thousand,
-and a browser that is handed one can hold it for as long as the page is open.
-Four thousand is a few hundred kilobytes and several transcripts' worth.
+A ticket is a file's for as long as this process runs, and a browser that is handed
+one can hold it for as long as the page is open. Four thousand had been the limit:
+a Gallery of every thread's pictures and their first frames passes that, and the
+oldest tickets were dropped while pages still showed them -- a picture that would
+not load in another browser or a new thread (2026-12-14). Two hundred thousand is a
+few tens of megabytes at most, and more pictures than a machine keeps.
 """
 
 
@@ -209,13 +213,15 @@ def serving_url(recorded: str) -> str:
     if found is None:
         return ""
     with _tickets_lock:
-        for ticket, held in _tickets.items():
-            if held == str(found):
-                return f"{ATTACHMENT_ROUTE}/{ticket}"
+        ticket = _ticket_of.get(str(found))
+        if ticket and _tickets.get(ticket) == str(found):
+            return f"{ATTACHMENT_ROUTE}/{ticket}"
         ticket = secrets.token_urlsafe(18)
         _tickets[ticket] = str(found)
+        _ticket_of[str(found)] = ticket
         while len(_tickets) > MAX_TICKETS:
-            _tickets.pop(next(iter(_tickets)), None)
+            oldest = next(iter(_tickets))
+            _ticket_of.pop(_tickets.pop(oldest, None), None)
     return f"{ATTACHMENT_ROUTE}/{ticket}"
 
 
@@ -242,6 +248,7 @@ def forget_tickets() -> None:
     """Drop every picture ticket. For the tests, and for a UI reload."""
     with _tickets_lock:
         _tickets.clear()
+        _ticket_of.clear()
 
 
 def data_url(recorded: str) -> str:

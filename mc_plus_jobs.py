@@ -326,12 +326,29 @@ def for_ids(ids) -> list:
 
 
 def for_thread(key) -> list:
-    """Every job of a thread, oldest first."""
+    """Every job of a thread, oldest first: its own, and those of the replies it copied
+    from the thread it was branched from, whose cards it shows (:func:`mc_plus.reply_jobs`)."""
     _load()
+    shown = _shown_in(key)
     with _lock:
         found = [job for job in _jobs.values()
-                 if job.get("character") == key.character and job.get("thread_id") == key.thread_id]
+                 if (job.get("character") == key.character and job.get("thread_id") == key.thread_id)
+                 or job.get("id") in shown]
         return [describe(job) for job in sorted(found, key=lambda job: (job["created"], job["step"]))]
+
+
+def _shown_in(key) -> set:
+    """The ids of every job a reply of ``key``'s conversation shows. Never raises."""
+    try:
+        import mc_llm_conversation_service as service
+        import mc_llm_conversation_store as store_module
+        import mc_plus
+
+        conversation, _ = store_module.read(service.chats(), key)
+        return {item for ids in mc_plus.reply_jobs(conversation).values() for item in ids}
+    except Exception:
+        logger.debug("Model Chain: could not read which jobs a thread shows", exc_info=True)
+        return set()
 
 
 def busy(key=None) -> bool:
@@ -788,7 +805,7 @@ def wrote(job: dict) -> str:
     return WROTE_REFINE if job.get("chosen") or not str(job.get("draft") or "").strip() else WROTE_REPLY
 
 
-def again(job_id: str, reroll: bool = False) -> dict:
+def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
     """Run a job's call once more: a new job on the same reply, with the prompt the
     last one ran (or its draft, written again, when it never got one).
 
@@ -797,7 +814,13 @@ def again(job_id: str, reroll: bool = False) -> dict:
     creating the prompt ... and then just a different seed"): where it was first
     written -- the reply's own call, continued from the reply's words before it, or
     the refine pass -- from the thread as it was then, with a new seed
-    (:func:`_reroll`). A fixed prompt has nothing to re-roll."""
+    (:func:`_reroll`). A fixed prompt has nothing to re-roll.
+
+    ``thread``: the thread whose card was pressed -- a branch shows the cards of the
+    replies it copied, and their runs again are the branch's. An edit is given the
+    picture the message its reply answers carried, whatever its call named, as its first
+    run was (:func:`_only_your_pictures`; 2026-12-14: "when I retry a previously run
+    generation ... the retry is not using my input image")."""
     import mc_llm_conversation_service as service
     from mc_llm_conversation_store import Receipt, StoreRefusal, ThreadBusy, transaction
 
@@ -844,12 +867,23 @@ def again(job_id: str, reroll: bool = False) -> dict:
     # A job that ran has its prompt and no refine left; one that never got a prompt
     # keeps its own: written again when the model chose it.
     key = _key(old)
+    if str(thread or "").strip() and str(thread).strip() != key.thread_id:
+        from mc_llm_conversation_store import Key
+
+        key = Key(character=key.character, thread_id=str(thread).strip())
+        for one in made:
+            one["thread_id"] = key.thread_id
 
     def change(conversation):
         found = _locate(conversation, old["id"])
         if found is None:
             raise Refused("The reply that made it is gone.")
-        _, _, text = found
+        reply, _, text = found
+        if record is not None:
+            yours = _pictures_before(key, conversation, reply)
+            for one in made:
+                _only_your_pictures(one, record, yours)
+        mc_plus.adopt_jobs(conversation)
         mc_plus.keep_jobs(conversation, text, [one["id"] for one in made])
         return True
 
@@ -873,12 +907,32 @@ def again(job_id: str, reroll: bool = False) -> dict:
     return describe(fresh)
 
 
-def forget(key) -> None:
+def forget(key, shown=None) -> None:
     """A thread deleted: its jobs stop and go, and what they made with them."""
     _load()
     with _lock:
         gone = [job for job in _jobs.values()
                 if job.get("character") == key.character and job.get("thread_id") == key.thread_id]
+    # What another thread still shows -- a branch's copies of this thread's replies --
+    # stays, and is that thread's now (2026-12-14: "it should be recallable by any
+    # thread that needs that content").
+    try:
+        import mc_plus
+
+        kept = mc_plus.keepers(key.character, key.thread_id, shown) if gone else {}
+    except Exception:
+        logger.debug("Model Chain: could not read which threads show a thread's jobs", exc_info=True)
+        kept = {}
+    moved = [job for job in gone if job.get("id") in kept]
+    if moved:
+        with _lock:
+            for job in moved:
+                job["thread_id"] = kept[job["id"]]
+                _touch(job)
+            _save_locked()
+        logger.info("Model Chain: Conversation+ kept %d job(s) of a deleted thread that another "
+                    "thread still shows", len(moved))
+    gone = [job for job in gone if job.get("id") not in kept]
     for job in gone:
         if job["state"] not in OVER:
             try:
@@ -984,6 +1038,22 @@ def _next(lane: str) -> dict | None:
             _save_locked()
             return job
     return None
+
+
+def _pictures_before(key, conversation, reply) -> list:
+    """``@image.N`` for each picture the message ``reply`` answers carried, first to
+    last (:func:`mc_llm_conversation_ops._your_pictures`); empty when it carried none.
+    Never raises."""
+    try:
+        import mc_llm_conversation_ops as ops
+
+        messages = list(getattr(conversation, "messages", None) or ())
+        at = next(index for index, message in enumerate(messages) if message is reply)
+        return ops._your_pictures(key, messages[:at])
+    except Exception:
+        logger.debug("Model Chain: could not read the pictures a reply's message carried",
+                     exc_info=True)
+        return []
 
 
 def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
@@ -2468,7 +2538,7 @@ def _locate(conversation, job_id: str):
     """``(message, version, text)`` of the reply that keeps ``job_id``, or None."""
     import mc_plus
 
-    found = mc_plus.kept_jobs(conversation)
+    found = mc_plus.reply_jobs(conversation)
     wanted = [key for key, ids in found.items() if job_id in ids]
     if not wanted:
         return None

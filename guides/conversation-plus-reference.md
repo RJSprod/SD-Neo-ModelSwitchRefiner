@@ -641,6 +641,7 @@ The page asks for the cards every 2 seconds while they are on screen. A card for
 - **Not now**: leaves it unrun. The model is told so.
 - **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP is asked to stop that one task -- taken out of its queue if WanGP has not begun it, stopped where it is if WanGP is making it. Nothing else in WanGP's queue is touched.
 - **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's batch now, and keeps only the setting changes the macro still allows. With a count above 1, its prompt runs once more and the runs after it re-roll.
+- When the message a reply answers carried pictures, **Again** and **Re-roll prompt** on an edit edit the first of them, as its first run did -- never the newest picture a macro made since. A card a branch copied runs again in the branch.
 - **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation is set aside for that moment and read again after (see *Waiting lines*). The card says:
 
 > Its prompt was re-rolled: written again with a new seed.
@@ -1378,6 +1379,8 @@ The room says where it went:
 - A tile is a small copy. A video a macro made shows its first frame and ▶: tap it to play it in its tile, and tap again to pause. A video you attached shows **Clip** and its first frame. It is kept as frames for the model and does not play.
 - Tap a picture, or double tap anything, for full screen. It moves through the whole Gallery. Escape leaves full screen, and the Gallery stays.
 - A thread shows up to 400 pictures and videos, its newest.
+- Each picture and video is shown once, in the oldest thread it is in. A branch copies the messages and replies before it, and their pictures are the same files; the Gallery lists them under the thread they first came in.
+- In full screen, a hold or a right click attaches what it shows to your next message. One of another thread is attached by reference to that thread: the file kept on this machine goes, nothing is uploaded again, and in this thread it gets a number of its own. A second hold takes it off.
 - **Done** closes it. With nothing to show:
 
 > No pictures or videos yet. What your macros make, and the pictures you send, show here, a thread at a time.

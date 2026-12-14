@@ -5856,10 +5856,24 @@ with the same controls as every video. Escape, ✕ or a double tap leaves full s
 and the Gallery is still there under it ([docs/28 §31](docs/28-conversation-plus.md)).
 In full screen a hold or a right click attaches what it shows to your next message
 (2026-12-13): one of the thread the room is on by its number, as a hold on its card
-does; another thread's picture as its file, and its video through the trimmer, full
-screen left first; a second hold takes it off. A clip of yours from another thread is
-attached in its own thread. Only one video plays at a time -- in the room, the Gallery
+does, and one of another thread by its number and that thread (2026-12-14): the file
+kept on this machine goes with the message, nothing is uploaded again, and in this
+thread it gets a number of its own; a second hold takes it off. Each picture and
+video is listed once, in the oldest thread it is in: a branch copies the messages and
+replies before it, which are the same files on disk. Only one video plays at a time -- in the room, the Gallery
 and full screen: one that starts stops the one that was playing, back at its start.
+
+**Where media lives** (2026-12-14: "whenever I upload an attachment or have the LLM
+generate a new image or video, it should be stored on my host machine, So it should be
+recallable by any thread that needs that content"). A picture or clip of yours is kept
+once, named by what is in it, in the character's folder of the LLM data directory;
+what a macro makes is kept once, in Conversation+'s outputs folder. A branch shows the
+cards of the replies it copied -- a branch made before this showed none, and now finds
+them where they were kept -- and Again on one of them runs in the branch. A deleted
+thread leaves what a branch of it still shows. An edit's **Again** and **Re-roll
+prompt** edit the picture your message gave it, as its first run did, never the
+newest picture a macro made since. A picture's address on the page is kept for as
+long as Forge runs, however big the Gallery grows.
 
 **Settings** (2026-12-12: "a very lightweight version of the conversation button ... top K
 and temperature and response token length ... separate from the Regular conversation mode.

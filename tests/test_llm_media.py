@@ -833,13 +833,42 @@ class TestTheGallery:
             mc_plus.set_state(store_module.Key(character="Ada", thread_id=identifier), on=True)
         listing = media.listing
 
-        def refuses(key, most=media.MOST_LISTED):
+        def refuses(key, most=media.MOST_LISTED, **kwargs):
             if key.thread_id == "t1":
                 raise store_module.StoreRefusal("damaged")
-            return listing(key, most=most)
+            return listing(key, most=most, **kwargs)
 
         monkeypatch.setattr(media, "listing", refuses)
         assert [group["thread_id"] for group in media.gallery("Ada")] == ["t2"]
+
+    def test_what_two_threads_carry_is_listed_once_by_the_first(self):
+        # 2026-12-14: "When I look into Gallery, I see the same media over and over":
+        # a branch copies the messages before it, and what they carry is one file.
+        same, other = still(), still((7, 7, 7))
+        thread_with([user("a", same), reply()], identifier="t1")
+        thread_with([user("a", same), reply(), user("b", other), reply()], identifier="t2")
+        for identifier in ("t1", "t2"):
+            mc_plus.set_state(store_module.Key(character="Ada", thread_id=identifier), on=True)
+        groups = {group["thread_id"]: group["items"] for group in media.gallery("Ada")}
+        served = mc_llm_attachments.serving_url
+        assert [item["url"] for item in groups["t1"]] == [served(same)]
+        assert [item["url"] for item in groups["t2"]] == [served(other)]
+        assert all("same" not in item for items in groups.values() for item in items)
+
+    def test_what_a_macro_made_held_from_another_thread_is_one_picture_there(self):
+        from PIL import Image
+        import io
+
+        raw = io.BytesIO()
+        Image.new("RGB", (8, 8), (1, 2, 3)).save(raw, format="PNG")
+        made = "plus:j0123456789abcdef:1"
+        found = media.Found(kind="image", number=0, word="A picture from another thread",
+                            picture=raw.getvalue(), alias=made,
+                            source=store_module.Key(character="Ada", thread_id="t2"),
+                            source_number=3)
+        record = media.keep(found, KEY, "Ada")
+        numbers = mc_plus.state(KEY)["pictures"]
+        assert numbers[record] == numbers[made] == 1
 
     def test_a_thread_shows_its_newest_up_to_the_gallerys_most(self, monkeypatch):
         records = [still((index * 50, 0, 0)) for index in range(5)]
