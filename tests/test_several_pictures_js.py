@@ -304,6 +304,18 @@ class TestSendCarriesThemAll:
 
         assert found == {"kind": "video", "number": 2}
 
+    def test_one_of_another_threads_names_that_thread(self):
+        # 2026-12-14: a hold in the Gallery on another thread's picture sends its number
+        # and its thread; the server attaches the file it keeps.
+        found = scenario(SEND + """
+            const other = hold("g", 4); other.ref.thread = "20261214-120000-abcdef";
+            const {payload} = await sendWith([hold("h1", 3), other]);
+            console.log(JSON.stringify(payload.media));
+        """)
+
+        assert found == [{"kind": "image", "number": 3},
+                         {"kind": "image", "number": 4, "thread": "20261214-120000-abcdef"}]
+
     def test_only_what_is_ready_goes_and_what_is_not_waits_for_the_next(self):
         found = scenario(SEND + """
             const {payload, sending} = await sendWith(

@@ -170,6 +170,8 @@ Each macro that runs is a card under the reply.
 - **Progress:** Forge shows its progress and a live preview. WanGP shows the
   step, what it is doing and the time.
 - **Cancel** stops a run. **Again** runs it once more on the same card.
+- An edit's **Again** and **Re-roll prompt** edit the picture your message gave it,
+  never a picture made since.
 - Pictures and videos on a card have no names under them. Point at one to see
   its number, like `@image.3`, or open the **@image** list.
 - A card with more than one run shows every run in one row. Swipe the row, or
@@ -228,6 +230,10 @@ Each macro that runs is a card under the reply.
 - Tap a picture, or double tap anything, to see it full screen. Swipe or press
   **← →** to move through the whole Gallery. **Escape** takes you back to it.
 - **Open thread** takes you to that thread.
+- Each picture and video shows once, in the thread it first came in. A branch
+  shows what it copied, but the Gallery does not repeat it.
+- In full screen, **hold** or right-click to attach it to your next message.
+  One from another thread is attached as it is kept: nothing is uploaded again.
 
 ## Pictures and videos in your message
 

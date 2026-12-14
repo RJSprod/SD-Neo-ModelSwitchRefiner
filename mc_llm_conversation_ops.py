@@ -1362,8 +1362,11 @@ def _attached_media(value) -> dict | None:
     if not isinstance(value, dict):
         return None
     kind, number = value["kind"], value["number"]
-    return {"kind": kind, "number": number, "again": bool(value.get("again")),
-            "word": f"@{kind}.{number}"}
+    found = {"kind": kind, "number": number, "again": bool(value.get("again")),
+             "word": f"@{kind}.{number}"}
+    if value.get("thread"):
+        found["thread"] = str(value["thread"])
+    return found
 
 
 def _resolved_media(key: Key, reference: dict, how: str):
@@ -1372,10 +1375,25 @@ def _resolved_media(key: Key, reference: dict, how: str):
     import mc_llm_conversation_service as service
     import mc_llm_media
 
+    source = key
+    other = str(reference.get("thread") or "")
+    if other and other != key.thread_id:
+        # One of another thread's, held in the Gallery: read there, numbered here.
+        source = Key(character=key.character, thread_id=other)
     try:
-        found = mc_llm_media.resolve(key, key.character, reference)
+        found = mc_llm_media.resolve(source, key.character, reference)
     except mc_llm_media.MediaRefused as refusal:
-        raise service.Refused(service.INVALID_INPUT, str(refusal))
+        said = str(refusal)
+        if source is not key:
+            said = said.replace("in this conversation", "in that thread")
+        raise service.Refused(service.INVALID_INPUT, said)
+    if source is not key:
+        found.source, found.source_number = source, found.number
+        found.number = 0
+        found.word = ("A video" if found.kind == "video" else "A picture") + " from another thread"
+        logger.info("Model Chain: LLM conversation — a message is sent with @%s.%d of another "
+                    "thread, %s", found.kind, found.source_number, how)
+        return found
     logger.info("Model Chain: LLM conversation — a message is sent with @%s.%d, %s",
                 found.kind, found.number, how)
     return found
@@ -1384,12 +1402,16 @@ def _resolved_media(key: Key, reference: dict, how: str):
 def _made_by(key: Key, found) -> dict | None:
     """What made ``found`` when a macro did (:func:`mc_llm_media.made_by`): kept with the
     message it goes with. Never raises."""
-    if found is None or not found.number:
+    if found is not None and getattr(found, "source", None) is not None:
+        key, number = found.source, found.source_number
+    else:
+        number = getattr(found, "number", 0)
+    if found is None or not number:
         return None
     try:
         import mc_llm_media
 
-        made = mc_llm_media.made_by(key, found.kind, found.number)
+        made = mc_llm_media.made_by(key, found.kind, number)
     except Exception:
         logger.debug("Model Chain: could not read what made a picture", exc_info=True)
         return None

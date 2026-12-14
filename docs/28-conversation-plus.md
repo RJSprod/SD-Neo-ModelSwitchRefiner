@@ -4346,3 +4346,47 @@ from, a macro frozen before included. No bridge is reinstalled; Forge is restart
 WanGP macro's Settings list leaves them out too (`WANGP_LEFT_OUT`), for macros
 snapshotted before. Mini Paint's CLAUDE.md has the trap, and its
 `tests/test_clipboard_executor.py` (`form_state_checks`) stands in for v21.10's check.
+
+## 66. Again edits your picture; a branch shows its media; each picture once (2026-12-14)
+
+The user: "when I retry a previously run generation ... I feel like the retry is not
+using my input image, but the images that were created by the LLM"; "when I load a
+thread on a different browser or start a new thread in the same session, not all of the
+media loads ... When I look into Gallery, I see the same media over and over. Can you
+confirm that it's only one file on my disk? ... it should be recallable by any thread
+that needs that content."
+
+- **Again and Re-roll prompt.** Round 122 gave an edit the picture your message carried
+  when its jobs were made; Again copied the job, so a job made before that round kept
+  `@output.last` and edited the newest picture a macro had made. `again` now finds the
+  message the reply answers and gives every run it makes your message's first picture
+  again (`_pictures_before`, `_only_your_pictures`). A message with no picture leaves
+  the call's picture as before.
+- **A branch's cards.** A branch copied its replies but not the jobs their conversation
+  kept (`extra["plus_jobs"]`), so a branch -- Branch, Edit's Branch and send, Retry on an
+  earlier reply -- drew no card and listed nothing a macro made. A branch now carries
+  them (`mc_plus.carry_replies` in `_branch_from`); a branch made before finds them where
+  they were kept, by the reply's digest, for a reply that calls a macro and keeps none
+  (`mc_plus.reply_jobs`, read once every ten seconds a character), used by the snapshot,
+  `for_thread`, the media list and `_locate`. Again on such a card runs in the thread
+  pressed (the page sends `thread`; `adopt_jobs` keeps the branch's copy first).
+- **A deleted thread.** Its jobs and their files went with it, a branch's copies
+  included. The delete reads what its replies showed first (`_jobs_kept_by`), and a job
+  another thread still shows is kept and is that thread's (`mc_plus.keepers`).
+- **One file, listed once.** A picture of yours is kept once by its content hash in the
+  character's folder; what a macro makes once in the outputs folder. The Gallery listed
+  every thread's copies of a branch's messages: each item now has what it is on disk
+  (`listing(..., identities=True)`: a macro's output, else the kept file) and is listed
+  only in the oldest thread it is in.
+- **From another thread.** A hold in the Gallery on another thread's picture or video
+  uploaded its file again (a macro's picture as a new JPEG). It now sends its number and
+  that thread (`media.thread`), the server reads it there and attaches the file it keeps,
+  numbered in this thread with the macro's output sharing that number (`Found.source`).
+- **Tickets.** A picture's address on the page (`mc_llm_attachments.serving_url`) was one
+  of the newest 4,096; a Gallery of many threads passed that and older pictures stopped
+  loading. It is 200,000 now, looked up by file.
+
+Checks: `tests/test_plus_media_once.py`, the Gallery tests in `tests/test_llm_media.py`,
+`TestAttachedFromAnotherThread` in `tests/test_plus_attach.py`, and the page's in
+`tests/test_plus_gallery_hold_page.py`, `tests/test_several_pictures_js.py` and
+`tests/test_plus_page.py`.

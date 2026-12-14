@@ -548,7 +548,15 @@ def _media(raw) -> dict:
     if kind not in ("image", "video") or isinstance(number, bool) or not isinstance(number, int) \
             or not 1 <= number <= 9999:
         raise Refused(INVALID_INPUT, "That picture or video cannot be attached.")
-    return {"kind": kind, "number": number, "again": kind == "video" and raw.get("again") is True}
+    found = {"kind": kind, "number": number, "again": kind == "video" and raw.get("again") is True}
+    # One of another thread of the same character's, held in the Gallery: kept once on
+    # disk, and attached by reference, never uploaded again (2026-12-14).
+    thread = raw.get("thread")
+    if thread is not None:
+        if not isinstance(thread, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", thread):
+            raise Refused(INVALID_INPUT, "That picture or video cannot be attached.")
+        found["thread"] = thread
+    return found
 
 
 def _settings(raw) -> dict:
@@ -1105,6 +1113,9 @@ def _delete_thread(envelope: Envelope) -> dict:
                                           "deleting it.")
     receipt = Receipt(operation_id=envelope.operation_id, action=envelope.action,
                       issued_at=envelope.issued_at, payload_digest=envelope.digest())
+    # Its replies' jobs, read before it goes: a branch of it that still shows them
+    # keeps them (mc_plus_jobs.forget).
+    shown = _jobs_kept_by(store, key)
     store_module.remove(store, key, envelope.expected_revision, receipt=receipt)
     import mc_llm_emotions
     import mc_llm_generation
@@ -1118,7 +1129,7 @@ def _delete_thread(envelope: Envelope) -> dict:
 
     mc_llm_injection.forget(key.character, key.thread_id)
     mc_llm_window.forget(key.character, key.thread_id)
-    _forget_plus(key)
+    _forget_plus(key, shown)
     publish(THREAD_DELETED, key)
     return _accepted(envelope, key, 0)
 
@@ -1480,6 +1491,14 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
 
     def branch():
         copy = source.branch(index, identifier)
+        # The cards of the replies it copies, and why one made nothing: what they made
+        # shows in the branch as in the thread it came from (2026-12-14).
+        try:
+            import mc_plus
+
+            mc_plus.carry_replies(source, copy)
+        except Exception:
+            logger.debug("Model Chain: a branch's cards were not carried", exc_info=True)
         if edit is not None and copy.messages:
             edited = copy.messages[-1]
             edited.versions = [edit]
@@ -1517,14 +1536,26 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
     return committed
 
 
-def _forget_plus(key: Key) -> None:
-    """A deleted thread's Conversation+ switches, jobs and what they made go with it."""
+def _jobs_kept_by(store, key: Key) -> dict:
+    """``{reply digest: [job ids]}`` a thread's replies show. Never raises."""
+    try:
+        import mc_plus
+
+        conversation, _ = store_module.read(store, key)
+        return mc_plus.reply_jobs(conversation)
+    except Exception:
+        return {}
+
+
+def _forget_plus(key: Key, shown=None) -> None:
+    """A deleted thread's Conversation+ switches, jobs and what they made go with it --
+    but for what a branch of it still shows (``shown``: what its replies showed)."""
     try:
         import mc_plus
         import mc_plus_jobs
 
         mc_plus.forget(key)
-        mc_plus_jobs.forget(key)
+        mc_plus_jobs.forget(key, shown)
     except Exception:
         logger.debug("Model Chain: could not forget a Conversation+ thread", exc_info=True)
 

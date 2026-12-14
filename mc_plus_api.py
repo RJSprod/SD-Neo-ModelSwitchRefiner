@@ -830,6 +830,12 @@ def jobs(query: dict) -> tuple:
     return 200, {"ok": True, "jobs": mc_plus_jobs.for_thread(key), "busy": mc_plus_jobs.busy(key)}
 
 
+def _thread_of(body) -> str:
+    """The thread whose card was pressed, as a page names it, or ``""``."""
+    thread = (body or {}).get("thread") if isinstance(body, dict) else ""
+    return thread.strip()[:120] if isinstance(thread, str) else ""
+
+
 def job_action(job_id: str, action: str, body: dict) -> tuple:
     import mc_plus_jobs
 
@@ -844,9 +850,9 @@ def job_action(job_id: str, action: str, body: dict) -> tuple:
         elif action == "cancel":
             found = mc_plus_jobs.cancel(job_id)
         elif action == "reroll":
-            found = mc_plus_jobs.again(job_id, reroll=True)
+            found = mc_plus_jobs.again(job_id, reroll=True, thread=_thread_of(body))
         else:
-            found = mc_plus_jobs.again(job_id)
+            found = mc_plus_jobs.again(job_id, thread=_thread_of(body))
     except mc_plus_jobs.Refused as said:
         return _error(str(said), 409, "refused")
     return 200, {"ok": True, "job": found}

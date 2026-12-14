@@ -2180,7 +2180,10 @@
         const store = this.store();
         const kind = ref && ref.kind === "video" ? "video" : "image";
         const number = Number(ref && ref.number) || 0;
-        const word = mediaWord({kind, number});
+        // `thread`: another thread's, held in the Gallery, attached by reference.
+        const thread = String((ref && ref.thread) || "");
+        const word = thread ? String((ref && ref.word) || (kind === "video" ? "That video" : "That picture"))
+            : mediaWord({kind, number});
         if (!store || typeof store.addAttachment !== "function" || typeof store.draft !== "function"
             || !this.view) {
             this.tell("Nothing can be attached here.", "warn");
@@ -2188,7 +2191,8 @@
         }
         const key = draftKeyOf(this.view);
         const held = attachedTo(store.draft(key)).filter((one) => one.state !== "failed");
-        const same = held.find((one) => one.ref && one.ref.kind === kind && Number(one.ref.number) === number);
+        const same = held.find((one) => one.ref && one.ref.kind === kind && Number(one.ref.number) === number
+                                   && String(one.ref.thread || "") === thread);
         if (same) {
             store.removeAttachment(same.localId, key);
             this.markAttached();
@@ -2207,7 +2211,8 @@
         }
         const kept = made && typeof made === "object" && String(made.prompt || "").trim()
             ? {macro: String(made.macro || ""), prompt: String(made.prompt)} : null;
-        if (!store.addAttachment({localId: newId(), state: "ready", ref: {kind, number},
+        if (!store.addAttachment({localId: newId(), state: "ready",
+                                  ref: thread ? {kind, number, thread} : {kind, number},
                                   kind: kind === "video" ? "video" : "", name: word,
                                   preview: media ? thumbOf(media) : "", made: kept}, key)) {
             this.tell(TOO_MANY_PICTURES, "info");
@@ -2220,7 +2225,7 @@
 
     /** Every one attached marked wherever this place draws it, and nothing else. */
     Cards.prototype.markAttached = function () {
-        const wanted = new Set(this.attachedRefs().map((ref) =>
+        const wanted = new Set(this.attachedRefs().filter((ref) => !ref.thread).map((ref) =>
             (ref.kind === "video" ? "video." : "image.") + (Number(ref.number) || 0)));
         this.drawnCards.forEach((entry) => {
             const card = entry && entry.node;
@@ -4050,6 +4055,10 @@
             const draft = String(job.prompt || job.draft || "");
             if (typeof typed === "string" && typed.trim() && typed !== draft) body.prompt = typed;
         }
+        // Again and Re-roll run in the thread whose card was pressed: a branch shows the
+        // cards of the replies it copied, and what they make again is the branch's.
+        if ((action === "again" || action === "reroll") && this.view && this.view.selection
+            && this.view.selection.thread) body.thread = String(this.view.selection.thread);
         const acts = card ? Array.prototype.slice.call(card.querySelectorAll("[data-job-act]")) : [];
         acts.forEach((node) => { node.disabled = true; });
         return api("/jobs/" + encodeURIComponent(id) + "/" + action, {json: body}).then((found) => {
@@ -7122,32 +7131,19 @@
         }
     }
 
-    // A file's ending by its type, for one the Gallery hands over (`galleryFile`).
-    const FILE_ENDINGS = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
-                          "image/gif": ".gif", "video/mp4": ".mp4", "video/webm": ".webm"};
-
-    /** A Gallery item's file as the room's store hands it over, named `base`. */
-    function galleryFile(url, base, store) {
-        return Promise.resolve(store.picture(url)).then((made) => fetch(made)).then((answer) => answer.blob())
-            .then((blob) => new File([blob], base + (FILE_ENDINGS[blob.type]
-                || (String(blob.type).indexOf("video/") === 0 ? ".mp4" : ".png")), {type: blob.type || ""}));
-    }
-
     /** What a hold in the Gallery's full view does to `item` of `group` (2026-12-13:
      *  "When i am looking at image / video full screen in the conversations+ gallery, i
      *  need a way of attaching that to my message. So lets make right click / long press
      *  touch screen / etc the trigger to attach that media quickly"). One of the thread
-     *  the room is on is attached by its number, as a hold on its card attaches it. A
-     *  number is its own thread's, so another thread's picture goes as its file, as the
-     *  paperclip's does, and its video to the trimmer, as a video file does -- the full
-     *  view left first, or the trimmer would show under it. A second hold takes off what
-     *  the first attached. A clip of yours from another thread, frames no browser plays,
-     *  is attached in its own thread. */
+     *  the room is on is attached by its number, as a hold on its card attaches it, and one
+     *  of another thread by its number and that thread's id: the server attaches the
+     *  file it keeps, so nothing is uploaded or kept twice (2026-12-14). A second hold
+     *  takes off what the first attached. */
     function galleryAttacher(item, group, room) {
         const kind = item.kind === "video" ? "video" : "image";
         const number = Number(item.number) || 0;
         const thread = String((group && group.thread_id) || "");
-        const base = String((group && group.title) || "Untitled thread") + " " + kind + "." + number;
+        const title = String((group && group.title) || "Untitled thread");
         const view = () => room.view || {};
         const here = () => {
             const about = view().conversation && view().conversation.conversation;
@@ -7155,55 +7151,26 @@
             return !!thread && thread === String((about && about.thread_id) || selection.thread || "");
         };
         const cards = () => (typeof room.plusCards === "function" ? room.plusCards() : room.cards) || null;
-        // Another thread's picture, once handed over: the upload of its name in the draft.
-        const uploaded = () => {
-            const into = room.store();
-            if (!into || typeof into.draft !== "function") return null;
-            return attachedTo(into.draft(draftKeyOf(view()))).find((one) => !one.ref && one.state !== "failed"
-                && String(one.name || "").indexOf(base + ".") === 0) || null;
-        };
+        // Another thread's is attached by reference to that thread (2026-12-14: "it
+        // should be stored on my host machine, So it should be recallable by any thread
+        // that needs that content"): the server attaches the file it keeps, once on disk.
+        const ref = () => (here() ? {kind, number}
+            : {kind, number, thread, word: (kind === "video" ? "A video" : "A picture") + " from " + title});
         return {
             get word() {
                 return here() ? mediaWord({kind, number}) : (kind === "video" ? "This video" : "This picture");
             },
             attach(viewer) {
                 const media = viewer && viewer.nodes ? viewer.nodes.media : null;
-                if (here()) {
-                    const found = cards();
-                    return found && number ? found.attach({kind, number}, media, null) : "";
-                }
-                const shell = NS.shell;
-                const into = room.store();
-                if (!shell || typeof shell.pickFiles !== "function" || !into) return "";
-                if (kind === "video" && !item.playable) {
-                    if (viewer) viewer.say("A clip of yours is attached in its own thread: Open thread, then hold it there");
-                    return "";
-                }
-                const held = kind === "image" ? uploaded() : null;
-                if (held) {
-                    if (typeof shell.dropAttachment === "function") {
-                        shell.dropAttachment(draftKeyOf(view()), into, held.localId);
-                    }
-                    return "taken off";
-                }
-                galleryFile(item.url, base, into).then((file) => {
-                    if (kind === "video" && viewer && !viewer.closed) viewer.close();
-                    shell.pickFiles([file], into, (words, how) => room.tell(words, how));
-                    if (viewer && !viewer.closed) viewer.paint();
-                }, () => {
-                    if (viewer && !viewer.closed) viewer.say("It could not be attached");
-                    room.tell("That " + (kind === "video" ? "video" : "picture")
-                              + " from the Gallery could not be attached.", "warn");
-                });
-                return kind === "video" ? "" : "attached";
+                const found = cards();
+                return found && number ? found.attach(ref(), media, null) : "";
             },
             attached() {
-                if (here()) {
-                    const found = cards();
-                    return !!found && found.attachedRefs().some((one) => one.kind === kind
-                                                                && Number(one.number) === number);
-                }
-                return !!uploaded();
+                const found = cards();
+                const other = here() ? "" : thread;
+                return !!found && found.attachedRefs().some((one) => one.kind === kind
+                                                            && Number(one.number) === number
+                                                            && String(one.thread || "") === other);
             },
         };
     }

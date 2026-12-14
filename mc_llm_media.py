@@ -479,6 +479,11 @@ class Found:
     """The record the number was first given to (a macro's output), which the kept
     picture or clip shares its number with."""
     meta: dict | None = field(default=None)
+    source: object = None
+    """The thread it is from when that is another thread of the character's (a hold in
+    the Gallery): its number is that thread's, and it is numbered in this one as the
+    message is kept, its macro's output given the same number there."""
+    source_number: int = 0
 
     @property
     def video(self) -> bool:
@@ -589,6 +594,13 @@ def keep(found: Found, key, character: str) -> str:
         record = mc_llm_attachments.store(found.picture, character)
     elif found.clip is not None:
         record = mc_llm_video.keep(found.clip, character)
+    if found.source is not None and found.alias and record:
+        # From another thread: numbered here, and the output it was kept from shares
+        # the number, so it is one picture or video wherever it is listed.
+        numbered = (mc_plus.number_videos if found.video else mc_plus.number_pictures)(key, [record])
+        if numbered.get(record):
+            mc_plus.alias(key, VIDEO if found.video else IMAGE, found.alias, numbered[record])
+        return record
     if (found.picture is not None or found.clip is not None) and found.number:
         # Number 0 is a picture or video new to the thread (an object, mc_plus_objects),
         # numbered as the message is kept, never an alias.
@@ -611,7 +623,7 @@ def let_go(found: Found | None) -> None:
 # ------------------------------------------------------------- the list --
 
 
-def listing(key, most: int = MOST_LISTED) -> list:
+def listing(key, most: int = MOST_LISTED, identities: bool = False) -> list:
     """The thread's pictures and videos as the page lists them, newest first:
     ``{name, kind, number, label, thumb, seconds, span, tokens, described, cut, url,
     tile, playable}``, at most ``most``.
@@ -696,6 +708,19 @@ def listing(key, most: int = MOST_LISTED) -> list:
             if url:
                 made.update(url=url, tile=small, playable=kind == VIDEO)
     shown = sorted(items.values(), key=lambda item: (-item["order"], -item["number"]))
+    if identities:
+        # What each one is on disk, whichever thread lists it: what a macro made by its
+        # output, a picture or video of yours by its kept file -- one file, however many
+        # threads (a branch's copies) list it (:func:`gallery`).
+        recorded = {IMAGE: {}, VIDEO: {}}
+        for kind, numbers in ((IMAGE, pictures), (VIDEO, videos)):
+            for record, number in numbers.items():
+                recorded[kind].setdefault(int(number or 0), []).append(str(record))
+        prefix = mc_plus_jobs.OUTPUT_PREFIX
+        for item in shown:
+            records = sorted(recorded[item["kind"]].get(item["number"]) or [])
+            made = [record for record in records if record.startswith(prefix)]
+            item["same"] = (made or records or [f"{key.thread_id}/{item['name']}"])[0]
     for item in shown:
         item.pop("order", None)
         if not item["label"]:
@@ -720,18 +745,38 @@ def gallery(character) -> list:
 
     character = str(character or "").strip()
     mine = set(mc_plus.threads_of(character))
-    groups = []
+    listed = []
     for thread in service.threads(character):
         thread_id = str(thread.get("thread_id") or "")
         if thread_id not in mine:
             continue
         try:
             items = listing(store_module.Key(character=character, thread_id=thread_id),
-                            most=GALLERY_MOST)
+                            most=GALLERY_MOST, identities=True)
         except Exception:
             logger.debug("Model Chain: a thread's pictures could not be listed for the gallery",
                          exc_info=True)
             continue
+        listed.append((thread, thread_id, items))
+    # Each picture or video once (2026-12-14: "When I look into Gallery, I see the same
+    # media over and over"): a branch copies the messages and replies before it, so what
+    # they carry is listed by the thread it first came in -- the oldest, a thread's id
+    # being the time it was made -- and by none after.
+    seen = set()
+    kept = {}
+    for thread, thread_id, items in sorted(listed, key=lambda entry: entry[1]):
+        mine_now = []
+        for item in items:
+            same = item.pop("same", "")
+            if same and same in seen:
+                continue
+            if same:
+                seen.add(same)
+            mine_now.append(item)
+        kept[thread_id] = mine_now
+    groups = []
+    for thread, thread_id, _ in listed:
+        items = kept.get(thread_id) or []
         if items:
             groups.append({"thread_id": thread_id, "title": str(thread.get("title") or ""),
                            "updated": thread.get("updated") or 0, "items": items[::-1]})
@@ -744,7 +789,7 @@ def _replies_of(conversation) -> dict:
     try:
         import mc_plus
 
-        kept = mc_plus.kept_jobs(conversation)
+        kept = mc_plus.reply_jobs(conversation)
     except Exception:
         return {}
     if not kept:

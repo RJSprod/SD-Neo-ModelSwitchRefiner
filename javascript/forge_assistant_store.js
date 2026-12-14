@@ -1916,8 +1916,11 @@
         const held = ready.filter((one) => !one.token);
         if (uploads.length === 1) envelope.payload.attachment_token = uploads[0].token;
         else if (uploads.length > 1) envelope.payload.attachment_tokens = uploads.map((one) => one.token);
-        const numbers = held.map((one) => ({kind: one.ref.kind === "video" ? "video" : "image",
-                                           number: Number(one.ref.number)}));
+        // One of another thread's, held in the Gallery, names that thread: the server
+        // attaches its own kept file, never a second upload of it.
+        const numbers = held.map((one) => Object.assign(
+            {kind: one.ref.kind === "video" ? "video" : "image", number: Number(one.ref.number)},
+            one.ref.thread ? {thread: String(one.ref.thread)} : {}));
         if (numbers.length === 1) envelope.payload.media = numbers[0];
         else if (numbers.length > 1) envelope.payload.media = numbers;
         const latched = {operationId: envelope.operation_id, key,

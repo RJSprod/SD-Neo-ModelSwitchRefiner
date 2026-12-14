@@ -43,6 +43,7 @@ import json
 import logging
 import re
 import threading
+import time
 from pathlib import Path
 
 logger = logging.getLogger("model_chain")
@@ -1960,6 +1961,158 @@ def kept_jobs(conversation) -> dict:
         if isinstance(found, dict) else {}
 
 
+_INHERITED_SECONDS = 10.0
+_inherited: dict = {}
+_inherited_lock = threading.Lock()
+
+
+def _jobs_elsewhere(character: str, skip: str) -> dict:
+    """``{reply digest: [job ids]}`` kept by every other conversation of ``character``:
+    where a branch made before 2026-12-14, which did not carry its replies' jobs, finds
+    the cards of the replies it copied. Read at most once every ten seconds a character.
+    Never raises."""
+    now = time.monotonic()
+    with _inherited_lock:
+        held = _inherited.get(character)
+        if held and now - held[0] < _INHERITED_SECONDS:
+            found = held[1]
+        else:
+            found = None
+    if found is None:
+        found = {}
+        try:
+            import mc_llm_conversation_service as service
+            import mc_llm_conversation_store as store_module
+
+            for thread in service.chats().listing(character):
+                try:
+                    conversation, _ = store_module.read(
+                        service.chats(), store_module.Key(character=character,
+                                                          thread_id=thread.identifier))
+                except Exception:
+                    continue
+                for digest_of, ids in kept_jobs(conversation).items():
+                    found.setdefault(digest_of, {}).setdefault(thread.identifier, list(ids))
+        except Exception:
+            logger.debug("Model Chain: could not read where a reply's jobs are kept", exc_info=True)
+        with _inherited_lock:
+            _inherited[character] = (now, found)
+    merged = {}
+    for digest_of, by_thread in found.items():
+        for thread_id, ids in by_thread.items():
+            if thread_id == skip:
+                continue
+            kept = merged.setdefault(digest_of, [])
+            kept.extend(item for item in ids if item not in kept)
+    return merged
+
+
+def keepers(character: str, skip: str, shown=None) -> dict:
+    """``{job id: thread id}``: a thread other than ``skip`` whose replies show each job --
+    those it keeps, and for a reply of its that keeps none, those ``shown`` (what
+    ``skip``'s replies showed, read before it was deleted) has for the same reply: a
+    branch made before 2026-12-14 copied its replies without their jobs. For a thread
+    deleted: what its jobs made stays while another thread still shows it. Never raises."""
+    shown = {str(key): [str(item) for item in value] for key, value in (shown or {}).items()
+             if isinstance(value, list)}
+    found = {}
+    try:
+        import mc_llm_conversation_service as service
+        import mc_llm_conversation_store as store_module
+
+        for thread in service.chats().listing(character):
+            if thread.identifier == skip:
+                continue
+            try:
+                conversation, _ = store_module.read(
+                    service.chats(), store_module.Key(character=character,
+                                                      thread_id=thread.identifier))
+            except Exception:
+                continue
+            own = kept_jobs(conversation)
+            for ids in own.values():
+                for item in ids:
+                    found.setdefault(item, thread.identifier)
+            for message in getattr(conversation, "messages", None) or ():
+                if getattr(message, "role", "") != "assistant":
+                    continue
+                for version in getattr(message, "versions", None) or ():
+                    if digest(version) in own:
+                        continue
+                    for item in shown.get(digest(version)) or ():
+                        found.setdefault(item, thread.identifier)
+    except Exception:
+        logger.debug("Model Chain: could not read which threads show a thread's jobs", exc_info=True)
+    forget_inherited()
+    return found
+
+
+def forget_inherited() -> None:
+    """Read every conversation's kept jobs afresh next time (a write moved them)."""
+    with _inherited_lock:
+        _inherited.clear()
+
+
+def reply_jobs(conversation) -> dict:
+    """``{reply digest: [job ids]}`` for every reply of ``conversation``: those it keeps,
+    and for a reply it keeps none for, those another conversation of its character keeps
+    for the same reply -- a branch copies its replies, and one made before 2026-12-14
+    copied them without their cards (2026-12-14: "when I load a thread on a different
+    browser or start a new thread in the same session, not all of the media loads").
+    Never raises."""
+    found = kept_jobs(conversation)
+    try:
+        # Only a reply that calls a macro and keeps no jobs is looked for elsewhere:
+        # every other reading costs nothing.
+        missing = set()
+        for message in getattr(conversation, "messages", None) or ():
+            if getattr(message, "role", "") != "assistant":
+                continue
+            for version in getattr(message, "versions", None) or ():
+                if digest(version) not in found and "<" in str(version or "") and calls(version):
+                    missing.add(digest(version))
+        if not missing:
+            return found
+        character = str(getattr(conversation, "character", "") or "")
+        if not character:
+            return found
+        elsewhere = _jobs_elsewhere(character, str(getattr(conversation, "identifier", "") or ""))
+        for item in missing:
+            if elsewhere.get(item):
+                found[item] = list(elsewhere[item])
+    except Exception:
+        logger.debug("Model Chain: could not read a branch's cards", exc_info=True)
+    return found
+
+
+def carry_replies(source, target) -> None:
+    """A branch keeps the cards -- the jobs -- of the replies it copies, and why one made
+    nothing, so what its replies made shows in it as in the thread it came from."""
+    source_extra = getattr(source, "extra", None)
+    target_extra = getattr(target, "extra", None)
+    if not isinstance(source_extra, dict) or not isinstance(target_extra, dict):
+        return
+    live = _live(target)
+    jobs = {key: list(value) for key, value in reply_jobs(source).items() if key in live and value}
+    notes = {key: value for key, value in kept_notes(source).items() if key in live}
+    if jobs:
+        target_extra[JOBS_KEY] = jobs
+    if notes:
+        target_extra[NOTES_KEY] = notes
+
+
+def adopt_jobs(conversation) -> None:
+    """Keep with ``conversation`` the jobs its replies show from the thread it was
+    branched from (:func:`reply_jobs`), before a write adds to them: Again on a card a
+    branch copied adds its run beside the runs it shows."""
+    extra = getattr(conversation, "extra", None)
+    if not isinstance(extra, dict):
+        return
+    found = reply_jobs(conversation)
+    if found and found != kept_jobs(conversation):
+        extra[JOBS_KEY] = {key: list(value) for key, value in found.items() if value}
+
+
 def keep_jobs(conversation, text, job_ids, replace: str = "") -> None:
     """Keep ``job_ids`` with the reply ``text``, in the write that saves it; ``replace``
     is the reply's text before this write, whose jobs move with it. Drops what no
@@ -2022,7 +2175,7 @@ def with_jobs(views: list, conversation) -> None:
     """Each reply's jobs beside it (``plus_jobs``), for the page's cards, and why one
     made nothing when something was asked of it (``plus_note``). Never fails."""
     try:
-        found = kept_jobs(conversation)
+        found = reply_jobs(conversation)
         notes = kept_notes(conversation)
         if not found and not notes:
             return
