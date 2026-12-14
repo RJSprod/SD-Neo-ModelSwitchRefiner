@@ -453,6 +453,8 @@
         this.operations = new Map();     // operation id -> operation
         this.unread = new Map();         // conversationKey -> count
         this.pictures = new Map();       // picture address -> Promise of a blob URL
+        this.lettingGo = new Set();      // blob URLs let out of `pictures`, revoked once unshown
+        this.letGoTimer = null;
         this.listeners = new Set();
         // Who follows a thread this page wrote to -- LLM Studio's tab, pressed
         // by the shell (`onThreadMoved`) -- and the operations this page sent
@@ -2221,6 +2223,45 @@
     // How many pictures are kept, newest-used last. Past it the oldest blob URL
     // is let go; a bubble drawn again after that simply fetches it again.
     const PICTURES_KEPT = 48;
+    // How long a URL let go waits before it is looked for on the page.
+    const PICTURES_LET_GO_MS = 30000;
+
+    /** Every blob URL a picture, video or source on the page shows, or null when the
+     *  page cannot be read. */
+    function shownSources() {
+        if (typeof document === "undefined" || !document || typeof document.querySelectorAll !== "function") {
+            return null;
+        }
+        const found = new Set();
+        const seen = new Set();
+        const walk = (root) => {
+            if (!root || seen.has(root) || typeof root.querySelectorAll !== "function") return;
+            seen.add(root);
+            let all;
+            try {
+                all = root.querySelectorAll("*");
+            } catch (error) {
+                return;
+            }
+            Array.prototype.forEach.call(all, (node) => {
+                const tag = String(node.tagName || "").toUpperCase();
+                if (tag === "IMG" || tag === "VIDEO" || tag === "SOURCE") {
+                    const src = node.currentSrc || node.src || "";
+                    if (src) found.add(src);
+                    const attribute = typeof node.getAttribute === "function" ? node.getAttribute("src") : "";
+                    if (attribute) found.add(attribute);
+                }
+                if (node.shadowRoot) walk(node.shadowRoot);
+                if (tag === "IFRAME") {
+                    try {
+                        walk(node.contentDocument);
+                    } catch (error) { /* another origin's */ }
+                }
+            });
+        };
+        walk(document);
+        return found;
+    }
 
     Store.prototype.picture = function (address) {
         const key = String(address || "");
@@ -2251,13 +2292,47 @@
             const oldest = this.pictures.keys().next().value;
             const gone = this.pictures.get(oldest);
             this.pictures.delete(oldest);
-            gone.then((made) => {
-                try {
-                    URL.revokeObjectURL(made);
-                } catch (error) { /* already let go */ }
-            }, () => undefined);
+            // Not revoked at once: a thread drawn with more pictures than are kept asks
+            // for all of them in one go, and the first ones' URLs were revoked in the same
+            // moment their <img> was handed them, before the browser had read them -- so
+            // every picture past the 48 newest asked for said "Picture unavailable"
+            // (2026-12-14: a branch of a long thread showed none of its pictures). A URL
+            // let go is revoked once nothing on the page shows it.
+            gone.then((made) => this.letPictureGo(made), () => undefined);
         }
         return found;
+    };
+
+    /** A blob URL no longer kept, revoked by `sweepPictures` once nothing shows it. */
+    Store.prototype.letPictureGo = function (made) {
+        if (!/^blob:/.test(String(made || ""))) return;
+        this.lettingGo.add(made);
+        this.sweepPicturesLater();
+    };
+
+    /** Revoke every URL let go that no picture or video on the page -- in this
+     *  document, its shadow roots and its same-origin frames (the WanGP studio's
+     *  room) -- shows, and look again later for the rest. */
+    Store.prototype.sweepPictures = function () {
+        if (!this.lettingGo.size) return;
+        const shown = shownSources();
+        if (shown === null) return this.sweepPicturesLater();
+        Array.from(this.lettingGo).forEach((made) => {
+            if (shown.has(made)) return;
+            this.lettingGo.delete(made);
+            try {
+                URL.revokeObjectURL(made);
+            } catch (error) { /* already let go */ }
+        });
+        if (this.lettingGo.size) this.sweepPicturesLater();
+    };
+
+    Store.prototype.sweepPicturesLater = function () {
+        if (this.letGoTimer || typeof setTimeout !== "function") return;
+        this.letGoTimer = setTimeout(() => {
+            this.letGoTimer = null;
+            this.sweepPictures();
+        }, PICTURES_LET_GO_MS);
     };
 
     Store.prototype.resolveResult = function (operationId, decision) {

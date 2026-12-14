@@ -183,17 +183,51 @@ class TestAPictureOnAMessageShows:
         assert found == {"asked": 2, "made": "blob:picture-1"}
 
     def test_a_long_thread_lets_its_oldest_pictures_go(self):
+        """Let go, never revoked in the moment: the page sweeps them later."""
         found = run_both(PICTURES + """
             const store = new NS.Store();
             const all = [];
             for (let at = 0; at < 50; at += 1) all.push(store.picture("/p/" + at));
             Promise.all(all).then(settle).then(() => {
-                console.log(JSON.stringify({kept: store.pictures.size, revoked}));
+                const before = revoked.slice();
+                store.sweepPictures();
+                console.log(JSON.stringify({kept: store.pictures.size, before, revoked}));
             });
         """)
 
         assert found["kept"] == 48
+        assert found["before"] == []
         assert found["revoked"] == ["blob:picture-1", "blob:picture-2"]
+
+    def test_a_picture_shown_is_never_revoked_under_it(self):
+        """2026-12-14: a branch of a long thread drew "Picture unavailable" for every
+        picture past the 48 newest asked for -- their URLs were revoked in the moment
+        their <img> was handed them, before the browser read them."""
+        found = run_both(PICTURES + """
+            const store = new NS.Store();
+            const images = [];
+            const all = [];
+            for (let at = 0; at < 50; at += 1) {
+                const image = {tagName: "IMG", src: ""};
+                images.push(image);
+                all.push(store.picture("/p/" + at).then((made) => { image.src = made; }));
+            }
+            // In a shadow root, as the room draws them.
+            const host = {tagName: "DIV", shadowRoot: {querySelectorAll: () => images}};
+            document.querySelectorAll = () => [host];
+            Promise.all(all).then(settle).then(() => {
+                store.sweepPictures();
+                const shown = revoked.slice();
+                images.length = 0;
+                store.sweepPictures();
+                console.log(JSON.stringify({shown, after: revoked,
+                                            waiting: store.lettingGo.size}));
+            });
+        """)
+
+        assert found["shown"] == []
+        assert found["after"] == ["blob:picture-1", "blob:picture-2"]
+        assert found["waiting"] == 0
 
     def test_a_bubble_draws_its_picture_through_the_figure(self):
         found = run_both(PICTURES + """
