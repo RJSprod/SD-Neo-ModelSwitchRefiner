@@ -10,6 +10,9 @@ calls.
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+from mc_log_privacy import unmacro
+
 import types
 
 import pytest
@@ -260,7 +263,7 @@ class TestAReplyAsItIsSaved:
         settled, found, notes = mc_plus.settle(text)
         assert settled == wanted
         assert [(call["name"], call["prompt"]) for call in found] == [("moss.image", "A fox")]
-        assert notes == [f"a call of @moss.image {said} was written as asked"]
+        assert notes == [f"a call of @{TAG('moss.image')} {unmacro(said)} was written as asked"]
 
     @pytest.mark.parametrize("body", [
         '{"name": "moss.image", "arguments": {"prompt": "A fox in snow"}}',
@@ -273,7 +276,7 @@ class TestAReplyAsItIsSaved:
         settled, found, notes = mc_plus.settle(f"Here.\n<tool_call>{body}</tool_call>\nDone.")
         assert settled == 'Here.\n<macro name="moss.image">A fox in snow</macro>\nDone.'
         assert [(call["name"], call["prompt"]) for call in found] == [("moss.image", "A fox in snow")]
-        assert notes == ["a tool call of @moss.image was written as a macro call"]
+        assert notes == [f"a tool call of @{TAG('moss.image')} was written as a macro call"]
 
     def test_a_tool_call_naming_no_macro_is_left_as_it_is(self):
         text = '<tool_call>{"name": "search", "arguments": {"q": "x"}}</tool_call>'
@@ -286,7 +289,7 @@ class TestAReplyAsItIsSaved:
                                                words="a fox in snow")
         assert settled == 'Sure! Here is a fox.\n\n<macro name="moss.image">a fox in snow</macro>'
         assert [(call["name"], call.get("added")) for call in found] == [("moss.image", True)]
-        assert notes == ["the reply did not call @moss.image, which your message named; it was "
+        assert notes == [f"the reply did not call @{TAG('moss.image')}, which your message named; it was "
                          "called with your words as its draft"]
         # Called by the reply, it is not called again.
         text = '<macro name="moss.image">x</macro>'
@@ -306,7 +309,7 @@ class TestAReplyAsItIsSaved:
         text, found, notes = mc_plus.settle("Which picture?", mentioned=["moss.edit"],
                                             words="darker")
         assert (text, found) == ("Which picture?", [])
-        assert notes == ["the reply did not call @moss.edit, which your message named; it needs "
+        assert notes == [f"the reply did not call @{TAG('moss.edit')}, which your message named; it needs "
                          "a picture and your message carries none, so nothing ran"]
         text, found, _ = mc_plus.settle("Okay.", mentioned=["moss.edit", "ltx.go"], words="darker",
                                         picture="@image.4")
@@ -321,7 +324,7 @@ class TestAReplyAsItIsSaved:
                                                words="a fox in snow")
         assert settled == 'A fox, coming up!\n\n<macro name="moss.image">a fox in snow</macro>'
         assert [(call["name"], call.get("added")) for call in found] == [("moss.image", True)]
-        assert notes == ["the reply did not call @moss.image, which the thread pins; it was "
+        assert notes == [f"the reply did not call @{TAG('moss.image')}, which the thread pins; it was "
                          "called with your words as its draft"]
         # Called by the reply, it is not called again.
         text = '<macro name="moss.image">x</macro>'
@@ -378,7 +381,7 @@ class TestAThreadMadeConversationPlus:
             assert mc_plus.state(key)["on"] is False
             assert mc_plus.adopt(key, "@moss a fox") is True
         assert mc_plus.state(key)["on"] is True
-        assert self.lines(caplog) == ["Conversation+ on for a thread: its message names @moss.image"]
+        assert self.lines(caplog) == [f"Conversation+ on for a thread: its message names @{TAG('moss.image')}"]
 
     def test_a_message_from_the_room_turns_it_on_unless_it_was_turned_off_by_hand(self, key):
         assert mc_plus.adopt(key, "hello", asked=True) is True
@@ -846,9 +849,9 @@ class TestACallsSettings:
         assert settled == 'Here: <macro name="krea.cat" seed="5">A fox</macro>'
         assert found[0]["settings"] == {"seed": "5"}
         assert found[0]["refused"] == {"steps": "20", "type": "image"}
-        assert notes == ["the call of @krea.cat set steps, which the macro does not let the model "
+        assert notes == [f"the call of @{TAG('krea.cat')} set steps, which the macro does not let the model "
                          "change: left out, it runs as the macro has it",
-                         "the call of @krea.cat had 1 word(s) that name no setting of its, left out"]
+                         f"the call of @{TAG('krea.cat')} had 1 word(s) that name no setting of its, left out"]
 
     def test_a_call_that_sets_only_what_it_may_is_left_as_written(self):
         macro("krea.cat", sheet=SHEET, editable=["seed"])

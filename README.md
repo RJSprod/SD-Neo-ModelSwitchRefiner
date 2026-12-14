@@ -5488,7 +5488,12 @@ of 64): it ran at 1024x768.*); WanGP's nearest is found as WanGP finds it, the
 nearest group of its list, then shape, then area. A size set by hand in the editor
 is refused with the nearest one the generator takes. A WanGP macro taken before
 the bridge said its sizes offers none until **Retake snapshot**, and runs at its
-own size ([docs/28 §49](docs/28-conversation-plus.md)).
+own size ([docs/28 §49](docs/28-conversation-plus.md)). A Forge macro snapshotted with
+Hires fix's **Resize width to** and **Resize height to** set keeps its hires pass in the
+run's shape: at another size both are the new shape at the area the snapshot's hires pass
+reached (2026-12-14: "it looks like it was a widescreen image crammed into a portrait" --
+Forge Neo upscales to exactly those two sides, with no crop, so a widescreen first pass
+was squeezed into the snapshot's portrait).
 
 **Seeds** (2026-12-12: "also, let the model choose to fix the seed"; "lets give llm
 the ability to fix or set a seed instead if random"). Every run's seed is drawn by
@@ -7060,6 +7065,17 @@ saved says what happened without naming it. Models and LoRAs are still named
 as Forge names them, because a log that cannot say which model was loaded
 explains nothing; presets, profiles, layouts and characters are named, being
 choices from a list.
+
+Conversation+'s macros are not named: their names are yours. A log line says
+`@macro-3f2a` where it would have said the macro, the same tag for the same macro
+until Forge starts again and another after, so the lines about one macro can be
+followed without saying which it is; a macro of a picture's or file's settings is
+`@object.info`. The filter every line goes through puts the tag in place of any
+macro's name a line carries, so a line written later cannot name one either. And
+every Forge run of a macro says what it will make before it starts -- *runs at
+first pass 1344x768, Hires fix to 832x1024 -- another shape, which Forge squeezes
+the picture into* -- with a line of its own when a run of another size moves Hires
+fix's resize to its shape.
 
 A filter on the extension's logger holds the rule for anything a future line
 might carry anyway: an absolute path that reaches a line, its arguments or a

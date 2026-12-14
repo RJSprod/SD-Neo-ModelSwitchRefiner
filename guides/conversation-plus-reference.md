@@ -302,6 +302,7 @@ A macro has two tables of sizes: the sizes its generator allows, and the recomme
 - **Recommended**: what the model is told.
   - A Forge macro: nine shapes -- 1:1, 4:3, 3:4, 3:2, 2:3, 16:9, 9:16, 21:9 and 9:21 -- at 1, 1.5 and 2 megapixels, a megapixel being 1024 × 1024, each side put on the sliders' steps. Two shapes that land on one size are one row. At Forge's own steps, 1 MP gives 1024×1024 for 1:1 and 1344×768 for 16:9: 27 sizes.
   - A WanGP macro: the sizes WanGP itself recommends for the model, grouped and named as WanGP does, such as 720p and 480p.
+- A Forge macro snapshotted with Hires fix's Resize width to and Resize height to set upscales a run of another size to that run's shape, at the area the snapshot's hires pass reached. Forge upscales to exactly those two sides, so without this a widescreen run of a portrait macro was squeezed into the portrait.
 - Untick a size in **Sizes it may choose** to keep the model off it. With none ticked, the size is the macro's, as with **Size** unticked under **Settings**.
 - The model is told the ticked sizes by area, such as "1 MP: 1024x1024 (1:1), 1152x896 (4:3), …". It writes one in its call: `<macro name="krea.portrait" size="1344x768">a fox</macro>`.
 - It picks by what you ask -- bigger or smaller, wider or taller, a shape such as 16:9 or portrait -- from the size it is at now. A message that asks about a size is told it, for that reply alone: a macro it names gives its own and its newest run's; else the newest picture's or video's, or each one the message names:

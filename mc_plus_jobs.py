@@ -2067,6 +2067,10 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
                               changes=changes, sheet=record.get("sheet"), seed=seed,
                               literals={"positive": "", "negative": ""} if layout else job.get("literals"),
                               batch=batch, layout=layout)
+        shape = forge.shape_words(tab, args)
+        if shape:
+            logger.info("Model Chain: Conversation+ macro @%s runs at %s", _logged(record.get("name")),
+                        shape)
     except forge.Stale as said:
         logger.info("Model Chain: Conversation+ macro @%s's snapshot does not hold Generate's own "
                     "settings; it is to be taken again", _logged(record.get("name")))

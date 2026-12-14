@@ -535,11 +535,14 @@ OBJECT_MACRO_PREFIX = "object.info."
 
 
 def logged(name) -> str:
-    """A macro's name as a log line carries it. A macro of an object's settings is named
-    by the user's file (``object.info.FILE``), and a log line names no file of the
-    user's: it is ``object.info`` alone."""
-    text = str(name or "")
-    return "object.info" if text.lower().startswith(OBJECT_MACRO_PREFIX) else text
+    """A macro as a log line names it: never by its name, which is the user's own
+    (2026-12-14: "we need to remove the real name of the macros out, that's leaking
+    PII"), but by a tag (``macro-3f2a``) that is the same for the same macro until Forge
+    starts again; a macro of an object's settings, named by the user's file, is
+    ``object.info`` alone (:func:`mc_log_privacy.macro_tag`)."""
+    import mc_log_privacy
+
+    return mc_log_privacy.macro_tag(name)
 
 
 _OBJECT_MACRO_NAME = re.compile(re.escape(OBJECT_MACRO_PREFIX) + r"[a-z0-9._-]*[a-z0-9_]",
@@ -551,7 +554,9 @@ _OBJECT_MACRO_NAME = re.compile(re.escape(OBJECT_MACRO_PREFIX) + r"[a-z0-9._-]*[
 def logged_words(text) -> str:
     """Words a log line repeats -- a card's error -- with every macro of an object's
     settings named as :func:`logged` names it: ``object.info``, never the file."""
-    return _OBJECT_MACRO_NAME.sub("object.info", str(text or ""))
+    import mc_log_privacy
+
+    return mc_log_privacy.unmacro(_OBJECT_MACRO_NAME.sub("object.info", str(text or "")))
 
 
 def mentions(text) -> list:

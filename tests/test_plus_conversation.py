@@ -7,6 +7,8 @@ The jobs' lanes are not started: what a reply makes is read off the jobs it left
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+
 import io
 
 import pytest
@@ -457,10 +459,10 @@ class TestANamedMacroRunsAnywhere:
                                                                 "a ginger cat on a mat")
         assert job["note"].startswith("The reply did not call it")
         assert self.lines(caplog) == [
-            "Conversation+ on for a thread: its message names @krea.cat",
-            "Conversation+: the reply did not call @krea.cat, which your message named; it was "
+            f"Conversation+ on for a thread: its message names @{TAG('krea.cat')}",
+            f"Conversation+: the reply did not call @{TAG('krea.cat')}, which your message named; it was "
             "called with your words as its draft",
-            "Conversation+ reply called @krea.cat (queued)"]
+            f"Conversation+ reply called @{TAG('krea.cat')} (queued)"]
 
     def test_a_call_written_as_a_tool_call_is_saved_as_asked(self, plus, monkeypatch, chats):
         macro("krea.cat")
@@ -494,9 +496,9 @@ class TestANamedMacroRunsAnywhere:
         assert job["changes"] == {}
         assert job["note"] == "@moss.image does not let the model change steps: it ran as the macro has it."
         assert self.lines(caplog)[-2:] == [
-            "Conversation+: the call of @moss.image set steps, which the macro does not let the "
+            f"Conversation+: the call of @{TAG('moss.image')} set steps, which the macro does not let the "
             "model change: left out, it runs as the macro has it",
-            "Conversation+ reply called @moss.image (queued)"]
+            f"Conversation+ reply called @{TAG('moss.image')} (queued)"]
 
     def test_a_reply_that_calls_nothing_says_so_in_the_log(self, plus, monkeypatch, caplog):
         import logging
@@ -565,9 +567,9 @@ class TestTheCheck:
             "Conversation+ reply called no macro",
             "Conversation+: the model is asked whether your message asked for something to "
             "be made",
-            "Conversation+: asked again, the model chose @moss.image; its call was added to "
+            f"Conversation+: asked again, the model chose @{TAG('moss.image')}; its call was added to "
             "the reply",
-            "Conversation+ reply called @moss.image (queued)"]
+            f"Conversation+ reply called @{TAG('moss.image')} (queued)"]
         assert (len(model.requests), len(model.checks)) == (1, 1)
 
     def test_under_ask_first_the_models_choice_waits_for_run(self, plus, monkeypatch):

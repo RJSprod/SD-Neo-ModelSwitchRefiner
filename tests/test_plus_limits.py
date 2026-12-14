@@ -15,6 +15,8 @@ stream are stand-ins.
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+
 import json
 import logging
 
@@ -201,7 +203,7 @@ class TestACallCutShortIsNeverRun:
         macro("krea.cat")
         _text, found, notes = mc_plus.settle(LAYOUT, cut=True)
         assert found[-1]["cut"] is True
-        assert ("the reply reached its length limit inside its call of @krea.cat, which was cut "
+        assert (f"the reply reached its length limit inside its call of @{TAG('krea.cat')}, which was cut "
                 "off and is not run") in notes
 
     def test_without_the_limit_an_open_call_is_read_as_before(self):

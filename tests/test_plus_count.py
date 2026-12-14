@@ -10,6 +10,8 @@ as ``test_plus_reroll`` has them.
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+
 import logging
 
 import mc_plus
@@ -116,8 +118,8 @@ class TestARepliesCount:
         with caplog.at_level(logging.INFO, logger="model_chain"):
             counted(plus, monkeypatch, count=4)
         lines = [record.getMessage().split(": ", 1)[1] for record in caplog.records
-                 if "reply called @krea.cat" in record.getMessage()]
-        assert lines == ["Conversation+ reply called @krea.cat "
+                 if f"reply called @{TAG('krea.cat')}" in record.getMessage()]
+        assert lines == [f"Conversation+ reply called @{TAG('krea.cat')} "
                          "(queued, 4 runs, each after the first with its prompt re-rolled)"]
 
 

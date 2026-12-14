@@ -11,6 +11,8 @@ as one range. The job runner's stand-ins are ``tests/test_plus_jobs.py``'s.
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+
 import json
 import logging
 
@@ -162,6 +164,9 @@ class TestAForgeRunMakesThemAll:
     def test_forge_is_handed_the_batch_and_every_picture_is_kept_numbered_in_a_row(self, key, monkeypatch,
                                                                                  data, caplog):
         forge = Forge(monkeypatch, pictures=pictures(6))
+        import mc_plus_forge
+
+        monkeypatch.setattr(mc_plus_forge, "shape_words", lambda tab, args: "first pass 832x1024, no Hires fix")
         macro("krea.cat")
         mc_plus.number_pictures(key, ["you.jpg"])
         mc_plus.set_state(key, batch_size=3, batch_count=2)
@@ -180,7 +185,9 @@ class TestAForgeRunMakesThemAll:
             with Image.open(data / jobs.OUTPUTS_DIRNAME / f"{found['id']}-{n}.png") as opened:
                 assert opened.info.get("parameters") == f"a cat\nSeed: {99 + n}"
         assert mc_plus.picture_record(key, 7) == f"plus:{found['id']}:6"
-        assert "Conversation+ macro @krea.cat makes 3 x 2 pictures" in lines(caplog)
+        assert f"Conversation+ macro @{TAG('krea.cat')} makes 3 x 2 pictures" in lines(caplog)
+        assert f"Conversation+ macro @{TAG('krea.cat')} runs at first pass 832x1024, no Hires fix" \
+            in lines(caplog)
         # Each keeps the seed its own infotext says; its result line says the pictures as
         # one range, and no seed (2026-12-12: a seed goes to the model only when asked).
         assert [output["seed"] for output in done["outputs"]] == list(range(100, 106))

@@ -19,6 +19,8 @@ model's view, and ``@NAME.update``. The conversation itself is
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+
 import json
 import logging
 import types
@@ -450,7 +452,7 @@ class TestThePlanAtSend:
         with caplog.at_level(logging.INFO, logger="model_chain"):
             loras.plan(key, "@forge.lora.realism", named_records=[record], networks=networks)
         line = " ".join(r.getMessage() for r in caplog.records)
-        assert "adds 1 LoRA(s) to @krea.photo" in line and "realism" not in line
+        assert f"adds 1 LoRA(s) to @{TAG('krea.photo')}" in line and "realism" not in line
 
 
 # --------------------------------------------------------------------------- #

@@ -14,6 +14,8 @@ runs them; a finished job is written into the job store by hand, its picture bes
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+
 import logging
 import time
 
@@ -244,7 +246,7 @@ class TestThePromptItWasMadeFrom:
             send(plus, "this", media={"kind": "image", "number": number})
         lines = [record.getMessage() for record in caplog.records]
         assert any(f"a message is sent with @image.{number}, attached to it" in line for line in lines)
-        assert any(f"@image.{number} goes with the prompt @krea.cat made it from" in line
+        assert any(f"@image.{number} goes with the prompt @{TAG('krea.cat')} made it from" in line
                    for line in lines)
         assert not any(PROMPT in line or "TRIGGERWORD" in line for line in lines)
 

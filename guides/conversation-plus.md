@@ -120,6 +120,7 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - Give numbers, like "1920x1080", for a size of your own.
 - A size its generator can't make runs at the nearest one it can. The card says so.
 - The card shows the size it made, like *1344×768 · 16:9 · seed 2210483*.
+- A macro whose Hires fix resizes to a set width and height upscales to the new shape.
 
 ## Seeds
 
