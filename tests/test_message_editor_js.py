@@ -365,6 +365,57 @@ class TestWhatDoneDoes:
                          "title": "Replace the message with these words",
                          "hint": "Enter is Done. Shift+Enter starts a new line."}
 
+    def test_a_second_way_to_finish_is_drawn_before_done_and_answers_with_its_own(self):
+        """2026-12-14: Conversation+'s Send here beside Branch and send."""
+        found = run_dialog("""
+            editor.open(request({doneLabel: "Branch and send", also: {label: "Send here",
+                title: "Delete what follows", done(text) { log.push(["also", text]); return {ok: true}; }}}));
+            const sheet = it().dialog.children[0];
+            const foot = sheet.children[sheet.children.length - 1];
+            const drawn = {hidden: c().also.hidden, label: c().also.textContent, title: c().also.title,
+                before: foot.children.indexOf(c().also) < foot.children.indexOf(c().done)};
+            c().text.value = "new words";
+            it().done(true).then(() => console.log(JSON.stringify({drawn, log, open: editor.isOpen()})));
+        """)
+
+        assert found["drawn"] == {"hidden": False, "label": "Send here",
+                                  "title": "Delete what follows", "before": True}
+        assert found["log"] == [["also", "new words"]]
+        assert found["open"] is False
+
+    def test_enter_stays_done_beside_a_second_way(self):
+        found = run_dialog("""
+            editor.open(request({also: {label: "Send here",
+                done(text) { log.push(["also", text]); return {ok: true}; }}}));
+            c().text.value = "words";
+            it().keyed({key: "Enter", preventDefault() {}});
+            settle().then(() => console.log(JSON.stringify(log)));
+        """)
+
+        assert found == [["done", "words"]]
+
+    def test_a_second_way_is_greyed_while_an_answer_is_on_its_way(self):
+        found = run_dialog("""
+            editor.open(request({done() { return new Promise(() => {}); },
+                                 also: {label: "Send here", done() { return {ok: true}; }}}));
+            it().done();
+            console.log(JSON.stringify({also: c().also.disabled, done: c().done.disabled}));
+        """)
+
+        assert found == {"also": True, "done": True}
+
+    def test_an_opener_without_a_second_way_has_none(self):
+        found = run_dialog("""
+            editor.open(request({also: {label: "Send here", done() { return {ok: true}; }}}));
+            editor.open(request());
+            console.log(JSON.stringify({hidden: c().also.hidden}));
+        """)
+
+        assert found == {"hidden": True}
+
+    def test_a_hidden_second_way_stays_hidden_whatever_a_theme_says(self):
+        assert "display: none !important" in rule(".mc-message-editor-also[hidden]")
+
     def test_a_hidden_warning_stays_hidden_whatever_a_theme_says(self):
         assert "display: none !important" in rule(".mc-message-editor-warning[hidden]")
 

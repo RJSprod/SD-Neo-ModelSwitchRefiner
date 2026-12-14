@@ -534,7 +534,10 @@ class TestTheJobs:
         macro("krea.cat")
         key = Key("Ada", "t1")
         mc_plus.set_state(key, on=True, ask_first=True)
-        (found,) = jobs.create(key, [{"name": "krea.cat", "prompt": "a cat", "inputs": {}}],
+        # The check's choice (mc_plus.check_question): its prompt is written again
+        # when it runs, and it waits for Run under Ask first.
+        (found,) = jobs.create(key, [{"name": "krea.cat", "prompt": "a cat", "inputs": {},
+                                      "checked": True}],
                                [jobs.new_id()], ask_first=True)
         return key, found
 

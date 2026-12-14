@@ -22,8 +22,10 @@ from test_llm_studio_sheet_taps_js import _launch  # noqa: E402
 from test_plus_page import FAKES, PAGE, ROOT, SCRIPTS, settle, tap  # noqa: E402
 
 EDITOR = ROOT / "javascript" / "mc_message_editor.js"
-WARNING = ("Editing makes a branch: a new thread with everything before this message, "
-           "your message with these words, and a new reply. This thread stays as it is.")
+# 2026-12-14: Send here beside Branch and send, each said before anything is sent.
+WARNING = ("Branch and send makes a new thread with everything before this message, "
+           "your new words and a new reply; this thread stays as it is. Send here keeps "
+           "this thread: the message after this one is deleted, and a new reply is written.")
 
 
 @pytest.fixture(scope="module")
@@ -61,6 +63,8 @@ def editor(page):
                 warning: warning.hidden ? null : warning.textContent,
                 text: dialog.querySelector('.mc-message-editor-text').value,
                 done: dialog.querySelector('.mc-message-editor-done').textContent,
+                also: dialog.querySelector('.mc-message-editor-also').hidden ? null
+                    : dialog.querySelector('.mc-message-editor-also').textContent,
                 hint: dialog.querySelector('.mc-message-editor-hint').textContent,
                 note: dialog.querySelector('.mc-message-editor-note').textContent};
     }""")
@@ -99,7 +103,8 @@ def test_edit_says_it_makes_a_branch_before_anything_is_sent(page):
     settle(page, 80)
     assert editor(page) == {
         "open": True, "heading": "Edit your message", "warning": WARNING, "text": "Make a cat.",
-        "done": "Branch and send", "hint": "Enter is Branch and send. Shift+Enter starts a new line.",
+        "done": "Branch and send", "also": "Send here",
+        "hint": "Enter is Branch and send. Shift+Enter starts a new line.",
         "note": ""}
     # Nothing is sent by opening it, and the message's actions are put away.
     assert sent(page) == []
@@ -123,6 +128,41 @@ def test_branch_and_send_sends_the_new_words_and_the_room_goes_to_the_branch(pag
         open: document.querySelector('dialog.mc-message-editor').open})""")
     assert found == {"moves": [["Ada", "t7"]], "line": "Your edited message, in a branch of its own.",
                      "on": "t7", "kept": "t7", "open": False}
+
+
+def test_send_here_sends_the_new_words_in_this_thread_and_the_room_stays(page):
+    """2026-12-14: "I don't want to always branch ... delete all the messages after and
+    resend the edited message in the same thread." """
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.mine")
+    settle(page, 80)
+    page.evaluate("$('.bubble.mine .actions .edit').click()")
+    settle(page, 80)
+    type_and_press(page, "  Make a dog.  ", "also")
+    settle(page, 200)
+    assert sent(page) == [["resend_from_user", {"index": 0},
+                           {"text": "Make a dog.", "in_place": True}]]
+    found = page.evaluate("""() => ({moves: calls.filter((c) => c[0] === 'select').length,
+        line: $('.status .line').textContent, on: $('.threads').value,
+        open: document.querySelector('dialog.mc-message-editor').open})""")
+    assert found == {"moves": 0, "line": "Your edited message, sent again in this thread.",
+                     "on": "t1", "open": False}
+
+
+def test_send_here_counts_the_messages_it_deletes(page):
+    page.evaluate("""() => {
+        fake.view.conversation.messages.push({index: 2, role: "user", text: "Bigger."},
+                                             {index: 3, role: "assistant", text: "Bigger it is."});
+    }""")
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    tap(page, ".bubble.mine")
+    settle(page, 80)
+    page.evaluate("$('.bubble.mine .actions .edit').click()")
+    settle(page, 80)
+    warning = editor(page)["warning"]
+    assert warning.endswith("the 3 messages after this one are deleted, and a new reply is written.")
 
 
 def test_an_edit_that_changes_nothing_or_leaves_nothing_is_refused_in_the_dialog(page):

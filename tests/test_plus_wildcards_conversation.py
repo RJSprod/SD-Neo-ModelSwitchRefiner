@@ -308,7 +308,8 @@ class TestTheRefinePass:
 
     def test_a_rerolled_prompt_of_the_refine_pass_reads_new_lines(self, plus, monkeypatch, warmed):
         macro("krea.cat")
-        Model(monkeypatch, reply='<macro name="krea.cat">a knight</macro>')
+        # A call with no words: the refine pass writes its prompt.
+        Model(monkeypatch, reply='<macro name="krea.cat"/>')
         send(plus, "draw a knight @wildcard.kangles")
         job_id = first_job(plus)
         with jobs._lock:

@@ -1853,7 +1853,18 @@ and Aa).
   reply's macros run again: a reply's jobs are kept by its words.
 - **A reply's versions** are turned by its ‹ › (`select_version`) without leaving its row.
 
-Checks: `tests/test_conversation_ops.py`'s `TestEditingYourMessageBranches`,
+- **Send here** (2026-12-14: "I don't want to always branch ... If i perform an edit, it
+  should give me option to start a new branch, or delete all the messages after and
+  resend the edited message in the same thread"): the editor's second way to finish
+  (`also` in `mc_message_editor.js`, drawn before Done; Enter stays Branch and send),
+  its note counting the messages it deletes. Pressed, `resend_from_user` goes with `text`
+  and `in_place`, and the server, in one write against the revision on screen, deletes
+  every message after this one, gives it the new words as its one version and appends
+  the reply (`_edited_in_place`); the thread's window is told what went
+  (`mc_llm_window.removed`). The room stays on the thread.
+
+Checks: `tests/test_conversation_ops.py`'s `TestEditingYourMessageBranches` and
+`TestEditingYourMessageInItsThread`,
 `tests/test_plus_conversation.py`, `tests/test_message_editor_js.py` and
 `tests/test_plus_edit_retry_page.py`.
 

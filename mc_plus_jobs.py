@@ -415,7 +415,7 @@ def _in_count(job: dict, state_in) -> list:
 
 def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
            given: str = "", runs=None, wildcards=None, bbox: bool = False,
-           loras=None) -> list:
+           loras=None, pictures=()) -> list:
     """Jobs for the calls a saved reply makes; ``ids`` are the ones kept with it, and
     ``runs`` (:func:`count_runs`) the runs of a call's count after its first.
 
@@ -432,11 +432,15 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     written, which has a macro that takes a layout run one (:mod:`mc_plus_layout`).
     ``loras``: what the thread's ``@forge.lora`` add to each macro when the reply was
     written (:func:`mc_plus_loras.layer`), ``{macro_id: [{name, file, weight}]}``: a
-    Forge job keeps its macro's, which every run of it uses over the macro's own."""
+    Forge job keeps its macro's, which every run of it uses over the macro's own.
+    ``pictures``: the pictures the message the reply answers carried, ``@image.N`` each,
+    first to last: an edit is given one of these, whatever else its call names
+    (:func:`_only_your_pictures`)."""
     import mc_plus
     import mc_plus_macros as macros
 
     _load()
+    pictures = [str(ref) for ref in pictures or () if str(ref or "").strip()]
     wildcards = [dict(entry) for entry in (wildcards or []) if isinstance(entry, dict)]
     wildcards = wildcards[:mc_plus.MAX_WILDCARDS]
     now = time.time()
@@ -519,7 +523,19 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
                 # the model. It should just be passed on to the temporary macro").
                 job["prompt"] = own
             else:
-                job["refine"] = chosen or bool(call.get("added")) or not job["draft"].strip()
+                # A call that carries the prompt the reply wrote runs it as written, the
+                # model's choice or yours: one reply's calls run back to back, with no pass
+                # of the model before each (2026-12-14: "the LLM create all the prompts and
+                # I expect the queue of 3 to run back to back with no delay because the
+                # prompt exist"). The refine pass is for a call with no words of its own,
+                # one the reply did not make (your words its draft), and one the check
+                # chose, whose prompt came from a one-line answer -- and a call that
+                # should be a layout (the thread's BBox on, a macro that takes one) but is
+                # words: the layout's form is in the macro's guide, which a reply that
+                # chose the macro itself never had.
+                job["refine"] = (bool(call.get("added")) or bool(call.get("checked"))
+                                 or not job["draft"].strip()
+                                 or _layout_to_write(job, record))
             # Where its prompt is written: the refine pass, or the reply's own call --
             # where a re-roll writes it again (:func:`again`).
             job["wrote"] = WROTE_FIXED if job["fixed"] else (WROTE_REFINE if job["refine"] else WROTE_REPLY)
@@ -537,6 +553,7 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
                                                            **(call.get("settings") or {})})
             if said:
                 job["note"] = " ".join(part for part in [job["note"]] + said[:3] if part)
+            _only_your_pictures(job, record, pictures)
             if ask_first and chosen:
                 # The model chose it: under Ask first nothing it chose runs until you
                 # press Run, a fixed prompt included.
@@ -967,6 +984,36 @@ def _next(lane: str) -> dict | None:
             _save_locked()
             return job
     return None
+
+
+def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
+    """An edit's picture is one your message carried: a call that names another -- the
+    newest picture a macro made, an earlier call's, or an ``@image.N`` your message did
+    not carry -- is given your message's first instead, so every edit of one reply edits
+    the picture you gave it, however many it makes (2026-12-14: "only the image i
+    provided in the prompt should be input image for all 3 generations, because I am
+    requested 3 variants for the same input image"). A message with no picture changes
+    nothing: a call then edits what it names, as before."""
+    import mc_plus_macros as macros
+
+    if not pictures or job.get("state") == FAILED:
+        return
+    if record.get("kind") != macros.EDIT and not record.get("optional_picture"):
+        return
+    inputs = job.get("inputs") or {}
+    named = str(inputs.get("picture") or inputs.get("first") or "").strip()
+    yours = set(pictures)
+    if named.lower() in yours:
+        return
+    if not named and record.get("optional_picture"):
+        # A macro of an object's settings called with no picture makes one of words.
+        return
+    inputs = {slot: ref for slot, ref in inputs.items() if slot not in ("picture", "first")}
+    inputs["picture"] = pictures[0]
+    job["inputs"] = inputs
+    if named:
+        logger.info("Model Chain: Conversation+ job for @%s edits %s, the picture your message "
+                    "carried, where its call named %s", _logged(job["macro"]), pictures[0], named)
 
 
 def _blocked_by(job: dict) -> str:
@@ -1819,6 +1866,13 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
 
 
 # ------------------------------------------------------ wildcards and layouts --
+
+
+def _layout_to_write(job: dict, record: dict) -> bool:
+    """Whether ``job`` should run a layout and its draft is not one yet."""
+    import mc_plus_layout
+
+    return layout_for(job, record) and mc_plus_layout.read(job.get("draft") or "") is None
 
 
 def layout_for(job: dict, record: dict) -> bool:

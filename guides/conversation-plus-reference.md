@@ -508,7 +508,7 @@ A macro's guide is not in that list. It goes with your message only when the mes
 ENDING is ": your words were its draft." for a macro whose prompt the model writes, and a full stop alone for a fixed prompt.
 
 2. Ask first. With **Ask first** on, a macro the model chose itself waits on its card for **Run**. A macro you named, or the pinned one, runs at once.
-3. Plain words. Name no macro: "a fox in the snow, then make it wake up". The model chooses from your macros and calls as many as it needs, in order. A call it chose is a draft: before the run, the model writes the final prompt again by that macro's guide (the card says "Writing its prompt…").
+3. Plain words. Name no macro: "a fox in the snow, then make it wake up". The model chooses from your macros and calls as many as it needs, in order. Each call runs the prompt the reply wrote for it, so the calls run back to back.
 4. A fixed prompt, named. When every macro your message names has a fixed prompt, no reply is written. The calls run at once.
 5. Pin. **Pin** a macro on the bar. Every message that names no macro goes to it as if you had named it.
 
@@ -523,6 +523,7 @@ The model writes a call in its reply like this:
 - A video from a frame: `first="@image.3"`, and it may end on `last="@image.4"`.
 - A later call can use the picture an earlier call of the same reply made: `picture="@step.1"`.
 - `@output.last` is the newest picture a macro made in this conversation.
+- When your message carried a picture, every edit the reply calls edits it, whatever else the call names. "Three variants of this" makes three variants of your picture.
 - A ticked setting goes in the call: `<macro name="krea.portrait" steps="40">a fox</macro>`.
 - Calls written in other forms (other quotes, a call left open, a tool call) are read and saved in this form, so the model reads its own calls back the same way.
 - Every call in a reply runs, in the order written. There is no limit on the number of calls. A reply is bounded only by its reply tokens and by **Cancel**.
@@ -532,7 +533,7 @@ The model writes a call in its reply like this:
 
 ### The refine pass
 
-When the model chose a macro itself, its call's prompt is a draft. Before the run, the model is asked once more for the final prompt, with that macro's guide.
+A call the reply wrote with words runs them as written. The model writes the final prompt again by the macro's guide only for a call with no words, one the reply did not make, one the check chose, or words BBox needs as a layout ("Writing its prompt…").
 
 - It takes up to 300 seconds and 4,096 tokens.
 - If it fails, the draft runs as written, and the card says:
@@ -1332,13 +1333,17 @@ The room says where it went:
 
 > Deleted.
 
-### Edit makes a branch
+### Edit: a branch, or the same thread
 
-**Edit** on your message opens the editor titled **Edit your message**, with this note:
+**Edit** on your message opens the editor titled **Edit your message**, with a note that starts:
 
-> Editing makes a branch: a new thread with everything before this message, your message with these words, and a new reply. This thread stays as it is.
+> Branch and send makes a new thread with everything before this message, your new words and a new reply; this thread stays as it is.
 
-- **Branch and send** makes the branch: everything before the message, the message with its new words and its own pictures, and a new reply. The room goes there.
+- **Branch and send** makes the branch: everything before the message, the message with its new words and its own pictures, and a new reply. The room goes there. Enter is Branch and send.
+- **Send here** stays in this thread. Every message after yours is deleted, the note saying how many, and a new reply is written. The room says:
+
+> Your edited message, sent again in this thread.
+
 - **Cancel** keeps everything as it was.
 - An edit adding `@forge.lora` reads its LoRAs as a new message would.
 
@@ -1514,7 +1519,7 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 ### Threads
 
-- **Edit** makes a branch, and the calls of its new reply run there.
+- **Edit** with **Branch and send** makes a branch, and the calls of its new reply run there.
 - **Retry** runs the reply's macros again.
 - A branch keeps the thread's bar settings, its picture numbers and its macros of objects.
 

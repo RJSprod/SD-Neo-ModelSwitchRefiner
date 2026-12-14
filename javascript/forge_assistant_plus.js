@@ -196,9 +196,18 @@
         regenerate: "Written again in a branch of its own.",
         resend_from_user: "Your edited message, in a branch of its own.",
     };
-    // What an edit of your message does, said before it is done (2026-12-11).
-    const EDIT_WARNING = "Editing makes a branch: a new thread with everything before this message, "
-        + "your message with these words, and a new reply. This thread stays as it is.";
+    // What an edit of your message does, said before it is done (2026-12-11), and
+    // the choice to stay in the thread instead (2026-12-14: "I don't want to always
+    // branch ... delete all the messages after and resend the edited message in the
+    // same thread").
+    const EDIT_WARNING = "Branch and send makes a new thread with everything before this message, "
+        + "your new words and a new reply; this thread stays as it is.";
+    function stayWarning(after) {
+        return after > 0
+            ? " Send here keeps this thread: the " + (after === 1 ? "message" : after + " messages")
+              + " after this one " + (after === 1 ? "is" : "are") + " deleted, and a new reply is written."
+            : " Send here keeps this thread and writes a new reply.";
+    }
     // The room's text sizes, as its Aa keeps them (mc_text_size.js).
     const TEXT_SIZE_VIEW = "plus";
     const CLIP_PATH = "M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9";
@@ -5374,11 +5383,14 @@
         //    takes place in a new branch.") ------------------------------------------ //
 
         /** The message editor -- the one the Forge Assistant's panel opens -- on one of
-         *  your messages, saying first that it makes a branch. Branch and send makes it:
-         *  everything before the message, the message with its new words and its own
-         *  pictures, and a reply written to it; the room goes there. This thread stays
-         *  as it is. */
+         *  your messages, saying first what each choice does. Branch and send makes a
+         *  branch: everything before the message, the message with its new words and its
+         *  own pictures, and a reply written to it; the room goes there, and this thread
+         *  stays as it is. Send here keeps this thread: every message after this one is
+         *  deleted, the message given its new words, and a reply written after it. */
         Plus.prototype.editMessage = function (row) {
+            // Send here (2026-12-14): the same words sent in this thread, every
+            // message after this one deleted first.
             const editor = window.mcMessageEditor;
             if (!editor || typeof editor.open !== "function") {
                 this.tell("The message editor is not loaded. Reload the page to edit.", "warn");
@@ -5388,13 +5400,22 @@
             const character = String((view.selection && view.selection.character) || "");
             const thread = String((view.selection && view.selection.thread) || "");
             const before = String(row.text || "");
+            const messages = (view.conversation && view.conversation.messages) || [];
+            const after = Math.max(messages.length - row.index - 1, 0);
             this.opened = -1;
             if (this.view) this.render(this.view);
             editor.open({
                 title: "Edit your message",
-                warning: EDIT_WARNING,
+                warning: EDIT_WARNING + stayWarning(after),
                 doneLabel: "Branch and send",
                 doneTitle: "Make a branch with these words, and send them",
+                also: {
+                    label: "Send here",
+                    title: after > 0
+                        ? "Delete every message after this one, and send these words in this thread"
+                        : "Send these words in this thread",
+                    done: (text) => this.sendEdit(row, text, before, character, thread, true),
+                },
                 text: before,
                 placeholder: "Your message’s new words…",
                 picture: this.editPicture(row),
@@ -5404,10 +5425,11 @@
             return Promise.resolve(true);
         };
 
-        /** Branch and send: refused in the dialog, which stays open, when there is
-         *  nothing to send, nothing changed or the thread is no longer the one on
-         *  screen; else sent, and the room goes to the branch once it is made. */
-        Plus.prototype.sendEdit = function (row, text, before, character, thread) {
+        /** Branch and send, or Send here (`here`): refused in the dialog, which stays
+         *  open, when there is nothing to send, nothing changed or the thread is no
+         *  longer the one on screen; else sent -- and, for a branch, the room goes to
+         *  it once it is made. */
+        Plus.prototype.sendEdit = function (row, text, before, character, thread, here) {
             const words = String(text || "").trim();
             if (!words && !row.attachment) return {ok: false, message: "Your message needs words or a picture."};
             if (words === before.trim()) {
@@ -5416,7 +5438,8 @@
             const view = this.view || {};
             const now = String((view.selection && view.selection.thread) || "");
             if (!thread || now !== thread) return {ok: false, message: "That thread is not on screen any more."};
-            const envelope = this.envelopeFor("resend_from_user", row, {text: words});
+            const envelope = this.envelopeFor("resend_from_user", row,
+                here ? {text: words, in_place: true} : {text: words});
             const store = this.store();
             if (!envelope || !store) return {ok: false, message: "That thread is not on screen any more."};
             return Promise.resolve(store.send(envelope)).then((outcome) => {
@@ -5424,7 +5447,8 @@
                     return {ok: false, message: (outcome && outcome.error && outcome.error.message)
                         || "That could not be sent."};
                 }
-                this.arrived(outcome, "resend_from_user", {}, true, character, thread);
+                if (here) this.tell("Your edited message, sent again in this thread.", "info");
+                else this.arrived(outcome, "resend_from_user", {}, true, character, thread);
                 return {ok: true};
             }, (error) => ({ok: false, message: failure(error, "That could not be sent.")}));
         };

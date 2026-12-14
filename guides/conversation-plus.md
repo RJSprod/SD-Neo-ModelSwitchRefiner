@@ -138,10 +138,13 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 - **Just ask** in plain words: "a fox in the snow, then make it wake up". The
   model picks your macros and runs them in order, as many as you ask for.
+  Each runs the prompt the reply wrote, one straight after another.
 - **Pick the macro yourself:** type `@` and choose one: `@krea.portrait a fox`.
 - **A macro with a fixed prompt** runs straight away when you name it.
 - **An edit, or a video from a picture,** needs a picture: attach one, hold one,
   or name one (`@image.3`). See *Pictures and videos in your message*.
+- **Several edits of one picture:** every edit edits the picture your message
+  carried, never one made just before. Ask for three, get three of yours.
 
 ## The switches on the bar
 
@@ -394,9 +397,10 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - **Retry** writes the newest reply again, in its place. **‹ ›** under it turns
   between the old and the new. On an earlier reply, Retry makes a branch.
 - A reply written again runs its macros again.
-- **Edit** your message to change its words. A note says this makes a branch.
+- **Edit** your message to change its words. A note says what each choice does.
   **Branch and send** makes a new thread with your new words and a new reply.
-  The old thread stays as it is.
+  The old thread stays as it is. **Send here** keeps you in this thread. It deletes
+  every message after yours, then sends your new words.
 
 ## How your character writes
 

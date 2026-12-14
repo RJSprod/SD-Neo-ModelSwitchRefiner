@@ -5558,9 +5558,12 @@ list of your macros by kind, and how to call one. When nothing fits, the model
 says so and suggests Snapshot as macro; it never makes up a macro, and it asks
 for a picture a macro needs. A macro's **guide** (how its model wants to be
 prompted) is never in the system prompt, so editing a guide never breaks the
-cache. The guide goes with a message that names the macro or pins it, or
-reaches the model in a second, short question once it has picked the macro
-itself.
+cache. The guide goes with a message that names the macro or pins it. A call
+the reply wrote with words of its own runs those words as written, whichever
+macro it named, so the calls of one reply run back to back with no pass of the
+model between them (2026-12-14). The guide reaches the model in a second, short
+question only for a call with no words of its own, one the check chose, or
+plain words where the thread's BBox wants a layout.
 
 **Five ways, all at once:**
 - name a macro with `@`, and it runs -- with your words as its draft if the
@@ -5576,7 +5579,11 @@ itself.
 Forge's own queue and progress. WanGP's go into WanGP's queue through Mini Paint
 NEO, which must be updated to its Conversation+ half, with WanGP running. A
 picture never waits behind a video. The calls of one reply run in order, so
-"make a picture, then animate it" animates the picture that was made.
+"make a picture, then animate it" animates the picture that was made. An edit
+is the exception: when your message carried a picture, every edit its reply
+calls edits that picture, whatever the call names (`@output.last`, `@step.N`,
+or an `@image.N` the message did not carry), so "three variants of this" makes
+three variants of your picture, never a variant of a variant (2026-12-14).
 
 **Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
 loaded is the same, and the lora are the same values and strength, there should be no
@@ -5656,15 +5663,27 @@ it), **New thread**, **Copy**, **Delete** and **Delete from here**. The two dele
 ask for a second press within three seconds (*Delete 2? Press again*). Branch, and
 Continue on an earlier reply, open the new thread.
 
-**Edit makes a branch** (2026-12-11: "If I edit my message, then I should see a
+**Edit can make a branch** (2026-12-11: "If I edit my message, then I should see a
 pop-up or something that instructs me that this could cause a branch. And if I
 agree, then a branch is created and I arrive at that new branch. The old thread
 stays as is."). Edit opens the message editor with your words and, above them,
-*Editing makes a branch: a new thread with everything before this message, your
-message with these words, and a new reply. This thread stays as it is.* **Branch
-and send** makes that branch, sends your new words in it and takes you there;
+a note saying what each choice does. **Branch
+and send** makes a branch, sends your new words in it and takes you there;
 Cancel leaves everything as it was. Words left as they were, or no words and no
 picture, keep the editor open with the reason.
+
+**Or Send here, in the same thread** (2026-12-14: "I don't want to always branch ...
+If i perform an edit, it should give me option to start a new branch, or delete all
+the messages after and resend the edited message in the same thread"). Beside
+**Branch and send** the editor has **Send here**, and its note says what each does:
+*Branch and send makes a new thread with everything before this message, your new
+words and a new reply; this thread stays as it is. Send here keeps this thread: the 3
+messages after this one are deleted, and a new reply is written.* Send here deletes
+every message after yours, gives yours the new words as its one version and writes the
+reply after it, in one write against the revision on screen, so an edit made after the
+thread moved in another window deletes nothing. You stay in the thread; Enter is still
+Branch and send. The thread's context window keeps pointing at the messages left
+([docs/28 §30](docs/28-conversation-plus.md)).
 
 **Retry** writes a reply again. The newest is written again where it is, and the
 one it replaced is kept behind ‹ › under the reply (*1 / 2*); an earlier reply is

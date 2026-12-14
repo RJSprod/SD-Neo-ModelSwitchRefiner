@@ -121,7 +121,7 @@ class TestAsked:
 
     def test_one_the_refine_pass_wrote_is_asked_of_the_refine_pass_again(
             self, plus, monkeypatch, warmed):
-        job_id = ran(plus, monkeypatch, reply='<macro name="krea.cat">a cat</macro>',
+        job_id = ran(plus, monkeypatch, reply='<macro name="krea.cat"/>',  # no words: the refine pass writes them
                      text="draw me a cat")
         assert jobs.wrote(jobs._jobs[job_id]) == jobs.WROTE_REFINE
         writer = Writer(monkeypatch, pieces=("A ginger cat, 85mm",))
@@ -129,7 +129,7 @@ class TestAsked:
         (request,) = writer.requests
         assert request.messages[-1]["role"] == "user"
         assert request.messages[-2] == {"role": "assistant",
-                                        "content": '<macro name="krea.cat">a cat</macro>'}
+                                        "content": '<macro name="krea.cat"/>'}
         assert job["prompt"] == "A ginger cat, 85mm"
         assert forge.prepared[0]["prompt"] == "A ginger cat, 85mm"
 
@@ -158,7 +158,7 @@ class TestAsked:
         assert writer.requests[0].thinking == {}
 
     def test_the_refine_pass_thinks_as_the_thread_does(self, plus, monkeypatch, warmed):
-        job_id = ran(plus, monkeypatch, reply='<macro name="krea.cat">a cat</macro>',
+        job_id = ran(plus, monkeypatch, reply='<macro name="krea.cat"/>',  # no words: the refine pass writes them
                      text="draw me a cat")
         monkeypatch.setattr(ops, "_thinking_for", lambda state, *keys: (dict(self.THINKS), {}))
         writer = Writer(monkeypatch, pieces=("A ginger cat",))
@@ -167,7 +167,7 @@ class TestAsked:
 
     def test_the_reply_is_read_as_the_version_that_made_the_call(self, plus, monkeypatch,
                                                                 warmed):
-        job_id = ran(plus, monkeypatch, reply='<macro name="krea.cat">a cat</macro>',
+        job_id = ran(plus, monkeypatch, reply='<macro name="krea.cat"/>',  # no words: the refine pass writes them
                      text="draw me a cat")
         conversation = current(plus)
         conversation.messages[-1].add_version("Another answer, from Regenerate.")
@@ -178,7 +178,7 @@ class TestAsked:
         job, _ = rerolled(job_id, monkeypatch)
         (request,) = writer.requests
         assert request.messages[-2] == {"role": "assistant",
-                                        "content": '<macro name="krea.cat">a cat</macro>'}
+                                        "content": '<macro name="krea.cat"/>'}
         assert job["prompt"] == "A ginger cat"
 
     def test_what_was_said_after_the_reply_is_not_read(self, plus, monkeypatch, warmed):

@@ -286,6 +286,35 @@ class TestWhatAReplyLeaves:
         assert (job["state"], job["fixed"], job["prompt"]) == ("queued", True, "make it night")
         assert job["inputs"] == {"picture": "@image.1"} and job["given"] == "@image.1"
 
+    def test_three_edits_of_your_picture_run_as_written_and_all_edit_it(self, plus, monkeypatch):
+        # 2026-12-14: "I asked the model to create 3 images from one input image ... only
+        # the image i provided in the prompt should be input image for all 3 generations",
+        # and no pass of the model between them.
+        macro("krea.fokima", target="img2img", family="krea2", kind="edit")
+        Model(monkeypatch, reply=('<macro name="krea.fokima" picture="@image.1">in snow</macro>\n'
+                                  '<macro name="krea.fokima" picture="@output.last">at sea</macro>\n'
+                                  '<macro name="krea.fokima" picture="@step.2">in a city</macro>'))
+        send(plus, "three variants of this", attachment=png())
+        found = snapshot(plus)
+        ids = found["messages"][-1]["plus_jobs"]
+        jobs = [found["plus"]["jobs"][job_id] for job_id in ids]
+        assert [job["inputs"] for job in jobs] == [{"picture": "@image.1"}] * 3
+        assert [job["refine"] for job in jobs] == [False, False, False]
+        assert [job["draft"] for job in jobs] == ["in snow", "at sea", "in a city"]
+
+    def test_the_pictures_a_reply_answers_are_its_messages_first_to_last(self, plus):
+        from prompt_master.chat.history import Message
+
+        key = key_of(plus)
+        older = Message(role="user", image_path="kept/a.png")
+        mine = Message(role="user", image_path="kept/b.png")
+        mine.more_images = [{"path": "kept/c.png", "name": "c.png"}]
+        found = ops._your_pictures(key, [older, Message(role="assistant"), mine])
+        numbers = mc_plus.number_pictures(key, ["kept/b.png", "kept/c.png"])
+        assert found == ["@image.%d" % numbers["kept/b.png"], "@image.%d" % numbers["kept/c.png"]]
+        # A message with no picture of its own gives none, whatever came before it.
+        assert ops._your_pictures(key, [mine, Message(role="user")]) == []
+
     def test_a_reply_does_not_read_its_calls_aloud(self, plus, monkeypatch):
         heard = []
 

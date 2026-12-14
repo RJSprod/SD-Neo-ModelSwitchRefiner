@@ -263,8 +263,10 @@ class TestAPromptCutShortIsNeverRun:
 
     def made(self, plus, refine=True):
         record = macro("krea.cat")
+        # The check's choice: a draft the refine pass writes again before its run.
         (found,) = jobs.create(key_of(plus), [{"name": "krea.cat", "prompt": "a cat",
-                                                "inputs": {}, "fixed": False, "settings": {}}],
+                                                "inputs": {}, "fixed": False, "settings": {},
+                                                "checked": True}],
                                [jobs.new_id()])
         return record, jobs._jobs[found["id"]]
 

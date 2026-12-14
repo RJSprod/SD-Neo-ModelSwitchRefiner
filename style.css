@@ -9983,11 +9983,18 @@
 .mc-message-editor-foot {
     display: flex;
     flex: 0 0 auto;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 0.5em;
 }
 
-/* The two buttons are a finger tall: this is the one place in the edit
+/* A second way to finish (`also`: Conversation+'s Send here), shown only when
+   the opener asks for one, whatever a theme says of a button's display. */
+.mc-message-editor-also[hidden] {
+    display: none !important;
+}
+
+/* The buttons are a finger tall: this is the one place in the edit
    somebody has to hit something, and on a phone it is under a keyboard. */
 .mc-message-editor-action {
     min-height: 44px;
