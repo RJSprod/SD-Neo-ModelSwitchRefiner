@@ -5488,7 +5488,12 @@ of 64): it ran at 1024x768.*); WanGP's nearest is found as WanGP finds it, the
 nearest group of its list, then shape, then area. A size set by hand in the editor
 is refused with the nearest one the generator takes. A WanGP macro taken before
 the bridge said its sizes offers none until **Retake snapshot**, and runs at its
-own size ([docs/28 §49](docs/28-conversation-plus.md)).
+own size ([docs/28 §49](docs/28-conversation-plus.md)). A Forge macro snapshotted with
+Hires fix's **Resize width to** and **Resize height to** set keeps its hires pass in the
+run's shape: at another size both are the new shape at the area the snapshot's hires pass
+reached (2026-12-14: "it looks like it was a widescreen image crammed into a portrait" --
+Forge Neo upscales to exactly those two sides, with no crop, so a widescreen first pass
+was squeezed into the snapshot's portrait).
 
 **Seeds** (2026-12-12: "also, let the model choose to fix the seed"; "lets give llm
 the ability to fix or set a seed instead if random"). Every run's seed is drawn by

@@ -84,6 +84,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import math
 import re
 import secrets
 import threading
@@ -1529,8 +1530,13 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     put("n_iter", int(batch.get("count") or 1))
     put("batch_size", int(batch.get("size") or 1))
     if size:
+        was = (_held(args, place, "width"), _held(args, place, "height"))
         put("width", int(size["width"]))
         put("height", int(size["height"]))
+        hires = hires_for(args, place, was, (int(size["width"]), int(size["height"])))
+        if hires:
+            put("hr_resize_x", hires[0])
+            put("hr_resize_y", hires[1])
     at = place.get("override_settings_texts")
     boxed = args[at] if at is not None and 0 <= at < len(args) else []
     settled = {name: value for name, value in (options or {}).items()}
@@ -1571,6 +1577,49 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
         put("init_img", picture)
         put("selected_scale_tab", 0)
     return args
+
+
+def _held(args: list, place: dict, name: str):
+    at = place.get(name)
+    return args[at] if at is not None and 0 <= at < len(args) else None
+
+
+def _number(value) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def hires_for(args: list, place: dict, was: tuple, now: tuple) -> tuple | None:
+    """Hires fix's *Resize width to* and *height to* for a run at ``now`` of a snapshot
+    taken at ``was``, or None to leave them as the snapshot holds them.
+
+    Forge Neo upscales the first pass to exactly ``hr_resize_x`` by ``hr_resize_y`` when
+    both are set -- no crop, whatever the first pass's shape (``calculate_target_resolution``)
+    -- so a macro snapshotted in portrait with both set, asked for a widescreen picture,
+    made one widescreen and squeezed it into the portrait (2026-12-14: "it looks like it
+    was a widescreen image crammed into a portrait"). One of the two set alone is followed
+    by the other in the first pass's shape, which stretches nothing, but fixes that side.
+    So, at a run of another size, both are the new shape at the area the snapshot's own
+    hires pass reached. Hires off, or by its scale alone: nothing to change."""
+    if not bool(_held(args, place, "enable_hr")):
+        return None
+    resize_x, resize_y = _number(_held(args, place, "hr_resize_x")), _number(_held(args, place, "hr_resize_y"))
+    if resize_x <= 0 and resize_y <= 0:
+        return None
+    old_w, old_h = _number(was[0]), _number(was[1])
+    new_w, new_h = int(now[0]), int(now[1])
+    if old_w <= 0 or old_h <= 0 or new_w <= 0 or new_h <= 0 or (int(old_w), int(old_h)) == (new_w, new_h):
+        return None
+    if resize_y <= 0:
+        resize_y = resize_x * old_h / old_w
+    elif resize_x <= 0:
+        resize_x = resize_y * old_w / old_h
+    scale = math.sqrt((resize_x * resize_y) / (old_w * old_h))
+    step = 8
+    return (max(step, int(round(new_w * scale / step)) * step),
+            max(step, int(round(new_h * scale / step)) * step))
 
 
 def run_size(tab: str, frozen: dict) -> dict | None:

@@ -439,6 +439,46 @@ class TestPrepared:
         assert args[-1] == -1
         assert args[at("negative_prompt")] == "v-negative_prompt"
 
+    def hires(self, monkeypatch, width, height, resize_x, resize_y, enable=True):
+        frozen = self.frozen(monkeypatch)
+        at = lambda name: place(TXT2IMG_NAMES, name)
+        values = frozen["values"]
+        values[at("width")], values[at("height")] = width, height
+        values[at("enable_hr")] = enable
+        values[at("hr_resize_x")], values[at("hr_resize_y")] = resize_x, resize_y
+        return frozen, at
+
+    def test_a_run_of_another_shape_carries_hires_resize_to_that_shape(self, host, monkeypatch):
+        """2026-12-14: a portrait macro with Hires fix's *Resize width to* and *height to*
+        both set, asked for a widescreen picture, made one and Forge squeezed it into the
+        portrait -- Forge Neo upscales to exactly those two, with no crop."""
+        frozen, at = self.hires(monkeypatch, 832, 1216, 1248, 1824)
+        args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
+        assert (args[at("width")], args[at("height")]) == (1344, 768)
+        wide, tall = args[at("hr_resize_x")], args[at("hr_resize_y")]
+        assert wide > tall
+        assert abs(wide / tall - 1344 / 768) < 0.02
+        assert abs(wide * tall - 1248 * 1824) / (1248 * 1824) < 0.03
+
+    def test_one_side_set_alone_is_carried_too(self, host, monkeypatch):
+        for resize_x, resize_y in ((0, 1824), (1248, 0)):
+            frozen, at = self.hires(monkeypatch, 832, 1216, resize_x, resize_y)
+            args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
+            wide, tall = args[at("hr_resize_x")], args[at("hr_resize_y")]
+            assert abs(wide / tall - 1344 / 768) < 0.02
+            assert abs(wide * tall - 1248 * 1824) / (1248 * 1824) < 0.03
+
+    def test_hires_is_left_alone_at_the_snapshots_size_by_its_scale_or_off(self, host, monkeypatch):
+        frozen, at = self.hires(monkeypatch, 832, 1216, 1024, 1024)
+        args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 832, "height": 1216}, loras=[])
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (1024, 1024)
+        frozen, at = self.hires(monkeypatch, 832, 1216, 0, 0)
+        args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (0, 0)
+        frozen, at = self.hires(monkeypatch, 832, 1216, 1248, 1824, enable=False)
+        args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (1248, 1824)
+
     def test_a_txt2img_run_without_a_picture_leaves_imagestitch_off(self, host, monkeypatch):
         frozen = self.frozen(monkeypatch)
         args = forge.prepared("txt2img", frozen, prompt="x", size=None, loras=[])
