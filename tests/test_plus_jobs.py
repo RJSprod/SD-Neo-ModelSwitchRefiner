@@ -100,10 +100,35 @@ class TestMakingJobs:
         assert (found["state"], found["refine"], found["chosen"]) == ("queued", False, False)
         assert found["draft"] == "a grey cat" and found["kind"] == "image" and found["lane"] == "forge"
 
-    def test_a_macro_the_model_chose_has_its_prompt_written_again(self, key):
+    def test_a_macro_the_model_chose_runs_the_prompt_its_reply_wrote(self, key):
+        # 2026-12-14: one reply's calls run back to back, with no pass of the model
+        # between them, whoever chose the macro.
         macro("krea.cat")
         (found,) = made(key, [call("krea.cat")])
-        assert (found["state"], found["refine"], found["chosen"]) == ("queued", True, True)
+        assert (found["state"], found["refine"], found["chosen"]) == ("queued", False, True)
+        assert found["wrote"] == jobs.WROTE_REPLY
+
+    def test_every_call_of_one_reply_runs_without_a_refine_pass(self, key):
+        macro("krea.cat")
+        three = made(key, [call("krea.cat", "a cat in snow"), call("krea.cat", "a cat at sea"),
+                           call("krea.cat", "a cat in a city")])
+        assert [entry["refine"] for entry in three] == [False, False, False]
+
+    def test_with_bbox_on_words_the_model_chose_are_written_as_a_layout(self, key):
+        # The layout's form is in the macro's guide, which the reply never had.
+        macro("krea.cat")
+        ids = [jobs.new_id(), jobs.new_id()]
+        layout = '{"caption": "a cat", "items": [{"label": "cat", "box": [100, 100, 600, 600]}]}'
+        words, ready = jobs.create(key, [call("krea.cat", "a cat"), call("krea.cat", layout)],
+                                   ids, bbox=True)
+        assert (words["refine"], ready["refine"]) == (True, False)
+        (off,) = jobs.create(key, [call("krea.cat", "a cat")], [jobs.new_id()], bbox=False)
+        assert off["refine"] is False
+
+    def test_a_macro_the_model_chose_without_words_still_has_them_written(self, key):
+        macro("krea.cat")
+        (found,) = made(key, [call("krea.cat", "  ")])
+        assert (found["refine"], found["wrote"]) == (True, jobs.WROTE_REFINE)
 
     def test_under_ask_first_what_the_model_chose_waits_for_run(self, key):
         macro("krea.cat")
@@ -138,6 +163,53 @@ class TestMakingJobs:
                                  "chose it.")
         (waiting,) = made(key, [dict(call("krea.cat", "a cat"), checked=True)], ask_first=True)
         assert waiting["state"] == "proposed"
+
+    def edit_macro(self):
+        return macro("krea.fokima", target="txt2img", family="krea2", kind="edit")
+
+    def test_every_edit_of_one_reply_edits_the_picture_your_message_carried(self, key):
+        # 2026-12-14: three variants of one picture, never of the picture made before.
+        self.edit_macro()
+        ids = [jobs.new_id() for _ in range(3)]
+        three = jobs.create(key, [call("krea.fokima", "variant one", picture="@image.4"),
+                                  call("krea.fokima", "variant two", picture="@output.last"),
+                                  call("krea.fokima", "variant three", picture="@step.1")],
+                            ids, given="@image.4", pictures=["@image.4"])
+        assert [entry["inputs"] for entry in three] == [{"picture": "@image.4"}] * 3
+        assert [jobs._blocked_by(entry) for entry in three] == ["", "", ""]
+
+    def test_an_edit_naming_a_picture_your_message_did_not_carry_gets_yours(self, key):
+        self.edit_macro()
+        (found,) = jobs.create(key, [call("krea.fokima", "x", picture="@image.9")],
+                               [jobs.new_id()], pictures=["@image.4"])
+        assert found["inputs"] == {"picture": "@image.4"}
+        (as_first,) = jobs.create(key, [call("krea.fokima", "x", first="@output.last")],
+                                  [jobs.new_id()], pictures=["@image.4"])
+        assert as_first["inputs"] == {"picture": "@image.4"}
+
+    def test_an_edit_keeps_the_one_of_your_pictures_it_names(self, key):
+        self.edit_macro()
+        (found,) = jobs.create(key, [call("krea.fokima", "x", picture="@IMAGE.5")],
+                               [jobs.new_id()], pictures=["@image.4", "@image.5"])
+        assert found["inputs"] == {"picture": "@IMAGE.5"}
+
+    def test_an_edit_naming_one_of_your_pictures_as_its_first_frame_keeps_it(self, key):
+        self.edit_macro()
+        (found,) = jobs.create(key, [call("krea.fokima", "x", first="@image.5")],
+                               [jobs.new_id()], pictures=["@image.4", "@image.5"])
+        assert found["inputs"] == {"first": "@image.5"}
+
+    def test_with_no_picture_in_your_message_an_edit_edits_what_it_names(self, key):
+        self.edit_macro()
+        (found,) = jobs.create(key, [call("krea.fokima", "x", picture="@output.last")],
+                               [jobs.new_id()], pictures=[])
+        assert found["inputs"] == {"picture": "@output.last"}
+
+    def test_a_macro_that_makes_a_new_picture_is_left_as_it_is(self, key):
+        macro("krea.cat")
+        (found,) = jobs.create(key, [call("krea.cat", "x", picture="@output.last")],
+                               [jobs.new_id()], pictures=["@image.4"])
+        assert found["inputs"] == {"picture": "@output.last"}
 
     def test_a_call_by_a_name_cut_short_runs_the_macro_it_means(self, key):
         macro("moss.image", family="moss")
@@ -230,7 +302,8 @@ class TestAPagesActions:
 
     def test_run_as_proposed_leaves_its_prompt_to_be_written(self, key):
         macro("krea.cat")
-        (found,) = made(key, [call("krea.cat")], ask_first=True)
+        # A call with no words of its own: the model writes its prompt once it runs.
+        (found,) = made(key, [call("krea.cat", " ")], ask_first=True)
         shown = jobs.run(found["id"])
         assert shown["refine"] is True and shown["prompt"] == ""
 
@@ -286,7 +359,8 @@ class TestTheLanes:
         macro("ltx.cat", target="wangp", family="ltx23", kind="video")
         first, = made(key, [call("krea.cat")], named=["krea.cat"])
         video, = made(key, [call("ltx.cat")], named=["ltx.cat"])
-        second, = made(key, [call("krea.cat")])
+        # A call with no words: the model writes its prompt when its turn comes.
+        second, = made(key, [call("krea.cat", "")])
         taken = jobs._next("forge")
         assert taken["id"] == first["id"] and taken["state"] == "running" and taken["started"]
         assert jobs._next("wangp")["id"] == video["id"]
@@ -545,7 +619,8 @@ class TestThePromptWrittenAgain:
         monkeypatch.setattr(jobs, "_refine", lambda job, record, token: (asked.append(job["draft"])
                                                                           or ("A ginger cat, 85mm", "")))
         macro("krea.cat")
-        (found,) = made(key, [call("krea.cat", "ginger cat")])
+        # The check's choice (mc_plus.check_question): a draft from a one-line answer.
+        (found,) = made(key, [dict(call("krea.cat", "ginger cat"), checked=True)])
         jobs._work(jobs._next("forge"))
         assert asked == ["ginger cat"]
         assert job(found["id"])["prompt"] == "A ginger cat, 85mm" and job(found["id"])["refine"] is False
@@ -555,11 +630,11 @@ class TestThePromptWrittenAgain:
         Forge(monkeypatch)
         monkeypatch.setattr(jobs, "_refine", lambda job, record, token: (job["draft"], "the model failed"))
         macro("krea.cat")
-        (found,) = made(key, [call("krea.cat", "ginger cat")])
+        (found,) = made(key, [dict(call("krea.cat", "ginger cat"), checked=True)])
         jobs._work(jobs._next("forge"))
         assert job(found["id"])["prompt"] == "ginger cat"
-        assert job(found["id"])["note"] == "Its draft ran as written: the model failed."
-        assert jobs.get(found["id"])["note"] == "Its draft ran as written: the model failed."
+        assert job(found["id"])["note"].endswith(" Its draft ran as written: the model failed.")
+        assert jobs.get(found["id"])["note"] == job(found["id"])["note"]
 
     def test_a_note_the_job_was_made_with_is_kept(self, key, monkeypatch):
         Forge(monkeypatch)
@@ -580,7 +655,7 @@ class TestThePromptWrittenAgain:
 
         monkeypatch.setattr(jobs, "_refine", refine)
         macro("krea.cat")
-        (found,) = made(key, [call("krea.cat")])
+        (found,) = made(key, [call("krea.cat", " ")])
         jobs._work(jobs._next("forge"))
         assert job(found["id"])["state"] == "cancelled" and forge.runs == []
 

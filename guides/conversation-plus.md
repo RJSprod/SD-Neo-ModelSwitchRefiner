@@ -138,10 +138,13 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 - **Just ask** in plain words: "a fox in the snow, then make it wake up". The
   model picks your macros and runs them in order, as many as you ask for.
+  Each runs the prompt the reply wrote, one straight after another.
 - **Pick the macro yourself:** type `@` and choose one: `@krea.portrait a fox`.
 - **A macro with a fixed prompt** runs straight away when you name it.
 - **An edit, or a video from a picture,** needs a picture: attach one, hold one,
   or name one (`@image.3`). See *Pictures and videos in your message*.
+- **Several edits of one picture:** every edit edits the picture your message
+  carried, never one made just before. Ask for three, get three of yours.
 
 ## The switches on the bar
 

@@ -508,7 +508,7 @@ A macro's guide is not in that list. It goes with your message only when the mes
 ENDING is ": your words were its draft." for a macro whose prompt the model writes, and a full stop alone for a fixed prompt.
 
 2. Ask first. With **Ask first** on, a macro the model chose itself waits on its card for **Run**. A macro you named, or the pinned one, runs at once.
-3. Plain words. Name no macro: "a fox in the snow, then make it wake up". The model chooses from your macros and calls as many as it needs, in order. A call it chose is a draft: before the run, the model writes the final prompt again by that macro's guide (the card says "Writing its prompt…").
+3. Plain words. Name no macro: "a fox in the snow, then make it wake up". The model chooses from your macros and calls as many as it needs, in order. Each call runs the prompt the reply wrote for it, so the calls run back to back.
 4. A fixed prompt, named. When every macro your message names has a fixed prompt, no reply is written. The calls run at once.
 5. Pin. **Pin** a macro on the bar. Every message that names no macro goes to it as if you had named it.
 
@@ -523,6 +523,7 @@ The model writes a call in its reply like this:
 - A video from a frame: `first="@image.3"`, and it may end on `last="@image.4"`.
 - A later call can use the picture an earlier call of the same reply made: `picture="@step.1"`.
 - `@output.last` is the newest picture a macro made in this conversation.
+- When your message carried a picture, every edit the reply calls edits it, whatever else the call names. "Three variants of this" makes three variants of your picture.
 - A ticked setting goes in the call: `<macro name="krea.portrait" steps="40">a fox</macro>`.
 - Calls written in other forms (other quotes, a call left open, a tool call) are read and saved in this form, so the model reads its own calls back the same way.
 - Every call in a reply runs, in the order written. There is no limit on the number of calls. A reply is bounded only by its reply tokens and by **Cancel**.
@@ -532,7 +533,7 @@ The model writes a call in its reply like this:
 
 ### The refine pass
 
-When the model chose a macro itself, its call's prompt is a draft. Before the run, the model is asked once more for the final prompt, with that macro's guide.
+A call the reply wrote with words runs them as written. The model writes the final prompt again by the macro's guide only for a call with no words, one the reply did not make, one the check chose, or words BBox needs as a layout ("Writing its prompt…").
 
 - It takes up to 300 seconds and 4,096 tokens.
 - If it fails, the draft runs as written, and the card says:

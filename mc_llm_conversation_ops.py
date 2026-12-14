@@ -2987,6 +2987,32 @@ def _object_macros(key: Key) -> list:
         return []
 
 
+def _your_pictures(key: Key, history) -> list:
+    """``@image.N`` for each picture the message a reply answers carried -- its first
+    and every later one (``Message.more_images``), videos left out -- first to last; empty
+    when that message carried none. Never raises."""
+    try:
+        import mc_plus
+
+        for message in reversed(list(history or [])):
+            if getattr(message, "role", "") != "user":
+                continue
+            records = [str(getattr(message, "image_path", "") or "")]
+            records += [str(entry.get("path") or "")
+                        for entry in getattr(message, "more_images", None) or ()
+                        if isinstance(entry, dict)]
+            records = [record for record in records
+                       if record and not mc_plus._is_video_record(record)]
+            if not records:
+                return []
+            numbers = mc_plus.number_pictures(key, records)
+            return ["@image.%d" % numbers[record] for record in records if record in numbers]
+        return []
+    except Exception:
+        logger.debug("Model Chain: could not read the pictures a message carried", exc_info=True)
+        return []
+
+
 def _plus_jobs(operation: Operation, plan: dict) -> None:
     """Make the jobs of a saved Conversation+ reply. Never fails the reply."""
     if not plan.get("plus_ids"):
@@ -2997,6 +3023,7 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
 
         settings = mc_plus.state(operation.key)
         given = ""
+        yours = _your_pictures(operation.key, plan.get("history"))
         for message in reversed(list(plan.get("history") or [])):
             if getattr(message, "role", "") == "user" and getattr(message, "image_path", ""):
                 record = message.image_path
@@ -3007,6 +3034,7 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
         mc_plus_jobs.create(operation.key, plan["plus_calls"], plan["plus_ids"],
                             named=(plan.get("plus") or {}).get("named") or (),
                             ask_first=settings["ask_first"], given=given,
+                            pictures=yours,
                             runs=plan.get("plus_runs") or {},
                             wildcards=(plan.get("plus") or {}).get("wildcards") or [],
                             bbox=bool((plan.get("plus") or {}).get("bbox")),
