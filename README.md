@@ -5873,7 +5873,12 @@ them where they were kept -- and Again on one of them runs in the branch. A dele
 thread leaves what a branch of it still shows. An edit's **Again** and **Re-roll
 prompt** edit the picture your message gave it, as its first run did, never the
 newest picture a macro made since. A picture's address on the page is kept for as
-long as Forge runs, however big the Gallery grows.
+long as Forge runs, however big the Gallery grows. And a thread with more pictures
+than the page keeps at once -- 48 -- shows every one of them: the page let the oldest
+go in the same moment it handed them to their pictures, before the browser had read
+them, so in a long thread or a branch of one every picture past the newest 48 said
+*Picture unavailable* (2026-12-14). A picture the page no longer keeps is let go only
+once nothing on the page shows it.
 
 **Settings** (2026-12-12: "a very lightweight version of the conversation button ... top K
 and temperature and response token length ... separate from the Regular conversation mode.
