@@ -460,6 +460,13 @@ class TestPrepared:
         assert abs(wide / tall - 1344 / 768) < 0.02
         assert abs(wide * tall - 1248 * 1824) / (1248 * 1824) < 0.03
 
+    def test_a_resize_to_the_snapshots_own_size_follows_the_run(self, host, monkeypatch):
+        """2026-12-14, the user's card: @krea.fokima ran at 1344x768 and its picture came
+        out 832x1024, the macro's own size -- Hires fix resizing to the size it starts at."""
+        frozen, at = self.hires(monkeypatch, 832, 1024, 832, 1024)
+        args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (1344, 768)
+
     def test_one_side_set_alone_is_carried_too(self, host, monkeypatch):
         for resize_x, resize_y in ((0, 1824), (1248, 0)):
             frozen, at = self.hires(monkeypatch, 832, 1216, resize_x, resize_y)
