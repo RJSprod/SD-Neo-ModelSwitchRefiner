@@ -7066,6 +7066,17 @@ as Forge names them, because a log that cannot say which model was loaded
 explains nothing; presets, profiles, layouts and characters are named, being
 choices from a list.
 
+Conversation+'s macros are not named: their names are yours. A log line says
+`@macro-3f2a` where it would have said the macro, the same tag for the same macro
+until Forge starts again and another after, so the lines about one macro can be
+followed without saying which it is; a macro of a picture's or file's settings is
+`@object.info`. The filter every line goes through puts the tag in place of any
+macro's name a line carries, so a line written later cannot name one either. And
+every Forge run of a macro says what it will make before it starts -- *runs at
+first pass 1344x768, Hires fix to 832x1024 -- another shape, which Forge squeezes
+the picture into* -- with a line of its own when a run of another size moves Hires
+fix's resize to its shape.
+
 A filter on the extension's logger holds the rule for anything a future line
 might carry anyway: an absolute path that reaches a line, its arguments or a
 traceback is replaced by `<path>` before it is written anywhere. A `<path>`

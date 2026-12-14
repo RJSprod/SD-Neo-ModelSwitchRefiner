@@ -33,7 +33,9 @@ is not one, and a clock (``13:35:43``) is not one.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import re
 import traceback
 
@@ -113,6 +115,56 @@ def unquote(text: str) -> str:
     return text[:mark.start()] + QUOTED
 
 
+_SALT = os.urandom(16)
+"""New at every start, so a tag says which lines are about one macro without saying
+which: the same name in another log is another tag, and a short name cannot be
+looked up from its tag."""
+
+NOT_MACROS = ("image", "video", "output", "step", "media", "wildcard", "object", "forge",
+              "macro-")
+"""First parts of an ``@`` name that are no macro's: the conversation's pictures and
+videos, the wildcards, the objects, ``@forge.lora`` -- and a tag already given."""
+
+_AT_NAME = re.compile(r"(?<![\w@.])@([a-z0-9][a-z0-9._-]{0,63})(?![\w-])", re.IGNORECASE)
+
+_OBJECT_FILE = re.compile(r"\bobject\.info\.(?:attach\.)?[a-z0-9._-]*[a-z0-9_]", re.IGNORECASE)
+
+
+def macro_tag(name) -> str:
+    """A macro as a log line names it (2026-12-14: "we need to remove the real name of
+    the macros out, that's leaking PII"): ``macro-3f2a``, the same for the same name
+    until Forge starts again. ``object.info`` stays as it is."""
+    text = str(name or "").strip().lstrip("@").lower()
+    if not text:
+        return ""
+    if text.startswith("object.info"):
+        return "object.info"
+    digest = hashlib.blake2b(text.encode("utf-8"), key=_SALT, digest_size=2).hexdigest()
+    return "macro-" + digest
+
+
+def _masked(match: re.Match) -> str:
+    name = match.group(1)
+    tail = ""
+    while name and name[-1] in ".-_":
+        tail = name[-1] + tail
+        name = name[:-1]
+    first = name.split(".", 1)[0].lower()
+    if any(first == word or first.startswith(word) for word in NOT_MACROS if word.endswith("-")) \
+            or first in NOT_MACROS:
+        return "@" + name + tail
+    return "@" + macro_tag(name) + tail
+
+
+def unmacro(text: str) -> str:
+    """``text`` with every macro's ``@`` name replaced by its tag (:func:`macro_tag`),
+    and every macro of an object's settings named ``object.info``, never the file: the
+    backstop for a line that names a macro without asking ``mc_plus.logged``."""
+    if not text or ("@" not in text and "object.info." not in text.lower()):
+        return text
+    return _OBJECT_FILE.sub("object.info", _AT_NAME.sub(_masked, text))
+
+
 def _format_exception(exc_info) -> str:
     return "".join(traceback.format_exception(*exc_info)).rstrip("\n")
 
@@ -123,7 +175,7 @@ class NoPaths(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = record.getMessage()
-            cleaned = unquote(redact(message))
+            cleaned = unmacro(unquote(redact(message)))
             if cleaned != message or record.args:
                 record.msg = cleaned
                 record.args = ()

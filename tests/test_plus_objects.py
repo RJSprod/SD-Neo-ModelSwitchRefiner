@@ -998,8 +998,9 @@ class TestTheLogNamesNoFile:
     def test_the_name_a_log_line_carries(self):
         assert mc_plus.logged("object.info.harbour-at-dusk.png") == "object.info"
         assert mc_plus.logged("Object.Info.Harbour.png") == "object.info"
-        assert mc_plus.logged("portrait") == "portrait"
-        assert mc_plus.logged("objects-of-mine") == "objects-of-mine"
+        # Any other macro is a tag, never its name (2026-12-14: "that's leaking PII").
+        assert mc_plus.logged("portrait").startswith("macro-")
+        assert "mine" not in mc_plus.logged("objects-of-mine")
         assert mc_plus.logged(None) == ""
         assert jobs._logged("object.info.harbour.png") == "object.info"
 

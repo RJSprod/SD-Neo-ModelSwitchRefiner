@@ -467,6 +467,26 @@ class TestPrepared:
         args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
         assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (1344, 768)
 
+    def test_the_log_says_what_a_run_makes_and_a_resize_moved(self, host, monkeypatch, caplog):
+        """2026-12-14: "Any markers worth adding to logs that can confirm what i
+        experienced?" -- the first pass's size and Hires fix's, and a resize moved."""
+        frozen, at = self.hires(monkeypatch, 832, 1024, 832, 1024)
+        args = list(frozen["values"])
+        args[at("width")], args[at("height")] = 1344, 768
+        words = forge.shape_words("txt2img", args)
+        assert words == ("first pass 1344x768, Hires fix to 832x1024 -- another shape, which "
+                         "Forge squeezes the picture into")
+        args[at("hr_resize_x")], args[at("hr_resize_y")] = 1344, 768
+        assert forge.shape_words("txt2img", args) == "first pass 1344x768, Hires fix to 1344x768"
+        args[at("hr_resize_x")], args[at("hr_resize_y")] = 0, 0
+        assert forge.shape_words("txt2img", args) == "first pass 1344x768, Hires fix by its scale"
+        args[at("enable_hr")] = False
+        assert forge.shape_words("txt2img", args) == "first pass 1344x768, no Hires fix"
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
+        assert ("Hires fix's resize moved from 832x1024 to 1344x768, the shape of a run at "
+                "1344x768 where the macro's is 832x1024") in caplog.text
+
     def test_one_side_set_alone_is_carried_too(self, host, monkeypatch):
         for resize_x, resize_y in ((0, 1824), (1248, 0)):
             frozen, at = self.hires(monkeypatch, 832, 1216, resize_x, resize_y)

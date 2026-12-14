@@ -10,6 +10,8 @@ conversation a result is written into is the real store.
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+
 import json
 import logging
 import re
@@ -479,7 +481,7 @@ class TestAForgeJob:
         assert forge.prepared[0]["prompt"] == "a grey cat" and forge.prepared[0]["literals"] == ran
         assert job(found["id"])["literals"] == ran and jobs.get(found["id"])["literals"] == ran
         said = lines(caplog)
-        assert "Conversation+ macro @krea.cat puts its literals in front of and after its prompt" in said
+        assert f"Conversation+ macro @{TAG('krea.cat')} puts its literals in front of and after its prompt" in said
         assert not any("ohwx" in line or "__" in line for line in said)
 
     def test_one_literal_is_said_on_its_side_and_none_says_nothing(self, key, monkeypatch, caplog):
@@ -493,8 +495,8 @@ class TestAForgeJob:
             for _ in range(3):
                 jobs._work(jobs._next("forge"))
         said = [line for line in lines(caplog) if "literals" in line]
-        assert said == ["Conversation+ macro @krea.front puts its literals in front of its prompt",
-                        "Conversation+ macro @krea.after puts its literals after its prompt"]
+        assert said == [f"Conversation+ macro @{TAG('krea.front')} puts its literals in front of its prompt",
+                        f"Conversation+ macro @{TAG('krea.after')} puts its literals after its prompt"]
 
     def test_a_wangp_job_has_none(self, key):
         macro("ltx.walk", target="wangp", family="ltx23", kind="video")
@@ -1156,7 +1158,7 @@ class TestACallsSettings:
             jobs._work(jobs._next("forge"))
         assert job(found["id"])["state"] == "failed" and forge.runs == []
         assert job(found["id"])["error"] == "@krea.cat: " + mc_plus_forge.STALE
-        assert ("Conversation+ macro @krea.cat's snapshot does not hold Generate's own settings; "
+        assert (f"Conversation+ macro @{TAG('krea.cat')}'s snapshot does not hold Generate's own settings; "
                 "it is to be taken again") in lines(caplog)
 
     def test_settings_that_cannot_be_laid_out_say_to_take_the_snapshot_again(self, key, monkeypatch):
@@ -1276,7 +1278,7 @@ class TestAFailureIsInTheLog:
             jobs._work(jobs._next("forge"))
         assert job(found["id"])["error"] == self.FORGES
         (record,) = [one for one in caplog.records if "Generate failed" in self.said(one)]
-        assert self.said(record) == ("Model Chain: Conversation+ macro @krea.cat: Forge's Generate "
+        assert self.said(record) == (f"Model Chain: Conversation+ macro @{TAG('krea.cat')}: Forge's Generate "
                                        f"failed: {self.FORGES} -- Forge's console has its traceback")
         assert record.levelno == logging.WARNING and record.exc_info is None
         # Written once: the card that shows the same words adds no line of its own.
@@ -1289,7 +1291,7 @@ class TestAFailureIsInTheLog:
         with caplog.at_level(logging.INFO, logger="model_chain"):
             jobs._work(jobs._next("forge"))
         (record,) = [one for one in caplog.records if "Generate failed" in self.said(one)]
-        assert self.said(record) == ("Model Chain: Conversation+ macro @krea.cat: Forge's Generate "
+        assert self.said(record) == (f"Model Chain: Conversation+ macro @{TAG('krea.cat')}: Forge's Generate "
                                        "failed: the arguments did not fit")
         assert record.exc_info is not None and record.exc_info[0] is ValueError
         assert job(found["id"])["error"] == "the arguments did not fit"
@@ -1324,13 +1326,13 @@ class TestAFailureIsInTheLog:
             jobs._work(jobs._next("forge"))
             jobs._work(jobs._next("forge"))
         assert self.lines(caplog, logging.WARNING) == [
-            "Model Chain: Conversation+'s card for @krea.cat showed: The macro @krea.cat is gone."]
+            f"Model Chain: Conversation+'s card for @{TAG('krea.cat')} showed: The macro @{TAG('krea.cat')} is gone."]
 
     def test_one_made_failed_says_why_too(self, key, caplog):
         with caplog.at_level(logging.INFO, logger="model_chain"):
             made(key, [call("krea.nowhere")], named=["krea.nowhere"])
-        assert ("Model Chain: Conversation+'s card for @krea.nowhere showed: There is no macro "
-                "called @krea.nowhere.") in self.lines(caplog, logging.WARNING)
+        assert (f"Model Chain: Conversation+'s card for @{TAG('krea.nowhere')} showed: There is no macro "
+                f"called @{TAG('krea.nowhere')}.") in self.lines(caplog, logging.WARNING)
 
     def test_one_that_never_started_says_why_too(self, key, caplog):
         import mc_log_shown
@@ -1339,7 +1341,7 @@ class TestAFailureIsInTheLog:
         with caplog.at_level(logging.INFO, logger="model_chain"):
             (found,) = made(key, [dict(call("krea.cat"), cut=True)], named=["krea.cat"])
         assert job(found["id"])["state"] == jobs.NOT_STARTED
-        assert (f"Model Chain: Conversation+'s card for @krea.cat showed: "
+        assert (f"Model Chain: Conversation+'s card for @{TAG('krea.cat')} showed: "
                 f"{mc_log_shown.plain(jobs.CUT_CALL)}") in self.lines(caplog, logging.WARNING)
 
     def test_an_objects_macro_is_named_without_its_file(self, key, caplog):
@@ -1405,5 +1407,5 @@ class TestAFailureIsInTheLog:
         assert job(found["id"])["error"] == "ValueError: boom"
         warnings = [one for one in caplog.records if one.levelno == logging.WARNING]
         assert [self.said(one) for one in warnings] == [
-            "Model Chain: a Conversation+ job for @krea.cat failed"]
+            f"Model Chain: a Conversation+ job for @{TAG('krea.cat')} failed"]
         assert warnings[0].exc_info is not None

@@ -12,6 +12,8 @@ has them.
 
 from __future__ import annotations
 
+from mc_plus import logged as TAG  # a macro as a log line names it
+
 import json
 import logging
 
@@ -555,7 +557,7 @@ class TestAFixedSeedStays:
         made(key, [call("krea.cat", settings={"seed": "1234"})], named=["krea.cat"])
         with caplog.at_level(logging.WARNING, logger="model_chain"):
             assert run()["seed"] == 1234
-        assert "could not keep the seed a call fixed for @krea.cat" in caplog.text
+        assert f"could not keep the seed a call fixed for @{TAG('krea.cat')}" in caplog.text
 
     def test_update_saves_the_seed_the_thread_fixed_or_its_new_one_each_run(self, key, monkeypatch, drawn):
         Forge(monkeypatch)

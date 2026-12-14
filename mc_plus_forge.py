@@ -1535,8 +1535,13 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
         put("height", int(size["height"]))
         hires = hires_for(args, place, was, (int(size["width"]), int(size["height"])))
         if hires:
+            before = (_held(args, place, "hr_resize_x"), _held(args, place, "hr_resize_y"))
             put("hr_resize_x", hires[0])
             put("hr_resize_y", hires[1])
+            logger.info("Model Chain: Conversation+: Hires fix's resize moved from %sx%s to %dx%d, "
+                        "the shape of a run at %dx%d where the macro's is %sx%s",
+                        before[0], before[1], hires[0], hires[1], int(size["width"]),
+                        int(size["height"]), was[0], was[1])
     at = place.get("override_settings_texts")
     boxed = args[at] if at is not None and 0 <= at < len(args) else []
     settled = {name: value for name, value in (options or {}).items()}
@@ -1589,6 +1594,34 @@ def _number(value) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def shape_words(tab: str, args: list) -> str:
+    """What a run of ``args`` makes, for the log (2026-12-14: "Any markers worth adding
+    to logs that can confirm what i experienced?"): ``first pass 1344x768, Hires fix to
+    2016x1152`` -- and where the two differ in shape, that Forge will squeeze it, since
+    Forge Neo resizes to both of Hires fix's sides with no crop. "" when they cannot be
+    read."""
+    try:
+        place = positions(tab)
+        width, height = (int(_number(_held(args, place, side)) or 0) for side in ("width", "height"))
+    except Exception:
+        return ""
+    if width <= 0 or height <= 0:
+        return ""
+    words = f"first pass {width}x{height}"
+    if "enable_hr" not in place or not _held(args, place, "enable_hr"):
+        return words + ", no Hires fix"
+    resize_x = int(_number(_held(args, place, "hr_resize_x")) or 0)
+    resize_y = int(_number(_held(args, place, "hr_resize_y")) or 0)
+    if resize_x <= 0 and resize_y <= 0:
+        return words + ", Hires fix by its scale"
+    if resize_x <= 0 or resize_y <= 0:
+        return words + f", Hires fix to {resize_x or '?'}x{resize_y or '?'} in that shape"
+    words += f", Hires fix to {resize_x}x{resize_y}"
+    if abs(resize_x / resize_y - width / height) > 0.02 * (width / height):
+        words += " -- another shape, which Forge squeezes the picture into"
+    return words
 
 
 def hires_for(args: list, place: dict, was: tuple, now: tuple) -> tuple | None:
