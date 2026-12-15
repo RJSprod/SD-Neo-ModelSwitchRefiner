@@ -4009,6 +4009,16 @@ pictures line says how its videos went — *the video your message carries as it
 clip*, *as 20 of its frames*, *2 earlier videos as what was written down about
 them*; neither names a file.
 
+**A WanGP video with its source pictures embedded is read.** WanGP's *Embed Source
+Images* (its Outputs settings, on by default) writes the pictures a video was made from
+into an MP4's metadata as their own bytes, and PyAV, which reads every video here, decoded
+every metadata value as text when it opened a file: every such video was refused as
+*That file is not a video this machine can read*, and `@object.info.attach` found no
+settings in it (2026-12-14). A value that is not text is now read past
+(`mc_llm_video.open_to_read`), wherever a video is opened. A video that still cannot be
+read writes why in `model_chain.log` -- the error's kind and its words, with anything
+quoted in them, a file's name or a path, left out (`mc_llm_video.why`).
+
 ### @media, @image and @video
 
 Every picture and video in a thread has a number, in the order it came in:
@@ -5755,14 +5765,17 @@ none. The log names the macro, never the prompt.
 **Batch size and count** (2026-12-10). The bar has **Batch size** and **Batch count**
 beside Ask first and the pin, each 1 to 10, for the thread open, and every Forge
 macro's run in the thread makes size × count pictures, as Generate's own two do. A
-WanGP macro makes one video a run, whatever they say. A card says its batch (*4 ×
+WanGP macro makes one video a run: its size is always 1, and its card says so in a
+sentence when the bar says more (2026-12-14: "make size always map to 1 with a graceful
+message"). A card says its batch (*4 ×
 2*); Again and Run under Ask first use the bar as it is when pressed. The pictures
 are the batch's alone -- the grid Forge can put in front of them, and anything a
 script adds after them, are left out -- and they are numbered in a row, which the
 model reads as one range: *[@image.5 to @image.12 made by @krea.cat]*.
 
-**Count re-rolls the prompt** (2026-12-11). Where the model writes a Forge macro's
-prompt, Batch count is that many runs on one card: the first with the prompt the
+**Count re-rolls the prompt** (2026-12-11; WanGP's macros since 2026-12-14, "batch
+count greater than one should work as defined and re roll with new prompt"). Where the
+model writes a macro's prompt, Forge's or WanGP's, Batch count is that many runs on one card: the first with the prompt the
 reply wrote, and each after it with the prompt re-rolled -- written again, with a
 seed of its own, as Re-roll prompt does (below) -- each a batch of Batch size. The
 card lays them out in one row, with the newest that has started in view; one run at

@@ -1123,9 +1123,13 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
             elif unechoed is None:
                 yield Event(CHUNK, chunk)
             else:
-                shown = unechoed.feed(chunk)
-                if shown:
-                    yield Event(CHUNK, shown)
+                # Not ``shown``: that is the status line's timer above, which a
+                # reading report after the first words asks (2026-12-14: Re-roll
+                # prompt, a prefilled reply, failed with "'str' object has no
+                # attribute 'due'").
+                fed = unechoed.feed(chunk)
+                if fed:
+                    yield Event(CHUNK, fed)
         if unechoed is not None:
             held = unechoed.finish()
             if held:

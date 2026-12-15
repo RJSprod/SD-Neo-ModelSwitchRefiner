@@ -1510,7 +1510,8 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 - Count above 1 with a model-written prompt: the runs go on one card. The first uses the reply's prompt, and each later run re-rolls it, with new wildcard lines and, with BBox on, a new layout.
 - Count with a fixed prompt: Forge's own Batch count, at once, with one prompt.
 - Count under **Ask first**: **Run** runs at the bar's count at that moment.
-- Count with a WanGP macro: nothing changes. WanGP makes one video a call.
+- Count with a WanGP macro whose prompt the model writes: that many videos, one a run, on one card, each after the first re-rolled. With a fixed prompt it runs once, and its card says "Its prompt is fixed, so Batch count has nothing to re-roll: one video."
+- Batch size with a WanGP macro: always 1, as WanGP makes one video a run. Its card says, for example, "WanGP makes one video a run, so Batch size 4 ran as 1; Batch count makes more."
 - **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed.
 - **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one.
 
@@ -1606,7 +1607,7 @@ The model chooses among the macro's ticked sizes, and a size its generator canno
 
 ### The count did not re-roll
 
-Count re-rolls only a Forge macro whose prompt the model writes. A fixed prompt uses Forge's own Batch count, and WanGP makes one video a call.
+Count re-rolls only a macro whose prompt the model writes, Forge's or WanGP's. A fixed prompt uses Forge's own Batch count on a Forge macro, and runs once on a WanGP macro.
 
 ### BBox did nothing
 

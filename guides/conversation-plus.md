@@ -156,7 +156,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
   person, thing or word in the picture a box, and the picture follows it.
   MOSS-Image does this for new pictures only.
 - **Batch** (size × count): how many pictures each Forge macro makes, up to
-  10 × 10. WanGP makes one video a run.
+  10 × 10. WanGP makes one video a run, so its size is always 1 and its card
+  says so; its count makes more videos.
 - A count above 1 makes that many runs, all on one card. The first uses the
   model's prompt. Each one after it writes a new prompt. The card shows them all
   in one row.

@@ -370,12 +370,14 @@ def _lane_of(job: dict) -> str:
 def rerolls_its_count(record) -> bool:
     """Whether a macro's Batch count is runs of their own, each after the first with its
     prompt re-rolled (2026-12-11: "Count re-rolls the prompt"): a Forge macro whose prompt
-    the model writes. A fixed prompt has nothing to re-roll, and runs the count as Forge's
-    own Batch count; WanGP has no batch."""
+    the model writes, and a WanGP macro's the same way since 2026-12-14 ("batch count
+    greater than one should work as defined and re roll with new prompt for that request
+    in queue, as many as the count"). A fixed prompt has nothing to re-roll: a Forge
+    macro's runs the count as Forge's own Batch count, a WanGP macro's runs once
+    (:func:`mc_plus.batch_note` says so on its card)."""
     import mc_plus_macros as macros
 
-    return bool(record) and record.get("target") != macros.WANGP \
-        and (record.get("prompt") or {}).get("mode") != macros.FIXED
+    return bool(record) and (record.get("prompt") or {}).get("mode") != macros.FIXED
 
 
 def count_runs(key, calls: list, ids: list) -> dict:
@@ -570,6 +572,11 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
                                                            **(call.get("settings") or {})})
             if said:
                 job["note"] = " ".join(part for part in [job["note"]] + said[:3] if part)
+            # A WanGP macro makes one video a run: the bar's Batch size above 1 ran as 1,
+            # said here rather than refused (mc_plus.batch_note).
+            batch_said = mc_plus.batch_note(key, record)
+            if batch_said:
+                job["note"] = " ".join(part for part in (job["note"], batch_said) if part)
             _only_your_pictures(job, record, pictures)
             if ask_first and chosen:
                 # The model chose it: under Ask first nothing it chose runs until you
@@ -850,7 +857,8 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
     # Again is another take: a new seed, whatever the call or the macro fixed. Re-roll
     # prompt keeps the seed the call asked for, so its new prompt is seen on it.
     fresh["seed_new"] = not reroll
-    fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "", "note": "",
+    fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "",
+                  "note": mc_plus.batch_note(_key(old), record) if record else "",
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1,
                   "progress": None, "reroll": None, "wrote": wrote(old)})

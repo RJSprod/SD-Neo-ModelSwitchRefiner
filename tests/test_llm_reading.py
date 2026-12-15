@@ -380,6 +380,21 @@ class Reader:
         return "".join(self.pieces)
 
 
+class Late(Reader):
+    """A server whose first words come before its reports."""
+
+    def stream_chat(self, messages, max_tokens, seed, on_text, cancel=None, on_progress=None,
+                    **kwargs):
+        self.calls.append(dict(kwargs, on_progress=on_progress))
+        on_text(self.pieces[0])
+        for one in self.reports:
+            if on_progress is not None:
+                on_progress(one)
+        for piece in self.pieces[1:]:
+            on_text(piece)
+        return "".join(self.pieces)
+
+
 class Unasked:
     """A client from before the reading: no ``on_progress``, no ``**kwargs``."""
 
@@ -459,6 +474,21 @@ class TestAReplysOwnReading:
         said = readings(events_of(sessions.ChatRequest(messages=QUESTION)))
 
         assert 1 <= len(said) <= 3, len(said)
+
+    def test_a_prefilled_reply_hears_a_reading_after_its_first_words(self, serving,
+                                                                      monkeypatch):
+        """Re-roll prompt sends a reply that starts with words of its own, and a reading
+        report can come after them (2026-12-14: the reply failed with "'str' object has
+        no attribute 'due'", the status line's timer having been replaced by the words)."""
+        monkeypatch.setattr(sessions, "READING_EVERY", 0.0)
+        serving(Late([report(26113, cache=113, processed=113), HALFWAY], ("Go", " on.")))
+        messages = QUESTION + [{"role": "assistant", "content": "I will"}]
+
+        events = events_of(sessions.ChatRequest(messages=messages, prefilled=True))
+
+        assert events[-1].kind == sessions.DONE, events[-1]
+        assert [event.text for event in readings(events)] == [
+            f"Reading the conversation… {HALFWAY_SAID}"]
 
     def test_twice_a_second_by_the_clock(self, monkeypatch):
         clock = clocked(monkeypatch, sessions, 100.0)

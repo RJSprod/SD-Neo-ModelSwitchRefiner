@@ -84,13 +84,65 @@ class TestARepliesCount:
         assert only["batch"] == {"size": 2, "count": 3}
         assert only["fixed"] is True
 
-    def test_a_wangp_macro_has_no_count(self, plus, monkeypatch):
+    def test_a_wangp_macros_count_is_runs_each_after_the_first_rerolled(self, plus, monkeypatch):
+        """2026-12-14: "batch count greater than one should work as defined and re roll
+        with new prompt for that request in queue, as many as the count"."""
         import mc_plus_macros as macros
 
         record = macros.get(macro("ltx.move", target="wangp", family="ltx23", kind="video")["id"])
+        assert jobs.rerolls_its_count(record) is True
+        mc_plus.set_state(key_of(plus), batch_size=1, batch_count=3)
+        runs = jobs.count_runs(key_of(plus), [{"name": "ltx.move"}], ["j0000000000000001"])
+        assert len(runs["j0000000000000001"]) == 2
+        first, second, third = jobs.create(key_of(plus), [{"name": "ltx.move", "prompt": "a fox runs"}],
+                                           ["j0000000000000001"], named=("ltx.move",), runs=runs)
+        assert first["batch"] == {"size": 1, "count": 1}
+        assert first["draft"] == "a fox runs" and first["note"] == ""
+        for run, extra in ((2, second), (3, third)):
+            assert extra["count_of"] == first["id"] and extra["run"] == run
+            assert extra["reroll"] == {"how": jobs.WROTE_REPLY, "of": first["id"]}
+            assert extra["batch"] == {"size": 1, "count": 1}
+
+    def test_a_wangp_macros_size_is_one_and_its_card_says_why(self, plus, monkeypatch):
+        """2026-12-14: "make size always map to 1 with a graceful message"."""
+        import mc_plus_macros as macros
+
+        macro("ltx.move", target="wangp", family="ltx23", kind="video")
+        record = macros.get("ltx.move")
+        mc_plus.set_state(key_of(plus), batch_size=4, batch_count=1)
+        assert mc_plus.batch_for(key_of(plus), record) == {"size": 1, "count": 1}
+        Model(monkeypatch, reply='Here.\n<macro name="ltx.move">a fox runs</macro>')
+        send(plus, "@ltx.move a fox runs")
+        (job_id,) = snapshot(plus)["messages"][-1]["plus_jobs"]
+        only = jobs._jobs[job_id]
+        assert only["batch"] == {"size": 1, "count": 1}
+        assert only["note"] == ("WanGP makes one video a run, so Batch size 4 ran as 1; "
+                                "Batch count makes more.")
+        # Again says it again, at the bar as it is then.
+        only["state"] = jobs.DONE
+        made = jobs.again(only["id"])
+        made = made if isinstance(made, list) else [made]
+        assert "Batch size 4 ran as 1" in made[0]["note"]
+        assert jobs.batch_of(made[0]) == {"size": 1, "count": 1}
+
+    def test_a_fixed_wangp_macro_runs_once_and_says_so(self, plus, monkeypatch):
+        import mc_plus_macros as macros
+
+        macro("ltx.fixed", target="wangp", family="ltx23", kind="video",
+              prompt={"mode": "fixed", "text": "a fox runs"})
+        record = macros.get("ltx.fixed")
+        mc_plus.set_state(key_of(plus), batch_size=1, batch_count=3)
         assert jobs.rerolls_its_count(record) is False
-        mc_plus.set_state(key_of(plus), batch_count=4)
-        assert jobs.count_runs(key_of(plus), [{"name": "ltx.move"}], ["j0000000000000001"]) == {}
+        assert mc_plus.batch_for(key_of(plus), record) == {"size": 1, "count": 1}
+        assert mc_plus.batch_note(key_of(plus), record) == (
+            "Its prompt is fixed, so Batch count has nothing to re-roll: one video.")
+
+    def test_a_forge_macros_card_says_nothing_of_its_batch(self, plus, monkeypatch):
+        import mc_plus_macros as macros
+
+        macro("krea.cat")
+        mc_plus.set_state(key_of(plus), batch_size=4, batch_count=3)
+        assert mc_plus.batch_note(key_of(plus), macros.get("krea.cat")) == ""
 
     def test_each_call_takes_its_count_in_turn(self, plus, monkeypatch, warmed):
         macro("krea.dog")

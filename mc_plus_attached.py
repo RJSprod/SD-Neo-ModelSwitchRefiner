@@ -154,11 +154,20 @@ def settings_of_video(path):
     """``("wangp", JSON)`` of the settings WanGP writes into a video it made -- its
     container's comment -- or None. Never raises."""
     try:
-        import av
+        import mc_llm_video
 
-        with av.open(str(path)) as container:
+        # Read past metadata that is not text: WanGP's embedded source pictures
+        # sit beside the settings in an MP4's tags (mc_llm_video.open_to_read).
+        with mc_llm_video.open_to_read(path) as container:
             tags = dict(container.metadata or {})
-    except Exception:
+    except Exception as error:
+        try:
+            import mc_llm_video
+
+            logger.info("Model Chain: Conversation+ — a video's settings could not be read: %s",
+                        mc_llm_video.why(error))
+        except Exception:
+            pass
         return None
     for name in ("comment", "COMMENT", "description", "DESCRIPTION"):
         wangp = _wangp(tags.get(name))
