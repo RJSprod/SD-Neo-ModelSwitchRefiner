@@ -404,7 +404,7 @@ class TestThePlanAtSend:
         with pytest.raises(loras.LoraRefused) as caught:
             loras.plan(key, "@ltx.move @forge.lora.realism", named_records=[video], networks=networks)
         assert str(caught.value) == ("@forge.lora adds a LoRA to a Forge macro, and @ltx.move makes "
-                                     "its videos in WanGP: name a Krea 2 or MOSS-Image macro for it.")
+                                     "its videos in WanGP: name a Krea 2, MOSS-Image, SDXL or Flux.2 Klein 9B macro for it.")
 
     def test_no_macro_at_all_is_refused(self, key, networks):
         with pytest.raises(loras.LoraRefused) as caught:

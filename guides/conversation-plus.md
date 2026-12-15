@@ -66,7 +66,12 @@ Press **Macros…** to see every macro. **Edit** opens one:
 - **LoRAs**: each LoRA's name and strength.
 - **Settings**: tick what the model may change.
 - **How to prompt it**: tips the model follows when it writes this macro's
-  prompt. **Default guide** puts the first tips back.
+  prompt. They belong to this macro alone.
+- Each model and kind has system tips. A new macro starts with them, or with
+  yours if you saved your own. **Save as my default** makes the box yours.
+- **Use system default** and **Use my default** put those tips in the box.
+  **Clear my default** goes back to the system's for new macros.
+- Changing your default never changes a macro already made.
 
 **Retake snapshot** in the editor takes the tab's settings again and keeps
 everything else. When an older macro asks for it, press it once.

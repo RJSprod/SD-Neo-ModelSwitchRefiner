@@ -128,11 +128,12 @@ LEARN_ROUTE = f"{PREFIX}/learn"
 LEARN_CLOSE_ROUTE = f"{PREFIX}/learn/close"
 SETTINGS_ROUTE = f"{PREFIX}/settings"
 LANE_ROUTE = f"{PREFIX}/lanes/{{lane}}/stop"
+GUIDE_DEFAULTS_ROUTE = f"{PREFIX}/guide-defaults"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
           SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
-          LANE_ROUTE)
+          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -234,6 +235,36 @@ def _hold(found: dict) -> str:
     return preview
 
 
+def _guides_for(family: str, kinds, stitch: bool) -> dict:
+    import mc_plus_guides
+
+    held = mc_plus_guides.defaults_for(family, kinds, stitch)
+    return {"guides": held["start"], "default_guides": held["system"], "your_guides": held["yours"]}
+
+
+def guide_default_set(body: dict) -> tuple:
+    """Your how-to-prompt default for a model and variant (``family``, ``kind``,
+    ``stitch``): ``text`` sets it, an empty or missing ``text`` puts the system's back.
+    No macro made before is changed (2026-12-15)."""
+    import mc_plus_guides
+    import mc_plus_macros as macros
+
+    body = body if isinstance(body, dict) else {}
+    family, kind = str(body.get("family") or ""), str(body.get("kind") or "")
+    stitch = bool(body.get("stitch"))
+    if family not in macros.FAMILIES or kind not in macros.KINDS:
+        return _error("That is not a kind of macro.", 400)
+    try:
+        kept = mc_plus_guides.set_your_guide(family, kind, stitch, body.get("text"))
+    except ValueError as said:
+        return _error(str(said), 400)
+    except OSError:
+        logger.warning("Model Chain: your how-to-prompt default could not be written")
+        return _error("Your default could not be saved.", 500, "failed")
+    return 200, {"ok": True, "family": family, "kind": kind, "stitch": stitch, "yours": kept,
+                 "system": mc_plus_guides.system_guide(family, kind, stitch)}
+
+
 def _shown(hold: dict, preview: str, shown: dict) -> dict:
     import mc_plus_macros as macros
 
@@ -248,7 +279,9 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
               "reference": macros.reference_of({"sheet": hold.get("sheet") or [], "stitch": stitch,
                                                 "target": target}),
               "kind": kind, "name": macros.suggest_name(family, kind),
-              "guides": {value: macros.default_guide(family, value) for value in kinds},
+              # What the form starts with for each kind (your default, else the system's),
+              # and the two its buttons put in its box (mc_plus_guides).
+              **_guides_for(family, kinds, stitch),
               "size_modes": kind in macros.NEEDS_PICTURE,
               "sheet": hold.get("sheet") or [],
               # Size and seed ticked (2026-12-12); every other setting runs as the
@@ -1302,6 +1335,13 @@ def install(_demo=None, app=None) -> bool:
             return answered(await _offload(settings_set, body))
         return answered(await _offload(settings, dict(request.query_params)))
 
+    async def guide_defaults_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        return answered(await _offload(guide_default_set, body))
+
     async def lane_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1331,7 +1371,8 @@ def install(_demo=None, app=None) -> bool:
                                        (LEARN_ROUTE, learn_route, ["POST"]),
                                        (LEARN_CLOSE_ROUTE, learn_close_route, ["POST"]),
                                        (SETTINGS_ROUTE, settings_route, ["GET", "POST"]),
-                                       (LANE_ROUTE, lane_route, ["POST"])):
+                                       (LANE_ROUTE, lane_route, ["POST"]),
+                                       (GUIDE_DEFAULTS_ROUTE, guide_defaults_route, ["POST"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -1340,14 +1381,14 @@ def install(_demo=None, app=None) -> bool:
     return True
 
 
-__all__ = ["ATTACHED_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
+__all__ = ["ATTACHED_ROUTE", "GUIDE_DEFAULTS_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_PICTURE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
            "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
            "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
-           "THREAD_ROUTE", "attached", "guide", "install", "lane_stop", "learn", "learn_close",
+           "THREAD_ROUTE", "attached", "guide", "guide_default_set", "install", "lane_stop", "learn", "learn_close",
            "lora_save",
            "loras", "save_message", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",

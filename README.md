@@ -5208,6 +5208,20 @@ prompt (written by the model, or fixed), its size, its LoRAs, a Forge macro's
 literals, its guide and which settings the model may change are edited by hand; the
 rest is the snapshot's.
 
+**How to prompt it: the system's, yours, and the macro's own** (2026-12-15: "i dont
+want to remove the system default, i just the ability for new macro to inherit my
+customized one"). Every model has a system guide for each kind of macro it makes --
+New image, Image edit, and Reference to image through ImageStitch each their own --
+which ships with the extension and is never changed. You may keep a default of your own
+for any model and kind: **Save as my default**, under a macro's guide, makes what is in
+the box yours, and **Clear my default** (pressed twice) goes back to the system's. A
+new macro copies your default when there is one, else the system's, once, when it is
+made; from then on its guide is its own, seen by no other macro, and a default you
+change later never reaches it ("After a macro is created, its content should only be
+explicitly updated"). **Use system default** and **Use my default** put either text in
+the box, to be saved with the macro. Your defaults are kept in
+`plus-guide-defaults.json` in the LLM data folder ([docs/28 §69](docs/28-conversation-plus.md)).
+
 **Literals** (2026-12-10). A Forge macro has a **Positive Literal** and a
 **Negative Literal** in its editor, as Txt2Img has under its prompt. The Positive
 Literal goes in front of the prompt the model writes and the Negative Literal after

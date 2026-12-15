@@ -198,62 +198,6 @@ MAX_MACROS = 100
 MIN_SIDE = 64
 MAX_SIDE = 4096
 
-_GUIDE_TAIL = {
-    IMAGE: "Write one prompt for one picture.",
-    EDIT: ("This macro changes a picture you are given. Say the change first -- what to "
-           "add, take away or alter -- then what must stay as it is. Do not describe the "
-           "whole picture again. Given several pictures, call them picture 1, "
-           "picture 2 and so on, in the order they were given."),
-    VIDEO: "Write one prompt for one video, on one line.",
-    FRAME_VIDEO: ("This macro starts the video from a picture you are given, its first "
-                  "frame. Describe what happens from that frame on: the motion, the camera "
-                  "and the sound. Do not describe the picture itself again. One line."),
-}
-
-DEFAULT_GUIDES = {
-    KREA2: (
-        "Krea 2 reads plain, descriptive English, not lists of tags. Write two to four "
-        "sentences: the subject and what it is doing, the setting, the light, the camera "
-        "and lens or medium, and the look. Concrete words beat praise: say 'soft north "
-        "light through a dusty window' rather than 'beautiful lighting'. No negative "
-        "prompt, no weights, no brackets."
-    ),
-    MOSS: (
-        "MOSS-Image follows careful, literal descriptions. Describe the main subject "
-        "first, then its place in the frame, the background, the light and the style, in "
-        "full sentences. Text that must appear in the picture goes in double quotes. Keep "
-        "it under about 120 words."
-    ),
-    MINIMAX_H3: (
-        "MiniMax H3 makes a video with its sound. Describe one continuous shot in the "
-        "present tense: who or what is seen, what happens in order, how the camera moves, "
-        "and what is heard -- speech in double quotes with who says it, then the "
-        "surrounding sound and any music. Keep it to one paragraph of under about 150 "
-        "words, on one line."
-    ),
-    LTX23: (
-        "LTX writes one flowing paragraph, in the present tense, in the order things "
-        "happen: start with the main action, then specific movements and gestures, how "
-        "people and things look, the background, the camera's angle and movement, the "
-        "light and colour, and any change or sudden event. Plain sentences, no lists. "
-        "Under about 200 words, on ONE line: WanGP reads every line as a prompt of its own."
-    ),
-}
-DEFAULT_GUIDES[LTX25] = DEFAULT_GUIDES[LTX23]
-DEFAULT_GUIDES[SDXL] = (
-    "SDXL reads short, comma-separated phrases best: the subject first, then what it is "
-    "doing, the setting, the light, the medium or camera, and the style. Put the most "
-    "important words first. Under about 60 words; a (word:1.2) weight is allowed but "
-    "rarely needed."
-)
-DEFAULT_GUIDES[KLEIN] = (
-    "Flux.2 Klein reads plain, descriptive English in full sentences, not lists of tags. "
-    "Put the subject and what it is doing first, then the setting, the light, the camera "
-    "or medium and the style; the first words weigh most. Text that must appear in the "
-    "picture goes in double quotes. No negative prompt, no weights, no brackets. Under "
-    "about 100 words."
-)
-
 _lock = threading.RLock()
 _rewrite_failed = False
 """Set when a file of schema 1 could not be written again (:func:`_untick`): it is read in
@@ -292,11 +236,22 @@ def picture_limit(record: dict) -> int:
     return PICTURE_LIMITS.get(record.get("family"), 1)
 
 
-def default_guide(family: str, kind: str) -> str:
-    """The guide a macro of ``family`` and ``kind`` starts with."""
-    body = DEFAULT_GUIDES.get(family, "Write a clear, specific prompt.")
-    tail = _GUIDE_TAIL.get(kind, "")
-    return (body + "\n\n" + tail).strip()
+def default_guide(family: str, kind: str, stitch: bool = False) -> str:
+    """The system's guide for a macro of ``family``, ``kind`` and ``stitch``
+    (:func:`mc_plus_guides.system_guide`): never changed, whatever your defaults say."""
+    import mc_plus_guides
+
+    return mc_plus_guides.system_guide(family, kind, stitch)
+
+
+def starting_guide(family: str, kind: str, stitch: bool = False) -> str:
+    """The guide a new macro takes once, when it is made: your default for its model and
+    variant, else the system's (:mod:`mc_plus_guides`). It is the macro's own from then on:
+    a default changed later reaches no macro made before (2026-12-15: "Once the macro is
+    built, dont change that")."""
+    import mc_plus_guides
+
+    return mc_plus_guides.starting_guide(family, kind, stitch)
 
 
 def kind_label(kind: str, stitch: bool = False) -> str:
@@ -983,8 +938,13 @@ def public(record: dict) -> dict:
     shown["kinds"] = list(kinds_for(record["target"], record["stitch"]))
     # What its runs put round the prompt: its own literals, or an older macro's boxes.
     shown["literals"] = literals_of(record)
-    # What Default guide puts back, for each kind it may be changed to.
-    shown["default_guides"] = {kind: default_guide(record["family"], kind) for kind in shown["kinds"]}
+    # What Use system default and Use my default put in its box, for each kind it may be
+    # changed to; nothing of them is written into the macro unless asked.
+    import mc_plus_guides
+
+    held = mc_plus_guides.defaults_for(record["family"], shown["kinds"], bool(record.get("stitch")))
+    shown["default_guides"] = held["system"]
+    shown["your_guides"] = held["yours"]
     # Its sizes: what its generator allows, and the recommended ones the model picks from
     # (mc_plus_size), each with its tick.
     import mc_plus_size
@@ -1074,7 +1034,7 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
         "family": family,
         "target": target,
         "stitch": False,
-        "guide": default_guide(family, kind),
+        "guide": starting_guide(family, kind),
         "prompt": {"mode": MODEL_WRITES, "text": ""},
         "size": None,
         "loras": [],
@@ -1308,7 +1268,7 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
             "family": family,
             "target": target,
             "stitch": stitch,
-            "guide": default_guide(family, kind),
+            "guide": starting_guide(family, kind, stitch),
             "prompt": {"mode": MODEL_WRITES, "text": ""},
             "size": None,
             "loras": [],

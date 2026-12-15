@@ -16111,6 +16111,11 @@ div.form > div.mc-lv-launch {
 }
 .mc-sheet-plus .mc-plus-modes .mc-plus-text,
 .mc-sheet-plus .mc-plus-guide-wrap .mc-plus-text { align-self: stretch; }
+.mc-sheet-plus .mc-plus-guide-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
 /* The prompt a macro was made with: read-only, shut to one line, open to the whole of it. */
 .mc-sheet-plus .mc-plus-made-with {
     border-radius: var(--radius-md, 6px);

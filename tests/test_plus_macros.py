@@ -73,7 +73,7 @@ class TestSaving:
     def test_a_macro_starts_with_its_familys_guide_for_its_kind(self, data):
         record = made()
         assert record["guide"] == macros.default_guide("krea2", "image")
-        assert record["guide"].startswith(macros.DEFAULT_GUIDES["krea2"])
+        assert record["guide"].startswith("Krea 2 reads plain, descriptive English")
         assert record["prompt"] == {"mode": "model", "text": ""}
         assert record["size"] is None and record["loras"] == []
         stored = json.loads((data / macros.FILE_NAME).read_text(encoding="utf-8"))

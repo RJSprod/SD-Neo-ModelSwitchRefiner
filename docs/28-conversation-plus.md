@@ -4471,3 +4471,59 @@ Spatial Layout are off for it, as for every family but Krea 2.
 
 Checks: `tests/test_plus_klein.py` (14) and Klein's row in the Creative Mode check of
 `tests/test_plus_forge.py`. Nine mutations, each failing a test.
+
+## 69. How to prompt it: system defaults, yours, and a macro's own (2026-12-15)
+
+Asked: "there should be a system default "how to prompt" for each macro variant. Krea 2
+edit should be different than Krea 2 text to image, for example. But on top of that, i
+should be able to set a default that overrides that. It is separate, and if i dont like
+the default override, i should be able to set it to the system default ... i just the
+ability for new macro to inherit my customized one. From there, should still be able to
+make a custom "how to prompt" specifically for a macro that is not seen or inheritted by
+other macro." Two choices put to the user and answered: a macro does not follow a default
+changed after it was made ("After a macro is created, its content should only be
+explicitly updated ... Once the macro is built, dont change that"), and a reference to
+image and an image edit are separate variants.
+
+### 69.1 Three layers
+
+`mc_plus_guides` holds them. **The system's** (`SYSTEM_GUIDES`): one text for each model
+and variant, `(family, variant)`, where a variant is a kind with an edit made through
+Txt2Img's ImageStitch its own, `reference` (`variant`): Krea 2, MOSS-Image and Flux.2
+Klein 9B each have image, edit and reference; SDXL image and edit; MiniMax H3, LTX 2.3
+and LTX 2.5 video and frame_video, LTX 2.5's LTX 2.3's. They replace the one text a model
+had with a sentence a kind (`DEFAULT_GUIDES`, `_GUIDE_TAIL`, gone), so Krea 2's edit says
+how to word a change, not how to describe a picture. **Yours**: one text per model and
+variant in `plus-guide-defaults.json` in the LLM data folder (`set_your_guide`,
+`your_guide`), an empty one taken away; a damaged entry or file leaves the system's. **The
+macro's own**: its `guide`, as before.
+
+### 69.2 A copy, once
+
+`mc_plus_macros.create` and `temporary` (an object's macro) take `starting_guide` -- yours,
+else the system's -- into the new macro; nothing writes a macro's guide after that but an
+edit of it, so a default set, changed or cleared later reaches no macro made before.
+`default_guide` answers the system's alone. A macro the page sees carries both texts for
+each kind it may be (`default_guides`, `your_guides`); a snapshot's answer carries them and
+the text its form starts with (`guides`, `mc_plus_api._guides_for`).
+
+### 69.3 The form
+
+Under **How to prompt it**: **Use system default** and **Use my default** (shown only when
+you have one) put that text in the box, saved with the macro; **Save as my default** posts
+the box to `POST …/plus/guide-defaults` (`guide_default_set`) for the macro's model and
+variant, refusing an empty box; **Clear my default** asks once more and posts no text. A
+line under them says whether your default is set for that model and kind. A new
+snapshot's box follows **Makes** with your default, else the system's, until it is edited.
+**Default guide**, which put back the one text a model had, is gone.
+
+### 69.4 Checks
+
+`tests/test_plus_guide_defaults.py` (37) and `tests/test_plus_guide_defaults_page.py` (8,
+Chromium); one setup in `tests/test_plus_macros.py` translated from `DEFAULT_GUIDES` to the
+text's opening words, and the guide's labels and word cap in `tests/test_plus_guide.py`.
+Seventeen mutations: thirteen failed a test at first, three once a test was written for each
+(a cleared default left in the file, an entry that is no text, a reference macro's Save
+sending its variant), and one took out a rule the pop-over's own `[hidden]` rule already
+makes, which was removed.
+
