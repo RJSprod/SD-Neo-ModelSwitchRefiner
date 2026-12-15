@@ -1385,6 +1385,10 @@ def pytest_configure(config):
         "voice(**plan): how the fake Voice Worker should behave for this test.")
     config.addinivalue_line(
         "markers",
+        "pictures_as_shipped: run under the picture defaults as shipped (a picture only "
+        "with its message; Automatic detail), not the older tests' pins.")
+    config.addinivalue_line(
+        "markers",
         "sopro(**plan): how the fake Sopro worker should behave for this test.")
     config.addinivalue_line(
         "markers",
@@ -2553,6 +2557,28 @@ def _forget_card_turns():
     queue = sys.modules.get("modules.call_queue")
     if queue is not None:
         queue.queue_lock = queue.FIFOLock()
+
+
+@pytest.fixture(autouse=True)
+def _pictures_as_the_older_tests_knew_them(request, monkeypatch):
+    """Every test but those marked ``pictures_as_shipped`` runs under the picture
+    defaults the tests before 2026-12-15 were written for: a thread shows the model its
+    newest picture until it chooses (``mc_llm_window.default_mode``), and a picture
+    goes at 640 pixels (``mc_llm_vision.picture_detail``). Since then a thread shows a
+    picture only with its message, and Automatic sends a megapixel on an NVIDIA card;
+    ``tests/test_llm_picture_notes.py`` and ``tests/test_llm_picture_detail.py`` hold
+    those, and ask for the defaults as shipped."""
+    if request.node.get_closest_marker("pictures_as_shipped"):
+        yield
+        return
+    import mc_llm_vision
+    import mc_llm_window
+
+    monkeypatch.setattr(mc_llm_window, "default_mode", lambda: (
+        mc_llm_window.EVERY if mc_llm_vision.every_picture() else mc_llm_window.LAST))
+    monkeypatch.setattr(mc_llm_vision, "picture_detail",
+                        lambda: mc_llm_vision.DETAIL_STANDARD)
+    yield
 
 
 @pytest.fixture(autouse=True)

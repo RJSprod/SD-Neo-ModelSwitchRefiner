@@ -918,7 +918,13 @@
                 sayHeld("The video descriptions did not load. Reload the page.");
                 return;
             }
-            media.library({character: row.getAttribute("data-mc-library-character") || ""});
+            const whose = {character: row.getAttribute("data-mc-library-character") || ""};
+            if (row.getAttribute("data-mc-library") === "picture-notes"
+                    && typeof media.notesLibrary === "function") {
+                media.notesLibrary(whose);
+                return;
+            }
+            media.library(whose);
         });
     }
 

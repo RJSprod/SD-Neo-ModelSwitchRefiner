@@ -821,6 +821,32 @@
         return rows.slice(0, AT_MOST);
     }
 
+    // @deepvision (mc_llm_deep_vision): the model looks closer at a picture before it
+    // answers, choosing its own tools, or the one a message names.
+    const DEEP_WORD = "deepvision";
+    const DEEP_TOOLS = [
+        ["", "Look closer at a picture before answering"],
+        ["zoom", "Look closer by enlarging a part of the picture"],
+        ["scan", "Look closer at every part of the picture"],
+        ["compare", "Look at two pictures side by side"],
+        ["colors", "Measure the colours of a picture or a part of it"],
+        ["frame", "Look at one frame of a video"],
+        ["check", "Look for what went wrong in a made picture"],
+        ["layout", "Write a layout and a prompt that match the picture"],
+    ];
+
+    /** The @ list's rows for @deepvision and its tools, for a query that starts it. */
+    function deepMatches(query) {
+        const wanted = String(query || "").toLowerCase();
+        if (!wanted) return [];
+        const rows = [];
+        DEEP_TOOLS.forEach(([tool, detail]) => {
+            const name = DEEP_WORD + (tool ? "." + tool : "");
+            if (name.indexOf(wanted) === 0) rows.push({name: name, kind: "deep", detail: detail});
+        });
+        return rows;
+    }
+
     /** The @ list's rows for your wildcards (2026-12-11: "@wildcard.kangles tells the LLM
      *  a wildcard is in play"): for "@", "@w" or "@wild", the word itself, to go on to a
      *  name; after "@wildcard." the names that start with what follows, then those that
@@ -5724,7 +5750,8 @@
             const mine = objecting ? attachments(store && typeof store.draft === "function" ? store.draft(key) : null,
                                                  attachedFiles.key === key ? attachedFiles.rows : []) : [];
             const things = objectMatches(found.query, objectFiles.objects, wildcardNames.names, mine);
-            const loraWord = loraMatches(found.query, [], loraFiles.fallback);
+            const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
+                deepMatches(found.query));
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
             const rows = objecting ? things

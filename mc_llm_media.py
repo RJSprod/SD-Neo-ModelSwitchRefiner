@@ -713,9 +713,12 @@ def listing(key, most: int = MOST_LISTED, identities: bool = False) -> list:
                 number = pictures.get(record)
                 if not number:
                     continue
+                # Shown as attached; a list's or a gallery's tile the record, at most
+                # 640 pixels, so a grid of them is not a grid of originals to fetch.
                 served = mc_llm_attachments.serving_url(record)
-                put(IMAGE, number, index, label="Your picture", thumb=served, url=served,
-                    tile=served)
+                small = mc_llm_attachments.serving_url(record, whole=False)
+                put(IMAGE, number, index, label="Your picture", thumb=small, url=served,
+                    tile=small)
     replies = _replies_of(conversation)
     for job in mc_plus_jobs.for_thread(key):
         order = replies.get(str(job.get("id") or ""), len(messages))

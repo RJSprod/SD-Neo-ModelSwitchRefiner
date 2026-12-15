@@ -134,7 +134,7 @@ class TestTheMenuEntry:
 
 
 class TestTheSubmenu:
-    def test_it_offers_the_two_with_the_thread_s_checked_and_says_whose_it_is(self):
+    def test_it_offers_the_three_with_the_thread_s_checked_and_says_whose_it_is(self):
         found = scene("""
             press(shell.picturesItem());
             console.log(JSON.stringify({which: menu.dataset.which, listed: labels(),
@@ -144,7 +144,8 @@ class TestTheSubmenu:
 
         assert found["which"] == "pictures"
         assert found["listed"][:2] == ["‹ Back", "Pictures the model sees"]
-        assert found["checked"] == [["The last one", "true", "menuitemradio"],
+        assert found["checked"] == [["Only with its message", "false", "menuitemradio"],
+                                    ["The last one", "true", "menuitemradio"],
                                     ["Every one", "false", "menuitemradio"]]
         assert "Setup’s default, until this conversation chooses." in found["listed"]
         assert "Stop showing the picture in view" in found["listed"]
@@ -152,7 +153,7 @@ class TestTheSubmenu:
     def test_a_choice_is_sent_checked_at_once_and_said(self):
         found = scene("""
             shell.showMenu("pictures");
-            const every = menu.querySelectorAll()[1];
+            const every = menu.querySelectorAll()[2];
             press(every);
             const checkedAtOnce = every.getAttribute("aria-checked");
             await settle();

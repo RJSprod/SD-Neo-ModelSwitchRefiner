@@ -175,7 +175,7 @@ WANGP_NAMES = {"num_inference_steps": "steps", "video_length": "frames", "guidan
 """A word for the model beside some of WanGP's keys."""
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
-RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object")
+RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision")
 """First parts a name may not have, being the conversation's own words: ``@image.N``,
 ``@video.N``, ``@output.last``, ``@step.K``, ``@media``, the list of the thread's
 pictures and videos (:mod:`mc_llm_media`), and ``@wildcard.NAME``, a line of the user's

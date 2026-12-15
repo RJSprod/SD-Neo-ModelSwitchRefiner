@@ -347,7 +347,16 @@ class TestNothingLargerThanTheCapReachesTheModel:
     since the folder existed; these are the paths that did not: bytes stored
     as bytes, an old chat's inline picture moved onto disk, a picture that was
     on disk before the cap or was put there by hand, and an inline picture the
-    move could not take."""
+    move could not take.
+
+    At Setup's Standard detail, which was the only one until 2026-12-15; High's
+    megapixel is held in tests/test_llm_picture_detail.py."""
+
+    @pytest.fixture(autouse=True)
+    def standard(self, monkeypatch):
+        import mc_llm_vision
+
+        monkeypatch.setattr(mc_llm_vision, "picture_detail", lambda: mc_llm_vision.DETAIL_STANDARD)
 
     def test_the_cap_is_the_preprocessors(self):
         from prompt_master.imaging.preprocess import MAX_SIDE
@@ -398,17 +407,18 @@ class TestNothingLargerThanTheCapReachesTheModel:
     def test_the_sized_copy_is_remembered_for_the_next_turn(self, root, monkeypatch):
         raw = _jpeg((1600, 800))
         record = attachments.store(picture(size=(24, 18)), "Ada")
-        attachments.locate(record).write_bytes(raw)
-        import prompt_master.imaging.preprocess as preprocess
+        # What it is sent from: the picture as it was attached (shown_file).
+        attachments.shown_file(record).write_bytes(raw)
+        import mc_llm_vision
 
         calls = []
-        real = preprocess.fit_bytes
+        real = mc_llm_vision.for_model
 
-        def counted(data):
+        def counted(data, detail=None):
             calls.append(len(data))
-            return real(data)
+            return real(data, detail)
 
-        monkeypatch.setattr(preprocess, "fit_bytes", counted)
+        monkeypatch.setattr(mc_llm_vision, "for_model", counted)
         first = attachments.data_url(record)
         second = attachments.data_url(record)
 

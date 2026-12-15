@@ -6521,7 +6521,8 @@
     // chip says which of the thread's pictures the model still sees with
     // every message, and another what Auto Attach takes on Send.
 
-    const PICTURE_CHOICES = [["last", "The last one"], ["every", "Every one"]];
+    const PICTURE_CHOICES = [["message", "Only with its message"], ["last", "The last one"],
+        ["every", "Every one"]];
 
     // The toolbar's line about them, drawn: a theme that swaps glyphs for
     // icons rewrites the text it finds one in.
@@ -6544,7 +6545,7 @@
         if (!pictures) return "";
         const found = PICTURE_CHOICES.find(([choice]) => choice === pictures.choice);
         const hidden = Number(pictures.out_of_view || 0);
-        return (found ? found[1] : "The last one") + (hidden ? " \u00b7 " + hidden
+        return (found ? found[1] : "Only with its message") + (hidden ? " \u00b7 " + hidden
             + " out of view" : "");
     }
 
@@ -6796,7 +6797,10 @@
             } else if (asked.pictures) {
                 this.tell(asked.pictures === "every"
                     ? "The model sees every picture in this conversation."
-                    : "The model sees the last picture in this conversation.", "info");
+                    : asked.pictures === "last"
+                        ? "The model sees the last picture in this conversation."
+                        : "The model sees a picture with its message, and its note after.",
+                    "info");
             } else if (asked.sight === "now") {
                 this.tell("Out of view: the model no longer sees those pictures.", "info");
             } else if (asked.sight === "all") {

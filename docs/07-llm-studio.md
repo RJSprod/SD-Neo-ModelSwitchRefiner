@@ -8775,3 +8775,73 @@ GPU's check in `Runtime._off_card` that the CUDA check already makes.
 Not run on the user's machine or against a real WanGP. If a reply is still cut off on WanGP's
 card, the console's *stopped llama-server on GPU … for WanGP* line says which rule stopped it,
 and WanGP's own log says whether WanGP had grown.
+
+
+## 79. Pictures as attached, only with their message, their notes, and @deepvision (15 December 2026)
+
+Asked in one conversation, after a review of a vision tool's design: the model's copy of a
+picture at most a megapixel, its shape kept ("not to change the actual image that is saves"),
+as a setting beside 640; the picture as attached kept and shown ("I dont want the shrunken
+images in the gallery... or really even in the conversation+ thread"); a picture seen by the
+reply to its message alone, every picture of that message, and notes after ("Those notes need
+to be living"); and `@deepvision`, the model choosing its own tools ("which could be
+multiple"), its looks hidden ("1. hidden"), no grid labels the user would speak ("2. I dont
+need the grid labels").
+
+### 79.1 The picture as attached, and Picture detail
+
+`mc_llm_attachments.store` keeps the decoded picture as a PNG beside the record
+(`keep_original`, `chat-images/.originals/<sha256 of the record>.png`; Conversation+'s
+`plus-originals` read as a fallback, `original`). What is shown (`shown_file`, `markup`,
+`serving_url(whole=True)`) and what the model is sent (`data_url`, through
+`mc_llm_vision.for_model` at `picture_detail()`) start from it; a record whose small copy is
+gone shows nothing, as before. `mc_llm_media.listing` draws tiles from the small copy and
+`url` from the original. `mc_llm_vision`: `OPT_PICTURE_DETAIL` (Automatic, Standard, High),
+`picture_detail` (Automatic is High on a `card:` place), `fitted_size`, `for_model` (a JPEG
+already within the cap with no orientation goes as it is), `still_tokens` (300 or 1,000), read
+by the window's costs, the meter's reading and `mc_llm_tokens`.
+
+### 79.2 Only with its message
+
+`mc_llm_window.ONCE` (`"message"`) beside `LAST` and `EVERY`; `mode`, `default_mode` (Setup's
+every picture on, EVERY; off, ONCE), `sees_once`. `mc_llm_picture_notes.as_sent`, the last
+step of `ops._as_sent` (every prompt the thread builds goes through it), takes every picture
+of every message of yours but the last -- or all of them when `spent`, the next message's
+prompt -- and writes its note in its place; and in every thread puts each `@deepvision`
+finding into the message whose reply found it, by the reply's digest (`findings_for_reply`).
+The tests before this round run under the old defaults (`conftest`'s
+`_pictures_as_the_older_tests_knew_them`; `pictures_as_shipped` marks the new ones).
+
+### 79.3 The notes
+
+`ops._write_picture_notes`, after `_describe` and before the cache update: in a ONCE thread,
+for the pictures of the message just answered that the character has no note of, one question
+on the reply's wire, prefilled (`_note_request`, `note_question`), held to `note_schema(n)`
+(one string a picture), asked again without the schema if the server refuses it, two minutes
+at most, Stop ends it. Read by `read_notes`. Kept with `save_note`; a note's later growth is
+`add_finding`, dated, with the tool and the reply's digest, never written over; at most 60
+findings. A prompt carries a note's first words cut to 1,600 characters. A read ahead follows.
+Routes `{PREFIX}/picture-notes` (`mc_llm_media_api`), the page's `mcMedia.notesLibrary`.
+
+### 79.4 @deepvision
+
+`mc_llm_deep_vision`: `asked` (`@deepvision` and `.zoom`, `.scan`, `.compare`, `.colors`
+(`.colours`), `.frame`, `.check`, `.layout`; an unknown tool is no ask), `candidates` (the
+message's pictures, its named ones, else the thread's 6 newest, each with its note and a file),
+the tools (`zoom`, `scan` with `scan_grid`, `compare`, `colours`, `frame`, each from the file as
+attached, each picture through `for_model` at High), `rounds` (each round a question appended
+to the last user turn and an answer held to `plan_schema`: `saw`, `next` from the tools offered
+and `answer`, `picture`, `other`, `box`, `time`; the look appended as an assistant JSON turn and
+a user turn of its pictures; at the budget one more question for the last look's `saw`; the
+answer's instruction after the last look, and `.layout`'s even without one), `budget` (4, 2,
+1), `keep`. `ops._deep_vision` runs it before the reply streams, on the reply's own wire, four
+minutes at most, then replaces the request's messages with `saved=False`; `_keep_findings`
+grows the notes once the reply is saved. `deepvision` is reserved (`mc_plus.RESERVED`,
+`mc_plus_macros.RESERVED`); Conversation+'s @ list offers it and its tools.
+
+Not built: `.text` (reading words), `.measure`, a video's `frame` from a WanGP output (only a
+clip you attached), and the plain threads' @ list offering `@deepvision` (typing it works).
+
+Not run on the user's machine, against a real llama-server answering a JSON schema with a
+picture, or with Qwen4's grounding. If a deep look takes none, the log's `deep vision — N
+look(s)` line and the failure before it are the first thing to look at.

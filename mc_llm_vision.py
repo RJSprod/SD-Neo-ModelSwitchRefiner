@@ -87,6 +87,106 @@ full of pictures keeps fewer turns for them.
 def every_picture() -> bool:
     return bool(mc_broker.option(OPT_EVERY_PICTURE, False))
 
+
+# ------------------------------------------------- the picture the model sees --
+
+OPT_PICTURE_DETAIL = "model_chain_llm_picture_detail"
+"""How much of a picture the model is shown (2026-12-15: "lets make teh 640 vs max 1mp
+(same aspect ratio!) image cap a setting in the menu").
+
+The picture you attach is kept as it was (``mc_llm_attachments.original``) and the
+model is shown a copy made from it as each request is built: Standard at most 640
+pixels on its longer side, High at most a megapixel, its shape kept either way and
+nothing ever enlarged. Automatic is High while the model runs on an NVIDIA card and
+Standard on the Intel GPU or the processor, where a picture's tokens are read slowly
+-- about 400 of them for a square picture at Standard and about 1,000 at High."""
+
+DETAIL_AUTO, DETAIL_STANDARD, DETAIL_HIGH = "auto", "standard", "high"
+DETAIL_MODES = (
+    (DETAIL_AUTO, "Automatic — High on an NVIDIA card, Standard elsewhere"),
+    (DETAIL_STANDARD, "Standard — at most 640 pixels on the longer side"),
+    (DETAIL_HIGH, "High — at most a megapixel, its shape kept"),
+)
+
+STANDARD_SIDE = 640
+"""Standard's longest side: the size every picture was shown at until 2026-12-15."""
+
+HIGH_PIXELS = 1024 * 1024
+"""High's most pixels: a square picture is 1024 by 1024, a 16:9 one 1365 by 768."""
+
+STANDARD_TOKENS = 300
+HIGH_TOKENS = 1000
+"""What a picture is counted at before the server has read it: Standard's the builder's
+own (``prompt_master.chat.prompt.IMAGE_TOKENS``), High's a megapixel at Qwen's 32 by 32
+pixels a token."""
+
+JPEG_QUALITY = 85
+
+
+def detail_setting() -> str:
+    """The choice as Setup shows it: :data:`DETAIL_AUTO`, ``STANDARD`` or ``HIGH``."""
+    return mc_broker.resolve(mc_broker.option(OPT_PICTURE_DETAIL, DETAIL_AUTO), DETAIL_MODES,
+                             DETAIL_AUTO)
+
+
+def picture_detail() -> str:
+    """:data:`DETAIL_STANDARD` or :data:`DETAIL_HIGH`, Automatic decided by where the
+    model runs. Never raises: a device that cannot be read is Standard's."""
+    chosen = detail_setting()
+    if chosen != DETAIL_AUTO:
+        return chosen
+    try:
+        import mc_llm_setup_panel
+
+        place = str(mc_llm_setup_panel.current_place() or "")
+    except Exception:
+        return DETAIL_STANDARD
+    return DETAIL_HIGH if place.startswith(mc_llm_setup_panel.CARD + ":") else DETAIL_STANDARD
+
+
+def still_tokens(detail: str | None = None) -> int:
+    """What a picture the model is shown is counted at, before the server reads it."""
+    return HIGH_TOKENS if (detail or picture_detail()) == DETAIL_HIGH else STANDARD_TOKENS
+
+
+def fitted_size(width: int, height: int, detail: str | None = None) -> tuple:
+    """A picture of ``width`` by ``height`` as the model is shown it: never larger, its
+    shape kept, at most :data:`STANDARD_SIDE` on its longer side or :data:`HIGH_PIXELS`
+    in all."""
+    width, height = max(int(width), 1), max(int(height), 1)
+    if (detail or picture_detail()) == DETAIL_HIGH:
+        scale = min(1.0, (HIGH_PIXELS / float(width * height)) ** 0.5)
+    else:
+        scale = min(1.0, STANDARD_SIDE / float(max(width, height)))
+    return max(1, int(width * scale)), max(1, int(height * scale))
+
+
+def for_model(raw: bytes, detail: str | None = None) -> bytes:
+    """``raw`` as the JPEG the model is shown at ``detail`` (else the setting's).
+    A JPEG already within it comes back as it is. Bytes that are no picture come back
+    as they are, as :func:`prompt_master.imaging.preprocess.fit_bytes` does."""
+    import io
+
+    from PIL import Image, ImageOps
+
+    detail = detail or picture_detail()
+    try:
+        with Image.open(io.BytesIO(raw)) as source:
+            kind = str(source.format or "")
+            wanted = fitted_size(*source.size, detail=detail)
+            if kind == "JPEG" and wanted == tuple(source.size) \
+                    and not (source.getexif() or {}).get(0x0112):
+                return bytes(raw)
+            prepared = ImageOps.exif_transpose(source).convert("RGB")
+    except Exception:
+        return bytes(raw)
+    wanted = fitted_size(*prepared.size, detail=detail)
+    if wanted != prepared.size:
+        prepared = prepared.resize(wanted, Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    prepared.save(buffer, "JPEG", quality=JPEG_QUALITY, optimize=True)
+    return buffer.getvalue()
+
 logger = logging.getLogger("model_chain")
 """Handler is attached once, in mc_memory."""
 

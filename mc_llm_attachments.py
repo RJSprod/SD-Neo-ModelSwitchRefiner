@@ -130,7 +130,102 @@ def store(picture, character: str) -> str:
 
     raw = (fit_bytes(bytes(picture)) if isinstance(picture, (bytes, bytearray))
            else jpeg_bytes(picture))
-    return _write(bytes(raw), character)
+    record = _write(bytes(raw), character)
+    # The picture as it was attached, kept beside the record: what you are shown,
+    # and what the model's copy is made from (2026-12-15: "LLM does work with
+    # resized, but user always sees the original").
+    keep_original(record, picture)
+    return record
+
+
+ORIGINALS_DIRNAME = ".originals"
+"""Where each picture is kept as it was attached, beside the copies the folders hold:
+a PNG named by its record (:func:`original_path`), upright and without what its file
+carried besides the picture (``mc_llm_attachment_staging`` rebuilds every upload).
+
+The record -- ``<character>/<hash>.jpg``, at most 640 pixels on the longer side -- is
+what a conversation names and what was kept before 2026-12-15; this is what the page
+shows of it (:func:`shown_file`) and what the model's copy is made from at the detail
+Setup chooses (:func:`data_url`, ``mc_llm_vision.for_model``). A record kept before
+has none, and is shown and sent as it is."""
+
+
+def original_path(recorded: str) -> Path:
+    """Where the original of ``recorded`` is kept, whether or not it is."""
+    name = hashlib.sha256(str(recorded or "").encode("utf-8")).hexdigest()[:NAME_LENGTH]
+    return root() / ORIGINALS_DIRNAME / f"{name}.png"
+
+
+def keep_original(recorded: str, picture) -> bool:
+    """Keep ``picture`` -- an image or a file's bytes -- as the original of ``recorded``.
+    Whether one is kept now. Never raises: a picture kept only as its record is still
+    the picture, and the message is never refused for it."""
+    if not recorded or picture is None:
+        return False
+    destination = original_path(recorded)
+    if destination.is_file():
+        return True
+    try:
+        import io
+
+        from PIL import Image, ImageOps
+
+        image = picture
+        if isinstance(picture, (bytes, bytearray)):
+            image = Image.open(io.BytesIO(bytes(picture)))
+            image.load()
+            image = ImageOps.exif_transpose(image)
+        if getattr(image, "mode", "RGB") not in ("RGB", "RGBA"):
+            image = image.convert("RGBA" if "A" in str(getattr(image, "mode", "")) else "RGB")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        partial = destination.with_name(destination.name + ".part")
+        image.save(partial, "PNG")
+        partial.replace(destination)
+        return True
+    except Exception:
+        logger.warning("Model Chain: a picture could not be kept as it was attached; it is "
+                       "shown and sent at 640 pixels")
+        return False
+
+
+def original(recorded: str) -> Path | None:
+    """The original kept of ``recorded``, or ``None``: this folder's, else the one a
+    Conversation+ thread kept before 2026-12-15 (``mc_plus.ORIGINALS_DIRNAME``)."""
+    if not recorded:
+        return None
+    candidates = [original_path(recorded)]
+    try:
+        import mc_plus
+
+        candidates.append(mc_plus._original_path(recorded))
+    except Exception:
+        pass
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def shown_file(recorded: str) -> Path | None:
+    """The file ``recorded`` is shown and sent from: its original, else its record.
+    ``None`` once the record is gone, whatever original is left: the record is the
+    picture a conversation names, and a picture taken off its thread is gone."""
+    found = locate(recorded)
+    if found is None:
+        return None
+    return original(recorded) or found
+
+
+def _bases() -> list:
+    """The folders a served picture may be in: this one, and Conversation+'s originals."""
+    bases = [root()]
+    try:
+        import mc_plus
+
+        bases.append(mc_plus.originals_root())
+    except Exception:
+        pass
+    return bases
 
 
 def _write(raw: bytes, character: str) -> str:
@@ -194,7 +289,7 @@ few tens of megabytes at most, and more pictures than a machine keeps.
 """
 
 
-def serving_url(recorded: str) -> str:
+def serving_url(recorded: str, whole: bool = True) -> str:
     """A URL for one stored picture that is not a path. Empty if there is none.
 
     The flyout renders a transcript of its own, so it needs to be able to ask
@@ -208,8 +303,11 @@ def serving_url(recorded: str) -> str:
     there is nothing in it to edit. It is minted only for a record that
     :func:`locate` accepted, which is the same containment check the ``file=``
     path relies on.
+
+    ``whole``: the picture as it was attached (:func:`shown_file`), what the page
+    shows; else the record itself, at most 640 pixels -- a gallery's tile.
     """
-    found = locate(recorded)
+    found = shown_file(recorded) if whole else locate(recorded)
     if found is None:
         return ""
     with _tickets_lock:
@@ -235,11 +333,11 @@ def serving_path(ticket: str) -> Path | None:
     # Re-contained rather than trusted, even though this process minted it: the
     # file may have been replaced by a link since, and the check costs a stat.
     try:
-        base = root().resolve()
+        bases = [base.resolve() for base in _bases()]
         found = candidate.resolve()
     except (OSError, ValueError):
         return None
-    if base not in found.parents:
+    if not any(base in found.parents for base in bases):
         return None
     return found if found.is_file() else None
 
@@ -259,21 +357,24 @@ def data_url(recorded: str) -> str:
     chat file and the pictures live beside it, and only what is actually being
     sent is ever encoded.
     """
-    found = locate(recorded)
+    found = shown_file(recorded)
     if found is None:
         return ""
     try:
-        from prompt_master.imaging.preprocess import as_data_url, fit_bytes
+        import mc_llm_vision
+        from prompt_master.imaging.preprocess import as_data_url
 
+        detail = mc_llm_vision.picture_detail()
         stamp = found.stat()
-        key = (str(found), stamp.st_mtime_ns, stamp.st_size)
+        key = (str(found), stamp.st_mtime_ns, stamp.st_size, detail)
         with _fitted_guard:
             cached = _fitted.get(key)
         if cached is not None:
             return cached
         # Sized on the way out, whatever is on disk: the cap is a promise about
-        # what the model is shown, not about what was written when.
-        url = as_data_url(fit_bytes(found.read_bytes()))
+        # what the model is shown, not about what was written when -- made from the
+        # picture as it was attached, at Setup's detail (mc_llm_vision.for_model).
+        url = as_data_url(mc_llm_vision.for_model(found.read_bytes(), detail))
         with _fitted_guard:
             if len(_fitted) >= FITTED_KEPT:
                 _fitted.pop(next(iter(_fitted)))
@@ -309,7 +410,7 @@ def markup(recorded: str, alt: str = "", css_class: str = "mc-llm-attached") -> 
     The URL is relative so that it resolves against wherever the application is
     served from, which is not always the root of the host.
     """
-    found = locate(recorded)
+    found = shown_file(recorded)
     if found is None:
         return MISSING
     allow(found)

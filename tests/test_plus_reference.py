@@ -124,8 +124,10 @@ def test_it_stays_within_its_words():
     sent again in its own thread, 2026-12-14; 19,200 until round 124 added where media
     lives, each picture once in the Gallery and an edit's Again on your picture, the same
     day; 19,500 until round 128 added ``@image.N.info`` and ``@video.N.info``, the same
-    day; 20,200 until round 130 added Flux.2 Klein 9B macros, 2026-12-15.)"""
-    assert len(text().split()) <= 20_400
+    day; 20,200 until round 130 added Flux.2 Klein 9B macros, 2026-12-15; 20,400 until
+    round 132 added a picture shown only with its message, its notes, the detail the model
+    is sent and ``@deepvision``, the same day.)"""
+    assert len(text().split()) <= 21_400
 
 
 def test_it_names_nothing_of_the_code():
@@ -343,8 +345,9 @@ def test_its_macro_names_read_as_a_message_names_them():
     assert [match.group(1) for match in mc_plus.MENTION.finditer(
         "@krea.portrait a fox asleep in the snow")] == ["krea.portrait"]
     assert set(mc_plus_macros.RESERVED) == {"image", "video", "output", "step", "media",
-                                            "wildcard", "object"}
-    assert "`image`, `video`, `output`, `step`, `media`, `wildcard` or `object`" in text()
+                                            "wildcard", "object", "deepvision"}
+    assert ("`image`, `video`, `output`, `step`, `media`, `wildcard`, `object` or "
+            "`deepvision`") in text()
 
 
 def test_its_wildcards_read_as_a_message_names_them():

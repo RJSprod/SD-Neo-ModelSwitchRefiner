@@ -57,7 +57,7 @@ NOTES_KEY = "plus_notes"
 sentence by the digest of its text, as its jobs are, which the page shows where its
 cards would be (:func:`keep_note`)."""
 
-RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object")
+RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision")
 """First parts that name no macro, being the conversation's own words: as
 :data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
 macro saved before one was reserved is never what ``@media`` names."""
@@ -2311,9 +2311,21 @@ def _original_path(record: str) -> Path:
 
 def keep_original(record: str, picture) -> None:
     """Keep ``picture`` whole beside the conversation's copy ``record``. Never fails
-    the message: a picture kept only as the model sees it is still the picture."""
+    the message: a picture kept only as the model sees it is still the picture.
+
+    Every conversation keeps its pictures as they were attached since 2026-12-15
+    (``mc_llm_attachments.keep_original``), which is where this keeps them now; the
+    folder above is read for what a thread kept before."""
     if not record or picture is None:
         return
+    try:
+        import mc_llm_attachments
+
+        if mc_llm_attachments.keep_original(record, picture):
+            return
+    except Exception:
+        logger.debug("Model Chain: could not keep a picture with the conversation's "
+                     "originals", exc_info=True)
     try:
         destination = _original_path(record)
         if destination.is_file():
@@ -2335,12 +2347,9 @@ def picture_file(record: str):
     kept beside it, else the conversation's copy, else None."""
     if not record:
         return None
-    whole = _original_path(record)
-    if whole.is_file():
-        return whole
     import mc_llm_attachments
 
-    return mc_llm_attachments.locate(record)
+    return mc_llm_attachments.original(record) or mc_llm_attachments.locate(record)
 
 
 # ------------------------------------------------------- results in the reply --

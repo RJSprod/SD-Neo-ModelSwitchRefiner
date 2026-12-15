@@ -584,9 +584,19 @@ _LLM_STORED = {
         False,
         "Show the model every picture in the conversation",
     ).info(
-        "Off shows the model the newest picture and names the older ones. On sends "
-        "every picture in the window, about 300 tokens each, so fewer turns fit. "
-        "No picture reaches the model larger than 768 pixels on its longer side"
+        "Off shows each picture only with its message, and its note after that. On "
+        "sends every picture in the window, so fewer turns fit. A thread's own choice "
+        "wins; the size the model sees is Picture detail's"
+    ),
+    mc_llm_vision.OPT_PICTURE_DETAIL: shared.OptionInfo(
+        mc_llm_vision.DETAIL_AUTO,
+        "Picture detail the model sees",
+        gr.Radio,
+        {"choices": [label for _, label in mc_llm_vision.DETAIL_MODES]},
+    ).info(
+        "The picture you attach is kept as it was; the model is shown a copy of it. "
+        "Standard is at most 640 pixels on the longer side, about 400 tokens; High at "
+        "most a megapixel, about 1,000. Its shape is kept and it is never enlarged"
     ),
     mc_llm_runtime.OPT_FULL_WINDOW: shared.OptionInfo(
         mc_llm_runtime.FULL_WINDOW_AUTO,

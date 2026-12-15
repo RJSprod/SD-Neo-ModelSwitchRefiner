@@ -35,6 +35,7 @@ SOURCES = {
     "generation": ROOT / "mc_llm_generation.py",
     "api": ROOT / "mc_plus_api.py",
     "jobs": ROOT / "mc_plus_jobs.py",
+    "chat": ROOT / "mc_llm_chat_panel.py",
 }
 
 LABELS = (
@@ -72,6 +73,12 @@ LABELS = (
     ("room", "Stop all videos"), ("jobs", "Not started"), ("setup", "Run on"),
     # Sizes and seeds (docs/28 §49 to §52): the form's sizes and the Last row.
     ("room", "Sizes it may choose"), ("room", "Last:"),
+    # Pictures only with their message, their notes, and the detail the model is sent
+    # (2026-12-15).
+    ("media", "Picture notes…"), ("setup", "Picture detail the model sees"),
+    ("setup", "Standard (640)"), ("setup", "High (1 MP)"), ("setup", "Automatic"),
+    ("chat", "Only with its message"), ("chat", "The last one"), ("chat", "Every one"),
+    ("chat", "Pictures the model sees"),
 )
 """Every label the guide names, and the file that draws it."""
 
@@ -210,7 +217,10 @@ class TestWhatTheGuideSays:
 
         import mc_llm_sessions as sessions
 
-        for line in (ops.CHECKING_TEXT, ops.DESCRIBING_TEXT, cache.RESTORE, cache.RESTORE_WAITING,
+        import mc_llm_deep_vision as deep
+
+        assert deep.STATUS[deep.ZOOM] in FLAT
+        for line in (ops.CHECKING_TEXT, ops.DESCRIBING_TEXT, ops.NOTING_TEXT, cache.RESTORE, cache.RESTORE_WAITING,
                      cache.WAITING, sessions.RESTORING, ops.THINKING_TEXT, ops.PHASE_TEXT[ops.GENERATING]):
             assert line in FLAT, line
         for line in (jobs.REROLL_READING, jobs.REROLL_WRITING):
@@ -233,8 +243,9 @@ class TestWhatTheGuideSays:
         # And for a picture sent from Mini Paint NEO's Clipboard, and the reference
         # settings a picture keeps (2026-12-13). And for the prompt a macro was made with,
         # the same day. And for each picture shown once and an edit's Again on your picture
-        # (2026-12-14). And for your own how-to-prompt defaults (2026-12-15).
-        assert len(GUIDE.split()) < 5000
+        # (2026-12-14). And for your own how-to-prompt defaults (2026-12-15). And for a
+        # picture shown only with its message, its notes, and @deepvision, the same day.
+        assert len(GUIDE.split()) < 5400
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

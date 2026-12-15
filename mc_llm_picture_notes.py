@@ -1,0 +1,501 @@
+"""What a character saw in a picture: notes that grow.
+
+Asked on 2026-12-15, with *Only with its message* made each thread's default way of
+showing pictures: "I want the model to read all images i have attached to it
+explicitly. Not just the last. So i should be able to attach 3 images, and the reply
+to my message should "see" all three, but further messages should not. They can only
+see the notes! Those notes need to be living, just incase i ask to @deepvision, the
+notes for an image should grow in detail as the LLM finds out more."
+
+So a note belongs to **a picture and a character**, as a video's description does
+(:mod:`mc_llm_video_descriptions`):
+
+* the picture is its record -- ``<character>/<hash>.jpg`` for one you attached, which
+  is the same record wherever the same picture is attached again, or a macro's output
+  (``plus:j...:N``);
+* the character is the one whose conversation the picture was shown in: the note is
+  asked under that conversation's system prompt, right after the reply that saw it
+  (``mc_llm_conversation_ops._note_pictures``), so it is that character's account.
+
+A note is its first words and its **findings**: what ``@deepvision`` found later
+(:mod:`mc_llm_deep_vision`), each dated, with the reply that found it, never written
+over -- a rewrite can drop a fact or make one up, and you can always edit the note.
+Prompts read them where they were learned: the first words where the picture was
+shown (``mc_llm_media.as_sent``), each finding before the reply that found it
+(:func:`findings_for_reply`), so a finding changes nothing earlier in a prompt and
+llama-server's cache of a conversation holds. The library shows them together.
+
+The library is a folder in LLM Studio's data folder, ``picture-notes``: one JSON file
+a note. Nothing here logs a note's words, a picture's name or a path: a line says a
+note was kept, grew, changed or was deleted, and how many words it has.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+
+logger = logging.getLogger("model_chain")
+"""Handler is attached once, in mc_memory."""
+
+DIRNAME = "picture-notes"
+SUFFIX = ".json"
+VERSION = 1
+
+MAX_NOTE = 6_000
+"""The longest first note kept, in characters: a few hundred words is plenty."""
+
+MAX_FINDING = 2_000
+"""The longest finding kept."""
+
+MAX_FINDINGS = 60
+"""The most findings one note keeps: the oldest go first."""
+
+PROMPT_CHARS = 1_600
+"""How much of a note goes in a prompt in its picture's place: its first words, cut to
+this when longer. Its findings go where they were learned."""
+
+PREVIEW_CHARS = 180
+
+_lock = threading.RLock()
+_revision = 0
+_cache: dict = {"stamp": None, "entries": None}
+
+
+class NoteError(ValueError):
+    """A change the library cannot make, in words for the page."""
+
+
+def root() -> Path:
+    """The library's folder. Creates nothing."""
+    import mc_llm_paths
+
+    return mc_llm_paths.data_root() / DIRNAME
+
+
+def entry_id(picture: str, character: str) -> str:
+    """The id of ``character``'s note of ``picture``."""
+    raw = f"{str(picture or '')}\n{str(character or '').strip()}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def revision() -> int:
+    """Moves with every change: what a reading that holds notes in it keys on."""
+    return _revision
+
+
+def clean(text: str, most: int = MAX_NOTE) -> str:
+    """``text`` as kept: trimmed, at most ``most`` characters."""
+    return str(text or "").strip()[:most].strip()
+
+
+def _words(text: str) -> int:
+    return len(str(text or "").split())
+
+
+def _path(identifier: str) -> Path:
+    return root() / f"{identifier}{SUFFIX}"
+
+
+def _valid_id(identifier: str) -> bool:
+    text = str(identifier or "")
+    return len(text) == 24 and all(char in "0123456789abcdef" for char in text)
+
+
+def _read(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("picture"), str):
+        return None
+    data["findings"] = [finding for finding in data.get("findings") or ()
+                        if isinstance(finding, dict) and isinstance(finding.get("text"), str)]
+    data["note"] = str(data.get("note") or "")
+    return data
+
+
+def _write(entry: dict) -> None:
+    global _revision
+    folder = root()
+    folder.mkdir(parents=True, exist_ok=True)
+    target = _path(entry["id"])
+    partial = target.with_name(target.name + ".part")
+    partial.write_text(json.dumps(entry, ensure_ascii=False, indent=1), encoding="utf-8")
+    partial.replace(target)
+    _revision += 1
+    _cache["stamp"] = None
+
+
+def _entries() -> list:
+    """Every note, read once until the folder changes."""
+    folder = root()
+    try:
+        stamp = (folder.stat().st_mtime_ns, _revision)
+    except OSError:
+        return []
+    with _lock:
+        if _cache["stamp"] == stamp and _cache["entries"] is not None:
+            return list(_cache["entries"])
+        found = []
+        for path in sorted(folder.glob(f"*{SUFFIX}")):
+            entry = _read(path)
+            if entry is not None:
+                found.append(entry)
+        _cache.update(stamp=stamp, entries=found)
+        return list(found)
+
+
+def find(picture: str, character: str) -> dict | None:
+    """``character``'s note of ``picture``, or ``None``."""
+    if not picture:
+        return None
+    with _lock:
+        return _read(_path(entry_id(picture, character)))
+
+
+def get(identifier: str) -> dict | None:
+    if not _valid_id(identifier):
+        return None
+    with _lock:
+        return _read(_path(identifier))
+
+
+def _blank(picture: str, character: str, name: str) -> dict:
+    now = time.time()
+    return {"version": VERSION, "id": entry_id(picture, character), "picture": str(picture),
+            "character": str(character or "").strip(), "name": str(name or "")[:200],
+            "created": now, "updated": now, "model": "", "note": "", "edited": False,
+            "findings": []}
+
+
+def save_note(picture: str, character: str, text: str, *, name: str = "",
+              model: str = "") -> dict:
+    """Keep ``text`` as ``character``'s first note of ``picture``, over an earlier one.
+    Its findings stay. Raises :class:`NoteError` for nothing to keep."""
+    words = clean(text)
+    if not words:
+        raise NoteError("There is nothing to keep.")
+    with _lock:
+        entry = find(picture, character) or _blank(picture, character, name)
+        entry.update(note=words, edited=False, updated=time.time(),
+                     model=str(model or "")[:120])
+        if name and not entry.get("name"):
+            entry["name"] = str(name)[:200]
+        _write(entry)
+    logger.info("Model Chain: a picture note was kept (%d words)", _words(words))
+    return public(entry)
+
+
+def add_finding(picture: str, character: str, text: str, *, word: str = "", tool: str = "",
+                reply: str = "", name: str = "") -> dict | None:
+    """Add what ``@deepvision`` found to ``character``'s note of ``picture``: ``word``
+    (``@image.3``), the ``tool`` it was found with and the ``reply`` -- its digest --
+    that found it. Never raises; ``None`` when nothing was kept."""
+    words = clean(text, MAX_FINDING)
+    if not words or not picture:
+        return None
+    try:
+        with _lock:
+            entry = find(picture, character) or _blank(picture, character, name)
+            entry["findings"].append({"at": time.time(), "word": str(word or "")[:40],
+                                      "tool": str(tool or "")[:40], "reply": str(reply or "")[:40],
+                                      "text": words})
+            entry["findings"] = entry["findings"][-MAX_FINDINGS:]
+            entry["updated"] = time.time()
+            _write(entry)
+    except OSError:
+        logger.warning("Model Chain: a picture note could not grow")
+        return None
+    logger.info("Model Chain: a picture note grew (%d words found)", _words(words))
+    return public(entry)
+
+
+def edit(identifier: str, text: str) -> dict:
+    """Write ``text`` over a note's first words, marked edited. Its findings stay."""
+    words = clean(text)
+    if not words:
+        raise NoteError("A note needs some words. Delete it instead.")
+    with _lock:
+        entry = get(identifier)
+        if entry is None:
+            raise NoteError("That note is no longer kept.")
+        entry.update(note=words, edited=True, updated=time.time())
+        _write(entry)
+    logger.info("Model Chain: a picture note was changed (%d words)", _words(words))
+    return public(entry)
+
+
+def delete_finding(identifier: str, index: int) -> dict:
+    """Take one finding out of a note."""
+    with _lock:
+        entry = get(identifier)
+        if entry is None:
+            raise NoteError("That note is no longer kept.")
+        findings = entry["findings"]
+        if not 0 <= int(index) < len(findings):
+            raise NoteError("That finding is no longer there.")
+        findings.pop(int(index))
+        entry["updated"] = time.time()
+        _write(entry)
+    logger.info("Model Chain: a finding was taken out of a picture note")
+    return public(entry)
+
+
+def delete(identifier: str) -> bool:
+    """Delete a note and its findings. Whether there was one."""
+    global _revision
+    if not _valid_id(identifier):
+        return False
+    with _lock:
+        path = _path(identifier)
+        if not path.is_file():
+            return False
+        try:
+            path.unlink()
+        except OSError:
+            raise NoteError("That note could not be deleted.")
+        _revision += 1
+        _cache["stamp"] = None
+    logger.info("Model Chain: a picture note was deleted")
+    return True
+
+
+def combined(entry: dict | None) -> str:
+    """A note as the library shows it: its first words, then each finding, dated."""
+    if not entry:
+        return ""
+    parts = [str(entry.get("note") or "").strip()]
+    for finding in entry.get("findings") or ():
+        when = time.strftime("%Y-%m-%d", time.localtime(float(finding.get("at") or 0)))
+        parts.append(f"Found {when}: {finding.get('text', '').strip()}")
+    return "\n\n".join(part for part in parts if part)
+
+
+def prompt_note(entry: dict | None) -> str:
+    """A note's first words as a prompt carries them in its picture's place."""
+    words = str((entry or {}).get("note") or "").strip()
+    if len(words) > PROMPT_CHARS:
+        words = words[:PROMPT_CHARS].rsplit(" ", 1)[0] + " …"
+    return words
+
+
+def findings_for_reply(character: str, digest: str) -> list:
+    """What a reply -- its text's digest (``mc_plus.digest``) -- found with
+    ``@deepvision``: ``{word, text}`` each, in the order found."""
+    if not digest:
+        return []
+    found = []
+    for entry in _entries():
+        if str(entry.get("character") or "") != str(character or "").strip():
+            continue
+        for finding in entry.get("findings") or ():
+            if finding.get("reply") == digest:
+                found.append((float(finding.get("at") or 0.0),
+                              {"word": str(finding.get("word") or ""),
+                               "text": str(finding.get("text") or "")}))
+    return [item for _, item in sorted(found, key=lambda pair: pair[0])]
+
+
+def public(entry: dict) -> dict:
+    """A note as the page shows it: never its picture's record."""
+    note = str(entry.get("note") or "")
+    return {"id": entry.get("id"), "character": entry.get("character", ""),
+            "name": entry.get("name", ""), "created": entry.get("created"),
+            "updated": entry.get("updated"), "edited": bool(entry.get("edited")),
+            "note": note, "words": _words(note),
+            "preview": note[:PREVIEW_CHARS] + ("…" if len(note) > PREVIEW_CHARS else ""),
+            "findings": [{"at": finding.get("at"), "word": finding.get("word", ""),
+                          "tool": finding.get("tool", ""), "text": finding.get("text", "")}
+                         for finding in entry.get("findings") or ()],
+            "text": combined(entry)}
+
+
+def listing(character: str | None = None) -> list:
+    """Every note, newest first; ``character``'s alone when named."""
+    entries = [entry for entry in _entries()
+               if character is None or entry.get("character") == str(character).strip()]
+    entries.sort(key=lambda entry: -float(entry.get("updated") or 0))
+    return [public(entry) for entry in entries]
+
+
+def picture_of(identifier: str) -> str:
+    """The record a note is of, for the page's small copy. ``""`` when none."""
+    entry = get(identifier)
+    return str(entry.get("picture") or "") if entry else ""
+
+
+def reset() -> None:
+    """Forget what was read. For the tests."""
+    global _revision
+    with _lock:
+        _cache.update(stamp=None, entries=None)
+        _revision += 1
+
+
+
+
+# ------------------------------------------------------------- as sent --
+
+def _copy_with(message, text: str, keep_pictures: bool):
+    """A copy of ``message`` with ``text``, and without its pictures unless kept."""
+    import copy
+
+    made = copy.copy(message)
+    made.versions = list(getattr(message, "versions", None) or [""])
+    made.text = text
+    if not keep_pictures:
+        made.image_path = ""
+        made.image = ""
+        made.image_name = ""
+        if hasattr(made, "more_images"):
+            made.more_images = []
+    made.notes_shown = True
+    return made
+
+
+def note_line(word: str, entry: dict | None) -> str:
+    """A picture's place in a later message: its note, or a line saying one was there."""
+    said = f"{word} was shown here" if word else "A picture was shown here"
+    words = prompt_note(entry)
+    if not words:
+        return f"[{said}. You kept no note of it.]"
+    return f"[{said}. What you noted:\n{words}]"
+
+
+def finding_line(finding: dict) -> str:
+    """What ``@deepvision`` found, where it was found."""
+    word = str(finding.get("word") or "").strip() or "the picture"
+    return f"[Looking closer at {word}, you found:\n{str(finding.get('text') or '').strip()}]"
+
+
+def _joined_words(text: str, lines: list) -> str:
+    """``lines`` after a message's words -- after the number a Conversation+ thread
+    puts first, as the media lines go."""
+    import mc_llm_media
+
+    extra = "\n".join(line for line in lines if line)
+    if not extra:
+        return text
+    label = mc_llm_media.LABEL.match(text)
+    if label:
+        rest = text[label.end():].lstrip()
+        return f"{label.group(0)} {extra}" + (f"\n{rest}" if rest else "")
+    return extra + (f"\n{text}" if text.strip() else "")
+
+
+def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
+    """``history`` as a thread's prompts send its pictures: under *Only with its
+    message* (``once``) every picture of yours but those of the message being answered
+    -- the last of yours, unless ``spent`` (the prompt the next message will begin) --
+    as its note (:func:`note_line`); in every thread, what ``@deepvision`` found in the
+    message that asked for it (:func:`findings_for_reply`). Copies; never raises on a
+    picture it cannot read."""
+    import mc_llm_media
+
+    history = list(history or ())
+    if not history:
+        return history
+    character = str(getattr(key, "character", "") or "")
+    going = None if spent else mc_llm_media.last_user(history)
+    shown = list(history)
+    if once:
+        for index, message in enumerate(history):
+            if index == going or getattr(message, "role", "") != "user":
+                continue
+            if getattr(message, "notes_shown", False):
+                continue
+            records = [record for record in mc_llm_media.records_in(message)
+                       if not mc_llm_media.record_is_video(record)]
+            if not records:
+                continue
+            lines = []
+            for record in records:
+                try:
+                    word = f"@image.{mc_llm_media.number_of(key, record, False)}"
+                except Exception:
+                    word = ""
+                lines.append(note_line(word, find(record, character)))
+            shown[index] = _copy_with(message, _joined_words(str(message.text or ""), lines),
+                                      keep_pictures=False)
+    try:
+        import mc_plus
+    except Exception:
+        return shown
+    for index, message in enumerate(shown):
+        if getattr(message, "role", "") != "assistant" or index == 0:
+            continue
+        found = findings_for_reply(character, mc_plus.digest(getattr(message, "text", "")))
+        if not found:
+            continue
+        before = index - 1
+        while before >= 0 and getattr(shown[before], "role", "") != "user":
+            before -= 1
+        if before < 0 or getattr(shown[before], "findings_shown", False):
+            continue
+        asked = shown[before]
+        made = _copy_with(asked, str(asked.text or "") + "\n" + "\n".join(
+            finding_line(finding) for finding in found), keep_pictures=True)
+        made.findings_shown = True
+        shown[before] = made
+    return shown
+
+
+# ---------------------------------------------------------- the first note --
+
+NOTE_TOKENS = 2048
+NOTE_WORDS = 160
+"""About how long a first note is asked to be."""
+
+
+def note_question(count: int) -> str:
+    """What the character is asked after a reply that saw ``count`` pictures: a note of
+    each, in its own words, for when it can no longer see them."""
+    which = ("the picture you were just shown" if count == 1
+             else f"each of the {count} pictures you were just shown, in the order they came")
+    return (f"Write down what you saw in {which}, in your own words, as a note for later: "
+            "from the next message on you will not see it again, only your note. Say what "
+            "it shows, who and what is in it and where, the colours, the light, the style, "
+            "and any words written in it. Put first what matters most to this "
+            f"conversation. About {NOTE_WORDS} words each. Answer with JSON alone: "
+            '{"notes": ["…"]}, one note for each picture.')
+
+
+def note_schema(count: int) -> dict:
+    """llama-server's ``response_format`` for :func:`note_question`'s answer."""
+    return {"response_format": {"type": "json_schema", "json_schema": {
+        "name": "picture_notes", "schema": {
+            "type": "object", "additionalProperties": False, "required": ["notes"],
+            "properties": {"notes": {"type": "array", "minItems": count, "maxItems": count,
+                                     "items": {"type": "string", "minLength": 1}}}}}}}
+
+
+def read_notes(text: str, count: int) -> list:
+    """The notes in an answer to :func:`note_question`: ``count`` strings, ``""`` for one
+    it did not write. Read as a server that ignored the schema may answer too: the first
+    object with ``notes``, else, for one picture, the whole answer."""
+    import re
+
+    text = str(text or "")
+    for opening in re.finditer(r"\{", text):
+        try:
+            found, _ = json.JSONDecoder().raw_decode(text, opening.start())
+        except ValueError:
+            continue
+        if isinstance(found, dict) and isinstance(found.get("notes"), list):
+            notes = [clean(item) if isinstance(item, str) else "" for item in found["notes"]]
+            return (notes + [""] * count)[:count]
+    if count == 1 and text.strip() and "{" not in text:
+        return [clean(text)]
+    return [""] * count
+
+
+__all__ = ["DIRNAME", "MAX_FINDINGS", "NOTE_TOKENS", "NoteError", "PROMPT_CHARS", "add_finding",
+           "as_sent", "clean", "combined", "delete", "delete_finding", "edit", "entry_id",
+           "find", "finding_line", "findings_for_reply", "get", "listing", "note_line",
+           "note_question", "note_schema", "picture_of", "prompt_note", "public",
+           "read_notes", "revision", "root", "save_note"]
