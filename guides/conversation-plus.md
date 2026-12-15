@@ -38,7 +38,8 @@ A macro makes one of these:
 
 - Set the tab up first, then take its snapshot: **Snapshot as macro** in the
   Forge Assistant's **⋯** menu, or **Macros…** → **New from** in Conversation+.
-- **Txt2Img** and **Img2Img** macros use Krea 2 or MOSS-Image.
+- **Txt2Img** and **Img2Img** macros use Krea 2, MOSS-Image or SDXL. SDXL
+  reads no ImageStitch pictures: make its edits on Img2Img.
 - For **reference to image**, turn ImageStitch on in Txt2Img before the
   snapshot. The picture comes from your message. Turn on the model's reference
   setting on the Settings page first (MOSS-Image's Reference Method, Krea 2's
@@ -142,10 +143,16 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
   Each runs the prompt the reply wrote, one straight after another.
 - **Pick the macro yourself:** type `@` and choose one: `@krea.portrait a fox`.
 - **A macro with a fixed prompt** runs straight away when you name it.
-- **An edit, or a video from a picture,** needs a picture: attach one, hold one,
-  or name one (`@image.3`). See *Pictures and videos in your message*.
-- **Several edits of one picture:** every edit edits the picture your message
-  carried, never one made just before. Ask for three, get three of yours.
+- **An edit** takes the pictures your message carries, in the order you
+  attached them. Krea 2 reads up to 3, MOSS-Image up to 4, SDXL 1. Attach more,
+  and the first ones go; the card says which were left out. With no picture,
+  an edit still runs, and Forge decides what that makes.
+- **Say which picture:** in a message of several, "picture 1" or "the second
+  picture" means the order you attached them in.
+- **A video from a picture** needs one: attach one, hold one, or name one
+  (`@image.3`). See *Pictures and videos in your message*.
+- **Several edits of your pictures:** every edit edits the pictures your
+  message carried, never one made just before. Ask for three, get three.
 
 ## The switches on the bar
 

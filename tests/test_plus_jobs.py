@@ -78,9 +78,10 @@ def call(name, prompt="a cat", settings=None, **inputs):
     return {"name": name, "prompt": prompt, "inputs": inputs, "fixed": False, "settings": settings or {}}
 
 
-def made(key, calls, *, named=(), ask_first=False, given=""):
+def made(key, calls, *, named=(), ask_first=False, given="", pictures=None):
     ids = [jobs.new_id() for _ in calls]
-    return jobs.create(key, calls, ids, named=named, ask_first=ask_first, given=given)
+    return jobs.create(key, calls, ids, named=named, ask_first=ask_first, given=given,
+                       pictures=pictures)
 
 
 def job(job_id):
@@ -443,6 +444,8 @@ class TestAForgeJob:
         assert forge.prepared == [{"tab": "txt2img", "prompt": "a grey cat",
                                    "size": {"width": 640, "height": 960},
                                    "loras": [{"name": "Fur", "weight": 0.5}], "picture": None,
+                                   # No more pictures than the one, and its family.
+                                   "references": [], "family": "krea2",
                                    "checkpoint": "k.st", "modules": None, "options": None,
                                    "changes": {}, "sheet": [],
                                    # A macro of no literals of its own, its snapshot no boxes.
@@ -510,7 +513,7 @@ class TestAForgeJob:
         macro("krea.fix", kind="edit")
         mc_plus.keep_original("you.jpg", Image.new("RGB", (300, 200), "green"))
         mc_plus.number_pictures(key, ["you.jpg"])
-        made(key, [call("krea.fix", "add a hat")], named=["krea.fix"], given="@image.1")
+        made(key, [call("krea.fix", "add a hat")], named=["krea.fix"], pictures=["@image.1"])
         jobs._work(jobs._next("forge"))
         handed = forge.prepared[0]["picture"]
         assert handed.size == (300, 200) and handed.getpixel((0, 0)) == (0, 128, 0)
@@ -527,13 +530,19 @@ class TestAForgeJob:
         jobs._work(jobs._next("forge"))
         assert forge.prepared[0]["picture"].size == (10, 10)
 
-    def test_an_edit_with_no_picture_fails_in_a_sentence(self, key, monkeypatch):
-        Forge(monkeypatch)
+    def test_an_edit_with_no_picture_runs_without_one(self, key, monkeypatch):
+        # 2026-12-14: "edit models allows input images but should not require it, let
+        # forge handle" -- and an older picture of yours it did not name is not handed it.
+        forge = Forge(monkeypatch)
+        from PIL import Image
+
         macro("krea.fix", kind="edit")
-        (found,) = made(key, [call("krea.fix")], named=["krea.fix"])
+        mc_plus.keep_original("old.jpg", Image.new("RGB", (10, 10), "red"))
+        mc_plus.number_pictures(key, ["old.jpg"])
+        (found,) = made(key, [call("krea.fix")], named=["krea.fix"], given="@image.1")
         jobs._work(jobs._next("forge"))
-        assert job(found["id"])["state"] == "failed"
-        assert job(found["id"])["error"] == "@krea.fix needs a picture, and none was given or named."
+        assert job(found["id"])["state"] == "done"
+        assert forge.prepared[0]["picture"] is None and forge.prepared[0]["references"] == []
 
     def test_a_picture_that_is_not_there(self, key, monkeypatch):
         Forge(monkeypatch)

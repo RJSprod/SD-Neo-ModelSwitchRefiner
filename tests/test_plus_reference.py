@@ -125,7 +125,7 @@ def test_it_stays_within_its_words():
     lives, each picture once in the Gallery and an edit's Again on your picture, the same
     day; 19,500 until round 128 added ``@image.N.info`` and ``@video.N.info``, the same
     day.)"""
-    assert len(text().split()) <= 19_800
+    assert len(text().split()) <= 20_200
 
 
 def test_it_names_nothing_of_the_code():

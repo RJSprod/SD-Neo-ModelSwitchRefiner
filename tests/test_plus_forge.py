@@ -527,6 +527,70 @@ class TestPrepared:
         assert args[-1] == -1
 
 
+class TestSeveralPictures:
+    """2026-12-14: an edit of Krea 2 or MOSS-Image is handed several pictures, in order --
+    Forge Neo reads the Img2Img picture and then ImageStitch's as one list."""
+
+    def img2img(self, monkeypatch, creative=False):
+        names = IMG2IMG_NAMES
+        inputs = [Control("img2img_" + name, kind="Textbox") for name in names]
+        custom = [Control("script_list", kind="Dropdown")]
+        scripts = []
+        if creative:
+            scripts.append(Script(CREATIVE_TITLE, len(custom), len(custom) + 3))
+            custom += [Control(elem, True, kind="Checkbox") for elem in forge.KREA_SWITCHES]
+        scripts.append(Script(forge.STITCH_TITLE, len(custom), len(custom) + 2))
+        custom += [Control("", False, label="Enable", kind="Checkbox"),
+                   Control("img2img_imagestitch_integrated_ref_latent", None, kind="Gallery")]
+        scripts.append(Script("Seed", len(custom), len(custom) + 1))
+        custom.append(Control("img2img_seed", -1, kind="Number"))
+        runner = types.SimpleNamespace(inputs=custom, scripts=scripts)
+        wire_tab(monkeypatch, "img2img", inputs + custom, runner)
+        values = ["v-" + name for name in names] + ["None"]
+        values += [True, True, True] if creative else []
+        values += [False, forge.SKIP, 1234]
+        values[place(names, "override_settings_texts")] = []
+        return {"values": values, "descriptors": forge.describe("img2img")}, len(names) + 1
+
+    def test_txt2img_hands_imagestitch_every_picture_in_order(self, host, monkeypatch):
+        frozen = TestPrepared().frozen(monkeypatch)
+        first, second, third = object(), object(), object()
+        args = forge.prepared("txt2img", frozen, prompt="x", size=None, loras=[], picture=first,
+                              references=[second, third])
+        stitch = len(TXT2IMG_NAMES) + 1
+        assert args[stitch] is True
+        assert args[stitch + 1] == [(first, None), (second, None), (third, None)]
+
+    def test_img2img_takes_the_first_and_imagestitch_the_rest(self, host, monkeypatch):
+        frozen, scripts = self.img2img(monkeypatch)
+        first, second = object(), object()
+        args = forge.prepared("img2img", frozen, prompt="x", size=None, loras=[], picture=first,
+                              references=[second])
+        assert args[place(IMG2IMG_NAMES, "init_img")] is first
+        assert args[scripts] is True and args[scripts + 1] == [(second, None)]
+
+    def test_img2img_with_one_picture_leaves_imagestitch_as_the_snapshot_had_it(self, host,
+                                                                                monkeypatch):
+        frozen, scripts = self.img2img(monkeypatch)
+        args = forge.prepared("img2img", frozen, prompt="x", size=None, loras=[], picture=object())
+        assert args[scripts] is False
+
+    def test_creative_mode_and_spatial_layout_are_off_for_every_family_but_krea2(self, host,
+                                                                                monkeypatch):
+        frozen, _ = self.img2img(monkeypatch, creative=True)
+        start = len(IMG2IMG_NAMES) + 1
+        for family, expected in (("sdxl", [False, False, True]), ("moss", [False, False, True]),
+                                 ("krea2", [True, True, True]), ("", [True, True, True])):
+            args = forge.prepared("img2img", frozen, prompt="x", size=None, loras=[],
+                                  picture=object(), family=family)
+            assert args[start:start + 3] == expected, family
+
+    def test_an_sdxl_snapshot_with_imagestitch_on_is_refused(self):
+        said = forge.reference_refusal("sdxl", True, {})
+        assert "SDXL reads no ImageStitch pictures" in said
+        assert forge.reference_refusal("sdxl", False, {}) == ""
+
+
 # ------------------------------------------------------------------ the literals --
 
 

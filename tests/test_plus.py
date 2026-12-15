@@ -306,11 +306,14 @@ class TestAReplyAsItIsSaved:
     def test_one_that_needs_a_picture_is_called_only_with_yours(self):
         macro("moss.edit", target="img2img", family="moss", kind="edit")
         macro("ltx.go", target="wangp", family="ltx23", kind="frame_video")
-        text, found, notes = mc_plus.settle("Which picture?", mentioned=["moss.edit"],
+        # An edit runs with no picture -- Forge's to handle (2026-12-14); a video from a
+        # first frame needs one.
+        text, found, notes = mc_plus.settle("Which picture?", mentioned=["moss.edit", "ltx.go"],
                                             words="darker")
-        assert (text, found) == ("Which picture?", [])
-        assert notes == [f"the reply did not call @{TAG('moss.edit')}, which your message named; it needs "
-                         "a picture and your message carries none, so nothing ran"]
+        assert text == 'Which picture?\n\n<macro name="moss.edit">darker</macro>'
+        assert [call["inputs"] for call in found] == [{}]
+        assert notes[1] == (f"the reply did not call @{TAG('ltx.go')}, which your message named; it "
+                            "needs a picture and your message carries none, so nothing ran")
         text, found, _ = mc_plus.settle("Okay.", mentioned=["moss.edit", "ltx.go"], words="darker",
                                         picture="@image.4")
         assert text == ('Okay.\n\n<macro name="moss.edit" picture="@image.4">darker</macro>\n\n'
@@ -331,15 +334,15 @@ class TestAReplyAsItIsSaved:
         assert mc_plus.settle(text, pinned="moss.image", words="y")[0] == text
 
     def test_a_named_macro_that_could_not_run_is_said_for_the_page(self):
-        macro("moss.edit", target="img2img", family="moss", kind="edit")
+        macro("ltx.go", target="wangp", family="ltx23", kind="frame_video")
         said = []
-        text, found, _ = mc_plus.settle("Which picture?", mentioned=["moss.edit"], words="darker",
+        text, found, _ = mc_plus.settle("Which picture?", mentioned=["ltx.go"], words="darker",
                                         said=said)
         assert (text, found) == ("Which picture?", [])
-        assert said == ["Nothing was made: @moss.edit needs a picture, and your message "
+        assert said == ["Nothing was made: @ltx.go needs a picture, and your message "
                         "carries none."]
         said = []
-        mc_plus.settle("Okay.", mentioned=["moss.edit"], words="darker", picture="@image.2",
+        mc_plus.settle("Okay.", mentioned=["ltx.go"], words="darker", picture="@image.2",
                        said=said)
         assert said == []
 
@@ -412,7 +415,8 @@ class TestTheSystemPromptsNote:
         lines = note.splitlines()
         assert lines[0] == "[Pictures and videos]"
         assert "- new image: @krea.cat (Krea 2: Cats in Krea 2)" in lines
-        assert "- image edit (needs a picture): @moss.edit (MOSS-Image; fixed prompt)" in lines
+        assert ("- image edit (takes pictures, or none): @moss.edit (MOSS-Image; reads up to 4 "
+                "pictures; fixed prompt)") in lines
         assert "- new video: none" in lines
         assert "- first frame to video (needs a picture): none" in lines
         assert '<macro name="NAME">the prompt for its model</macro>' in note

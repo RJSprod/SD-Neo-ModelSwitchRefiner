@@ -1049,7 +1049,7 @@
         return (words.length > 1 ? first.charAt(0) + words[1].charAt(0) : first.slice(0, 2)).toUpperCase();
     }
 
-    const LORA_FAMILIES = {krea2: "Krea 2", moss: "MOSS-Image", other: "Another model"};
+    const LORA_FAMILIES = {krea2: "Krea 2", moss: "MOSS-Image", sdxl: "SDXL", other: "Another model"};
 
     /** The @ list's rows for Forge's LoRAs (2026-12-11: "As i begin to type, it should work
      *  the same as the extra networks search, render the results list in real time"): for

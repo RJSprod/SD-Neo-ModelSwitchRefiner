@@ -140,7 +140,7 @@ class TestASnapshotOfForge:
         monkeypatch.setattr(forge, "options_now", lambda: {"Clip skip": {"value": 2, "default": 1}})
         monkeypatch.setattr(forge, "model_now", lambda: {
             "checkpoint": "krea2.safetensors", "modules": ["vae.st"], "family": family,
-            "label": "SDXL" if family == "sdxl" else "Krea 2"})
+            "label": {"sdxl": "SDXL", "flux": "Flux"}.get(family, "Krea 2")})
         monkeypatch.setattr(forge, "read", lambda tab_, values, descriptors: {
             "prompt": "a cat", "size": {"width": 1024, "height": 768},
             "loras": [{"name": "Fur", "weight": 0.5}], "stitch": stitch})
@@ -231,10 +231,10 @@ class TestASnapshotOfForge:
         assert found["kind"] == "edit" and found["size_modes"] is True
 
     def test_a_checkpoint_that_is_neither_family_is_refused_by_name(self, monkeypatch):
-        self.captured(monkeypatch, family="sdxl")
+        self.captured(monkeypatch, family="flux")
         status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})
         assert status == 409 and found["error"]["code"] == "unsupported"
-        assert "SDXL is neither" in found["error"]["message"]
+        assert "Flux is none of them" in found["error"]["message"]
 
     def test_a_tab_whose_generate_was_not_found(self):
         status, found = api.snapshot({"source": "txt2img", "token": "t" * 32})

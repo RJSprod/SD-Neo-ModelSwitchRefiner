@@ -114,13 +114,30 @@ You have no macros. The banner offers **Macros…**.
 
 | Kind on screen | Made from | Models | Needs a picture |
 |---|---|---|---|
-| New image | Txt2Img | Krea 2, MOSS-Image | no |
-| Reference to image | Txt2Img with ImageStitch on | Krea 2, MOSS-Image | yes: the reference |
-| Image edit | Img2Img | Krea 2, MOSS-Image | yes: the picture to change |
+| New image | Txt2Img | Krea 2, MOSS-Image, SDXL | no |
+| Reference to image | Txt2Img with ImageStitch on | Krea 2, MOSS-Image | no: it takes the pictures it is given |
+| Image edit | Img2Img | Krea 2, MOSS-Image, SDXL | no: it takes the pictures it is given |
 | New video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | no |
 | First frame to video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | yes: the first frame; a last frame is optional |
 
 - The model is told four kinds: New image, Image edit, New video and First frame to video. A Reference to image macro is told to it as an image edit.
+- SDXL reads no ImageStitch pictures, so an SDXL macro is New image or Image edit. A snapshot of SDXL with ImageStitch on is refused:
+
+> ImageStitch is on, but SDXL reads no ImageStitch pictures, so the picture would not be used. Turn ImageStitch off and take the snapshot again; an SDXL edit is made on Img2Img.
+
+- An SDXL macro is offered the shapes at 1 megapixel only. Creative Mode and Spatial Layout are Krea 2's: a macro of any other model runs with both off, whatever its snapshot held.
+
+### Several pictures for one edit
+
+- An edit takes every picture your message carries, in the order you attached them: uploads, then held pictures, then the `@image.N` your words name.
+- The model reads them in that order. A message of several marks each with its place, `[picture 1: @image.12] [picture 2: @image.15]`, so "image 1" or "the second picture" is the one you meant.
+- A call names several as `picture="@image.3 @image.5"`. When every picture it names is one of yours, its order is kept: "use the second as the base" works.
+- How many a run is handed: Krea 2 up to 3, MOSS-Image up to 4, SDXL 1. Past that, the first ones in order go, and the card says so:
+
+> It reads <COUNT> <WORD>, so <THESE> went to it and <THOSE> <WORD> left out.
+
+- On Img2Img, the first picture is the one edited and the rest go to ImageStitch, in order. On Txt2Img with ImageStitch, all of them go to ImageStitch. Forge reads them as one list in that order.
+- An edit with no picture still runs; Forge decides what that makes. It is not handed an older picture of yours it did not name.
 - A WanGP macro is New video or First frame to video. A WanGP snapshot offers both in **Makes**, and starts on First frame to video when WanGP's model takes a first frame.
 - WanGP's page has to be on MiniMax H3 (its FL2VA or Ref2VA model), LTX 2.3 Distilled or LTX 2.5 Distilled, with that model downloaded, and WanGP running.
 
@@ -184,7 +201,7 @@ The tab's values did not arrive within 12 seconds. Try again.
 
 Another extension's event on the Generate button answered. Restart Forge and take it again.
 
-> Macros are made of MOSS-Image or Krea 2, and <MODEL> is neither. Load one of them and take the snapshot again.
+> Macros are made of MOSS-Image, Krea 2 or SDXL, and <MODEL> is none of them. Load one of them and take the snapshot again.
 
 The tab's checkpoint is not Krea 2 or MOSS-Image.
 
@@ -491,7 +508,7 @@ In a Conversation+ thread, the model's system prompt gains a part about pictures
 
 - nothing is made unless its reply calls a macro, and describing a picture in words makes nothing;
 - how a call is written, with an example;
-- each of the four kinds and the macros of that kind: name, About, "needs a picture", "fixed prompt", "layout" while **BBox** is on, and the settings it may set;
+- each of the four kinds and the macros of that kind: name, About, "needs a picture" for a first frame to video, "takes pictures, or none" for an image edit and how many pictures it reads, "fixed prompt", "layout" while **BBox** is on, and the settings it may set;
 - that every other setting is locked until you tick it in **Settings**;
 - to never invent a macro or call one that is not listed;
 - when no macro fits, to say so and suggest **Snapshot as macro**;
@@ -567,7 +584,7 @@ Make a macro of the kind you asked for.
 
 > Nothing was made: @<NAME> needs a picture, and your message carries none.
 
-The macro you named, or the pinned one, is an edit or a first frame to video. Attach, hold or name a picture.
+The macro you named, or the pinned one, is a first frame to video. Attach, hold or name a picture. An edit runs without one.
 
 > Nothing was made: the reply called no macro, and asking the model whether it should have did not work (<REASON>).
 
@@ -593,7 +610,7 @@ Ask again, or name the macro.
 - **Pin** is a list: **None**, then every macro as `@name`.
 - The pinned macro takes every message that names no macro, as if you had named it: it runs at once, never waiting for **Run**.
 - A message that names a macro, or an `@object.info` file, goes to that one instead.
-- If the pinned macro needs a picture and your message carries none, nothing is made, and the reply says so.
+- If the pinned macro is a first frame to video and your message carries no picture, nothing is made, and the reply says so. A pinned edit runs without one.
 
 ### BBox
 
@@ -724,7 +741,7 @@ The refine pass or **Re-roll prompt** ran out of length (4,096 tokens) before th
 
 > @<NAME> needs a picture, and none was given or named.
 
-An edit or first frame to video with no picture. A call that names no picture is given the first picture of your latest message that carries one; if that message carried a video, it is given none.
+A first frame to video with no picture. A call that names no picture is given the first picture of your latest message that carries one; if that message carried a video, it is given none. An edit never says this: it runs without a picture.
 
 > There is no @image.<N> in this conversation.
 
@@ -1135,7 +1152,7 @@ For `@object.info`:
 
 > The settings of <NAME> could not be read.
 
-> Macros are made of MOSS-Image or Krea 2, and <NAME> was made with neither.
+> Macros are made of MOSS-Image, Krea 2 or SDXL, and <NAME> was made with none of them.
 
 > Macros are made of MiniMax H3, LTX 2.3 or LTX 2.5 in WanGP, and <NAME> was made with another model.
 
@@ -1588,9 +1605,9 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 - Look for a note under the reply, and for a card that says "Waiting for Run".
 - A reply that only says it is making something wrote no call. Name the macro to be sure it runs: `@krea.portrait a fox`.
 
-### An edit or a video from a frame did nothing
+### A video from a frame did nothing
 
-It needs a picture: attach, hold or name one, such as `@image.3`.
+It needs a picture: attach, hold or name one, such as `@image.3`. An edit runs without one; Forge decides what that makes.
 
 ### The reference picture was ignored
 

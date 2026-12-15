@@ -2984,9 +2984,11 @@ def _plus_check(operation: Operation, plan: dict, text: str) -> tuple:
         return text, [], NONE_FITS
     fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
     inputs = {}
-    if decision["picture"] and record["kind"] in mc_plus_macros.NEEDS_PICTURE:
-        slot = "first" if record["kind"] == mc_plus_macros.FRAME_VIDEO else "picture"
-        inputs[slot] = decision["picture"]
+    refs = mc_plus.picture_refs(decision["picture"])
+    if refs and mc_plus_macros.needs_picture(record):
+        inputs["first"] = refs[0]
+    elif refs and mc_plus_macros.takes_pictures(record):
+        inputs["picture"] = " ".join(refs)
     prompt = decision["prompt"] or (plan.get("plus") or {}).get("words") or ""
     text = text.rstrip() + "\n\n" + mc_plus.written(record["name"], prompt, inputs, fixed)
     found = mc_plus.calls(text)

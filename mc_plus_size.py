@@ -49,6 +49,10 @@ SHAPES = (("1:1", 1, 1), ("4:3", 4, 3), ("3:4", 3, 4), ("3:2", 3, 2), ("2:3", 2,
 AREAS = (("1 MP", 1.0), ("1.5 MP", 1.5), ("2 MP", 2.0))
 """The areas it offers them at: MOSS-Image's recommended 1, 1.5 and 2 megapixels."""
 
+FAMILY_AREAS = {"sdxl": (("1 MP", 1.0),)}
+"""A family's own areas, where they are not :data:`AREAS`: SDXL was trained at about one
+megapixel and draws doubled subjects much past it."""
+
 COMMON = SHAPES + (("5:4", 5, 4), ("4:5", 4, 5), ("2:1", 2, 1), ("1:2", 1, 2),
                    ("7:4", 7, 4), ("4:7", 4, 7), ("8:3", 8, 3), ("3:8", 3, 8),
                    ("4:1", 4, 1), ("1:4", 1, 4))
@@ -136,11 +140,12 @@ def on_grid(width: int, height: int, held: dict) -> bool:
     return snap(width, held) == int(width) and snap(height, held) == int(height)
 
 
-def forge_table(held: dict) -> list:
+def forge_table(held: dict, family: str = "") -> list:
     """A Forge macro's recommended sizes: every shape of :data:`SHAPES` at every area of
-    :data:`AREAS`, each side put on the grid ``held``; a size twice is one row."""
+    :data:`AREAS` (``family``'s own in :data:`FAMILY_AREAS`), each side put on the grid
+    ``held``; a size twice is one row."""
     rows, seen = [], set()
-    for group, megapixels in AREAS:
+    for group, megapixels in FAMILY_AREAS.get(family, AREAS):
         area = megapixels * MEGAPIXEL
         for label, across, down in SHAPES:
             ratio = across / down
@@ -248,7 +253,7 @@ def table(record: dict) -> list:
     if is_wangp(record):
         rows = wangp_table(resolutions_of(record))
     else:
-        rows = forge_table(limits(record))
+        rows = forge_table(limits(record), str(record.get("family") or ""))
     off = set(clean_sizes_off(record.get("sizes_off")))
     for row in rows:
         row["on"] = row["value"] not in off
@@ -352,7 +357,7 @@ def named(record: dict, width: int, height: int) -> str:
             if text(preset_width, preset_height) == value and _named_shape(label):
                 return _named_shape(label)
         return shape_of(width, height, block_of(found))
-    for row in forge_table(limits(record)):
+    for row in forge_table(limits(record), str(record.get("family") or "")):
         if row["value"] == value:
             return row["label"]
     return shape_of(width, height, limits(record)["step"])

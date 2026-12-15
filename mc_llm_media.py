@@ -70,9 +70,10 @@ to analyze the video frames, just its content"; "Do we have a @image.N.info as w
 the image is not reread? I'd like that for consistency"). Read by
 :mod:`mc_plus_objects`."""
 
-LABEL = re.compile(r"^\[@(?:image|video)\.\d{1,4}\](?: \[@image\.\d{1,4}\])*")
+LABEL = re.compile(r"^(?:\[@(?:image|video)\.\d{1,4}\](?: \[@image\.\d{1,4}\])*"
+                   r"|\[picture \d{1,2}: @image\.\d{1,4}\](?: \[picture \d{1,2}: @image\.\d{1,4}\])*)")
 """The numbers a Conversation+ thread puts before a message's pictures (:mod:`mc_plus`):
-one, or one a picture of several."""
+one, or one a picture of several -- ``[picture 1: @image.12] [picture 2: @image.15]``."""
 
 LIST_WORDS = ("media", IMAGE, VIDEO)
 """What opens the page's list: ``@media`` for both, ``@image`` and ``@video``."""

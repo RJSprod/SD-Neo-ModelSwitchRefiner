@@ -632,6 +632,14 @@ def infotext_of(monkeypatch, text=INFOTEXT):
 
 
 class TestAPicturesSettings:
+    def test_an_sdxl_pictures_txt2img_settings_take_no_picture(self, plus, monkeypatch, tmp_path):
+        # SDXL reads no ImageStitch picture (2026-12-14): its macro makes pictures of words.
+        Checkpoints(monkeypatch, tmp_path, family="sdxl")
+        Generate(monkeypatch)
+        infotext_of(monkeypatch)
+        (item,) = objects.plan(plus, "@object.info.cars/cary.png", context=100000).items
+        assert item.macro["family"] == "sdxl" and item.macro["optional_picture"] is False
+
     def test_they_are_a_macro_for_this_thread_alone(self, plus, monkeypatch, tmp_path):
         Checkpoints(monkeypatch, tmp_path)
         Generate(monkeypatch)
@@ -792,10 +800,10 @@ class TestAPicturesSettings:
             'run.')
 
     def test_another_architecture_is_refused(self, monkeypatch, tmp_path):
-        Checkpoints(monkeypatch, tmp_path, family="sdxl")
+        Checkpoints(monkeypatch, tmp_path, family="flux")
         Generate(monkeypatch)
         infotext_of(monkeypatch)
-        assert "was made with neither" in refused("@object.info.cars/cary.png")
+        assert "was made with none of them" in refused("@object.info.cars/cary.png")
 
     def test_a_picture_with_no_settings_is_refused(self, monkeypatch):
         infotext_of(monkeypatch, text="")
@@ -836,7 +844,7 @@ class TestTheFamily:
     def test_a_header_that_says_another_family_is_believed(self, monkeypatch):
         import mc_arch
 
-        monkeypatch.setattr(mc_arch, "detect_from_file", lambda path: types.SimpleNamespace(key="sdxl"))
+        monkeypatch.setattr(mc_arch, "detect_from_file", lambda path: types.SimpleNamespace(key="flux"))
         info = types.SimpleNamespace(filename="/x/krea_lookalike.safetensors", title="k")
         assert objects.family_of(info, "k") is None
 
@@ -1101,7 +1109,7 @@ class TestAtRunTime:
         record = dict(self.record(tmp_path), optional_picture=True)
         monkeypatch.setattr(jobs, "_picture", lambda job, reference: ("picture", reference))
         assert jobs._inputs({"inputs": {"picture": "@image.3"}}, record) == {
-            "picture": ("picture", "@image.3")}
+            "picture": ("picture", "@image.3"), "pictures": [("picture", "@image.3")]}
         assert jobs._inputs({"inputs": {}}, record) == {}
 
 
@@ -1198,7 +1206,7 @@ class TestTheMacroAMessageWouldMake:
         assert objects.planned_macros(plus, "@object.info.cars/cary.png") == []
 
     def test_one_made_with_neither_model_is_left_out(self, plus, monkeypatch, tmp_path):
-        Checkpoints(monkeypatch, tmp_path, family="sdxl")
+        Checkpoints(monkeypatch, tmp_path, family="flux")
         infotext_of(monkeypatch)
 
         assert objects.planned_macros(plus, "@object.info.cars/cary.png") == []

@@ -80,16 +80,17 @@ STORE_DIRNAME = "plus-loras"
 
 KREA2 = "krea2"
 MOSS = "moss"
+SDXL = "sdxl"
 OTHER = "other"
-FAMILY_WORDS = {KREA2: "a Krea 2 LoRA", MOSS: "a MOSS-Image LoRA",
+FAMILY_WORDS = {KREA2: "a Krea 2 LoRA", MOSS: "a MOSS-Image LoRA", SDXL: "an SDXL LoRA",
                 OTHER: "a LoRA for another model"}
-FAMILY_LABELS = {KREA2: "Krea 2", MOSS: "MOSS-Image", OTHER: "Other"}
+FAMILY_LABELS = {KREA2: "Krea 2", MOSS: "MOSS-Image", SDXL: "SDXL", OTHER: "Other"}
 
-PRESET_FAMILY = {"krea": KREA2, "krea2": KREA2, "moss": MOSS}
+PRESET_FAMILY = {"krea": KREA2, "krea2": KREA2, "moss": MOSS, "xl": SDXL, "sdxl": SDXL}
 """Forge's UI Presets (``modules_forge.presets.PresetArch``) that are a macro family's
 model: a card's *SD version* says one of these, or a preset whose LoRA folders hold it."""
 
-BASE_NAMES = ((KREA2, "Krea 2"), (MOSS, "MOSS Image"))
+BASE_NAMES = ((KREA2, "Krea 2"), (MOSS, "MOSS Image"), (SDXL, "SDXL"))
 """How a base model is written for each family, in a LoRA's own metadata or Civitai's,
 read loosely (:func:`mc_lora_civitai.matches_base_model`)."""
 
@@ -460,9 +461,9 @@ def family_of(entry, stem: str = "", deep: bool = False) -> str:
     return ""
 
 
-PRESET_OF = {KREA2: "krea", MOSS: "moss"}
+PRESET_OF = {KREA2: "krea", MOSS: "moss", SDXL: "xl"}
 """Each macro family's UI Preset in Forge Neo (``modules_forge.presets.PresetArch``:
-``krea`` is Krea2's, ``moss`` MOSS-Image's)."""
+``krea`` is Krea2's, ``moss`` MOSS-Image's, ``xl`` SDXL's)."""
 
 
 def _panel_rules(preset: str):

@@ -5134,7 +5134,7 @@ cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-con
 
 **A very short tutorial**
 
-1. **Make a macro.** Load Krea 2 or MOSS-Image on **Txt2Img** and set the tab
+1. **Make a macro.** Load Krea 2, MOSS-Image or SDXL on **Txt2Img** and set the tab
    up the way you like it. Then open the Forge Assistant's **⋯** menu and
    choose **Snapshot as macro**. Give it a short name, like `krea.portrait`,
    look over its guide, and press **Save macro**.
@@ -5143,6 +5143,10 @@ cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-con
      setting on the Settings page first (MOSS-Image's Reference Method, Krea 2's
      Enable Reference); the snapshot says so when it would not read the picture.
    - Img2Img makes an **edit** macro.
+   - SDXL reads no ImageStitch pictures: an SDXL snapshot with ImageStitch on is
+     refused, and its edits are made on Img2Img. Its macros are offered the shapes
+     at 1 megapixel. Creative Mode and Spatial Layout are Krea 2's, so a macro of
+     any other model runs with both off whatever its snapshot held.
    - WanGP on MiniMax H3, LTX 2.3 or LTX 2.5 makes a **video** macro.
    - A Krea 2 or MOSS-Image macro's **Positive Literal** and **Negative Literal**
      go in front of and after whatever prompt the model writes, exactly as
@@ -5618,10 +5622,26 @@ Forge's own queue and progress. WanGP's go into WanGP's queue through Mini Paint
 NEO, which must be updated to its Conversation+ half, with WanGP running. A
 picture never waits behind a video. The calls of one reply run in order, so
 "make a picture, then animate it" animates the picture that was made. An edit
-is the exception: when your message carried a picture, every edit its reply
-calls edits that picture, whatever the call names (`@output.last`, `@step.N`,
-or an `@image.N` the message did not carry), so "three variants of this" makes
-three variants of your picture, never a variant of a variant (2026-12-14).
+is the exception: when your message carried pictures, every edit its reply
+calls edits them, whatever the call names (`@output.last`, `@step.N`, or an
+`@image.N` the message did not carry), so "three variants of this" makes three
+variants of your picture, never a variant of a variant (2026-12-14). A call that
+names only pictures of yours keeps its own order.
+
+**Several pictures for one edit, in the order you attached them** (2026-12-14:
+"when i attach an image to a message, i need the LLM to know about them in the
+order they were attached, so i can refer to them in my message, like "image 1", or
+"the second image""). A message of several pictures is read as
+`[picture 1: @image.12] [picture 2: @image.15] ...`, so "image 1" or "the second
+picture" is the one you meant, and an edit is handed them in that order: on Img2Img
+the first is the picture edited and the rest go to ImageStitch, on Txt2Img with
+ImageStitch all of them go there -- Forge Neo reads the Img2Img picture and then
+ImageStitch's as one list. A call names several as `picture="@image.3 @image.5"`.
+Krea 2 is handed up to 3, MOSS-Image up to 4, SDXL 1: past that the first ones go,
+and the card says which were left out. An edit needs no picture: with none it runs,
+and Forge decides what that makes ("edit models allows input images but should not
+require it, let forge handle") -- it is not handed an older picture you did not name.
+A video from a first frame still needs its frame.
 
 **Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
 loaded is the same, and the lora are the same values and strength, there should be no
