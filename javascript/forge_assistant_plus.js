@@ -1049,7 +1049,8 @@
         return (words.length > 1 ? first.charAt(0) + words[1].charAt(0) : first.slice(0, 2)).toUpperCase();
     }
 
-    const LORA_FAMILIES = {krea2: "Krea 2", moss: "MOSS-Image", sdxl: "SDXL", other: "Another model"};
+    const LORA_FAMILIES = {krea2: "Krea 2", moss: "MOSS-Image", sdxl: "SDXL", klein: "Flux.2 Klein 9B",
+                           other: "Another model"};
 
     /** The @ list's rows for Forge's LoRAs (2026-12-11: "As i begin to type, it should work
      *  the same as the extra networks search, render the results list in real time"): for
@@ -8079,26 +8080,93 @@
         field("Settings", settings.node, "Tick what the model may change when you ask it to, as \"use 40 "
             + "steps\"; everything else runs as the snapshot has it.", "div");
 
-        const guides = model.guides || model.default_guides || {};
+        // How to prompt it: three layers (docs/28 §69). The box is this macro's own; a new
+        // macro starts it from your default for its model and kind, else the system's,
+        // and nothing changes it afterwards but an edit or one of these buttons.
+        const system = model.default_guides || {};
+        const yours = Object.assign({}, model.your_guides || {});
+        const starts = model.guides || {};
+        const startFor = (value) => starts[value] || yours[value] || system[value] || "";
         const guide = docMake("textarea", "mc-plus-text mc-plus-guide");
         guide.rows = 8;
         guide.value = String(model.guide !== undefined && model.guide !== null ? model.guide
-            : guides[kind.value] || "");
-        const reset = docButton("mc-plus-guide-reset", "Default guide",
-                                "Put back the guide a macro of this model and kind starts with");
-        reset.addEventListener("click", () => {
-            guide.value = guides[kind.value] || "";
+            : startFor(kind.value));
+        const useSystem = docButton("mc-plus-guide-reset", "Use system default",
+                                    "Put the system's how-to-prompt for this model and kind in the box");
+        const useYours = docButton("mc-plus-guide-yours", "Use my default",
+                                   "Put your default for this model and kind in the box");
+        const saveYours = docButton("mc-plus-guide-save", "Save as my default",
+                                    "New macros of this model and kind start with what is in the box");
+        const clearYours = docButton("mc-plus-guide-clear", "Clear my default",
+                                     "New macros of this model and kind start with the system's again");
+        const guideNote = docMake("span", "mc-plus-hint mc-plus-guide-note", "");
+        const kindWords = () => {
+            const found = kinds.filter((item) => item.value === kind.value)[0];
+            const familyWords = catalog.families[model.family] || model.family_label || "";
+            return [familyWords, found ? found.label : kind.value].filter(Boolean).join(" · ");
+        };
+        let clearArmed = false;
+        const paintGuide = () => {
+            const mine = yours[kind.value];
+            useYours.hidden = !mine;
+            clearYours.hidden = !mine;
+            clearYours.textContent = clearArmed ? "Clear it? Press again" : "Clear my default";
+            const canSave = Boolean(model.family);
+            saveYours.hidden = !canSave;
+            guideNote.textContent = mine
+                ? "Your default for " + kindWords() + " is set. Macros made before keep theirs."
+                : "New " + kindWords() + " macros start with the system default.";
+        };
+        useSystem.addEventListener("click", () => {
+            guide.value = system[kind.value] || "";
             touched();
         });
+        useYours.addEventListener("click", () => {
+            if (!yours[kind.value]) return;
+            guide.value = yours[kind.value];
+            touched();
+        });
+        const setYours = (text) => api("/guide-defaults", {json: {
+            family: model.family, kind: kind.value, stitch: Boolean(model.stitch), text}}).then((found) => {
+            yours[kind.value] = found && found.yours ? found.yours : null;
+            if (found && found.system) system[kind.value] = found.system;
+            clearArmed = false;
+            paintGuide();
+        }).catch((error) => {
+            guideNote.textContent = failure(error, "Your default could not be saved.");
+            logged(guideNote.textContent, "warn");
+        });
+        saveYours.addEventListener("click", () => {
+            const text = guide.value.trim();
+            if (!text) {
+                guideNote.textContent = "Write something in the box first.";
+                return;
+            }
+            setYours(text);
+        });
+        clearYours.addEventListener("click", () => {
+            if (!clearArmed) {
+                clearArmed = true;
+                paintGuide();
+                return;
+            }
+            setYours(null);
+        });
+        const guideButtons = docMake("div", "mc-plus-guide-buttons");
+        [useSystem, useYours, saveYours, clearYours].forEach((item) => guideButtons.appendChild(item));
         const guideWrap = docMake("div", "mc-plus-guide-wrap");
         guideWrap.appendChild(guide);
-        guideWrap.appendChild(reset);
+        guideWrap.appendChild(guideButtons);
+        guideWrap.appendChild(guideNote);
         // A new macro's guide follows its kind until it is changed by hand.
         let guideTouched = model.guide !== undefined && model.guide !== null;
         guide.addEventListener("input", () => { guideTouched = true; });
         kind.addEventListener("change", () => {
-            if (!guideTouched && guides[kind.value]) guide.value = guides[kind.value];
+            clearArmed = false;
+            if (!guideTouched && startFor(kind.value)) guide.value = startFor(kind.value);
+            paintGuide();
         });
+        paintGuide();
         field("How to prompt it", guideWrap, "Sent to the model only with a request that uses this macro.");
 
         const read = () => {
@@ -8405,6 +8473,10 @@
                                 prompt: {mode: "model", text: found.prompt || ""}, size: found.size
                                     ? {width: found.size.width, height: found.size.height, mode: "fixed"} : null,
                                 loras: found.loras || [], guides: found.guides || {},
+                                default_guides: found.default_guides || {},
+                                your_guides: found.your_guides || {},
+                                family: found.family, family_label: found.family_label,
+                                stitch: Boolean(found.stitch),
                                 sheet: found.sheet || [], editable: found.editable || [],
                                 literals: found.literals || null, target: found.target,
                                 size_table: found.size_table || [], allowed_sizes: found.allowed_sizes || "",

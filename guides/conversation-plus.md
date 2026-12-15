@@ -38,12 +38,12 @@ A macro makes one of these:
 
 - Set the tab up first, then take its snapshot: **Snapshot as macro** in the
   Forge Assistant's **⋯** menu, or **Macros…** → **New from** in Conversation+.
-- **Txt2Img** and **Img2Img** macros use Krea 2, MOSS-Image or SDXL. SDXL
-  reads no ImageStitch pictures: make its edits on Img2Img.
+- **Txt2Img** and **Img2Img** macros use Krea 2, MOSS-Image, SDXL or
+  Flux.2 Klein 9B. SDXL reads no ImageStitch pictures: make its edits on Img2Img.
 - For **reference to image**, turn ImageStitch on in Txt2Img before the
   snapshot. The picture comes from your message. Turn on the model's reference
   setting on the Settings page first (MOSS-Image's Reference Method, Krea 2's
-  Enable Reference).
+  Enable Reference). Klein's is on unless you turned it off.
 - **WanGP** macros use MiniMax H3, LTX 2.3 or LTX 2.5. WanGP must be running,
   with Mini Paint NEO up to date.
 - Use short, clear names. A macro is called by its name: `@krea.portrait`.
@@ -66,7 +66,12 @@ Press **Macros…** to see every macro. **Edit** opens one:
 - **LoRAs**: each LoRA's name and strength.
 - **Settings**: tick what the model may change.
 - **How to prompt it**: tips the model follows when it writes this macro's
-  prompt. **Default guide** puts the first tips back.
+  prompt. They belong to this macro alone.
+- Each model and kind has system tips. A new macro starts with them, or with
+  yours if you saved your own. **Save as my default** makes the box yours.
+- **Use system default** and **Use my default** put those tips in the box.
+  **Clear my default** goes back to the system's for new macros.
+- Changing your default never changes a macro already made.
 
 **Retake snapshot** in the editor takes the tab's settings again and keeps
 everything else. When an older macro asks for it, press it once.
@@ -144,7 +149,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - **Pick the macro yourself:** type `@` and choose one: `@krea.portrait a fox`.
 - **A macro with a fixed prompt** runs straight away when you name it.
 - **An edit** takes the pictures your message carries, in the order you
-  attached them. Krea 2 reads up to 3, MOSS-Image up to 4, SDXL 1. Attach more,
+  attached them. Krea 2 reads up to 3, MOSS-Image and Klein up to 4, SDXL 1.
+  Attach more,
   and the first ones go; the card says which were left out. With no picture,
   an edit still runs, and Forge decides what that makes.
 - **Say which picture:** in a message of several, "picture 1" or "the second

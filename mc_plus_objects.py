@@ -1619,9 +1619,14 @@ def _option_value(value, now):
     return str(value)
 
 
-FAMILY_WORDS = (("krea", "krea2"), ("moss", "moss"), ("sdxl", "sdxl"))
+FAMILY_WORDS = ((("krea",), "krea2"), (("moss",), "moss"), (("sdxl",), "sdxl"),
+                (("klein", "9b"), "klein"))
 """A checkpoint's family by a word in its file's name, for a file whose own header cannot
-say (a GGUF): the last of :func:`family_of`'s three ways."""
+say (a GGUF): the last of :func:`family_of`'s three ways. Every word must be in the name:
+a Klein checkpoint is a macro's only when it says 9B, since a 4B one runs no 9B LoRA."""
+
+ARCH_FAMILY = {"krea2": "krea2", "moss": "moss", "sdxl": "sdxl", "flux2_9b": "klein"}
+"""``mc_arch``'s key for each architecture macros are made of, as the macro family."""
 
 
 def family_of(info, title: str) -> str | None:
@@ -1631,11 +1636,10 @@ def family_of(info, title: str) -> str | None:
     one loaded, else a word in its file's name. None for any other architecture."""
     import mc_arch
 
-    known = {"krea2", "moss", "sdxl"}
     filename = str(getattr(info, "filename", "") or "")
     found = getattr(mc_arch.detect_from_file(filename), "key", "") or "unknown"
     if found != "unknown":
-        return found if found in known else None
+        return ARCH_FAMILY.get(found)
     try:
         from modules import shared
 
@@ -1648,10 +1652,10 @@ def family_of(info, title: str) -> str | None:
         except Exception:
             found = ""
         if found and found != "unknown":
-            return found if found in known else None
+            return ARCH_FAMILY.get(found)
     named = os.path.basename(filename or title).lower()
-    for word, family in FAMILY_WORDS:
-        if word in named:
+    for words, family in FAMILY_WORDS:
+        if all(word in named for word in words):
             return family
     return None
 
@@ -1670,8 +1674,8 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     modules = _modules(raw, item.name)
     family = family_of(info, title)
     if family is None:
-        raise ObjectRefused(f"Macros are made of MOSS-Image, Krea 2 or SDXL, and {_quoted(item.name)} "
-                            "was made with none of them.")
+        raise ObjectRefused(f"Macros are made of MOSS-Image, Krea 2, SDXL or Flux.2 Klein 9B, and "
+                            f"{_quoted(item.name)} was made with none of them.")
     frozen = forge.frozen_from(tab, params)
     read = forge.read(tab, frozen["values"], frozen["descriptors"])
     missing = missing_loras([lora["name"] for lora in read["loras"]])

@@ -3,8 +3,8 @@
 Asked for (2026-12-09): a Conversation+ mode in LLM Studio, on the same local model,
 in which the model can make pictures in Forge and videos in WanGP "by calling macros
 I make" -- a macro made by a **Snapshot** from the Forge Assistant's ⋯ menu on
-Txt2Img, Img2Img or WanGP, of the families MOSS-Image, Krea 2, MiniMax H3, LTX 2.3
-and LTX 2.5, each with a guide to how its model is prompted, most of its settings
+Txt2Img, Img2Img or WanGP, of the families MOSS-Image, Krea 2, SDXL, Flux.2 Klein 9B,
+MiniMax H3, LTX 2.3 and LTX 2.5, each with a guide to how its model is prompted, most of its settings
 hidden and only its size, its LoRAs and its prompt (written by the model, or fixed)
 to edit; a snapshot of Txt2Img with ImageStitch on is an edit, told apart from one of
 Img2Img. docs/28-conversation-plus.md is the whole of it.
@@ -108,6 +108,7 @@ TARGET_LABELS = {TXT2IMG: "Txt2Img", IMG2IMG: "Img2Img", WANGP: "WanGP"}
 MOSS = "moss"
 KREA2 = "krea2"
 SDXL = "sdxl"
+KLEIN = "klein"
 MINIMAX_H3 = "minimax_h3"
 LTX23 = "ltx23"
 LTX25 = "ltx25"
@@ -115,18 +116,20 @@ FAMILIES = {
     MOSS: "MOSS-Image",
     KREA2: "Krea 2",
     SDXL: "SDXL",
+    KLEIN: "Flux.2 Klein 9B",
     MINIMAX_H3: "MiniMax H3",
     LTX23: "LTX 2.3",
     LTX25: "LTX 2.5",
 }
-FORGE_FAMILIES = (MOSS, KREA2, SDXL)
+FORGE_FAMILIES = (MOSS, KREA2, SDXL, KLEIN)
 
-PICTURE_LIMITS = {KREA2: 3, MOSS: 4, SDXL: 1}
+PICTURE_LIMITS = {KREA2: 3, MOSS: 4, SDXL: 1, KLEIN: 4}
 """The most pictures an edit of each Forge family is handed, first to last: Forge Neo reads
 the Img2Img picture and then ImageStitch's, in that order, as one list of references, and
 Krea 2 (with the Edit V2 LoRAs) is used with up to three, MOSS-Image with up to four
 (2026-12-14: "lets support up to 3 images for krea image edit v2 ... moss edit supports
-four images"). SDXL reads no references: its edit is the Img2Img picture alone. A message
+four images"), Flux.2 Klein 9B with up to four (Black Forest Labs' own limit for Klein). SDXL
+reads no references: its edit is the Img2Img picture alone. A message
 carrying more hands the first ones, in order; fewer, or none, is Forge's to handle ("edit
 models allows input images but should not require it, let forge handle")."""
 WANGP_FAMILIES = (MINIMAX_H3, LTX23, LTX25)
@@ -195,55 +198,6 @@ MAX_MACROS = 100
 MIN_SIDE = 64
 MAX_SIDE = 4096
 
-_GUIDE_TAIL = {
-    IMAGE: "Write one prompt for one picture.",
-    EDIT: ("This macro changes a picture you are given. Say the change first -- what to "
-           "add, take away or alter -- then what must stay as it is. Do not describe the "
-           "whole picture again. Given several pictures, call them picture 1, "
-           "picture 2 and so on, in the order they were given."),
-    VIDEO: "Write one prompt for one video, on one line.",
-    FRAME_VIDEO: ("This macro starts the video from a picture you are given, its first "
-                  "frame. Describe what happens from that frame on: the motion, the camera "
-                  "and the sound. Do not describe the picture itself again. One line."),
-}
-
-DEFAULT_GUIDES = {
-    KREA2: (
-        "Krea 2 reads plain, descriptive English, not lists of tags. Write two to four "
-        "sentences: the subject and what it is doing, the setting, the light, the camera "
-        "and lens or medium, and the look. Concrete words beat praise: say 'soft north "
-        "light through a dusty window' rather than 'beautiful lighting'. No negative "
-        "prompt, no weights, no brackets."
-    ),
-    MOSS: (
-        "MOSS-Image follows careful, literal descriptions. Describe the main subject "
-        "first, then its place in the frame, the background, the light and the style, in "
-        "full sentences. Text that must appear in the picture goes in double quotes. Keep "
-        "it under about 120 words."
-    ),
-    MINIMAX_H3: (
-        "MiniMax H3 makes a video with its sound. Describe one continuous shot in the "
-        "present tense: who or what is seen, what happens in order, how the camera moves, "
-        "and what is heard -- speech in double quotes with who says it, then the "
-        "surrounding sound and any music. Keep it to one paragraph of under about 150 "
-        "words, on one line."
-    ),
-    LTX23: (
-        "LTX writes one flowing paragraph, in the present tense, in the order things "
-        "happen: start with the main action, then specific movements and gestures, how "
-        "people and things look, the background, the camera's angle and movement, the "
-        "light and colour, and any change or sudden event. Plain sentences, no lists. "
-        "Under about 200 words, on ONE line: WanGP reads every line as a prompt of its own."
-    ),
-}
-DEFAULT_GUIDES[LTX25] = DEFAULT_GUIDES[LTX23]
-DEFAULT_GUIDES[SDXL] = (
-    "SDXL reads short, comma-separated phrases best: the subject first, then what it is "
-    "doing, the setting, the light, the medium or camera, and the style. Put the most "
-    "important words first. Under about 60 words; a (word:1.2) weight is allowed but "
-    "rarely needed."
-)
-
 _lock = threading.RLock()
 _rewrite_failed = False
 """Set when a file of schema 1 could not be written again (:func:`_untick`): it is read in
@@ -282,11 +236,22 @@ def picture_limit(record: dict) -> int:
     return PICTURE_LIMITS.get(record.get("family"), 1)
 
 
-def default_guide(family: str, kind: str) -> str:
-    """The guide a macro of ``family`` and ``kind`` starts with."""
-    body = DEFAULT_GUIDES.get(family, "Write a clear, specific prompt.")
-    tail = _GUIDE_TAIL.get(kind, "")
-    return (body + "\n\n" + tail).strip()
+def default_guide(family: str, kind: str, stitch: bool = False) -> str:
+    """The system's guide for a macro of ``family``, ``kind`` and ``stitch``
+    (:func:`mc_plus_guides.system_guide`): never changed, whatever your defaults say."""
+    import mc_plus_guides
+
+    return mc_plus_guides.system_guide(family, kind, stitch)
+
+
+def starting_guide(family: str, kind: str, stitch: bool = False) -> str:
+    """The guide a new macro takes once, when it is made: your default for its model and
+    variant, else the system's (:mod:`mc_plus_guides`). It is the macro's own from then on:
+    a default changed later reaches no macro made before (2026-12-15: "Once the macro is
+    built, dont change that")."""
+    import mc_plus_guides
+
+    return mc_plus_guides.starting_guide(family, kind, stitch)
 
 
 def kind_label(kind: str, stitch: bool = False) -> str:
@@ -973,8 +938,13 @@ def public(record: dict) -> dict:
     shown["kinds"] = list(kinds_for(record["target"], record["stitch"]))
     # What its runs put round the prompt: its own literals, or an older macro's boxes.
     shown["literals"] = literals_of(record)
-    # What Default guide puts back, for each kind it may be changed to.
-    shown["default_guides"] = {kind: default_guide(record["family"], kind) for kind in shown["kinds"]}
+    # What Use system default and Use my default put in its box, for each kind it may be
+    # changed to; nothing of them is written into the macro unless asked.
+    import mc_plus_guides
+
+    held = mc_plus_guides.defaults_for(record["family"], shown["kinds"], bool(record.get("stitch")))
+    shown["default_guides"] = held["system"]
+    shown["your_guides"] = held["yours"]
     # Its sizes: what its generator allows, and the recommended ones the model picks from
     # (mc_plus_size), each with its tick.
     import mc_plus_size
@@ -1064,7 +1034,7 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
         "family": family,
         "target": target,
         "stitch": False,
-        "guide": default_guide(family, kind),
+        "guide": starting_guide(family, kind),
         "prompt": {"mode": MODEL_WRITES, "text": ""},
         "size": None,
         "loras": [],
@@ -1106,8 +1076,8 @@ def fingerprint() -> str:
 
 def suggest_name(family: str, kind: str) -> str:
     """A free name for a new macro of ``family`` and ``kind``."""
-    base = {MOSS: "moss", KREA2: "krea", SDXL: "sdxl", MINIMAX_H3: "minimax", LTX23: "ltx23",
-            LTX25: "ltx25"}.get(family, "macro")
+    base = {MOSS: "moss", KREA2: "krea", SDXL: "sdxl", KLEIN: "klein", MINIMAX_H3: "minimax",
+            LTX23: "ltx23", LTX25: "ltx25"}.get(family, "macro")
     base += "." + {IMAGE: "image", EDIT: "edit", VIDEO: "video", FRAME_VIDEO: "animate"}.get(kind, "make")
     taken = {record["name"] for record in catalog()}
     if base not in taken:
@@ -1275,7 +1245,7 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
     if target not in TARGETS:
         raise Refused("A macro is made on Txt2Img, Img2Img or WanGP.")
     if family not in FAMILIES:
-        raise Refused("Macros are made for MOSS-Image, Krea 2, MiniMax H3, LTX 2.3 or LTX 2.5.")
+        raise Refused("Macros are made for MOSS-Image, Krea 2, SDXL, Flux.2 Klein 9B, MiniMax H3, LTX 2.3 or LTX 2.5.")
     if family in FORGE_FAMILIES and target == WANGP or family in WANGP_FAMILIES and target != WANGP:
         raise Refused("That model does not run there.")
     stitch = bool(stitch) and target == TXT2IMG
@@ -1298,7 +1268,7 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
             "family": family,
             "target": target,
             "stitch": stitch,
-            "guide": default_guide(family, kind),
+            "guide": starting_guide(family, kind, stitch),
             "prompt": {"mode": MODEL_WRITES, "text": ""},
             "size": None,
             "loras": [],

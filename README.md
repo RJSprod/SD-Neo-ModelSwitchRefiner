@@ -5208,6 +5208,20 @@ prompt (written by the model, or fixed), its size, its LoRAs, a Forge macro's
 literals, its guide and which settings the model may change are edited by hand; the
 rest is the snapshot's.
 
+**How to prompt it: the system's, yours, and the macro's own** (2026-12-15: "i dont
+want to remove the system default, i just the ability for new macro to inherit my
+customized one"). Every model has a system guide for each kind of macro it makes --
+New image, Image edit, and Reference to image through ImageStitch each their own --
+which ships with the extension and is never changed. You may keep a default of your own
+for any model and kind: **Save as my default**, under a macro's guide, makes what is in
+the box yours, and **Clear my default** (pressed twice) goes back to the system's. A
+new macro copies your default when there is one, else the system's, once, when it is
+made; from then on its guide is its own, seen by no other macro, and a default you
+change later never reaches it ("After a macro is created, its content should only be
+explicitly updated"). **Use system default** and **Use my default** put either text in
+the box, to be saved with the macro. Your defaults are kept in
+`plus-guide-defaults.json` in the LLM data folder ([docs/28 §69](docs/28-conversation-plus.md)).
+
 **Literals** (2026-12-10). A Forge macro has a **Positive Literal** and a
 **Negative Literal** in its editor, as Txt2Img has under its prompt. The Positive
 Literal goes in front of the prompt the model writes and the Negative Literal after
@@ -5637,11 +5651,24 @@ picture" is the one you meant, and an edit is handed them in that order: on Img2
 the first is the picture edited and the rest go to ImageStitch, on Txt2Img with
 ImageStitch all of them go there -- Forge Neo reads the Img2Img picture and then
 ImageStitch's as one list. A call names several as `picture="@image.3 @image.5"`.
-Krea 2 is handed up to 3, MOSS-Image up to 4, SDXL 1: past that the first ones go,
+Krea 2 is handed up to 3, MOSS-Image and Flux.2 Klein 9B up to 4, SDXL 1: past that the first ones go,
 and the card says which were left out. An edit needs no picture: with none it runs,
 and Forge decides what that makes ("edit models allows input images but should not
 require it, let forge handle") -- it is not handed an older picture you did not name.
 A video from a first frame still needs its frame.
+
+**Flux.2 Klein 9B macros** (2026-12-15: "That model is able to support both text to
+image and reference to image (edit)"). A snapshot of Txt2Img on Klein 9B is a New image,
+with ImageStitch on a Reference to image, and of Img2Img an Image edit; it reads up to 4
+pictures, Black Forest Labs' own limit for Klein. Its pictures are read while Forge's
+Klein reference setting (`klein_do_reference`) is on, as it is unless turned off; a
+snapshot with ImageStitch on and that setting off is refused in a sentence, and the
+setting goes with the macro to every run as Krea 2's and MOSS-Image's do. Its LoRAs are
+the ones Forge's `klein` UI Preset shows, or a base model of "Flux.2 Klein 9B". Klein 4B
+is not a macro's model: it runs none of 9B's LoRAs, and a 4B checkpoint is refused at a
+snapshot. A GGUF build whose header says nothing is known by "klein" and "9b" both in
+its file's name. Creative Mode and Spatial Layout stay Krea 2's, off for Klein's runs
+([docs/28 §68](docs/28-conversation-plus.md)).
 
 **Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
 loaded is the same, and the lora are the same values and strength, there should be no

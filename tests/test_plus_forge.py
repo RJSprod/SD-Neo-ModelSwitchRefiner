@@ -580,7 +580,7 @@ class TestSeveralPictures:
         frozen, _ = self.img2img(monkeypatch, creative=True)
         start = len(IMG2IMG_NAMES) + 1
         for family, expected in (("sdxl", [False, False, True]), ("moss", [False, False, True]),
-                                 ("krea2", [True, True, True]), ("", [True, True, True])):
+                                 ("klein", [False, False, True]), ("krea2", [True, True, True]), ("", [True, True, True])):
             args = forge.prepared("img2img", frozen, prompt="x", size=None, loras=[],
                                   picture=object(), family=family)
             assert args[start:start + 3] == expected, family

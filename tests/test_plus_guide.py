@@ -46,7 +46,8 @@ LABELS = (
     ("room", "Snapshot as macro"), ("room", "Save macro"), ("room", "New from"), ("room", "Edit"),
     ("room", "Delete"), ("room", "Retake snapshot"), ("room", "Name"), ("room", "About"),
     ("room", "Prompt"), ("room", "Positive Literal"), ("room", "Negative Literal"), ("room", "Size"),
-    ("room", "LoRAs"), ("room", "Settings"), ("room", "How to prompt it"), ("room", "Default guide"),
+    ("room", "LoRAs"), ("room", "Settings"), ("room", "How to prompt it"), ("room", "Use system default"),
+    ("room", "Use my default"), ("room", "Save as my default"), ("room", "Clear my default"),
     # The cards and full screen.
     ("room", "Run"), ("room", "Not now"), ("room", "Cancel"), ("room", "Again"),
     ("room", "Re-roll prompt"), ("room", "In view"), ("room", "⬇ Download"), ("room", "⬇ Folder"),
@@ -232,8 +233,8 @@ class TestWhatTheGuideSays:
         # And for a picture sent from Mini Paint NEO's Clipboard, and the reference
         # settings a picture keeps (2026-12-13). And for the prompt a macro was made with,
         # the same day. And for each picture shown once and an edit's Again on your picture
-        # (2026-12-14).
-        assert len(GUIDE.split()) < 4900
+        # (2026-12-14). And for your own how-to-prompt defaults (2026-12-15).
+        assert len(GUIDE.split()) < 5000
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""
