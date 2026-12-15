@@ -167,11 +167,18 @@ def cut(token: str, body: dict) -> tuple:
 
 def _settings_of(source):
     """The settings WanGP wrote into the whole video, read before it is let go of
-    (``mc_plus_attached``: ``@object.info.attach``), or None. Never raises."""
+    (``mc_plus_attached``: ``@object.info.attach``, ``@video.N.info``), or None; and the
+    pictures it embeds kept beside them. Never raises."""
     try:
         import mc_plus_attached
 
-        return mc_plus_attached.settings_of_video(source.path)
+        found = mc_plus_attached.settings_of_video(source.path)
+        if found is not None:
+            # The pictures WanGP embedded (its first frame, its references): kept beside
+            # its settings, since the clip keeps neither (@video.N.info).
+            mc_plus_attached.keep_embedded(found[0], found[1],
+                                           mc_plus_attached.embedded_pictures(source.path))
+        return found
     except Exception:
         logger.debug("Model Chain: could not read the settings a video carried", exc_info=True)
         return None

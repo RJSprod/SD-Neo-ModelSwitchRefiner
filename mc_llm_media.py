@@ -55,9 +55,20 @@ SHOWN_AS = (LOOK, AGAIN, DESCRIPTION)
 IMAGE = "image"
 VIDEO = "video"
 
-REFERENCE = re.compile(r"(?<![\w@./-])@(image|video)\.(\d{1,4})(\.again)?(?!\w)", re.IGNORECASE)
+REFERENCE = re.compile(r"(?<![\w@./-])@(image|video)\.(\d{1,4})(\.again)?(?!\w)(?!\.info(?![\w-]))",
+                       re.IGNORECASE)
 """A picture or video of the conversation named in a message: ``@image.3``,
-``@video.2``, ``@video.2.again``. Not inside a word or an address."""
+``@video.2``, ``@video.2.again``. Not inside a word or an address, and not
+``@image.3.info`` (:data:`INFO_REFERENCE`), which sends its settings and not itself."""
+
+INFO = "info"
+INFO_REFERENCE = re.compile(r"(?<![\w@./-])@(image|video)\.(\d{1,4})\.info(?![\w-])", re.IGNORECASE)
+"""``@image.3.info`` and ``@video.2.info``: the settings a picture or video of the
+conversation was made with, as words and a macro of them, the picture or video itself not
+sent (2026-12-14: "i want the LLM to read a videos prompt and settings ... i dont want it
+to analyze the video frames, just its content"; "Do we have a @image.N.info as well, so
+the image is not reread? I'd like that for consistency"). Read by
+:mod:`mc_plus_objects`."""
 
 LABEL = re.compile(r"^\[@(?:image|video)\.\d{1,4}\](?: \[@image\.\d{1,4}\])*")
 """The numbers a Conversation+ thread puts before a message's pictures (:mod:`mc_plus`):
@@ -85,6 +96,22 @@ def references(text) -> list:
                       "again": kind == VIDEO and bool(match.group(3)),
                       "word": match.group(0)})
     return found
+
+
+def info_references(text) -> list:
+    """Every ``@image.N.info`` and ``@video.N.info`` in ``text``, in order:
+    ``{kind, number, word, start, end}``."""
+    found = []
+    for match in INFO_REFERENCE.finditer(str(text or "")):
+        found.append({"kind": match.group(1).lower(), "number": int(match.group(2)),
+                      "word": match.group(0), "start": match.start(), "end": match.end()})
+    return found
+
+
+def names_info(text) -> bool:
+    """Whether ``text`` names a picture's or a video's settings (cheap)."""
+    text = str(text or "")
+    return ".info" in text.lower() and INFO_REFERENCE.search(text) is not None
 
 
 def named(text) -> dict | None:

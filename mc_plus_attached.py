@@ -176,6 +176,207 @@ def settings_of_video(path):
     return None
 
 
+# ------------------------------------------------------ embedded pictures --
+
+EMBEDDED_TAGS = ("image_start", "image_end", "image_refs")
+"""What WanGP embeds, by its own names (Wan2GP's ``wgp.py``, ``image_names_list``): the
+first frame, the last frame and the references a video was made from."""
+EMBEDDED_WORDS = {"image_start": "first frame", "image_end": "last frame",
+                  "image_refs": "reference"}
+MAX_EMBEDDED = 8
+MAX_MOOV = 128 * 1024 * 1024
+"""The most of an MP4's ``moov`` box read for its tags: the embedded pictures are in it."""
+_CONTAINERS = (b"moov", b"udta", b"meta", b"ilst")
+
+
+def _boxes(data: bytes, start: int, end: int):
+    """``(type, body start, body end)`` of each box in ``data[start:end]``."""
+    at = start
+    while at + 8 <= end:
+        size = int.from_bytes(data[at:at + 4], "big")
+        kind = data[at + 4:at + 8]
+        head = 8
+        if size == 1:
+            if at + 16 > end:
+                return
+            size, head = int.from_bytes(data[at + 8:at + 16], "big"), 16
+        elif size == 0:
+            size = end - at
+        if size < head or at + size > end:
+            return
+        yield kind, at + head, at + size
+        at += size
+
+
+def _moov(path) -> bytes:
+    """An MP4's ``moov`` box, whole, or ``b""``: read by seeking past every other box."""
+    with open(path, "rb") as handle:
+        handle.seek(0, 2)
+        total = handle.tell()
+        at = 0
+        while at + 8 <= total:
+            handle.seek(at)
+            head = handle.read(16)
+            if len(head) < 8:
+                return b""
+            size = int.from_bytes(head[:4], "big")
+            kind = head[4:8]
+            if size == 1 and len(head) >= 16:
+                size = int.from_bytes(head[8:16], "big")
+            elif size == 0:
+                size = total - at
+            if size < 8:
+                return b""
+            if kind == b"moov":
+                if size > MAX_MOOV:
+                    return b""
+                handle.seek(at)
+                return handle.read(size)
+            at += size
+    return b""
+
+
+def _freeform(moov: bytes) -> dict:
+    """``{name: [payload, ...]}`` of an MP4's freeform tags (``----``), as mutagen writes
+    them: each a ``mean``, a ``name`` and one ``data`` box a value."""
+    found = {}
+
+    def walk(start, end, depth):
+        for kind, body, stop in _boxes(moov, start, end):
+            if kind == b"meta":
+                # A full box: four bytes of version and flags before its children.
+                walk(body + 4, stop, depth + 1)
+            elif kind in _CONTAINERS and depth < 6:
+                walk(body, stop, depth + 1)
+            elif kind == b"----":
+                name, values = "", []
+                for part, inner, close in _boxes(moov, body, stop):
+                    if part == b"name":
+                        name = moov[inner + 4:close].decode("utf-8", "ignore")
+                    elif part == b"data":
+                        values.append(moov[inner + 8:close])
+                if name:
+                    found.setdefault(name, []).extend(values)
+
+    for kind, body, stop in _boxes(moov, 0, len(moov)):
+        if kind == b"moov":
+            walk(body, stop, 1)
+    return found
+
+
+def _picture_kind(raw: bytes) -> bool:
+    return raw.startswith(b"\x89PNG") or raw.startswith(b"\xff\xd8")
+
+
+def embedded_pictures(path) -> list:
+    """``[(tag, bytes)]``: the pictures WanGP embedded in a video it made with *Embed
+    Source Images* on, in its order -- an MP4's ``EMBEDDED_IMAGES`` tag, named by its
+    ``IMAGE_METADATA``, or an MKV's attachments, ``tag__name.ext`` -- at most
+    :data:`MAX_EMBEDDED`. ``tag`` is one of :data:`EMBEDDED_TAGS`, else ``""``. Never
+    raises: a video with none, or that cannot be read, has none."""
+    found = []
+    try:
+        moov = _moov(path)
+        if moov:
+            tags = _freeform(moov)
+            pictures = [raw for raw in tags.get("EMBEDDED_IMAGES") or [] if _picture_kind(raw)]
+            names = {}
+            for raw in tags.get("IMAGE_METADATA") or []:
+                try:
+                    said = json.loads(bytes(raw).decode("utf-8"))
+                except ValueError:
+                    continue
+                for tag, entries in (said.items() if isinstance(said, dict) else ()):
+                    for entry in entries if isinstance(entries, list) else ():
+                        index = entry.get("index") if isinstance(entry, dict) else None
+                        if isinstance(index, int) and not isinstance(index, bool):
+                            names[index] = str(tag)
+            for index, raw in enumerate(pictures):
+                tag = names.get(index, "")
+                found.append((tag if tag in EMBEDDED_TAGS else "", bytes(raw)))
+        else:
+            import mc_llm_video
+
+            with mc_llm_video.open_to_read(path) as container:
+                for stream in container.streams:
+                    if getattr(stream, "type", "") != "attachment":
+                        continue
+                    raw = bytes(getattr(stream, "data", b"") or b"")
+                    if not _picture_kind(raw):
+                        continue
+                    name = str(getattr(stream, "name", "") or "")
+                    tag = name.split("__", 1)[0] if "__" in name else ""
+                    found.append((tag if tag in EMBEDDED_TAGS else "", raw))
+    except Exception as error:
+        try:
+            import mc_llm_video
+
+            logger.info("Model Chain: Conversation+ — the pictures a video embeds could not be "
+                        "read: %s", mc_llm_video.why(error))
+        except Exception:
+            pass
+        return []
+    return found[:MAX_EMBEDDED]
+
+
+def _embedded_root(file) -> Path | None:
+    found = str(file or "")
+    if not FILE.fullmatch(found):
+        return None
+    return store_root() / (found.split(".", 1)[0] + ".embedded")
+
+
+def keep_embedded(settings: str, text: str, pictures) -> int:
+    """Keep the pictures a video embeds beside the settings it carried (:func:`keep`), so
+    a clip of it -- which keeps neither -- still has them: ``@video.N.info``. How many were
+    kept. Never raises."""
+    pictures = [(str(tag or ""), bytes(raw)) for tag, raw in pictures or () if raw]
+    if not pictures:
+        return 0
+    try:
+        root = _embedded_root(keep(settings, text))
+        if root is None:
+            return 0
+        if (root / "index.json").is_file():
+            return len(embedded_kept(root.name.split(".", 1)[0] + (".txt" if settings == FORGE
+                                                                     else ".png")))
+        root.mkdir(parents=True, exist_ok=True)
+        index = []
+        for at, (tag, raw) in enumerate(pictures[:MAX_EMBEDDED]):
+            name = f"{at}.png" if raw.startswith(b"\x89PNG") else f"{at}.jpg"
+            (root / name).write_bytes(raw)
+            index.append({"tag": tag, "file": name})
+        partial = root / "index.json.part"
+        partial.write_text(json.dumps(index), encoding="utf-8")
+        partial.replace(root / "index.json")
+        return len(index)
+    except Exception:
+        logger.warning("Model Chain: the pictures a video embeds could not be kept", exc_info=True)
+        return 0
+
+
+def embedded_kept(file) -> list:
+    """``[(tag, Path)]`` of the pictures kept beside the settings file ``file``
+    (:func:`keep_embedded`); none for none. Never raises."""
+    root = _embedded_root(file)
+    if root is None:
+        return []
+    try:
+        index = json.loads((root / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    found = []
+    for entry in index if isinstance(index, list) else ():
+        name = str((entry or {}).get("file") or "") if isinstance(entry, dict) else ""
+        if not re.fullmatch(r"\d{1,2}\.(?:png|jpg)", name):
+            continue
+        path = root / name
+        if path.is_file():
+            tag = str(entry.get("tag") or "")
+            found.append((tag if tag in EMBEDDED_TAGS else "", path))
+    return found
+
+
 # ------------------------------------------------------------------- kept --
 
 

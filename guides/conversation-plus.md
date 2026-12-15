@@ -249,6 +249,12 @@ Each macro that runs is a card under the reply.
 - Every picture has a number, like `@image.3`. Type it to send that picture.
 - A video goes on its own, never with pictures.
 - A picture a macro made brings its prompt along.
+- Add `.info` to send only how it was made: `@image.3.info` or `@video.2.info`. The
+  model gets its prompt and a macro of its settings, never the picture or video.
+  **Info** in the list adds it.
+- Then ask in new words: "make `@video.2.info` again from a new camera angle".
+- A WanGP video keeps the pictures it was made from. They get numbers of their own,
+  so its first frame can start the new video.
 
 ## Pasting into the box
 
