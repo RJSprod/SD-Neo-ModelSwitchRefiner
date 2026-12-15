@@ -24,7 +24,8 @@ choose the tool -- has the model look before it answers, in rounds:
    turn, and it is asked again -- up to the rounds its device allows (:func:`budget`).
 3. The reply is written after the looks, on the same wire. ``.check`` looks for what
    went wrong in a made picture (hands, faces, words, edges), and ``.layout`` ends with
-   a BBox layout and a prompt (:mod:`mc_plus_layout`'s form) instead of a reply.
+   a BBox layout (:mod:`mc_plus_layout`'s form) asked on its own, held to a schema
+   and kept in the picture's note; the reply describes the picture in words.
 
 What it looked at is never shown on the page: no crop is kept, and nothing of the rounds
 is saved but what the model said it saw, which grows each picture's note
@@ -515,25 +516,82 @@ def look_turn(look: Look, last: bool, recipe: str = "") -> dict:
     return {"role": "user", "content": parts}
 
 
-def answer_words(recipe: str, macro: str = "") -> str:
-    """What the model is asked to do once it has looked. ``macro``: the macro the
-    message names, which a layout is for -- the layout is its prompt (2026-12-15: "take
-    the layout of image one, and create a BBOX layout with character from image 2")."""
-    if recipe == LAYOUT:
-        import mc_plus_layout
+LAYOUT_TOKENS = 4096
+"""What a layout may take: every box's description, as the refine pass is given."""
+LAYOUT_STATUS = "Deep vision: writing the layout…"
 
-        asked = ("Follow the message: keep from each picture what it asks for -- the "
-                 "arrangement of one, the subject of another -- and describe in each box "
-                 "what the message wants there. ")
-        if macro:
-            return ("[Deep vision] Now write a layout for the picture the message asks for. "
-                    + asked + f"Write it as one line of JSON: {mc_plus_layout.SHAPE}\n"
-                    f"{mc_plus_layout.BOXES}\nThen call @{macro} with that JSON alone as "
-                    f'its prompt: <macro name="{macro}">{{...the layout...}}</macro>')
-        return ("[Deep vision] Now write a layout of the picture you looked at, and a prompt "
-                "that would make a picture laid out the same way. " + asked + "First the "
-                f"layout, one line of JSON: {mc_plus_layout.SHAPE}\n{mc_plus_layout.BOXES}\n"
-                "Then the prompt, in plain words. Do not call a macro.")
+
+def layout_schema() -> dict:
+    """A layout, held to :mod:`mc_plus_layout`'s shape."""
+    item = {"type": "object", "required": ["label", "caption", "box"],
+            "properties": {"label": {"type": "string", "enum": ["object", "character", "text"]},
+                           "caption": {"type": "string"}, "text": {"type": "string"},
+                           "box": {"type": "array", "items": {"type": "integer", "minimum": 0,
+                                                              "maximum": SCALE},
+                                   "minItems": 4, "maxItems": 4}}}
+    return {"type": "object", "required": ["caption", "items"],
+            "properties": {"caption": {"type": "string"}, "background": {"type": "string"},
+                           "items": {"type": "array", "items": item}}}
+
+
+def layout_format() -> dict:
+    return {"response_format": {"type": "json_schema", "json_schema": {
+        "name": "deep_vision_layout", "schema": layout_schema()}},
+        "max_tokens": LAYOUT_TOKENS}
+
+
+def layout_question(macro: str = "") -> str:
+    """What the model is asked for ``.layout``, after its looks: the layout alone, held
+    to a schema. It is kept in the picture's note, never shown in the reply (2026-12-15:
+    "i want those details to go into the image notes that are hidden, not in the
+    reply")."""
+    import mc_plus_layout
+
+    what = ("the picture the message asks for: keep from each picture what it asks for -- "
+            "the arrangement of one, the subject of another -- and describe in each box what "
+            "the message wants there" if macro else
+            "the picture you looked at: where each thing is, how big, and what is behind it")
+    return (f"[Deep vision] Now write a layout of {what}. Write it as one line of JSON: "
+            f"{mc_plus_layout.SHAPE}\n{mc_plus_layout.BOXES}\nAnswer with the JSON alone.")
+
+
+def read_layout(text) -> dict | None:
+    """The layout a model answered, ``{caption, background, items}``, or ``None``."""
+    import mc_plus_layout
+
+    layout = mc_plus_layout.read(text)
+    if layout is None or not layout.get("items"):
+        return None
+    kept = {"caption": layout["caption"], "items": layout["items"]}
+    if layout.get("background"):
+        kept["background"] = layout["background"]
+    return kept
+
+
+def layout_words(layout: dict) -> str:
+    """A layout as a note keeps it: one line of JSON, which a later prompt can read and
+    a macro can be given."""
+    return json.dumps(layout, ensure_ascii=False)
+
+
+def answer_words(recipe: str, macro: str = "", layout: bool = False) -> str:
+    """What the model is asked to do once it has looked. ``layout``: a ``.layout``'s
+    layout was written and kept in the picture's note; the reply is words alone.
+    ``macro``: the macro that layout is the prompt of -- it is run with it, the reply
+    does not call it (2026-12-15: "With @deepvision, i want the LLM character to describe
+    in natural language, but the result of the tool should go into the image notes")."""
+    if recipe == LAYOUT:
+        said = ("Now answer the message in your own words, plainly: what you saw and how the "
+                "picture is laid out -- where things are and what is behind them. ")
+        if layout:
+            said += ("The layout you wrote is kept in the picture's note: do not write it "
+                     "again, and write no JSON. ")
+        else:
+            said += "Write no JSON. "
+        if macro and layout:
+            said += (f"@{macro} is run with that layout as its prompt: say so in a few words, "
+                     "and do not write a call of it.")
+        return "[Deep vision] " + said.strip()
     if recipe == CHECK:
         return ("[Deep vision] Now answer the message above: say what went wrong in the "
                 "picture and where, plainly, most serious first, or that nothing did.")
@@ -548,6 +606,8 @@ class Record:
     looks: int = 0
     recipe: str = ""
     """The recipe asked for (:data:`CHECK`, :data:`LAYOUT`), or ``""``."""
+    layout: dict | None = None
+    """``.layout``'s layout (:func:`read_layout`), kept in the first picture's note."""
 
 
 def keep(record: Record | None, character: str, digest: str) -> int:
@@ -644,20 +704,42 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
             plan = read_plan(answer, choices, ())
             if plan["saw"]:
                 record.findings.append(previous + (plan["saw"],))
-    if record.looks:
+    if recipe == LAYOUT and not stopped():
+        # The layout, asked on its own and held to a schema: kept in the note of the
+        # picture it is of, and handed to the reply as written, so the reply only says it.
+        place = len(messages) - 1 if record.looks else last
+        trial = messages[:place] + [dict(messages[place], content=_with_question(
+            messages[place].get("content"), layout_question(macro)))]
+        if status:
+            status(LAYOUT_STATUS)
+        answer, failure = ask(trial, layout_format())
+        if failure == "failed":
+            answer, failure = ask(trial, {"max_tokens": LAYOUT_TOKENS})
+        record.layout = None if failure else read_layout(answer)
+        if record.layout is not None:
+            first_choice = choices[0]
+            record.findings.append((first_choice.record, first_choice.word, LAYOUT,
+                                    "Layout: " + layout_words(record.layout)))
+            messages = trial + [{"role": "assistant",
+                                 "content": layout_words(record.layout)},
+                                {"role": "user", "content": answer_words(
+                                    recipe, macro, layout=True)}]
+    if recipe == LAYOUT and record.layout is None:
+        place = len(messages) - 1 if record.looks else last
+        messages[place] = dict(messages[place], content=_with_question(
+            messages[place].get("content"), answer_words(recipe, macro)))
+    elif recipe != LAYOUT and record.looks:
         messages[-1] = dict(messages[-1], content=_with_question(
             messages[-1].get("content"), answer_words(recipe, macro)))
-    elif recipe == LAYOUT:
-        messages[last] = dict(messages[last], content=_with_question(
-            messages[last].get("content"), answer_words(recipe, macro)))
     logger.info("Model Chain: deep vision — %d look(s), %d finding(s)", record.looks,
                 len(record.findings))
     return messages, record
 
 
 __all__ = ["ANSWER", "ASK", "CHECK", "COLORS", "COMPARE", "Candidate", "FRAME", "LAYOUT",
-           "Look", "NAME", "RECIPES", "Record", "SCAN", "TOOLS", "ZOOM", "answer_words",
+           "LAYOUT_STATUS", "LAYOUT_TOKENS", "Look", "NAME", "RECIPES", "Record", "SCAN", "TOOLS", "ZOOM", "answer_words",
            "asked", "box_of", "budget", "candidates", "colour_name", "colours", "compare",
-           "crop_box", "frame", "keep", "look_turn", "plan_format", "plan_question",
-           "plan_schema", "read_plan", "rounds", "run_tool", "scan", "scan_grid",
+           "crop_box", "frame", "keep", "layout_format", "layout_question", "layout_schema",
+           "layout_words", "look_turn", "plan_format", "plan_question",
+           "plan_schema", "read_layout", "read_plan", "rounds", "run_tool", "scan", "scan_grid",
            "tools_for", "without", "zoom"]

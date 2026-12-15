@@ -3826,10 +3826,12 @@ pictures, **colors** measured in a box, or a **frame** of a video, each made her
 picture as you attached it and shown to it in full detail -- 4 looks a message on an NVIDIA
 card, 2 on the Intel GPU, 1 on the processor, four minutes at most. `@deepvision.zoom` and
 the rest offer one tool; `@deepvision.check` looks for what went wrong in a made picture and
-`@deepvision.layout` ends with a BBox layout and a prompt, keeping from each picture what your
-message asks for -- the arrangement of one, the character of another; with a macro named that
-takes a layout and BBox on, that layout is the macro's prompt and runs as written (the reply
-calls it with the layout, or the macro runs the layout the reply wrote). You never see the looks, and the
+`@deepvision.layout` writes a BBox layout, asked on its own in a fixed JSON form, and keeps it
+in the picture's note (a finding starting *Layout:*) -- never in the reply, which describes the
+picture in plain words, as the character; with a macro named that takes a layout and BBox on,
+the layout keeps from each picture what your message asks for -- the arrangement of one, the
+character of another -- and that macro runs it as written (*ran from the layout deep vision
+wrote*; with BBox off, its descriptions as words). You never see the looks, and the
 reply's slot is not saved with them; what it saw is kept in the picture's note, and every
 later prompt has it in the message that asked. The status line says *Deep vision: zooming
 in…* and the like.
@@ -5966,10 +5968,27 @@ row of runs does not slide to the new run while you are pressing or tapping, and
 goes to it once you have let go; a picture drawn again meanwhile counts as the one
 you tapped. A single tap on a run in the row makes it the card's without moving the
 row or anything under it, and so do runs starting and ending: while the row shows,
-a card keeps room for a line another run had -- a seed, a re-rolled prompt -- and
-never grows shorter. Scrolling yourself, what changes above you meanwhile is put
-back as it is when you are not, and the **Last:** line coming over the room leaves
-you where you were on the screen. Your own picture in a message keeps its height
+a card keeps room for a line another run had -- a seed, a re-rolled prompt -- and,
+while a run of it is still being made or it shows a run you chose, never grows
+shorter; once neither, it is its own height again, so no empty room is left under
+**Again** and **Re-roll prompt** (2026-12-15). Scrolling yourself, what changes above
+you meanwhile is put back as it is when you are not, and the **Last:** line coming
+over the box you write in leaves you where you were on the screen.
+
+**The room's top bar** (2026-12-15: "We dont really need the conversation+ controls to
+always be there ... a top bar that only shows up when you drag / scroll down on the view
+... I want the conversation thread and the reply area to be the full view"). The room's
+head and its bar are one top bar laid over the top of the conversation, which takes the
+whole room from Forge's tab bar to the bottom of the window: LLM Studio's own bar is not
+drawn while Conversation+ shows, and its **☰** and model chip are at the two ends of the
+head. The top bar is put away while you are at the newest message, slides down as soon
+as you scroll up -- a wheel, a finger, a key or the scroll bar -- and goes again when you
+come back to the newest; it stays while there is nothing to scroll, and while one of its
+controls has the keyboard. The status line and the **Last:** line are not in it: they
+stay over the box you write in ("i still need the status bar for the conversation").
+**Jump to latest** floats over the foot of the conversation and takes no room, and
+messages fade out at the conversation's top and bottom edges rather than stop at a hard
+line -- in the WanGP studio too. LLM Studio's Conversation keeps its own header. Your own picture in a message keeps its height
 while it is drawn again for a new revision.
 
 **The Gallery** (2026-12-11). **Gallery**, beside Threads… and Macros…, shows every

@@ -560,10 +560,10 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             # where a re-roll writes it again (:func:`again`).
             job["wrote"] = WROTE_FIXED if job["fixed"] else (WROTE_REFINE if job["refine"] else WROTE_REPLY)
             if call.get("added") and call.get("drafted"):
-                job["note"] = ("The reply did not call it, so it ran from the layout the reply "
-                               "wrote." if layout_for(job, record) else
-                               "The reply did not call it, so it ran from the prompt the reply "
-                               "wrote.")
+                job["note"] = ("The reply did not call it, so it ran from the layout deep "
+                               "vision wrote." if layout_for(job, record) else
+                               "The reply did not call it, so it ran from the layout deep "
+                               "vision wrote, as words.")
             elif call.get("added"):
                 job["note"] = ("The reply did not call it, so it ran from your message"
                                + ("." if job["fixed"] else ": your words were its draft."))

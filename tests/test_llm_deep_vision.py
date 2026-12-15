@@ -235,8 +235,8 @@ class TestTheRounds:
         messages, record = deep.rounds(self.wire(), [candidate(tmp_path)], "layout", ask, left=2)
 
         assert record.looks == 0
-        assert '\\"caption\\"' in json.dumps(messages[-1]) and "Do not call a macro" in \
-            json.dumps(messages[-1])
+        assert '\\"caption\\"' in json.dumps(_asked[-1][0])
+        assert "write no json" in json.dumps(messages[-1]).lower()
 
     def test_a_failed_ask_looks_no_more(self, tmp_path):
         messages, record = deep.rounds(self.wire(), [candidate(tmp_path)], "",

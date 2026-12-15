@@ -15985,6 +15985,10 @@ div.form > div.mc-lv-launch {
 }
 #mc-plus-holder .prose,
 #mc-plus-holder { overflow: visible; }
+/* While Conversation+'s room is drawn, LLM Studio's own bar is not: the room's top bar
+   carries its menu and its model chip, and the conversation takes the room from the
+   tab bar to the bottom of the window (forge_assistant_plus.js, `markFull`). */
+#mc-llm-studio[data-mc-plus-full] #mc-llm-shellbar { display: none !important; }
 .mc-plus-room-note {
     margin: 1em 0;
     color: var(--body-text-color-subdued, inherit);

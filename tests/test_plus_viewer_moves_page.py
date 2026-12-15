@@ -49,6 +49,10 @@ def open_on(page, selector):
     box = page.evaluate("() => { const r = $('.transcript').getBoundingClientRect(); "
                         "return {x: r.left + r.width / 2, y: r.top + r.height / 2, top: r.top, bottom: r.bottom}; }")
     for _ in range(20):
+        # Below the room's top bar while it shows over the conversation (docs/28 §70).
+        box["top"] = page.evaluate("""(top) => { const bar = $('.topbar');
+            return bar && bar.dataset.open === '1' ? Math.max(top, bar.getBoundingClientRect().bottom) : top; }""",
+                                   box["top"])
         spot = page.evaluate("""(selector) => { const r = $(selector).getBoundingClientRect();
             return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""", selector)
         if box["top"] + 20 < spot["y"] < box["bottom"] - 20:

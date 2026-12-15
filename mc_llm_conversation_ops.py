@@ -2743,9 +2743,10 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
         deadline = time.monotonic() + DEEP_LIMIT_SECONDS
 
         def ask(messages, fields):
+            fields, tokens = _deep_fields(fields)
             asking = sessions.ChatRequest(
                 messages=messages, needs_vision=True, needs_video=request.needs_video,
-                max_tokens=deep.PLAN_TOKENS, seed=draw_seed(),
+                max_tokens=tokens, seed=draw_seed(),
                 temperature=CHECK_TEMPERATURE, top_p=CHECK_TOP_P,
                 conversation=request.conversation, prefilled=True, fields=fields)
             answer, failure, _why = _ask_check(operation, asking, deadline)
@@ -2767,6 +2768,15 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
     except Exception:
         logger.warning("Model Chain: deep vision could not look closer; the reply is written "
                        "without it", exc_info=True)
+
+
+def _deep_fields(fields) -> tuple:
+    """A deep look's request fields and its reply's length: ``max_tokens`` among them is
+    the length (a layout's is longer than a look's plan), never a field sent as it is."""
+    import mc_llm_deep_vision as deep
+
+    fields = dict(fields or {})
+    return fields, int(fields.pop("max_tokens", 0) or deep.PLAN_TOKENS)
 
 
 def _layout_macro(operation: Operation, plan: dict) -> str:
@@ -2799,40 +2809,29 @@ def _catalog_with_objects(key) -> list:
                                        if isinstance(record, dict)]
 
 
-def _reply_layout(operation: Operation, plan: dict, whole: str) -> str:
+def _reply_layout(operation: Operation, plan: dict, whole: str = "") -> str:
     """What a macro your message named runs when the reply did not call it, in a message
-    that asked ``@deepvision.layout``: the layout the reply wrote, one line of JSON, in a
-    thread whose BBox is on; else the prompt the reply wrote, its layout taken out; ``""``
-    in any other message (your words are then the draft, as before)."""
+    that asked ``@deepvision.layout``: the layout deep vision wrote and kept in the
+    picture's note (never the reply's words, which describe it), one line of JSON, in a
+    thread whose BBox is on; else that layout's descriptions as plain words; ``""`` in
+    any other message (your words are then the draft, as before)."""
     record = getattr(operation, "deep_vision", None)
     try:
         import mc_llm_deep_vision as deep
-        import mc_plus_layout
     except Exception:
         return ""
     if record is None or getattr(record, "recipe", "") != deep.LAYOUT:
         return ""
-    import re
-
-    layout = mc_plus_layout.read(whole)
-    if layout is None:
+    layout = getattr(record, "layout", None)
+    if not isinstance(layout, dict) or not layout.get("items"):
         return ""
     if (plan.get("plus") or {}).get("bbox"):
-        kept = {"caption": layout["caption"], "items": layout["items"]}
-        if layout.get("background"):
-            kept["background"] = layout["background"]
-        return json.dumps(kept, ensure_ascii=False)
-    start = whole.find("{")
-    words = whole
-    if start >= 0:
-        depth = 0
-        for at in range(start, len(whole)):
-            depth += {"{": 1, "}": -1}.get(whole[at], 0)
-            if depth == 0:
-                words = (whole[:start] + whole[at + 1:])
-                break
-    words = re.sub(r"```(?:json)?\s*```", "", words).strip()
-    return words
+        return deep.layout_words(layout)
+    words = [str(layout.get("caption") or "").strip()]
+    if layout.get("background"):
+        words.append(f"Behind: {layout['background']}".strip())
+    words.extend(str(item.get("caption") or "").strip() for item in layout["items"])
+    return " ".join(word.rstrip(".") + "." for word in words if word)
 
 
 DEEP_LIMIT_SECONDS = 240.0

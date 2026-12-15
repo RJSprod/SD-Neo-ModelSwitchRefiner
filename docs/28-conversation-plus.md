@@ -4527,3 +4527,62 @@ Seventeen mutations: thirteen failed a test at first, three once a test was writ
 sending its variant), and one took out a rule the pop-over's own `[hidden]` rule already
 makes, which was removed.
 
+
+## 70. The room's top bar, a floating Jump to latest, fading edges (2026-12-15)
+
+Asked: "We dont really need the conversation+ controls to always be there, ive seen other UI in
+apps where there is a top bar that only shows up when you drag / scroll down on the view ...
+Scrolling to see the most recent content would make it hide again"; "we should be able to
+combine the header in general, with the LLM studio settings ... I want the conversation thread
+and the reply area to be the full view, just below the forge UI tab bar to the bottom of the
+display"; "Don't forget, i still need the status bar for the conversation"; of Jump to latest,
+"It shouldn't take a whole row, i expected it to be a floating button on the conversation
+canvas"; "it would be nice if the chat bubbles did not abruptly cut off"; and "I get some weird
+wasted blank spacing after i submit a retry sometimes". Conversation+ only, at the user's word.
+
+### 70.1 The stage
+
+The studio (`forge_assistant_studio.js`, the WanGP studio and the room alike) puts the
+transcript in a `.stage`, `position: relative`, with **Jump to latest** absolutely placed over
+its foot: it takes no row, and the transcript's height is the same whether it shows or not.
+The transcript fades at its top and bottom edges by its own `mask-image`, its padding as deep
+as the fade (`--fade`, 18 px), so its ends read clear.
+
+### 70.2 The top bar
+
+`Plus.build` moves the head and the bar (Ask first, BBox, Pin, Batch) into a `.topbar` laid
+over the top of the stage, marked `data-mc-llm-bar`, with LLM Studio's **☰** at the head's
+start and its model chip at its end (`pressLlm` presses `#mc-llm-menu` and `#mc-llm-runtime`;
+`copyChip` copies the chip's words when the bar shows; under 440 px of room the character's
+name is left out, a container query on the bar, so the thread list keeps its 140 px). `wireBar`: shown (`data-open="1"`) on
+any scroll up -- it is hidden only at the end, where the layout never scrolls the conversation
+up, so any scroll up from there is the reader's -- hidden on coming to the end
+(`barScrolled`), kept while the conversation has nothing to scroll or a control of the bar has
+the keyboard (`barNeeded`, `syncBar` on its `focusout`). Hidden, it is translated up out of the
+stage and `visibility: hidden`, so it takes no keys. The transcript keeps the bar's height
+(`--topbar-h`, from a ResizeObserver on the bar) above its first message.
+
+The Last line goes before the status line, over the composer; the banner and Learn's bar stay
+in flow above the stage.
+
+`markFull`: while the room is drawn (a ResizeObserver on it), `#mc-llm-studio` carries
+`data-mc-plus-full`, and `style.css` hides `#mc-llm-shellbar`; the room then asks LLM Studio to
+fit it again (`window.mcLlmFit`, which `llm_studio.js` publishes), since it moved without a
+click or a resize. `close` takes the attribute off. LLM Studio's sheet tap-outside reads a
+press in the room's top bar as not outside (`inRoomBar`, by the event's composed path).
+
+### 70.3 A card's height
+
+`keepCardShape` sets a card's `min-height` to the card before it only while a run of its call
+is still being made or the reader chose one of its runs in the row (`this.chosen`); once
+neither, it is cleared, so a finished count leaves no empty room under its buttons.
+
+### 70.4 Checks
+
+`tests/test_plus_top_bar_page.py` (Chromium, 12): the bar at the end and after a wheel, a key
+and Jump to latest; nothing to scroll; the first message clear of it; LLM Studio's bar hidden
+and its buttons pressed from the room; the attribute taken off; the status and Last lines;
+Jump to latest floating; the fade; a card's height once nothing is made; focus; the chip.
+Twenty mutations, each failing a test but the standard `mask-image` taken out, which Chromium's
+prefixed one still draws (kept for every engine). Not run in a Gecko build or on the user's
+machine.

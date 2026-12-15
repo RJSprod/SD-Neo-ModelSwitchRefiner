@@ -2888,6 +2888,9 @@
     function watchWindow() {
         if (window.mcLlmFitWired) return;
         window.mcLlmFitWired = true;
+        // Conversation+ hides LLM Studio's shell bar while its room shows, which moves
+        // the room up without a click or a resize: it asks for the fit itself.
+        window.mcLlmFit = fit;
         window.addEventListener("resize", fit);
         // A tab switch changes where the workspace starts without resizing
         // anything, and nothing fires for it, so the click that does it is
@@ -3332,6 +3335,13 @@
         if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
     }
 
+    function inRoomBar(event) {
+        const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+        return path.some(function (node) {
+            return !!(node && node.getAttribute && node.getAttribute("data-mc-llm-bar") !== null);
+        });
+    }
+
     function closeSheet(sheet) {
         const button = sheet && sheet.querySelector(SHEET_CLOSE);
         if (!button || button.disabled || !drawn(sheet)) return false;
@@ -3350,6 +3360,9 @@
         const target = event.target;
         if (!target || typeof target.closest !== "function") return;
         if (sheet.contains(target) || target.closest(NOT_OUTSIDE)) return;
+        // Conversation+'s top bar carries LLM Studio's own ☰ and model chip, inside its
+        // room's shadow root: a press there opens or closes the sheet itself.
+        if (inRoomBar(event)) return;
         if (onScrollbar(event)) return;
         sheetPress = {id: event.pointerId, x: event.clientX, y: event.clientY, sheet: sheet};
         take(event);
