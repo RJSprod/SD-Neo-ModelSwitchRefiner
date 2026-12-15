@@ -110,8 +110,11 @@ class TestLLMStudiosSettings:
         "model_chain_llm_role_sharing", "model_chain_llm_root", "model_chain_llm_models_dir",
         "model_chain_llm_context_mode", "model_chain_llm_context_buffer_gb",
         "model_chain_llm_context_size", "model_chain_llm_kv_type_k",
-        "model_chain_llm_kv_type_v")
-    """What the section held besides the tab's switch, by key, before the Setup."""
+        "model_chain_llm_kv_type_v",
+        # Kept here since 2026-12-15 and drawn in the Setup with the rest.
+        "model_chain_llm_picture_detail")
+    """What the section held besides the tab's switch, by key, before the Setup -- and
+    what has been stored beside it since."""
 
     def test_only_the_tabs_switch_is_left_on_the_settings_page(self, registered):
         model_chain, templates = registered

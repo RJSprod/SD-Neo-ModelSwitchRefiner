@@ -18,6 +18,18 @@ wrote into it), each a request and its answer -- nothing is held open:
         deleted: the next time its video is attached, it is watched again
     GET    {PREFIX}/video-descriptions/{entry}/thumb
         its picture, the clip's contact sheet
+    GET    {PREFIX}/picture-notes?character=
+        what each character noted of the pictures it was shown, and found in them with
+        ``@deepvision`` (:mod:`mc_llm_picture_notes`), newest first
+    GET    {PREFIX}/picture-notes/{entry}
+        one note, its first words and its findings
+    PUT    {PREFIX}/picture-notes/{entry}
+        ``{"text": ...}``: its first words changed by hand; ``{"drop_finding": n}``: one
+        finding taken out
+    DELETE {PREFIX}/picture-notes/{entry}
+        deleted, findings and all
+    GET    {PREFIX}/picture-notes/{entry}/thumb
+        the small copy of its picture
 
 What is read is read off the event loop. Nothing here logs a description's words,
 a video's name or a path.
@@ -47,7 +59,11 @@ MEDIA_ROUTE = f"{PREFIX}/media"
 DESCRIPTIONS_ROUTE = f"{PREFIX}/video-descriptions"
 DESCRIPTION_ROUTE = f"{PREFIX}/video-descriptions/{{entry}}"
 THUMB_ROUTE = f"{PREFIX}/video-descriptions/{{entry}}/thumb"
-ROUTES = (MEDIA_ROUTE, DESCRIPTIONS_ROUTE, DESCRIPTION_ROUTE, THUMB_ROUTE)
+NOTES_ROUTE = f"{PREFIX}/picture-notes"
+NOTE_ROUTE = f"{PREFIX}/picture-notes/{{entry}}"
+NOTE_THUMB_ROUTE = f"{PREFIX}/picture-notes/{{entry}}/thumb"
+ROUTES = (MEDIA_ROUTE, DESCRIPTIONS_ROUTE, DESCRIPTION_ROUTE, THUMB_ROUTE, NOTES_ROUTE,
+          NOTE_ROUTE, NOTE_THUMB_ROUTE)
 
 MAX_JSON = 64 * 1024
 """The largest body an edit reads: a description is at most twelve thousand
@@ -114,6 +130,63 @@ def delete(entry: str) -> tuple:
     if not library.delete(entry):
         return _refused("That description is not in the library any more.", 404, "not_found")
     return 200, {"ok": True}
+
+
+def picture_notes(character: str | None = None) -> tuple:
+    """What each character noted of the pictures it was shown (mc_llm_picture_notes)."""
+    import mc_llm_picture_notes as notes
+
+    return 200, {"ok": True, "entries": notes.listing(character or None)}
+
+
+def picture_note(entry: str) -> tuple:
+    import mc_llm_picture_notes as notes
+
+    found = notes.get(entry)
+    if found is None:
+        return _refused("That note is not kept any more.", 404, "not_found")
+    return 200, {"ok": True, "entry": notes.public(found)}
+
+
+def edit_note(entry: str, body: dict) -> tuple:
+    """A note's first words written over (``text``), or one finding taken out
+    (``drop_finding``, its place)."""
+    import mc_llm_picture_notes as notes
+
+    body = body if isinstance(body, dict) else {}
+    try:
+        if "drop_finding" in body:
+            return 200, {"ok": True, "entry": notes.delete_finding(entry,
+                                                                   int(body["drop_finding"]))}
+        text = body.get("text")
+        if not isinstance(text, str):
+            return _refused("What should it say?")
+        return 200, {"ok": True, "entry": notes.edit(entry, text)}
+    except (TypeError, ValueError) as refusal:
+        missing = "no longer kept" in str(refusal) or "no longer there" in str(refusal)
+        return _refused(str(refusal) or "That could not be changed.", 404 if missing else 400)
+
+
+def delete_note(entry: str) -> tuple:
+    import mc_llm_picture_notes as notes
+
+    try:
+        if not notes.delete(entry):
+            return _refused("That note is not kept any more.", 404, "not_found")
+    except notes.NoteError as refusal:
+        return _refused(str(refusal), 500, "failed")
+    return 200, {"ok": True}
+
+
+def note_thumb(entry: str):
+    """The small copy of the picture a note is of, or None."""
+    import mc_llm_attachments
+    import mc_llm_picture_notes as notes
+
+    record = notes.picture_of(entry)
+    if not record or record.startswith("plus:"):
+        return None
+    return mc_llm_attachments.locate(record)
 
 
 def _offload(call, *args):
@@ -209,8 +282,39 @@ def install(_demo=None, app=None) -> bool:
         return FileResponse(str(found), media_type="image/jpeg",
                             headers={"Cache-Control": "private, max-age=300"})
 
+    async def notes_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return await run(picture_notes, request.query_params.get("character") or None)
+
+    async def note_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        entry = request.path_params.get("entry", "")
+        if request.method == "PUT":
+            return await run(edit_note, entry, await body_of(request))
+        if request.method == "DELETE":
+            return await run(delete_note, entry)
+        return await run(picture_note, entry)
+
+    async def note_thumb_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        found = await _offload(note_thumb, request.path_params.get("entry", ""))
+        if found is None or FileResponse is None:
+            status, payload = _refused("That note has no picture.", 404, "not_found")
+            return answer(payload, status)
+        return FileResponse(str(found), media_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=300"})
+
     try:
         for path, handler, methods in ((MEDIA_ROUTE, media_route, ["GET"]),
+                                       (NOTES_ROUTE, notes_route, ["GET"]),
+                                       (NOTE_ROUTE, note_route, ["GET", "PUT", "DELETE"]),
+                                       (NOTE_THUMB_ROUTE, note_thumb_route, ["GET"]),
                                        (DESCRIPTIONS_ROUTE, descriptions_route, ["GET"]),
                                        (DESCRIPTION_ROUTE, description_route,
                                         ["GET", "PUT", "DELETE"]),
@@ -223,5 +327,7 @@ def install(_demo=None, app=None) -> bool:
     return True
 
 
-__all__ = ["DESCRIPTIONS_ROUTE", "DESCRIPTION_ROUTE", "MEDIA_ROUTE", "ROUTES", "THUMB_ROUTE",
-           "delete", "description", "descriptions", "edit", "install", "media"]
+__all__ = ["DESCRIPTIONS_ROUTE", "DESCRIPTION_ROUTE", "MEDIA_ROUTE", "NOTES_ROUTE", "NOTE_ROUTE",
+           "NOTE_THUMB_ROUTE", "ROUTES", "THUMB_ROUTE", "delete", "delete_note", "description",
+           "descriptions", "edit", "edit_note", "install", "media", "note_thumb",
+           "picture_note", "picture_notes"]

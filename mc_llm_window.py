@@ -89,9 +89,11 @@ ALLOWANCE_FLOOR = 192
 the window has to move before it -- at least this, or twice the longest of
 your last few messages."""
 
-LAST, EVERY = "last", "every"
-PICTURE_CHOICES = (LAST, EVERY)
-"""Which of a thread's pictures its requests carry: the newest, or every one."""
+ONCE, LAST, EVERY = "message", "last", "every"
+PICTURE_CHOICES = (ONCE, LAST, EVERY)
+"""Which of a thread's pictures its requests carry: the pictures of the message being
+answered alone, each other picture as its note (*Only with its message*, the default
+since 2026-12-15, :mod:`mc_llm_picture_notes`); the newest; or every one."""
 
 SUMMARY_HEAD = "[What happened earlier in this conversation]"
 """The line a compacted thread's summary is sent under, at the end of the system
@@ -290,12 +292,31 @@ def set_sight(character, thread_id, sight: int) -> Window:
 
 def sees_every(window: Window) -> bool:
     """Whether this thread's requests carry every picture in the window: its own
-    choice, else Setup's *Show the model every picture* (off: the newest)."""
+    choice, else Setup's *Show the model every picture*."""
+    return mode(window) == EVERY
+
+
+def mode(window: Window) -> str:
+    """How this thread's requests carry pictures (:data:`PICTURE_CHOICES`): its own
+    choice, else Setup's *Show the model every picture* -- on, every one; off, each
+    only with its message (2026-12-15: "I like that third option you mention and i
+    want it to be default")."""
     if window.pictures in PICTURE_CHOICES:
-        return window.pictures == EVERY
+        return window.pictures
+    return default_mode()
+
+
+def default_mode() -> str:
+    """A thread's way of showing pictures until it chooses one: Setup's *Show the model
+    every picture* on, every one; off, each only with its message."""
     import mc_llm_vision
 
-    return mc_llm_vision.every_picture()
+    return EVERY if mc_llm_vision.every_picture() else ONCE
+
+
+def sees_once(window: Window) -> bool:
+    """Whether a picture reaches only the reply to its message, its note after."""
+    return mode(window) == ONCE
 
 
 def carry(character, source_thread, made_thread, index) -> None:
@@ -464,8 +485,10 @@ def costs(history, counter, every_picture: bool = False, start: int = 0,
     frames a still's price for each frame sent; how it goes is asked once, and
     only of a window carrying one.
     """
-    from prompt_master.chat.prompt import IMAGE_TOKENS
+    import mc_llm_vision
 
+    # A still at the detail Setup chooses (mc_llm_vision.still_tokens).
+    still = mc_llm_vision.still_tokens()
     carried = stills(history, every_picture, sight)
     found = [0] * len(history)
     how = None
@@ -476,9 +499,11 @@ def costs(history, counter, every_picture: bool = False, start: int = 0,
             media, how = _video_cost(message, how)
             # A message of several pictures goes with every one: a still's price each.
             if media is None and len(_more_of(message)):
-                media = IMAGE_TOKENS * (1 + len(_more_of(message)))
+                media = still * (1 + len(_more_of(message)))
+            elif media is None:
+                media = still
         if media is None:
-            found[index] = counter.message(message.text, still=index in carried)
+            found[index] = counter.message(message.text, still=False)
         else:
             found[index] = counter.message(message.text, still=True, media=media)
     return found
@@ -607,9 +632,9 @@ def keep_latest(history, window: Window, counter, keep_tokens: int,
     return front, sum(spent[front:])
 
 
-__all__ = ["ALLOWANCE_FLOOR", "EVERY", "LAST", "PICTURE_CHOICES", "Plan", "RESERVE_FLOOR",
+__all__ = ["ALLOWANCE_FLOOR", "EVERY", "LAST", "ONCE", "PICTURE_CHOICES", "Plan", "RESERVE_FLOOR",
            "RESERVE_NEW", "STEP", "SUMMARY_HEAD", "Window", "allowance", "carry", "clear",
            "costs", "floor", "for_thread", "forget", "in_view", "keep_latest", "last_kept",
            "lookahead", "pictured", "plan", "remember_ratio", "removed", "reserve",
-           "sees_every", "set_front", "set_pictures", "set_sight", "set_summary", "start_of",
+           "default_mode", "mode", "sees_every", "sees_once", "set_front", "set_pictures", "set_sight", "set_summary", "start_of",
            "stills", "summary_block"]

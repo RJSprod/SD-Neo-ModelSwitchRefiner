@@ -232,8 +232,8 @@ class TestWhichStillsGo:
 
     def test_a_still_is_charged_as_one(self):
         class Counter:
-            def message(self, text, still=False):
-                return len(text) + (300 if still else 0)
+            def message(self, text, still=False, media=None):
+                return len(text) + ((300 if media is None else media) if still else 0)
 
         spent = window_module.costs(self.history(), Counter(), sight=5)
         charged = window_module.costs(self.history(), Counter())

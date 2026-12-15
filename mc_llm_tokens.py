@@ -234,11 +234,12 @@ class Counter:
         """One message's cost in a prompt: its text, its turn markers, and a
         picture it carries as a still -- or, ``media``, what the picture costs
         when it is not a still's price: a video clip (:mod:`mc_llm_video`)."""
-        from prompt_master.chat.prompt import IMAGE_TOKENS
+        import mc_llm_vision
 
         picture = 0
         if still:
-            picture = IMAGE_TOKENS if media is None else max(int(media), 0)
+            # A still at the detail Setup chooses (mc_llm_vision.still_tokens).
+            picture = mc_llm_vision.still_tokens() if media is None else max(int(media), 0)
         return self.text(text) + MESSAGE_OVERHEAD + picture
 
     def prompt(self, wire) -> tuple[int, bool]:
@@ -250,7 +251,7 @@ class Counter:
         clip is charged what llama.cpp makes of it, read off its own header
         (:func:`mc_llm_video.url_tokens`).
         """
-        from prompt_master.chat.prompt import IMAGE_TOKENS
+        import mc_llm_vision
 
         pictures = 0
         videos = 0
@@ -278,7 +279,7 @@ class Counter:
             if isinstance(message.get("reasoning_content"), str):
                 kept["reasoning_content"] = message["reasoning_content"]
             plain.append(kept)
-        extra = pictures * IMAGE_TOKENS + videos
+        extra = pictures * mc_llm_vision.still_tokens() + videos
         if self.client is not None:
             try:
                 rendered = self._post("/apply-template", {

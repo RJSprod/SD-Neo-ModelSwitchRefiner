@@ -3075,6 +3075,17 @@ def build() -> dict:
                                  choices=[("Off", "off"), ("On", "on")],
                                  value=_flag_choice(mc_llm_vision.OPT_EVERY_PICTURE, False),
                                  elem_classes=ui.classes("setup-choice"))
+                # How much of a picture the model is shown (2026-12-15): the picture
+                # itself is always kept and shown to you as it was attached.
+                detail = gr.Radio(
+                    label="Picture detail the model sees",
+                    choices=[("Automatic", mc_llm_vision.DETAIL_AUTO),
+                             ("Standard (640)", mc_llm_vision.DETAIL_STANDARD),
+                             ("High (1 MP)", mc_llm_vision.DETAIL_HIGH)],
+                    value=chosen(mc_llm_vision.OPT_PICTURE_DETAIL, mc_llm_vision.DETAIL_MODES,
+                                 mc_llm_vision.DETAIL_AUTO),
+                    elem_id=ui.ident("setup", "picture-detail"),
+                    elem_classes=ui.classes("setup-choice"))
                 # ffmpeg, which llama.cpp reads a video with (mc_llm_ffmpeg). Its
                 # release archives carry none, so on Windows it is one download
                 # from here; elsewhere the PATH's.
@@ -3249,6 +3260,7 @@ def build() -> dict:
             (draft, remember_accelerator),
             (projector, _saver(mc_llm_vision.OPT_PROJECTOR)),
             (every, _saver(mc_llm_vision.OPT_EVERY_PICTURE, as_flag=True)),
+            (detail, _saver(mc_llm_vision.OPT_PICTURE_DETAIL)),
             (window, _saver(mc_llm_runtime.OPT_FULL_WINDOW)),
             (marker, _saver(mc_llm_template.OPT_KEEP_MARKER, as_flag=True, on="keep"))):
         _picked(control)(fn=save, inputs=[control], outputs=notice, queue=False)
@@ -3288,7 +3300,7 @@ def build() -> dict:
         "move_target": move_target, "move_go": move_go, "move_cancel": move_cancel,
         "unload": unload, "weights": weights_, "draft": draft, "projector": projector,
         "video_install": video_install,
-        "every": every, "window": window, "marker": marker, "saved": saved,
+        "every": every, "detail": detail, "window": window, "marker": marker, "saved": saved,
         "budget": budget, "processes": processes, "sharing": sharing,
         "priority": priority, "residency_mode": residency_mode, "release": release,
         "cap": cap, "cap_gb": cap_gb, "headroom": headroom, "kept_free": kept_free,

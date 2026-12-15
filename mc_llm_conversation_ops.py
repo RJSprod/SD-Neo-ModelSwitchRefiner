@@ -285,6 +285,9 @@ class Operation:
     stop_requested: bool = False
     result_revision: int = 0
     recovery: str = ""
+    deep_vision: object = None
+    """What ``@deepvision`` found before the reply (:class:`mc_llm_deep_vision.Record`),
+    kept in the pictures' notes once the reply is saved, or None."""
     finish: str = ""
     """Why the reply ended, as llama-server said (``"stop"``, ``"length"``), or ``""``:
     a Conversation+ call its length limit cut off is never run (:func:`_plus_calls`)."""
@@ -674,10 +677,9 @@ def _pictures_view(history, window, every: bool) -> dict:
     import mc_llm_window
 
     sight = min(max(int(window.sight or 0), 0), len(history))
-    return {"choice": mc_llm_window.EVERY if every else mc_llm_window.LAST,
+    return {"choice": mc_llm_window.mode(window),
             "chosen": window.pictures in mc_llm_window.PICTURE_CHOICES,
-            "default": mc_llm_window.EVERY if mc_llm_vision.every_picture()
-            else mc_llm_window.LAST,
+            "default": mc_llm_window.default_mode(),
             "in_view": mc_llm_window.in_view(history, window, every),
             "out_of_view": sum(1 for message in history[:sight]
                                if mc_llm_window.pictured(message) and not _is_video(message)),
@@ -695,7 +697,7 @@ def _thinking_memo(key: Key) -> str:
 
 
 def _reading(key: Key, history, window, counter, tokens, every, emotion, steer) -> dict:
-    from prompt_master.chat.prompt import IMAGE_TOKENS, build
+    from prompt_master.chat.prompt import build
 
     import mc_llm_window
 
@@ -721,7 +723,11 @@ def _reading(key: Key, history, window, counter, tokens, every, emotion, steer) 
     # a video's at what its clip costs (mc_llm_video), while it is read as one.
     carried = [index for index in mc_llm_window.stills(history, every, window.sight)
                if index >= plan.front]
-    used += sum(_picture_tokens(history[index], IMAGE_TOKENS) for index in carried)
+    import mc_llm_vision
+
+    # A still at the detail Setup chooses (mc_llm_vision.still_tokens).
+    used += sum(_picture_tokens(history[index], mc_llm_vision.still_tokens())
+                for index in carried)
     summary = None
     if window.summary:
         summary = {"tokens": window.summary_tokens, "covers": window.upto,
@@ -2544,6 +2550,7 @@ def _execute(operation: Operation, plan: dict) -> None:
         return
 
     _advance(operation, WAITING)
+    _deep_vision(operation, plan)
     try:
         for event in sessions.conversation(operation.request, operation.cancel):
             if event.kind == sessions.CHUNK:
@@ -2683,6 +2690,12 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
     # A reply that watched a video: the character writes down what it saw, which
     # is what it has of the video from the next message on (mc_llm_media).
     described = _describe(operation, plan, whole) if outcome == COMPLETED else False
+    # A reply that saw pictures under *Only with its message*: the character notes
+    # each, which is what it has of them from the next message on.
+    if outcome == COMPLETED and _write_picture_notes(operation, plan, whole):
+        described = True
+    if getattr(operation, "deep_vision", None):
+        described = _keep_findings(operation, whole) or described
     # Before the end is announced, so that a page reading the conversation on
     # it already finds the update running and keeps listening for its end.
     _update_cache_after(operation, plan, whole)
@@ -2693,6 +2706,197 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
     _remember(operation, whole, outcome)
     service.publish(service.CONVERSATION_CHANGED, operation.key, revision=revision)
     _forget_checkpoint(operation)
+
+
+def _deep_vision(operation: Operation, plan: dict) -> None:
+    """``@deepvision``: before the reply, the model looks closer at a picture in rounds
+    (:mod:`mc_llm_deep_vision`), and the reply is written on the wire with its looks.
+    The looks are never saved -- the reply's slot is not -- and what was found is kept
+    with the reply (:func:`_keep_findings`). Never fails the reply."""
+    request = getattr(operation, "request", None)
+    if request is None or getattr(request, "context", 0):
+        return
+    try:
+        import dataclasses
+
+        import mc_llm_deep_vision as deep
+        import mc_llm_media
+        import mc_llm_sessions as sessions
+        from prompt_master.core.models import draw_seed
+
+        history = list(plan.get("history") or [])
+        index = mc_llm_media.last_user(history)
+        if index is None:
+            return
+        message = history[index]
+        wanted = deep.asked(getattr(message, "text", ""))
+        if wanted is None:
+            return
+        choices = deep.candidates(operation.key, history[:index], message)
+        if not choices:
+            logger.info("Model Chain: deep vision — there is no picture to look at")
+            return
+        wire = [dict(item) for item in request.messages]
+        tail = []
+        if wire and wire[-1].get("role") == "assistant":
+            tail = [wire.pop()]
+        deadline = time.monotonic() + DEEP_LIMIT_SECONDS
+
+        def ask(messages, fields):
+            asking = sessions.ChatRequest(
+                messages=messages, needs_vision=True, needs_video=request.needs_video,
+                max_tokens=deep.PLAN_TOKENS, seed=draw_seed(),
+                temperature=CHECK_TEMPERATURE, top_p=CHECK_TOP_P,
+                conversation=request.conversation, prefilled=True, fields=fields)
+            answer, failure, _why = _ask_check(operation, asking, deadline)
+            return answer, failure
+
+        def status(words):
+            _advance(operation, WAITING, status=words)
+
+        messages, record = deep.rounds(wire, choices, wanted["tool"], ask, status=status,
+                                       left=deep.budget(), stopped=lambda: _stopping(operation)
+                                       or time.monotonic() >= deadline)
+        operation.deep_vision = record
+        if record.looks or wanted["tool"] == deep.LAYOUT:
+            operation.request = dataclasses.replace(request, messages=messages + tail,
+                                                    needs_vision=True, saved=False)
+        _advance(operation, WAITING, status=deep.STATUS[deep.ANSWER])
+    except Exception:
+        logger.warning("Model Chain: deep vision could not look closer; the reply is written "
+                       "without it", exc_info=True)
+
+
+DEEP_LIMIT_SECONDS = 240.0
+"""The most a message's deep look may take before its reply is written anyway."""
+
+
+NOTING_TEXT = "Noting the pictures…"
+"""The status while the character writes down what it saw in the pictures the reply
+saw, under *Only with its message* (:func:`_write_picture_notes`)."""
+
+NOTE_LIMIT_SECONDS = 120.0
+NOTE_TEMPERATURE = 0.4
+
+
+def _pictures_to_note(operation: Operation, plan: dict) -> list:
+    """The pictures of the message a reply answered that its character has no note of,
+    in a thread whose pictures go only with their message: ``[(record, name)]``."""
+    import mc_llm_media
+    import mc_llm_picture_notes as notes
+    import mc_llm_window
+
+    request = getattr(operation, "request", None)
+    if request is None or not getattr(request, "needs_vision", False):
+        return []
+    key = operation.key
+    if not mc_llm_window.sees_once(mc_llm_window.for_thread(key.character, key.thread_id)):
+        return []
+    history = list(plan.get("history") or [])
+    index = mc_llm_media.last_user(history)
+    if index is None:
+        return []
+    message = history[index]
+    names = [str(getattr(message, "image_name", "") or "")] + [
+        str(entry.get("name") or "") for entry in getattr(message, "more_images", None) or ()
+        if isinstance(entry, dict) and entry.get("path")]
+    found = []
+    for position, record in enumerate(mc_llm_media.records_in(message)):
+        if mc_llm_media.record_is_video(record):
+            continue
+        if notes.find(record, key.character) is not None:
+            continue
+        found.append((record, names[position] if position < len(names) else ""))
+    return found
+
+
+def _write_picture_notes(operation: Operation, plan: dict, whole: str) -> bool:
+    """Ask the character, after a reply that saw pictures it has no note of, to write a
+    note of each, and keep them (:mod:`mc_llm_picture_notes`): whether any was kept.
+
+    The question goes after the reply on the wire it was written from, prefilled, so
+    llama-server reads only the question -- the pictures are already in its cache --
+    and the answer is held to one note a picture by a JSON schema. Never fails the
+    reply, and Stop ends it."""
+    try:
+        import mc_llm_picture_notes as notes
+
+        wanted = _pictures_to_note(operation, plan)
+    except Exception:
+        logger.warning("Model Chain: could not tell whether a picture needs a note",
+                       exc_info=True)
+        return False
+    if not wanted:
+        return False
+    logger.info("Model Chain: LLM conversation — the character is asked to note %d "
+                "picture(s)", len(wanted))
+    _advance(operation, SAVING, status=NOTING_TEXT)
+    started = time.monotonic()
+    deadline = started + NOTE_LIMIT_SECONDS
+    answer, failure, why = _ask_check(operation, _note_request(operation, whole, len(wanted)),
+                                      deadline)
+    if failure == "failed" and time.monotonic() < deadline:
+        answer, failure, why = _ask_check(
+            operation, _note_request(operation, whole, len(wanted), schema=False), deadline)
+    if failure:
+        if failure != "stopped":
+            logger.warning("Model Chain: LLM conversation — the pictures could not be noted "
+                           "(%s); from the next message on the model knows only that they "
+                           "were there",
+                           "it took too long" if failure == "slow" else _short(why))
+        return False
+    kept = 0
+    for (record, name), words in zip(wanted, notes.read_notes(answer, len(wanted))):
+        if not words:
+            continue
+        try:
+            notes.save_note(record, operation.key.character, words, name=name,
+                            model=_model_label())
+            kept += 1
+        except Exception:
+            logger.warning("Model Chain: a picture note could not be kept", exc_info=True)
+    if kept < len(wanted):
+        logger.warning("Model Chain: LLM conversation — %d of %d picture(s) got no note",
+                       len(wanted) - kept, len(wanted))
+    logger.info("Model Chain: LLM conversation — %d picture note(s) written in %.1f s",
+                kept, time.monotonic() - started)
+    return kept > 0
+
+
+def _note_request(operation: Operation, whole: str, count: int, schema: bool = True):
+    """The note question after the reply, on the reply's own wire (as the video's)."""
+    import mc_llm_picture_notes as notes
+    import mc_llm_sessions as sessions
+    from prompt_master.core.models import draw_seed
+
+    request = operation.request
+    wire = [dict(message) for message in request.messages]
+    if wire and wire[-1].get("role") == "assistant":
+        wire.pop()
+    wire.append({"role": "assistant", "content": str(whole or "")})
+    wire.append({"role": "user", "content": notes.note_question(count)})
+    thinking = dict(getattr(request, "thinking", None) or {})
+    return sessions.ChatRequest(
+        messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
+        max_tokens=_reply_budget(notes.NOTE_TOKENS, thinking, _context_size()),
+        seed=draw_seed(), temperature=NOTE_TEMPERATURE, top_p=DESCRIBE_TOP_P,
+        conversation=request.conversation, prefilled=True, thinking=thinking,
+        fields=notes.note_schema(count) if schema else {})
+
+
+def _keep_findings(operation: Operation, whole: str) -> bool:
+    """Keep what ``@deepvision`` found for this reply in its pictures' notes, under the
+    reply's digest, so every later prompt has it where it was found."""
+    try:
+        import mc_llm_deep_vision
+        import mc_plus
+
+        return mc_llm_deep_vision.keep(operation.deep_vision, operation.key.character,
+                                       mc_plus.digest(whole)) > 0
+    except Exception:
+        logger.warning("Model Chain: what deep vision found could not be kept",
+                       exc_info=True)
+        return False
 
 
 DESCRIBING_TEXT = "Describing the video…"
@@ -3767,9 +3971,22 @@ def _as_sent(key: Key, history, spent: bool = False, draws=None):
     try:
         import mc_llm_media
 
-        return mc_llm_media.as_sent(key, history, spent=spent)
+        history = mc_llm_media.as_sent(key, history, spent=spent)
     except Exception:
         logger.debug("Model Chain: could not put a video's description in its place",
+                     exc_info=True)
+        history = list(history)
+    try:
+        import mc_llm_picture_notes
+        import mc_llm_window
+
+        # Under *Only with its message* (2026-12-15) each earlier picture as its note,
+        # and in every thread what @deepvision found, where it was found.
+        once = mc_llm_window.sees_once(
+            mc_llm_window.for_thread(key.character, key.thread_id))
+        return mc_llm_picture_notes.as_sent(key, history, spent=spent, once=once)
+    except Exception:
+        logger.debug("Model Chain: could not put a picture's note in its place",
                      exc_info=True)
         return list(history)
 

@@ -257,7 +257,9 @@ class TestTheList:
         type_in(page_, "#box", "@image")
         found = listed(page_)
         assert [row["name"] for row in found["rows"]] == ["@image.1", "@image.2"]
-        assert found["library"] is False, "a picture has nothing written down"
+        # Since 2026-12-15 a picture's notes are kept, so its list offers them.
+        assert page_.evaluate("() => document.querySelector('[data-library]').dataset.library") \
+            == "notes", "a picture's foot is its notes, not what a video was seen to be"
         page_.keyboard.type(".2")
         page_.wait_for_function("() => document.querySelectorAll('.mc-media-row').length === 1")
         assert [row["name"] for row in listed(page_)["rows"]] == ["@image.2"]

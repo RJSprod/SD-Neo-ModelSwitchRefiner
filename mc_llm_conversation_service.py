@@ -1399,7 +1399,7 @@ def _set_pictures(envelope: Envelope) -> dict:
     if choice is None and sight is None:
         raise Refused(INVALID_INPUT, "Say which pictures the model sees.")
     if choice is not None and choice not in mc_llm_window.PICTURE_CHOICES:
-        raise Refused(INVALID_INPUT, "pictures must be last or every.")
+        raise Refused(INVALID_INPUT, "pictures must be message, last or every.")
     if sight is not None and sight not in PICTURES_SIGHT:
         raise Refused(INVALID_INPUT, "sight must be now or all.")
     before = mc_llm_window.for_thread(key.character, key.thread_id)

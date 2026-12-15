@@ -3794,6 +3794,43 @@ uploaded, then held, then named -- each numbered in the thread and charged in th
 as a picture is. Under *The last one* the message with the newest pictures shows them
 all. A ninth is refused in a sentence, and so is a video beside anything else.
 
+**Your picture as you attached it, the model's copy smaller** (2026-12-15: "LLM does
+work with resized, but user always sees the original"). Every picture is kept twice: as you
+attached it, in `chat-images/.originals`, and as a small copy of at most 640 pixels, the
+record below. You see the first -- in the conversation, the Gallery, full screen, Copy and
+the saves -- and the lists draw the second as their small tiles. The model is sent a copy of
+the first at Setup's **Picture detail the model sees**: *Standard (640)*, 640 pixels on the
+longer side and priced at 300 tokens; *High (1 MP)*, at most a megapixel with the picture's
+shape kept, never enlarged, priced at 1,000; *Automatic*, the default, High on an NVIDIA
+card and Standard on the Intel GPU or the processor. A video's frames stay at 640.
+
+**A picture only with its message** (2026-12-15: "the reply to my message should "see" all
+three, but further messages should not. They can only see the notes!"). A thread's
+**Pictures the model sees** has a third choice, the default: **Only with its message**. The
+reply to a message sees every picture it carries; after the reply the character is asked,
+on the reply's own wire and held to one note a picture by a JSON schema, to write a note of
+each (*Noting the pictures…*), and from the next message on each picture goes as its note
+in its place. A picture already noted by the character is not asked about again. The notes
+are kept per picture and character (`<LLM data root>/picture-notes/`), grow with what
+`@deepvision` finds, never written over, and are read, edited, cut and deleted from
+**Picture notes…** at the foot of the `@image` list or **Picture notes** in the Conversation
+menu's More. *The last one* and *Every one* are as they were; Setup's *Show the model every
+picture* on still makes Every one the default.
+
+**@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
+pass doesnt see it's design well, so i say "@deepvision tell me about that red hat"").
+Anywhere in a message, in any thread, it has the model look closer before it answers, in
+rounds: asked in a fixed JSON form what it saw and what to look at next, it chooses a
+**zoom** of a box (0--1000), a **scan** of the whole picture in parts, **compare** two
+pictures, **colors** measured in a box, or a **frame** of a video, each made here from the
+picture as you attached it and shown to it in full detail -- 4 looks a message on an NVIDIA
+card, 2 on the Intel GPU, 1 on the processor, four minutes at most. `@deepvision.zoom` and
+the rest offer one tool; `@deepvision.check` looks for what went wrong in a made picture and
+`@deepvision.layout` ends with a BBox layout and a prompt. You never see the looks, and the
+reply's slot is not saved with them; what it saw is kept in the picture's note, and every
+later prompt has it in the message that asked. The status line says *Deep vision: zooming
+in…* and the like.
+
 A picture that has been sent is **kept**, and kept where you can find it:
 
 ```

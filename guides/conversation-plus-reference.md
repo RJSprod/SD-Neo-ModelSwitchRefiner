@@ -256,7 +256,7 @@ The default guides:
 ### Names
 
 - A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
-- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard` or `object` as its first part. These words name the conversation's own things.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object` or `deepvision` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
 - Two macros may not share a name.
@@ -887,7 +887,7 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 - Every picture in a Conversation+ thread has a number, `@image.3`: yours and those a macro made, counted together. Videos are counted apart: `@video.2`.
 - Numbers start at 1 in each thread, and a picture keeps its number for the life of the thread.
 - A message of yours that carries pictures shows the model their numbers before its words, such as "[@image.3] [@image.4] your words".
-- A Conversation+ thread keeps each picture you send whole, for macros. The model is shown a copy of at most 640 pixels on its longest side.
+- Every thread keeps each picture you send whole, as you attached it: that is the picture you see, in the chat, the Gallery and full screen. The model is shown a smaller copy, at **Picture detail the model sees** in Setup: **Standard (640)**, at most 640 pixels on its longest side; **High (1 MP)**, at most a megapixel with its shape kept, never enlarged; or **Automatic**, High on an NVIDIA card and Standard on the Intel GPU or the processor. A video's frames stay at 640.
 
 ### Attaching
 
@@ -917,6 +917,50 @@ Typing `@media`, `@image` or `@video` opens a list of this thread's pictures and
 - When there is nothing to list, it says "This conversation has no picture or video yet.", "This conversation has no picture yet.", "This conversation has no video yet." or "None with that number."
 
 In the room, `@` alone first lists your macros and `@output.last`; the pictures and videos are listed under `@image`, `@video` and `@media`, as above. The room's list shows up to 8 rows at a time.
+
+### Pictures only with their message, and their notes
+
+How many of a thread's pictures go with each message is the thread's **Pictures the model sees**, in the Conversation menu (and the Forge Assistant's ⋯ → Pictures):
+
+- **Only with its message** is the default. The reply to a message sees every picture that message carries, up to 8. After that reply, the model is asked to write a note of each, in its own words; from the next message on, each picture is its note in the picture's place. The status line says:
+
+> Noting the pictures…
+
+- A picture it already has a note of, attached again, is not noted again.
+- **The last one** sends the thread's newest picture with every message. **Every one** sends every picture in view.
+- Setup's *Show the model every picture* on makes **Every one** the default instead.
+
+A note belongs to the picture and the character: the same picture attached in another thread of the same character has the same note. In a prompt, a note goes in its picture's place, after "`@image.3` was shown here.":
+
+> What you noted:
+
+or, when there is none:
+
+> You kept no note of it.
+
+**Picture notes…** at the foot of the `@image` list, and **Picture notes** in the Conversation menu's More, opens every note: its first words, then each finding `@deepvision` added, dated. **Edit** changes the first words, **Take out** removes one finding, and **Delete** removes the note.
+
+## @deepvision: looking closer
+
+`@deepvision` anywhere in a message has the model look closer at a picture before it answers. It works in every thread.
+
+- The pictures it may look at: the pictures the message carries, then every `@image.N` or `@video.N` it names, else the thread's 6 newest, each with its note.
+- The tools: `zoom` enlarges a box of one picture; `scan` cuts the whole picture into parts and shows each in full detail; `compare` shows two pictures, or the same box of each, side by side; `colors` measures the colours of a picture or a box and names them; `frame` takes one frame of a video at a time in it. A box is four whole numbers from 0 to 1000.
+- How it chooses: before each look, the model answers in a fixed JSON form what it saw in the last look and what to do next, and may answer instead. It looks at the picture as you attached it, never the copy it was shown.
+- Naming a tool: `@deepvision.zoom`, `@deepvision.scan`, `@deepvision.compare`, `@deepvision.colors` (or `@deepvision.colours`) and `@deepvision.frame` offer that tool alone.
+- Recipes: `@deepvision.check` starts with a scan and looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` starts with a scan and ends with a BBox layout of the picture and a prompt for it, and calls no macro.
+- How many looks: 4 a message on an NVIDIA card, 2 on the Intel GPU, 1 on the processor. Four minutes at most; then the reply is written with what it has.
+- What you see: nothing of what it looked at. The status line says what it is doing:
+
+> Deep vision: choosing where to look…
+
+> Deep vision: zooming in…
+
+> Deep vision: answering…
+
+- What is kept: what it said it saw in each look is added to that picture's note as a finding, and every later prompt has it in the message that asked: "Looking closer at `@image.3`, you found: …". A picture a macro made keeps no finding.
+- A model that reads no pictures, or a message with no picture to look at, is answered without a closer look.
+- `deepvision` is no macro's name.
 
 ### A picture a macro made brings its prompt
 

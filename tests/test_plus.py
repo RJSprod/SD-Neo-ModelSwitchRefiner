@@ -749,8 +749,11 @@ class TestYourPicturesWhole:
 
         picture = Image.new("RGB", (2000, 1500), "red")
         mc_plus.keep_original("chats/a.jpg", picture)
+        import mc_llm_attachments
+
         found = mc_plus.picture_file("chats/a.jpg")
-        assert found.parent == data / mc_plus.ORIGINALS_DIRNAME
+        # Kept with every conversation's originals since 2026-12-15.
+        assert found == mc_llm_attachments.original_path("chats/a.jpg")
         with Image.open(found) as opened:
             assert opened.size == (2000, 1500)
         # Kept once.

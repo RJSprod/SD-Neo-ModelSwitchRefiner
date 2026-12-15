@@ -654,4 +654,4 @@ class TestTheRoute:
         assert body(served + "?first=1") == (held[0], "image/jpeg")
         assert body(served)[0] == mc_llm_attachments.locate(record).read_bytes(), "its sheet"
         still = mc_llm_attachments.serving_url(plain)
-        assert body(still + "?first=1")[0] == mc_llm_attachments.locate(plain).read_bytes()
+        assert body(still + "?first=1")[0] == mc_llm_attachments.shown_file(plain).read_bytes()

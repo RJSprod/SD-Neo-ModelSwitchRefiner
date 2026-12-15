@@ -268,6 +268,41 @@ Each macro that runs is a card under the reply.
 - Then ask in new words: "make `@video.2.info` again from a new camera angle".
 - A WanGP video keeps the pictures it was made from. They get numbers of their own,
   so its first frame can start the new video.
+- You always see a picture as you attached it, full size. The model is sent a
+  smaller copy. **Picture detail the model sees**, in Setup, chooses how small.
+- **Standard (640)** is 640 pixels on the longer side. **High (1 MP)** is up to a
+  megapixel, same shape. **Automatic** is High on an NVIDIA card.
+
+## Pictures only with their message
+
+- By default the model sees your pictures with the message you attach them to.
+  That reply sees every one of them.
+- After that reply, it writes a short note of each picture. From your next message
+  on, it has the notes, not the pictures.
+- The status line says *Noting the pictures…* while it writes them.
+- **Pictures the model sees**, in the Conversation menu, changes this per thread.
+  **Only with its message** is the default. **The last one** and **Every one** keep
+  sending pictures.
+- **Picture notes…** at the foot of the `@image` list shows every note. You can
+  read, edit or delete one there.
+
+## Looking closer: @deepvision
+
+- Write `@deepvision` anywhere in your message. Before it answers, the model looks
+  closer at the picture.
+- It chooses how to look, and may look several times. It can enlarge a part,
+  look over every part, compare two pictures, measure colours, or take a frame of
+  a video.
+- Name one to choose it: `@deepvision.zoom`, `@deepvision.scan`,
+  `@deepvision.compare`, `@deepvision.colors` or `@deepvision.frame`.
+- `@deepvision.check` looks for what went wrong in a made picture: hands, faces,
+  words.
+- `@deepvision.layout` writes a BBox layout and a prompt that match the picture.
+  It does not run a macro.
+- It looks at the picture you attached, the `@image.3` you name, or else the newest.
+- You don't see what it looked at. What it found is added to that picture's note.
+- An NVIDIA card allows 4 looks a message, the Intel GPU 2, the processor 1.
+- The status line says what it is doing, such as *Deep vision: zooming in…*.
 
 ## Pasting into the box
 

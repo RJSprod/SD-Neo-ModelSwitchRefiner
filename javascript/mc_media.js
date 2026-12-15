@@ -23,6 +23,8 @@
  *                                          Edit and Delete
  *   window.mcMedia.editDescription(id, o)  the description on the pop-over
  *   window.mcMedia.deleteDescription(id)   deleted: watched again next time
+ *   window.mcMedia.notesLibrary({character})  every picture note, to read, edit or
+ *                                          delete (mc_llm_picture_notes)
  *   window.mcMedia.library({character})    every description, to read, edit or
  *                                          delete (mc_sheet.js)
  *
@@ -695,6 +697,12 @@ window.mcMedia = window.mcMedia || (function () {
             library.setAttribute("data-library", "");
             foot.appendChild(library);
         }
+        if (this.found && this.found.word !== "video") {
+            const notes = make(doc, "button", CLASS + "-library", "Picture notes…");
+            notes.type = "button";
+            notes.setAttribute("data-library", "notes");
+            foot.appendChild(notes);
+        }
         foot.hidden = !foot.firstChild;
     };
 
@@ -893,10 +901,12 @@ window.mcMedia = window.mcMedia || (function () {
     List.prototype.pressed = function (event) {
         const target = event.target;
         if (!target || typeof target.closest !== "function") return;
-        if (target.closest("[data-library]")) {
+        const opener = target.closest("[data-library]");
+        if (opener) {
             const whose = this.whose();
             this.close();
-            library({character: whose.character || "", thread: whose.thread || ""});
+            (opener.getAttribute("data-library") === "notes" ? notesLibrary : library)(
+                {character: whose.character || "", thread: whose.thread || ""});
             return;
         }
         const shown = target.closest("[data-show]");
@@ -1511,6 +1521,139 @@ window.mcMedia = window.mcMedia || (function () {
         return sheet;
     }
 
+    /** What each character noted of the pictures it was shown, and what it found in them
+     *  with @deepvision (mc_llm_picture_notes): read, edited, a finding taken out, or the
+     *  note deleted here (2026-12-15: "those notes need to be living"). */
+    function notesLibrary(options) {
+        const o = options || {};
+        if (!window.mcSheet || typeof window.mcSheet.open !== "function") {
+            said("The picture notes need the pop-over, which did not load. Reload the page.");
+            return null;
+        }
+        libraryStyle();
+        const sheet = window.mcSheet.open({name: "picture-notes", kind: "media",
+                                           title: "Picture notes",
+                                           subtitle: "What each character noted of the pictures it was shown"});
+        const filter = make(document, "label", "mc-media-library-filter");
+        filter.appendChild(make(document, "span", "", "Character"));
+        const choice = make(document, "select");
+        filter.appendChild(choice);
+        const entries = make(document, "div", "mc-media-library-entries");
+        sheet.body.appendChild(filter);
+        sheet.body.appendChild(entries);
+        const close = make(document, "button", "mc-sheet-use", "Done");
+        close.type = "button";
+        close.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(close);
+        let wanted = String(o.character || "");
+        let all = [];
+        const failed = (error) => sheet.say((error && error.message) || "That could not be done.", "warn");
+
+        function draw() {
+            const names = Array.from(new Set(all.map((entry) => String(entry.character || ""))))
+                .filter(Boolean).sort((a, b) => a.localeCompare(b));
+            if (wanted && names.indexOf(wanted) === -1) names.unshift(wanted);
+            while (choice.firstChild) choice.removeChild(choice.firstChild);
+            const every = make(document, "option", "", "All characters");
+            every.value = "";
+            choice.appendChild(every);
+            names.forEach((name) => {
+                const option = make(document, "option", "", name);
+                option.value = name;
+                choice.appendChild(option);
+            });
+            choice.value = wanted;
+            while (entries.firstChild) entries.removeChild(entries.firstChild);
+            const shown = all.filter((entry) => !wanted || entry.character === wanted);
+            if (!shown.length) {
+                entries.appendChild(make(document, "div", "mc-media-library-empty",
+                                         wanted ? wanted + " has not noted a picture yet."
+                                             : "No picture has been noted yet."));
+                return;
+            }
+            shown.forEach((entry) => entries.appendChild(row(entry)));
+        }
+
+        function row(entry) {
+            const node = make(document, "div", "mc-media-entry");
+            const image = make(document, "img", "mc-media-entry-thumb");
+            image.alt = "";
+            node.appendChild(image);
+            picture(ROUTE + "/picture-notes/" + encodeURIComponent(entry.id) + "/thumb")
+                .then((made) => { image.src = made; }, () => { image.style.visibility = "hidden"; });
+            const words = make(document, "div", "mc-media-entry-words");
+            words.appendChild(make(document, "span", "mc-media-entry-name", entry.name || "A picture"));
+            const found = (entry.findings || []).length;
+            const meta = ["by " + (entry.character || "a character"), when(entry.updated),
+                          found ? found + (found === 1 ? " finding" : " findings") : "",
+                          entry.edited ? "edited" : ""].filter(Boolean).join(" · ");
+            words.appendChild(make(document, "span", "mc-media-entry-meta", meta));
+            words.appendChild(make(document, "span", "mc-media-entry-preview", entry.preview || ""));
+            (entry.findings || []).forEach((finding, at) => {
+                const line = make(document, "span", "mc-media-entry-preview mc-media-finding",
+                                  "Found " + when(finding.at) + ": " + (finding.text || ""));
+                const drop = make(document, "button", "mc-media-finding-drop", "Take out");
+                drop.type = "button";
+                twice(drop, "Take out", "Take out? Press again", () => change(entry.id,
+                    {drop_finding: at}));
+                line.appendChild(drop);
+                words.appendChild(line);
+            });
+            node.appendChild(words);
+            const actions = make(document, "div", "mc-media-entry-actions");
+            const edit = make(document, "button", "", "Edit");
+            edit.type = "button";
+            edit.addEventListener("click", () => {
+                if (!window.mcSheet || typeof window.mcSheet.prompt !== "function") return;
+                window.mcSheet.prompt({
+                    name: "picture-note", title: "What " + (entry.character || "the character")
+                        + " noted", subtitle: entry.name || "", text: entry.note || "",
+                    doneLabel: "Save",
+                    done: (text, info) => {
+                        if (info && info.changed) change(entry.id, {text});
+                    },
+                });
+            });
+            const drop = make(document, "button", "", "Delete");
+            drop.type = "button";
+            twice(drop, "Delete", "Delete? Press again", () => {
+                ask("/picture-notes/" + encodeURIComponent(entry.id), {method: "DELETE"},
+                    EDIT_DEADLINE, "The note was not deleted in time.").then(load, failed);
+            });
+            actions.appendChild(edit);
+            actions.appendChild(drop);
+            node.appendChild(actions);
+            return node;
+        }
+
+        function change(id, body) {
+            return ask("/picture-notes/" + encodeURIComponent(String(id)),
+                       {method: "PUT", headers: {"content-type": "application/json"},
+                        body: JSON.stringify(body)}, EDIT_DEADLINE,
+                       "The note was not saved in time.").then(load, failed);
+        }
+
+        function load() {
+            sheet.say("");
+            return ask("/picture-notes", {method: "GET"}, LIST_DEADLINE,
+                       "The notes were not listed in time.").then((found) => {
+                if (sheet.closed) return;
+                all = (found && Array.isArray(found.entries)) ? found.entries : [];
+                draw();
+            }, (error) => {
+                if (sheet.closed) return;
+                failed(error);
+            });
+        }
+
+        choice.addEventListener("change", () => {
+            wanted = choice.value;
+            draw();
+        });
+        load();
+        return sheet;
+    }
+
     return {VERSION, attach, query, named, matching, list, forget, picture, detail, sawFold,
-            editDescription, deleteDescription, library, List};
+            editDescription, deleteDescription, library, notesLibrary, List};
 })();

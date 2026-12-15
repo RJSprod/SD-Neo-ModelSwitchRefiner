@@ -659,7 +659,9 @@ class TestTheList:
         # its first frame ("can we get first frames as the thumb on @video").
         assert shown["thumb"] == mc_llm_attachments.serving_url(clip) + "?first=1"
         assert items[0]["label"] == "Your picture" and items[0]["described"] is None
-        assert items[0]["thumb"] == mc_llm_attachments.serving_url(last)
+        # A list's tile is the record at 640; a full view the picture as attached.
+        assert items[0]["thumb"] == mc_llm_attachments.serving_url(last, whole=False)
+        assert items[0]["url"] == mc_llm_attachments.serving_url(last)
 
     def test_the_list_is_the_newest_sixty(self):
         from PIL import Image
@@ -771,8 +773,9 @@ class TestTheGallery:
                 {"number": 2, "kind": "video", "url": "/made/video"}]}])
         found = {item["name"]: item for item in media.listing(KEY)}
         served = mc_llm_attachments.serving_url(mine)
+        small = mc_llm_attachments.serving_url(mine, whole=False)
         assert {key: found["image.1"][key] for key in ("url", "tile", "playable")} == {
-            "url": served, "tile": served, "playable": False}
+            "url": served, "tile": small, "playable": False}
         # A clip of yours is kept for the model as frames, which no browser plays: it is
         # shown as its first frame.
         first = mc_llm_attachments.serving_url(clip) + "?first=1"
@@ -1008,7 +1011,9 @@ class TestTheAnswers:
         app = App()
         assert api.install(None, app) is True
         assert api.install(None, app) is True
-        assert added == [(api.MEDIA_ROUTE, ("GET",)), (api.DESCRIPTIONS_ROUTE, ("GET",)),
+        assert added == [(api.MEDIA_ROUTE, ("GET",)), (api.NOTES_ROUTE, ("GET",)),
+                         (api.NOTE_ROUTE, ("GET", "PUT", "DELETE")),
+                         (api.NOTE_THUMB_ROUTE, ("GET",)), (api.DESCRIPTIONS_ROUTE, ("GET",)),
                          (api.DESCRIPTION_ROUTE, ("GET", "PUT", "DELETE")),
                          (api.THUMB_ROUTE, ("GET",))]
         assert api.install(None, None) is False

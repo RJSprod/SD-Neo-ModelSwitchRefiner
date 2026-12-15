@@ -3086,8 +3086,29 @@ def _more_rows(who, identifier) -> str:
             ("you", "You", "Your name, picture and about you", False)]
     return (f'<div class="{ui.PREFIX}-more-list">'
             + "".join(_go_row(where, label, status, on) for where, label, status, on in rows)
-            + _descriptions_row(who)
+            + _descriptions_row(who) + _notes_row(who)
             + "</div>")
+
+
+def _notes_row(who) -> str:
+    """Picture notes, as a row beside Video descriptions: what each character noted of
+    the pictures it was shown (mc_llm_picture_notes), opened on the pop-over by
+    ``llm_studio.js`` (``mcMedia.notesLibrary``)."""
+    prefix = ui.PREFIX
+    count = 0
+    try:
+        import mc_llm_picture_notes
+
+        count = len(mc_llm_picture_notes.listing(str(who or "")))
+    except Exception:
+        logger.debug("Model Chain: could not count the picture notes", exc_info=True)
+    status = (f"{count} by {who}" if count and who else "What each character noted of its pictures")
+    return (f'<button type="button" class="{prefix}-go-row {prefix}-library-row" '
+            f'aria-haspopup="dialog" data-mc-library="picture-notes" '
+            f'data-mc-library-character="{ui.escape(str(who or ""))}">'
+            f'<span class="{prefix}-go-text"><span class="{prefix}-go-label">Picture notes</span>'
+            f'<span class="{prefix}-go-status" data-on="false">{ui.escape(status)}</span></span>'
+            f'{CHEVRON}</button>')
 
 
 def _descriptions_row(who) -> str:
@@ -4156,7 +4177,8 @@ def _context_now(who, identifier) -> list:
 # somewhere that says "All previous images included" or something like that,
 # but no need to have that strip").
 
-PICTURE_CHOICES = (("The last one", "last"), ("Every one", "every"))
+PICTURE_CHOICES = (("Only with its message", "message"), ("The last one", "last"),
+                   ("Every one", "every"))
 """The pictures a thread's model sees, as the pop-up offers them."""
 
 PICTURES_UNSEE = ui.ident("chat", "pictures-unsee")
@@ -4187,7 +4209,7 @@ def _pictures_of(reading) -> dict:
 
 def _pictures_control():
     """The last one or every one: what the thread's next message carries."""
-    control = gr.Radio(choices=list(PICTURE_CHOICES), value="last", interactive=True,
+    control = gr.Radio(choices=list(PICTURE_CHOICES), value="message", interactive=True,
                        label="Pictures the model sees",
                        elem_id=ui.ident("chat", "pictures-choice"),
                        elem_classes=ui.classes("pictures-choice"))
@@ -4235,7 +4257,7 @@ def _pictures_note(reading) -> str:
 def _pictures_card(reading) -> list:
     """The choice in force and its note, in ``cards``' order."""
     pictures = _pictures_of(reading)
-    return [gr.update(value=pictures.get("choice") or "last",
+    return [gr.update(value=pictures.get("choice") or "message",
                       interactive=bool(pictures)),
             _pictures_note(reading)]
 
@@ -4300,8 +4322,9 @@ def _pictures_chosen(who, identifier, choice) -> list:
     """The thread's choice of pictures, kept."""
     if choice not in dict((value, label) for label, value in PICTURE_CHOICES):
         return [gr.update(), gr.update(), gr.update(), gr.update()]
-    said = ("The model sees every picture in this thread." if choice == "every"
-            else "The model sees the last picture in this thread.")
+    said = {"every": "The model sees every picture in this thread.",
+            "last": "The model sees the last picture in this thread."}.get(
+        choice, "The model sees a picture with its message, and its note after.")
     return _pictures_command(who, identifier, {"pictures": choice}, said)
 
 
