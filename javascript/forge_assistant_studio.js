@@ -436,16 +436,22 @@
                                  quiet: () => this.quietMedia()});
         }
 
+        // The conversation's stage: the transcript, and Jump to latest floating over its
+        // foot, taking no room of its own (2026-12-15: "It shouldn't take a whole row, i
+        // expected it to be a floating button on the conversation canvas").
+        const stage = make(doc, "div", "stage");
+        stage.appendChild(transcript);
+        stage.appendChild(jump);
+
         shell.appendChild(head);
-        shell.appendChild(transcript);
-        shell.appendChild(jump);
+        shell.appendChild(stage);
         shell.appendChild(status);
         shell.appendChild(pictures);
         shell.appendChild(attached);
         shell.appendChild(composer);
         root.appendChild(shell);
 
-        this.nodes = {shell, who, threads, fresh, transcript, jump, status, line, retry, bar,
+        this.nodes = {shell, who, threads, fresh, stage, transcript, jump, status, line, retry, bar,
                       fill, pictures, attached, input, send};
         this.wire();
     };
@@ -1312,8 +1318,8 @@
 
     Studio.prototype.showJump = function () {
         const jump = this.nodes.jump;
-        // Left as it is while the full-screen view holds the place: the button takes
-        // its room from the conversation, which would move it under the view.
+        // Left as it is while the full-screen view holds the place: nothing under the
+        // view changes while it shows.
         if (!jump || this.placeHeld) return;
         const hidden = !!this.following;
         if (jump.hidden !== hidden) jump.hidden = hidden;
@@ -2018,9 +2024,18 @@
         "  background: var(--button-secondary-background-fill, transparent); }",
         ".new { flex: 0 0 auto; height: 32px; padding: 0 12px; white-space: nowrap; }",
         "button:disabled { cursor: default; opacity: 0.5; }",
+        ".stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex;",
+        "  flex-direction: column; }",
+        // Messages fade out at the conversation's edges rather than stop at a hard line
+        // (2026-12-15: "it would be nice if the chat bubbles did not abruptly cut off"):
+        // the box's own mask, the padding as deep as the fade so its ends read clear.
         ".transcript { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-anchor: none;",
         "  overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px;",
-        "  padding: 4px 2px; outline: none; }",
+        "  padding: var(--fade, 18px) 2px; outline: none;",
+        "  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade, 18px),",
+        "    #000 calc(100% - var(--fade, 18px)), transparent 100%);",
+        "  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade, 18px),",
+        "    #000 calc(100% - var(--fade, 18px)), transparent 100%); }",
         ".bubble { max-width: 88%; padding: 0.5em 0.85em; border-radius: 1.15em;",
         "  border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
         "  background: var(--background-fill-secondary, transparent); line-height: 1.45;",
@@ -2111,8 +2126,10 @@
         ".actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 0.5em; }",
         ".act { min-height: 30px; padding: 2px 12px; font-size: 0.9em; }",
         ".act.go { border-color: var(--color-accent, currentColor); }",
-        ".jump { align-self: center; flex: 0 0 auto; margin-top: -2px; padding: 4px 14px;",
-        "  font-size: 0.85em; }",
+        ".jump { position: absolute; z-index: 3; left: 50%; bottom: 10px; transform: translateX(-50%);",
+        "  padding: 4px 14px; font-size: 0.85em; white-space: nowrap;",
+        "  background: var(--background-fill-secondary, Canvas);",
+        "  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }",
         ".status { position: relative; flex: 0 0 auto; min-height: 1.3em; font-size: 0.85em;",
         "  color: var(--body-text-color-subdued, inherit); }",
         ".status[data-kind=\"warn\"] { color: var(--color-orange-600, #c2410c); }",

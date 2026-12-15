@@ -107,7 +107,7 @@ def test_gallery_is_beside_threads_macros_and_learn(page):
     found = page.evaluate("""() => ({head: $$('.head button').map((node) => node.textContent),
         title: $('.head .gallery').title})""")
     # Settings, the gear beside New thread (docs/28 §44).
-    assert found["head"] == ["New thread", "⚙", "Threads…", "Gallery", "Macros…", "Learn"]
+    assert found["head"] == ["☰", "New thread", "⚙", "Threads…", "Gallery", "Macros…", "Learn", ""]
     assert "a thread at a time" in found["title"]
 
 

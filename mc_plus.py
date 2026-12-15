@@ -1205,7 +1205,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
             drafted_names.add(record["name"])
         notes.append(f"the reply did not call @{logged(record['name'])}, which {why}; "
                      + ("it was called with its fixed prompt" if fixed
-                        else "it was called with the layout the reply wrote" if own
+                        else "it was called with the layout deep vision wrote" if own
                         else "it was called with your words as its draft"))
     found = calls(text)
     for call in found[len(found) - added:] if added else ():

@@ -42,6 +42,24 @@
     const NS = (window.forgeAssistant = window.forgeAssistant || {});
 
     const ROOM_ID = "mc-plus-room";
+    // The room's top bar (`wireBar`): the slack at the conversation's end, and the
+    // attribute that hides LLM Studio's own bar.
+    const BAR_SLACK_PX = 4;
+    const FULL_ATTRIBUTE = "data-mc-plus-full";
+
+    /** One of LLM Studio's own buttons, by its id. */
+    function llmButton(id) {
+        return document.getElementById(id)
+            || (typeof gradioApp === "function" && gradioApp() && typeof gradioApp().querySelector === "function"
+                ? gradioApp().querySelector("#" + id) : null);
+    }
+
+    /** Press one of LLM Studio's own buttons -- its ☰ or its model chip -- from the room's
+     *  top bar: its handler opens the sheet it always has. */
+    function pressLlm(id) {
+        const found = llmButton(id);
+        if (found && typeof found.click === "function") found.click();
+    }
     const API = "/plus";
     const JOBS_EVERY_MS = 2000;
     const PROGRESS_EVERY_MS = 1500;
@@ -2611,9 +2629,9 @@
      *  every run (2026-12-13: "single tap shows / hides a status line such as status
      *  "it's prompt was re-rolled...". That show / hide makes the content shift"). A
      *  line over its pictures the card before it had and this run has not is kept as
-     *  room of the same height, so the row stays where it was; and the card is at
-     *  least as tall as the one before, so nothing under it moves up. Until the row is
-     *  turned to one run at a time. */
+     *  room of the same height, so the row stays where it was; and while a run of it is
+     *  still being made, or it shows a run the reader chose, the card is at least as tall
+     *  as the one before, so nothing under it moves up. Until the row is turned to one run at a time. */
     Cards.prototype.keepCardShape = function (card, was, group) {
         const open = this.rowOpen(group.call) && group.ids.length > 1;
         if (!open) {
@@ -2645,7 +2663,18 @@
             card.insertBefore(room, after ? after.nextSibling : card.firstChild);
             after = room;
         });
-        if (shape.height > 0) card.style.minHeight = shape.height + "px";
+        // At least as tall as before while a run of it is still being made, or while it
+        // shows a run the reader chose in its row: once neither, the card is its own
+        // height, so no empty room is left under its buttons (2026-12-15: "I get some
+        // weird wasted blank spacing after i submit a retry sometimes").
+        const making = group.ids.some((id) => {
+            const job = this.jobs.get(id);
+            return !!job && !isOver(job);
+        });
+        if ((making || this.chosen.has(group.call)) && shape.height > 0) {
+            card.style.minHeight = shape.height + "px";
+        }
+        else if (card.style.minHeight) card.style.minHeight = "";
     };
 
     /** The shape of each card whose runs show as the row, once drawn. */
@@ -4398,6 +4427,10 @@
                 } catch (error) { /* its document is gone */ }
             }
             if (this.shown) this.setShown(false);
+            if (this.room && typeof this.room.closest === "function") {
+                const studio = this.room.closest("#mc-llm-studio");
+                if (studio && studio.hasAttribute(FULL_ATTRIBUTE)) studio.removeAttribute(FULL_ATTRIBUTE);
+            }
             this.room = null;
             this.doc = null;
             this.root = null;
@@ -4905,6 +4938,28 @@
             head.parentNode.insertBefore(banner, lastrow.nextSibling);
             head.parentNode.insertBefore(learnbar, banner.nextSibling);
 
+            // The room's top bar (2026-12-15: "We dont really need the conversation+
+            // controls to always be there ... a top bar that only shows up when you drag /
+            // scroll down on the view ... we should be able to combine the header in general,
+            // with the LLM studio settings"): the head and the switches, over the top of the
+            // conversation, shown as the reader scrolls back and put away at its end
+            // (`wireBar`). It carries LLM Studio's own ☰ and model chip, whose bar the room
+            // hides while it shows (`markFull`). The Last line goes by the status line, which
+            // is always in view ("i still need the status bar for the conversation").
+            const llmMenu = button(doc, "llm llm-menu", "\u2630", "LLM Studio's workspaces");
+            llmMenu.setAttribute("aria-label", "LLM Studio's workspaces");
+            head.insertBefore(llmMenu, head.firstChild);
+            const llmChip = button(doc, "llm llm-chip", "", "The model: switch, load or unload it");
+            llmChip.hidden = true;
+            extras.appendChild(llmChip);
+            const topbar = make(doc, "div", "topbar");
+            topbar.setAttribute("data-mc-llm-bar", "");
+            topbar.setAttribute("data-open", "1");
+            topbar.appendChild(head);
+            topbar.appendChild(plusbar);
+            nodes.stage.insertBefore(topbar, nodes.transcript);
+            nodes.shell.insertBefore(lastrow, nodes.status);
+
             const list = make(doc, "div", "atlist");
             list.setAttribute("role", "listbox");
             list.setAttribute("aria-label", "Macros, pictures and videos");
@@ -4938,6 +4993,7 @@
             nodes.input.placeholder = PLACEHOLDER;
 
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, lastrow, lastText,
+                                  topbar, llmMenu, llmChip,
                                   ask: ask.input, askNode: ask.node,
                                   bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
                                   openMacros, bannerLearn, list, composer, clip, file,
@@ -4945,8 +5001,123 @@
             this.wirePlus();
         };
 
+        // -- the top bar ------------------------------------------------------------ //
+
+        /** The top bar shows as the reader scrolls back through the conversation -- a
+         *  wheel, a finger, a key or the scroll bar -- and goes when the conversation comes
+         *  to its end; it stays while the conversation has nothing to scroll, or while
+         *  something in it has the keyboard. */
+        Plus.prototype.wireBar = function () {
+            const nodes = this.nodes;
+            const transcript = nodes.transcript;
+            this.barTop = transcript.scrollTop;
+            this.on(transcript, "scroll", () => this.barScrolled());
+            this.on(nodes.topbar, "focusout", () => {
+                const win = (this.doc && this.doc.defaultView) || window;
+                win.setTimeout(() => this.syncBar(), 0);
+            });
+            this.on(nodes.llmMenu, "click", () => pressLlm("mc-llm-menu"));
+            this.on(nodes.llmChip, "click", () => pressLlm("mc-llm-runtime"));
+            const win = (this.doc && this.doc.defaultView) || window;
+            const Watch = win.ResizeObserver || window.ResizeObserver;
+            if (typeof Watch === "function") {
+                // How tall the bar is, for the room the conversation keeps above its first
+                // message; and the bar is never what is resized, so no loop.
+                const tall = new Watch(() => this.measureBar());
+                tall.observe(nodes.topbar);
+                this.observers.push(tall);
+                // The room itself: drawn or not -- LLM Studio's own bar comes and goes.
+                const room = new Watch(() => this.markFull());
+                room.observe(this.room);
+                this.observers.push(room);
+            }
+            this.measureBar();
+            this.markFull();
+        };
+
+        Plus.prototype.measureBar = function () {
+            const nodes = this.nodes;
+            if (!nodes.topbar || !nodes.stage) return;
+            const wanted = Math.round(nodes.topbar.offsetHeight || 0) + "px";
+            if (nodes.stage.style.getPropertyValue("--topbar-h") !== wanted) {
+                nodes.stage.style.setProperty("--topbar-h", wanted);
+            }
+        };
+
+        Plus.prototype.barOpen = function () {
+            const topbar = this.nodes && this.nodes.topbar;
+            return !!topbar && topbar.getAttribute("data-open") === "1";
+        };
+
+        Plus.prototype.showBar = function (shown) {
+            const topbar = this.nodes && this.nodes.topbar;
+            if (!topbar) return;
+            const wanted = shown ? "1" : "0";
+            if (topbar.getAttribute("data-open") !== wanted) topbar.setAttribute("data-open", wanted);
+            if (shown) this.copyChip();
+        };
+
+        /** Whether the bar must stay: nothing to scroll, or the keyboard in it. */
+        Plus.prototype.barNeeded = function () {
+            const nodes = this.nodes;
+            const transcript = nodes.transcript;
+            if (!transcript || transcript.scrollHeight - transcript.clientHeight <= BAR_SLACK_PX) return true;
+            const active = this.root && this.root.activeElement;
+            return !!(active && nodes.topbar.contains(active));
+        };
+
+        Plus.prototype.syncBar = function () {
+            if (!this.nodes || !this.nodes.transcript) return;
+            if (this.barNeeded()) this.showBar(true);
+            else if (this.distanceToEnd() <= BAR_SLACK_PX) this.showBar(false);
+        };
+
+        Plus.prototype.barScrolled = function () {
+            const transcript = this.nodes.transcript;
+            const top = transcript.scrollTop;
+            const up = top < this.barTop - BAR_SLACK_PX;
+            this.barTop = top;
+            if (this.barNeeded()) this.showBar(true);
+            else if (this.distanceToEnd() <= BAR_SLACK_PX) this.showBar(false);
+            // Hidden only at the end, where the conversation is docked and the layout
+            // never scrolls it up: any scroll up from there is the reader's.
+            else if (up) this.showBar(true);
+        };
+
+        /** LLM Studio's own bar is hidden while the room is drawn: the room's top bar has
+         *  its ☰ and model chip, and the conversation takes the room from the tab bar to
+         *  the bottom of the window (2026-12-15: "I want the conversation thread and the
+         *  reply area to be the full view"). */
+        Plus.prototype.markFull = function () {
+            const room = this.room;
+            if (!room) return;
+            const studio = typeof room.closest === "function" ? room.closest("#mc-llm-studio") : null;
+            if (!studio) return;
+            const rects = room.getClientRects ? room.getClientRects() : [];
+            const drawn = !!(rects && rects.length && room.offsetHeight > 0);
+            const had = studio.hasAttribute(FULL_ATTRIBUTE);
+            if (drawn !== had) {
+                if (drawn) studio.setAttribute(FULL_ATTRIBUTE, "");
+                else studio.removeAttribute(FULL_ATTRIBUTE);
+                // It moves the room without a click or a resize: LLM Studio fits it again.
+                if (typeof window.mcLlmFit === "function") window.mcLlmFit();
+            }
+            if (drawn) this.copyChip();
+        };
+
+        /** The model chip: LLM Studio's own words, on the room's button. */
+        Plus.prototype.copyChip = function () {
+            const chip = this.nodes && this.nodes.llmChip;
+            if (!chip) return;
+            const source = llmButton("mc-llm-runtime");
+            const words = source ? String(source.textContent || "").trim() : "";
+            if (chip.textContent !== words) chip.textContent = words;
+            if (chip.hidden !== !words) chip.hidden = !words;
+        };
+
         Plus.prototype.wirePlus = function () {
             const nodes = this.nodes;
+            this.wireBar();
             this.on(nodes.macros, "click", () => openManager());
             this.on(nodes.openMacros, "click", () => openManager());
             this.on(nodes.learn, "click", () => openLearn(this));
@@ -6094,6 +6265,31 @@
         ".studio.plus { width: 100%; max-width: var(--mc-llm-column, 820px); margin-left: auto;",
         "  margin-right: auto; }",
         ".studio.plus .transcript { gap: var(--forge-assistant-message-gap, 8px); }",
+        // The top bar over the conversation (`wireBar`): the head and the switches, slid
+        // up out of sight while the conversation is at its end, back as the reader scrolls
+        // up. The conversation keeps its height above its first message, so the first
+        // message is never under it.
+        ".studio.plus .stage { overflow: hidden; }",
+        ".studio.plus .transcript { padding-top: calc(var(--topbar-h, 0px) + var(--fade, 18px)); }",
+        ".topbar { position: absolute; z-index: 4; top: 0; left: 0; right: 0; display: flex;",
+        "  flex-direction: column; gap: 6px; padding: 6px 0 8px;",
+        "  background: var(--background-fill-primary, Canvas);",
+        "  border-bottom: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  border-radius: 0 0 14px 14px; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);",
+        "  transform: translateY(calc(-100% - 16px)); visibility: hidden;",
+        "  transition: transform 0.2s ease, visibility 0s linear 0.2s; }",
+        ".topbar[data-open=\"1\"] { transform: none; visibility: visible;",
+        "  transition: transform 0.2s ease, visibility 0s linear 0s; }",
+        "@media (prefers-reduced-motion: reduce) { .topbar, .topbar[data-open=\"1\"] { transition: none; } }",
+        // LLM Studio's ☰ and model chip, drawn as the head's other buttons.
+        ".llm { flex: 0 0 auto; height: 32px; padding: 0 10px; white-space: nowrap; cursor: pointer;",
+        "  border-radius: 999px; border: 1px solid var(--border-color-primary, rgba(128, 128, 128, 0.4));",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".head > .llm-menu { min-width: 32px; padding: 0 8px; }",
+        // On a narrow room the character's name gives way to ☰, so the thread list keeps
+        // its 140 px and New thread its place beside it.
+        ".topbar { container-type: inline-size; }",
+        "@container (max-width: 440px) { .head .who { display: none; } }",
         ".studio.plus .bubble { max-width: var(--forge-assistant-bubble, 75%);",
         "  padding: var(--forge-assistant-bubble-padding, 0.5em 0.85em);",
         "  font-size: var(--mc-plus-message-size, var(--forge-assistant-text, inherit)); }",

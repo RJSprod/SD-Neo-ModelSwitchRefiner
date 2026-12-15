@@ -160,6 +160,13 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - **Several edits of your pictures:** every edit edits the pictures your
   message carried, never one made just before. Ask for three, get three.
 
+## The top bar
+
+- The conversation fills the room. Its buttons, switches, LLM Studio's **☰** and
+  model chip sit in one top bar.
+- Scroll up and the top bar slides down. Back at the newest message, it hides.
+- The status line always stays over the box you write in.
+
 ## The switches on the bar
 
 - **Ask first:** a macro the model picks waits for you. Change its prompt if you
@@ -175,8 +182,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
   model's prompt. Each one after it writes a new prompt. The card shows them all
   in one row.
 - A macro with a fixed prompt makes its whole count at once.
-- The **Last:** line under the bar shows the newest picture or video's size, shape,
-  seed and macro.
+- The **Last:** line, over the box you write in, shows the newest picture or
+  video's size, shape, seed and macro.
 
 ## The cards
 
@@ -297,9 +304,10 @@ Each macro that runs is a card under the reply.
   `@deepvision.compare`, `@deepvision.colors` or `@deepvision.frame`.
 - `@deepvision.check` looks for what went wrong in a made picture: hands, faces,
   words.
-- `@deepvision.layout` writes a BBox layout and a prompt that match the picture.
+- `@deepvision.layout` writes a BBox layout of the picture and keeps it in the
+  picture's note. The reply describes the picture in plain words, never the layout.
   On its own it runs no macro.
-- Name a macro with it, and BBox on, and the layout is that macro's prompt.
+- Name a macro with it, and BBox on, and the macro runs that layout.
   Ask for the arrangement of one picture and the character of another:
   `@deepvision.layout @krea.scene the layout of image 1 with the knight of image 2`.
 - It looks at the picture you attached, the `@image.3` you name, or else the newest.

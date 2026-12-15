@@ -26,7 +26,7 @@ CARDS = """() => $$('.job').map((card) => {
             changed: [...card.querySelectorAll('.job-changes')].map((n) => n.textContent)}; })"""
 LAST = """() => { const row = $('.lastrow');
     return {text: row.textContent, hidden: row.hidden,
-            after: row.previousElementSibling && row.previousElementSibling.className}; }"""
+            before: row.nextElementSibling && row.nextElementSibling.className}; }"""
 SIZES = """() => { const sheet = [...document.querySelectorAll('.mc-sheet-plus')].pop();
     const field = [...sheet.querySelectorAll('.mc-plus-field')].find((row) =>
         row.querySelector('.mc-plus-field-label').textContent === 'Sizes it may choose');
@@ -133,7 +133,7 @@ def test_a_card_is_drawn_again_when_its_seed_arrives(page):
 # ---------------------------------------------------------------- the Last row --
 
 
-def test_the_last_row_says_the_newest_picture_under_the_bar(page):
+def test_the_last_row_says_the_newest_picture_over_the_status_line(page):
     page.evaluate("openPlus()")
     settle(page)
     assert page.evaluate(LAST)["hidden"] is True
@@ -148,7 +148,7 @@ def test_the_last_row_says_the_newest_picture_under_the_bar(page):
     settle(page, 150)
     found = page.evaluate(LAST)
     assert found == {"text": "Last: 1280×720 · 16:9 · seed 7 · @ltx.move", "hidden": False,
-                     "after": "plusbar"}
+                     "before": "status"}
 
 
 def test_it_follows_each_picture_that_arrives(page):
@@ -310,7 +310,7 @@ def test_the_last_row_follows_a_picture_the_cards_heard_of_first(page):
     page.evaluate("(ended) => { answers.jobs = {ok: true, busy: false, jobs: [ended]}; }", ended)
     page.wait_for_timeout(2600)
     assert page.evaluate(LAST) == {"text": "Last: 1344×768 · 16:9 · seed 2210483 · @krea.cat",
-                                   "hidden": False, "after": "plusbar"}
+                                   "hidden": False, "before": "status"}
 
 
 def test_another_threads_last_is_not_this_ones(page):

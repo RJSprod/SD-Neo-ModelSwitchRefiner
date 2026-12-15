@@ -81,7 +81,7 @@ def test_learn_is_beside_new_thread_and_opens_the_guide(page):
     # Threads… (docs/28 §35) and the Gallery (docs/28 §31) are in the head too, before Macros…,
     # and Settings, the gear, beside New thread (docs/28 §44).
     assert page.evaluate("[...$('.head').querySelectorAll('button')].map((b) => b.textContent)") == [
-        "New thread", "⚙", "Threads…", "Gallery", "Macros…", "Learn"]
+        "☰", "New thread", "⚙", "Threads…", "Gallery", "Macros…", "Learn", ""]
     assert page.evaluate("requests('GET', '/plus/guide').length") == 0, "nothing is read until it is asked for"
     page.evaluate("$('.head .learn').click()")
     settle(page, 150)

@@ -19,9 +19,18 @@ Conversation+ is a conversation with your character in which the character can m
 
 - The same conversation also shows in the Forge Assistant's panel and in the WanGP studio (the WanGP tab in Super Focused). The cards of what a macro made show in all three: the room, the panel and the WanGP studio.
 
+### The top bar
+
+The room's head and its bar are one top bar over the top of the conversation. The conversation takes the whole room, from Forge's tab bar to the bottom of the window; LLM Studio's own bar is not drawn while Conversation+ shows, and its **☰** and model chip (such as "● Loaded") are at the two ends of the head instead.
+
+- The top bar is put away while you are at the newest message. Scroll up -- a wheel, a finger, a key or the scroll bar -- and it slides down over the conversation; come back down to the newest and it goes again.
+- It stays while the conversation is too short to scroll, and while one of its controls has the keyboard.
+- The status line and the **Last:** line are never in it: they stay over the box you write in.
+- Messages fade out at the top and bottom edges of the conversation rather than stop at a hard line.
+
 ### The room's head
 
-From left to right: the character's name, the list of the room's threads, **New thread**, **⚙**, then **Threads…**, **Gallery**, **Macros…** and **Learn**. On a narrow room the last four move to a line of their own; the gear stays beside **New thread**.
+From left to right: **☰** (LLM Studio's workspaces), the character's name, the list of the room's threads, **New thread**, **⚙**, then **Threads…**, **Gallery**, **Macros…**, **Learn** and the model chip. On a narrow room the character's name is left out, so the thread list keeps its room. On a narrow room the last four move to a line of their own; the gear stays beside **New thread**.
 
 - **New thread** starts a new Conversation+ thread with this character. The line under the conversation says:
 
@@ -37,9 +46,9 @@ From left to right: the character's name, the list of the room's threads, **New 
 
 ### The bar
 
-Under the head is the bar, with four controls for the open thread: **Ask first**, **BBox**, **Pin** and **Batch**. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
+Under the head, in the top bar, is the bar, with four controls for the open thread: **Ask first**, **BBox**, **Pin** and **Batch**. They belong to the thread and are kept with it. They are greyed while no thread is open. Each is explained in *The bar in detail*.
 
-Under the bar is the **Last:** line: the newest picture or video a macro made in the open thread, with its size, its shape, its seed and its macro, such as "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo". A fixed seed says "(fixed)" after it. The line is hidden until a macro has made something, and in Learn's conversation.
+Over the box you write in, with the status line, is the **Last:** line: the newest picture or video a macro made in the open thread, with its size, its shape, its seed and its macro, such as "Last: 1344×768 · 16:9 · seed 2210483 · @krea.photo". A fixed seed says "(fixed)" after it. The line is hidden until a macro has made something, and in Learn's conversation.
 
 ### The banner
 
@@ -60,7 +69,7 @@ You have no macros. The banner offers **Macros…**.
 - The box says "Message…  @ for a macro". Enter sends. Shift+Enter makes a new line. Enter never stops a reply: only **Stop** does.
 - While the model writes -- its reply, or a card's prompt -- **Send** turns into **Stop**, or **Stop & send** while the box holds words or a picture (see *Stopping*).
 - **Send again** shows when your last message has no reply, and sends it again.
-- **Jump to latest** shows when you have scrolled up, and goes back to the newest message.
+- **Jump to latest** floats over the foot of the conversation when you have scrolled up, and goes back to the newest message. It takes no room of its own.
 
 ### Settings
 
@@ -948,19 +957,21 @@ or, when there is none:
 - The tools: `zoom` enlarges a box of one picture; `scan` cuts the whole picture into parts and shows each in full detail; `compare` shows two pictures, or the same box of each, side by side; `colors` measures the colours of a picture or a box and names them; `frame` takes one frame of a video at a time in it. A box is four whole numbers from 0 to 1000.
 - How it chooses: before each look, the model answers in a fixed JSON form what it saw in the last look and what to do next, and may answer instead. It looks at the picture as you attached it, never the copy it was shown.
 - Naming a tool: `@deepvision.zoom`, `@deepvision.scan`, `@deepvision.compare`, `@deepvision.colors` (or `@deepvision.colours`) and `@deepvision.frame` offer that tool alone.
-- Recipes: `@deepvision.check` starts with a scan and looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` starts with a scan and ends with a BBox layout and a prompt for it, keeping from each picture what your message asks for: the arrangement of one, the character of another. On its own it calls no macro. When your message also names a macro that takes a layout, and the thread's **BBox** is on, the layout is that macro's prompt: the reply calls it with the layout, or, if it does not, the macro runs the layout the reply wrote, as written. Its card then says:
+- Recipes: `@deepvision.check` starts with a scan and looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` starts with a scan, then writes a BBox layout, asked on its own in a fixed JSON form: where each thing is, how big, and what is behind it. The layout is never in the reply: it is kept in the picture's note as a finding that starts "Layout:", and the reply describes the picture in plain words, as your character. On its own it calls no macro. When your message also names a macro that takes a layout, and the thread's **BBox** is on, the layout keeps from each picture what your message asks for -- the arrangement of one, the character of another -- and that macro runs it as written. The reply says so in a few words. Its card says:
 
-> The reply did not call it, so it ran from the layout the reply wrote.
+> The reply did not call it, so it ran from the layout deep vision wrote.
 
-With **BBox** off, a named macro the reply did not call runs the prompt the reply wrote, and its card says:
+With **BBox** off, a named macro runs the layout's descriptions as plain words, and its card says:
 
-> The reply did not call it, so it ran from the prompt the reply wrote.
+> The reply did not call it, so it ran from the layout deep vision wrote, as words.
 - How many looks: 4 a message on an NVIDIA card, 2 on the Intel GPU, 1 on the processor. Four minutes at most; then the reply is written with what it has.
 - What you see: nothing of what it looked at. The status line says what it is doing:
 
 > Deep vision: choosing where to look…
 
 > Deep vision: zooming in…
+
+> Deep vision: writing the layout…
 
 > Deep vision: answering…
 

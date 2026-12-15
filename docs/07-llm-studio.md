@@ -8851,6 +8851,23 @@ run all the same: `ops._reply_layout` reads it (`mc_plus_layout.read`) and hands
 the reply wrote* (with BBox off, the reply's prompt without its JSON, *ran from the prompt
 the reply wrote*). `Record.recipe` says which recipe a message's look was.
 
+**Replaced the same day** (2026-12-15: "When i ask for a @deepvision.layout it is printing a
+BBOX prompt in the reply, but i want those details to go into the image notes that are hidden,
+not in the reply ... With @deepvision, i want the LLM character to describe in natural
+language, but the result of the tool should go into the image notes"): after the looks, the
+layout is asked on its own (`layout_question`, the macro's form when one is named), held to
+`layout_schema` (`layout_format`, `LAYOUT_TOKENS` 4,096 a reply long -- `ops._deep_fields`
+takes `max_tokens` out of the fields as the reply's length -- asked again without the schema
+when the server refuses it), read by `read_layout` (`mc_plus_layout.read`, a layout with no box
+being none) into `Record.layout`, kept as a finding of the first picture (`Layout: ` and the
+JSON, `tool` `layout`), and given to the reply's wire as the model's own turn, followed by
+`answer_words(recipe, macro, layout=True)`: answer in your own words, plainly, no JSON, the
+layout already in the picture's note, and with a macro, that it runs it and not to call it.
+`ops._reply_layout` reads `Record.layout`, never the reply's words: the JSON with BBox on,
+else the caption, background and boxes' descriptions as plain words; the card says *ran from
+the layout deep vision wrote* (*..., as words*). *Deep vision: writing the layout…* on the
+status line while it is asked.
+
 Not built: `.text` (reading words), `.measure`, a video's `frame` from a WanGP output (only a
 clip you attached), and the plain threads' @ list offering `@deepvision` (typing it works).
 
