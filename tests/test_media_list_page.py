@@ -1090,3 +1090,46 @@ class TestWhatTheCharacterSaw:
         page_.wait_for_function("() => window.changed === 2")
         look()
         assert asked() == 3
+
+
+class TestInfo:
+    """2026-12-14: "Do we have a @image.N.info as well, so the image is not reread? I'd like
+    that for consistency" -- each row's Info names its settings, not the picture."""
+
+    def test_info_names_the_settings_and_a_second_press_takes_it_out(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "redo @image")
+        listed(page_)
+        page_.click(".mc-media-row >> nth=0 >> [data-info]")
+        assert box_state(page_)["value"] == "redo @image.1.info "
+        pressed = page_.evaluate("""() => [...document.querySelectorAll('.mc-media-row')]
+            .map((row) => [row.getAttribute('aria-selected'),
+                           row.querySelector('[data-info]').getAttribute('aria-pressed')])""")
+        # Its settings named, the picture itself not: the row is not ticked.
+        assert pressed[0] == ["false", "true"]
+        page_.click(".mc-media-row >> nth=0 >> [data-info]")
+        assert box_state(page_)["value"] == "redo "
+        assert page_.evaluate("window.chosen") == [["image.1", False]]
+
+    def test_the_picture_and_its_settings_are_named_apart(self, page):
+        page_, _served, _kept = page
+        type_in(page_, "#box", "@image")
+        listed(page_)
+        page_.click(".mc-media-row >> nth=0")
+        page_.click(".mc-media-row >> nth=0 >> [data-info]")
+        assert box_state(page_)["value"] == "@image.1 @image.1.info "
+        # A press on the row takes back the picture alone.
+        page_.click(".mc-media-row >> nth=0")
+        assert box_state(page_)["value"] == "@image.1.info "
+        # And with only its settings named, a press adds the picture.
+        page_.click(".mc-media-row >> nth=0")
+        assert box_state(page_)["value"] == "@image.1.info @image.1 "
+
+    def test_named_reads_info_as_the_server_does(self, page):
+        page_, _served, _kept = page
+        found = page_.evaluate("""() => window.mcMedia.named(
+            '@image.4.info @image.5 @video.2.again @image.6.infos @image.7.info-x')
+            .map((one) => [one.name, one.again, one.info])""")
+        assert found == [["image.4", False, True], ["image.5", False, False],
+                         ["video.2", True, False], ["image.6", False, False],
+                         ["image.7", False, False]]

@@ -110,6 +110,10 @@ MACROS_FILE = "plus-object-macros.json"
 INFO = "info"
 WILDCARD = "wildcard"
 MACRO_PREFIX = "object.info."
+MEDIA = "media"
+"""An item's ``attach`` for ``@image.N.info`` and ``@video.N.info``: a picture or video of
+the conversation, by its number, whose settings alone go (:mod:`mc_llm_media`)."""
+ATTACHED = ("here", "earlier")
 OK, UNKNOWN, UNFINISHED = "ok", "unknown", "unfinished"
 
 
@@ -369,8 +373,13 @@ def references(text, names=None) -> list:
 
 
 def names_in(text) -> bool:
-    """Whether ``text`` has an ``@object`` in it at all (cheap)."""
-    return "@object" in str(text or "").lower()
+    """Whether ``text`` has an ``@object``, an ``@image.N.info`` or a ``@video.N.info`` in
+    it at all (cheap)."""
+    if "@object" in str(text or "").lower():
+        return True
+    import mc_llm_media
+
+    return mc_llm_media.names_info(text)
 
 
 # ------------------------------------------------------------- what is read --
@@ -403,6 +412,9 @@ class Item:
     """An attachment's Forge infotext, kept as it arrived."""
     token: str = ""
     """The upload an attachment of this message arrived as."""
+    embedded: list = field(default_factory=list)
+    """For ``@video.N.info``: ``[(tag, bytes)]``, the pictures WanGP embedded in the video
+    (:func:`mc_plus_attached.embedded_pictures`), numbered as the thread's as it is sent."""
 
 
 @dataclass
@@ -567,15 +579,19 @@ def plan(key, text, *, sees: bool = True, context: int = 0, counter=None,
         return None
     import mc_plus_attached
 
+    import mc_llm_media
+
     root = Path(root) if root is not None else folder()
     refs = references(text, listing(root, fresh=True)) if _folder_named(text) else []
     attached = list(attached or ())
     attach_refs = mc_plus_attached.references(text, [one.name for one in attached]) \
         if mc_plus_attached.names_in(text) else []
-    if not refs and not attach_refs:
+    media_refs = mc_llm_media.info_references(text)
+    if not refs and not attach_refs and not media_refs:
         return None
     planned = Planned(unfinished=sum(1 for ref in refs if ref.status == UNFINISHED))
     _attach_items(planned, attach_refs, attached)
+    _media_items(key, planned, media_refs, attached)
     taken = {}
     for ref in refs:
         if ref.status == UNFINISHED:
@@ -640,6 +656,8 @@ def plan(key, text, *, sees: bool = True, context: int = 0, counter=None,
     for item in planned.items:
         if item.info:
             item.macro, item.about = info_macro(key, item)
+            if item.embedded:
+                _number_embedded(key, item)
     for item in planned.items:
         if item.kind == VIDEO and not item.attach:
             item.clip = _cut(item.path, item.name)
@@ -662,6 +680,159 @@ def _folder_named(text) -> bool:
         if not re.match(r"(?:info\.attach(?![\w-])|wildcard\.)", rest, re.IGNORECASE):
             return True
     return False
+
+
+def _media_items(key, planned: Planned, refs: list, attached: list) -> None:
+    """The pictures and videos of the conversation ``refs`` (``@image.N.info``,
+    ``@video.N.info``) name, as the message's items: the settings each was made with, the
+    picture or video itself not sent. Raises :class:`ObjectRefused` for a number the
+    thread has not given, one whose file is gone and one with no settings."""
+    taken = set()
+    for ref in refs:
+        word = f"@{ref['kind']}.{int(ref['number'])}"
+        if word in taken:
+            continue
+        if len(planned.items) >= MAX_PER_MESSAGE:
+            raise ObjectRefused(f"A message names at most {MAX_PER_MESSAGE} objects.")
+        taken.add(word)
+        planned.items.append(media_item(key, ref["kind"], int(ref["number"]), attached,
+                                        written=ref.get("word") or word + ".info"))
+
+
+def media_item(key, kind: str, number: int, attached=(), written: str = "") -> Item:
+    """The item ``@kind.number.info`` makes: where the settings of that picture or video of
+    the thread are read from -- what a macro made, from its file (a Forge picture's
+    infotext, the settings WanGP wrote into a video); one of yours, from what it carried
+    when you attached it, kept with your message (:mod:`mc_plus_attached`). ``attached``:
+    the thread's attachments (:func:`mc_plus_attached.candidates`). Raises
+    :class:`ObjectRefused` in Send's words."""
+    import mc_llm_media
+    import mc_plus_attached
+    import mc_plus_jobs
+
+    word = f"@{kind}.{int(number)}"
+    records = mc_llm_media.records_of(key, kind, number)
+    if not records:
+        mc_llm_media._number_thread(key)
+        records = mc_llm_media.records_of(key, kind, number)
+    if not records:
+        raise ObjectRefused(f"There is no {word} in this conversation. Type @{kind} to "
+                            "choose one.")
+    video = kind == mc_llm_media.VIDEO
+    item = Item(kind=VIDEO if video else IMAGE, name=word, written=written or word + ".info",
+                info=True, attach=MEDIA)
+    on_disk = False
+    for record in records:
+        match = mc_plus_jobs.OUTPUT_RECORD.match(str(record or ""))
+        if match:
+            if video:
+                served = mc_plus_jobs.served(match.group(1), int(match.group(2)))
+                if served is None:
+                    continue
+                on_disk = True
+                path = Path(served[0])
+                if mc_plus_attached.settings_of_video(path) is not None:
+                    item.path = path
+                    item.embedded = mc_plus_attached.embedded_pictures(path)
+                    return item
+                continue
+            path = mc_plus_jobs.output_file(record)
+            if path is None:
+                continue
+            on_disk = True
+            try:
+                found = mc_plus_attached.settings_of_picture(path.read_bytes())
+            except OSError:
+                found = None
+            if found is not None:
+                settings, text = found
+                if settings == mc_plus_attached.FORGE:
+                    item.infotext = text
+                    return item
+                item.path = mc_plus_attached.path_of(mc_plus_attached.keep(settings, text))
+                if item.path is not None:
+                    return item
+            continue
+        one = next((each for each in attached or () if each.record == record), None)
+        on_disk = on_disk or one is not None or mc_llm_media._located(record)
+        if one is None:
+            continue
+        if one.settings == mc_plus_attached.FORGE:
+            text = mc_plus_attached.text_of(one.file) or ""
+            if text:
+                item.infotext = text
+                return item
+        elif one.settings == mc_plus_attached.WANGP:
+            carrier = mc_plus_attached.path_of(one.file)
+            if carrier is not None:
+                item.path = carrier
+                if video:
+                    item.embedded = _read_embedded(one.file)
+                return item
+    if not on_disk:
+        raise ObjectRefused(f"{word} is no longer on disk.")
+    thing = "video" if video else "picture"
+    raise ObjectRefused(f"{word} holds no settings it was made with, so {word}.info cannot "
+                        f"read any: only a {thing} Forge or WanGP made says how it was made.")
+
+
+def _read_embedded(file) -> list:
+    import mc_plus_attached
+
+    found = []
+    for tag, path in mc_plus_attached.embedded_kept(file):
+        try:
+            found.append((tag, path.read_bytes()))
+        except OSError:
+            continue
+    return found
+
+
+def _number_embedded(key, item: Item) -> None:
+    """The pictures a video embeds, kept as the thread's own and numbered: what its macro
+    is told it can name (2026-12-14: "would like @video to be able to access that embedded
+    image"). Never shown to the model by this; never fails the message."""
+    import io
+
+    import mc_llm_attachments
+    import mc_plus
+    import mc_plus_attached
+
+    named = []
+    for tag, raw in item.embedded:
+        try:
+            record = mc_llm_attachments.store(raw, key.character)
+            try:
+                from PIL import Image
+
+                with Image.open(io.BytesIO(raw)) as picture:
+                    picture.load()
+                    mc_plus.keep_original(record, picture.copy())
+            except Exception:
+                pass
+            number = mc_plus.number_pictures(key, [record]).get(record)
+        except Exception:
+            logger.warning("Model Chain: a picture a video embeds could not be kept",
+                           exc_info=True)
+            continue
+        if number:
+            named.append((mc_plus_attached.EMBEDDED_WORDS.get(tag, "picture"), f"@image.{number}"))
+    if not named:
+        return
+    parts = []
+    for words in ("first frame", "last frame", "reference", "picture"):
+        mine = [number for said, number in named if said == words]
+        if not mine:
+            continue
+        plural = {"first frame": "first frame", "last frame": "last frame",
+                  "reference": "references" if len(mine) > 1 else "reference",
+                  "picture": "pictures" if len(mine) > 1 else "picture"}[words]
+        parts.append(f"its {plural} {', '.join(mine)}")
+    item.about = (item.about.rstrip() + "\nThe pictures it was made from, kept with this "
+                  "conversation's own: " + "; ".join(parts) + ". Name one in a call -- "
+                  'first="@image.N" for a first frame -- to make it again from that picture; '
+                  "you are not shown them unless the user names them.")
+    logger.info("Model Chain: Conversation+ numbered %d picture(s) a video embeds", len(named))
 
 
 def _attach_items(planned: Planned, refs: list, attached: list) -> None:
@@ -797,6 +968,15 @@ def _label(key, entry: dict, at: int, going: bool) -> str:
     number = _number(key, entry)
     macro = entry.get("macro") or ""
     attach = entry.get("attach") or ""
+    if attach == MEDIA:
+        thing = "picture" if kind == IMAGE else "video"
+        if going:
+            return (f"[object {at}: {name}.info, the settings the {thing} {name} of this "
+                    f"conversation was made with, not the {thing} itself"
+                    + (f"; they are the macro {macro}, below]" if macro else "]"))
+        return (f"[object {name}.info: the settings of the {thing} {name}"
+                + (f"; its macro {macro} can still be called" if macro else "")
+                + "; to read them again the user names it again]")
     if attach:
         thing = "picture" if kind == IMAGE else "video"
         where = (f"the {thing} {number} attached to this message" if attach == "here" and number
@@ -964,6 +1144,11 @@ NOTE = (
     "@object.info.attach.NAME is a picture or video the user attached in this conversation: "
     "its settings come as @object.info's do, as a macro named in that message, "
     "object.info.attach.NAME; the picture itself is the one attached, never sent twice.\n"
+    "@image.N.info and @video.N.info hand you the settings that picture or video of this "
+    "conversation was made with, as @object.info does, without the picture or video "
+    "itself: a macro named in that message, object.info.image.N or object.info.video.N. "
+    "The pictures a video was made from -- its first frame, its references -- when the "
+    "video kept them, are numbered as pictures of this conversation, which a call can name.\n"
     "@object.wildcard.FILE.txt is a line drawn from the user's wildcard file, read as "
     "[wildcard NAME: ...] where it stands.\n"
     "A bare @object, or @object.info with no file after it, is a reference the user did "
@@ -1018,7 +1203,7 @@ def macro_name(name: str, attach: bool = False) -> str:
 
 
 def _item_macro_name(item: Item) -> str:
-    return macro_name(item.name, attach=bool(item.attach))
+    return macro_name(item.name, attach=item.attach in ATTACHED)
 
 
 def keep_macro(key, record: dict) -> dict:
@@ -1095,6 +1280,12 @@ def named_macros(text, objects=None) -> list:
              if isinstance(entry, dict) and entry.get("macro")]
     if not names_in(text):
         return list(dict.fromkeys(names))
+    import mc_llm_media
+
+    for ref in mc_llm_media.info_references(text):
+        name = macro_name(f"{ref['kind']}.{ref['number']}")
+        if name not in names:
+            names.append(name)
     if _folder_named(text):
         for ref in references(text):
             if ref.status == OK and ref.info:
@@ -1140,6 +1331,23 @@ def planned_macros(key, text, history=(), uploads=(), root=None) -> list:
             name = macro_name(ref.name)
             add(temporary(key, name) or _peeked(name, ref.name, kind_of(ref.name),
                                                 path=path_of(ref.name, root)))
+    import mc_llm_media
+
+    for ref in mc_llm_media.info_references(text):
+        name = macro_name(f"{ref['kind']}.{ref['number']}")
+        kept = temporary(key, name)
+        if kept is not None:
+            add(kept)
+            continue
+        try:
+            item = media_item(key, ref["kind"], int(ref["number"]),
+                              mc_plus_attached.candidates(uploads, history))
+        except ObjectRefused:
+            continue
+        if item.kind == VIDEO or (item.path is not None and not item.infotext):
+            add({"name": name, "target": "wangp", "family": ""})
+        else:
+            add(_peeked(name, item.name, IMAGE, infotext=item.infotext))
     if mc_plus_attached.names_in(text):
         attached = mc_plus_attached.candidates(uploads, history)
         for ref in mc_plus_attached.references(text, [one.name for one in attached]):

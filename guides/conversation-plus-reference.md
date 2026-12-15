@@ -887,6 +887,7 @@ Typing `@media`, `@image` or `@video` opens a list of this thread's pictures and
 - Each row shows its small copy (a video's first frame with ▶), its name, and "Your picture", "Your video" or "Made by @krea.cat". A video also shows its length and part, and "described" or "not shown yet".
 - A press or Enter adds one and keeps the list open, ticked. A second press takes it back out. ↑ and ↓ move, and Escape closes.
 - **Watch again** (**Again** in the grid) on a described video adds `.again` (see *Videos*).
+- **Info** on any row adds `.info`: its settings instead of the picture or video (see *@image.N.info and @video.N.info*). A second press takes it back out.
 - **Video descriptions…** at the list's foot opens the description library. It is not shown under `@image`.
 - When there is nothing to list, it says "This conversation has no picture or video yet.", "This conversation has no picture yet.", "This conversation has no video yet." or "None with that number."
 
@@ -1174,6 +1175,24 @@ A picture made in Forge keeps its settings inside it, and so does a WanGP pictur
 > <NAME> holds no settings it was made with, so @object.info.attach cannot read any.
 
 The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
+
+## @image.N.info and @video.N.info: settings of a picture or video of the conversation
+
+`.info` after a picture's or video's number hands the model the settings it was made with, as `@object.info.attach` does, and never the picture or video itself: no frames are read and nothing is shown again.
+
+- It works for what a macro made, read from its file, and for what you attached, read from what it carried when you attached it.
+- The model is told its prompt and gets a macro of the rest for this thread: `object.info.image.3` or `object.info.video.2`. A setting goes only when you ask about it, as for `@object.info`.
+- Ask for it again in new words: "create `@video.2.info` again but with a new camera angle". Each run draws a new seed unless you ask to keep one.
+- A WanGP video made with *Embed Source Images* on keeps the pictures it was made from: its first frame, its last frame, its references. Each gets a number as a picture of this conversation, and the model is told which is which, so its first frame can start the new video. The model is not shown them unless you name them.
+- Plain `@image.3` and `@video.2` still send the picture or the video.
+
+> There is no <WORD> in this conversation. Type @<KIND> to choose one.
+
+> <WORD> holds no settings it was made with, so <WORD>.info cannot read any: only a <THING> Forge or WanGP made says how it was made.
+
+> <WORD> is no longer on disk.
+
+WORD is the name as written, such as `@image.3`; KIND is image or video, and THING picture or video. The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
 
 ## @forge.lora: a Forge LoRA added to a macro
 

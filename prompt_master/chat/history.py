@@ -288,9 +288,10 @@ def objects_of(value) -> list:
                      "record": str(entry.get("record") or "")[:400],
                      "macro": str(entry.get("macro") or "")[:120],
                      "about": str(entry.get("about") or "")[:4000]})
-        # An attachment's (``@object.info.attach``): ``here`` or ``earlier``. Written only
+        # An attachment's (``@object.info.attach``): ``here`` or ``earlier``; ``media`` for
+        # a picture's or video's of the conversation (``@image.N.info``). Written only
         # for one, so a file's entry keeps the shape it had.
-        if entry.get("attach") in ("here", "earlier"):
+        if entry.get("attach") in ("here", "earlier", "media"):
             kept[-1]["attach"] = entry["attach"]
         if len(kept) >= MAX_OBJECTS:
             break

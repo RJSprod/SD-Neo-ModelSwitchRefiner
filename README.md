@@ -4080,6 +4080,29 @@ conversation. Type @video to choose one.* `@media` is the conversation's word,
 as `@image` and `@video` are, so no macro may be called `media`, and a macro saved
 under that name before is never what `@media` names.
 
+**`@image.N.info` and `@video.N.info`** send how a picture or video was made, and
+never the picture or video itself (2026-12-14: "i want the LLM to read a videos
+prompt and settings ... i dont want it to analyze the video frames, just its
+content"; "Do we have a @image.N.info as well, so the image is not reread? I'd like
+that for consistency"). In a Conversation+ thread it reads the settings as
+`@object.info.attach` does: for what a macro made, from its file — a Forge
+picture's infotext, the settings WanGP wrote into a video — and for what you
+attached, from what it carried when you attached it. The model is told its prompt,
+and gets a macro of the rest for the thread, `object.info.image.3` or
+`object.info.video.2`, so "create `@video.2.info` again but with a new camera angle"
+runs its model, size, LoRAs and every other setting with a new prompt; a setting
+goes to the model only when the message asks about it, and each run draws a new
+seed unless kept. A WanGP video made with *Embed Source Images* on keeps the
+pictures it was made from — its first frame, last frame and references, read from
+the MP4's tags or an MKV's attachments, and for a video you attached, kept beside
+its settings when it is cut — and each is kept as a picture of the thread with a
+number of its own, which the model is told (*its first frame @image.12*) and can
+name in a call, `first="@image.12"`; it is not shown them unless they are named. A
+row of the @ list has **Info**, which puts in `@image.N.info` and takes it back out.
+A picture or video that holds no settings is refused at Send in a sentence that
+says so, and one whose file is gone as no longer on disk; plain `@image.N` and
+`@video.N` are unchanged.
+
 ### What the character saw
 
 After a reply that watched a video, the character is asked, in the same

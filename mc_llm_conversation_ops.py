@@ -1143,10 +1143,12 @@ def _named_all(key: Key, text: str, has_own: bool, attached: list) -> list:
 
 def _thread_history(store, key: Key, text: str) -> list:
     """The thread's messages before this one, for a message that names something in
-    them: ``@object.info.attach`` or ``@forge.lora``. ``[]`` for any other, and for a
+    them: ``@object.info.attach``, ``@forge.lora``, ``@image.N.info`` or ``@video.N.info``.
+    ``[]`` for any other, and for a
     thread that cannot be read: what it names is then refused as not there."""
     lowered = str(text or "").lower()
-    if "@object.info.attach" not in lowered and "@forge.lora" not in lowered:
+    if "@object.info.attach" not in lowered and "@forge.lora" not in lowered \
+            and not _names_info(text):
         return []
     try:
         conversation, _raw = store_module.read(store, key)
@@ -1160,7 +1162,7 @@ def _thread_history(store, key: Key, text: str) -> list:
 def _attached(uploads, history, text) -> list:
     """What ``@object.info.attach`` can name (:func:`mc_plus_attached.candidates`): this
     message's uploads, then the thread's. Never raises."""
-    if "@object.info.attach" not in str(text or "").lower():
+    if "@object.info.attach" not in str(text or "").lower() and not _names_info(text):
         return []
     try:
         import mc_plus_attached
@@ -1169,6 +1171,17 @@ def _attached(uploads, history, text) -> list:
     except Exception:
         logger.debug("Model Chain: could not list a thread's attachments", exc_info=True)
         return []
+
+
+def _names_info(text) -> bool:
+    """Whether ``text`` names a picture's or a video's settings: ``@image.N.info``, which
+    reads what a picture of yours carried from the thread (:mod:`mc_llm_media`)."""
+    try:
+        import mc_llm_media
+
+        return mc_llm_media.names_info(text)
+    except Exception:
+        return False
 
 
 def _kept_settings(infos: list, planned, upload, record: str, kind: str) -> None:

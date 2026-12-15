@@ -29,7 +29,9 @@
  * `whose()` answers `{character, thread}` -- the thread is enough, the server
  * finds its character. A name sent with a message attaches the picture or video
  * it names (mc_llm_media.py): `@image.3`, `@video.2`, and `@video.2.again` to
- * have a video watched again over what was written down about it.
+ * have a video watched again over what was written down about it. `@image.3.info`
+ * and `@video.2.info` send its settings instead, the picture or video itself not
+ * (mc_plus_objects.py): each row's Info button.
  *
  * NOTHING IS HELD OPEN. Every request is one with a deadline; the list is asked
  * for when it is opened, and kept for a few seconds.
@@ -66,9 +68,10 @@ window.mcMedia = window.mcMedia || (function () {
     const WORD = /(^|[\s(\[{"'“‘])@(media|image|video)(?:\.(\d{0,4}))?$/i;
 
     /** A picture or video named in a message, as the server reads one
-     *  (mc_llm_media.REFERENCE): `@image.3`, `@video.2`, `@video.2.again`, not
-     *  inside a word or an address. */
-    const NAMED = /(^|[^\w@.\/-])@(image|video)\.(\d{1,4})(\.again)?(?!\w)/i;
+     *  (mc_llm_media.REFERENCE and INFO_REFERENCE): `@image.3`, `@video.2`,
+     *  `@video.2.again`, and `@image.3.info` for its settings alone, not inside a
+     *  word or an address. */
+    const NAMED = /(^|[^\w@.\/-])@(image|video)\.(\d{1,4})(\.again|\.info(?![\w-]))?(?!\w)/i;
 
     // -- the server --------------------------------------------------------- //
 
@@ -298,9 +301,12 @@ window.mcMedia = window.mcMedia || (function () {
         "." + CLASS + "-name { font-weight: 600; }",
         "." + CLASS + "-detail { opacity: .75; font-size: 12px; white-space: nowrap; overflow: hidden;",
         "  text-overflow: ellipsis; }",
-        "." + CLASS + "-again { flex: 0 0 auto; font: inherit; font-size: 12px; padding: 4px 8px;",
+        "." + CLASS + "-again, ." + CLASS + "-info { flex: 0 0 auto; font: inherit; font-size: 12px; padding: 4px 8px;",
         "  border-radius: 6px; border: 1px solid var(--border-color-primary, rgba(127,127,127,.35));",
         "  background: transparent; color: inherit; cursor: pointer; min-width: 0; }",
+        // Its settings named: the Info button in the accent.
+        "." + CLASS + "-info[aria-pressed=\"true\"] { color: var(--color-accent, inherit);",
+        "  border-color: var(--color-accent, currentColor); }",
         // Added to the message: a tick, and its name in the accent.
         "." + CLASS + "-check { display: none; flex: 0 0 auto; font-weight: 700; line-height: 1;",
         "  color: var(--color-accent, currentColor); }",
@@ -325,6 +331,8 @@ window.mcMedia = window.mcMedia || (function () {
         "  white-space: nowrap; text-overflow: ellipsis; }",
         "." + CLASS + "-grid ." + CLASS + "-detail { display: none; }",
         "." + CLASS + "-grid ." + CLASS + "-again { position: absolute; top: 6px; left: 6px; padding: 2px 6px;",
+        "  font-size: 11px; color: #fff; background: rgba(0,0,0,.6); border-color: rgba(255,255,255,.35); }",
+        "." + CLASS + "-grid ." + CLASS + "-info { position: absolute; bottom: 26px; left: 6px; padding: 2px 6px;",
         "  font-size: 11px; color: #fff; background: rgba(0,0,0,.6); border-color: rgba(255,255,255,.35); }",
         "." + CLASS + "-grid ." + CLASS + "-check { position: absolute; top: 6px; right: 6px; width: 20px;",
         "  height: 20px; border-radius: 50%; font-size: 12px; color: #fff;",
@@ -411,14 +419,17 @@ window.mcMedia = window.mcMedia || (function () {
     }
 
     /** Every picture and video `text` names, as the server reads a name
-     *  (mc_llm_media.REFERENCE): `[{name, again, start, end}]`. */
+     *  (mc_llm_media.REFERENCE): `[{name, again, info, start, end}]` -- `info` for
+     *  `@image.3.info`, which sends its settings and not the picture. */
     function named(text) {
         const value = String(text || "");
         const pattern = new RegExp(NAMED.source, "gi");
         const found = [];
         let match = pattern.exec(value);
         while (match) {
-            found.push({name: match[2].toLowerCase() + "." + Number(match[3]), again: !!match[4],
+            const tail = String(match[4] || "").toLowerCase();
+            found.push({name: match[2].toLowerCase() + "." + Number(match[3]),
+                        again: tail === ".again", info: tail === ".info",
                         start: match.index + match[1].length, end: match.index + match[0].length});
             match = pattern.exec(value);
         }
@@ -730,6 +741,16 @@ window.mcMedia = window.mcMedia || (function () {
             again.setAttribute("data-again", "");
             row.appendChild(again);
         }
+        // Its settings alone, the picture or video itself not sent: `@image.3.info`.
+        const info = make(doc, "button", CLASS + "-info", "Info");
+        info.type = "button";
+        info.title = item.kind === "video"
+            ? "Send the prompt and settings this video was made with, not the video"
+            : "Send the prompt and settings this picture was made with, not the picture";
+        info.setAttribute("aria-label", "Info: its prompt and settings");
+        info.setAttribute("aria-pressed", "false");
+        info.setAttribute("data-info", "");
+        row.appendChild(info);
         const check = make(doc, "span", CLASS + "-check", "\u2713");
         check.setAttribute("aria-hidden", "true");
         row.appendChild(check);
@@ -741,12 +762,19 @@ window.mcMedia = window.mcMedia || (function () {
     List.prototype.mark = function () {
         const scroller = this.scroller;
         if (!scroller) return;
-        const added = new Set(named(this.box.value).map((one) => one.name));
+        const names = named(this.box.value);
+        const added = new Set(names.filter((one) => !one.info).map((one) => one.name));
+        const infos = new Set(names.filter((one) => one.info).map((one) => one.name));
         Array.prototype.forEach.call(scroller.querySelectorAll("." + CLASS + "-row"), (row) => {
             const at = Number(row.getAttribute("data-at"));
             const item = this.rows[at];
             const on = item && added.has(item.name) ? "true" : "false";
             if (row.getAttribute("aria-selected") !== on) row.setAttribute("aria-selected", on);
+            const button = row.querySelector("[data-info]");
+            const pressed = item && infos.has(item.name) ? "true" : "false";
+            if (button && button.getAttribute("aria-pressed") !== pressed) {
+                button.setAttribute("aria-pressed", pressed);
+            }
             row.classList.toggle(CLASS + "-active", at === this.index);
         });
     };
@@ -883,6 +911,10 @@ window.mcMedia = window.mcMedia || (function () {
             this.again(at);
             return;
         }
+        if (target.closest("[data-info]")) {
+            this.info(at);
+            return;
+        }
         const item = this.rows[at];
         if (!item) return;
         // A second press on one already added takes it back out.
@@ -897,7 +929,7 @@ window.mcMedia = window.mcMedia || (function () {
     };
 
     List.prototype.isAdded = function (item) {
-        return named(this.box.value).some((one) => one.name === item.name);
+        return named(this.box.value).some((one) => one.name === item.name && !one.info);
     };
 
     /** Put the chosen name in the box -- in place of the word the list was
@@ -916,24 +948,25 @@ window.mcMedia = window.mcMedia || (function () {
         const end = word ? word.end : caret;
         const after = value.slice(end);
         const spaced = /^\s/.test(after);
-        const name = "@" + item.name + (again ? ".again" : "") + (spaced ? "" : " ");
+        const tail = again === "info" ? ".info" : (again ? ".again" : "");
+        const name = "@" + item.name + tail + (spaced ? "" : " ");
         this.index = at;
         // After the space that follows the name: a caret right after it would be
         // a word being typed again.
         this.write(value.slice(0, start) + name + after, start + name.length + (spaced ? 1 : 0));
         if (typeof this.options.chosen === "function") {
-            try { this.options.chosen(item, !!again); } catch (error) { /* fine */ }
+            try { this.options.chosen(item, again === true); } catch (error) { /* fine */ }
         }
     };
 
     /** Take a chosen name back out of the box, with the space after it: where it
      *  is last before the caret, else where it is first after it. */
-    List.prototype.remove = function (at) {
+    List.prototype.remove = function (at, info) {
         const item = this.rows[at];
         if (!item) return;
         const value = String(this.box.value || "");
         const caret = Math.min(this.held ? this.held.caret : caretOf(this.box), value.length);
-        const places = named(value).filter((one) => one.name === item.name);
+        const places = named(value).filter((one) => one.name === item.name && !!one.info === !!info);
         if (!places.length) return;
         const before = places.filter((one) => one.end <= caret);
         const place = before.length ? before[before.length - 1] : places[0];
@@ -949,7 +982,7 @@ window.mcMedia = window.mcMedia || (function () {
         const item = this.rows[at];
         if (!item) return;
         const value = String(this.box.value || "");
-        const places = named(value).filter((one) => one.name === item.name);
+        const places = named(value).filter((one) => one.name === item.name && !one.info);
         if (!places.length) {
             this.add(at, true);
             return;
@@ -967,6 +1000,18 @@ window.mcMedia = window.mcMedia || (function () {
         if (typeof this.options.chosen === "function") {
             try { this.options.chosen(item, true); } catch (error) { /* fine */ }
         }
+    };
+
+    /** Info: its settings named -- `@image.3.info` -- or, named so already, taken
+     *  back out. The picture or video itself is not sent for it. */
+    List.prototype.info = function (at) {
+        const item = this.rows[at];
+        if (!item) return;
+        if (named(this.box.value).some((one) => one.name === item.name && one.info)) {
+            this.remove(at, true);
+            return;
+        }
+        this.add(at, "info");
     };
 
     /** The box given what the list chose, said to whoever reads it as a key
