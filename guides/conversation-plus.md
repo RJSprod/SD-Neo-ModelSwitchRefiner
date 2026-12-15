@@ -298,7 +298,10 @@ Each macro that runs is a card under the reply.
 - `@deepvision.check` looks for what went wrong in a made picture: hands, faces,
   words.
 - `@deepvision.layout` writes a BBox layout and a prompt that match the picture.
-  It does not run a macro.
+  On its own it runs no macro.
+- Name a macro with it, and BBox on, and the layout is that macro's prompt.
+  Ask for the arrangement of one picture and the character of another:
+  `@deepvision.layout @krea.scene the layout of image 1 with the knight of image 2`.
 - It looks at the picture you attached, the `@image.3` you name, or else the newest.
 - You don't see what it looked at. What it found is added to that picture's note.
 - An NVIDIA card allows 4 looks a message, the Intel GPU 2, the processor 1.

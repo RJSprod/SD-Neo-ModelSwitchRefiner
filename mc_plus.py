@@ -1086,7 +1086,8 @@ def _settings_kept(record, settings) -> tuple:
 
 
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
-           said: list | None = None, extra=(), cut: bool = False) -> tuple:
+           said: list | None = None, extra=(), cut: bool = False,
+           drafted: str = "") -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
 
     Added on 2026-12-09, when a reply to a message naming a macro called nothing the
@@ -1167,6 +1168,7 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     found = calls(text)
     called = {call["name"] for call in found}
     added = 0
+    drafted_names = set()
     wanted = [(name, "your message named") for name in mentioned or ()]
     if pinned:
         wanted.append((pinned, "the thread pins"))
@@ -1190,15 +1192,26 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
             # Every picture your message carries, in the order attached; the run hands
             # the macro's model as many of them as it reads.
             inputs["picture"] = " ".join(refs)
-        text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else words, inputs, fixed)
+        # ``drafted``: what the reply itself wrote for it -- the layout
+        # ``@deepvision.layout`` asked for -- which runs as written, not your words
+        # (2026-12-15: a layout of one picture with the character of another ran from
+        # the words of the message instead).
+        own = drafted if drafted and not fixed else ""
+        text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else (own or words),
+                                                inputs, fixed)
         called.add(record["name"])
         added += 1
+        if own:
+            drafted_names.add(record["name"])
         notes.append(f"the reply did not call @{logged(record['name'])}, which {why}; "
                      + ("it was called with its fixed prompt" if fixed
+                        else "it was called with the layout the reply wrote" if own
                         else "it was called with your words as its draft"))
     found = calls(text)
     for call in found[len(found) - added:] if added else ():
         call["added"] = True
+        if call["name"] in drafted_names:
+            call["drafted"] = True
     for index, dropped in refused.items():
         if index < len(found):
             found[index]["refused"] = dropped

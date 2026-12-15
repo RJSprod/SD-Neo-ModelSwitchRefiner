@@ -8839,6 +8839,18 @@ minutes at most, then replaces the request's messages with `saved=False`; `_keep
 grows the notes once the reply is saved. `deepvision` is reserved (`mc_plus.RESERVED`,
 `mc_plus_macros.RESERVED`); Conversation+'s @ list offers it and its tools.
 
+`.layout` with a macro (2026-12-15: "take the layout of image one, and create a BBOX layout with
+character from image 2"; the macro your message named had run from your words): the answer's
+instruction names the macro and asks for its call with the layout alone as its prompt
+(`answer_words(recipe, macro)`, the macro from `ops._layout_macro` -- the first your message
+names, else the pin, that takes a layout in a thread whose BBox is on), keeping from each
+picture what the message asks for. A reply that writes the layout and no call has the layout
+run all the same: `ops._reply_layout` reads it (`mc_plus_layout.read`) and hands it to
+`mc_plus.settle` as `drafted`, which calls the named macro with it marked `drafted`, and
+`mc_plus_jobs.create` runs a drafted call as written, its card saying *ran from the layout
+the reply wrote* (with BBox off, the reply's prompt without its JSON, *ran from the prompt
+the reply wrote*). `Record.recipe` says which recipe a message's look was.
+
 Not built: `.text` (reading words), `.measure`, a video's `frame` from a WanGP output (only a
 clip you attached), and the plain threads' @ list offering `@deepvision` (typing it works).
 

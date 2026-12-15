@@ -515,15 +515,25 @@ def look_turn(look: Look, last: bool, recipe: str = "") -> dict:
     return {"role": "user", "content": parts}
 
 
-def answer_words(recipe: str) -> str:
-    """What the model is asked to do once it has looked."""
+def answer_words(recipe: str, macro: str = "") -> str:
+    """What the model is asked to do once it has looked. ``macro``: the macro the
+    message names, which a layout is for -- the layout is its prompt (2026-12-15: "take
+    the layout of image one, and create a BBOX layout with character from image 2")."""
     if recipe == LAYOUT:
         import mc_plus_layout
 
+        asked = ("Follow the message: keep from each picture what it asks for -- the "
+                 "arrangement of one, the subject of another -- and describe in each box "
+                 "what the message wants there. ")
+        if macro:
+            return ("[Deep vision] Now write a layout for the picture the message asks for. "
+                    + asked + f"Write it as one line of JSON: {mc_plus_layout.SHAPE}\n"
+                    f"{mc_plus_layout.BOXES}\nThen call @{macro} with that JSON alone as "
+                    f'its prompt: <macro name="{macro}">{{...the layout...}}</macro>')
         return ("[Deep vision] Now write a layout of the picture you looked at, and a prompt "
-                "that would make a picture laid out the same way. First the layout, one line "
-                f"of JSON: {mc_plus_layout.SHAPE}\n{mc_plus_layout.BOXES}\nThen the prompt, "
-                "in plain words. Do not call a macro.")
+                "that would make a picture laid out the same way. " + asked + "First the "
+                f"layout, one line of JSON: {mc_plus_layout.SHAPE}\n{mc_plus_layout.BOXES}\n"
+                "Then the prompt, in plain words. Do not call a macro.")
     if recipe == CHECK:
         return ("[Deep vision] Now answer the message above: say what went wrong in the "
                 "picture and where, plainly, most serious first, or that nothing did.")
@@ -536,6 +546,8 @@ class Record:
     findings: list = field(default_factory=list)
     """``(record, word, tool, text)`` each."""
     looks: int = 0
+    recipe: str = ""
+    """The recipe asked for (:data:`CHECK`, :data:`LAYOUT`), or ``""``."""
 
 
 def keep(record: Record | None, character: str, digest: str) -> int:
@@ -565,12 +577,12 @@ def _with_question(content, question: str):
 
 
 def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int = 1,
-           stopped=lambda: False) -> tuple:
+           stopped=lambda: False, macro: str = "") -> tuple:
     """Run the looks: ``ask(messages, fields) -> (answer, failure)`` asks the model,
     ``status(words)`` says what it is doing. Answers ``(messages, record)``: the wire
     the reply is written on, the looks in it, and what was found. Never raises."""
     recipe = forced if forced in RECIPES else ""
-    record = Record()
+    record = Record(recipe=recipe)
     messages = [dict(message) for message in wire]
     last = len(messages) - 1
     while last >= 0 and messages[last].get("role") != "user":
@@ -634,10 +646,10 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
                 record.findings.append(previous + (plan["saw"],))
     if record.looks:
         messages[-1] = dict(messages[-1], content=_with_question(
-            messages[-1].get("content"), answer_words(recipe)))
+            messages[-1].get("content"), answer_words(recipe, macro)))
     elif recipe == LAYOUT:
         messages[last] = dict(messages[last], content=_with_question(
-            messages[last].get("content"), answer_words(recipe)))
+            messages[last].get("content"), answer_words(recipe, macro)))
     logger.info("Model Chain: deep vision — %d look(s), %d finding(s)", record.looks,
                 len(record.findings))
     return messages, record

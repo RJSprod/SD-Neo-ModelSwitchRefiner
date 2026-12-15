@@ -948,7 +948,13 @@ or, when there is none:
 - The tools: `zoom` enlarges a box of one picture; `scan` cuts the whole picture into parts and shows each in full detail; `compare` shows two pictures, or the same box of each, side by side; `colors` measures the colours of a picture or a box and names them; `frame` takes one frame of a video at a time in it. A box is four whole numbers from 0 to 1000.
 - How it chooses: before each look, the model answers in a fixed JSON form what it saw in the last look and what to do next, and may answer instead. It looks at the picture as you attached it, never the copy it was shown.
 - Naming a tool: `@deepvision.zoom`, `@deepvision.scan`, `@deepvision.compare`, `@deepvision.colors` (or `@deepvision.colours`) and `@deepvision.frame` offer that tool alone.
-- Recipes: `@deepvision.check` starts with a scan and looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` starts with a scan and ends with a BBox layout of the picture and a prompt for it, and calls no macro.
+- Recipes: `@deepvision.check` starts with a scan and looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` starts with a scan and ends with a BBox layout and a prompt for it, keeping from each picture what your message asks for: the arrangement of one, the character of another. On its own it calls no macro. When your message also names a macro that takes a layout, and the thread's **BBox** is on, the layout is that macro's prompt: the reply calls it with the layout, or, if it does not, the macro runs the layout the reply wrote, as written. Its card then says:
+
+> The reply did not call it, so it ran from the layout the reply wrote.
+
+With **BBox** off, a named macro the reply did not call runs the prompt the reply wrote, and its card says:
+
+> The reply did not call it, so it ran from the prompt the reply wrote.
 - How many looks: 4 a message on an NVIDIA card, 2 on the Intel GPU, 1 on the processor. Four minutes at most; then the reply is written with what it has.
 - What you see: nothing of what it looked at. The status line says what it is doing:
 

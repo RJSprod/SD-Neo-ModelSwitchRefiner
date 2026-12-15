@@ -2756,7 +2756,9 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
 
         messages, record = deep.rounds(wire, choices, wanted["tool"], ask, status=status,
                                        left=deep.budget(), stopped=lambda: _stopping(operation)
-                                       or time.monotonic() >= deadline)
+                                       or time.monotonic() >= deadline,
+                                       macro=_layout_macro(operation, plan)
+                                       if wanted["tool"] == deep.LAYOUT else "")
         operation.deep_vision = record
         if record.looks or wanted["tool"] == deep.LAYOUT:
             operation.request = dataclasses.replace(request, messages=messages + tail,
@@ -2765,6 +2767,72 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
     except Exception:
         logger.warning("Model Chain: deep vision could not look closer; the reply is written "
                        "without it", exc_info=True)
+
+
+def _layout_macro(operation: Operation, plan: dict) -> str:
+    """The macro ``@deepvision.layout``'s layout is written for: the first your message
+    names, else the thread's pin, that the thread's BBox writes layouts for; ``""`` when
+    there is none (the layout is then a reply of its own, no call)."""
+    plus = plan.get("plus") or {}
+    if not plus.get("plus") or not plus.get("bbox"):
+        return ""
+    try:
+        import mc_plus
+        import mc_plus_layout
+
+        every = _catalog_with_objects(operation.key)
+        for name in list(plus.get("mentioned") or ()) + [plus.get("pinned") or ""]:
+            record = mc_plus.resolve(name, every) if name else None
+            if record is not None and mc_plus_layout.takes_layout(record):
+                return record["name"]
+    except Exception:
+        logger.debug("Model Chain: deep vision — the macro its layout is for could not be "
+                     "read", exc_info=True)
+    return ""
+
+
+def _catalog_with_objects(key) -> list:
+    """Every macro of yours and the thread's macros of objects."""
+    import mc_plus_macros
+
+    return mc_plus_macros.catalog() + [record for record in _object_macros(key) or ()
+                                       if isinstance(record, dict)]
+
+
+def _reply_layout(operation: Operation, plan: dict, whole: str) -> str:
+    """What a macro your message named runs when the reply did not call it, in a message
+    that asked ``@deepvision.layout``: the layout the reply wrote, one line of JSON, in a
+    thread whose BBox is on; else the prompt the reply wrote, its layout taken out; ``""``
+    in any other message (your words are then the draft, as before)."""
+    record = getattr(operation, "deep_vision", None)
+    try:
+        import mc_llm_deep_vision as deep
+        import mc_plus_layout
+    except Exception:
+        return ""
+    if record is None or getattr(record, "recipe", "") != deep.LAYOUT:
+        return ""
+    import re
+
+    layout = mc_plus_layout.read(whole)
+    if layout is None:
+        return ""
+    if (plan.get("plus") or {}).get("bbox"):
+        kept = {"caption": layout["caption"], "items": layout["items"]}
+        if layout.get("background"):
+            kept["background"] = layout["background"]
+        return json.dumps(kept, ensure_ascii=False)
+    start = whole.find("{")
+    words = whole
+    if start >= 0:
+        depth = 0
+        for at in range(start, len(whole)):
+            depth += {"{": 1, "}": -1}.get(whole[at], 0)
+            if depth == 0:
+                words = (whole[:start] + whole[at + 1:])
+                break
+    words = re.sub(r"```(?:json)?\s*```", "", words).strip()
+    return words
 
 
 DEEP_LIMIT_SECONDS = 240.0
@@ -3101,7 +3169,8 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                                                words=plus.get("words") or "",
                                                picture=plus.get("picture") or "",
                                                said=said, extra=_object_macros(operation.key),
-                                               cut=cut)
+                                               cut=cut,
+                                               drafted=_reply_layout(operation, plan, whole))
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
         if not found:

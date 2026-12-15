@@ -3826,7 +3826,10 @@ pictures, **colors** measured in a box, or a **frame** of a video, each made her
 picture as you attached it and shown to it in full detail -- 4 looks a message on an NVIDIA
 card, 2 on the Intel GPU, 1 on the processor, four minutes at most. `@deepvision.zoom` and
 the rest offer one tool; `@deepvision.check` looks for what went wrong in a made picture and
-`@deepvision.layout` ends with a BBox layout and a prompt. You never see the looks, and the
+`@deepvision.layout` ends with a BBox layout and a prompt, keeping from each picture what your
+message asks for -- the arrangement of one, the character of another; with a macro named that
+takes a layout and BBox on, that layout is the macro's prompt and runs as written (the reply
+calls it with the layout, or the macro runs the layout the reply wrote). You never see the looks, and the
 reply's slot is not saved with them; what it saw is kept in the picture's note, and every
 later prompt has it in the message that asked. The status line says *Deep vision: zooming
 in…* and the like.
