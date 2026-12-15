@@ -182,20 +182,54 @@ def state(key) -> dict:
 
 
 FORGE_TARGETS = ("txt2img", "img2img")
+# mc_plus_macros.WANGP and .FIXED, written here as mc_plus_macros imports this module.
+WANGP_TARGET = "wangp"
+FIXED_PROMPT = "fixed"
 
 
 def batch_for(key, record) -> dict | None:
     """``{size, count}`` a job of ``record``'s makes in ``key``'s thread: the thread's
-    Batch size and count for a Forge macro -- every one makes pictures -- and None for
-    WanGP's, whose videos are one a job."""
-    if not isinstance(record, dict) or record.get("target") not in FORGE_TARGETS:
+    Batch size and count for a Forge macro -- every one makes pictures. A WanGP macro
+    makes one video a run, so its size is always 1, and its count is the thread's where
+    the model writes its prompt -- that many runs, each after the first re-rolled
+    (2026-12-14: "batch count greater than one should work as defined and re roll with
+    new prompt"); a fixed prompt has nothing to re-roll, and runs once. What was asked
+    for and not done is said on its card (:func:`batch_note`). None for no macro."""
+    if not isinstance(record, dict):
+        return None
+    target = record.get("target")
+    if target not in FORGE_TARGETS and target != WANGP_TARGET:
         return None
     try:
         settings = state(key)
     except Exception:
         logger.debug("Model Chain: could not read a thread's batch", exc_info=True)
         return {"size": 1, "count": 1}
+    if target == WANGP_TARGET:
+        fixed = (record.get("prompt") or {}).get("mode") == FIXED_PROMPT
+        return {"size": 1, "count": 1 if fixed else settings["batch_count"]}
     return {"size": settings["batch_size"], "count": settings["batch_count"]}
+
+
+def batch_note(key, record) -> str:
+    """What a WanGP macro's card says of the thread's Batch it could not do, or ``""``:
+    a Batch size above 1 -- WanGP makes one video a run -- and a Batch count above 1 on a
+    macro whose prompt is fixed. Said, never refused (2026-12-14: "make size always map
+    to 1 with a graceful message in the status area")."""
+    if not isinstance(record, dict) or record.get("target") != WANGP_TARGET:
+        return ""
+    try:
+        settings = state(key)
+    except Exception:
+        return ""
+    said = []
+    if int(settings.get("batch_size") or 1) > 1:
+        said.append(f"WanGP makes one video a run, so Batch size {settings['batch_size']} "
+                    "ran as 1; Batch count makes more.")
+    if (int(settings.get("batch_count") or 1) > 1
+            and (record.get("prompt") or {}).get("mode") == FIXED_PROMPT):
+        said.append("Its prompt is fixed, so Batch count has nothing to re-roll: one video.")
+    return " ".join(said)
 
 
 def threads_of(character) -> list:

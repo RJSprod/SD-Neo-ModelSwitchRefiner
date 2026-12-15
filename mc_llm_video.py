@@ -72,6 +72,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import math
 import secrets
 import shutil
@@ -696,14 +697,41 @@ def reset() -> None:
 # --------------------------------------------------------------------------- #
 
 
+def open_to_read(path):
+    """``av.open`` for reading a video, whatever its metadata holds.
+
+    PyAV decodes every metadata value of a file as UTF-8 when it opens it, and
+    raises at the first that is not. WanGP with *Embed Source Images* on writes
+    the pictures a video was made from into an MP4's metadata as their own bytes
+    (its ``EMBEDDED_IMAGES`` tag, a PNG's first byte 0x89), so every such video
+    was refused as one "this machine cannot read" (2026-12-14). A value that is
+    not text is read with the bad bytes replaced; nothing read here uses it."""
+    import av
+
+    return av.open(str(path), metadata_errors="replace")
+
+
+def why(error) -> str:
+    """What a failure to read a video says, for the log: its type and its words,
+    with anything quoted in them -- a file's name, a path -- left out."""
+    words = re.sub(r"'[^']*'|\"[^\"]*\"", "'…'", str(error or ""))
+    words = " ".join(words.split())[:200]
+    return f"{type(error).__name__}: {words}" if words else type(error).__name__
+
+
+def _refused_because(error, what: str) -> None:
+    logger.info("Model Chain: LLM conversation — a video %s: %s", what, why(error))
+
+
 def _open(path: Path):
     try:
-        import av
+        import av  # noqa: F401
     except ImportError:
         raise VideoError("Videos need PyAV, which Forge installs; it could not be imported.")
     try:
-        container = av.open(str(path))
-    except Exception:
+        container = open_to_read(path)
+    except Exception as error:
+        _refused_because(error, "could not be opened")
         raise VideoError("That file is not a video this machine can read.")
     if not container.streams.video:
         container.close()
@@ -815,7 +843,7 @@ def first_frame(sheet) -> bytes | None:
     try:
         import av
 
-        with av.open(str(clip)) as container:
+        with open_to_read(clip) as container:
             stream = container.streams.video[0]
             for packet in container.demux(stream):
                 if packet.size:
@@ -847,7 +875,8 @@ def probe(path) -> dict:
             seconds = frames / rate if frames else 0.0
     except VideoError:
         raise
-    except Exception:
+    except Exception as error:
+        _refused_because(error, "could not be read")
         raise VideoError("That file is not a video this machine can read.")
     finally:
         container.close()
@@ -1487,7 +1516,7 @@ def clip_frames(url) -> list:
         import av
 
         data = base64.b64decode(text.split(",", 1)[1], validate=False)
-        with av.open(io.BytesIO(data)) as container:
+        with av.open(io.BytesIO(data), metadata_errors="replace") as container:
             stream = container.streams.video[0]
             packets = [bytes(packet) for packet in container.demux(stream) if packet.size]
     except Exception:

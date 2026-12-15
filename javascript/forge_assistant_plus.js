@@ -4819,9 +4819,11 @@
             const batchNode = make(doc, "span", "batch");
             batchNode.title = "How many pictures a Forge macro makes in this thread: Batch size, made "
                 + "together (more VRAM), times Batch count, made one after another. Where the model "
-                + "writes the prompt, each run after the first re-rolls it. WanGP's videos are one a call.";
+                + "writes the prompt, each run after the first re-rolls it. A WanGP macro makes one "
+                + "video a run: its Batch size is always 1, and Batch count makes more.";
             batchNode.appendChild(make(doc, "span", "", "Batch"));
-            const batchSize = batchSelect(doc, "Batch size: pictures made together");
+            const batchSize = batchSelect(doc, "Batch size: pictures made together (a WanGP macro "
+                + "makes one video a run)");
             const batchCount = batchSelect(doc, "Batch count: runs made one after another, on one "
                 + "card; each after the first re-rolls the prompt the model wrote");
             batchNode.appendChild(batchSize);

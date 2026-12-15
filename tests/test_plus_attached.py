@@ -111,7 +111,8 @@ class TestReadingSettings:
                 return False
 
         tags = {"comment": WANGP}
-        av.open = lambda path: Opened(tags)
+        # metadata_errors: WanGP's embedded source pictures are read past (mc_llm_video).
+        av.open = lambda path, metadata_errors="strict": Opened(tags)
         monkeypatch.setitem(__import__("sys").modules, "av", av)
         assert attached.settings_of_video(tmp_path / "x.mp4") == ("wangp", WANGP)
         tags.clear()

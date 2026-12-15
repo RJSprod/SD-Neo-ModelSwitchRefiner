@@ -79,12 +79,15 @@ class TestTheThreadKeepsIt:
         mc_plus._write(data_)
         assert (mc_plus.state(key)["batch_size"], mc_plus.state(key)["batch_count"]) == (10, 1)
 
-    def test_a_forge_macro_makes_the_threads_batch_and_wangps_one_video(self, key):
+    def test_a_forge_macro_makes_the_threads_batch_and_wangps_one_video_a_run(self, key):
         mc_plus.set_state(key, batch_size=3, batch_count=2)
         assert mc_plus.batch_for(key, macro("krea.cat")) == {"size": 3, "count": 2}
         assert mc_plus.batch_for(key, macro("moss.fix", target="img2img", family="moss", kind="edit")) == \
             {"size": 3, "count": 2}
-        assert mc_plus.batch_for(key, macro("ltx.cat", target="wangp", family="ltx23", kind="video")) is None
+        # A WanGP macro makes one video a run: its size is 1, its count the thread's
+        # (2026-12-14, mc_plus_jobs.count_runs makes the runs).
+        assert mc_plus.batch_for(key, macro("ltx.cat", target="wangp", family="ltx23", kind="video")) == \
+            {"size": 1, "count": 2}
         assert mc_plus.batch_for(key, None) is None
 
 
@@ -122,12 +125,13 @@ class TestTheBar:
 
 
 class TestAJobRecordsIt:
-    def test_a_forge_job_is_made_at_the_threads_batch_and_a_wangp_job_at_none(self, key):
+    def test_a_forge_job_is_made_at_the_threads_batch_and_a_wangp_job_at_one_video_a_run(self, key):
         macro("krea.cat")
         macro("ltx.cat", target="wangp", family="ltx23", kind="video")
         mc_plus.set_state(key, batch_size=4, batch_count=2)
         first, second = made(key, [call("krea.cat"), call("ltx.cat")], named=["krea.cat", "ltx.cat"])
-        assert first["batch"] == {"size": 4, "count": 2} and second["batch"] is None
+        assert first["batch"] == {"size": 4, "count": 2} and second["batch"] == {"size": 1, "count": 2}
+        assert "Batch size 4 ran as 1" in second["note"] and first["note"] == ""
 
     def test_again_runs_at_the_bar_as_it_is_when_it_is_pressed(self, conversation):
         first, second = conversation.ids
