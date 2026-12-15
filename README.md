@@ -5637,11 +5637,24 @@ picture" is the one you meant, and an edit is handed them in that order: on Img2
 the first is the picture edited and the rest go to ImageStitch, on Txt2Img with
 ImageStitch all of them go there -- Forge Neo reads the Img2Img picture and then
 ImageStitch's as one list. A call names several as `picture="@image.3 @image.5"`.
-Krea 2 is handed up to 3, MOSS-Image up to 4, SDXL 1: past that the first ones go,
+Krea 2 is handed up to 3, MOSS-Image and Flux.2 Klein 9B up to 4, SDXL 1: past that the first ones go,
 and the card says which were left out. An edit needs no picture: with none it runs,
 and Forge decides what that makes ("edit models allows input images but should not
 require it, let forge handle") -- it is not handed an older picture you did not name.
 A video from a first frame still needs its frame.
+
+**Flux.2 Klein 9B macros** (2026-12-15: "That model is able to support both text to
+image and reference to image (edit)"). A snapshot of Txt2Img on Klein 9B is a New image,
+with ImageStitch on a Reference to image, and of Img2Img an Image edit; it reads up to 4
+pictures, Black Forest Labs' own limit for Klein. Its pictures are read while Forge's
+Klein reference setting (`klein_do_reference`) is on, as it is unless turned off; a
+snapshot with ImageStitch on and that setting off is refused in a sentence, and the
+setting goes with the macro to every run as Krea 2's and MOSS-Image's do. Its LoRAs are
+the ones Forge's `klein` UI Preset shows, or a base model of "Flux.2 Klein 9B". Klein 4B
+is not a macro's model: it runs none of 9B's LoRAs, and a 4B checkpoint is refused at a
+snapshot. A GGUF build whose header says nothing is known by "klein" and "9b" both in
+its file's name. Creative Mode and Spatial Layout stay Krea 2's, off for Klein's runs
+([docs/28 §68](docs/28-conversation-plus.md)).
 
 **Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
 loaded is the same, and the lora are the same values and strength, there should be no

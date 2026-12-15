@@ -41,9 +41,10 @@ class TestWhatASnapshotCanBe:
         assert macros.kinds_for("wangp") == ("video", "frame_video")
         assert macros.kinds_for("extras") == ()
 
-    def test_the_four_kinds_and_the_six_families(self):
+    def test_the_four_kinds_and_the_seven_families(self):
         assert macros.KINDS == ("image", "edit", "video", "frame_video")
-        assert set(macros.FAMILIES) == {"moss", "krea2", "sdxl", "minimax_h3", "ltx23", "ltx25"}
+        assert set(macros.FAMILIES) == {"moss", "krea2", "sdxl", "klein", "minimax_h3", "ltx23",
+                                        "ltx25"}
         assert macros.NEEDS_PICTURE == ("edit", "frame_video")
         assert macros.MAKES_VIDEO == ("video", "frame_video")
 

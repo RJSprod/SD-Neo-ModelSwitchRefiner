@@ -114,9 +114,9 @@ You have no macros. The banner offers **Macros…**.
 
 | Kind on screen | Made from | Models | Needs a picture |
 |---|---|---|---|
-| New image | Txt2Img | Krea 2, MOSS-Image, SDXL | no |
-| Reference to image | Txt2Img with ImageStitch on | Krea 2, MOSS-Image | no: it takes the pictures it is given |
-| Image edit | Img2Img | Krea 2, MOSS-Image, SDXL | no: it takes the pictures it is given |
+| New image | Txt2Img | Krea 2, MOSS-Image, SDXL, Flux.2 Klein 9B | no |
+| Reference to image | Txt2Img with ImageStitch on | Krea 2, MOSS-Image, Flux.2 Klein 9B | no: it takes the pictures it is given |
+| Image edit | Img2Img | Krea 2, MOSS-Image, SDXL, Flux.2 Klein 9B | no: it takes the pictures it is given |
 | New video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | no |
 | First frame to video | WanGP | MiniMax H3, LTX 2.3, LTX 2.5 | yes: the first frame; a last frame is optional |
 
@@ -125,6 +125,11 @@ You have no macros. The banner offers **Macros…**.
 
 > ImageStitch is on, but SDXL reads no ImageStitch pictures, so the picture would not be used. Turn ImageStitch off and take the snapshot again; an SDXL edit is made on Img2Img.
 
+- Flux.2 Klein 9B makes new pictures and edits, with ImageStitch or on Img2Img. It reads its pictures while its reference setting on the Settings page is on, which it is unless you turned it off. A snapshot with ImageStitch on and that setting off is refused:
+
+> ImageStitch is on, but Flux.2 Klein's reference setting is off on the Settings page, so the picture would not be used. Turn Klein's reference setting back on and take the snapshot again.
+
+- Only Klein 9B is a macro's model: Klein 4B runs none of 9B's LoRAs, and a 4B checkpoint is refused at a snapshot.
 - An SDXL macro is offered the shapes at 1 megapixel only. Creative Mode and Spatial Layout are Krea 2's: a macro of any other model runs with both off, whatever its snapshot held.
 
 ### Several pictures for one edit
@@ -132,7 +137,7 @@ You have no macros. The banner offers **Macros…**.
 - An edit takes every picture your message carries, in the order you attached them: uploads, then held pictures, then the `@image.N` your words name.
 - The model reads them in that order. A message of several marks each with its place, `[picture 1: @image.12] [picture 2: @image.15]`, so "image 1" or "the second picture" is the one you meant.
 - A call names several as `picture="@image.3 @image.5"`. When every picture it names is one of yours, its order is kept: "use the second as the base" works.
-- How many a run is handed: Krea 2 up to 3, MOSS-Image up to 4, SDXL 1. Past that, the first ones in order go, and the card says so:
+- How many a run is handed: Krea 2 up to 3, MOSS-Image and Flux.2 Klein 9B up to 4, SDXL 1. Past that, the first ones in order go, and the card says so:
 
 > It reads <COUNT> <WORD>, so <THESE> went to it and <THOSE> <WORD> left out.
 
@@ -201,7 +206,7 @@ The tab's values did not arrive within 12 seconds. Try again.
 
 Another extension's event on the Generate button answered. Restart Forge and take it again.
 
-> Macros are made of MOSS-Image, Krea 2 or SDXL, and <MODEL> is none of them. Load one of them and take the snapshot again.
+> Macros are made of MOSS-Image, Krea 2, SDXL or Flux.2 Klein 9B, and <MODEL> is none of them. Load one of them and take the snapshot again.
 
 The tab's checkpoint is not Krea 2 or MOSS-Image.
 
@@ -1152,7 +1157,7 @@ For `@object.info`:
 
 > The settings of <NAME> could not be read.
 
-> Macros are made of MOSS-Image, Krea 2 or SDXL, and <NAME> was made with none of them.
+> Macros are made of MOSS-Image, Krea 2, SDXL or Flux.2 Klein 9B, and <NAME> was made with none of them.
 
 > Macros are made of MiniMax H3, LTX 2.3 or LTX 2.5 in WanGP, and <NAME> was made with another model.
 
@@ -1254,7 +1259,7 @@ MIN is -10 and MAX is 10.
 
 WHY says how it was told, such as "its card's Preset is krea", "it is not in the LoRA folders the moss preset shows" or "it is a MOSS-Image LoRA".
 
-> @forge.lora adds a LoRA to a Forge macro, and @<NAME> makes its videos in WanGP: name a Krea 2 or MOSS-Image macro for it.
+> @forge.lora adds a LoRA to a Forge macro, and @<NAME> makes its videos in WanGP: name a Krea 2, MOSS-Image, SDXL or Flux.2 Klein 9B macro for it.
 
 > Name the macro the LoRA is for, such as @krea.photo: this thread has run no Forge macro yet.
 

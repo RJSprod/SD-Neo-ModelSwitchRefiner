@@ -4448,3 +4448,26 @@ phrases. A macro of any family but Krea 2 runs with Creative Mode and Spatial La
 as "another model" use Flux now, and those of an edit refused for want of a picture use a
 first frame to video. Twenty mutations, each failing a test, two once a test was written
 for each.
+
+## 68. Flux.2 Klein 9B macros (2026-12-15)
+
+Asked: "lets add support for flux klien 9b macro. That model is able to support both text
+to image and reference to image (edit)."
+
+`klein` is a fifth Forge family (`mc_plus_macros.KLEIN`, *Flux.2 Klein 9B*), taken from
+`mc_arch`'s `flux2_9b` key at a snapshot (`mc_plus_api.FORGE_FAMILY`) and in a picture's
+settings (`mc_plus_objects.ARCH_FAMILY`; a GGUF by "klein" and "9b" both in its name,
+`FAMILY_WORDS` now asking every word of an entry). Its kinds are Krea 2's: New image on
+Txt2Img, Reference to image with ImageStitch, Image edit on Img2Img. It reads up to 4
+pictures (`PICTURE_LIMITS`), Black Forest Labs' published limit for Klein. Its reference
+setting is Forge Neo's `klein_do_reference` (`mc_plus_forge.REFERENCE_OPTIONS`), on by
+default, kept with the snapshot and handed to every run like the others'; an ImageStitch
+snapshot with it off is refused (`reference_refusal`). Its LoRAs are known by Forge's
+`klein` UI Preset and "Flux.2 Klein 9B" as a base model (`mc_plus_loras`); that preset holds
+4B's LoRAs too, which only a base model naming 4B tells apart. Klein 4B (`flux2_4b`) is not
+a family: none of 9B's LoRAs run on it. Sizes are the three areas MOSS-Image and Krea 2 have,
+on Forge's grid; its guide asks for full sentences, the subject first. Creative Mode and
+Spatial Layout are off for it, as for every family but Krea 2.
+
+Checks: `tests/test_plus_klein.py` (14) and Klein's row in the Creative Mode check of
+`tests/test_plus_forge.py`. Nine mutations, each failing a test.
