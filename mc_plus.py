@@ -80,6 +80,11 @@ GENERIC_TOOLS = ("macro", "run_macro", "call_macro", "use_macro", "macros")
 PROMPT_KEYS = ("prompt", "text", "description", "input")
 REFERENCE = re.compile(r"^@(?:(image)\.(\d{1,4})|(output)\.last|(step)\.(\d{1,2}))$", re.IGNORECASE)
 PICTURE_LABEL = "[@image.{n}]"
+ORDERED_LABEL = "[picture {i}: @image.{n}]"
+"""A message of several pictures numbers each in the order it was attached, so "image 1"
+and "the second image" mean what you said (2026-12-14: "i need the LLM to know about them
+in the order they were attached, so i can refer to them in my message, like "image 1", or
+"the second image")."""
 VIDEO_LABEL = "[@video.{n}]"
 INPUTS = ("picture", "first", "last")
 CALL_WORDS = ("name", "prompt") + INPUTS
@@ -505,6 +510,35 @@ def picture_record(key, number: int) -> str:
     return ""
 
 
+def picture_refs(value) -> list:
+    """The pictures a call's ``picture`` names, in order, each once: one reference, or
+    several separated by spaces or commas (``picture="@image.3 @image.5"``). Empty when
+    any part is no reference."""
+    parts = [part for part in re.split(r"[\s,]+", str(value or "").strip()) if part]
+    if not parts or not all(REFERENCE.match(part) for part in parts):
+        return []
+    found = []
+    for part in parts:
+        if part.lower() not in [each.lower() for each in found]:
+            found.append(part)
+    return found
+
+
+def inputs_of(attributes) -> dict:
+    """A call's pictures: ``picture`` as one reference or several in order (an edit of
+    Krea 2 or MOSS-Image reads more than one), ``first`` and ``last`` one each."""
+    inputs = {}
+    for slot in INPUTS:
+        raw = str((attributes or {}).get(slot) or "").strip()
+        if slot == "picture":
+            refs = picture_refs(raw)
+            if refs:
+                inputs[slot] = " ".join(refs)
+        elif REFERENCE.match(raw):
+            inputs[slot] = raw
+    return inputs
+
+
 def labelled(key, history) -> list:
     """``history`` as the model reads it in a Conversation+ thread: each of your
     messages that holds a picture begins with its number, ``[@image.N]``, and one that
@@ -526,9 +560,14 @@ def labelled(key, history) -> list:
         if record and record in video_numbers:
             label = VIDEO_LABEL.format(n=video_numbers[record])
         elif record and record in numbers:
-            # A message of several pictures names each of them, first to last.
-            label = " ".join(PICTURE_LABEL.format(n=numbers[each])
-                             for each in found if each in numbers)
+            # A message of several pictures names each of them, first to last, with its
+            # place among them.
+            shown_numbers = [numbers[each] for each in found if each in numbers]
+            if len(shown_numbers) > 1:
+                label = " ".join(ORDERED_LABEL.format(i=place, n=number)
+                                 for place, number in enumerate(shown_numbers, 1))
+            else:
+                label = " ".join(PICTURE_LABEL.format(n=number) for number in shown_numbers)
         if label:
             copied = copy.copy(message)
             copied.versions = list(message.versions)
@@ -615,7 +654,7 @@ def mentions(text) -> list:
 def your_words(text) -> str:
     """A message of yours as a macro's draft: its words with the macros it names, the
     LoRAs it adds (``@forge.lora``) and its picture's number taken out."""
-    words = re.sub(r"^\[@image\.\d+\]\s*", "", str(text or "").strip())
+    words = re.sub(r"^(?:\[(?:picture \d{1,2}: )?@image\.\d+\]\s*)+", "", str(text or "").strip())
     if "@forge.lora" in words.lower():
         import mc_plus_loras
 
@@ -902,7 +941,7 @@ def _call(attrs_text, body, span, closed: bool = True) -> dict | None:
     name = attrs.get("name", "").lstrip("@").lower()
     if not name:
         return None
-    inputs = {slot: attrs[slot] for slot in INPUTS if REFERENCE.match(attrs.get(slot, ""))}
+    inputs = inputs_of(attrs)
     form = "macro"
     if attrs.get("prompt") and not (body or "").strip():
         body, form = attrs["prompt"], "prompt"
@@ -1015,8 +1054,7 @@ def _from_tool(body, every) -> dict | None:
     if record is None:
         return None
     prompt = next((str(arguments[key]) for key in PROMPT_KEYS if arguments.get(key)), "")
-    inputs = {slot: str(arguments[slot]).strip() for slot in INPUTS
-              if REFERENCE.match(str(arguments.get(slot) or "").strip())}
+    inputs = inputs_of(arguments)
     # Every other argument is a setting the call changes, as an attribute is (``_call``).
     own = set(PROMPT_KEYS) | set(CALL_WORDS) | {"macro", "function"}
     settings = {}
@@ -1138,15 +1176,20 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
             continue
         fixed = record["prompt"]["mode"] == mc_plus_macros.FIXED
         inputs = {}
-        if record["kind"] in mc_plus_macros.NEEDS_PICTURE:
-            if not picture:
+        refs = picture_refs(picture)
+        if mc_plus_macros.needs_picture(record):
+            if not refs:
                 notes.append(f"the reply did not call @{logged(record['name'])}, which {why}; it "
                              "needs a picture and your message carries none, so nothing ran")
                 if said is not None:
                     said.append(f"Nothing was made: @{record['name']} needs a picture, and "
                                 "your message carries none.")
                 continue
-            inputs["first" if record["kind"] == mc_plus_macros.FRAME_VIDEO else "picture"] = picture
+            inputs["first"] = refs[0]
+        elif record["kind"] == mc_plus_macros.EDIT and refs:
+            # Every picture your message carries, in the order attached; the run hands
+            # the macro's model as many of them as it reads.
+            inputs["picture"] = " ".join(refs)
         text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else words, inputs, fixed)
         called.add(record["name"])
         added += 1
@@ -1183,8 +1226,10 @@ def kind_line(kind: str, records: list, layouts: bool = False) -> str:
     import mc_plus_size
 
     label = mc_plus_macros.KIND_LABELS[kind].lower()
-    if kind in mc_plus_macros.NEEDS_PICTURE:
+    if kind == mc_plus_macros.FRAME_VIDEO:
         label += " (needs a picture)"
+    elif kind == mc_plus_macros.EDIT:
+        label += " (takes pictures, or none)"
     if not records:
         return f"- {label}: none"
     shown = []
@@ -1192,6 +1237,8 @@ def kind_line(kind: str, records: list, layouts: bool = False) -> str:
         words = mc_plus_macros.FAMILIES[record["family"]]
         if record["label"]:
             words += ": " + record["label"]
+        if kind == mc_plus_macros.EDIT and mc_plus_macros.picture_limit(record) > 1:
+            words += f"; reads up to {mc_plus_macros.picture_limit(record)} pictures"
         if record["prompt"]["mode"] == mc_plus_macros.FIXED:
             words += "; fixed prompt"
         elif layouts and mc_plus_layout.takes_layout(record):
@@ -1273,9 +1320,12 @@ def plus_note(key) -> str:
         "macro in your reply, with a prompt written that way. When you choose a macro "
         "yourself, call it with a plain description of what to make as its prompt; you are "
         "then asked for its final prompt, with its guide.",
-        "Pictures in this conversation are marked [@image.N]; @output.last is the newest "
-        "picture a macro made. A macro that changes a picture takes it as "
-        'picture="@image.N"; a video starts from first="@image.N" (and may end at '
+        "Pictures in this conversation are marked [@image.N]; a message of several marks "
+        "each with its place, [picture 1: @image.N], in the order the user attached them, "
+        "so \"image 1\" or \"the second picture\" is that one. @output.last is the newest "
+        "picture a macro made. A macro that changes pictures takes them in order as "
+        'picture="@image.N", or several as picture="@image.3 @image.5", and runs with '
+        "none too; a video starts from first=\"@image.N\" (and may end at "
         'last="@image.N"). Several calls in one reply run in order, and a later call can '
         'use an earlier one\'s picture as picture="@step.1".',
         "The four kinds of request, and the macros for each:",
@@ -1856,7 +1906,7 @@ def read_check(text, catalog=None) -> dict:
         answer["macro"] = resolve(str(data.get("macro") or ""), every)
         answer["prompt"] = str(data.get("prompt") or "").strip()[:6000]
         picture = str(data.get("picture") or "").strip()
-        answer["picture"] = picture if REFERENCE.match(picture) else ""
+        answer["picture"] = " ".join(picture_refs(picture))
     return answer
 
 
@@ -1891,7 +1941,10 @@ def decide(key, history, target_kind: str) -> dict:
     named = mentions(last.text)
     picture = ""
     if getattr(last, "image_path", "") and not _is_video_record(last.image_path):
-        picture = "@image.%d" % number_pictures(key, [last.image_path])[last.image_path]
+        # Every picture the message carries, in the order attached.
+        records = [record for record in _records_of(last) if not _is_video_record(record)]
+        numbers = number_pictures(key, records)
+        picture = " ".join("@image.%d" % numbers[record] for record in records if record in numbers)
     drawn = message_wildcards(last)
     found.update(mentioned=list(named), words=your_words(spoken(last.text, drawn)),
                  picture=picture, wildcards=drawn)
@@ -1930,8 +1983,13 @@ def decide(key, history, target_kind: str) -> dict:
     if all(record["prompt"]["mode"] == mc_plus_macros.FIXED for record in records):
         lines = []
         for record in records:
-            slot = "first" if record["kind"] == mc_plus_macros.FRAME_VIDEO else "picture"
-            given = f' {slot}="{picture}"' if picture and record["kind"] in mc_plus_macros.NEEDS_PICTURE else ""
+            refs = picture_refs(picture)
+            given = ""
+            if refs and mc_plus_macros.needs_picture(record):
+                given = f' first="{refs[0]}"'
+            elif refs and record["kind"] == mc_plus_macros.EDIT:
+                given = f' picture="{" ".join(refs)}"'
+
             lines.append(f'<macro name="{record["name"]}"{given}/>')
         found["canned"] = "\n".join(lines)
         return found

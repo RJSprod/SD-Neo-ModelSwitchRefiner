@@ -1619,7 +1619,7 @@ def _option_value(value, now):
     return str(value)
 
 
-FAMILY_WORDS = (("krea", "krea2"), ("moss", "moss"))
+FAMILY_WORDS = (("krea", "krea2"), ("moss", "moss"), ("sdxl", "sdxl"))
 """A checkpoint's family by a word in its file's name, for a file whose own header cannot
 say (a GGUF): the last of :func:`family_of`'s three ways."""
 
@@ -1631,7 +1631,7 @@ def family_of(info, title: str) -> str | None:
     one loaded, else a word in its file's name. None for any other architecture."""
     import mc_arch
 
-    known = {"krea2", "moss"}
+    known = {"krea2", "moss", "sdxl"}
     filename = str(getattr(info, "filename", "") or "")
     found = getattr(mc_arch.detect_from_file(filename), "key", "") or "unknown"
     if found != "unknown":
@@ -1670,8 +1670,8 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     modules = _modules(raw, item.name)
     family = family_of(info, title)
     if family is None:
-        raise ObjectRefused(f"Macros are made of MOSS-Image or Krea 2, and {_quoted(item.name)} "
-                            "was made with neither.")
+        raise ObjectRefused(f"Macros are made of MOSS-Image, Krea 2 or SDXL, and {_quoted(item.name)} "
+                            "was made with none of them.")
     frozen = forge.frozen_from(tab, params)
     read = forge.read(tab, frozen["values"], frozen["descriptors"])
     missing = missing_loras([lora["name"] for lora in read["loras"]])
@@ -1703,7 +1703,9 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     record = macros.temporary(
         target=tab, family=family, kind=kind, name=_item_macro_name(item), settings=settings,
         label=f"the settings of {item.name}", size=read["size"], loras=read["loras"],
-        sheet=sheet, literals=literals, optional_picture=tab == macros.TXT2IMG,
+        sheet=sheet, literals=literals,
+        # SDXL reads no ImageStitch picture: its Txt2Img settings make pictures of words.
+        optional_picture=tab == macros.TXT2IMG and family != macros.SDXL,
         source=item.name, own_prompt=prompt)
     return record, _forge_about(record, prompt, wildcards, tab)
 

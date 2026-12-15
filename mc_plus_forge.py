@@ -134,6 +134,11 @@ KREA_SWITCHES = ("mc-krea-creative-toggle", "mc-krea-creative-spatial-toggle",
 """The Krea hook's three stages by element id -- Creative Mode, Spatial Layout and Neutralize
 (``scripts/model_chain_krea_creative.py``): off for a run whose prompt is a layout already,
 which any of them would write over."""
+CREATIVE_SWITCHES = KREA_SWITCHES[:2]
+"""Creative Mode and Spatial Layout: Krea 2's alone. The Krea 2 checkpoint guard
+(``mc_creative_krea.checkpoint_objection``) refuses every other recognised model under
+either, so a macro of another family -- MOSS-Image, SDXL -- runs with both off whatever its
+snapshot held. Neutralize is plain text and stays as the snapshot has it."""
 COMMENTS_OPTION = "enable_prompt_comments"
 """Forge's *Remove Comments from Prompts* (``modules/processing_scripts/comments.py``): off for
 a layout's run, whose JSON a ``#`` or ``//`` in a description would cut short."""
@@ -795,7 +800,12 @@ def reference_off(family: str, references: dict) -> bool:
 
 def reference_refusal(family: str, stitch: bool, references: dict) -> str:
     """Why an ImageStitch snapshot of ``family`` would make a picture without looking at
-    the one it is given, in a sentence; ``""`` when it would look at it."""
+    the one it is given, in a sentence; ``""`` when it would look at it. SDXL reads no
+    references at all: its edit is Img2Img's."""
+    if stitch and family == "sdxl":
+        return ("ImageStitch is on, but SDXL reads no ImageStitch pictures, so the picture would "
+                "not be used. Turn ImageStitch off and take the snapshot again; an SDXL edit is "
+                "made on Img2Img.")
     if not stitch or not reference_off(family, references):
         return ""
     if family == "moss":
@@ -1480,10 +1490,12 @@ def _text(value) -> str:
 
 
 def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: list,
-             picture=None, checkpoint: str = "", modules: list | None = None,
+             picture=None, references: list | None = None, checkpoint: str = "",
+             modules: list | None = None,
              options: dict | None = None, changes: dict | None = None,
              sheet: list | None = None, literals: dict | None = None,
-             batch: dict | None = None, layout: bool = False, seed: int | None = None) -> list:
+             batch: dict | None = None, layout: bool = False, seed: int | None = None,
+             family: str = "") -> list:
     """Generate's values for one run: the snapshot's, with the run's own put in.
 
     ``options``: the Settings page's infotext settings the snapshot kept, ``{name:
@@ -1501,8 +1513,14 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     is a layout already (``mc_plus_layout``), so the Krea hook's stages are off for the
     run (:data:`KREA_SWITCHES`). ``seed``: Generate's Seed for the run, the one
     Conversation+ chose (``mc_plus_jobs._seed_for``); a ``seed`` among ``changes`` stands
-    where it is None, and Forge draws one where neither says. Raises :class:`Stale` for a
-    snapshot that does not hold Generate's own values."""
+    where it is None, and Forge draws one where neither says. ``picture`` and
+    ``references``: the pictures a run is handed, in order -- on Txt2Img all of them in
+    ImageStitch's gallery, on Img2Img the first as its picture and the rest in
+    ImageStitch's, switched on for them: Forge Neo reads the Img2Img picture and then
+    ImageStitch's as one list of references, in that order. Raises :class:`Stale` for a
+    snapshot that does not hold Generate's own values. ``family``: the macro's; a macro of
+    any family but Krea 2 runs with Creative Mode and Spatial Layout off
+    (:data:`CREATIVE_SWITCHES`), which the Krea 2 checkpoint guard would refuse it for."""
     if not covers(tab, frozen):
         raise Stale(STALE)
     args, where = laid_out(tab, frozen)
@@ -1557,6 +1575,7 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
         overrides.append(f"VAE/TE: {list(modules)!r}")
     put("override_settings_texts", overrides)
     chosen = -1 if seed is None else int(seed)
+    extra = [each for each in references or () if each is not None]
     for key, value in changes.items():
         if key == "seed":
             if seed is None and isinstance(value, int) and not isinstance(value, bool):
@@ -1572,11 +1591,18 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
             args[at] = chosen
         if layout and descriptor.get("elem_id") in KREA_SWITCHES:
             args[at] = False
+        if family and family != "krea2" and descriptor.get("elem_id") in CREATIVE_SWITCHES:
+            args[at] = False
         if descriptor.get("script") == STITCH_TITLE and tab == "txt2img":
             if descriptor.get("arg") == 0:
                 args[at] = picture is not None
             elif descriptor.get("arg") == 1:
-                args[at] = [(picture, None)] if picture is not None else []
+                args[at] = [(each, None) for each in [picture] + extra] if picture is not None else []
+        elif descriptor.get("script") == STITCH_TITLE and tab == "img2img" and extra:
+            if descriptor.get("arg") == 0:
+                args[at] = True
+            elif descriptor.get("arg") == 1:
+                args[at] = [(each, None) for each in extra]
     if tab == "img2img":
         put("mode", 0)
         put("init_img", picture)

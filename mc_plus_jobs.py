@@ -441,8 +441,8 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     ``named``: the macros the message named or the thread pins -- run at once, their
     prompts final (A, D, E); any other the model chose itself, so its prompt is written
     again with its guide (C), and waits for Run when the thread asks first (B).
-    ``given``: the picture a call that needs one and names none is given -- the newest
-    of yours when the reply was written. A call marked ``added`` is one the reply did
+    ``given``: the picture a video from a frame that names none is given -- the newest
+    of yours when the reply was written; an edit is given no such picture. A call marked ``added`` is one the reply did
     not make for a macro your message named (:func:`mc_plus.settle`): your words are
     its draft, written into its prompt with its guide, and its card says so.
     ``wildcards``: the lines your message's ``@wildcard.NAME`` names drew
@@ -1065,40 +1065,46 @@ def _pictures_before(key, conversation, reply) -> list:
 
 
 def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
-    """An edit's picture is one your message carried: a call that names another -- the
-    newest picture a macro made, an earlier call's, or an ``@image.N`` your message did
-    not carry -- is given your message's first instead, so every edit of one reply edits
-    the picture you gave it, however many it makes (2026-12-14: "only the image i
-    provided in the prompt should be input image for all 3 generations, because I am
-    requested 3 variants for the same input image"). A message with no picture changes
-    nothing: a call then edits what it names, as before."""
+    """An edit's pictures are those your message carried, in the order you attached them:
+    a call that names another -- the newest picture a macro made, an earlier call's, or an
+    ``@image.N`` your message did not carry -- or none is given every picture your message
+    carried instead, so every edit of one reply edits the pictures you gave it, however
+    many it makes (2026-12-14: "only the image i provided in the prompt should be input
+    image for all 3 generations"; "when i attach an image to a message, i need the LLM to
+    know about them in the order they were attached"). A call that names only pictures of
+    yours keeps its own order: "use the second as the base". A message with no picture
+    changes nothing: a call then edits what it names, as before."""
+    import mc_plus
     import mc_plus_macros as macros
 
     if not pictures or job.get("state") == FAILED:
         return
-    if record.get("kind") != macros.EDIT and not record.get("optional_picture"):
+    if not macros.takes_pictures(record):
         return
     inputs = job.get("inputs") or {}
-    named = str(inputs.get("picture") or inputs.get("first") or "").strip()
-    yours = set(pictures)
-    if named.lower() in yours:
+    raw = str(inputs.get("picture") or inputs.get("first") or "").strip()
+    named = mc_plus.picture_refs(raw)
+    yours = {picture.lower() for picture in pictures}
+    if named and all(ref.lower() in yours for ref in named):
         return
     if not named and record.get("optional_picture"):
         # A macro of an object's settings called with no picture makes one of words.
         return
     inputs = {slot: ref for slot, ref in inputs.items() if slot not in ("picture", "first")}
-    inputs["picture"] = pictures[0]
+    inputs["picture"] = " ".join(pictures)
     job["inputs"] = inputs
     if named:
-        logger.info("Model Chain: Conversation+ job for @%s edits %s, the picture your message "
-                    "carried, where its call named %s", _logged(job["macro"]), pictures[0], named)
+        logger.info("Model Chain: Conversation+ job for @%s edits %s, the pictures your message "
+                    "carried, where its call named %s", _logged(job["macro"]), inputs["picture"], raw)
 
 
 def _blocked_by(job: dict) -> str:
     """Why an input of ``job`` from an earlier call cannot be had, or ``""``."""
     import mc_plus
 
-    for ref in (job.get("inputs") or {}).values():
+    refs = [ref for value in (job.get("inputs") or {}).values()
+            for ref in (mc_plus.picture_refs(value) or [str(value)])]
+    for ref in refs:
         match = mc_plus.REFERENCE.match(str(ref))
         if match and match.group(4):
             number = int(match.group(5))
@@ -1267,21 +1273,40 @@ def _work(job: dict) -> None:
 
 
 def _inputs(job: dict, record: dict) -> dict:
-    """The pictures a job is given, loaded: ``picture`` for an edit, ``first`` (and
-    ``last``) for a video from a frame."""
+    """The pictures a job is given, loaded: ``picture`` for an edit -- the first of
+    ``pictures``, every one it is handed in order, at most as many as its model reads
+    (:func:`mc_plus_macros.picture_limit`), the rest left out and said on its card --
+    and ``first`` (and ``last``) for a video from a frame. An edit given no picture runs
+    without one: Forge decides what that makes (2026-12-14: "edit models allows input
+    images but should not require it, let forge handle")."""
+    import mc_plus
     import mc_plus_macros as macros
 
     kind = record["kind"]
     refs = dict(job.get("inputs") or {})
-    wanted = {macros.EDIT: ("picture",), macros.FRAME_VIDEO: ("first", "last")}.get(kind, ())
-    if record.get("optional_picture") and refs.get("picture"):
-        # A Txt2Img macro of an object's settings given a picture: ImageStitch takes it
-        # as a reference (mc_plus_objects); given none, it makes a picture of words.
-        return {"picture": _picture(job, refs["picture"])}
+    if macros.takes_pictures(record):
+        # Only what its call names, or your message carried (_only_your_pictures): an
+        # edit that names none is not handed an older picture of yours.
+        named = mc_plus.picture_refs(refs.get("picture") or refs.get("first") or "")
+        if not named:
+            return {}
+        limit = macros.picture_limit(record)
+        kept, left = named[:limit], named[limit:]
+        if left:
+            noun = "picture" if limit == 1 else "pictures"
+            verb = "was" if len(left) == 1 else "were"
+            said = (f"It reads {limit} {noun}, so {' '.join(kept)} went to it and "
+                    f"{' '.join(left)} {verb} left out.")
+            if said not in str(job.get("note") or ""):
+                _set(job, note=" ".join(part for part in (job.get("note") or "", said) if part))
+            logger.info("Model Chain: Conversation+ job for @%s was handed %d pictures and its "
+                        "model reads %d: the first %d went to it", _logged(job["macro"]),
+                        len(named), limit, limit)
+        loaded = [_picture(job, ref) for ref in kept]
+        return {"picture": loaded[0], "pictures": loaded}
+    wanted = {macros.FRAME_VIDEO: ("first", "last")}.get(kind, ())
     if kind == macros.FRAME_VIDEO and "first" not in refs and refs.get("picture"):
-        refs["first"] = refs["picture"]
-    if kind == macros.EDIT and "picture" not in refs and refs.get("first"):
-        refs["picture"] = refs["first"]
+        refs["first"] = (mc_plus.picture_refs(refs["picture"]) or [refs["picture"]])[0]
     needed = wanted[0] if wanted else ""
     if needed and needed not in refs and job.get("given"):
         refs[needed] = job["given"]
@@ -2070,11 +2095,12 @@ def _run_forge(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
         # the Literal boxes are left empty, or they would stand outside its JSON.
         args = forge.prepared(tab, settings.get("frozen") or {}, prompt=words, size=size,
                               loras=loras, picture=pictures.get("picture"),
+                              references=(pictures.get("pictures") or [])[1:],
                               checkpoint=str(settings.get("checkpoint") or ""),
                               modules=settings.get("modules"), options=settings.get("options"),
                               changes=changes, sheet=record.get("sheet"), seed=seed,
                               literals={"positive": "", "negative": ""} if layout else job.get("literals"),
-                              batch=batch, layout=layout)
+                              batch=batch, layout=layout, family=str(record.get("family") or ""))
         shape = forge.shape_words(tab, args)
         if shape:
             logger.info("Model Chain: Conversation+ macro @%s runs at %s", _logged(record.get("name")),

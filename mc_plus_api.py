@@ -218,7 +218,7 @@ def macro_delete(macro_id: str) -> tuple:
 # ----------------------------------------------------------------- snapshots --
 
 
-FORGE_FAMILY = {"krea2": "krea2", "moss": "moss"}
+FORGE_FAMILY = {"krea2": "krea2", "moss": "moss", "sdxl": "sdxl"}
 """``mc_arch``'s key for a Forge architecture, as a macro's family."""
 
 
@@ -256,7 +256,7 @@ def _shown(hold: dict, preview: str, shown: dict) -> dict:
               "editable": macros.default_ticks(hold.get("sheet") or [])}
     # Its sizes as a saved macro's form shows them (mc_plus_size): what the generator
     # allows, and the recommended ones the model picks from.
-    as_macro = {"target": target, "sheet": hold.get("sheet") or [], "sizes_off": [],
+    as_macro = {"target": target, "family": family, "sheet": hold.get("sheet") or [], "sizes_off": [],
                 "resolutions": hold.get("resolutions"), "name": ""}
     import mc_plus_size
 
@@ -301,8 +301,8 @@ def _forge_hold(tab: str, token: str) -> tuple:
     family = FORGE_FAMILY.get(model["family"])
     if family is None:
         loaded = model["label"] or "the loaded checkpoint"
-        raise Refused(f"Macros are made of MOSS-Image or Krea 2, and {loaded} is neither. Load "
-                      "one of them and take the snapshot again.", 409, "unsupported")
+        raise Refused(f"Macros are made of MOSS-Image, Krea 2 or SDXL, and {loaded} is none of "
+                      "them. Load one of them and take the snapshot again.", 409, "unsupported")
     read = forge.read(tab, found["values"], found["descriptors"])
     # The model's own reference setting: an ImageStitch snapshot whose model would not
     # read its picture is refused here, where the Settings page can still be changed.

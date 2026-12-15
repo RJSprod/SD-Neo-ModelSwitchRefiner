@@ -408,7 +408,8 @@ class TestShown:
         message = [row for row in snapshot(plus)["messages"]
                    if row["role"] == "user"][-1]
         assert message["plus_picture"] == 1 and message["plus_more"] == [2, 3]
-        assert model.last_user().startswith("[@image.1] [@image.2] [@image.3] these")
+        assert model.last_user().startswith(
+            "[picture 1: @image.1] [picture 2: @image.2] [picture 3: @image.3] these")
 
     def test_each_made_picture_brings_its_line_after_the_numbers(self, plus, monkeypatch):
         from test_plus_attach import PROMPT, made_picture
@@ -419,7 +420,8 @@ class TestShown:
         send(plus, "both", "op-1", media=[{"kind": "image", "number": first},
                                           {"kind": "image", "number": second}])
         said = model.last_user()
-        assert said.startswith(f"[@image.{first}] [@image.{second}] [@image.{first} was made")
+        assert said.startswith(f"[picture 1: @image.{first}] [picture 2: @image.{second}] "
+                               f"[@image.{first} was made")
         assert "from this prompt: the first]" in said and f"from this prompt: {PROMPT}]" in said
         assert said.index("the first]") < said.index(PROMPT)
 

@@ -4390,3 +4390,61 @@ Checks: `tests/test_plus_media_once.py`, the Gallery tests in `tests/test_llm_me
 `TestAttachedFromAnotherThread` in `tests/test_plus_attach.py`, and the page's in
 `tests/test_plus_gallery_hold_page.py`, `tests/test_several_pictures_js.py` and
 `tests/test_plus_page.py`.
+
+## 67. Several pictures for one edit; SDXL macros (2026-12-14)
+
+The user: "i want krea2 image edit and moss image edit to support two input images ...
+when i attach an image to a message, i need the LLM to know about them in the order they
+were attached, so i can refer to them in my message, like "image 1", or "the second
+image" ... if attach more than what the macro needs, than take the first in order ...
+also, lets make support for SDXL macros!"; then "lets support up to 3 images for krea
+image edit v2. also a macro should not require the number of images ... its only a
+problem if we send more than the supported limit"; and "edit models allows input images
+but should not require it, let forge handle".
+
+### 67.1 What Forge reads
+
+Forge Neo's Krea 2 and MOSS-Image engines put the Img2Img picture (`ini_latent`) first and
+ImageStitch's (`ref_latents`) after it, one list of references, and set no limit of their
+own. Krea 2 Edit V2's README describes the same order. So the limits are Conversation+'s:
+`mc_plus_macros.PICTURE_LIMITS` -- Krea 2 3, MOSS-Image 4, SDXL 1 -- and
+`picture_limit(record)`, 1 for anything else.
+
+### 67.2 The order
+
+`mc_plus.labelled` marks a message of several pictures `[picture 1: @image.N] ...`
+(`ORDERED_LABEL`); a message of one keeps `[@image.N]`. `mc_llm_media.LABEL` and
+`your_words` read both. A call's `picture` holds one reference or several
+(`picture_refs`, `inputs_of`); `first` and `last` stay one. `decide` hands `settle` every
+picture the message carries, and a named or pinned edit the reply did not call is called
+with all of them; the check's answer may name several. `_only_your_pictures` gives an edit
+every picture your message carried, in order, unless its call names only yours, whose order
+it keeps.
+
+### 67.3 The run
+
+`mc_plus_jobs._inputs` loads at most the limit, first to last, and says on the card what
+was left out ("It reads 3 pictures, so ... were left out."). `mc_plus_forge.prepared` takes
+`references`: on Txt2Img the gallery holds the picture and then them; on Img2Img the picture
+is the input and ImageStitch is switched on with the rest -- left as the snapshot had it
+when there are none. An edit with no picture runs with none (`needs_picture` is a first
+frame to video's alone); the old fallback to the newest picture of an earlier message
+(`given`) is a video's alone now.
+
+### 67.4 SDXL
+
+`SDXL` is a Forge family: recognised by `mc_arch`'s `sdxl` key at a snapshot and in a
+picture's settings (`mc_plus_objects.family_of`, its file's name too), its LoRAs by Forge's
+`xl` UI Preset and "SDXL" in a base model. A snapshot with ImageStitch on is refused
+(`reference_refusal`); a Txt2Img macro of an SDXL picture's settings takes no picture. Its
+sizes are the shapes at 1 megapixel (`mc_plus_size.FAMILY_AREAS`), its guide asks for short
+phrases. A macro of any family but Krea 2 runs with Creative Mode and Spatial Layout off
+(`mc_plus_forge.CREATIVE_SWITCHES`), which the Krea 2 checkpoint guard would refuse it for.
+
+### 67.5 Checks
+
+`tests/test_plus_pictures_in_order.py` (21), `TestSeveralPictures` in
+`tests/test_plus_forge.py` (5) and one in `tests/test_plus_objects.py`; tests that used SDXL
+as "another model" use Flux now, and those of an edit refused for want of a picture use a
+first frame to video. Twenty mutations, each failing a test, two once a test was written
+for each.

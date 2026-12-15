@@ -107,17 +107,28 @@ TARGET_LABELS = {TXT2IMG: "Txt2Img", IMG2IMG: "Img2Img", WANGP: "WanGP"}
 
 MOSS = "moss"
 KREA2 = "krea2"
+SDXL = "sdxl"
 MINIMAX_H3 = "minimax_h3"
 LTX23 = "ltx23"
 LTX25 = "ltx25"
 FAMILIES = {
     MOSS: "MOSS-Image",
     KREA2: "Krea 2",
+    SDXL: "SDXL",
     MINIMAX_H3: "MiniMax H3",
     LTX23: "LTX 2.3",
     LTX25: "LTX 2.5",
 }
-FORGE_FAMILIES = (MOSS, KREA2)
+FORGE_FAMILIES = (MOSS, KREA2, SDXL)
+
+PICTURE_LIMITS = {KREA2: 3, MOSS: 4, SDXL: 1}
+"""The most pictures an edit of each Forge family is handed, first to last: Forge Neo reads
+the Img2Img picture and then ImageStitch's, in that order, as one list of references, and
+Krea 2 (with the Edit V2 LoRAs) is used with up to three, MOSS-Image with up to four
+(2026-12-14: "lets support up to 3 images for krea image edit v2 ... moss edit supports
+four images"). SDXL reads no references: its edit is the Img2Img picture alone. A message
+carrying more hands the first ones, in order; fewer, or none, is Forge's to handle ("edit
+models allows input images but should not require it, let forge handle")."""
 WANGP_FAMILIES = (MINIMAX_H3, LTX23, LTX25)
 
 MODEL_WRITES = "model"
@@ -188,7 +199,8 @@ _GUIDE_TAIL = {
     IMAGE: "Write one prompt for one picture.",
     EDIT: ("This macro changes a picture you are given. Say the change first -- what to "
            "add, take away or alter -- then what must stay as it is. Do not describe the "
-           "whole picture again."),
+           "whole picture again. Given several pictures, call them picture 1, "
+           "picture 2 and so on, in the order they were given."),
     VIDEO: "Write one prompt for one video, on one line.",
     FRAME_VIDEO: ("This macro starts the video from a picture you are given, its first "
                   "frame. Describe what happens from that frame on: the motion, the camera "
@@ -225,6 +237,12 @@ DEFAULT_GUIDES = {
     ),
 }
 DEFAULT_GUIDES[LTX25] = DEFAULT_GUIDES[LTX23]
+DEFAULT_GUIDES[SDXL] = (
+    "SDXL reads short, comma-separated phrases best: the subject first, then what it is "
+    "doing, the setting, the light, the medium or camera, and the style. Put the most "
+    "important words first. Under about 60 words; a (word:1.2) weight is allowed but "
+    "rarely needed."
+)
 
 _lock = threading.RLock()
 _rewrite_failed = False
@@ -240,6 +258,28 @@ def path() -> Path:
     import mc_llm_paths
 
     return mc_llm_paths.data_root() / FILE_NAME
+
+
+def needs_picture(record: dict) -> bool:
+    """Whether a macro cannot run without a picture: a video from a first frame. A Forge
+    edit takes the pictures it is given and runs without one (2026-12-14)."""
+    return (record or {}).get("kind") == FRAME_VIDEO
+
+
+def takes_pictures(record: dict) -> bool:
+    """Whether a macro is handed the pictures a call names: an edit, or a macro of an
+    object's settings made through ImageStitch."""
+    record = record or {}
+    return record.get("kind") == EDIT or bool(record.get("optional_picture"))
+
+
+def picture_limit(record: dict) -> int:
+    """How many pictures a run of ``record`` is handed at most (:data:`PICTURE_LIMITS`): one
+    for any other macro that takes a picture."""
+    record = record or {}
+    if record.get("target") == WANGP:
+        return 1
+    return PICTURE_LIMITS.get(record.get("family"), 1)
 
 
 def default_guide(family: str, kind: str) -> str:
@@ -927,7 +967,8 @@ def public(record: dict) -> dict:
     shown["reference"] = reference_of(record)
     shown["family_label"] = FAMILIES.get(record["family"], "")
     shown["target_label"] = TARGET_LABELS.get(record["target"], "")
-    shown["needs_picture"] = record["kind"] in NEEDS_PICTURE
+    shown["needs_picture"] = needs_picture(record)
+    shown["picture_limit"] = picture_limit(record) if takes_pictures(record) else 0
     shown["makes_video"] = record["kind"] in MAKES_VIDEO
     shown["kinds"] = list(kinds_for(record["target"], record["stitch"]))
     # What its runs put round the prompt: its own literals, or an older macro's boxes.
@@ -1065,7 +1106,7 @@ def fingerprint() -> str:
 
 def suggest_name(family: str, kind: str) -> str:
     """A free name for a new macro of ``family`` and ``kind``."""
-    base = {MOSS: "moss", KREA2: "krea", MINIMAX_H3: "minimax", LTX23: "ltx23",
+    base = {MOSS: "moss", KREA2: "krea", SDXL: "sdxl", MINIMAX_H3: "minimax", LTX23: "ltx23",
             LTX25: "ltx25"}.get(family, "macro")
     base += "." + {IMAGE: "image", EDIT: "edit", VIDEO: "video", FRAME_VIDEO: "animate"}.get(kind, "make")
     taken = {record["name"] for record in catalog()}

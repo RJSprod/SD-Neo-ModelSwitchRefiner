@@ -272,7 +272,8 @@ class TestForgesLoras:
         assert loras.preferred_weight(entry) == 1.25
 
     @pytest.mark.parametrize("version, family", [("krea", "krea2"), ("moss", "moss"),
-                                                 ("xl", "other"), ("Unknown", ""), ("", "")])
+                                                 ("xl", "sdxl"), ("flux", "other"), ("Unknown", ""),
+                                                 ("", "")])
     def test_what_a_lora_is_for_is_its_cards_sd_version_first(self, networks, version, family):
         entry = card(networks, "realism", **{"sd version": version})
         assert loras.family_of(entry, "realism") == family
@@ -283,7 +284,9 @@ class TestForgesLoras:
         entry = networks.add("meta2.safetensors", metadata={"modelspec.architecture": "MOSS-Image"})
         assert loras.family_of(entry, "meta2") == "moss"
         entry = networks.add("meta3.safetensors", metadata={"ss_base_model_version": "sdxl_base_v1-0"})
-        assert loras.family_of(entry, "meta3") == ""
+        assert loras.family_of(entry, "meta3") == "sdxl"
+        entry = networks.add("meta4.safetensors", metadata={"ss_base_model_version": "flux1-dev"})
+        assert loras.family_of(entry, "meta4") == ""
 
     def test_the_card_is_yours_and_comes_before_what_the_file_says(self, networks):
         entry = networks.add("both.safetensors", metadata={"ss_base_model_version": "MOSS Image"})
