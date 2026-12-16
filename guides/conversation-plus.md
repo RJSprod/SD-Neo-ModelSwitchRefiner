@@ -38,12 +38,13 @@ A macro makes one of these:
 
 - Set the tab up first, then take its snapshot: **Snapshot as macro** in the
   Forge Assistant's **⋯** menu, or **Macros…** → **New from** in Conversation+.
-- **Txt2Img** and **Img2Img** macros use Krea 2, MOSS-Image, SDXL or
-  Flux.2 Klein 9B. SDXL reads no ImageStitch pictures: make its edits on Img2Img.
+- **Txt2Img** and **Img2Img** macros use Krea 2, MOSS-Image, SDXL,
+  Flux.2 Klein 9B or Qwen-Image 2.1. SDXL reads no ImageStitch pictures: make its edits on Img2Img.
 - For **reference to image**, turn ImageStitch on in Txt2Img before the
   snapshot. The picture comes from your message. Turn on the model's reference
   setting on the Settings page first (MOSS-Image's Reference Method, Krea 2's
-  Enable Reference). Klein's is on unless you turned it off.
+  Enable Reference). Klein's and Qwen-Image 2.1's are on unless you turned
+  them off.
 - **WanGP** macros use MiniMax H3, LTX 2.3 or LTX 2.5. WanGP must be running,
   with Mini Paint NEO up to date.
 - Use short, clear names. A macro is called by its name: `@krea.portrait`.
@@ -149,7 +150,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - **Pick the macro yourself:** type `@` and choose one: `@krea.portrait a fox`.
 - **A macro with a fixed prompt** runs straight away when you name it.
 - **An edit** takes the pictures your message carries, in the order you
-  attached them. Krea 2 reads up to 3, MOSS-Image and Klein up to 4, SDXL 1.
+  attached them. Krea 2 reads up to 3, MOSS-Image and Klein up to 4, Qwen-Image 2.1 up to
+  10, SDXL 1.
   Attach more,
   and the first ones go; the card says which were left out. With no picture,
   an edit still runs, and Forge decides what that makes.

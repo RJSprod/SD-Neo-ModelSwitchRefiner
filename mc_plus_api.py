@@ -220,7 +220,8 @@ def macro_delete(macro_id: str) -> tuple:
 # ----------------------------------------------------------------- snapshots --
 
 
-FORGE_FAMILY = {"krea2": "krea2", "moss": "moss", "sdxl": "sdxl", "flux2_9b": "klein"}
+FORGE_FAMILY = {"krea2": "krea2", "moss": "moss", "sdxl": "sdxl", "flux2_9b": "klein",
+               "qwen21": "qwen21"}
 """``mc_arch``'s key for a Forge architecture, as a macro's family."""
 
 
@@ -335,7 +336,8 @@ def _forge_hold(tab: str, token: str) -> tuple:
     family = FORGE_FAMILY.get(model["family"])
     if family is None:
         loaded = model["label"] or "the loaded checkpoint"
-        raise Refused(f"Macros are made of MOSS-Image, Krea 2, SDXL or Flux.2 Klein 9B, and {loaded} "
+        raise Refused(f"Macros are made of MOSS-Image, Krea 2, SDXL, Flux.2 Klein 9B or Qwen-Image 2.1, "
+                      f"and {loaded} "
                       "is none of them. Load one of them and take the snapshot again.", 409,
                       "unsupported")
     read = forge.read(tab, found["values"], found["descriptors"])

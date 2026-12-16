@@ -4,6 +4,7 @@ Asked for (2026-12-09): a Conversation+ mode in LLM Studio, on the same local mo
 in which the model can make pictures in Forge and videos in WanGP "by calling macros
 I make" -- a macro made by a **Snapshot** from the Forge Assistant's ⋯ menu on
 Txt2Img, Img2Img or WanGP, of the families MOSS-Image, Krea 2, SDXL, Flux.2 Klein 9B,
+Qwen-Image 2.1,
 MiniMax H3, LTX 2.3 and LTX 2.5, each with a guide to how its model is prompted, most of its settings
 hidden and only its size, its LoRAs and its prompt (written by the model, or fixed)
 to edit; a snapshot of Txt2Img with ImageStitch on is an edit, told apart from one of
@@ -109,6 +110,7 @@ MOSS = "moss"
 KREA2 = "krea2"
 SDXL = "sdxl"
 KLEIN = "klein"
+QWEN21 = "qwen21"
 MINIMAX_H3 = "minimax_h3"
 LTX23 = "ltx23"
 LTX25 = "ltx25"
@@ -117,18 +119,20 @@ FAMILIES = {
     KREA2: "Krea 2",
     SDXL: "SDXL",
     KLEIN: "Flux.2 Klein 9B",
+    QWEN21: "Qwen-Image 2.1",
     MINIMAX_H3: "MiniMax H3",
     LTX23: "LTX 2.3",
     LTX25: "LTX 2.5",
 }
-FORGE_FAMILIES = (MOSS, KREA2, SDXL, KLEIN)
+FORGE_FAMILIES = (MOSS, KREA2, SDXL, KLEIN, QWEN21)
 
-PICTURE_LIMITS = {KREA2: 3, MOSS: 4, SDXL: 1, KLEIN: 4}
+PICTURE_LIMITS = {KREA2: 3, MOSS: 4, SDXL: 1, KLEIN: 4, QWEN21: 10}
 """The most pictures an edit of each Forge family is handed, first to last: Forge Neo reads
 the Img2Img picture and then ImageStitch's, in that order, as one list of references, and
 Krea 2 (with the Edit V2 LoRAs) is used with up to three, MOSS-Image with up to four
 (2026-12-14: "lets support up to 3 images for krea image edit v2 ... moss edit supports
-four images"), Flux.2 Klein 9B with up to four (Black Forest Labs' own limit for Klein). SDXL
+four images"), Flux.2 Klein 9B with up to four (Black Forest Labs' own limit for Klein), Qwen-Image 2.1
+with up to ten (the Qwen team's own limit). SDXL
 reads no references: its edit is the Img2Img picture alone. A message
 carrying more hands the first ones, in order; fewer, or none, is Forge's to handle ("edit
 models allows input images but should not require it, let forge handle")."""
@@ -1076,7 +1080,7 @@ def fingerprint() -> str:
 
 def suggest_name(family: str, kind: str) -> str:
     """A free name for a new macro of ``family`` and ``kind``."""
-    base = {MOSS: "moss", KREA2: "krea", SDXL: "sdxl", KLEIN: "klein", MINIMAX_H3: "minimax",
+    base = {MOSS: "moss", KREA2: "krea", SDXL: "sdxl", KLEIN: "klein", QWEN21: "qwen", MINIMAX_H3: "minimax",
             LTX23: "ltx23", LTX25: "ltx25"}.get(family, "macro")
     base += "." + {IMAGE: "image", EDIT: "edit", VIDEO: "video", FRAME_VIDEO: "animate"}.get(kind, "make")
     taken = {record["name"] for record in catalog()}
@@ -1245,7 +1249,8 @@ def create(*, target: str, family: str, kind: str, name: str, settings: dict, la
     if target not in TARGETS:
         raise Refused("A macro is made on Txt2Img, Img2Img or WanGP.")
     if family not in FAMILIES:
-        raise Refused("Macros are made for MOSS-Image, Krea 2, SDXL, Flux.2 Klein 9B, MiniMax H3, LTX 2.3 or LTX 2.5.")
+        raise Refused("Macros are made for MOSS-Image, Krea 2, SDXL, Flux.2 Klein 9B, Qwen-Image 2.1, "
+                      "MiniMax H3, LTX 2.3 or LTX 2.5.")
     if family in FORGE_FAMILIES and target == WANGP or family in WANGP_FAMILIES and target != WANGP:
         raise Refused("That model does not run there.")
     stitch = bool(stitch) and target == TXT2IMG

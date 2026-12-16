@@ -1620,12 +1620,15 @@ def _option_value(value, now):
 
 
 FAMILY_WORDS = ((("krea",), "krea2"), (("moss",), "moss"), (("sdxl",), "sdxl"),
-                (("klein", "9b"), "klein"))
+                (("klein", "9b"), "klein"), (("qwen", "21"), "qwen21"))
 """A checkpoint's family by a word in its file's name, for a file whose own header cannot
 say (a GGUF): the last of :func:`family_of`'s three ways. Every word must be in the name:
-a Klein checkpoint is a macro's only when it says 9B, since a 4B one runs no 9B LoRA."""
+a Klein checkpoint is a macro's only when it says 9B, since a 4B one runs no 9B LoRA, and a
+Qwen-Image one only when it says 2.1, since the 20B Qwen-Image before it is another model. The
+words are looked for in the name with every mark taken out, so "Qwen-Image-2.1" says "21"."""
 
-ARCH_FAMILY = {"krea2": "krea2", "moss": "moss", "sdxl": "sdxl", "flux2_9b": "klein"}
+ARCH_FAMILY = {"krea2": "krea2", "moss": "moss", "sdxl": "sdxl", "flux2_9b": "klein",
+               "qwen21": "qwen21"}
 """``mc_arch``'s key for each architecture macros are made of, as the macro family."""
 
 
@@ -1653,7 +1656,7 @@ def family_of(info, title: str) -> str | None:
             found = ""
         if found and found != "unknown":
             return ARCH_FAMILY.get(found)
-    named = os.path.basename(filename or title).lower()
+    named = re.sub(r"[^a-z0-9]", "", os.path.basename(filename or title).lower())
     for words, family in FAMILY_WORDS:
         if all(word in named for word in words):
             return family
@@ -1674,7 +1677,8 @@ def _forge_macro(item: Item, text: str, params: dict, raw: dict) -> tuple:
     modules = _modules(raw, item.name)
     family = family_of(info, title)
     if family is None:
-        raise ObjectRefused(f"Macros are made of MOSS-Image, Krea 2, SDXL or Flux.2 Klein 9B, and "
+        raise ObjectRefused(f"Macros are made of MOSS-Image, Krea 2, SDXL, Flux.2 Klein 9B or "
+                            f"Qwen-Image 2.1, and "
                             f"{_quoted(item.name)} was made with none of them.")
     frozen = forge.frozen_from(tab, params)
     read = forge.read(tab, frozen["values"], frozen["descriptors"])
