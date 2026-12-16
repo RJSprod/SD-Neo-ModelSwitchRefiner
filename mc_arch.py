@@ -200,6 +200,17 @@ _ARCHITECTURES: tuple[Architecture, ...] = (
         "qwen", "Qwen-Image", 16, 1.0,
         reference_support=REF_EXPERIMENTAL, reference_flag="edit",
     ),
+    # Qwen-Image 2.1, Forge Neo's own since 2026-10-07 (backend/diffusion_engine/
+    # qwen21.py): a 16x VAE under a DiT that reads its latents unpatched -> 16, and
+    # Forge's preset samples it at CFG 1. Editing is "[Qwen 2.1] Enable Reference",
+    # on by default, and a deliberate mode: on, the img2img picture becomes the
+    # first reference and its init latent is dropped ("enable Edit ; disable
+    # img2img"), so denoise 1 is what it wants; it reads up to ten references.
+    Architecture(
+        "qwen21", "Qwen-Image 2.1", 16, 1.0,
+        edit_option="qwen21_do_reference", edit_on_value=True, edit_needs_lora=False,
+        reference_support=REF_EXPERIMENTAL, reference_flag="qwen21",
+    ),
     # Krea 2: VAE downscales 8x and the transformer patchifies 2x2 -> 16.
     Architecture(
         "krea2", "Krea 2", 16, 1.0,
@@ -260,6 +271,8 @@ _GUESS_CLASS_TO_KEY = {
     "WAN21_T2V": "wan",
     "WAN21_I2V": "wan",
     "QwenImage": "qwen",
+    # Forge Neo's Qwen-Image 2.1 (huggingface_guess's model_list.QwenImage21).
+    "QwenImage21": "qwen21",
     "Krea2": "krea2",
     "ErnieImage": "ernie",
     "PiD": "pid",
@@ -277,6 +290,8 @@ _ENGINE_CLASS_TO_KEY = {
     "Krea2": "krea2",
     "Anima": "anima",
     "QwenImage": "qwen",
+    # Forge Neo's Qwen-Image 2.1 engine (backend/diffusion_engine/qwen21.py).
+    "QwenImage21": "qwen21",
     "Wan": "wan",
     # The MOSS-Image extension's engine (forge_moss.native.engine).
     "MossImageEngine": "moss",

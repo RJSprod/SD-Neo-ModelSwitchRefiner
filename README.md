@@ -5723,6 +5723,21 @@ snapshot. A GGUF build whose header says nothing is known by "klein" and "9b" bo
 its file's name. Creative Mode and Spatial Layout stay Krea 2's, off for Klein's runs
 ([docs/28 §68](docs/28-conversation-plus.md)).
 
+**Qwen-Image 2.1 macros** (2026-12-16: "Let's add macro support for qwen 2.1 image and
+edit"). Forge Neo's own Qwen-Image 2.1 is a sixth Forge family, with Klein's three kinds: a
+snapshot of Txt2Img is a New image, with ImageStitch on a Reference to image, and of Img2Img
+an Image edit. It reads up to 10 pictures, the Qwen team's own limit. Its pictures are read
+while **[Qwen 2.1] Enable Reference** (`qwen21_do_reference`) is on, as it is unless turned
+off; with it on an Img2Img run is an edit by instruction (Forge drops the picture as a
+starting point), so it wants denoise 1, and a new angle, pose or style is asked for in
+words. An ImageStitch snapshot with the setting off is refused, and the setting goes with
+the macro to every run. Its LoRAs are the ones Forge's `qwen21` UI Preset shows, or a base
+model that says 2.1; the 20B Qwen-Image before it is another model and is refused at a
+snapshot. A GGUF build is known by "qwen" and "21" in its file's name. The chain recognises
+it too (`mc_arch`'s `qwen21` row), so the Krea 2 guard refuses it by name under Creative
+Mode and Spatial Layout, as it does every recognised model that is not Krea 2
+([docs/28 §72](docs/28-conversation-plus.md)).
+
 **Back to back, the model stays loaded** (2026-12-12: "If the model that is currently
 loaded is the same, and the lora are the same values and strength, there should be no
 reload!"). A macro carries the checkpoint and the VAE/TE list of the picture it was made

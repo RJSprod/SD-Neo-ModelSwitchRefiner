@@ -82,21 +82,23 @@ KREA2 = "krea2"
 MOSS = "moss"
 SDXL = "sdxl"
 KLEIN = "klein"
+QWEN21 = "qwen21"
 OTHER = "other"
 FAMILY_WORDS = {KREA2: "a Krea 2 LoRA", MOSS: "a MOSS-Image LoRA", SDXL: "an SDXL LoRA",
-                KLEIN: "a Flux.2 Klein 9B LoRA",
+                KLEIN: "a Flux.2 Klein 9B LoRA", QWEN21: "a Qwen-Image 2.1 LoRA",
                 OTHER: "a LoRA for another model"}
 FAMILY_LABELS = {KREA2: "Krea 2", MOSS: "MOSS-Image", SDXL: "SDXL", KLEIN: "Flux.2 Klein 9B",
-                 OTHER: "Other"}
+                 QWEN21: "Qwen-Image 2.1", OTHER: "Other"}
 
 PRESET_FAMILY = {"krea": KREA2, "krea2": KREA2, "moss": MOSS, "xl": SDXL, "sdxl": SDXL,
-                 "klein": KLEIN}
+                 "klein": KLEIN, "qwen21": QWEN21}
 """Forge's UI Presets (``modules_forge.presets.PresetArch``) that are a macro family's
 model: a card's *SD version* says one of these, or a preset whose LoRA folders hold it.
 Forge's ``klein`` preset holds Klein 4B's LoRAs as well as 9B's: a 4B LoRA there is told
 apart only by a base model its own file or Civitai names (:data:`BASE_NAMES`)."""
 
-BASE_NAMES = ((KREA2, "Krea 2"), (MOSS, "MOSS Image"), (SDXL, "SDXL"), (KLEIN, "Flux.2 Klein 9B"))
+BASE_NAMES = ((KREA2, "Krea 2"), (MOSS, "MOSS Image"), (SDXL, "SDXL"), (KLEIN, "Flux.2 Klein 9B"),
+              (QWEN21, "Qwen-Image 2.1"))
 """How a base model is written for each family, in a LoRA's own metadata or Civitai's,
 read loosely (:func:`mc_lora_civitai.matches_base_model`)."""
 
@@ -396,6 +398,12 @@ def _from_folders(entry) -> str:
         return ""
 
 
+def _says_two_one(text: str) -> bool:
+    """Whether a base model's words say 2.1: "Qwen-Image" alone is the 20B model before it,
+    whose LoRAs Qwen-Image 2.1 does not run, and the loose match would take it for 2.1."""
+    return "21" in re.sub(r"[^0-9]", "", str(text or ""))
+
+
 def _from_words(values) -> str:
     """The family a base model's words name, when they name one alone."""
     try:
@@ -408,6 +416,8 @@ def _from_words(values) -> str:
         if not text:
             continue
         for family, words in BASE_NAMES:
+            if family == QWEN21 and not _says_two_one(text):
+                continue
             if civitai.matches_base_model(text, words):
                 held.add(family)
     return held.pop() if len(held) == 1 else ""
@@ -467,9 +477,10 @@ def family_of(entry, stem: str = "", deep: bool = False) -> str:
     return ""
 
 
-PRESET_OF = {KREA2: "krea", MOSS: "moss", SDXL: "xl", KLEIN: "klein"}
+PRESET_OF = {KREA2: "krea", MOSS: "moss", SDXL: "xl", KLEIN: "klein", QWEN21: "qwen21"}
 """Each macro family's UI Preset in Forge Neo (``modules_forge.presets.PresetArch``:
-``krea`` is Krea2's, ``moss`` MOSS-Image's, ``xl`` SDXL's, ``klein`` Flux.2 Klein's)."""
+``krea`` is Krea2's, ``moss`` MOSS-Image's, ``xl`` SDXL's, ``klein`` Flux.2 Klein's,
+``qwen21`` Qwen-Image 2.1's)."""
 
 
 def _panel_rules(preset: str):
@@ -747,8 +758,8 @@ def targets_for(key, text, named_records, last_forge=None, pinned=None) -> list:
         if not forge:
             raise LoraRefused(
                 f"@forge.lora adds a LoRA to a Forge macro, and @{named_records[0]['name']} makes "
-                "its videos in WanGP: name a Krea 2, MOSS-Image, SDXL or Flux.2 Klein 9B macro "
-                "for it.")
+                "its videos in WanGP: name a Krea 2, MOSS-Image, SDXL, Flux.2 Klein 9B or "
+                "Qwen-Image 2.1 macro for it.")
         return forge
     for record in (pinned, last_forge):
         if _forge(record):

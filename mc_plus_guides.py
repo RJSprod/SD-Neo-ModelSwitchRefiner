@@ -120,6 +120,28 @@ SYSTEM_GUIDES = {
         "picture in full sentences, the subject first, then the setting, the light and "
         "the style. No weights, no brackets. Under about 100 words."
     ),
+    # --------------------------------------------------------- Qwen-Image 2.1 --
+    ("qwen21", IMAGE): (
+        "Qwen-Image 2.1 follows long, detailed descriptions in plain English. Describe the "
+        "main subject and what it is doing first, then the setting, the light, the camera "
+        "or medium and the style, in full sentences. It renders text well: text that must "
+        "appear goes in double quotes, with where it is and how it looks. No weights, no "
+        "brackets. Under about 150 words. Write one prompt for one picture."
+    ),
+    ("qwen21", EDIT): (
+        "This macro changes a picture you are given, with Qwen-Image 2.1. Give the change "
+        "as an instruction, first and plainly: what to add, take away, replace or restyle, "
+        "and where. A new angle or a new pose is said the same way -- 'show the same man "
+        "from the side', 'make her sit on the step'. Then say what must stay the same. Do "
+        "not describe the whole picture again. No weights, no brackets. " + _PICTURES_IN_ORDER
+    ),
+    ("qwen21", REFERENCE): (
+        "This macro makes a new picture from up to ten pictures you are given, with "
+        "Qwen-Image 2.1. Say what to take from each, by its place in the order they were "
+        "given -- the face in picture 1, the style of picture 2. Then describe the new "
+        "picture in full sentences, the subject first, then the setting, the light and the "
+        "style. Text that must appear goes in double quotes. No weights, no brackets."
+    ),
     # ------------------------------------------------------------- MiniMax H3 --
     ("minimax_h3", VIDEO): (
         "MiniMax H3 makes a video with its sound. Describe one continuous shot in the "

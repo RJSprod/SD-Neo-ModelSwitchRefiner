@@ -128,8 +128,9 @@ def test_it_stays_within_its_words():
     round 132 added a picture shown only with its message, its notes, the detail the model
     is sent and ``@deepvision``, the same day; 21,400 until round 134 added the room's top
     bar and ``.layout``'s layout kept in the note, the same day; 21,600 until round 135
-    added the @ list's history and a layout made into a picture, the same day.)"""
-    assert len(text().split()) <= 21_800
+    added the @ list's history and a layout made into a picture, the same day; 21,800 until
+    round 136 added Qwen-Image 2.1 macros, 2026-12-16.)"""
+    assert len(text().split()) <= 22_000
 
 
 def test_it_names_nothing_of_the_code():

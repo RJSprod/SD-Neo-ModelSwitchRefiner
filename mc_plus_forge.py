@@ -104,7 +104,7 @@ SKIP = {"$": "skip"}
 """A value the snapshot did not keep: a picture, or anything that is not plain data."""
 
 REFERENCE_OPTIONS = {"moss": "moss_do_reference", "krea2": "krea2_do_reference",
-                     "klein": "klein_do_reference"}
+                     "klein": "klein_do_reference", "qwen21": "qwen21_do_reference"}
 """Each edit model's own reference setting on Forge Neo's Settings page, by macro family.
 Klein's is on until the user turns it off (``mc_arch``'s row for it)."""
 REFERENCE_SIZE = "reference_max_side"
@@ -112,7 +112,8 @@ REFERENCE_SIZE = "reference_max_side"
 REFERENCE_OFF = {"moss_do_reference": "Disable"}
 """The value that leaves the picture unread, for a setting that is not a switch."""
 REFERENCE_NAMES = {"moss": "MOSS-Image's Reference Method", "krea2": "Krea 2's Enable Reference",
-                   "klein": "Flux.2 Klein's reference setting"}
+                   "klein": "Flux.2 Klein's reference setting",
+                   "qwen21": "Qwen-Image 2.1's Enable Reference"}
 RECORDED = "msr_"
 """A picture's own record of the reference settings it was made under, in its infotext: the
 Settings page's key after ``msr_`` -- ``msr_krea2_do_reference: True``,
@@ -815,6 +816,10 @@ def reference_refusal(family: str, stitch: bool, references: dict) -> str:
         return ("ImageStitch is on, but MOSS-Image's Reference Method is Disable on the Settings "
                 "page, so the picture would not be used. Set [Moss-Image] Reference Method to "
                 "Moss-Image-Edit or ai-toolkit and take the snapshot again.")
+    if family == "qwen21":
+        return ("ImageStitch is on, but Qwen-Image 2.1's Enable Reference is off on the Settings "
+                "page, so the picture would not be used. Turn on [Qwen 2.1] Enable Reference and "
+                "take the snapshot again.")
     if family == "klein":
         return ("ImageStitch is on, but Flux.2 Klein's reference setting is off on the Settings "
                 "page, so the picture would not be used. Turn Klein's reference setting back on "

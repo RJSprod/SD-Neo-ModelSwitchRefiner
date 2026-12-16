@@ -4656,3 +4656,34 @@ the likeliest; the tests of a macro's name turning a thread on now hold that it 
 the tests of @ names in plain threads make their threads Conversation+'s. Thirty mutations
 each fail a test, three once a test was tightened for each.
 
+
+## 72. Qwen-Image 2.1 macros (2026-12-16)
+
+Asked: "Let's add macro support for qwen 2.1 image and edit. also flux klien 9b image and
+edit." Klein 9B's were already there (§68).
+
+`qwen21` is a sixth Forge family (`mc_plus_macros.QWEN21`, *Qwen-Image 2.1*). Forge Neo has
+had the model since 2026-10-07 (`backend/diffusion_engine/qwen21.py`, read at `48805ea`):
+its guess class and its engine are both `QwenImage21`, now in `mc_arch`'s two maps under a
+`qwen21` row of its own -- 16 px (a 16x VAE, no patching), CFG 1 as Forge's built-in preset
+samples it, its edit through `qwen21_do_reference`. That setting is on by default and is a
+deliberate mode, not Klein's always-on one: with it on the engine moves the img2img picture
+into the references and drops its init latent ("enable Edit ; disable img2img"), so
+`edit_is_default` is false and a low denoise is warned about in a chain. Reference support
+is `REF_EXPERIMENTAL`: not checked on a GPU. `MODEL_FLAGS` already carried `qwen21`.
+
+Recognising it arms the Krea 2 checkpoint guard against it, as the trap in CLAUDE.md says:
+Creative Mode and Spatial Layout refuse a Qwen-Image 2.1 checkpoint by name now, where they
+let an unknown one through.
+
+As a macro: Klein's three kinds; up to 10 pictures (`PICTURE_LIMITS`), the Qwen team's
+published limit; its reference setting kept and handed to every run, an ImageStitch
+snapshot with it off refused (`reference_refusal`); LoRAs by Forge's `qwen21` UI Preset and
+a base model that says 2.1 (`mc_plus_loras._says_two_one`, since the loose match takes
+"Qwen-Image" alone for it); a picture's settings by `mc_arch`'s key, else a file name with
+"qwen" and "21" once every mark is taken out (`FAMILY_WORDS` now read on the compacted
+name, so "Qwen-Image-2.1" says "21" and "2512" does not); the three areas on Forge's grid;
+guides of its own, an edit's asking for the change as an instruction, a new angle or pose
+included. The 20B Qwen-Image before it (`qwen`) is not a family.
+
+Checks: `tests/test_plus_qwen21.py` (21). Nine mutations, each failing a test.
