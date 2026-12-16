@@ -99,14 +99,14 @@ You have no macros. The banner offers **Macros…**.
 - The room lists only Conversation+ threads. LLM Studio's Conversation, the Forge Assistant's panel and the WanGP studio leave them out of their lists, except the one that view is on now.
 - A thread started in the room is a Conversation+ thread from the start.
 - A message sent from the room turns its thread into a Conversation+ thread, unless its switch was last turned off by hand.
-- A message that names one of your macros turns its thread into a Conversation+ thread from any view. Naming a macro is how a macro is run.
+- A message that names one of your macros in an ordinary thread leaves it ordinary: the name is a word. `@` names are Conversation+'s alone.
 - In the Forge Assistant's panel, **⋯** → **Conversation+** (in the **Chat** group) turns the open thread on or off. It says:
 
 > Conversation+ is on: this thread is one of Conversation+'s now.
 
 > Conversation+ is off: this thread is an ordinary conversation again.
 
-- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and `@wildcard`, `@object` and `@forge.lora` names are sent as typed.
+- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and every `@` name -- a macro's, `@deepvision`, `@image.N`, `@video.N`, `@wildcard`, `@object`, `@forge.lora` -- is sent as typed. LLM Studio's own send box offers no `@` list, and the Forge Assistant's panel and the WanGP studio offer one only on a Conversation+ thread.
 
 ## Macros
 
@@ -915,7 +915,7 @@ A message carries up to 8 pictures, or one video alone.
 
 Typing `@media`, `@image` or `@video` opens a list of this thread's pictures and videos (`@image` lists pictures, `@video` videos, `@media` both).
 
-- The oldest is at the top and the newest at the bottom. It opens on the newest. It shows up to 40, the newest.
+- The oldest is at the top and the newest at the bottom, under the ones this thread's last 50 messages named most: the most named is the very bottom, and the list opens on it (see *The @ list's history*). It shows up to 40, the newest, and any older one named lately.
 - Typing digits after the dot, such as `@image.1`, narrows it to numbers that start with them.
 - **List** shows a row each with what it is. **Grid** shows pictures, with a scrubber down the side.
 - Each row shows its small copy (a video's first frame with ▶), its name, and "Your picture", "Your video" or "Made by @krea.cat". A video also shows its length and part, and "described" or "not shown yet".
@@ -925,7 +925,17 @@ Typing `@media`, `@image` or `@video` opens a list of this thread's pictures and
 - **Video descriptions…** at the list's foot opens the description library. It is not shown under `@image`.
 - When there is nothing to list, it says "This conversation has no picture or video yet.", "This conversation has no picture yet.", "This conversation has no video yet." or "None with that number."
 
-In the room, `@` alone first lists your macros and `@output.last`; the pictures and videos are listed under `@image`, `@video` and `@media`, as above. The room's list shows up to 8 rows at a time.
+In the room, `@` alone first lists your macros and `@output.last`; the pictures and videos are listed under `@image`, `@video` and `@media`, as above. The room's list shows up to 8 rows at a time, drawn with the likeliest at the bottom, nearest the box, where ↑ and ↓ start.
+
+### The @ list's history
+
+- What the @ lists offer first is what your last 50 Conversation+ messages used, kept on the server, so every browser of yours sees the same.
+- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
+- A name's place is how often it is in those 50, the latest use breaking a tie. One not used lately keeps the list's own order above them.
+- A thread's list goes with it when it is deleted, and a branch keeps a copy. An ordinary thread keeps nothing.
+- **Clear @ history**, under **The @ list** in **⚙** Settings, erases every list. It asks "Clear it? Press again" first, then says:
+
+> The @ history is cleared.
 
 ### Pictures only with their message, and their notes
 
@@ -951,25 +961,25 @@ or, when there is none:
 
 ## @deepvision: looking closer
 
-`@deepvision` anywhere in a message has the model look closer at a picture before it answers. It works in every thread.
+`@deepvision` anywhere in a message has the model look closer at a picture before it answers. It works only in a Conversation+ thread; anywhere else it is a word.
 
 - The pictures it may look at: the pictures the message carries, then every `@image.N` or `@video.N` it names, else the thread's 6 newest, each with its note.
 - The tools: `zoom` enlarges a box of one picture; `scan` cuts the whole picture into parts and shows each in full detail; `compare` shows two pictures, or the same box of each, side by side; `colors` measures the colours of a picture or a box and names them; `frame` takes one frame of a video at a time in it. A box is four whole numbers from 0 to 1000.
 - How it chooses: before each look, the model answers in a fixed JSON form what it saw in the last look and what to do next, and may answer instead. It looks at the picture as you attached it, never the copy it was shown.
 - Naming a tool: `@deepvision.zoom`, `@deepvision.scan`, `@deepvision.compare`, `@deepvision.colors` (or `@deepvision.colours`) and `@deepvision.frame` offer that tool alone.
-- Recipes: `@deepvision.check` starts with a scan and looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` starts with a scan, then writes a BBox layout, asked on its own in a fixed JSON form: where each thing is, how big, and what is behind it. The layout is never in the reply: it is kept in the picture's note as a finding that starts "Layout:", and the reply describes the picture in plain words, as your character. On its own it calls no macro. When your message also names a macro that takes a layout, and the thread's **BBox** is on, the layout keeps from each picture what your message asks for -- the arrangement of one, the character of another -- and that macro runs it as written. The reply says so in a few words. Its card says:
+- Recipes: `@deepvision.check` starts with a scan and looks for what went wrong in a made picture: hands and fingers, faces and eyes, words and letters, edges. `@deepvision.layout` starts with a scan, then writes a BBox layout, asked on its own in a fixed JSON form: where each thing is, how big, and what is behind it. The layout is never in the reply: it is kept in the picture's note as a finding that starts "Layout:", and the reply describes the picture in plain words, as your character. The layout is always written into the note. The thread's **BBox** decides whether a picture is made from it. With **BBox** on: when your message names a macro that takes a layout (Krea 2's, MOSS-Image's new image), the layout keeps from each picture what your message asks for -- the arrangement of one, the character of another -- and that macro runs it as written; when it names none, the model is first asked, in a fixed JSON form, whether your message asks for a picture to be made, and with which of your macros that take a layout. It may choose none: then nothing is made. The reply says so in a few words. Its card says:
 
 > The reply did not call it, so it ran from the layout deep vision wrote.
 
-With **BBox** off, a named macro runs the layout's descriptions as plain words, and its card says:
-
-> The reply did not call it, so it ran from the layout deep vision wrote, as words.
+With **BBox** off, nothing is made from the layout: a macro your message names runs from your words, as without `@deepvision`.
 - How many looks: 4 a message on an NVIDIA card, 2 on the Intel GPU, 1 on the processor. Four minutes at most; then the reply is written with what it has.
 - What you see: nothing of what it looked at. The status line says what it is doing:
 
 > Deep vision: choosing where to look…
 
 > Deep vision: zooming in…
+
+> Deep vision: choosing a macro…
 
 > Deep vision: writing the layout…
 

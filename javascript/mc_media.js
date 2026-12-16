@@ -223,11 +223,29 @@ window.mcMedia = window.mcMedia || (function () {
      *  server sends them (the list draws them the other way up). */
     function matching(items, found) {
         if (!found) return [];
-        return (items || []).filter((item) => {
+        const all = (items || []).filter((item) => {
             if (found.word === "image" && item.kind !== "image") return false;
             if (found.word === "video" && item.kind !== "video") return false;
             return !found.number || String(item.number).indexOf(found.number) === 0;
-        }).slice(0, ROWS_MOST);
+        });
+        // The newest, and every one this thread's messages used lately however old.
+        const kept = all.slice(0, ROWS_MOST);
+        all.slice(ROWS_MOST).forEach((item) => {
+            if (Number(item.rank) > 0) kept.push(item);
+        });
+        return kept;
+    }
+
+    /** `rows` (oldest first) with those this thread's last messages used moved to the
+     *  end, the most used last: nearest the box, where the list opens (mc_plus_history;
+     *  2026-12-15: "If I have @i, It should pull whichever image in that thread I've
+     *  been using the most"). The rest keep their order. */
+    function nearest(rows) {
+        const plain = rows.filter((item) => !(Number(item.rank) > 0));
+        const used = rows.map((item, at) => ({item, at})).filter((one) => Number(one.item.rank) > 0)
+            .sort((one, other) => (Number(one.item.rank) - Number(other.item.rank)) || (one.at - other.at))
+            .map((one) => one.item);
+        return plain.concat(used);
     }
 
     function length(seconds) {
@@ -641,8 +659,8 @@ window.mcMedia = window.mcMedia || (function () {
         list(whose).then((items) => {
             if (asked !== this.asked || !this.found) return;
             // The server's order is newest first; drawn oldest first, the newest
-            // at the bottom, next to the box.
-            const rows = matching(items, this.found).reverse();
+            // at the bottom, next to the box -- under those used most lately.
+            const rows = nearest(matching(items, this.found).reverse());
             const none = this.found.word === "video" ? "This conversation has no video yet."
                 : this.found.word === "image" ? "This conversation has no picture yet."
                     : "This conversation has no picture or video yet.";
@@ -1654,6 +1672,6 @@ window.mcMedia = window.mcMedia || (function () {
         return sheet;
     }
 
-    return {VERSION, attach, query, named, matching, list, forget, picture, detail, sawFold,
+    return {VERSION, attach, query, named, matching, nearest, list, forget, picture, detail, sawFold,
             editDescription, deleteDescription, library, notesLibrary, List};
 })();

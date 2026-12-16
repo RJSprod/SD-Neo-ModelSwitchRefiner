@@ -205,6 +205,7 @@ class TestSent:
 
     def test_the_pictures_a_message_names_all_go(self, thread, monkeypatch):
         model = Model(monkeypatch)
+        mc_plus.set_state(key_of(thread), on=True)  # @image.N is Conversation+'s (2026-12-15)
         three(thread)
         send(thread, "compare @image.2 with @image.3", "op-4")
         kept = last_user(thread)
@@ -214,11 +215,22 @@ class TestSent:
 
     def test_the_ones_it_names_go_after_its_own(self, thread, monkeypatch):
         Model(monkeypatch)
+        mc_plus.set_state(key_of(thread), on=True)  # @image.N is Conversation+'s (2026-12-15)
         three(thread)
         send(thread, "and @image.1", "op-4", attachment_token=staged((9, 9, 9), "new.png"))
         kept = last_user(thread)
         assert kept.image_name == "new.png"
         assert [entry["name"] for entry in kept.more_images] == ["@image.1"]
+
+    def test_in_a_plain_thread_a_picture_named_is_a_word(self, thread, monkeypatch):
+        """2026-12-15: "I actually don't want any of these tools to be available to the
+        normal conversation mode": @image.N attaches only in a Conversation+ thread."""
+        model = Model(monkeypatch)
+        three(thread)
+        send(thread, "compare @image.2 with @image.3", "op-4")
+        kept = last_user(thread)
+        assert kept.image_path == "" and kept.more_images == []
+        assert pictures_of(model.requests[-1]) == []
 
     def test_one_held_and_named_goes_once(self, thread, monkeypatch):
         Model(monkeypatch)
@@ -240,6 +252,7 @@ class TestSent:
 
     def test_eight_and_one_more_named_is_refused_and_nothing_is_kept(self, thread, monkeypatch):
         Model(monkeypatch)
+        mc_plus.set_state(key_of(thread), on=True)  # @image.N is Conversation+'s (2026-12-15)
         three(thread)
         before = len(current(thread).messages)
         tokens = [staged((n, n, n), f"{n}.png") for n in range(8)]

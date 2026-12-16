@@ -381,16 +381,18 @@ class TestANamedMacroRunsAnywhere:
                                   for record in caplog.records)
                 if line.startswith(("Conversation+ on", "Conversation+:", "Conversation+ reply"))]
 
-    def test_naming_a_macro_makes_a_plain_thread_conversation_plus(self, thread, monkeypatch):
-        model = Model(monkeypatch, reply='Here.\n<macro name="krea.cat">a grey cat</macro>')
+    def test_naming_a_macro_in_a_plain_thread_runs_nothing(self, thread, monkeypatch):
+        """Until 2026-12-15 naming a macro made a plain thread Conversation+; since then
+        @ names are Conversation+'s alone ("That @ symbol to open up a tool is intended to
+        only be used in the conversation+ mode"): the name is a word."""
+        model = Model(monkeypatch, reply="A grey cat, then.")
         macro("krea.cat", guide="Describe the fur.")
         send(thread, "@krea.cat a grey cat")
-        assert "[Pictures and videos]" in model.system
-        assert "Describe the fur." in model.last_user()
+        assert "[Pictures and videos]" not in model.system
+        assert "Describe the fur." not in model.last_user()
         found = snapshot(thread)
-        assert found["plus"]["on"] is True
-        (job_id,) = found["messages"][-1]["plus_jobs"]
-        assert found["plus"]["jobs"][job_id]["state"] == "queued"
+        assert found["plus"]["on"] is False
+        assert not found["messages"][-1].get("plus_jobs")
 
     def test_a_message_sent_from_conversation_plus_turns_its_thread_on(self, thread, monkeypatch):
         model = Model(monkeypatch)
@@ -415,6 +417,7 @@ class TestANamedMacroRunsAnywhere:
         older.append(USER, "@krea.cat a cat")
         older.append(ASSISTANT, "I cannot draw.")
         chats.save(older)
+        mc_plus.set_state(key_of(older), on=True)  # a Conversation+ thread (2026-12-15)
         macro("krea.cat")
         model = Model(monkeypatch, reply='<macro name="krea.cat">a cat</macro>')
         outcome = service.submit(envelope("regenerate", current(older), index=1))
@@ -448,7 +451,7 @@ class TestANamedMacroRunsAnywhere:
         macro("krea.cat")
         Model(monkeypatch, reply="Here is a lovely cat for you!")
         with caplog.at_level(logging.INFO, logger="model_chain"):
-            send(thread, "@krea.cat a ginger cat on a mat")
+            send(thread, "@krea.cat a ginger cat on a mat", plus=True)
         kept = chats.load("Ada", thread.identifier)
         assert kept.messages[-1].text == ('Here is a lovely cat for you!\n\n'
                                           '<macro name="krea.cat">a ginger cat on a mat</macro>')
@@ -459,7 +462,7 @@ class TestANamedMacroRunsAnywhere:
                                                                 "a ginger cat on a mat")
         assert job["note"].startswith("The reply did not call it")
         assert self.lines(caplog) == [
-            f"Conversation+ on for a thread: its message names @{TAG('krea.cat')}",
+            "Conversation+ on for a thread: its message was sent from Conversation+",
             f"Conversation+: the reply did not call @{TAG('krea.cat')}, which your message named; it was "
             "called with your words as its draft",
             f"Conversation+ reply called @{TAG('krea.cat')} (queued)"]

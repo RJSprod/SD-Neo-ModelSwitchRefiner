@@ -375,16 +375,19 @@ class TestAThreadMadeConversationPlus:
                                   for record in caplog.records)
                 if line.startswith("Conversation+ on")]
 
-    def test_a_message_naming_a_macro_turns_its_thread_on(self, key, caplog):
+    def test_a_message_naming_a_macro_leaves_a_plain_thread_plain(self, key, caplog):
+        """Until 2026-12-15 naming a macro turned a thread on wherever it was sent from;
+        since then @ names are Conversation+'s alone ("I actually don't want any of
+        these tools to be available to the normal conversation mode")."""
         import logging
 
         macro("moss.image", family="moss")
         with caplog.at_level(logging.INFO, logger="model_chain"):
             assert mc_plus.adopt(key, "hello there") is False
-            assert mc_plus.state(key)["on"] is False
-            assert mc_plus.adopt(key, "@moss a fox") is True
-        assert mc_plus.state(key)["on"] is True
-        assert self.lines(caplog) == [f"Conversation+ on for a thread: its message names @{TAG('moss.image')}"]
+            assert mc_plus.adopt(key, "@moss.image a fox") is False
+        assert mc_plus.state(key)["on"] is False
+        assert mc_plus.becomes_plus(key, "@moss.image a fox") is False
+        assert self.lines(caplog) == []
 
     def test_a_message_from_the_room_turns_it_on_unless_it_was_turned_off_by_hand(self, key):
         assert mc_plus.adopt(key, "hello", asked=True) is True
@@ -392,10 +395,10 @@ class TestAThreadMadeConversationPlus:
         assert mc_plus.state(key)["kept_off"] is True
         assert mc_plus.adopt(key, "hello", asked=True) is False
         assert mc_plus.state(key)["on"] is False
-        # Naming a macro is asking for it, whatever the switch said.
+        # Naming a macro is no longer asking for Conversation+: the switch decides.
         macro("moss.image", family="moss")
-        assert mc_plus.adopt(key, "@moss.image a fox", asked=True) is True
-        assert (mc_plus.state(key)["on"], mc_plus.state(key)["kept_off"]) == (True, False)
+        assert mc_plus.adopt(key, "@moss.image a fox", asked=True) is False
+        assert (mc_plus.state(key)["on"], mc_plus.state(key)["kept_off"]) == (False, True)
 
     def test_no_thread_is_none_and_one_already_on_stays_on(self, plus):
         assert mc_plus.adopt(Key(character="", thread_id=""), "x", asked=True) is False

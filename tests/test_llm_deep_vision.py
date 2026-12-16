@@ -251,12 +251,35 @@ class TestTheRounds:
         assert asked == []
 
 
+def plus(conversation):
+    """@deepvision is Conversation+'s (2026-12-15): a thread made one."""
+    import mc_llm_conversation_store as store_module
+    import mc_plus
+
+    mc_plus.set_state(store_module.Key(character=conversation.character,
+                                       thread_id=conversation.identifier), on=True)
+    return conversation
+
+
 class TestThroughTheService:
+    def test_in_a_plain_thread_it_is_a_word(self, chats, monkeypatch):
+        """2026-12-15: "I actually don't want any of these tools to be available to the
+        normal conversation mode": no look, and the reply saved as any other."""
+        conversation = chats.new("Ada")
+        chats.save(conversation)
+        model = Model(monkeypatch, plans=[{"saw": "", "next": "answer"}])
+        send(conversation, "@deepvision what is on the hat?", "d-0", attachment=png())
+
+        assert not [r for r in model.asked
+                    if (r.fields or {}).get("response_format", {}).get("json_schema", {})
+                    .get("name") == "deep_vision"]
+        assert model.replies()[-1].saved is True
+
     def test_a_reply_is_written_after_its_looks_and_what_it_found_grows_the_note(
             self, chats, monkeypatch):
         monkeypatch.setattr(deep, "budget", lambda place=None: 2)
         conversation = chats.new("Ada")
-        chats.save(conversation)
+        chats.save(plus(conversation))
         model = Model(monkeypatch, reply="The hat has a gold band.", plans=[
             {"saw": "", "next": "zoom", "picture": 1, "box": [400, 0, 1000, 500]},
             {"saw": "a gold band with stars", "next": "answer"}])
@@ -286,7 +309,7 @@ class TestThroughTheService:
     def test_an_earlier_picture_is_looked_at_by_its_note(self, chats, monkeypatch):
         monkeypatch.setattr(deep, "budget", lambda place=None: 1)
         conversation = chats.new("Ada")
-        chats.save(conversation)
+        chats.save(plus(conversation))
         model = Model(monkeypatch, plans=[
             {"saw": "", "next": "colors", "picture": 1},
             {"saw": "red and blue", "next": "answer"}])

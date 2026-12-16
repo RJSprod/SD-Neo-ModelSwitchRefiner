@@ -185,6 +185,14 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - The **Last:** line, over the box you write in, shows the newest picture or
   video's size, shape, seed and macro.
 
+## The @ list
+
+- Type **@** for your macros, tools, pictures and videos.
+- What your last 50 messages used most sits at the bottom, nearest the box.
+  Tools count in every conversation, pictures and videos in their own thread.
+- **Clear @ history**, in **⚙** Settings, forgets it. Press it twice.
+- @ names work only in Conversation+. Elsewhere they are plain words.
+
 ## The cards
 
 Each macro that runs is a card under the reply.
@@ -264,8 +272,9 @@ Each macro that runs is a card under the reply.
   to attach it. It gets an outline. Hold it again to take it off.
 - Each picture you attach has its own **✕** to take it off.
 - Type **@image**, **@video** or **@media** for a list of this thread's pictures
-  and videos. The newest is at the bottom. **List** or **Grid** changes how it
-  looks. Tap one to add it, and tap it again to take it off.
+  and videos. The newest is at the bottom, under the ones you use most. **List**
+  or **Grid** changes how it looks. Tap one to add it, and tap it again to take
+  it off.
 - Every picture has a number, like `@image.3`. Type it to send that picture.
 - A video goes on its own, never with pictures.
 - A picture a macro made brings its prompt along.
@@ -304,12 +313,12 @@ Each macro that runs is a card under the reply.
   `@deepvision.compare`, `@deepvision.colors` or `@deepvision.frame`.
 - `@deepvision.check` looks for what went wrong in a made picture: hands, faces,
   words.
-- `@deepvision.layout` writes a BBox layout of the picture and keeps it in the
-  picture's note. The reply describes the picture in plain words, never the layout.
-  On its own it runs no macro.
-- Name a macro with it, and BBox on, and the macro runs that layout.
-  Ask for the arrangement of one picture and the character of another:
+- `@deepvision.layout` always writes a BBox layout of the picture into its note.
+  The reply describes the picture in plain words, never the layout.
+- With **BBox** on, it can make a picture from that layout. Name a macro, or just
+  ask for a picture: the model picks one of your Krea 2 or MOSS-Image macros.
   `@deepvision.layout @krea.scene the layout of image 1 with the knight of image 2`.
+- With **BBox** off, nothing is made from the layout.
 - It looks at the picture you attached, the `@image.3` you name, or else the newest.
 - You don't see what it looked at. What it found is added to that picture's note.
 - An NVIDIA card allows 4 looks a message, the Intel GPU 2, the processor 1.

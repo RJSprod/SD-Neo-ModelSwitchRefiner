@@ -3819,7 +3819,7 @@ picture* on still makes Every one the default.
 
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
 pass doesnt see it's design well, so i say "@deepvision tell me about that red hat"").
-Anywhere in a message, in any thread, it has the model look closer before it answers, in
+Anywhere in a message in a Conversation+ thread -- elsewhere it is a word -- it has the model look closer before it answers, in
 rounds: asked in a fixed JSON form what it saw and what to look at next, it chooses a
 **zoom** of a box (0--1000), a **scan** of the whole picture in parts, **compare** two
 pictures, **colors** measured in a box, or a **frame** of a video, each made here from the
@@ -3828,10 +3828,16 @@ card, 2 on the Intel GPU, 1 on the processor, four minutes at most. `@deepvision
 the rest offer one tool; `@deepvision.check` looks for what went wrong in a made picture and
 `@deepvision.layout` writes a BBox layout, asked on its own in a fixed JSON form, and keeps it
 in the picture's note (a finding starting *Layout:*) -- never in the reply, which describes the
-picture in plain words, as the character; with a macro named that takes a layout and BBox on,
-the layout keeps from each picture what your message asks for -- the arrangement of one, the
-character of another -- and that macro runs it as written (*ran from the layout deep vision
-wrote*; with BBox off, its descriptions as words). You never see the looks, and the
+picture in plain words, as the character. The layout is always written into the note; the
+thread's BBox decides whether a picture is made from it (2026-12-15: "The toggle in the UI for
+Bbox is just to tell the model to create an image using Bbox or to not create an image using
+Bbox"). With BBox on and a macro named that takes a layout, the layout keeps from each picture
+what your message asks for -- the arrangement of one, the character of another -- and that
+macro runs it as written (*ran from the layout deep vision wrote*); with none named, the model
+is first asked, in a fixed JSON form, whether your message asks for a picture to be made and
+with which of your macros that take a layout (*Deep vision: choosing a macro…*; "When I use
+layout, I'm often intending to make an image right away"), and may choose none. With BBox off
+nothing is made from it. You never see the looks, and the
 reply's slot is not saved with them; what it saw is kept in the picture's note, and every
 later prompt has it in the message that asked. The status line says *Deep vision: zooming
 in…* and the like.
@@ -4068,11 +4074,16 @@ Every picture and video in a thread has a number, in the order it came in:
 yours, and in a Conversation+ thread what its macros made. A number is kept for
 the thread's life, and a branch keeps its thread's numbers.
 
-Type **@media** in a conversation's message box — LLM Studio's, the Forge
-Assistant's panel's, the WanGP studio's or Conversation+'s room — and a list opens
+Type **@media** in a Conversation+ thread's message box — Conversation+'s room, or the
+Forge Assistant's panel or the WanGP studio on such a thread — and a list opens
 over the box with the thread's pictures and videos, the oldest at the top and the
-newest at the bottom, next to the box, where the list opens, on the newest
-(2026-12-10: "its should be newest on bottom, oldest on top"). Each has its
+newest at the bottom, next to the box (2026-12-10: "its should be newest on bottom,
+oldest on top"), and under the newest those this thread's last 50 messages named most,
+the most named at the very bottom, where the list opens (see *The @ list's history*).
+LLM Studio's own send box has no @ list, and in a thread that is not Conversation+'s
+`@image.N`, `@video.N` and every other @ name are words (2026-12-15: "I actually don't
+want any of these tools to be available to the normal conversation mode. That @ symbol
+to open up a tool is intended to only be used in the conversation+ mode"). Each has its
 picture — a video's first frame, with ▶ over it (2026-12-10: "can we get first
 frames as the thumb on @video so i can see what?") — its name and what it is: *Your picture*, *Your video · 20 s, 0:00–0:20 ·
 described*, *Made by @krea.cat* (2026-12-09: "something like @media where I can
@@ -5748,9 +5759,9 @@ conversation's own list (*@media, @image and @video*, above), and the room's @
 list offers the macros and `@output.last`.
 
 **The switch belongs to the thread.** A Conversation+ thread is Conversation+
-wherever a message is sent from. A message that names one of your macros turns
-its thread on, from anywhere. So does a message sent from Conversation+, unless
-you turned the switch off by hand. Conversation+, the Forge Assistant's panel
+wherever a message is sent from. A message sent from Conversation+ turns its thread
+on, unless you turned the switch off by hand. Since 2026-12-15 naming a macro in
+another thread turns nothing on: there the name is a word. Conversation+, the Forge Assistant's panel
 and the WanGP studio draw the cards. LLM Studio's Conversation shows the reply as
 the model wrote it.
 
@@ -5974,6 +5985,21 @@ shorter; once neither, it is its own height again, so no empty room is left unde
 **Again** and **Re-roll prompt** (2026-12-15). Scrolling yourself, what changes above
 you meanwhile is put back as it is when you are not, and the **Last:** line coming
 over the box you write in leaves you where you were on the screen.
+
+**The @ list's history** (2026-12-15: "if I type @d and I've been using layout over and
+over, it should be the first result closest to the input field in order ... The images
+should be per thread, whereas the tools should be across all conversations"; "a rolling
+window of the last 50"; "at the server level"). Every Conversation+ message -- and every
+message of saves alone -- is read for the @ names it used (`mc_plus_history`, in the LLM
+data folder's `plus-history.json`): tools -- your macros and their `.update` and `.new`,
+`@deepvision` and its tools, `@wildcard.NAME`, `@forge.lora.NAME`, `@object.FILE` -- in
+one list for every conversation, and `@image.N` and `@video.N` in a list per thread, each
+the last 50. The room's @ list ranks its rows by how often each is in its list, the latest
+use breaking a tie, and draws them the other way up: the likeliest at the bottom, nearest
+the box, where the keys start; one not used lately keeps the list's own order above them.
+The pictures-and-videos list does the same under its newest. A thread's list goes with
+the thread, a branch keeps a copy, and **Clear @ history**, under **The @ list** in **⚙**
+Settings, erases them all on a second press.
 
 **The room's top bar** (2026-12-15: "We dont really need the conversation+ controls to
 always be there ... a top bar that only shows up when you drag / scroll down on the view

@@ -244,6 +244,19 @@ class TestTheList:
                                 ".every((image) => image.src.startsWith('blob:'))")
         assert all(key == KEY for _method, _path, key in served.asked)
 
+    def test_the_ones_used_most_lately_are_nearest_the_box(self, page, monkeypatch):
+        """2026-12-15: "If I have @i, It should pull whichever image in that thread I've
+        been using the most": under the newest, the keys on it (mc_plus_history)."""
+        import mc_plus_history
+
+        monkeypatch.setattr(mc_plus_history, "ranks",
+                            lambda key=None: {"tools": {}, "media": {"image.1": 2 * 51 + 3}})
+        page_, _served, _kept = page
+        type_in(page_, "#box", "look at @media")
+        found = listed(page_)
+        assert [row["name"] for row in found["rows"]] == ["@video.1", "@image.2", "@image.1"]
+        assert [row["active"] for row in found["rows"]] == [False, False, True]
+
     def test_the_list_is_asked_for_once_as_it_opens(self, page):
         page_, served, _kept = page
         # Three keys that each draw the list: "@image", "@image." and "@image.2".

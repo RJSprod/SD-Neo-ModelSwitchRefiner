@@ -38,6 +38,7 @@ from test_llm_video_conversation import (  # noqa: E402,F401  (fixtures: store i
     NO_PICTURES, chats, current, keep_picture, key_of, parts, readable, send, staged_clip, store,
     submit)
 
+REAL_PLUS_THREAD = ops._plus_thread
 TIMELINE = "0:00 a grey field\n0:01 a yellow square waits in the corner"
 ASKED = "Write down what you saw"
 
@@ -456,6 +457,23 @@ class TestAttachedAgain:
 
 
 class TestNamed:
+    @pytest.fixture(autouse=True)
+    def conversation_plus(self, monkeypatch):
+        """@image.N and @video.N are Conversation+'s (2026-12-15): these threads are."""
+        monkeypatch.setattr(ops, "_plus_thread", lambda envelope, key: True)
+
+    def test_in_a_plain_thread_a_video_named_is_a_word(self, chats, model, readable, tmp_path,
+                                                       monkeypatch):
+        """2026-12-15: "I actually don't want any of these tools to be available to the
+        normal conversation mode": the real gate, not this class's stand-in."""
+        monkeypatch.setattr(ops, "_plus_thread", REAL_PLUS_THREAD)
+        conversation = thread(chats)
+        assert send(conversation, "watch", "v-1", staged_clip(tmp_path).token)["ok"]
+        assert send(conversation, "what colour was @video.1?", "v-2")["ok"]
+        message = messages_of(chats, conversation)[2]
+        assert message.image_path == "" and message.shown_as == ""
+        assert not str(last_user(model.asked[-1])["content"]).startswith("[A video you watched")
+
     def test_a_message_naming_a_video_goes_with_what_was_written_down(
             self, chats, model, readable, tmp_path):
         conversation = thread(chats)

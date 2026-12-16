@@ -214,7 +214,8 @@ class TestASendIsRefused:
     def test_a_message_that_makes_its_thread_conversation_plus(self, key):
         assert mc_plus.wildcard_refusal(key, "@wildcard.nowhere", asked=True) != ""
         macro("krea.cat")
-        assert mc_plus.wildcard_refusal(key, "@krea.cat @wildcard.nowhere") != ""
+        # Since 2026-12-15 a macro's name turns no thread on: elsewhere it is a word.
+        assert mc_plus.wildcard_refusal(key, "@krea.cat @wildcard.nowhere") == ""
         mc_plus.set_state(key, on=True)
         mc_plus.set_state(key, on=False)
         # Turned off by hand: a message from the room does not turn it on again.

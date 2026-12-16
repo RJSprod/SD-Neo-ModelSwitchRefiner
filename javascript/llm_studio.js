@@ -928,27 +928,12 @@
         });
     }
 
-    // -- @media: the thread's pictures and videos by name (mc_media.js) ------- //
+    // -- @media: not here ------------------------------------------------------- //
 
-    // Typing @media, @image or @video in the send box lists the thread's
-    // pictures and videos with their pictures; a choice puts its name in the
-    // message, and a message with no picture of its own is sent with the one it
-    // names (mc_llm_media.py). Drawn on the page's body, over the box: Gradio
-    // writes `overflow: hidden` on a text box's block.
-    function wireMedia() {
-        const media = window.mcMedia;
-        if (!media || typeof media.attach !== "function") return;
-        const holder = byId(SEND_BOX);
-        const field = holder && (holder.tagName === "TEXTAREA" ? holder
-            : holder.querySelector("textarea"));
-        if (!field) return;
-        media.attach(field, {
-            fixed: true,
-            whose: function () {
-                return {thread: threadOf(byId("mc-llm-chat-transcript")) || ""};
-            },
-        });
-    }
+    // LLM Studio's own send box has no @ list: @ names are Conversation+'s alone, and its
+    // room draws its own (2026-12-15: "I actually don't want any of these tools to be
+    // available to the normal conversation mode. That @ symbol to open up a tool is
+    // intended to only be used in the conversation+ mode").
 
     function wireTranscript() {
         const holder = byId("mc-llm-chat-transcript");
@@ -3669,7 +3654,6 @@
         attempt("show how full the context is", wireContext);
         attempt("open the pictures from the composer", wirePictures);
         attempt("size the conversation's text", wireTextSizes);
-        attempt("list the conversation's pictures on @media", wireMedia);
         attempt("open the video descriptions", wireLibrary);
         attempt("fit the workspace", function () { watchWindow(); fit(); });
     }

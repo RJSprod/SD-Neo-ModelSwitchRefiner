@@ -871,7 +871,8 @@ def _plan_send(store, envelope) -> dict:
     try:
         for reference in held:
             found_all.append(_resolved_media(key, reference, "attached to it"))
-        if not learn:
+        # @image.N and @video.N are Conversation+'s (2026-12-15): elsewhere they are words.
+        if not learn and _plus_thread(envelope, key):
             found_all.extend(_named_all(key, text, bool(uploads) or bool(found_all), found_all))
         if planned is not None:
             import mc_plus_objects
@@ -987,9 +988,38 @@ def _plan_send(store, envelope) -> dict:
         logger.info("Model Chain: LLM conversation — a message is sent with %d pictures",
                     len(uploads) + len(found_all))
     service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
+    if not learn:
+        _history_used(key, text)
     return _capture(envelope, key, captured["target_index"], APPEND, 0, committed.revision,
                     captured["history"], captured["prefix"], persisted=True,
                     result_revision=committed.revision)
+
+
+def _plus_thread(envelope, key: Key) -> bool:
+    """Whether a message goes in a Conversation+ thread, or one it makes so: where its @
+    names are tools (2026-12-15: "That @ symbol to open up a tool is intended to only be
+    used in the conversation+ mode"). Never raises."""
+    try:
+        import mc_plus
+
+        return mc_plus.becomes_plus(key, "", asked=(envelope.payload or {}).get("plus") is True)
+    except Exception:
+        logger.debug("Model Chain: could not read whether a thread is Conversation+",
+                     exc_info=True)
+        return False
+
+
+def _history_used(key: Key, text) -> None:
+    """What a Conversation+ message used, for the @ list (:mod:`mc_plus_history`); a
+    thread that is not one keeps nothing. Never raises."""
+    try:
+        import mc_plus
+        import mc_plus_history
+
+        if mc_plus.is_plus(key):
+            mc_plus_history.record(key, text)
+    except Exception:
+        logger.debug("Model Chain: a message's @ names could not be kept", exc_info=True)
 
 
 MAX_PICTURES = 8
@@ -2724,6 +2754,9 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
         import mc_llm_sessions as sessions
         from prompt_master.core.models import draw_seed
 
+        # @deepvision is Conversation+'s (2026-12-15): elsewhere it is a word.
+        if not (plan.get("plus") or {}).get("plus"):
+            return
         history = list(plan.get("history") or [])
         index = mc_llm_media.last_user(history)
         if index is None:
@@ -2755,11 +2788,13 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
         def status(words):
             _advance(operation, WAITING, status=words)
 
+        named_macro = _layout_macro(operation, plan) if wanted["tool"] == deep.LAYOUT else ""
         messages, record = deep.rounds(wire, choices, wanted["tool"], ask, status=status,
                                        left=deep.budget(), stopped=lambda: _stopping(operation)
                                        or time.monotonic() >= deadline,
-                                       macro=_layout_macro(operation, plan)
-                                       if wanted["tool"] == deep.LAYOUT else "")
+                                       macro=named_macro,
+                                       macros=() if named_macro or wanted["tool"] != deep.LAYOUT
+                                       else _layout_macros(operation, plan))
         operation.deep_vision = record
         if record.looks or wanted["tool"] == deep.LAYOUT:
             operation.request = dataclasses.replace(request, messages=messages + tail,
@@ -2801,6 +2836,27 @@ def _layout_macro(operation: Operation, plan: dict) -> str:
     return ""
 
 
+def _layout_macros(operation: Operation, plan: dict) -> list:
+    """The macros of yours ``@deepvision.layout``'s layout can be made into, where your
+    message named none (2026-12-15: "When I use layout, I'm often intending to make an
+    image right away"): ``[(name, label)]``, in a Conversation+ thread whose BBox is on;
+    none in any other (BBox off, the layout is kept in the note and nothing is made of
+    it: "Only when it's turned on should it use that format")."""
+    plus = plan.get("plus") or {}
+    if not plus.get("plus") or not plus.get("bbox"):
+        return []
+    try:
+        import mc_plus_layout
+
+        return [(record["name"], str(record.get("label") or ""))
+                for record in _catalog_with_objects(operation.key)
+                if mc_plus_layout.takes_layout(record)]
+    except Exception:
+        logger.debug("Model Chain: deep vision — the macros a layout can be made into could "
+                     "not be read", exc_info=True)
+        return []
+
+
 def _catalog_with_objects(key) -> list:
     """Every macro of yours and the thread's macros of objects."""
     import mc_plus_macros
@@ -2810,11 +2866,13 @@ def _catalog_with_objects(key) -> list:
 
 
 def _reply_layout(operation: Operation, plan: dict, whole: str = "") -> str:
-    """What a macro your message named runs when the reply did not call it, in a message
-    that asked ``@deepvision.layout``: the layout deep vision wrote and kept in the
-    picture's note (never the reply's words, which describe it), one line of JSON, in a
-    thread whose BBox is on; else that layout's descriptions as plain words; ``""`` in
-    any other message (your words are then the draft, as before)."""
+    """What a macro your message named, or the model chose for it, runs when the reply
+    did not call it, in a message that asked ``@deepvision.layout``: the layout deep
+    vision wrote and kept in the picture's note (never the reply's words, which describe
+    it), one line of JSON, in a thread whose BBox is on; ``""`` in any other message
+    (your words are then the draft, as before). With BBox off the layout is kept in the
+    note alone (2026-12-15: "The toggle in the UI for Bbox is just to tell the model to
+    create an image using Bbox or to not create an image using Bbox")."""
     record = getattr(operation, "deep_vision", None)
     try:
         import mc_llm_deep_vision as deep
@@ -2827,11 +2885,18 @@ def _reply_layout(operation: Operation, plan: dict, whole: str = "") -> str:
         return ""
     if (plan.get("plus") or {}).get("bbox"):
         return deep.layout_words(layout)
-    words = [str(layout.get("caption") or "").strip()]
-    if layout.get("background"):
-        words.append(f"Behind: {layout['background']}".strip())
-    words.extend(str(item.get("caption") or "").strip() for item in layout["items"])
-    return " ".join(word.rstrip(".") + "." for word in words if word)
+    return ""
+
+
+def _layout_chosen(operation: Operation, plan: dict) -> str:
+    """The macro the model chose to make ``@deepvision.layout``'s layout into, from your
+    message, where it named none (:func:`mc_llm_deep_vision.choice_question`); ``""``."""
+    record = getattr(operation, "deep_vision", None)
+    if record is None or not (plan.get("plus") or {}).get("bbox"):
+        return ""
+    if not isinstance(getattr(record, "layout", None), dict):
+        return ""
+    return str(getattr(record, "macro", "") or "")
 
 
 DEEP_LIMIT_SECONDS = 240.0
@@ -3169,7 +3234,8 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                                                picture=plus.get("picture") or "",
                                                said=said, extra=_object_macros(operation.key),
                                                cut=cut,
-                                               drafted=_reply_layout(operation, plan, whole))
+                                               drafted=_reply_layout(operation, plan, whole),
+                                               chosen=_layout_chosen(operation, plan))
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
         if not found:

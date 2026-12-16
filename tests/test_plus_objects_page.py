@@ -34,11 +34,11 @@ SERVE = """([objects, names]) => {
 
 
 def rows(page):
-    return page.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent)")
+    return page.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent).reverse()")  # read from the box up: the likeliest first (2026-12-15)
 
 
 def details(page):
-    return page.evaluate("$$('.atlist .at-row').map((r) => (r.querySelector('.at-detail') || {}).textContent || '')")
+    return page.evaluate("$$('.atlist .at-row').map((r) => (r.querySelector('.at-detail') || {}).textContent || '').reverse()")  # read from the box up: the likeliest first (2026-12-15)
 
 
 @pytest.fixture()
@@ -132,7 +132,7 @@ def test_a_small_copy_that_cannot_be_had_leaves_the_row_without_one(room):
                   " store.picture = (address) => address.indexOf('clip') !== -1"
                   " ? Promise.reject(new Error('gone')) : was.call(store, address); })()")
     typed(room, "@object.c")
-    assert room.evaluate("$$('.atlist .at-row').map((r) => !!r.querySelector('.at-thumb'))") == [True, False]
+    assert room.evaluate("$$('.atlist .at-row').map((r) => !!r.querySelector('.at-thumb')).reverse()") == [True, False]
     assert rows(room) == ["@object.cars/cary.png", "@object.clip.mp4"]
 
 
@@ -144,7 +144,7 @@ def test_info_goes_on_to_the_pictures_and_videos_whose_settings_make_a_macro(roo
     settle(room, 250)
     assert rows(room) == ["@object.info.cars/cary.png", "@object.info.clip.mp4", "@object.info.txt"]
     assert details(room)[:2] == ["Its settings, as a macro for this conversation"] * 2
-    assert room.evaluate("$$('.atlist .at-row').map((r) => !!r.querySelector('.at-thumb'))") == [
+    assert room.evaluate("$$('.atlist .at-row').map((r) => !!r.querySelector('.at-thumb')).reverse()") == [
         True, True, False]
     room.keyboard.press("Enter")
     settle(room, 150)
