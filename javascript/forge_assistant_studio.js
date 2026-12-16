@@ -739,8 +739,13 @@
     /** The conversation this view is on, as the server names it. */
     /** Whether the box's @ words are only words just now: no list of the thread's
      *  pictures and videos opens (Conversation+'s room in Learn's conversation). */
+    /** The @ list stays shut on a thread that is not Conversation+'s: there @ names are
+     *  words (2026-12-15: "I actually don't want any of these tools to be available to
+     *  the normal conversation mode"). */
     Studio.prototype.quietMedia = function () {
-        return false;
+        const store = this.store();
+        const view = this.view || (store && typeof store.snapshot === "function" ? store.snapshot() : null);
+        return typeof NS.plusThread === "function" ? !NS.plusThread(view) : false;
     };
 
     Studio.prototype.whose = function () {

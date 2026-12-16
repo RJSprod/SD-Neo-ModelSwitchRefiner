@@ -4586,3 +4586,73 @@ Jump to latest floating; the fade; a card's height once nothing is made; focus; 
 Twenty mutations, each failing a test but the standard `mask-image` taken out, which Chromium's
 prefixed one still draws (kept for every engine). Not run in a Gecko build or on the user's
 machine.
+
+
+## 71. A layout made into a picture, the @ list's history, @ names in Conversation+ alone (2026-12-15)
+
+Asked the same evening, after round 134: "When I use layout, I'm often intending to make an
+image right away, so I would like the context to be passed to the model to look for the
+request to create an image"; "everything from the @ symbol, I would like there to be some
+sort of history where it pulls up the most likely result. I should be able to erase that
+history in the settings menu ... if I type @d and I've been using layout over and over, it
+should be the first result closest to the input field in order. This goes for images as
+well ... The images should be per thread, whereas the tools should be across all
+conversations"; and to the questions put back: "layout should always document in the
+hidden files a bbox. The toggle in the UI for Bbox is just to tell the model to create an
+image using Bbox or to not create an image using Bbox. Only when it's turned on should it
+use that format"; macros ranked with the tools; videos as pictures; "a rolling window of
+the last 50 tools used"; "at the server level"; and "I actually don't want any of these
+tools to be available to the normal conversation mode. That @ symbol to open up a tool is
+intended to only be used in the conversation+ mode."
+
+### 71.1 The layout and BBox
+
+`@deepvision.layout` writes its layout into the picture's note whatever BBox says. BBox on:
+a macro named (or pinned) that takes a layout runs it, as in §70's round; with none, the
+rounds ask one question more before the layout (`mc_llm_deep_vision.choice_question`,
+held to a schema whose `make` is an enum of `""` and the names
+`ops._layout_macros` offers -- your macros that take a layout), status *Deep vision:
+choosing a macro…*, asked once more with the length alone when the schema is refused, a
+late or unreadable answer choosing none. The layout is then written for the chosen macro,
+the reply told it runs, and `mc_plus.settle(chosen=)` calls it with the layout as its
+draft (*deep vision chose for its layout*). BBox off: `ops._reply_layout` answers `""`, so
+a named macro runs from your words, and nothing is chosen.
+
+### 71.2 The @ list's history
+
+`mc_plus_history`: `used(text)` reads a message's @ names as the list names them, lowered
+-- tools (a macro's only when it is one of yours) and `image.N`/`video.N`; `record` keeps
+them after a Conversation+ message is committed (`ops._history_used`) and after a message
+of saves alone (`mc_plus_api.save_message`), each list its last 50 (`WINDOW`);
+`ranks(key)` answers `{name: count × 51 + last index + 1}`. `GET …/plus/history` answers
+the tools and the thread's pictures; `POST {clear: true}` erases every list
+(`CLEARED`); the media route puts `rank` on each item. A thread's list is forgotten with
+it and carried by a branch (`mc_plus.forget`, `carry`).
+
+The room (`forge_assistant_plus.js`) asks for the ranks with its list, again after 15 s,
+for another thread and after a Send; `likeliest` sorts rows by rank, the rest in their
+order; the list is cut to 8 and drawn reversed, the likeliest last, and a new list starts
+on the last row. The words that go on to a name keep their rows. `mcMedia` keeps an old
+picture named lately past its forty (`matching`) and draws those named lately under the
+rest, the most named last (`nearest`). Settings has **The @ list** with **Clear @
+history**, armed by the first press.
+
+### 71.3 @ names in Conversation+ alone
+
+`mc_plus.adopt` and `becomes_plus` no longer turn a thread on for a macro's name. `_plan_send`
+attaches `@image.N`/`@video.N` only when `ops._plus_thread` (`becomes_plus` with the room's
+word), and `_deep_vision` looks only in a plan that is Conversation+'s. LLM Studio's send box
+has no @ list; the panel's and the studio's open only on a Conversation+ thread
+(`NS.plusThread`, `quiet`).
+
+### 71.4 Checks
+
+`tests/test_plus_history.py` (16), `tests/test_plus_history_page.py` (6),
+`TestAMacroChosenForTheLayout` in `tests/test_deep_vision_layout.py` (8), the plain-thread
+tests in `test_llm_media_video.py`, `test_several_pictures.py`, `test_llm_deep_vision.py`
+and `test_media_in_the_views_page.py`, and a ranking test in `test_media_list_page.py`.
+Translated: the room's @ list tests read their rows from the box up and start their keys on
+the likeliest; the tests of a macro's name turning a thread on now hold that it does not;
+the tests of @ names in plain threads make their threads Conversation+'s. Thirty mutations
+each fail a test, three once a test was tightened for each.
+

@@ -16506,7 +16506,8 @@ div.form > div.mc-lv-launch {
 .mc-sheet-plus .mc-plus-settings-row.own .mc-plus-settings-value {
     color: var(--color-accent, inherit);
 }
-.mc-sheet-plus .mc-plus-settings-reset {
+.mc-sheet-plus .mc-plus-settings-reset,
+.mc-sheet-plus .mc-plus-settings-clear {
     align-self: flex-start;
     min-height: 34px;
     padding: 4px 14px;
@@ -16517,9 +16518,13 @@ div.form > div.mc-lv-launch {
     border: 1px solid var(--border-color-primary, currentColor);
     background: var(--button-secondary-background-fill, transparent);
 }
-.mc-sheet-plus .mc-plus-settings-reset:disabled {
+.mc-sheet-plus .mc-plus-settings-reset:disabled,
+.mc-sheet-plus .mc-plus-settings-clear:disabled {
     cursor: default;
     opacity: 0.5;
+}
+.mc-sheet-plus .mc-plus-settings-clear[data-armed="1"] {
+    border-color: var(--error-border-color, currentColor);
 }
 @media (max-width: 480px) {
     .mc-sheet-plus .mc-plus-settings-row {

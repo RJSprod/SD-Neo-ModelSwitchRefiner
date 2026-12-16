@@ -555,6 +555,47 @@ def layout_question(macro: str = "") -> str:
             f"{mc_plus_layout.SHAPE}\n{mc_plus_layout.BOXES}\nAnswer with the JSON alone.")
 
 
+CHOOSING_STATUS = "Deep vision: choosing a macro…"
+CHOICE_TOKENS = 256
+
+
+def choice_format(names) -> dict:
+    """The macro a ``.layout`` is made into, or ``""``: held to the names offered."""
+    schema = {"type": "object", "required": ["make"],
+              "properties": {"make": {"type": "string", "enum": [""] + list(names)}}}
+    return {"response_format": {"type": "json_schema", "json_schema": {
+        "name": "deep_vision_make", "schema": schema}}, "max_tokens": CHOICE_TOKENS}
+
+
+def choice_question(macros) -> str:
+    """Whether the message asks for a picture to be made from the layout, and with which
+    of ``macros`` (``(name, label)``): those of yours that take a layout, in a thread
+    whose BBox is on (2026-12-15: "When I use layout, I'm often intending to make an
+    image right away, so I would like the context to be passed to the model to look for
+    the request to create an image")."""
+    listed = "; ".join(f"@{name}" + (f" ({label})" if label else "") for name, label in macros)
+    return ("[Deep vision] Does the message above ask for a picture to be made? If it does, "
+            f"choose the macro that makes it from this layout: {listed}. If it only asks "
+            "about the picture, choose none. Answer with JSON alone: "
+            '{"make": "macro name, or empty for none"}')
+
+
+def read_choice(text, names) -> str:
+    """The macro chosen, one of ``names``, or ``""``."""
+    try:
+        found = json.loads(str(text or "").strip() or "{}")
+    except ValueError:
+        match = re.search(r"\{.*\}", str(text or ""), re.DOTALL)
+        try:
+            found = json.loads(match.group(0)) if match else {}
+        except ValueError:
+            found = {}
+    chosen = str((found or {}).get("make") or "").strip().lstrip("@").lower() \
+        if isinstance(found, dict) else ""
+    by_lower = {str(name).lower(): str(name) for name in names}
+    return by_lower.get(chosen, "")
+
+
 def read_layout(text) -> dict | None:
     """The layout a model answered, ``{caption, background, items}``, or ``None``."""
     import mc_plus_layout
@@ -608,6 +649,9 @@ class Record:
     """The recipe asked for (:data:`CHECK`, :data:`LAYOUT`), or ``""``."""
     layout: dict | None = None
     """``.layout``'s layout (:func:`read_layout`), kept in the first picture's note."""
+    macro: str = ""
+    """The macro ``.layout``'s layout is made into that the model chose from your
+    message (:func:`choice_question`), where your message named none; ``""`` else."""
 
 
 def keep(record: Record | None, character: str, digest: str) -> int:
@@ -637,10 +681,14 @@ def _with_question(content, question: str):
 
 
 def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int = 1,
-           stopped=lambda: False, macro: str = "") -> tuple:
+           stopped=lambda: False, macro: str = "", macros=()) -> tuple:
     """Run the looks: ``ask(messages, fields) -> (answer, failure)`` asks the model,
     ``status(words)`` says what it is doing. Answers ``(messages, record)``: the wire
-    the reply is written on, the looks in it, and what was found. Never raises."""
+    the reply is written on, the looks in it, and what was found. Never raises.
+
+    ``macro``: the macro your message named that a ``.layout`` is made into. ``macros``
+    (``(name, label)``): where it named none, those the model may choose one of, when
+    your message asks for a picture to be made (:func:`choice_question`)."""
     recipe = forced if forced in RECIPES else ""
     record = Record(recipe=recipe)
     messages = [dict(message) for message in wire]
@@ -704,6 +752,20 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
             plan = read_plan(answer, choices, ())
             if plan["saw"]:
                 record.findings.append(previous + (plan["saw"],))
+    if recipe == LAYOUT and not macro and macros and not stopped():
+        # No macro named: whether the message asks for a picture to be made, and with
+        # which macro of yours, asked before the layout, which is then written for it.
+        place = len(messages) - 1 if record.looks else last
+        trial = messages[:place] + [dict(messages[place], content=_with_question(
+            messages[place].get("content"), choice_question(macros)))]
+        if status:
+            status(CHOOSING_STATUS)
+        names = [name for name, _label in macros]
+        answer, failure = ask(trial, choice_format(names))
+        if failure == "failed":
+            answer, failure = ask(trial, {"max_tokens": CHOICE_TOKENS})
+        macro = "" if failure else read_choice(answer, names)
+        record.macro = macro
     if recipe == LAYOUT and not stopped():
         # The layout, asked on its own and held to a schema: kept in the note of the
         # picture it is of, and handed to the reply as written, so the reply only says it.
@@ -736,10 +798,10 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
     return messages, record
 
 
-__all__ = ["ANSWER", "ASK", "CHECK", "COLORS", "COMPARE", "Candidate", "FRAME", "LAYOUT",
+__all__ = ["ANSWER", "ASK", "CHECK", "CHOOSING_STATUS", "COLORS", "COMPARE", "Candidate", "FRAME", "LAYOUT",
            "LAYOUT_STATUS", "LAYOUT_TOKENS", "Look", "NAME", "RECIPES", "Record", "SCAN", "TOOLS", "ZOOM", "answer_words",
-           "asked", "box_of", "budget", "candidates", "colour_name", "colours", "compare",
+           "asked", "box_of", "budget", "candidates", "choice_format", "choice_question", "colour_name", "colours", "compare",
            "crop_box", "frame", "keep", "layout_format", "layout_question", "layout_schema",
            "layout_words", "look_turn", "plan_format", "plan_question",
-           "plan_schema", "read_layout", "read_plan", "rounds", "run_tool", "scan", "scan_grid",
+           "plan_schema", "read_choice", "read_layout", "read_plan", "rounds", "run_tool", "scan", "scan_grid",
            "tools_for", "without", "zoom"]

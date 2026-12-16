@@ -245,7 +245,8 @@ class TestWhatTheGuideSays:
         # the same day. And for each picture shown once and an edit's Again on your picture
         # (2026-12-14). And for your own how-to-prompt defaults (2026-12-15). And for a
         # picture shown only with its message, its notes, and @deepvision, the same day.
-        assert len(GUIDE.split()) < 5400
+        # And for the @ list's history, and a layout made into a picture (round 135).
+        assert len(GUIDE.split()) < 5500
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

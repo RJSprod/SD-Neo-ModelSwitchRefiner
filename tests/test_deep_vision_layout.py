@@ -124,12 +124,16 @@ class TestWhatTheMacroRuns:
         drafted = ops._reply_layout(found, {"plus": {"bbox": True}}, REPLY)
         assert json.loads(drafted) == LAYOUT
 
-    def test_with_bbox_off_its_descriptions_as_words(self):
+    def test_with_bbox_off_nothing_is_made_of_it(self):
+        """2026-12-15: "The toggle in the UI for Bbox is just to tell the model to create
+        an image using Bbox or to not create an image using Bbox. Only when it's turned on
+        should it use that format": the layout stays in the note alone."""
         found = operation()
         found.deep_vision.layout = dict(LAYOUT)
-        drafted = ops._reply_layout(found, {"plus": {"bbox": False}}, REPLY)
-        assert "{" not in drafted and drafted.startswith("a knight in a misty forest.")
-        assert "the knight from the second picture." in drafted
+        found.deep_vision.macro = "krea.scene"
+        assert ops._reply_layout(found, {"plus": {"bbox": False}}, REPLY) == ""
+        assert ops._layout_chosen(found, {"plus": {"bbox": False}}) == ""
+        assert ops._layout_chosen(found, {"plus": {"bbox": True}}) == "krea.scene"
 
     def test_any_other_message_keeps_your_words(self):
         assert ops._reply_layout(operation(deep.CHECK), {"plus": {"bbox": True}}, REPLY) == ""
@@ -212,3 +216,101 @@ class TestWhatIsKept:
         fields, tokens = ops._deep_fields(deep.layout_format())
         assert tokens == deep.LAYOUT_TOKENS and "max_tokens" not in fields
         assert ops._deep_fields({})[1] == deep.PLAN_TOKENS
+
+
+class TestAMacroChosenForTheLayout:
+    """2026-12-15: "When I use layout, I'm often intending to make an image right away, so I
+    would like the context to be passed to the model to look for the request to create an
+    image." With BBox on and no macro named, the model is asked, before the layout,
+    whether the message asks for a picture and with which macro that takes a layout."""
+
+    MACROS = [("krea.scene", "A scene"), ("moss.photo", "")]
+
+    def answers(self, *replies):
+        queue = [json.dumps(reply) if isinstance(reply, dict) else reply for reply in replies]
+        asked = []
+
+        def ask(messages, fields):
+            asked.append((messages, fields))
+            answer = queue.pop(0) if queue else '{"saw": "", "next": "answer"}'
+            return (answer, "") if isinstance(answer, str) else answer
+        return ask, asked
+
+    def wire(self, text="@deepvision.layout make a knight like this"):
+        return [{"role": "user", "content": text}]
+
+    def test_the_model_chooses_one_and_the_layout_is_written_for_it(self, tmp_path):
+        ask, asked = self.answers({"saw": "", "next": "answer"}, {"make": "krea.scene"}, LAYOUT)
+        messages, record = deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask,
+                                       left=2, macros=self.MACROS)
+        choice = asked[1]
+        schema = choice[1]["response_format"]["json_schema"]
+        assert schema["name"] == "deep_vision_make"
+        assert schema["schema"]["properties"]["make"]["enum"] == ["", "krea.scene", "moss.photo"]
+        asked_words = json.dumps(choice[0])
+        assert "@krea.scene (A scene)" in asked_words and "make a knight" in asked_words
+        assert record.macro == "krea.scene"
+        assert "the subject of another" in json.dumps(asked[2][0]), "written for the macro"
+        assert "@krea.scene is run with that layout" in messages[-1]["content"]
+
+    def test_none_chosen_keeps_the_layout_in_the_note_alone(self, tmp_path):
+        ask, asked = self.answers({"saw": "", "next": "answer"}, {"make": ""}, LAYOUT)
+        messages, record = deep.rounds(self.wire("@deepvision.layout what is where?"),
+                                       [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
+                                       macros=self.MACROS)
+        assert record.macro == "" and record.layout is not None
+        assert "the picture you looked at" in json.dumps(asked[2][0])
+        assert "@" not in messages[-1]["content"]
+
+    def test_a_refused_schema_is_asked_again_with_the_length_alone(self, tmp_path):
+        ask, asked = self.answers({"saw": "", "next": "answer"}, ("", "failed"),
+                                  '{"make": "@moss.photo"}', LAYOUT)
+        _m, record = deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
+                                 macros=self.MACROS)
+        assert asked[2][1] == {"max_tokens": deep.CHOICE_TOKENS}
+        assert record.macro == "moss.photo"
+
+    def test_a_failed_choice_makes_nothing(self, tmp_path):
+        # An answer that came too late is not taken, whatever it says.
+        ask, _asked = self.answers({"saw": "", "next": "answer"},
+                                   ('{"make": "krea.scene"}', "slow"), LAYOUT)
+        _m, record = deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2,
+                                 macros=self.MACROS)
+        assert record.macro == "" and record.layout is not None
+
+    def test_no_question_with_a_macro_named_or_none_offered(self, tmp_path):
+        for given in ({"macro": "krea.scene", "macros": self.MACROS}, {"macros": ()}):
+            ask, asked = self.answers({"saw": "", "next": "answer"}, LAYOUT)
+            deep.rounds(self.wire(), [candidate(tmp_path)], deep.LAYOUT, ask, left=2, **given)
+            names = [fields.get("response_format", {}).get("json_schema", {}).get("name")
+                     for _messages, fields in asked]
+            assert "deep_vision_make" not in names
+
+    def test_a_choice_is_one_of_those_offered(self):
+        names = ["krea.scene", "moss.photo"]
+        assert deep.read_choice('{"make": "Krea.Scene"}', names) == "krea.scene"
+        assert deep.read_choice('sure: {"make": "@moss.photo"}', names) == "moss.photo"
+        assert deep.read_choice('{"make": "krea.other"}', names) == ""
+        assert deep.read_choice("no", names) == ""
+        assert deep.read_choice('["krea.scene"]', names) == ""
+
+    def test_offered_only_in_a_conversation_plus_thread_with_bbox_on(self, key, monkeypatch):
+        macro("krea.scene")
+        macro("moss.night", target="img2img", family="moss", kind="edit")
+        monkeypatch.setattr(ops, "_object_macros", lambda key: [])
+        found = SimpleNamespace(key=key)
+        assert ops._layout_macros(found, {"plus": {"plus": True, "bbox": True}}) == [
+            ("krea.scene", "")]
+        assert ops._layout_macros(found, {"plus": {"plus": True, "bbox": False}}) == []
+        assert ops._layout_macros(found, {"plus": {"plus": False, "bbox": True}}) == []
+
+    def test_settle_calls_the_chosen_macro_with_the_layout(self):
+        macro("krea.scene")
+        drafted = json.dumps(LAYOUT)
+        settled, found, notes = mc_plus.settle("A knight stands there.", chosen="krea.scene",
+                                               words="your words", drafted=drafted)
+        assert [(call["name"], call.get("added"), call.get("drafted")) for call in found] == \
+            [("krea.scene", True, True)]
+        assert mc_plus.calls(settled)[0]["prompt"] == drafted
+        assert notes == [f"the reply did not call @{TAG('krea.scene')}, which deep vision "
+                         "chose for its layout; it was called with the layout deep vision wrote"]

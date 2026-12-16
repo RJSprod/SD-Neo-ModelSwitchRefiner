@@ -18,7 +18,7 @@ SERVE_NAMES = """(names) => {
 
 
 def rows(page):
-    return page.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent)")
+    return page.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent).reverse()")  # read from the box up: the likeliest first (2026-12-15)
 
 
 def bbox(page, what):
@@ -84,7 +84,8 @@ def test_the_at_list_goes_on_to_your_wildcards(room):
     box.type("gles")
     settle(room, 100)
     assert rows(room) == ["@wildcard.kangles", "@wildcard.kangles.before", "@wildcard.kangles.after"]
-    room.keyboard.press("ArrowDown")
+    # The list starts on the likeliest, nearest the box; ↑ goes on to the next.
+    room.keyboard.press("ArrowUp")
     room.keyboard.press("Enter")
     settle(room, 100)
     assert box.input_value() == "a knight @wildcard.kangles.before "
@@ -169,10 +170,12 @@ def test_the_manager_is_the_last_row_after_the_names_and_opens_over_the_room(roo
     box.type("a knight @wildcard.")
     settle(room, 200)
     assert rows(room) == ["@wildcard.cam/lens", "@wildcard.kangles", "@wildcard.light", "Wildcards…"]
-    detail = room.evaluate("$$('.atlist .at-row').at(-1).querySelector('.at-detail').textContent")
+    detail = room.evaluate("$$('.atlist .at-row')[0].querySelector('.at-detail').textContent")
     assert detail == "See, add and change your wildcard files"
-    assert room.evaluate("$$('.atlist .at-row').at(-1).classList.contains('manage')")
-    room.keyboard.press("ArrowUp")
+    assert room.evaluate("$$('.atlist .at-row')[0].classList.contains('manage')")
+    # Drawn the other way up, the manager is the row farthest from the box: ↓ from the
+    # likeliest goes round to it.
+    room.keyboard.press("ArrowDown")
     room.keyboard.press("Enter")
     settle(room, 100)
     assert room.evaluate("window.managerOpened") == 1
@@ -189,7 +192,7 @@ def test_after_the_manager_the_names_are_asked_for_again(room):
     box.type("@wildcard.")
     settle(room, 200)
     assert room.evaluate("requests('GET', '/plus/wildcards').length") == 1
-    room.evaluate("$$('.atlist .at-row').at(-1).click()")
+    room.evaluate("$$('.atlist .at-row')[0].click()")
     settle(room, 100)
     assert room.evaluate("window.managerOpened") == 1
     # A file added there is offered at once, not after the while.

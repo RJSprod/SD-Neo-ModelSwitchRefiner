@@ -558,10 +558,12 @@ def test_the_at_list_offers_macros_and_enter_chooses_without_sending(page):
     assert not page.evaluate("calls.filter((c) => c[0] === 'submit')")
     box.type("@")
     settle(page, 80)
-    listed = page.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent)")
+    # Read from the box up, the likeliest first (2026-12-15: drawn the other way up).
+    listed = page.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent).reverse()")
     assert listed[:2] == ["@krea.cat", "@ltx.move"]
     assert "@image.5" in listed and "@output.last" in listed
-    page.keyboard.press("ArrowDown")
+    # The keys start on the likeliest, nearest the box; ↑ goes on to the next.
+    page.keyboard.press("ArrowUp")
     page.keyboard.press("Tab")
     settle(page, 60)
     assert box.input_value() == "make it move @ltx.move @ltx.move "

@@ -797,7 +797,7 @@
 
     /** The @ list's rows for `query`: macros first (a name that starts with it before
      *  one that only holds it), then the conversation's pictures and videos. */
-    function atMatches(query, macros, references) {
+    function atMatches(query, macros, references, whole) {
         const wanted = String(query || "").toLowerCase();
         const starts = [];
         const holds = [];
@@ -836,7 +836,8 @@
         (references || []).forEach((reference) => {
             if (!wanted || reference.name.indexOf(wanted) === 0) rows.push(reference);
         });
-        return rows.slice(0, AT_MOST);
+        // `whole`: every row, ranked and cut by the list (`likeliest`).
+        return whole ? rows : rows.slice(0, AT_MOST);
     }
 
     // @deepvision (mc_llm_deep_vision): the model looks closer at a picture before it
@@ -910,6 +911,51 @@
         return {name: "", kind: "wildcard-manage", label: "Wildcards…",
                 detail: (names || []).length ? "See, add and change your wildcard files"
                     : "Your Wildcards folder has no files yet: add one"};
+    }
+
+    // What the @ list offers first (mc_plus_history; 2026-12-15: "if I type @d and I've
+    // been using layout over and over, it should be the first result closest to the input
+    // field in order"): how often your last 50 messages used each tool across every
+    // conversation, and each picture and video in this thread, the latest breaking a tie.
+    // Asked for with the list, again a while after, for another thread, and after a Send.
+    const atHistory = {tools: {}, media: {}, key: null, at: 0, loading: null};
+
+    function loadHistory(view) {
+        const selection = (view && view.selection) || {};
+        const key = keyOf(selection.character, selection.thread);
+        if (atHistory.loading) return atHistory.loading;
+        const query = "?character=" + encodeURIComponent(selection.character || "")
+            + "&thread=" + encodeURIComponent(selection.thread || "");
+        atHistory.loading = api("/history" + query).then((found) => {
+            atHistory.tools = (found && found.tools) || {};
+            atHistory.media = (found && found.media) || {};
+        }).catch(() => null).finally(() => {
+            atHistory.key = key;
+            atHistory.at = Date.now();
+            atHistory.loading = null;
+        });
+        return atHistory.loading;
+    }
+
+    function historyStale(view) {
+        const selection = (view && view.selection) || {};
+        return atHistory.key !== keyOf(selection.character, selection.thread)
+            || Date.now() - atHistory.at >= CATALOG_FRESH_MS;
+    }
+
+    /** A row's rank in the history: 0 for one not used lately. */
+    function rankOf(row) {
+        const name = String((row && row.name) || "").toLowerCase();
+        const kept = row && row.kind === "reference" ? atHistory.media : atHistory.tools;
+        return Number(kept[name]) || 0;
+    }
+
+    /** `rows` most likely first: those used lately by their rank, then the rest as they
+     *  came. */
+    function likeliest(rows) {
+        return rows.map((row, at) => ({row, at, rank: rankOf(row)}))
+            .sort((one, other) => (other.rank - one.rank) || (one.at - other.at))
+            .map((one) => one.row);
     }
 
     // The wildcards a message can name: asked for when the @ list needs them and has not
@@ -4664,6 +4710,8 @@
          *  about it there, never a save of the macro (`NS.onlyUpdates`). */
         Plus.prototype.send = function (view) {
             if (this.inLearn(view)) return this.sendWords(view);
+            // What it uses is the @ history's next answer.
+            atHistory.at = 0;
             return base.send.call(this, view);
         };
 
@@ -5897,7 +5945,7 @@
             }
             if (loraing) {
                 const loras = loraMatches(found.query, offered, loraFiles.fallback);
-                this.showAt(found, loras.length ? loras : [loraNote(loraKey)]);
+                this.showAt(found, loras.length ? likeliest(loras).reverse() : [loraNote(loraKey)]);
                 return;
             }
             const wild = wildcardMatches(found.query, wildcardNames.names);
@@ -5925,13 +5973,21 @@
                 deepMatches(found.query));
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
-            const rows = objecting ? things
-                : naming ? wild.slice(0, AT_MOST - manage.length).concat(manage)
-                    : atMatches(found.query, catalog.macros,
-                                referencesOf(this.view, this.cards ? this.cards.jobs : new Map()))
-                        .slice(0, AT_MOST - wild.length - things.length - loraWord.length)
-                        .concat(loraWord, things, wild);
-            if (strength) rows.unshift(strength);
+            if (this.view && historyStale(this.view)) {
+                loadHistory(this.view).then(() => this.updateAt()).catch(() => null);
+            }
+            // Most likely first (`likeliest`), and drawn the other way up: the likeliest
+            // nearest the box, where the keys start (2026-12-15).
+            // The words that go on to a name -- @forge.lora., @deepvision, @object.,
+            // @wildcard. -- always have their row.
+            const words = loraWord.concat(things, wild);
+            const rows = (objecting ? likeliest(things)
+                : naming ? likeliest(wild).slice(0, AT_MOST - manage.length).concat(manage)
+                    : likeliest(likeliest(atMatches(found.query, catalog.macros,
+                                                    referencesOf(this.view, this.cards ? this.cards.jobs : new Map()),
+                                                    true)).slice(0, AT_MOST - words.length).concat(words))
+            ).reverse();
+            if (strength) rows.push(strength);
             this.showAt(found, rows);
         };
 
@@ -5942,9 +5998,13 @@
                 this.closeAt();
                 return;
             }
+            // A list drawn for another word, or new rows, starts on the likeliest: the
+            // last, nearest the box.
+            const same = this.at && this.at.query === found.query && this.atRows.length === rows.length
+                && this.atRows.every((row, at) => row.name === rows[at].name && row.kind === rows[at].kind);
             this.at = found;
             this.atRows = rows;
-            this.atIndex = Math.min(this.atIndex, rows.length - 1);
+            this.atIndex = same ? Math.min(this.atIndex, rows.length - 1) : rows.length - 1;
             this.drawAt();
         };
 
@@ -7528,6 +7588,13 @@
 
     let settingsOpen = null;
 
+    const HISTORY_NOTE = "What you type after @ offers first what your last 50 messages used: "
+        + "tools in every conversation, pictures and videos in this one.";
+    const CLEAR_HISTORY = "Clear @ history";
+    const CLEAR_HISTORY_AGAIN = "Clear it? Press again";
+    const CLEAR_HISTORY_TITLE = "Forget what the @ list offers first, in every conversation";
+    const CONFIRM_CLEAR_MS = 4000;
+
     /** Where a slider of In view stops: as many as fit across the widest card drawn, or
      *  SETTINGS_IN_VIEW_MOST while none is. */
     const SETTINGS_IN_VIEW_MOST = 8;
@@ -7602,8 +7669,43 @@
         range.addEventListener("input", () => {
             count.textContent = String(setInView(range.value));
         });
+        // The @ list's history (mc_plus_history; 2026-12-15: "I should be able to erase
+        // that history in the settings menu"): erased on a second press.
+        const remembered = docMake("section", "mc-plus-settings-part");
+        remembered.appendChild(docMake("h3", "mc-plus-settings-head", "The @ list"));
+        remembered.appendChild(docMake("p", "mc-plus-note", HISTORY_NOTE));
+        const clear = docButton("mc-plus-settings-clear", CLEAR_HISTORY, CLEAR_HISTORY_TITLE);
+        remembered.appendChild(clear);
+        clear.addEventListener("click", () => {
+            if (clear.disabled) return;
+            if (clear.getAttribute("data-armed") !== "1") {
+                clear.setAttribute("data-armed", "1");
+                clear.textContent = CLEAR_HISTORY_AGAIN;
+                window.setTimeout(() => {
+                    if (clear.getAttribute("data-armed") !== "1") return;
+                    clear.removeAttribute("data-armed");
+                    clear.textContent = CLEAR_HISTORY;
+                }, CONFIRM_CLEAR_MS);
+                return;
+            }
+            clear.removeAttribute("data-armed");
+            clear.textContent = CLEAR_HISTORY;
+            clear.disabled = true;
+            api("/history", {json: {clear: true}}).then((found) => {
+                atHistory.tools = {};
+                atHistory.media = {};
+                atHistory.at = 0;
+                clear.disabled = false;
+                if (!sheet.closed) sheet.say((found && found.said) || "The @ history is cleared.");
+            }, (error) => {
+                clear.disabled = false;
+                if (sheet.closed) return;
+                sheet.say(failure(error, "The @ history could not be cleared."), "warn");
+            });
+        });
         sheet.body.appendChild(writes);
         sheet.body.appendChild(pictures);
+        sheet.body.appendChild(remembered);
         const done = docButton("mc-sheet-done", "Done");
         done.addEventListener("click", () => sheet.close("done"));
         sheet.end.appendChild(done);

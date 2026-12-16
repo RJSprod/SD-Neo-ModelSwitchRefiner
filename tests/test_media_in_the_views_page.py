@@ -231,29 +231,16 @@ class TestLLMStudio:
         page.wait_for_function("() => mcSheet.state().open.join() === 'video-description'")
         assert page.evaluate("window.selected") == 0
 
-    def test_at_media_in_the_send_box_lists_over_the_clipping_block(self, tab):
+    def test_at_media_in_the_send_box_is_a_word(self, tab):
+        """Translated on 2026-12-15: LLM Studio's own send box has no @ list -- "That @
+        symbol to open up a tool is intended to only be used in the conversation+ mode".
+        Nothing is listed or asked for, and Enter sends."""
         page, served, _kept = tab
         page.click("#mc-llm-chat-message textarea")
         page.keyboard.type("look at @media")
-        page.wait_for_function("() => document.querySelectorAll('.mc-media-fixed .mc-media-row')"
-                               ".length === 2")
-        found = page.evaluate("""() => { const list = document.querySelector('.mc-media-fixed');
-            const box = document.querySelector('#mc-llm-chat-message textarea').getBoundingClientRect();
-            return {parent: list.parentNode === document.body,
-                    above: list.getBoundingClientRect().bottom <= box.top + 1,
-                    names: [...list.querySelectorAll('.mc-media-name')].map((n) => n.textContent)}; }""")
-        # Translated on 2026-12-10: oldest at the top, the newest -- the one Enter
-        # chooses -- at the bottom, next to the box.
-        assert found == {"parent": True, "above": True, "names": ["@image.1", "@video.1"]}
-        asked = [path for _method, path, _key in served.asked if path.endswith("/media")]
-        assert asked == [api.MEDIA_ROUTE]
-        page.keyboard.press("Enter")
-        assert page.input_value("#mc-llm-chat-message textarea") == "look at @video.1 "
-        assert page.evaluate("window.sent") == 0, "Enter chose; Gradio sent nothing"
-        # Open still for another; Enter on the one added is done, and the next sends.
-        page.keyboard.press("Enter")
-        assert page.evaluate("document.querySelector('.mc-media-fixed').hidden") is True
-        assert page.evaluate("window.sent") == 0
+        page.wait_for_timeout(400)
+        assert page.evaluate("document.querySelectorAll('.mc-media-row').length") == 0
+        assert [path for _method, path, _key in served.asked if path.endswith("/media")] == []
         page.keyboard.press("Enter")
         assert page.evaluate("window.sent") == 1
 
@@ -411,6 +398,10 @@ class TestThePanel:
         page, served, _kept = panel
         page.evaluate("() => { forgeAssistant.shell.store.submit = () => { calls.push(['submit']);"
                       " return Promise.resolve({ok: true}); }; }")
+        # A Conversation+ thread: where @ names are tools (2026-12-15).
+        page.evaluate("""() => { forgeAssistant.shell.store.snapshot = () => ({
+            selection: {character: 'Ada', thread: 't1'},
+            conversation: {plus: {on: true}}}); }""")
         page.click("#forge-assistant-root .forge-assistant-input")
         page.keyboard.type("@video")
         page.wait_for_function("() => document.querySelectorAll('#forge-assistant-root "
@@ -420,6 +411,17 @@ class TestThePanel:
         assert not page.evaluate("calls.filter((c) => c[0] === 'submit')")
         assert [path for _m, path, _k in served.asked if path.endswith("/media")] == \
             [api.MEDIA_ROUTE]
+
+    def test_on_a_plain_thread_at_media_is_a_word(self, panel):
+        """2026-12-15: "I actually don't want any of these tools to be available to the
+        normal conversation mode"."""
+        page, served, _kept = panel
+        page.click("#forge-assistant-root .forge-assistant-input")
+        page.keyboard.type("@video")
+        page.wait_for_timeout(400)
+        assert page.evaluate("document.querySelectorAll('#forge-assistant-root .mc-media-row')"
+                             ".length") == 0
+        assert [path for _m, path, _k in served.asked if path.endswith("/media")] == []
 
 
 # --------------------------------------------------------------------------- #
@@ -497,9 +499,17 @@ class TestTheStudio:
     def test_at_media_in_the_studios_box_lists_in_its_own_room(self, wangp):
         page, _served, _kept = wangp
         page.evaluate("openStudio()")
-        page.evaluate("""() => { const input = root().querySelector('.input'); input.focus();
+        typing = """() => { const input = root().querySelector('.input'); input.focus();
             input.value = '@media'; input.setSelectionRange(6, 6);
-            input.dispatchEvent(new Event('input', {bubbles: true})); }""")
+            input.dispatchEvent(new Event('input', {bubbles: true})); }"""
+        # On a plain thread the words are words (2026-12-15) ...
+        page.evaluate("(rows) => setPlus({on: false}, rows)", studio_rows())
+        page.evaluate(typing)
+        page.wait_for_timeout(400)
+        assert page.evaluate("root().querySelectorAll('.mc-media-row').length") == 0
+        # ... and on a Conversation+ thread the list comes.
+        page.evaluate("(rows) => setPlus({on: true}, rows)", studio_rows())
+        page.evaluate(typing)
         page.wait_for_function("() => root().querySelectorAll('.mc-media-row').length === 2")
         assert page.evaluate("!!root().querySelector('style[data-mc-media]')"), \
             "its rules in the room's own shadow root"

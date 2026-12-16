@@ -367,10 +367,14 @@ def adopt(key, text, *, asked: bool = False) -> bool:
     nothing and said nothing: such a message is answered as an ordinary one, with
     no list in its system prompt and no call read from its reply. So
 
-    - a message that names one of your macros turns its thread on, wherever it is
-      sent from -- naming a macro is how it is run (way A);
     - a message sent from Conversation+'s own room (``asked``) turns it on, unless
       its switch was last turned off by hand (``kept_off``).
+
+    Until 2026-12-15 a message that named one of your macros turned its thread on
+    wherever it was sent from. Since then @ names are Conversation+'s alone ("I actually
+    don't want any of these tools to be available to the normal conversation mode. That
+    @ symbol to open up a tool is intended to only be used in the conversation+ mode"):
+    in any other thread a macro's name is a word.
 
     Never fails a message: a thread that cannot be turned on is answered as it is.
     """
@@ -379,12 +383,6 @@ def adopt(key, text, *, asked: bool = False) -> bool:
             return False
         settings = state(key)
         if settings["on"]:
-            return True
-        named = mentions(text)
-        if named:
-            set_state(key, on=True)
-            logger.info("Model Chain: Conversation+ on for a thread: its message names @%s",
-                        logged(named[0]))
             return True
         if asked and not settings["kept_off"]:
             set_state(key, on=True)
@@ -410,6 +408,12 @@ def forget(key) -> None:
     except Exception:
         logger.debug("Model Chain: a deleted thread's macros of objects were not removed",
                      exc_info=True)
+    try:
+        import mc_plus_history
+
+        mc_plus_history.forget(key)
+    except Exception:
+        logger.debug("Model Chain: a deleted thread's @ history was not removed", exc_info=True)
 
 
 def carry(source, target) -> None:
@@ -426,6 +430,12 @@ def carry(source, target) -> None:
         mc_plus_objects.carry(source, target)
     except Exception:
         logger.debug("Model Chain: a branch's macros of objects were not carried", exc_info=True)
+    try:
+        import mc_plus_history
+
+        mc_plus_history.carry(source, target)
+    except Exception:
+        logger.debug("Model Chain: a branch's @ history was not carried", exc_info=True)
 
 
 # ----------------------------------------------------------- picture numbers --
@@ -765,7 +775,7 @@ def becomes_plus(key, text, *, asked: bool = False) -> bool:
         if key is None or not key.valid or _learn(key):
             return False
         settings = state(key)
-        return bool(settings["on"] or mentions(text) or (asked and not settings["kept_off"]))
+        return bool(settings["on"] or (asked and not settings["kept_off"]))
     except Exception:
         logger.debug("Model Chain: could not read whether a thread is Conversation+", exc_info=True)
         return False
@@ -1087,7 +1097,7 @@ def _settings_kept(record, settings) -> tuple:
 
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
            said: list | None = None, extra=(), cut: bool = False,
-           drafted: str = "") -> tuple:
+           drafted: str = "", chosen: str = "") -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
 
     Added on 2026-12-09, when a reply to a message naming a macro called nothing the
@@ -1111,6 +1121,9 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     ``cut``: the reply's length limit ended it (llama-server's ``finish_reason`` was
     ``length``), so its last call, left open, was cut off where it stood -- marked
     ``cut``, it is never run (2026-12-12: a BBox layout cut short ran as words).
+
+    ``chosen``: a macro ``@deepvision.layout`` chose to make its layout into, from a
+    message that named none, called as a named one is with ``drafted``.
 
     ``calls``: as :func:`calls` reads the settled text, those added last marked
     ``added``, those that set what their macro does not let them ``refused``, and one
@@ -1172,6 +1185,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     wanted = [(name, "your message named") for name in mentioned or ()]
     if pinned:
         wanted.append((pinned, "the thread pins"))
+    if chosen:
+        wanted.append((chosen, "deep vision chose for its layout"))
     for name, why in wanted:
         record = resolve(name, every)
         if record is None or record["name"] in called:

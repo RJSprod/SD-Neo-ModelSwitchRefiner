@@ -2796,15 +2796,19 @@
         this.on(nodes.panel, "click", (event) => this.headerClick(event));
 
         // @media, @image and @video list the thread's pictures and videos
-        // (mc_media.js), before the box's own keys: Enter chooses there.
+        // (mc_media.js), before the box's own keys: Enter chooses there -- in a
+        // Conversation+ thread alone, where @ names are tools (2026-12-15: "That @
+        // symbol to open up a tool is intended to only be used in the conversation+
+        // mode"); in any other they are words.
+        const panelView = () => (this.store && typeof this.store.snapshot === "function"
+            ? this.store.snapshot() : null);
         withMedia(nodes.input, {
             whose: () => {
-                const view = this.store && typeof this.store.snapshot === "function"
-                    ? this.store.snapshot() : null;
-                const selection = (view && view.selection) || {};
+                const selection = (panelView() || {}).selection || {};
                 return {character: selection.character || "", thread: selection.thread || ""};
             },
             holder: () => nodes.input.parentNode,
+            quiet: () => !plusThread(panelView()),
         });
         this.on(nodes.input, "input", () => this.typed());
         this.on(nodes.input, "keydown", (event) => this.composerKey(event));
@@ -9059,6 +9063,13 @@
         const box = host.shadowRoot && host.shadowRoot.querySelector(".jobs");
         return box ? {box, host} : null;
     };
+
+    /** Whether `view` is on a Conversation+ thread: where @ names are tools. */
+    function plusThread(view) {
+        const conversation = view && view.conversation;
+        return !!(conversation && conversation.plus && conversation.plus.on);
+    }
+    NS.plusThread = plusThread;
 
     /** The @media list on `input` (mc_media.js) -- at once when the page has
      *  the module, else at the box's first focus or key: Forge loads this file

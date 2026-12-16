@@ -105,11 +105,11 @@ def typed(room, text, wait=250):
 
 
 def rows(room):
-    return room.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent)")
+    return room.evaluate("$$('.atlist .at-row .at-name').map((n) => n.textContent).reverse()")  # read from the box up: the likeliest first (2026-12-15)
 
 
 def details(room):
-    return room.evaluate("$$('.atlist .at-row').map((r) => (r.querySelector('.at-detail') || {}).textContent || '')")
+    return room.evaluate("$$('.atlist .at-row').map((r) => (r.querySelector('.at-detail') || {}).textContent || '').reverse()")  # read from the box up: the likeliest first (2026-12-15)
 
 
 def asked(room, prefix, method="GET"):
@@ -207,7 +207,7 @@ def test_a_lora_shows_its_picture_and_one_without_shows_its_initials(room):
     shown = room.evaluate("""$$('.atlist .at-row').map((r) => {
         const img = r.querySelector('img.at-thumb');
         const letters = r.querySelector('.at-initials');
-        return img ? ['picture', img.getAttribute('src').slice(0, 5)] : ['letters', letters.textContent]; })""")
+        return img ? ['picture', img.getAttribute('src').slice(0, 5)] : ['letters', letters.textContent]; }).reverse()""")
     assert shown == [["picture", "blob:"], ["letters", "PR"], ["letters", "AN"], ["letters", "DT"]]
     # Drawn again at the next key, the picture is there at once and not asked again.
     fetched = room.evaluate("performance.getEntriesByType('resource').filter((e) => "

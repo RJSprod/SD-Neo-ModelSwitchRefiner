@@ -129,11 +129,12 @@ LEARN_CLOSE_ROUTE = f"{PREFIX}/learn/close"
 SETTINGS_ROUTE = f"{PREFIX}/settings"
 LANE_ROUTE = f"{PREFIX}/lanes/{{lane}}/stop"
 GUIDE_DEFAULTS_ROUTE = f"{PREFIX}/guide-defaults"
+HISTORY_ROUTE = f"{PREFIX}/history"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
           SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
-          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE)
+          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -785,7 +786,42 @@ def save_message(body: dict) -> tuple:
         if said.code == "unknown_macro":
             return _error(str(said), 404, said.code)
         return _error(str(said), 409)
+    try:
+        import mc_plus_history
+
+        mc_plus_history.record(key, text)
+    except Exception:
+        logger.debug("Model Chain: a message of saves' @ names could not be kept", exc_info=True)
     return 200, {"ok": True, **found}
+
+
+def history(query: dict) -> tuple:
+    """What the @ list offers first (:mod:`mc_plus_history`): ``tools``, across every
+    conversation, and ``media``, the pictures and videos of the thread named, each
+    ``{name: rank}``."""
+    import mc_plus_history
+
+    query = query if isinstance(query, dict) else {}
+    key = None
+    if query.get("character") and query.get("thread"):
+        try:
+            key = _key(query.get("character"), query.get("thread"))
+        except Refused:
+            key = None
+    return 200, {"ok": True, "window": mc_plus_history.WINDOW, **mc_plus_history.ranks(key)}
+
+
+def history_clear(body: dict) -> tuple:
+    """Settings' Clear @ history: every list erased."""
+    import mc_plus_history
+
+    if not (isinstance(body, dict) and body.get("clear") is True):
+        return _error("Say what to do with the @ history.")
+    mc_plus_history.clear()
+    return 200, {"ok": True, "said": CLEARED}
+
+
+CLEARED = "The @ history is cleared."
 
 
 def attached(query: dict) -> tuple:
@@ -1342,6 +1378,15 @@ def install(_demo=None, app=None) -> bool:
         body = await _json_body(request)
         return answered(await _offload(guide_default_set, body))
 
+    async def history_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        if request.method == "POST":
+            body = await _json_body(request)
+            return answered(await _offload(history_clear, body))
+        return answered(await _offload(history, dict(request.query_params)))
+
     async def lane_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1372,7 +1417,8 @@ def install(_demo=None, app=None) -> bool:
                                        (LEARN_CLOSE_ROUTE, learn_close_route, ["POST"]),
                                        (SETTINGS_ROUTE, settings_route, ["GET", "POST"]),
                                        (LANE_ROUTE, lane_route, ["POST"]),
-                                       (GUIDE_DEFAULTS_ROUTE, guide_defaults_route, ["POST"])):
+                                       (GUIDE_DEFAULTS_ROUTE, guide_defaults_route, ["POST"]),
+                                       (HISTORY_ROUTE, history_route, ["GET", "POST"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -1381,14 +1427,14 @@ def install(_demo=None, app=None) -> bool:
     return True
 
 
-__all__ = ["ATTACHED_ROUTE", "GUIDE_DEFAULTS_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
+__all__ = ["ATTACHED_ROUTE", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_PICTURE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
            "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
            "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
-           "THREAD_ROUTE", "attached", "guide", "guide_default_set", "install", "lane_stop", "learn", "learn_close",
+           "THREAD_ROUTE", "attached", "guide", "guide_default_set", "history", "history_clear", "install", "lane_stop", "learn", "learn_close",
            "lora_save",
            "loras", "save_message", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",

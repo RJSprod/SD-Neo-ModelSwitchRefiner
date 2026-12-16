@@ -94,7 +94,23 @@ def media(character: str, thread: str) -> tuple:
         return _refused("That conversation is not here any more.", 404, "not_found")
     except store_module.StoreRefusal as refusal:
         return _refused(str(refusal), 400)
+    _ranked(key, items)
     return 200, {"ok": True, "items": items, "words": list(mc_llm_media.LIST_WORDS)}
+
+
+def _ranked(key, items) -> None:
+    """Each item's ``rank`` in the thread's @ history (:mod:`mc_plus_history`): how often
+    the thread's last messages named it, the most recent breaking a tie; 0 for none. The
+    @ list puts the highest nearest the box (2026-12-15: "If I have @i, It should pull
+    whichever image in that thread I've been using the most")."""
+    try:
+        import mc_plus_history
+
+        found = mc_plus_history.ranks(key)["media"]
+    except Exception:
+        found = {}
+    for item in items:
+        item["rank"] = int(found.get(str(item.get("name") or ""), 0))
 
 
 def descriptions(character: str | None = None) -> tuple:
