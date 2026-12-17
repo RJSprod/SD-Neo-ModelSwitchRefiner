@@ -313,14 +313,21 @@ def test_a_reply_written_again_shows_which_version_it_is(page):
         text: "Here it is, again.", versions: ["Here it is.", "Here it is, again."], active: 1}; }""")
     page.evaluate("openPlus()")
     settle(page, 120)
-    assert versions(page) == [None, {"count": "2 / 2", "back": True, "next": False,
+    assert versions(page) == [None, {"count": "2/2", "back": True, "next": False,
                                      "label": "Version 2 of 2"}]
-    # Under the words, before the reply's cards and actions.
-    order = page.evaluate("""() => [...$('.bubble.reply').children].map((node) => node.className)""")
-    assert order.index("versions") == order.index("forge-assistant-text text") + 1
+    # Beside the reply, to its right, shown with nothing tapped (2026-12-17).
+    assert beside(page) == {"right": True, "shown": True, "inside": True}
 
 
-def test_a_pager_that_comes_to_a_reply_already_drawn_sits_under_its_words(page):
+def beside(page, which=".bubble.reply"):
+    return page.evaluate("""(which) => { const node = $(which); const rail = node.querySelector('.versions');
+        const a = node.getBoundingClientRect(); const b = rail.getBoundingClientRect();
+        const t = $('.transcript').getBoundingClientRect();
+        return {right: b.left >= a.right, shown: b.width > 0 && getComputedStyle(rail).visibility === 'visible',
+                inside: b.right <= t.right + 1}; }""", which)
+
+
+def test_a_pager_that_comes_to_a_reply_already_drawn_sits_beside_it(page):
     page.evaluate("openPlus()")
     settle(page, 120)
     tap(page, ".bubble.reply")
@@ -329,10 +336,7 @@ def test_a_pager_that_comes_to_a_reply_already_drawn_sits_under_its_words(page):
         text: "Here it is.", versions: ["Here it is.", "Here it is, again."], active: 0};
         fake.view.conversation.conversation.revision = "r2"; fake.announce(); }""")
     settle(page, 120)
-    order = page.evaluate("() => [...$('.bubble.reply').children].map((node) => node.className)")
-
-    assert order.index("versions") == order.index("forge-assistant-text text") + 1
-    assert order.index("actions") > order.index("versions"), order
+    assert beside(page) == {"right": True, "shown": True, "inside": True}
 
 
 def test_a_turn_shows_the_version_before_and_leaves_the_actions_as_they_were(page):
@@ -356,7 +360,7 @@ def test_a_turn_shows_the_version_before_and_leaves_the_actions_as_they_were(pag
         text: "Here it is.", versions: ["Here it is.", "Here it is, again."], active: 0};
         fake.view.conversation.conversation.revision = "r2"; fake.announce(); }""")
     settle(page, 120)
-    assert versions(page)[1] == {"count": "1 / 2", "back": False, "next": True, "label": "Version 1 of 2"}
+    assert versions(page)[1] == {"count": "1/2", "back": False, "next": True, "label": "Version 1 of 2"}
 
 
 def test_a_reply_of_one_version_or_being_written_has_no_pager(page):
@@ -376,3 +380,57 @@ def test_a_reply_of_one_version_or_being_written_has_no_pager(page):
     settle(page, 120)
     assert page.evaluate("$$('.bubble.reply.provisional').length") == 1
     assert versions(page) == [None, None]
+
+
+# -- the ways, always beside the message (2026-12-17: "something that is always present,
+#    that does not require me to tap anything to see it ... to the left or right of the
+#    reply message") ----------------------------------------------------------------- #
+
+def test_a_replys_ways_are_shown_beside_it_with_nothing_tapped(page):
+    page.evaluate("""() => { fake.view.conversation.messages[1] = {index: 1, role: "assistant",
+        text: "Here it is, again.", versions: ["Here it is.", "Here it is, again."], active: 1}; }""")
+    page.evaluate("openPlus()")
+    settle(page, 160)
+    assert page.evaluate("$$('.actions').length") == 0
+    assert beside(page) == {"right": True, "shown": True, "inside": True}
+    assert page.evaluate("$('.bubble.reply').classList.contains('has-ways')") is True
+
+
+def test_your_messages_ways_are_to_its_left(page):
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    page.evaluate("""() => setPlus(Object.assign({}, fake.view.conversation.plus || {on: true, jobs: {}},
+        {forks: {"0": {versions: {}, others: ["t9"]}}}))""")
+    settle(page, 160)
+    found = page.evaluate("""() => { const node = $('.bubble.mine'); const rail = node.querySelector('.versions');
+        const a = node.getBoundingClientRect(); const b = rail.getBoundingClientRect();
+        const t = $('.transcript').getBoundingClientRect();
+        return {left: b.right <= a.left, inside: b.left >= t.left - 1, count: rail.querySelector('.count').textContent}; }""")
+    assert found == {"left": True, "inside": True, "count": "1/2"}
+
+
+def test_a_long_replys_ways_stay_in_view_as_it_is_read(page):
+    long = " ".join(["A long line of the reply to read down through."] * 120)
+    page.evaluate("""(long) => { fake.view.conversation.messages[1] = {index: 1, role: "assistant",
+        text: long, versions: ["Short.", long], active: 1}; }""", long)
+    page.evaluate("openPlus()")
+    settle(page, 160)
+    found = page.evaluate("""() => { const t = $('.transcript'); const node = $('.bubble.reply');
+        t.scrollTop = node.offsetTop + node.offsetHeight / 2 - t.clientHeight / 2;
+        return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+            const view = t.getBoundingClientRect(); const rail = node.querySelector('.versions').getBoundingClientRect();
+            const box = node.getBoundingClientRect();
+            done({tall: box.height > view.height, seen: rail.top >= view.top && rail.bottom <= view.bottom}); }))); }""")
+    assert found == {"tall": True, "seen": True}
+
+
+def test_the_strip_toggle_is_drawn_as_the_paperclip_is(page):
+    page.evaluate("openPlus()")
+    settle(page, 120)
+    found = page.evaluate("""() => { const a = $('.strip-toggle'); const b = $('.clip');
+        const sa = getComputedStyle(a); const sb = getComputedStyle(b);
+        return {text: a.textContent.trim(), icon: !!a.querySelector('svg'),
+                size: [a.offsetWidth, a.offsetHeight], clip: [b.offsetWidth, b.offsetHeight],
+                round: sa.borderRadius === sb.borderRadius, fill: sa.backgroundColor === sb.backgroundColor}; }""")
+    assert found["text"] == "" and found["icon"] is True
+    assert found["size"] == found["clip"] and found["round"] and found["fill"]

@@ -4743,7 +4743,7 @@ The storage is unchanged: branches are threads. What is added:
   others: [thread]}}` -- the thread that goes on from each version of this message (matched by
   the reply's digest), and those that part with words of their own.
 - **The room** (`forge_assistant_plus.js`): `waysOf(row)` lists the ways, `paintVersions` draws
-  ‹ n / m › (*Version* while all are versions here, else *Way*), `turnVersion` selects a
+  ‹ n/m › (*Version* while all are versions here, else *Way*; beside the message since §76), `turnVersion` selects a
   version, opens a thread, or makes a branch with `{version}` when later messages here follow
   another; `wireSwipe` turns it by a sideways swipe on the message's words (`touch-action:
   pan-y`, a third of the bubble or a flick, the click after it swallowed); `holdForkInPlace` and
@@ -4773,3 +4773,101 @@ thumb, so i can flick scroll"; "The gallery in the strip should include it all".
   scrolls sideways with `overscroll-behavior-x: contain`.
 
 Tests: `tests/test_plus_family.py`'s strip tests, `tests/test_plus_family_page.py`.
+
+## 76. Always-shown ways, the strip's button, the top bar held, Settings' width (2026-12-17)
+
+After #393 merged, with two screenshots: "The UI for switching between replies is not what i
+expected ... I need something that is always present, that does not require me to tap
+anything to see it. I was thinking of something to the left or right of the reply message
+that has more than one reply"; "See the grid icon as well. Its no good, I need the look and
+feel to match the other UI"; "i want it to hide anytime i scroll up! Drag down makes it
+appear, drag up make is hide ... only appear when i drag down and hold for 1 second"; and
+"Did you change the UI of the of the conversations+ settings? I thought it was wider."
+
+- **The ways beside the message** (`paintVersions`): a `.ways` column placed absolutely beside
+  the bubble -- right of a reply, left of yours -- holding a sticky `.versions` rail of two round
+  buttons with drawn chevrons (`turnIcon`) and the count, *1/3*. The bubble gives up 46 px for
+  it (`.bubble.has-ways`). A swipe now needs a third of the words or 60 px, since a short reply
+  is a narrow bubble once its ways are beside it.
+- **The strip's toggle** is a round 38 px button with four drawn tiles (`stripIcon`, the
+  paperclip's `strokeIcon`), lit as **Aa** is while the strip shows.
+- **The top bar** (`wireBar`): shown by a finger dragged down `BAR_DRAG_PX` and still on the
+  glass `BAR_HOLD_MS` later (`barTouch`, measured on the finger, so a pull at the very top
+  counts), by a wheel or the scroll bar kept going back for `BAR_HOLD_MS` with no gap over
+  `BAR_WHEEL_GAP_MS` (`barWheel`, `barBack`), or at once by Page Up, Home or ↑ (`barKey`); put
+  away by a finger dragged up, the wheel turned forward, any forward scroll of the reader's
+  (`readerScrolling`, never the layout keeping the place) and the newest message.
+- **Settings' width**: nothing had changed it. The macro editor's settings list and Settings'
+  box share `.mc-plus-settings`, and the list's `align-items: flex-start` shrank every row of
+  Settings to its content -- sliders a few centimetres long in a sheet a thousand pixels wide.
+  Settings' box is `.mc-plus-writes` too, stretched.
+
+Tests: `tests/test_plus_top_bar_page.py`, `tests/test_plus_edit_retry_page.py`,
+`tests/test_plus_family_page.py`, `tests/test_plus_settings_page.py` (Chromium).
+
+## 77. MOSS-Image's guides as instructions, and @token (2026-12-17)
+
+The user, with OpenMOSS's USERGUIDE: "i have been getting burnt images with moss, is there a
+problem we can adress with giving the macro proper instruction by default? ... I'm wondering if
+something like token or word count plays a factor for moss and leads to burnt images. can you
+update the default for Moss and make it so that it's not too long? It just needs to be very
+precise. Remember, it's a machine that's reading this. Also ... introduce a tool that does
+token count @token ... I would also like the LLM to be capable of using this tool without me
+telling it directly."
+
+### 77.1 The guides
+
+The USERGUIDE says nothing of a prompt's length or of burnt pictures; its own long prompts run
+at CFG 3 ("generally sufficient for long prompts"), and it asks for 50 steps or more, SLG on,
+shift 5. The user's MOSS macro of round 96 ran at 12 steps. So the burn is the snapshot's
+settings first, and the words a model adds when nothing forbids them second. The three MOSS
+texts in `mc_plus_guides.SYSTEM_GUIDES` are terse instructions now: English, literal sentences
+in a fixed order (subject and action, place in the frame, background, light, camera or medium,
+style), no tag lists, weights, brackets, or quality and intensity words (a list of them), text
+to show in double quotes with a line break between its lines, 60 to 150 words; an edit under
+60, the change first, then what must not change; a reference, what each picture gives first.
+A system guide reaches a macro made after it, as §69 holds; a macro made before keeps its own
+until **Use system default**.
+
+### 77.2 @token
+
+`asked_in` gains `tokens`: `@token` (`TOKEN_TOOL`, the tool's own name alone) or words that ask
+about tokens, a word count or a prompt's length (`TOKENS_ASKED`). A count is no setting, so a
+message about the settings as a whole is not counted unless it asks. `decide` gives such a
+message `tokens_line` for that request alone, as §55's seeds and sizes:
+
+- the prompt each picture or video the message names or carries was made from
+  (`mc_plus_jobs.media_prompt`: `mc_llm_media.made_by`'s for what a macro made, else
+  `own_prompt` from the settings it carried, `mc_plus_attached.prompt_of_kept`, Forge's
+  infotext split as Forge splits it, `prompt_in`; or the macro an `@object.info` of it made);
+- else each macro it names: its fixed prompt, or `made_with`;
+- else the newest picture a macro made in the thread.
+
+Counted by `mc_llm_tokens.for_server()` -- the running server's `/tokenize`, else an estimate --
+and the line says which, and that the image or video model's own text encoder may count
+differently. "Without me telling it directly" is the words: the model is handed the counts
+whenever the message asks about them; it does not decide by itself to count in the middle of a
+reply. `token` is reserved (`RESERVED` in both modules), a tool in the @ history
+(`TOOL_WORDS`), and a row of the room's @ list (`tokenMatches`).
+
+Tests: `tests/test_plus_tokens.py`, `tests/test_plus_tokens_page.py` (Chromium).
+
+
+## 78. Again and Re-roll prompt run the bar's Count; a re-roll keeps the conversation (2026-12-17)
+
+"Please consider I can set reroll at a batch level ... if I have reroll set to a number
+at the batch count level and I choose to press again, then that should reroll the number
+of rerolls. So I should be able to get, like, if I have it set to 3, I get 3 rerolled
+images. All of these need to be considered for how the cache is saved so that I can get
+maximum speed and less latency."
+
+- A press of **Again** or **Re-roll prompt** on a card runs the bar's Count of the thread
+  pressed in: that many runs on the card, Again's first keeping its prompt and the rest
+  re-rolled, every run of Re-roll prompt re-rolled (`mc_plus_jobs.again`,
+  `_thread_count`). A reply's Count stays replies (§73).
+- Every re-roll is sent to the conversation's own slot once its state is held in RAM,
+  and the slot is given back after it rather than read again; a Count of re-rolls holds
+  it once (docs/07 §81, `mc_llm_reroll_backup`).
+
+Tests: `tests/test_plus_reroll_count.py`, `tests/test_llm_reroll_backup.py`.
+

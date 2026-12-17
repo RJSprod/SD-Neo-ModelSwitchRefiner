@@ -57,7 +57,8 @@ NOTES_KEY = "plus_notes"
 sentence by the digest of its text, as its jobs are, which the page shows where its
 cards would be (:func:`keep_note`)."""
 
-RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision")
+RESERVED = ("image", "video", "output", "step", "media", "wildcard", "object", "deepvision",
+            "token")
 """First parts that name no macro, being the conversation's own words: as
 :data:`mc_plus_macros.RESERVED`, which refuses them as names -- here so that a
 macro saved before one was reserved is never what ``@media`` names."""
@@ -1637,15 +1638,33 @@ ASKED_KEYS = {
 """The settings each thing asked about is, by Forge's and WanGP's keys."""
 
 
+TOKEN_TOOL = re.compile(r"(?<![\w@./-])@tokens?(?![\w.])", re.IGNORECASE)
+"""``@token`` in a Conversation+ message (2026-12-17: "Please introduce a tool that does token
+count @token. I can imagine a use case where I @token an image or a video"): count the
+prompts of the pictures and videos the message names or carries."""
+TOKENS_ASKED = re.compile(
+    r"\btokens?\b|\bword\s+counts?\b|\bhow\s+many\s+words\b|\bprompt\s+lengths?\b"
+    r"|\blength\s+of\s+(?:the|its|this|that|my|your|a)\s+prompts?\b"
+    r"|\bhow\s+long\s+(?:is|was|are|were)\s+(?:the|its|this|that|my|your|these|those)\s+prompts?\b",
+    re.IGNORECASE)
+"""A message that asks about tokens or a prompt's length without ``@token`` asks the same
+("I would also like the LLM to be capable of using this tool without me telling it
+directly"): the counts go with it, for that request alone. A count is no setting, so a
+message that asks about the settings as a whole is not counted unless it says so."""
+
+
 def asked_in(text) -> frozenset:
     """What ``text`` asks to read or change (:data:`ASKED_WORDS`): ``all`` with them all
     for a message that asks about the settings as a whole; ``prompt`` for one that asks to
-    look at a macro or edit it, or about its prompt (:data:`ABOUT_A_PROMPT`). Names written
-    with an ``@`` -- ``@object.info.cat.png``, ``@image.3`` -- ask nothing."""
+    look at a macro or edit it, or about its prompt (:data:`ABOUT_A_PROMPT`); ``tokens`` for
+    one that says ``@token`` or asks about tokens or a prompt's length (:data:`TOKENS_ASKED`).
+    Other names written with an ``@`` -- ``@object.info.cat.png``, ``@image.3`` -- ask
+    nothing."""
     words = re.sub(r"@\S+", " ", str(text or ""))
+    tokens = ["tokens"] if TOKEN_TOOL.search(str(text or "")) or TOKENS_ASKED.search(words) else []
     if EVERY_SETTING.search(words):
-        return frozenset([name for name, _ in ASKED] + ["prompt", "all"])
-    found = {name for name, pattern in ASKED if pattern.search(words)}
+        return frozenset([name for name, _ in ASKED] + ["prompt", "all"] + tokens)
+    found = {name for name, pattern in ASKED if pattern.search(words)} | set(tokens)
     # Each @name as a word that says what it names, so "look at @image.3" asks nothing of
     # a macro, and "edit @ltx.walk" is an edit of one.
     marked = re.sub(r"@\S+", lambda name: " MEDIAREF " if NOT_A_MACRO.match(name.group(0)) else " MACROREF ",
@@ -1772,6 +1791,58 @@ def sizes_line(key, media=(), newest: bool = True) -> str:
                 f"{_size_words(made['size'])}.]")
     except Exception:
         logger.debug("Model Chain: could not read the sizes pictures were made at", exc_info=True)
+        return ""
+
+
+def tokens_line(key, media=(), records=(), counter=None) -> str:
+    """What a message that asks about tokens (:func:`asked_in`'s ``tokens``) is told
+    (2026-12-17: "I @token an image or a video, or I ask about an image's metadata, such as
+    how many tokens is the prompt for this image"): the prompt each picture or video in
+    ``media`` (``(kind, number)``) was made from, counted -- tokens, words, characters --
+    else that of each macro in ``records`` (its fixed prompt, or the one its snapshot was
+    taken with), else the newest picture a macro made here. Counted by
+    the conversation's own model while it runs, estimated when it does not, and said
+    which. ``""`` when there is nothing to count. Never raises."""
+    try:
+        import mc_plus_jobs
+        import mc_plus_macros
+
+        targets = [(f"@{kind}.{int(number)}'s prompt", mc_plus_jobs.media_prompt(key, kind, number))
+                   for kind, number in media or ()]
+        if not targets:
+            for record in records or ():
+                prompt = record.get("prompt") if isinstance(record.get("prompt"), dict) else {}
+                if prompt.get("mode") == mc_plus_macros.FIXED:
+                    targets.append((f"@{record['name']}'s fixed prompt", str(prompt.get("text") or "")))
+                else:
+                    targets.append((f"the prompt @{record['name']} was made with",
+                                    mc_plus_macros.made_with(record)))
+        if not targets:
+            made = mc_plus_jobs.newest_made(key)
+            outputs = (made or {}).get("outputs") or []
+            if outputs and outputs[0].get("number"):
+                kind, number = outputs[0]["kind"], int(outputs[0]["number"])
+                targets.append((f"@{kind}.{number}'s prompt", mc_plus_jobs.media_prompt(key, kind, number)))
+        if not targets:
+            return ""
+        if counter is None:
+            import mc_llm_tokens
+
+            counter = mc_llm_tokens.for_server()
+        said = []
+        for word, prompt in targets:
+            prompt = str(prompt or "").strip()
+            if not prompt:
+                said.append(f"{word}: none is kept")
+                continue
+            said.append(f"{word}: {counter.text(prompt):,} tokens, {len(prompt.split()):,} words, "
+                        f"{len(prompt):,} characters")
+        how = ("counted by this conversation's model" if getattr(counter, "exact", False)
+               else "estimated, since no model is running to count them")
+        return (f"[Token counts, as the user asked ({how}; the picture or video model's own "
+                "text encoder may count a little differently): " + "; ".join(said) + ".]")
+    except Exception:
+        logger.debug("Model Chain: could not count a prompt's tokens", exc_info=True)
         return ""
 
 
@@ -2116,13 +2187,14 @@ def decide(key, history, target_kind: str) -> dict:
     # in use, and one that asks about a size the sizes made, the guide of a macro it names
     # saying that macro's own.
     asked = asked_in(getattr(last, "text", "") or "")
-    media = media_asked(key, last) if asked & {"seed", "size"} else []
+    media = media_asked(key, last) if asked & {"seed", "size", "tokens"} else []
     if not records:
         found["refine"] = True
         found["propose"] = settings["ask_first"]
         found["check"] = True
         told = [seeds_line(key, media=media) if "seed" in asked else "",
-                sizes_line(key, media=media) if "size" in asked else ""]
+                sizes_line(key, media=media) if "size" in asked else "",
+                tokens_line(key, media=media) if "tokens" in asked else ""]
         if any(told):
             found["guides"] = "\n".join(line for line in told if line)
         return found
@@ -2145,6 +2217,8 @@ def decide(key, history, target_kind: str) -> dict:
         blocks.append(seeds_line(key, skip={record["name"] for record in guided}, media=media))
     if "size" in asked:
         blocks.append(sizes_line(key, media=media, newest=False))
+    if "tokens" in asked:
+        blocks.append(tokens_line(key, media=media, records=guided))
     found["guides"] = "\n\n".join(block for block in blocks if block)
     return found
 

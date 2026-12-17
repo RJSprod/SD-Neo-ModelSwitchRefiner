@@ -132,7 +132,7 @@ def test_it_stays_within_its_words():
     round 136 added Qwen-Image 2.1 macros, 2026-12-16; 22,000 until round 137 added the
     Count as replies, the swipe between them and their branches, the strip and the two
     lines of the language model's Full and Shared sizes, 2026-12-17.)"""
-    assert len(text().split()) <= 22_400
+    assert len(text().split()) <= 23_100
 
 
 def test_it_names_nothing_of_the_code():
@@ -350,9 +350,9 @@ def test_its_macro_names_read_as_a_message_names_them():
     assert [match.group(1) for match in mc_plus.MENTION.finditer(
         "@krea.portrait a fox asleep in the snow")] == ["krea.portrait"]
     assert set(mc_plus_macros.RESERVED) == {"image", "video", "output", "step", "media",
-                                            "wildcard", "object", "deepvision"}
-    assert ("`image`, `video`, `output`, `step`, `media`, `wildcard`, `object` or "
-            "`deepvision`") in text()
+                                            "wildcard", "object", "deepvision", "token"}
+    assert ("`image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, "
+            "`deepvision` or `token`") in text()
 
 
 def test_its_wildcards_read_as_a_message_names_them():

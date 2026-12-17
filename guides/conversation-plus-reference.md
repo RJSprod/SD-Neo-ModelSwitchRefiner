@@ -23,7 +23,8 @@ Conversation+ is a conversation with your character in which the character can m
 
 The room's head and its bar are one top bar over the top of the conversation. The conversation takes the whole room, from Forge's tab bar to the bottom of the window; LLM Studio's own bar is not drawn while Conversation+ shows, and its **☰** and model chip (such as "● Loaded") are at the two ends of the head instead.
 
-- The top bar is put away while you are at the newest message. Scroll up -- a wheel, a finger, a key or the scroll bar -- and it slides down over the conversation; come back down to the newest and it goes again.
+- The top bar is put away until you ask for it. Drag the conversation down with a finger and hold it there for a second, and the bar slides down over the conversation; a pull let go sooner, or a quick flick, shows nothing. With a mouse, keep the wheel (or the scroll bar) going back for a second. A key that goes back (Page Up, Home, ↑) shows it at once.
+- Anything you do that takes the conversation forward -- a finger dragged up, the wheel turned forward, a key -- puts the bar away, and so does coming to the newest message. Pictures arriving while you read never put it away.
 - It stays while the conversation is too short to scroll, and while one of its controls has the keyboard.
 - The status line and the **Last:** line are never in it: they stay over the box you write in.
 - Messages fade out at the top and bottom edges of the conversation rather than stop at a hard line.
@@ -106,7 +107,7 @@ You have no macros. The banner offers **Macros…**.
 
 > Conversation+ is off: this thread is an ordinary conversation again.
 
-- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and every `@` name -- a macro's, `@deepvision`, `@image.N`, `@video.N`, `@wildcard`, `@object`, `@forge.lora` -- is sent as typed. LLM Studio's own send box offers no `@` list, and the Forge Assistant's panel and the WanGP studio offer one only on a Conversation+ thread.
+- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and every `@` name -- a macro's, `@deepvision`, `@token`, `@image.N`, `@video.N`, `@wildcard`, `@object`, `@forge.lora` -- is sent as typed. LLM Studio's own send box offers no `@` list, and the Forge Assistant's panel and the WanGP studio offer one only on a Conversation+ thread.
 
 ## Macros
 
@@ -262,7 +263,8 @@ The same form is used for a new snapshot and for **Edit**.
 The default guides:
 
 - Krea 2: plain descriptive English, two to four sentences, concrete words, no negative prompt, weights or brackets.
-- MOSS-Image: careful literal descriptions, the main subject first, text that must appear in double quotes, under about 120 words.
+- MOSS-Image: short, exact instructions for a machine. English, literal sentences in a fixed order: the subject and what it does, its place in the frame, the background, the light, the camera or medium, the style. No tag lists, weights, brackets or quality and intensity words such as masterpiece, 8k, vivid or HDR. Text to show in double quotes. 60 to 150 words; an edit under 60, its change first, then what must not change.
+- A burnt MOSS-Image picture comes from its settings more than from its prompt's length. OpenMOSS's guide asks for 50 steps or more and a CFG of 3 for a long prompt, higher only for a short one. A macro keeps the steps and CFG it was snapshotted with: set them on the tab and press **Retake snapshot**, or tick steps and the CFG scale in its **Settings** and ask for them.
 - MiniMax H3: one continuous shot in the present tense with what is heard, speech in double quotes, one paragraph under about 150 words on one line.
 - LTX 2.3 and LTX 2.5: one flowing present-tense paragraph in the order things happen, under about 200 words, on one line, because WanGP reads every line as a prompt of its own.
 - Each guide ends with a line for its kind. For an edit, the change comes first. For a first frame to video, what happens from that frame on.
@@ -270,7 +272,7 @@ The default guides:
 ### Names
 
 - A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
-- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object` or `deepvision` as its first part. These words name the conversation's own things.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision` or `token` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
 - Two macros may not share a name.
@@ -654,12 +656,12 @@ Ask again, or name the macro.
 - The count is how many replies each message of yours gets. Each reply is written from the conversation as it stood at your message: it never reads the replies before it, and it has a seed of its own, so the prompts it writes are fresh. Each reply runs its own calls, once each.
 - The replies are versions of one reply, written one after another. The next is written while the last one's pictures are made. The conversation's window is moved only after the last of them.
 - A reply that makes nothing is written again too. A Retry you press is one reply.
-- **Again** runs once, at the bar's Batch size as it is when pressed.
+- **Again** and **Re-roll prompt** on a card run the bar's Count as it is when pressed: that many runs on the card, at the bar's Batch size. **Again**'s first run keeps its prompt and the runs after it each get a new one; every run of **Re-roll prompt** gets a new one. With Count 3, that is three pictures, each from its own prompt but the first of **Again**'s. A fixed prompt runs once.
 - A batch's pictures are numbered in a row: `@image.5` to `@image.12`. A card with several pictures shows them as a grid of small copies.
 
 ### Swiping between replies and branches
 
-- Under a message with more than one way on, ‹ n / m › shows where you are. A swipe sideways on the message's words does the same as ‹ ›; up and down still scrolls.
+- Beside a message with more than one way on -- to the right of a reply, to the left of yours -- **‹**, its number ("1/3") and **›** are always shown, with nothing to tap first. They stay in view while you read down a long message. A swipe sideways on the message's words does the same as **‹ ›**; up and down still scrolls.
 - The ways are the reply's versions, then the threads of its family that part from this one there.
 - A version that later messages do not follow is made a branch when you turn to it: everything before it, and that version alone. The room goes there, and your next message goes on from it.
 - A version another thread already goes on from opens that thread.
@@ -668,7 +670,7 @@ Ask again, or name the macro.
 
 ### The strip
 
-- **▦**, in the row of the box you write in, shows or hides the strip, over the box and under **Jump to latest**. This browser keeps whether it shows.
+- The round button with four squares, in the row of the box you write in, beside **Aa**, shows or hides the strip, over the box and under **Jump to latest**. This browser keeps whether it shows.
 - It holds every picture and video of the conversation and its branches, each once. A small number marks each of your messages before what came of it; pointing at the number shows the message's first words.
 - A tap shows one full screen, moving through all of them. **Go to message** leaves full screen and goes to the reply that made it, in the thread it appeared in, that version shown.
 - A hold, or a right click, attaches it to your message, as on a card.
@@ -694,7 +696,7 @@ The page asks for the cards every 2 seconds while they are on screen. A card for
 - **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP is asked to stop that one task -- taken out of its queue if WanGP has not begun it, stopped where it is if WanGP is making it. Nothing else in WanGP's queue is touched.
 - **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's batch now, and keeps only the setting changes the macro still allows. With a count above 1, its prompt runs once more and the runs after it re-roll.
 - When the message a reply answers carried pictures, **Again** and **Re-roll prompt** on an edit edit the first of them, as its first run did -- never the newest picture a macro made since. A card a branch copied runs again in the branch.
-- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation is set aside for that moment and read again after (see *Waiting lines*). The card says:
+- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation's memory is kept in RAM for that moment and put back after it, in seconds; it is read again only when it could not be kept (see *Waiting lines* and *How a re-roll keeps the conversation*). The card says:
 
 > Its prompt was re-rolled: written again with a new seed.
 
@@ -947,7 +949,7 @@ In the room, `@` alone first lists your macros and `@output.last`; the pictures 
 ### The @ list's history
 
 - What the @ lists offer first is what your last 50 Conversation+ messages used, kept on the server, so every browser of yours sees the same.
-- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
+- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@token`, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
 - A name's place is how often it is in those 50, the latest use breaking a tie. One not used lately keeps the list's own order above them.
 - A thread's list goes with it when it is deleted, and a branch keeps a copy. An ordinary thread keeps nothing.
 - **Clear @ history**, under **The @ list** in **⚙** Settings, erases every list. It asks "Clear it? Press again" first, then says:
@@ -1307,6 +1309,18 @@ The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
 
 WORD is the name as written, such as `@image.3`; KIND is image or video, and THING picture or video. The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
 
+## @token: a prompt's tokens, counted
+
+`@token` in a message hands the model how many tokens, words and characters a prompt has, for that request alone. It works only in a Conversation+ thread; anywhere else it is a word.
+
+- It counts the prompt each picture or video the message names or carries was made from: for what a macro made, the prompt the model wrote for it; for what you attached, the prompt its settings say.
+- With no picture or video in the message, it counts the prompt of each macro the message names: its fixed prompt, or the prompt it was made with. With none of either, the newest picture a macro made in this thread.
+- A message does not need the word. One that asks about tokens, a word count, or how long a prompt is gets the same counts.
+- A message about the settings as a whole is not counted unless it asks.
+- The tokens are counted by the conversation's model while it runs, and estimated when it does not; the line the model reads says which. The picture or video model's own text encoder may count a little differently.
+- A picture or video whose prompt is not kept is said as having none.
+- `token` is no macro's name.
+
 ## @forge.lora: a Forge LoRA added to a macro
 
 `@forge.lora.` adds one of Forge's LoRAs to a Krea 2 or MOSS-Image macro for this conversation.
@@ -1448,7 +1462,7 @@ Tap a message to show its buttons:
 
 What each does:
 
-- **Retry** writes the newest reply again in its place. The old version stays behind **‹** and **›** under it ("1 / 2"). On an earlier reply, Retry writes it again in a branch. A reply written again runs its macros again.
+- **Retry** writes the newest reply again in its place. The old version stays behind **‹** and **›** beside it ("1/2"). On an earlier reply, Retry writes it again in a branch. A reply written again runs its macros again.
 - **Continue** carries the reply on. An earlier reply is carried on in a branch.
 - **Branch** makes a new thread of everything up to and including this message, and the room goes there.
 - **New thread** starts a new Conversation+ thread.
@@ -1597,7 +1611,7 @@ The model writes down what it saw in a video.
 
 > Bringing the conversation back after the re-roll…
 
-A re-roll read the conversation only up to the call it wrote again, so the rest is read again now.
+A re-roll read the conversation only up to the call it wrote again. The conversation's memory, kept in RAM for the re-roll, is put back now; where it could not be kept, the rest is read again.
 
 > Waiting for the conversation to come back after the re-roll…
 
@@ -1649,8 +1663,17 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 - Count above 1: that many replies to your message, each written fresh, each with its own calls, new wildcard lines and, with BBox on, a new layout.
 - Batch size with a WanGP macro: always 1, as WanGP makes one video a run. Its card says, for example, "WanGP makes one video a run, so Batch size 4 ran as 1; Count writes more replies."
-- **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed.
-- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one.
+- **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed. With Count above 1, the runs after the first each re-roll their prompt.
+- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one. With Count above 1, that many re-rolled runs.
+
+### How a re-roll keeps the conversation
+
+- A re-roll writes into the chat's memory where the conversation is kept, and only the part before the call stays. Reading the rest again -- every message after it and every picture in them -- was the slow part.
+- Before a re-roll, that memory is copied into RAM. The re-roll runs, and the copy is put back after it. Putting it back is a copy, not a reading: seconds, whatever pictures are in it.
+- A Count of re-rolls copies once and puts back after each.
+- The copies are kept apart from everything else the chat keeps: they take at most a sixth of the machine's RAM, always leave 4 GB of RAM free, and the conversation used least recently goes first.
+- A message or reply after the copy was made makes it stale; the next re-roll copies afresh.
+- The copy needs **Saved prompt caches** in LLM Studio's Setup, on by default. Without it, or without room, the conversation is read again after the re-roll as before.
 
 ### Pictures, videos and objects
 
@@ -1742,6 +1765,10 @@ Pictures made one after another keep the model loaded, with its LoRAs, while the
 
 The model chooses among the macro's ticked sizes, and a size its generator cannot make runs at the nearest one it can: the card says so. Tick more sizes in **Sizes it may choose**, or give the size in numbers. A WanGP macro that offers no sizes needs Mini Paint NEO's bridge 1.24.0 and **Retake snapshot**.
 
+### MOSS-Image pictures come out burnt
+
+A burnt, oversaturated MOSS-Image picture comes from its steps and CFG more than from its prompt's length. OpenMOSS's guide asks for 50 steps or more, and a CFG of 3 for a long prompt. A macro runs at the steps and CFG it was snapshotted with. Its guide also tells the model to leave out words such as masterpiece, 8k or vivid. A macro made before keeps its own guide: press **Use system default** under it.
+
 ### The count gave me replies, not more runs on one card
 
 Since this version the count is replies: each message of yours is answered that many times, each reply written fresh with its own calls. Swipe a reply to see the others. For more pictures from one call, raise Batch size.
@@ -1778,7 +1805,7 @@ Name it, such as `@krea.portrait`, or **Pin** it.
 
 ### What is the difference between Again and Re-roll prompt?
 
-**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, or the one this thread fixed.
+**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, or the one this thread fixed. With Count above 1, both make that many runs; after the first, every run's prompt is re-rolled.
 
 ### Can I change a prompt before it runs?
 

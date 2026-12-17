@@ -2440,19 +2440,24 @@ def _emotion_note(emotion: str, character, persona, steer: str = _SYSTEM) -> str
     return mc_llm_emotions.system_note(emotion, character.name, persona.display)
 
 
-def rewarm(key: Key, said: str = "") -> bool:
+def rewarm(key: Key, said: str = "", restore: bool = False) -> bool:
     """Read the thread's conversation again in the background, under the system
     prompt it has now: after its emotion or the way emotions steer changed, the
     front of every later prompt did, and the next message would otherwise read
     the whole conversation before its first word (mc_llm_cache_update). Only on
     a server that is running -- with none there is no cache to keep. ``said``:
     the pages' line while it reads (the update after a re-rolled prompt says so).
-    Never raises."""
+    ``restore``: after a re-roll, the conversation's slot is given back from what the
+    re-roll held in RAM, and read again only when that cannot be done
+    (:mod:`mc_llm_reroll_backup`). Never raises."""
     try:
         import mc_llm_cache_update
 
         if not mc_llm_cache_update.warm():
             return False
+        if restore:
+            return mc_llm_cache_update.schedule(key, lambda: _thread_request(key), said=said,
+                                                restore=True)
         return mc_llm_cache_update.schedule(key, lambda: _thread_request(key), said=said)
     except Exception:
         logger.debug("Model Chain: could not start the cache update", exc_info=True)

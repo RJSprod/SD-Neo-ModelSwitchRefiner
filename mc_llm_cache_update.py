@@ -130,7 +130,14 @@ class _Update:
         self.replaced = False
         self.again = None
         self.key = None
+        self.name = ""
         self.start = False
+        # A re-roll's: the conversation's slot given back from RAM first
+        # (mc_llm_reroll_backup), read again only when that cannot be done. Waited
+        # for by a message, never stopped by one: giving it back is seconds, and a
+        # message that went ahead would read what it gives back.
+        self.restore = False
+        self.holds = False
         # What the pages say while it reads: LINE, or RESTORE after a re-roll --
         # and what they say while it reads ``again``, the build that came meanwhile.
         self.lead = LINE
@@ -193,7 +200,7 @@ def wait(conversation: str, cancel):
         update = _pending.get(str(conversation or ""))
         if update is None or update.done.is_set():
             return True
-        if not update.reading:
+        if not update.reading and not update.holds:
             update.cancel.cancel()
             return True
     import mc_llm_sessions as sessions
@@ -242,11 +249,17 @@ REGROW = "Taking the whole card back from WanGP: reading the conversation into i
 once WanGP has nothing left to do (mc_wangp's Full)."""
 
 
-def schedule(key, build, said: str = "", start: bool = False) -> bool:
+def schedule(key, build, said: str = "", start: bool = False, restore: bool = False) -> bool:
     """Read this conversation again, on a thread of its own.
 
     ``said``: what the pages say while it reads, :data:`LINE` unless given --
     :data:`RESTORE` after a re-roll.
+
+    ``restore``: after a re-roll, give the conversation's slot back from what the
+    re-roll held in RAM (:mod:`mc_llm_reroll_backup`), and read it again with
+    ``build`` only when that cannot be done. A message waits for it rather than
+    taking its place; another re-roll's while it waits is the same giving back, and
+    anything else while it waits comes after it.
 
     ``build`` makes the request -- the conversation as the next prompt will have
     it, or ``None`` for nothing to read -- once the update's turn has come.
@@ -260,14 +273,19 @@ def schedule(key, build, said: str = "", start: bool = False) -> bool:
     name = service.conversation_name(key)
     update = _Update()
     update.key = key
+    update.name = name
     update.lead = said or LINE
+    update.restore = update.holds = bool(restore)
     # Started for the whole card (mc_wangp's Full): the one update that may start a
     # server rather than keep the cache of one that runs.
     update.start = bool(start)
     with _guard:
         running = _pending.get(name)
         if running is not None and not running.done.is_set():
-            if running.reading:
+            if running.holds and not running.reading and restore:
+                # The giving back that is waiting already gives back the same.
+                return False
+            if running.reading or running.holds:
                 # Read once more when this reading is done, saying then what that
                 # reading is for; this one goes on saying what it is.
                 running.again = build
@@ -301,6 +319,7 @@ def _run(key, name: str, build, update: _Update) -> None:
                 if build is None or update.cancel.is_set():
                     break
                 update.reading = False
+                update.holds = False
                 # The next reading starts from nothing, not from the last's end,
                 # and says what it is for.
                 update.progress = None
@@ -423,6 +442,14 @@ def _update(build, update: _Update) -> str:
         # turn, the lock. Stopped only by a message that takes its place.
         if not _drive(gpu.acquire()):
             return ""
+        if getattr(update, "restore", False):
+            update.restore = False
+            with _guard:
+                update.reading = True
+            began = time.monotonic()
+            if _given_back(update):
+                return (f"the conversation's cache was given back from RAM after the re-roll "
+                        f"in {time.monotonic() - began:.1f}s; nothing was read again")
         request = build()
         if request is None:
             return ""
@@ -484,6 +511,20 @@ def _update(build, update: _Update) -> str:
                 + "; the next message reads only what is new")
     finally:
         gpu.release()
+
+
+def _given_back(update: _Update) -> bool:
+    """Whether the conversation's slot was given back from a re-roll's backup."""
+    try:
+        import mc_llm_reroll_backup
+
+        client = _warm_client(False)
+        server = getattr(client, "saved_caches", None) if client is not None else None
+        return bool(server is not None and mc_llm_reroll_backup.put_back(server, update.name))
+    except Exception:
+        logger.debug("Model Chain: could not give a conversation's cache back after a re-roll",
+                     exc_info=True)
+        return False
 
 
 def _discard(_text) -> None:

@@ -106,6 +106,11 @@ are kept once a default has been chosen (:func:`directory`)."""
 
 SUFFIX = ".slot"
 
+KEPT = "kept"
+STIRRED = "stirred"
+ASIDE = "aside"
+"""What a conversation's request leaves in its slot (:meth:`Server.note`)."""
+
 OPT_SAVE = "model_chain_llm_saved_caches"
 """Whether conversations' prompt caches are saved to disk and restored."""
 
@@ -427,7 +432,15 @@ def started(process, flags, identity_: str, model=None, per_token: float = 0.0,
     key = getattr(process, "api_key", None)
     if not port or not key:
         return None
-    return Server(f"http://127.0.0.1:{port}", str(key), Path(flags[position + 1]), identity_,
+    folder = Path(flags[position + 1])
+    try:
+        # A re-roll's hand-over file a stopped process left (mc_llm_reroll_backup).
+        import mc_llm_reroll_backup
+
+        mc_llm_reroll_backup.sweep(folder)
+    except Exception:
+        logger.debug("Model Chain: could not sweep a re-roll's hand-over files", exc_info=True)
+    return Server(f"http://127.0.0.1:{port}", str(key), folder, identity_,
                   check=bool(windowed(model)) if model is not None else False,
                   per_token=per_token, fixed=fixed)
 
@@ -509,6 +522,61 @@ class Server:
         """Slots a file was read into, so that two conversations are never read
         into the same one."""
         self._saving = threading.Lock()
+        # Which conversation each slot holds, as far as this process has sent it
+        # (:meth:`note`): what a re-roll's backup is made from (mc_llm_reroll_backup).
+        self._turn = 0
+        self._kept: dict[str, tuple[int, int]] = {}
+        self._touched: dict[int, int] = {}
+
+    # -- whose each slot is ------------------------------------------------ #
+
+    def note(self, conversation, slot, how: str = KEPT) -> None:
+        """A request of ``conversation``'s has just used ``slot``.
+
+        ``how``: :data:`KEPT` -- a reply or a cache update, which leaves the slot
+        holding the conversation as it stands; :data:`STIRRED` -- a request beside
+        it (a question with a prefilled answer: the refine pass, the check), which
+        changes the slot and leaves nothing the next message can use more of;
+        :data:`ASIDE` -- a re-roll sent to the conversation's slot while its state
+        is held in RAM (mc_llm_reroll_backup). Each counts as a turn of the slot,
+        so a backup is known to be stale once anything else has been there. A
+        request stopped before llama-server said which slot it used is taken to
+        have used the conversation's own."""
+        key = _conversation_id(conversation)
+        if not isinstance(slot, int) or isinstance(slot, bool) or slot < 0:
+            if how != KEPT:
+                with self._lock:
+                    self._kept.pop(key, None)
+            return
+        with self._lock:
+            self._turn += 1
+            self._touched[slot] = self._turn
+            if how == KEPT and key:
+                self._kept[key] = (slot, self._turn)
+
+    def clean_slot(self, conversation):
+        """``(slot, turn)``: the slot holding ``conversation`` as it stands, untouched
+        since -- or None when this process has not seen it there, or something has
+        been in that slot since."""
+        with self._lock:
+            found = self._kept.get(_conversation_id(conversation))
+            if found is None:
+                return None
+            slot, turn = found
+            return found if self._touched.get(slot) == turn else None
+
+    def kept_turn(self, conversation) -> int | None:
+        """The turn of ``conversation``'s last request that left it as it stands."""
+        with self._lock:
+            found = self._kept.get(_conversation_id(conversation))
+            return found[1] if found is not None else None
+
+    def restored_to(self, conversation, slot: int, turn: int) -> None:
+        """``slot`` holds ``conversation`` again as it stood at ``turn``: a backup
+        given back after a re-roll."""
+        with self._lock:
+            self._touched[int(slot)] = int(turn)
+            self._kept[_conversation_id(conversation)] = (int(slot), int(turn))
 
     def file_name(self, conversation) -> str:
         return f"{_conversation_id(conversation)}-{self.identity}{SUFFIX}"
@@ -573,6 +641,8 @@ class Server:
             return None
         with self._lock:
             self._restored.add(slot)
+        # The slot holds the conversation as it was saved, which is as it stands.
+        self.note(conversation, slot, KEPT)
         _touch(path)
         tokens = _number(answer, "n_restored")
         read = _number(answer, "n_read")
@@ -1049,7 +1119,7 @@ def _define_client():
                                 cancel=None, temperature=0.85, top_p=0.95,
                                 save: bool = True, sampling=None, logit_bias=None,
                                 fields=None, on_reasoning=None, on_progress=None,
-                                on_finish=None) -> str:
+                                on_finish=None, cache: str = KEPT) -> str:
             """``save`` false: restore as usual, but keep no file of this reply's
             slot -- a reply started from the thread's emotion, whose cache holds a
             line no later prompt has (:mod:`mc_llm_cache_update` saves after it).
@@ -1060,7 +1130,10 @@ def _define_client():
             ``on_progress``: told how far the prompt has been read
             (:mod:`mc_llm_reading`), the request asking for it then;
             ``on_finish``: told why the reply ended (``finish_reason``), as the
-            vendored client tells it."""
+            vendored client tells it.
+            ``cache``: what the request leaves in its slot (:meth:`Server.note`) --
+            :data:`ASIDE` for a re-roll, which is sent to the slot that holds the
+            conversation once its state is held in RAM (mc_llm_reroll_backup)."""
             server = self.saved_caches
             if not conversation or server is None or not active():
                 extra = {"sampling": sampling} if sampling else {}
@@ -1083,6 +1156,14 @@ def _define_client():
             if on_progress is not None and server.saved(conversation):
                 on_progress({"restoring": True})
             pinned = server.restore(conversation, dict(payload))
+            if cache == ASIDE:
+                # The conversation's own slot, its state held in RAM first, so it can
+                # be given back after the re-roll rather than read again.
+                import mc_llm_reroll_backup
+
+                held = mc_llm_reroll_backup.keep(server, conversation)
+                if held is not None:
+                    pinned = held
             payload.update(slot_fields(pinned))
             if on_progress is not None:
                 import mc_llm_reading
@@ -1090,6 +1171,27 @@ def _define_client():
                 payload.update(mc_llm_reading.FIELDS)
             found: dict = {}
             pieces = []
+            finished = False
+            try:
+                text = self._streamed_to(payload, found, pieces, on_text, cancel,
+                                         on_reasoning, on_progress, on_finish)
+                finished = text is None
+            finally:
+                # Whatever came of it, the slot it used was used: a reply cut short
+                # holds part of a reply, which nothing after it can use whole.
+                how = cache if finished or cache != KEPT else STIRRED
+                server.note(conversation, found.get("slot", pinned), how)
+            if not finished:
+                return text
+            slot = found.get("slot", pinned)
+            if slot is not None and save:
+                server.save_later(conversation, slot)
+            return "".join(pieces)
+
+        def _streamed_to(self, payload, found, pieces, on_text, cancel, on_reasoning,
+                         on_progress, on_finish):
+            """Stream ``payload``'s reply into ``pieces``: None when it ran to its end,
+            the words so far when it was stopped."""
             with httpx.Client(timeout=httpx.Timeout(600, connect=10),
                               headers={"Authorization": f"Bearer {self.api_key}"}) as http:
                 with http.stream("POST", f"{self.base_url}/v1/chat/completions",
@@ -1115,15 +1217,12 @@ def _define_client():
                         on_text(chunk)
             if cancel is not None and cancel.is_set():
                 return "".join(pieces)
-            slot = found.get("slot", pinned)
-            if slot is not None and save:
-                server.save_later(conversation, slot)
-            return "".join(pieces)
+            return None
 
     return SavingClient
 
 
-__all__ = ["DEFAULT_BUDGET_GB", "FREE_LEFT_BYTES", "MODELS_DIRNAME", "OPT_BUDGET_GB",
+__all__ = ["ASIDE", "DEFAULT_BUDGET_GB", "FREE_LEFT_BYTES", "KEPT", "STIRRED", "MODELS_DIRNAME", "OPT_BUDGET_GB",
            "OPT_SAVE", "SLOT_SAVE_FLAG", "Refused", "Server", "active", "beyond_budget",
            "budget_bytes", "client", "directory", "elsewhere", "enabled", "expected_bytes",
            "free_bytes", "identity", "launch_flags", "prune", "resumable", "saved_tokens",

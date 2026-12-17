@@ -16471,6 +16471,12 @@ div.form > div.mc-lv-launch {
     flex-direction: column;
     gap: 4px;
 }
+/* Its rows the whole width of the sheet: the macro editor's settings list, which is
+   also .mc-plus-settings, starts its children at their own width, and that rule had
+   reached these rows too, so every slider here was a few centimetres long. */
+.mc-sheet-plus .mc-plus-settings.mc-plus-writes {
+    align-items: stretch;
+}
 .mc-sheet-plus .mc-plus-settings-row {
     display: grid;
     grid-template-columns: minmax(7em, 10em) minmax(0, 1fr) 7ch;

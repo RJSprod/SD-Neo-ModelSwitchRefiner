@@ -45,6 +45,13 @@
     // The room's top bar (`wireBar`): the slack at the conversation's end, and the
     // attribute that hides LLM Studio's own bar.
     const BAR_SLACK_PX = 4;
+    // The bar comes only when the reader pulls the conversation back and holds it there
+    // for a second (2026-12-17: "only appear when i drag down and hold for 1 second"):
+    // a finger moved down this far and still on the glass, or a wheel turned back with no
+    // gap longer than this, for that long. Anything that takes it forward puts it away.
+    const BAR_HOLD_MS = 1000;
+    const BAR_DRAG_PX = 12;
+    const BAR_WHEEL_GAP_MS = 300;
     const FULL_ATTRIBUTE = "data-mc-plus-full";
 
     /** One of LLM Studio's own buttons, by its id. */
@@ -250,6 +257,8 @@
     }
     // The room's text sizes, as its Aa keeps them (mc_text_size.js).
     const TEXT_SIZE_VIEW = "plus";
+    const STRIP_PATHS = ["M4 4h6.5v6.5H4z", "M13.5 4H20v6.5h-6.5z", "M4 13.5h6.5V20H4z",
+                         "M13.5 13.5H20V20h-6.5z"];
     const CLIP_PATH = "M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9";
 
     // -- small helpers ---------------------------------------------------------- //
@@ -283,6 +292,35 @@
         path.setAttribute("stroke-linejoin", "round");
         svg.appendChild(path);
         return svg;
+    }
+
+    function strokeIcon(doc, paths) {
+        const svg = doc.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", "18");
+        svg.setAttribute("height", "18");
+        svg.setAttribute("aria-hidden", "true");
+        paths.forEach((d) => {
+            const path = doc.createElementNS(SVG_NS, "path");
+            path.setAttribute("d", d);
+            path.setAttribute("fill", "none");
+            path.setAttribute("stroke", "currentColor");
+            path.setAttribute("stroke-width", "2");
+            path.setAttribute("stroke-linecap", "round");
+            path.setAttribute("stroke-linejoin", "round");
+            svg.appendChild(path);
+        });
+        return svg;
+    }
+
+    /** The strip's toggle: four tiles, drawn as the paperclip is drawn. */
+    function stripIcon(doc) {
+        return strokeIcon(doc, STRIP_PATHS);
+    }
+
+    /** ‹ or › on a message's ways. */
+    function turnIcon(doc, back) {
+        return strokeIcon(doc, [back ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7"]);
     }
 
     function basePath() {
@@ -886,6 +924,19 @@
             if (name.indexOf(wanted) === 0) rows.push({name: name, kind: "deep", detail: detail});
         });
         return rows;
+    }
+
+    // @token (mc_plus.tokens_line): the prompts of the pictures and videos the message
+    // names or carries, counted -- tokens, words, characters -- and given to the model
+    // with the message. A message that asks about tokens without it is counted too.
+    const TOKEN_WORD = "token";
+
+    /** The @ list's row for @token, for a query that starts it. */
+    function tokenMatches(query) {
+        const wanted = String(query || "").toLowerCase();
+        return wanted && TOKEN_WORD.indexOf(wanted) === 0
+            ? [{name: TOKEN_WORD, kind: "tool", detail: "Count the tokens of a picture's or video's prompt"}]
+            : [];
     }
 
     /** The @ list's rows for your wildcards (2026-12-11: "@wildcard.kangles tells the LLM
@@ -5082,7 +5133,8 @@
             strip.hidden = true;
             // Before the Last line, which stays by the status line.
             nodes.shell.insertBefore(strip, lastrow.parentNode === nodes.shell ? lastrow : nodes.status);
-            const stripToggle = button(doc, "strip-toggle", "▦", "Show or hide this conversation's pictures and videos");
+            const stripToggle = button(doc, "strip-toggle", undefined, "Show or hide this conversation's pictures and videos");
+            stripToggle.appendChild(stripIcon(doc));
             stripToggle.setAttribute("aria-expanded", "false");
             stripToggle.setAttribute("aria-label", "Pictures and videos");
             composer.insertBefore(stripToggle, nodes.input);
@@ -5101,15 +5153,26 @@
 
         // -- the top bar ------------------------------------------------------------ //
 
-        /** The top bar shows as the reader scrolls back through the conversation -- a
-         *  wheel, a finger, a key or the scroll bar -- and goes when the conversation comes
-         *  to its end; it stays while the conversation has nothing to scroll, or while
-         *  something in it has the keyboard. */
+        /** The top bar shows when the reader pulls the conversation back and holds it
+         *  for a second -- a finger dragged down and kept on the glass, a wheel or the
+         *  scroll bar kept going back -- or at once for a key that goes back (Page Up,
+         *  Home, ↑). Whatever the reader does that takes it forward puts it away, and so
+         *  does its end; it stays while the conversation has nothing to scroll, or while
+         *  something in it has the keyboard (2026-12-17: "Drag down makes it appear, drag
+         *  up make is hide ... only appear when i drag down and hold for 1 second"). */
         Plus.prototype.wireBar = function () {
             const nodes = this.nodes;
             const transcript = nodes.transcript;
             this.barTop = transcript.scrollTop;
+            this.barPull = null;
+            this.barRun = null;
             this.on(transcript, "scroll", () => this.barScrolled());
+            this.on(transcript, "touchstart", (event) => this.barTouch(event, true), {passive: true});
+            this.on(transcript, "touchmove", (event) => this.barTouch(event, false), {passive: true});
+            this.on(transcript, "touchend", () => this.barLetGo(), {passive: true});
+            this.on(transcript, "touchcancel", () => this.barLetGo(), {passive: true});
+            this.on(transcript, "wheel", (event) => this.barWheel(event), {passive: true});
+            this.on(transcript, "keydown", (event) => this.barKey(event));
             this.on(nodes.topbar, "focusout", () => {
                 const win = (this.doc && this.doc.defaultView) || window;
                 win.setTimeout(() => this.syncBar(), 0);
@@ -5170,16 +5233,87 @@
             else if (this.distanceToEnd() <= BAR_SLACK_PX) this.showBar(false);
         };
 
+        /** A finger on the conversation: dragged down past ``BAR_DRAG_PX`` and still down
+         *  ``BAR_HOLD_MS`` later shows the bar; dragged back up puts it away. Measured on
+         *  the finger, so a pull at the very top, which scrolls nothing, counts too. */
+        Plus.prototype.barTouch = function (event, first) {
+            const touch = event && event.touches && event.touches[0];
+            if (!touch) return;
+            const y = touch.clientY;
+            if (first || !this.barPull) {
+                this.barLetGo();
+                this.barPull = {from: y, peak: y, timer: 0};
+                return;
+            }
+            const pull = this.barPull;
+            if (pull.peak - y >= BAR_DRAG_PX) {
+                // The finger went up: forward. The scroll it makes puts the bar away
+                // (`barScrolled`), and a new pull starts here.
+                this.barLetGo();
+                this.barPull = {from: y, peak: y, timer: 0};
+                return;
+            }
+            if (y > pull.peak) pull.peak = y;
+            if (!pull.timer && y - pull.from >= BAR_DRAG_PX) {
+                const win = (this.doc && this.doc.defaultView) || window;
+                // Let go, or turned back up, first: `barLetGo` clears it.
+                pull.timer = win.setTimeout(() => {
+                    pull.timer = 0;
+                    this.showBar(true);
+                }, BAR_HOLD_MS);
+            }
+        };
+
+        Plus.prototype.barLetGo = function () {
+            const pull = this.barPull;
+            this.barPull = null;
+            if (pull && pull.timer) {
+                const win = (this.doc && this.doc.defaultView) || window;
+                win.clearTimeout(pull.timer);
+            }
+        };
+
+        /** One step of the conversation going back by a wheel or the scroll bar: shown once
+         *  it has kept going back for ``BAR_HOLD_MS``, with no gap of ``BAR_WHEEL_GAP_MS``. */
+        Plus.prototype.barBack = function () {
+            const now = Date.now();
+            const run = this.barRun;
+            if (!run || now - run.last > BAR_WHEEL_GAP_MS) {
+                this.barRun = {start: now, last: now};
+                return;
+            }
+            run.last = now;
+            if (now - run.start >= BAR_HOLD_MS) this.showBar(true);
+        };
+
+        Plus.prototype.barWheel = function (event) {
+            if (!event || event.ctrlKey || event.metaKey) return;
+            const dy = Number(event.deltaY) || 0;
+            // Forward ends the run; the scroll it makes puts the bar away (`barScrolled`).
+            if (dy < 0) this.barBack();
+            else if (dy > 0) this.barRun = null;
+        };
+
+        Plus.prototype.barKey = function (event) {
+            const key = event && event.key;
+            if (key === "PageUp" || key === "Home" || key === "ArrowUp") {
+                if (!event.target || event.target === this.nodes.transcript) this.showBar(true);
+            }
+        };
+
         Plus.prototype.barScrolled = function () {
             const transcript = this.nodes.transcript;
             const top = transcript.scrollTop;
-            const up = top < this.barTop - BAR_SLACK_PX;
-            this.barTop = top;
+            const forward = top > this.barTop + BAR_SLACK_PX;
+            const back = top < this.barTop - BAR_SLACK_PX;
+            if (forward || back) this.barTop = top;
             if (this.barNeeded()) this.showBar(true);
             else if (this.distanceToEnd() <= BAR_SLACK_PX) this.showBar(false);
-            // Hidden only at the end, where the conversation is docked and the layout
-            // never scrolls it up: any scroll up from there is the reader's.
-            else if (up) this.showBar(true);
+            // Forward by the reader's own hand -- a finger, a fling of theirs, a wheel, a
+            // key -- never by the layout keeping their place as pictures come.
+            else if (forward && this.readerScrolling()) this.showBar(false);
+            // The scroll bar dragged back by a mouse is held as a wheel is.
+            else if (back && this.pressing && !this.barPull) this.barBack();
         };
 
         /** LLM Studio's own bar is hidden while the room is drawn: the room's top bar has
@@ -5799,7 +5933,7 @@
             return node;
         };
 
-        /** ‹ n / m › under a message when there is more than one way it goes: a reply's
+        /** ‹ n/m › beside a message when there is more than one way it goes: a reply's
          *  versions -- Retry keeps the one it replaced, a Count writes several -- and the
          *  threads of its family that part from this one here (2026-12-17: "a way to
          *  navigate branches ... Even though they are really different threads, i am
@@ -5809,22 +5943,30 @@
         Plus.prototype.paintVersions = function (node, row) {
             const options = this.waysOf(row);
             const count = options.length;
-            let pager = Array.prototype.find.call(node.children || [], (child) =>
-                child.classList && child.classList.contains("versions")) || null;
+            let column = Array.prototype.find.call(node.children || [], (child) =>
+                child.classList && child.classList.contains("ways")) || null;
             if (count < 2) {
-                if (pager) node.removeChild(pager);
+                if (column) node.removeChild(column);
+                node.classList.remove("has-ways");
                 return;
             }
             const active = Math.max(0, options.findIndex((option) => option.here));
             const doc = this.doc;
-            if (!pager) {
-                pager = make(doc, "div", "versions");
-                pager.appendChild(button(doc, "turn back", "‹", "The one before"));
-                pager.appendChild(make(doc, "span", "count"));
-                pager.appendChild(button(doc, "turn next", "›", "The one after"));
-                const text = node.querySelector(".text");
-                node.insertBefore(pager, text ? text.nextSibling : null);
+            if (!column) {
+                column = make(doc, "div", "ways");
+                const rail = make(doc, "div", "versions");
+                const back = button(doc, "turn back", undefined, "The one before");
+                back.appendChild(turnIcon(doc, true));
+                const next = button(doc, "turn next", undefined, "The one after");
+                next.appendChild(turnIcon(doc, false));
+                rail.appendChild(back);
+                rail.appendChild(make(doc, "span", "count"));
+                rail.appendChild(next);
+                column.appendChild(rail);
+                node.appendChild(column);
             }
+            node.classList.add("has-ways");
+            const pager = column.querySelector(".versions");
             const back = pager.querySelector(".back");
             const next = pager.querySelector(".next");
             [[back, active - 1], [next, active + 1]].forEach(([turn, wanted]) => {
@@ -5833,7 +5975,7 @@
                 turn.dataset.version = String(wanted);
                 turn.disabled = wanted < 0 || wanted >= count;
             });
-            const said = (active + 1) + " / " + count;
+            const said = (active + 1) + "/" + count;
             const label = pager.querySelector(".count");
             if (label.textContent !== said) label.textContent = said;
             const word = options.some((option) => option.thread || option.branch) ? "Way " : "Version ";
@@ -5966,7 +6108,10 @@
                 const ways = current ? room.waysOf(current) : [];
                 const here = Math.max(0, ways.findIndex((way) => way.here));
                 const wanted = here + (dx < 0 ? 1 : -1);
-                const go = event.type === "pointerup" && (Math.abs(dx) > width / 3 || (fast && Math.abs(dx) > 30))
+                // A third of the words, never less than 60 pixels: a short reply is a
+                // narrow bubble now that its ways are beside it.
+                const go = event.type === "pointerup" && (Math.abs(dx) > Math.max(width / 3, 60)
+                    || (fast && Math.abs(dx) > 30))
                     && wanted >= 0 && wanted < ways.length;
                 if (!go) { settle(0, true); return; }
                 settle(dx < 0 ? -width : width, true);
@@ -6297,7 +6442,7 @@
                                                  attachedFiles.key === key ? attachedFiles.rows : []) : [];
             const things = objectMatches(found.query, objectFiles.objects, wildcardNames.names, mine);
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
-                deepMatches(found.query));
+                deepMatches(found.query), tokenMatches(found.query));
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
             if (this.view && historyStale(this.view)) {
@@ -6834,13 +6979,37 @@
         ".strip-mark { flex: 0 0 auto; min-width: 18px; padding: 0 4px; font-size: 0.75em; opacity: 0.65;",
         "  text-align: center; border-left: 1px solid currentColor; }",
         ".strip-empty { font-size: 0.85em; opacity: 0.7; padding: 0 6px; }",
-        ".strip-toggle[aria-expanded=\"true\"] { outline: 1px solid currentColor; }",
+        // The strip's toggle looks as the paperclip and Aa do: a round button with a
+        // drawn icon, lit as Aa is while the strip shows.
+        ".strip-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;",
+        "  width: 38px; height: 38px; padding: 0; cursor: pointer; border-radius: 999px;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); color: inherit; }",
+        ".strip-toggle[aria-expanded=\"true\"] { border-color: var(--color-accent, currentColor);",
+        "  box-shadow: inset 0 0 0 1px var(--color-accent, currentColor); }",
         ".text { touch-action: pan-y; }",
-        ".versions { display: flex; align-items: center; gap: 4px; margin-top: 0.4em;",
-        "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
-        ".versions .turn { min-width: 30px; min-height: 30px; padding: 0 8px; font-size: 1.1em;",
-        "  line-height: 1; }",
-        ".versions .count { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }",
+        // A message with more than one way is drawn with ‹ n/m › in a narrow column
+        // beside it -- to the right of a reply, to the left of yours -- always shown,
+        // and held in view down a long message (2026-12-17: "something that is always
+        // present, that does not require me to tap anything to see it ... to the left
+        // or right of the reply message"). The bubble gives up the column's room.
+        ".bubble.has-ways { position: relative; }",
+        ".studio.plus .bubble.has-ways { max-width: min(var(--forge-assistant-bubble, 75%), calc(100% - 46px)); }",
+        "@media (max-width: 480px) {",
+        "  .studio.plus .bubble.has-ways { max-width: min(max(var(--forge-assistant-bubble, 75%), 90%),",
+        "      calc(100% - 46px)); } }",
+        ".ways { position: absolute; top: 0; bottom: 0; width: 36px; pointer-events: none; }",
+        ".reply > .ways { left: 100%; margin-left: 6px; }",
+        ".mine > .ways { right: 100%; margin-right: 6px; }",
+        ".versions { position: sticky; top: 4px; display: flex; flex-direction: column; align-items: center;",
+        "  gap: 4px; pointer-events: auto; font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
+        ".versions .turn { display: inline-flex; align-items: center; justify-content: center;",
+        "  width: 32px; height: 32px; padding: 0; cursor: pointer; border-radius: 999px; color: inherit;",
+        "  border: 1px solid var(--border-color-primary, currentColor);",
+        "  background: var(--button-secondary-background-fill, transparent); }",
+        ".versions .turn:disabled { opacity: 0.35; cursor: default; }",
+        ".versions .count { text-align: center; line-height: 1.2; white-space: nowrap;",
+        "  font-variant-numeric: tabular-nums; }",
     ].join("\n");
 
     // -- the cards' style: in the room's shadow root, the studio's, and one of each
@@ -7989,7 +8158,7 @@
         writes.appendChild(docMake("h3", "mc-plus-settings-head", "How " + character + " writes"));
         writes.appendChild(docMake("p", "mc-plus-note", "The same in every Conversation+ thread with "
             + character + ". LLM Studio's Conversation keeps its own."));
-        const box = docMake("div", "mc-plus-settings");
+        const box = docMake("div", "mc-plus-settings mc-plus-writes");
         box.appendChild(docMake("p", "mc-plus-note", "Reading the settings…"));
         writes.appendChild(box);
         const reset = docButton("mc-plus-settings-reset", "Back to the model's defaults",

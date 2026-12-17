@@ -402,6 +402,17 @@ def count_runs(key, calls: list, ids: list) -> dict:
     empty answer, for a reply's write, which keeps whatever it answers."""
     return {}
 
+def _thread_count(key) -> int:
+    """The thread's Count on the bar, 1 to 10; 1 when it cannot be read."""
+    import mc_plus
+
+    try:
+        return max(1, min(int(mc_plus.state(key)["batch_count"] or 1), mc_plus.MAX_BATCH))
+    except Exception:
+        logger.debug("Model Chain: could not read a thread's Count", exc_info=True)
+        return 1
+
+
 def _count_run(job: dict, run: int, job_id: str) -> dict:
     """Run ``run`` of ``job``'s count (:func:`count_runs`): its call once more, in the
     state it is in, at its batch -- one of its size, as its first is given -- its prompt
@@ -871,12 +882,6 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
         fresh.update({"prompt": "", "refine": True, "reroll": {"how": wrote(old), "of": old["id"]}})
         # Written anew, so in the shape the thread's BBox asks for now.
         fresh["bbox"] = bool(mc_plus.state(_key(old))["bbox"])
-    # The bar's Count: runs of their own, each after the first re-rolled (count_runs).
-    made = [fresh]
-    count = int((fresh.get("batch") or {}).get("count") or 1) if isinstance(fresh.get("batch"), dict) else 1
-    if count > 1 and rerolls_its_count(record):
-        fresh["batch"] = {"size": batch_of(fresh)["size"], "count": 1}
-        made.extend(_count_run(fresh, run, new_id()) for run in range(2, count + 1))
     # A job that ran has its prompt and no refine left; one that never got a prompt
     # keeps its own: written again when the model chose it.
     key = _key(old)
@@ -884,8 +889,17 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
         from mc_llm_conversation_store import Key
 
         key = Key(character=key.character, thread_id=str(thread).strip())
-        for one in made:
-            one["thread_id"] = key.thread_id
+        fresh["thread_id"] = key.thread_id
+    # The bar's Count, of the thread pressed in: that many runs on the card, each after
+    # the first with its prompt re-rolled (2026-12-17: "if I have reroll set to a number
+    # at the batch count level and I choose to press again, then that should reroll the
+    # number of rerolls ... if I have it set to 3, I get 3 rerolled images"). A reply's
+    # Count is replies; a press on a card is runs of that card's call.
+    made = [fresh]
+    count = _thread_count(key) if record is not None else 1
+    if count > 1 and rerolls_its_count(record):
+        fresh["batch"] = {"size": batch_of(fresh)["size"], "count": 1}
+        made.extend(_count_run(fresh, run, new_id()) for run in range(2, count + 1))
 
     def change(conversation):
         found = _locate(conversation, old["id"])
@@ -1732,6 +1746,56 @@ def own_size(key, records) -> tuple | None:
     return _yours(key, records, mc_plus_attached.size_of_kept, _size_of_macro, "size")
 
 
+def prompt_in(info) -> str:
+    """The prompt a picture's own Forge infotext says it was made from, as Forge's reading
+    splits it: the lines before ``Negative prompt:`` and before the line of parameters.
+    ``""`` for none."""
+    lines = str(info or "").strip().split("\n")
+    if lines and "Steps:" in lines[-1]:
+        lines = lines[:-1]
+    kept = []
+    for line in lines:
+        if line.startswith("Negative prompt:"):
+            break
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def _prompt_of_macro(record: dict) -> str | None:
+    import mc_plus_macros
+
+    return mc_plus_macros.made_with(record) or None
+
+
+def own_prompt(key, records) -> str | None:
+    """The prompt a picture of yours says it was made from: the settings it carried
+    (:func:`mc_plus_attached.prompt_of_kept`), else the macro an ``@object.info`` of it made
+    (:func:`_yours`). None when it carries none."""
+    import mc_plus_attached
+
+    return _yours(key, records, mc_plus_attached.prompt_of_kept, _prompt_of_macro, "prompt")
+
+
+def media_prompt(key, kind: str, number: int) -> str | None:
+    """The prompt ``@kind.number`` of ``key``'s thread was made from (2026-12-17: "how
+    many tokens is the prompt for this image"): where a macro made it here, the one the
+    model wrote for it (:func:`mc_llm_media.made_by`); for one of yours, the one the
+    settings it carried say (:func:`own_prompt`). None for one that carries none, or whose
+    job is no longer kept. Never raises."""
+    try:
+        import mc_llm_media
+
+        made = mc_llm_media.made_by(key, "video" if kind == "video" else "image", int(number))
+        if made and made.get("prompt"):
+            return str(made["prompt"])
+        return own_prompt(key, mc_llm_media.records_of(key, "video" if kind == "video" else "image",
+                                                       int(number)))
+    except Exception:
+        logger.debug("Model Chain: the prompt a picture was made from could not be read",
+                     exc_info=True)
+        return None
+
+
 def seed_in(info) -> int | None:
     """The seed a picture's own infotext says it was made with, or None."""
     found = SEED_IN_INFO.findall(str(info or ""))
@@ -1919,6 +1983,10 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
         raise Refused("Its prompt could not be re-rolled: the conversation could not be read.")
     if request is None:
         raise Refused("Its prompt could not be re-rolled: the reply that made it is gone.")
+    # Sent to the conversation's own slot once its state is held in RAM, so it is given
+    # back after rather than read again (mc_llm_reroll_backup; 2026-12-17: "I'm okay
+    # with reroll pushing a save of the cache to my system RAM").
+    request = _set_aside(request)
     token = token or sessions.Cancellation()
     timer = threading.Timer(REFINE_LIMIT_SECONDS, token.cancel)
     timer.daemon = True
@@ -1959,8 +2027,9 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
                     failure = "the model took too long"
     finally:
         timer.cancel()
-        # The cache was set aside for the call's moment: the conversation is read again.
-        ops.rewarm(key, said=mc_llm_cache_update.RESTORE)
+        # The cache was set aside for the call's moment: given back from RAM, or read
+        # again where it could not be held.
+        ops.rewarm(key, said=mc_llm_cache_update.RESTORE, restore=True)
     if stop is not None and stop.is_set():
         raise _Cancelled()
     if failure and not closed:
@@ -1975,6 +2044,16 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
     if not final:
         raise Refused("Its prompt could not be re-rolled: the model wrote nothing.")
     return final
+
+
+def _set_aside(request):
+    """``request`` marked as a re-roll that sets its conversation's cache aside."""
+    import dataclasses
+
+    try:
+        return dataclasses.replace(request, aside=True)
+    except TypeError:
+        return request
 
 
 # ------------------------------------------------------ wildcards and layouts --

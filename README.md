@@ -3817,6 +3817,18 @@ are kept per picture and character (`<LLM data root>/picture-notes/`), grow with
 menu's More. *The last one* and *Every one* are as they were; Setup's *Show the model every
 picture* on still makes Every one the default.
 
+**@token** (2026-12-17: "Please introduce a tool that does token count @token ... I would
+also like the LLM to be capable of using this tool without me telling it directly"). In a
+Conversation+ thread -- elsewhere it is a word -- `@token` hands the model, with that message
+alone, how many tokens, words and characters a prompt has: the prompt of each picture or video
+the message names or carries (what the model wrote for a macro's run, or what your own
+picture's settings say), else the prompt each macro it names was made with or its fixed
+prompt, else the newest picture a macro made in the thread. A message that asks about tokens,
+a word count or a prompt's length gets the same counts without the word. They are counted by
+the conversation's model while it runs and estimated when it does not, and the line says which;
+the picture or video model's own text encoder may count a little differently. `token` is no
+macro's name, and the room's @ list offers it.
+
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
 pass doesnt see it's design well, so i say "@deepvision tell me about that red hat"").
 Anywhere in a message in a Conversation+ thread -- elsewhere it is a word -- it has the model look closer before it answers, in
@@ -5261,6 +5273,17 @@ prompt (written by the model, or fixed), its size, its LoRAs, a Forge macro's
 literals, its guide and which settings the model may change are edited by hand; the
 rest is the snapshot's.
 
+**MOSS-Image's system guides are instructions for a machine** (2026-12-17: "It just needs to
+be very precise. Remember, it's a machine that's reading this"). Written from OpenMOSS's
+USERGUIDE: English, literal sentences in a fixed order -- the subject and what it does, its
+place in the frame, the background, the light, the camera or medium, the style -- no tag lists,
+weights, brackets, or quality and intensity words (masterpiece, 8k, vivid, HDR and their
+kind), text to show in double quotes, 60 to 150 words; an edit under 60, the change first and
+then what must not change. A burnt picture is its steps and CFG more than its prompt's length:
+the USERGUIDE asks for 50 steps or more and a CFG of 3 for a long prompt, and a macro runs at
+the steps and CFG it was snapshotted with. A macro made before keeps its own guide until
+**Use system default** is pressed.
+
 **How to prompt it: the system's, yours, and the macro's own** (2026-12-15: "i dont
 want to remove the system default, i just the ability for new macro to inherit my
 customized one"). Every model has a system guide for each kind of macro it makes --
@@ -5839,7 +5862,7 @@ Branch and send. The thread's context window keeps pointing at the messages left
 ([docs/28 §30](docs/28-conversation-plus.md)).
 
 **Retry** writes a reply again. The newest is written again where it is, and the
-one it replaced is kept behind ‹ › under the reply (*1 / 2*); an earlier reply is
+one it replaced is kept behind ‹ › beside the reply (*1/2*); an earlier reply is
 written again in a branch of its own, which opens. A retried reply's macros run
 again ([docs/28 §30](docs/28-conversation-plus.md)).
 
@@ -5928,8 +5951,10 @@ prompt re-rolled any more; Re-roll prompt on a card still does that for one card
 
 **Swiping between replies and branches** (2026-12-17: "a swipe gesture, that swipes the message
 and all message after it in the same branch ... Even though they are really different threads,
-i am navigating them in one page"). Under a message with more than one way on, ‹ n / m › and a
-sideways swipe on its words move through them: the reply's versions, then the threads of its
+i am navigating them in one page"). Beside a message with more than one way on -- to the right of
+a reply, to the left of yours -- ‹ n/m › is always drawn, held in view down a long message
+(2026-12-17: "something that is always present, that does not require me to tap anything to see
+it"); it and a sideways swipe on the words move through them: the reply's versions, then the threads of its
 family that part from this one there (a branch keeps where it came from, `mc_plus.note_branch`,
 `forks`). Turning to a version later messages do not follow makes a branch of everything before
 it and that version alone, and the room goes there; a version another thread already goes on
@@ -5937,8 +5962,8 @@ from opens that thread. The message you turned stays where it was on the screen,
 room's thread list shows a family once ([docs/28 §74](docs/28-conversation-plus.md)).
 
 **The strip** (2026-12-17: "above the composer below the 'jump to latest' ... Near my thumb, so
-i can flick scroll ... make it compact, make it hidden when not needed"). **▦** in the composer's
-row shows or hides one sideways row of every picture and video of the conversation and its
+i can flick scroll ... make it compact, make it hidden when not needed"). A round button with four
+squares in the composer's row, drawn as the paperclip and **Aa** are, shows or hides one sideways row of every picture and video of the conversation and its
 branches, each once, a small number marking each of your messages before what came of it
 (`GET …/plus/strip`, `mc_llm_media.strip`). A tap shows one full screen, moving through all of
 them, with **Go to message**: the reply that made it, in its thread, that version shown. A hold
@@ -5970,6 +5995,34 @@ reading it up to this call…* with how far, then *writing it again…*; afterwa
 the conversation is read again in the background, and every status line says
 *Bringing the conversation back after the re-roll…* with how far. A message sent
 meanwhile waits for it, and says so ([docs/28 §24](docs/28-conversation-plus.md)).
+
+**A re-roll keeps the conversation in RAM** (2026-12-17: "should we revisit this idea
+of having a separate cache? like a backup cache ... I'm okay with reroll pushing a save
+of the cache to my system RAM, and it should not compete with any other of my cached LLM
+RAM"). Reading the conversation again after a re-roll -- every message after the call,
+every picture in them encoded again -- was the slow part. Before a re-roll, the slot
+llama-server holds the conversation in is now saved with its own slot save and the bytes
+kept in this process's memory; the re-roll is sent to that slot; after it the bytes are
+handed back and llama-server restores the slot from them, which is a copy, seconds where
+the reading was most of a minute. *Bringing the conversation back after the re-roll…*
+still says it, and a message still waits for it. A Count of re-rolls saves once and gives
+back after each; a message, reply or cache update in between makes the copy stale and the
+next re-roll saves afresh. The copies are a container of their own: at most a sixth of
+the machine's RAM, never leaving less than 4 GB free, the conversation used least recently
+let go first, counted against neither llama-server's `--cache-ram` nor the saved prompt
+caches on disk. llama-server hands a slot over only as a file, so one is written in the
+saved caches' folder for the moment of each hand-over and removed at once (`.reroll`,
+never counted as a saved cache). It needs Setup's **Saved prompt caches** (on by
+default) and a server started with it; without it, without room, or when llama-server
+refuses, the conversation is read again after the re-roll, as before
+([docs/07 §81](docs/07-llm-studio.md)).
+
+**Again and Re-roll prompt run the bar's Count** (2026-12-17: "if I have it set to 3, I
+get 3 rerolled images"). A reply's Count is replies to your message; a press on a card
+is that many runs of its call on the card, at the bar's Batch size: **Again**'s first run
+keeps its prompt and each after it re-rolls, every run of **Re-roll prompt** re-rolls. A
+fixed prompt runs once. The Count is the thread's whose card was pressed, a branch's in a
+branch.
 
 **How far it has got.** A Forge macro's card shows Forge's progress and its live
 preview. A WanGP macro's card shows WanGP's, while WanGP makes the video: *Step 12
@@ -6042,9 +6095,12 @@ always be there ... a top bar that only shows up when you drag / scroll down on 
 head and its bar are one top bar laid over the top of the conversation, which takes the
 whole room from Forge's tab bar to the bottom of the window: LLM Studio's own bar is not
 drawn while Conversation+ shows, and its **☰** and model chip are at the two ends of the
-head. The top bar is put away while you are at the newest message, slides down as soon
-as you scroll up -- a wheel, a finger, a key or the scroll bar -- and goes again when you
-come back to the newest; it stays while there is nothing to scroll, and while one of its
+head. The top bar is put away until it is asked for: a finger dragging the conversation
+down and held for a second, a wheel or the scroll bar kept going back for a second, or a
+key that goes back (2026-12-17: "Drag down makes it appear, drag up make is hide ... only
+appear when i drag down and hold for 1 second"). Whatever the reader does that takes it
+forward puts it away again, and so does the newest message -- never the room keeping their
+place as pictures come; it stays while there is nothing to scroll, and while one of its
 controls has the keyboard. The status line and the **Last:** line are not in it: they
 stay over the box you write in ("i still need the status bar for the conversation").
 **Jump to latest** floats over the foot of the conversation and takes no room, and

@@ -36,7 +36,7 @@ FILE_NAME = "plus-history.json"
 WINDOW = 50
 """How many uses each list keeps: the last 50, oldest out first."""
 
-TOOL_WORDS = ("deepvision", "wildcard", "forge", "object")
+TOOL_WORDS = ("deepvision", "wildcard", "forge", "object", "token")
 """First parts that are tools of their own, not your macros'."""
 MEDIA_WORDS = ("image", "video")
 

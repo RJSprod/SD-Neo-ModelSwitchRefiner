@@ -4966,6 +4966,20 @@ def _profile_arguments(configuration: Config,
     return found
 
 
+def _let_go_of_backups(server) -> None:
+    """What re-rolls held in RAM of a server that is stopping, let go
+    (:mod:`mc_llm_reroll_backup`): no other server can take it back. Never raises."""
+    if server is None:
+        return
+    try:
+        import mc_llm_reroll_backup
+
+        mc_llm_reroll_backup.let_go(server)
+    except Exception:
+        logger.debug("Model Chain: could not let go of a stopped server's re-roll backups",
+                     exc_info=True)
+
+
 def _saved_caches_for(process, flags, executable, configuration: Config,
                       placement: mc_llm_context.Placement, projector):
     """What :mod:`mc_llm_slot_cache` needs to know about a server that just started.
@@ -6813,6 +6827,7 @@ class Runtime:
         flags = _launch_flags(configuration, placement, plan)
         _arm_flags(flags)
         self._video_dir = _video_dir_in(flags)
+        _let_go_of_backups(getattr(self, "_saved_caches", None))
         self._saved_caches = None
         # The card, by the name both enumerations agree on. See
         # ``with_pinned_card``: the index recorded at setup is nvidia-smi's and
@@ -8164,6 +8179,8 @@ class Runtime:
         # wanted is the opposite one: no such flag reaches an ordinary start.
         self._accelerator = ()
         self._log = None
+        # What re-rolls held of its conversations goes with it (mc_llm_reroll_backup).
+        _let_go_of_backups(getattr(self, "_saved_caches", None))
         self._saved_caches = None
         self._video_dir = None
         mc_broker.retire(self.residency_key)

@@ -166,7 +166,9 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 - The conversation fills the room. Its buttons, switches, LLM Studio's **☰** and
   model chip sit in one top bar.
-- Scroll up and the top bar slides down. Back at the newest message, it hides.
+- To show the top bar, drag the conversation down and hold your finger there
+  for a second. With a mouse, keep the wheel turning back for a second.
+- Drag the conversation up, or turn the wheel forward, and it hides.
 - The status line always stays over the box you write in.
 
 ## The switches on the bar
@@ -183,7 +185,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - The count is how many replies you get to each message, up to 10. Each reply
   is written fresh from your message and never sees the others, so you get
   variety. Each runs its own calls.
-- Swipe a reply sideways, or press ‹ ›, to see the others. Reply to any of
+- A reply with others shows **‹ ›** and its number, such as 1/3, beside it.
+  Swipe a reply sideways, or press **‹ ›**, to see the others. Reply to any of
   them, and the conversation goes on from that one in a branch of its own. The
   swipe moves between the branches in the same view.
 - The **Last:** line, over the box you write in, shows the newest picture or
@@ -191,7 +194,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 ## The strip
 
-- **▦**, beside the box you write in, shows or hides the strip over the box.
+- The round button with four squares, beside **Aa**, shows or hides the strip
+  over the box you write in.
   It holds every picture and video of this conversation and its branches.
 - Flick it sideways. A small number marks each of your messages; point at it
   to read the message.
@@ -214,6 +218,8 @@ Each macro that runs is a card under the reply.
 - **Progress:** Forge shows its progress and a live preview. WanGP shows the
   step, what it is doing and the time.
 - **Cancel** stops a run. **Again** runs it once more on the same card.
+- With **Count** above 1 on the bar, **Again** and **Re-roll prompt** make that
+  many runs on the card. After the first, each run gets a new prompt.
 - An edit's **Again** and **Re-roll prompt** edit the picture your message gave it,
   never a picture made since.
 - Pictures and videos on a card have no names under them. Point at one to see
@@ -337,6 +343,17 @@ Each macro that runs is a card under the reply.
 - You don't see what it looked at. What it found is added to that picture's note.
 - An NVIDIA card allows 4 looks a message, the Intel GPU 2, the processor 1.
 - The status line says what it is doing, such as *Deep vision: zooming in…*.
+
+## Counting a prompt: @token
+
+- Write `@token` with a picture or video: `@token @image.3`. The model is told
+  how many tokens, words and characters its prompt has.
+- With none named, it counts the newest picture a macro made.
+- With a macro named, it counts the prompt the macro was made with.
+- You don't have to write it. Ask "how many tokens is that prompt?" or "how
+  long was the prompt?" and the counts go with your message.
+- The count uses your conversation model's tokenizer. The picture's own model
+  may count a little differently.
 
 ## Pasting into the box
 
@@ -490,7 +507,7 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - **Tap a message** for its buttons. A reply has Retry, Continue, Branch, New
   thread, Copy, Delete and Delete from here. Yours has Edit and the same, without
   Retry and Continue. The two deletes need a second press.
-- **Retry** writes the newest reply again, in its place. **‹ ›** under it turns
+- **Retry** writes the newest reply again, in its place. **‹ ›** beside it turns
   between the old and the new. On an earlier reply, Retry makes a branch.
 - A reply written again runs its macros again.
 - **Edit** your message to change its words. A note says what each choice does.
@@ -545,9 +562,11 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - *Taking the whole card back from WanGP: reading the conversation into it…*:
   WanGP is done. The model has the whole card again.
 - *Re-rolling its prompt…*, on a card: a new prompt is being written.
-- *Bringing the conversation back after the re-roll…*: the chat's memory is being
-  read again. A message you send meanwhile waits: *Waiting for the conversation to
-  come back after the re-roll…*.
+- *Bringing the conversation back after the re-roll…*: the chat's memory is
+  being put back. It was kept in RAM through the re-roll, so this takes seconds.
+  Without room for it, the memory is read again instead. A message you send
+  meanwhile waits: *Waiting for the conversation to come back after the
+  re-roll…*.
 - *Describing the video…*: the model is writing down what it saw.
 - *Waiting for the cache update…*: the chat's memory is being brought up to date
   first.
