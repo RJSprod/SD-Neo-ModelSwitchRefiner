@@ -364,6 +364,19 @@ def _lane_of(job: dict) -> str:
     return WANGP if job.get("target") == "wangp" else FORGE
 
 
+def videos_waiting() -> int:
+    """Conversation+'s videos not yet handed to WanGP: queued, or writing their prompt.
+    Counted as WanGP's work by mc_wangp, so the language model stays in Shared between
+    one video and the next instead of taking the whole card for a moment."""
+    try:
+        _load()
+    except Exception:
+        return 0
+    with _lock:
+        return sum(1 for job in _jobs.values()
+                   if _lane_of(job) == WANGP and job["state"] in (QUEUED, WRITING))
+
+
 # ------------------------------------------------------------------ creation --
 
 
@@ -381,27 +394,13 @@ def rerolls_its_count(record) -> bool:
 
 
 def count_runs(key, calls: list, ids: list) -> dict:
-    """The runs each call of a reply makes after its first, by the id its reply keeps
-    for it: ``{id: [ids]}``, kept with the reply in the write that saves it, as its own
-    are. A call whose macro re-rolls its count (:func:`rerolls_its_count`) runs once for
-    each of the thread's Batch count, at one batch of its size: the first with the prompt
-    the reply gave it, each after with its prompt re-rolled (:func:`_reroll`), every run
-    on the call's card to swipe through."""
-    import mc_plus
-    import mc_plus_macros as macros
-
-    runs = {}
-    for call, job_id in zip(calls, ids):
-        if call.get("cut"):
-            continue
-        record = macros.get(call.get("name")) or mc_plus.resolve(call.get("name"))
-        if not rerolls_its_count(record):
-            continue
-        count = int((mc_plus.batch_for(key, record) or {}).get("count") or 1)
-        if count > 1:
-            runs[job_id] = [new_id() for _ in range(count - 1)]
-    return runs
-
+    """The runs each call of a reply makes after its first: none since 2026-12-17. The
+    thread's Count is replies to your message, each written fresh from the conversation
+    as it stood at your message, with its own calls (mc_llm_conversation_ops._count_left:
+    "if i tell it to make ten images with batch count 2, then i should get two replies,
+    each with ten images"); a call is never run again with its prompt re-rolled. Kept, an
+    empty answer, for a reply's write, which keeps whatever it answers."""
+    return {}
 
 def _count_run(job: dict, run: int, job_id: str) -> dict:
     """Run ``run`` of ``job``'s count (:func:`count_runs`): its call once more, in the
@@ -1936,6 +1935,10 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
                 shown = ((event.data or {}).get("progress") or {}) if isinstance(event.data, dict) else {}
                 _live(job, status=said[:240],
                       progress=progress_of({"fraction": shown.get("share"), "left": shown.get("left")}))
+            elif event.kind == sessions.RESTART:
+                # WanGP took the card while it was written: written again from nothing.
+                pieces, closed = [], False
+                _live(job, status=str(event.text or "")[:240], progress=None)
             elif event.kind == sessions.CHUNK:
                 if not pieces:
                     _live(job, status=REROLL_WRITING, progress=None)

@@ -130,6 +130,7 @@ class _Update:
         self.replaced = False
         self.again = None
         self.key = None
+        self.start = False
         # What the pages say while it reads: LINE, or RESTORE after a re-roll --
         # and what they say while it reads ``again``, the build that came meanwhile.
         self.lead = LINE
@@ -236,7 +237,12 @@ def _told(update: _Update):
     return mc_llm_reading.said(waiting, found), ({"progress": shown} if shown else None), reports
 
 
-def schedule(key, build, said: str = "") -> bool:
+REGROW = "Taking the whole card back from WanGP: reading the conversation into it…"
+"""The pages' line while a server started for the whole card reads the conversation,
+once WanGP has nothing left to do (mc_wangp's Full)."""
+
+
+def schedule(key, build, said: str = "", start: bool = False) -> bool:
     """Read this conversation again, on a thread of its own.
 
     ``said``: what the pages say while it reads, :data:`LINE` unless given --
@@ -255,6 +261,9 @@ def schedule(key, build, said: str = "") -> bool:
     update = _Update()
     update.key = key
     update.lead = said or LINE
+    # Started for the whole card (mc_wangp's Full): the one update that may start a
+    # server rather than keep the cache of one that runs.
+    update.start = bool(start)
     with _guard:
         running = _pending.get(name)
         if running is not None and not running.done.is_set():
@@ -329,6 +338,21 @@ def _warm_client(needs_vision: bool, needs_video: bool = False):
     return warm(needs_vision)
 
 
+def _started(request):
+    """A client for a server placed now -- started when none runs -- for the update that
+    takes the whole card back (mc_wangp's Full), or None."""
+    import mc_llm_sessions as sessions
+
+    try:
+        if getattr(request, "needs_video", False):
+            return sessions._client(True, needs_video=True)
+        return sessions._client(bool(getattr(request, "needs_vision", False)))
+    except Exception:
+        logger.debug("Model Chain: could not start the language model for the whole card",
+                     exc_info=True)
+        return None
+
+
 def _warm(request):
     if getattr(request, "needs_video", False):
         return _warm_client(True, True)
@@ -390,7 +414,8 @@ def _update(build, update: _Update) -> str:
     import mc_llm_reading
     import mc_llm_sessions as sessions
 
-    if _warm_client(False) is None:
+    starting = bool(getattr(update, "start", False))
+    if not starting and _warm_client(False) is None:
         return ""
     gpu = sessions._Gpu(LABEL, update.cancel)
     try:
@@ -403,7 +428,7 @@ def _update(build, update: _Update) -> str:
             return ""
         # Asked again with the card held: the server may have been stopped or
         # replaced while this waited, and then there is no cache to update.
-        client = _warm(request)
+        client = _started(request) if starting else _warm(request)
         if client is None:
             return ""
         with _guard:

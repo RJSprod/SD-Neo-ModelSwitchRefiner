@@ -66,6 +66,11 @@ CAPTION = "caption"
 DONE = "done"
 FAILED = "failed"
 CANCELLED = "cancelled"
+#: A reply started again from nothing: WanGP took the card while it was written, and
+#: it is written once more in Shared, the same request with the same seed (mc_wangp).
+#: Whatever came before it is no part of the reply.
+RESTART = "restart"
+RESTARTING = "WanGP needed the card: writing the reply again in shared mode…"
 
 WAIT_NOTICE_SECONDS = 0.75
 """How long to wait for the GPU before saying so.
@@ -1013,9 +1018,40 @@ def _frames_if_refused(work, request: ChatRequest):
     return again
 
 
-def _conversation(request: ChatRequest, cancel: Cancellation):
-    """One streamed reply. Conversation's whole runtime story is this function."""
+def _same_again(request: ChatRequest) -> ChatRequest:
+    """The request with a seed of its own when it asked for a new one, so that a reply
+    written again after WanGP took the card is asked exactly as it was (the user,
+    2026-12-17: "use the same cache and seed it was going to use with full vram, just
+    now with shared mode")."""
+    import dataclasses
+    import random
+
+    try:
+        if int(request.seed) >= 0:
+            return request
+    except (TypeError, ValueError):
+        return request
+    return dataclasses.replace(request, seed=random.randint(0, 2 ** 31 - 2))
+
+
+def _stepped_aside(began: float) -> bool:
+    try:
+        import mc_wangp
+
+        return mc_wangp.stepped_aside_since(began)
+    except Exception:
+        return False
+
+
+def _conversation(request: ChatRequest, cancel: Cancellation, retried: bool = False):
+    """One streamed reply. Conversation's whole runtime story is this function.
+
+    Written once more, from nothing and the same request, when WanGP took the card
+    while it was being written (``retried``: that once)."""
+    if not retried:
+        request = _same_again(request)
     gpu = _Gpu("a conversation reply", cancel, context=request.context)
+    began = time.monotonic()
     try:
         if request.conversation:
             # The last reply in this conversation being read again, which is
@@ -1137,6 +1173,13 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
             text = mc_llm_emotions.without(line, text, trim=trim)
 
         _say_cached(read)
+        if not retried and not cancel.is_set() and _stepped_aside(began):
+            gpu.release()
+            logger.info("Model Chain: WanGP took the card while a reply was written; it is "
+                        "written again in shared mode, the same request with the same seed")
+            yield Event(RESTART, RESTARTING)
+            yield from _conversation(request, cancel, retried=True)
+            return
         if cancel.is_set():
             # Not an error and not a discard: what was streamed before the stop
             # is a real partial reply and the caller keeps it.
@@ -1151,6 +1194,12 @@ def _conversation(request: ChatRequest, cancel: Cancellation):
         yield Event(DONE, text, data={"finish": finish["reason"]} if finish.get("reason") else None)
     except Exception as exc:
         gpu.release()
+        if not retried and not cancel.is_set() and _stepped_aside(began):
+            logger.info("Model Chain: WanGP took the card while a reply was written; it is "
+                        "written again in shared mode, the same request with the same seed")
+            yield Event(RESTART, RESTARTING)
+            yield from _conversation(request, cancel, retried=True)
+            return
         yield Event(FAILED, str(exc), error=exc)
     finally:
         gpu.release()

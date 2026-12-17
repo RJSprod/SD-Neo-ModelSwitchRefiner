@@ -243,7 +243,8 @@ class TestACallCutShortIsNeverRun:
         macro("krea.cat")
         mc_plus.set_state(key_of(plus), batch_count=3)
         whole = {"name": "krea.cat", "prompt": "a cat", "inputs": {}, "fixed": False, "settings": {}}
-        assert jobs.count_runs(key_of(plus), [whole], ["j1"])
+        # Since 2026-12-17 no call makes runs of a count (the Count is replies,
+        # test_plus_count): a cut call least of all.
         assert jobs.count_runs(key_of(plus), [dict(whole, cut=True)], ["j1"]) == {}
 
     def test_its_words_say_where_to_give_it_room(self):

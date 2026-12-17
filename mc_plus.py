@@ -210,10 +210,11 @@ def batch_for(key, record) -> dict | None:
     except Exception:
         logger.debug("Model Chain: could not read a thread's batch", exc_info=True)
         return {"size": 1, "count": 1}
+    # The thread's Count is replies to your message since 2026-12-17, each with its own
+    # calls (mc_llm_conversation_ops._count_left): a job runs once.
     if target == WANGP_TARGET:
-        fixed = (record.get("prompt") or {}).get("mode") == FIXED_PROMPT
-        return {"size": 1, "count": 1 if fixed else settings["batch_count"]}
-    return {"size": settings["batch_size"], "count": settings["batch_count"]}
+        return {"size": 1, "count": 1}
+    return {"size": settings["batch_size"], "count": 1}
 
 
 def batch_note(key, record) -> str:
@@ -230,10 +231,7 @@ def batch_note(key, record) -> str:
     said = []
     if int(settings.get("batch_size") or 1) > 1:
         said.append(f"WanGP makes one video a run, so Batch size {settings['batch_size']} "
-                    "ran as 1; Batch count makes more.")
-    if (int(settings.get("batch_count") or 1) > 1
-            and (record.get("prompt") or {}).get("mode") == FIXED_PROMPT):
-        said.append("Its prompt is fixed, so Batch count has nothing to re-roll: one video.")
+                    "ran as 1; Count writes more replies.")
     return " ".join(said)
 
 

@@ -158,6 +158,12 @@ STUDIO_MODULE = "minipaint_neo.wangp.studio"
 """Mini Paint NEO's answer to which file WanGP's gallery video is (bridge 1.21.0):
 ``video_file(src)``, read by name as the presence report is."""
 MACROS_MODULE = "minipaint_neo.wangp.macros"
+#: Mini Paint NEO's word of WanGP's runs before they take the card (its bridge 1.25.0),
+#: read by name as the presence report is, and only at this version.
+STARTS_MODULE = "minipaint_neo.wangp.starts"
+STARTS_VERSION = 1
+#: WanGP's peaks, a model at a time, kept across Forge's starts.
+PEAKS_FILE = "wangp-peaks.json"
 """Mini Paint NEO's side of Conversation+'s WanGP macros: ``snapshot``, ``submit``,
 ``status``, ``output_files`` and ``cancel``, read by name (``VERSION`` 1)."""
 MACROS_VERSION = 1
@@ -576,6 +582,257 @@ def lease_release(lease: str, *, reason: str = "") -> dict | None:
 
 
 # --------------------------------------------------------------------------- #
+# Full and Shared: the language model's two placements on WanGP's card
+# --------------------------------------------------------------------------- #
+#
+# The user's word (2026-12-17): "as soon as wan2gp needs vram that's not
+# available, LLM should jump into shared mode, so wan2gp only generates with
+# vram", and "for return to full, i want it immediate when there is no queue
+# pending in wan2gp. So no current generation and no queue should mean LLM gets
+# full vram access."
+#
+# Full: WanGP has nothing to do, and the language model is sized to WanGP as it
+# is now (``Observation.cap_now``). Shared: WanGP has work, and the language
+# model is sized to the most WanGP has needed for the model it is running --
+# kept a model at a time, across Forge's starts (:data:`PEAKS_FILE`) -- so that
+# WanGP's growth from step to step within one video is never a reason to move.
+#
+# The switch to Shared is made when Mini Paint's bridge says a run is about to
+# take the card (``minipaint_neo.wangp.starts``), before WanGP loads anything:
+# the server is stopped at once, a reply being written included, and the reply
+# is written again, the same request with the same seed, once the server is back
+# in Shared (mc_llm_sessions). The switch back to Full is made the moment WanGP
+# has nothing left -- no run, nothing in its queue, nothing of Forge's still
+# being prepared for it, and none of Conversation+'s videos waiting -- at the
+# end of a reply being written, and the conversation is read again into the
+# bigger server at once (``ops.regrow``).
+
+_starts: dict = {"module": None, "unsubscribe": None, "model": "", "aside_at": 0.0, "learning": ""}
+_shared_cards: set = set()
+"""Cards a server of ours was placed on while WanGP had work: Shared, and grown back
+to Full the moment WanGP has none."""
+
+_model_peaks: dict = {}
+_model_peaks_read = [False]
+
+
+def use_starts(module) -> None:
+    """Test seam: the module standing in for Mini Paint's starts. None reads it again."""
+    unsubscribe = _starts.get("unsubscribe")
+    _starts.update({"module": module, "unsubscribe": None, "model": "", "aside_at": 0.0,
+                    "learning": ""})
+    _shared_cards.clear()
+    if callable(unsubscribe):
+        try:
+            unsubscribe()
+        except Exception:
+            pass
+
+
+def _starts_module():
+    module = _starts.get("module")
+    if module is None:
+        try:
+            module = importlib.import_module(STARTS_MODULE)
+        except Exception:
+            return None
+    if (getattr(module, "STARTS_VERSION", None) != STARTS_VERSION
+            or not callable(getattr(module, "subscribe", None))
+            or not callable(getattr(module, "pending", None))):
+        return None
+    return module
+
+
+def listen() -> bool:
+    """Hear WanGP's runs before they take the card. Once; never raises."""
+    if _starts.get("unsubscribe") is not None:
+        return True
+    if not enabled():
+        return False
+    module = _starts_module()
+    if module is None:
+        return False
+    try:
+        _starts["unsubscribe"] = module.subscribe(_heard_from_wangp)
+        return True
+    except Exception:
+        logger.debug("Model Chain: could not listen for WanGP's runs", exc_info=True)
+        return False
+
+
+def _plus_videos_waiting() -> int:
+    try:
+        import mc_plus_jobs
+
+        return int(mc_plus_jobs.videos_waiting())
+    except Exception:
+        return 0
+
+
+def busy() -> bool | None:
+    """Whether WanGP has work: a run, anything in its queue, a job of Forge's being
+    prepared for it, or one of Conversation+'s videos waiting. None when nobody can
+    say (an older Mini Paint, a WanGP not heard yet)."""
+    if _plus_videos_waiting() > 0:
+        return True
+    module = _starts_module()
+    if module is None:
+        return None
+    try:
+        found = module.pending()
+    except Exception:
+        return None
+    if not isinstance(found, dict):
+        return None
+    if found.get("busy") is True:
+        return True
+    if found.get("busy") is False and found.get("known") is True:
+        return False
+    return None
+
+
+def _peaks_path():
+    import mc_llm_paths
+
+    return mc_llm_paths.data_root() / PEAKS_FILE
+
+
+def _read_model_peaks() -> None:
+    if _model_peaks_read[0]:
+        return
+    _model_peaks_read[0] = True
+    try:
+        import json
+
+        found = json.loads(_peaks_path().read_text(encoding="utf-8"))
+        if isinstance(found, dict):
+            for key, value in found.items():
+                if isinstance(key, str) and isinstance(value, int) and value > 0:
+                    _model_peaks[key] = value
+    except Exception:
+        pass
+
+
+def _model_key(uuid: str, model: str) -> str:
+    return f"{_key(uuid)}|{model}"
+
+
+def model_peak(uuid: str, model: str) -> int:
+    """The most WanGP has been seen holding on this card for ``model``, or 0."""
+    if not model:
+        return 0
+    with _state_lock:
+        _read_model_peaks()
+        return int(_model_peaks.get(_model_key(uuid, model), 0))
+
+
+def _note_model_peak(uuid: str, model: str, others: int) -> None:
+    if not model or others <= 0:
+        return
+    key = _model_key(uuid, model)
+    with _state_lock:
+        _read_model_peaks()
+        if others <= int(_model_peaks.get(key, 0)):
+            return
+        _model_peaks[key] = int(others)
+        kept = dict(_model_peaks)
+    try:
+        import json
+
+        path = _peaks_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(kept, indent=1, sort_keys=True), encoding="utf-8")
+        temporary.replace(path)
+    except Exception:
+        logger.debug("Model Chain: could not keep WanGP's peaks", exc_info=True)
+
+
+def shared_cap(seen: "Observation", found: "Presence") -> int:
+    """What ours may hold while WanGP has work: the card, less the most WanGP has needed
+    for the model it runs (else the most it has needed this session), less the reserve."""
+    model = str(_starts.get("model") or "")
+    if model and model == _starts.get("learning"):
+        # A model WanGP had never been watched running here when this run began: nothing
+        # says what it needs, so it has the whole card for this run, and the peak it
+        # reaches is kept for every run of it after.
+        return 0
+    peak = model_peak(found.uuid, model) or seen.peak
+    return max(seen.total - max(peak, seen.others) - reserve_bytes(), 0)
+
+
+def stepped_aside_since(moment: float) -> bool:
+    """Whether a server of ours was stopped for a WanGP run at or after ``moment``
+    (``time.monotonic()``): a reply that began before it lost its server for WanGP, and
+    is written again once (mc_llm_sessions)."""
+    return float(_starts.get("aside_at") or 0.0) >= float(moment)
+
+
+def _heard_from_wangp(event: dict) -> None:
+    """Mini Paint's word of a run about to take the card, or of WanGP busy or idle."""
+    kind = str((event or {}).get("kind") or "")
+    if kind == "start":
+        model = str(event.get("model") or "")[:120]
+        _starts["model"] = model
+        found = presence()
+        if model and not model_peak(found.uuid, model) and _starts.get("learning") != model:
+            _starts["learning"] = model
+        _make_room_for_a_run()
+    elif kind == "idle":
+        # A run watched from its start to its end: its model's peak is on record now.
+        _starts["learning"] = ""
+        _grow_back()
+
+
+def _make_room_for_a_run() -> None:
+    """Stop every server of ours on WanGP's card that holds more than Shared leaves --
+    at once, a reply being written included. The run waits for this, for seconds."""
+    found = presence(fresh=True)
+    for card, settings in _our_cards():
+        if not is_wangps_card(card, settings, found):
+            continue
+        seen = observe(card, found)
+        if seen is None:
+            continue
+        cap = shared_cap(seen, found)
+        if seen.ours <= cap:
+            _shared_cards.add(card)
+            continue
+        _starts["aside_at"] = time.monotonic()
+        model = str(_starts.get("model") or "")
+        _release(seen, (f"WanGP is about to start a run{f' of {model}' if model else ''} on GPU "
+                        f"{seen.card}, so the language model moves to its shared size "
+                        f"({cap / _GB:.1f} GB) before WanGP needs the card"))
+
+
+def _grow_back() -> None:
+    """WanGP has nothing left to do: a server of ours placed while it had work is stopped,
+    unless a reply is being written (the watch asks again after it), and the conversation
+    is read again into a server sized for the whole card."""
+    if busy() is not False or not _shared_cards:
+        return
+    found = presence(fresh=True)
+    for card, settings in _our_cards():
+        if card not in _shared_cards or not is_wangps_card(card, settings, found):
+            continue
+        if _answering_on(card, settings):
+            continue
+        _shared_cards.discard(card)
+        seen = observe(card, found)
+        if seen is None or seen.cap_now <= seen.ours + reserve_bytes():
+            continue
+        if _release(seen, "WanGP has nothing left to do, so the language model takes the "
+                          "whole card again") > 0:
+            try:
+                import mc_llm_conversation_ops as ops
+
+                ops.regrow()
+            except Exception:
+                logger.debug("Model Chain: could not read the conversation again", exc_info=True)
+
+
+
+# --------------------------------------------------------------------------- #
 # The ceiling: what WanGP leaves on its card
 # --------------------------------------------------------------------------- #
 
@@ -649,6 +906,10 @@ def forget() -> None:
         _learned.clear()
         _said.clear()
         _overfill_said.clear()
+        _model_peaks.clear()
+        _model_peaks_read[0] = False
+    _starts.update({"model": "", "aside_at": 0.0, "learning": ""})
+    _shared_cards.clear()
     forget_presence()
 
 
@@ -751,6 +1012,8 @@ def observe(card, found: Presence | None = None) -> Observation | None:
         others = int(rested)
     peak = _note_peak(found.uuid, others)
     floor = _note_floor(found.uuid, others)
+    if found.generating is True or _starts.get("model") and busy() is True:
+        _note_model_peak(found.uuid, str(_starts.get("model") or ""), others)
     cap = max(total - max(peak, others) - reserve_bytes(), 0)
     return Observation(index, free, total, ours, others, peak, cap, floor,
                        -1 if rested is None else int(rested), grown)
@@ -804,6 +1067,17 @@ def cap_bytes(card, configuration=None) -> int:
     seen = observe(card, found)
     if seen is None:
         return -1
+    now_busy = busy()
+    if now_busy is True:
+        # Shared: sized to the most WanGP has needed for the model it runs, so its
+        # growth from step to step is never a reason to move.
+        _shared_cards.add(int(card))
+        return shared_cap(seen, found)
+    if now_busy is False and found.generating is not True:
+        # Full: WanGP has nothing to do, and the language model is sized to WanGP as
+        # it is now; Mini Paint says the moment a run is coming.
+        _shared_cards.discard(int(card))
+        return seen.cap_now
     if steps_aside(configuration) and found.generating is not True:
         # Sized to WanGP as it is now, and stopped by the watch the moment
         # WanGP grows into the reserve or starts generating: the long required
@@ -1108,6 +1382,7 @@ class Watch:
         """Start the watch if there is a WanGP to watch for. Returns whether one is up."""
         if not enabled():
             return False
+        listen()
         if not presence().available:
             return False
         with self._lock:
@@ -1163,13 +1438,26 @@ class Watch:
             # on record: from here on that number is trusted.
             _learn(found.uuid)
         outcome = KEPT
+        # Full again once WanGP has nothing to do, if a reply held it back.
+        _grow_back()
         for card, settings in ours:
             if not is_wangps_card(card, settings, found):
                 continue
             seen = observe(card, found)
             if seen is None:
                 continue
-            reason = _squeeze(seen, found, began, aside=steps_aside(settings),
+            now_busy = busy()
+            if now_busy is True and seen.ours > shared_cap(seen, found):
+                # WanGP has work and the server holds more than Shared leaves (a run
+                # Mini Paint could not announce): it goes now, reply or not.
+                _starts["aside_at"] = time.monotonic()
+                if _release(seen, f"WanGP has work on GPU {seen.card}, so the language model "
+                                  f"moves to its shared size") > 0:
+                    self.releases += 1
+                    outcome = RELEASED
+                continue
+            reason = _squeeze(seen, found, began,
+                              aside=steps_aside(settings) or now_busy is False,
                               answering=_answering_on(card, settings))
             if not reason:
                 continue
