@@ -4743,7 +4743,7 @@ The storage is unchanged: branches are threads. What is added:
   others: [thread]}}` -- the thread that goes on from each version of this message (matched by
   the reply's digest), and those that part with words of their own.
 - **The room** (`forge_assistant_plus.js`): `waysOf(row)` lists the ways, `paintVersions` draws
-  ‹ n/m › (*Version* while all are versions here, else *Way*; beside the message since §76), `turnVersion` selects a
+  ‹ n/m › (*Version* while all are versions here, else *Way*; beside the message since §76, at its foot since round 142), `turnVersion` selects a
   version, opens a thread, or makes a branch with `{version}` when later messages here follow
   another; `wireSwipe` turns it by a sideways swipe on the message's words (`touch-action:
   pan-y`, a third of the bubble or a flick, the click after it swallowed); `holdForkInPlace` and

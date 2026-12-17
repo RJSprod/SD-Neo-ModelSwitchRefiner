@@ -6992,16 +6992,20 @@
         // beside it -- to the right of a reply, to the left of yours -- always shown,
         // and held in view down a long message (2026-12-17: "something that is always
         // present, that does not require me to tap anything to see it ... to the left
-        // or right of the reply message"). The bubble gives up the column's room.
+        // or right of the reply message"). The bubble gives up the column's room. It
+        // stands at the bubble's foot, and down a long message at the view's foot, where
+        // the thumb is ("I want it to be lower on the screen. That's where my finger
+        // actually is").
         ".bubble.has-ways { position: relative; }",
         ".studio.plus .bubble.has-ways { max-width: min(var(--forge-assistant-bubble, 75%), calc(100% - 46px)); }",
         "@media (max-width: 480px) {",
         "  .studio.plus .bubble.has-ways { max-width: min(max(var(--forge-assistant-bubble, 75%), 90%),",
         "      calc(100% - 46px)); } }",
-        ".ways { position: absolute; top: 0; bottom: 0; width: 36px; pointer-events: none; }",
+        ".ways { position: absolute; top: 0; bottom: 0; width: 36px; pointer-events: none;",
+        "  display: flex; flex-direction: column; justify-content: flex-end; }",
         ".reply > .ways { left: 100%; margin-left: 6px; }",
         ".mine > .ways { right: 100%; margin-right: 6px; }",
-        ".versions { position: sticky; top: 4px; display: flex; flex-direction: column; align-items: center;",
+        ".versions { position: sticky; bottom: 4px; display: flex; flex-direction: column; align-items: center;",
         "  gap: 4px; pointer-events: auto; font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
         ".versions .turn { display: inline-flex; align-items: center; justify-content: center;",
         "  width: 32px; height: 32px; padding: 0; cursor: pointer; border-radius: 999px; color: inherit;",
