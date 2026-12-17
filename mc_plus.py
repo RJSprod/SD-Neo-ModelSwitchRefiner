@@ -420,10 +420,7 @@ def carry(source, target) -> None:
         data = _read()
         found = data["threads"].get(thread_key(source.character, source.thread_id))
         if found:
-            carried = copy.deepcopy(found)
-            # Its own place in the family is its own (note_branch), never its source's.
-            carried.pop("branch_of", None)
-            data["threads"][thread_key(target.character, target.thread_id)] = carried
+            data["threads"][thread_key(target.character, target.thread_id)] = copy.deepcopy(found)
             _write(data)
     try:
         import mc_plus_objects
