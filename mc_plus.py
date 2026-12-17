@@ -210,10 +210,11 @@ def batch_for(key, record) -> dict | None:
     except Exception:
         logger.debug("Model Chain: could not read a thread's batch", exc_info=True)
         return {"size": 1, "count": 1}
+    # The thread's Count is replies to your message since 2026-12-17, each with its own
+    # calls (mc_llm_conversation_ops._count_left): a job runs once.
     if target == WANGP_TARGET:
-        fixed = (record.get("prompt") or {}).get("mode") == FIXED_PROMPT
-        return {"size": 1, "count": 1 if fixed else settings["batch_count"]}
-    return {"size": settings["batch_size"], "count": settings["batch_count"]}
+        return {"size": 1, "count": 1}
+    return {"size": settings["batch_size"], "count": 1}
 
 
 def batch_note(key, record) -> str:
@@ -230,10 +231,7 @@ def batch_note(key, record) -> str:
     said = []
     if int(settings.get("batch_size") or 1) > 1:
         said.append(f"WanGP makes one video a run, so Batch size {settings['batch_size']} "
-                    "ran as 1; Batch count makes more.")
-    if (int(settings.get("batch_count") or 1) > 1
-            and (record.get("prompt") or {}).get("mode") == FIXED_PROMPT):
-        said.append("Its prompt is fixed, so Batch count has nothing to re-roll: one video.")
+                    "ran as 1; Count writes more replies.")
     return " ".join(said)
 
 
@@ -436,6 +434,126 @@ def carry(source, target) -> None:
         mc_plus_history.carry(source, target)
     except Exception:
         logger.debug("Model Chain: a branch's @ history was not carried", exc_info=True)
+
+
+# -------------------------------------------------- a family of threads, as one --
+#
+# The user (2026-12-17): "could you imagine this being a way to navigate branches? ... a
+# swipe gesture, that swipes the message and all message after it in the same branch ...
+# set it to 3, and i get back the three replies, and i respond to two of them ... those
+# response could exist as branches in the same conversation view. Even though they are
+# really different threads, i am navigating them in one page."
+#
+# A branch keeps where it came from (``branch_of``: its thread and the index of the last
+# message it copied). The threads one thread's branches came from and went to are its
+# family; two of them read the same up to where their lines part, and the reply where
+# they part is where a swipe moves from one to the other.
+
+
+def note_branch(source, made, index) -> None:
+    """``made`` is a branch of ``source`` through message ``index``. A Conversation+
+    thread's alone: a plain thread has no family drawn as one."""
+    with _lock:
+        data = _read()
+        name = thread_key(made.character, made.thread_id)
+        found = data["threads"].get(name)
+        if not found or not found.get("on"):
+            return
+        found["branch_of"] = {"thread": str(source.thread_id), "at": int(index)}
+        _write(data)
+
+
+def _lineage(threads: dict, character: str, thread_id: str) -> list:
+    """``[(thread, copied through)]`` from ``thread_id`` up to its family's root: each
+    thread with the index of the last message the one below it copied from it."""
+    chain, seen, current, through = [], set(), thread_id, None
+    while current and current not in seen:
+        seen.add(current)
+        chain.append((current, through))
+        found = threads.get(thread_key(character, current)) or {}
+        parent = found.get("branch_of") if isinstance(found.get("branch_of"), dict) else None
+        if not parent:
+            break
+        current, through = str(parent.get("thread") or ""), int(parent.get("at", -1))
+    return chain
+
+
+def _shared(chain: list, ancestor: str) -> int | None:
+    """How many messages a thread reads as ``ancestor`` does, from its ``chain``: the
+    least of the copies on the way up, or None when ``ancestor`` is not above it."""
+    least = None
+    for thread, through in chain:
+        # ``through`` is what the thread below copied from this one, so it counts here.
+        if through is not None:
+            least = through + 1 if least is None else min(least, through + 1)
+        if thread == ancestor:
+            return least
+    return None
+
+
+def roots(character) -> dict:
+    """``{thread: the first thread of its family}`` for every Conversation+ thread of
+    ``character``'s: what the room lists a family under once."""
+    character = str(character or "").strip()
+    with _lock:
+        threads = dict(_read()["threads"])
+    prefix = character + "/"
+    return {name[len(prefix):]: _lineage(threads, character, name[len(prefix):])[-1][0]
+            for name in threads if name.startswith(prefix)}
+
+
+def family(key) -> list:
+    """Every Conversation+ thread of ``key``'s family: its root's, and each one branched
+    from a thread of it, ``key``'s own first."""
+    character = str(key.character)
+    with _lock:
+        threads = dict(_read()["threads"])
+    mine = _lineage(threads, character, key.thread_id)
+    root = mine[-1][0]
+    prefix = str(character).strip() + "/"
+    found = [key.thread_id]
+    for name in threads:
+        if not name.startswith(prefix):
+            continue
+        thread_id = name[len(prefix):]
+        if thread_id in found:
+            continue
+        if _lineage(threads, character, thread_id)[-1][0] == root:
+            found.append(thread_id)
+    return found
+
+
+def forks(key) -> dict:
+    """``{index: [thread ids]}``: the threads of ``key``'s family that read as it does up to
+    message ``index`` and part from it there, by where they part. Never raises."""
+    try:
+        character = str(key.character)
+        with _lock:
+            threads = dict(_read()["threads"])
+        mine = _lineage(threads, character, key.thread_id)
+        mine_names = [thread for thread, _ in mine]
+        parted: dict = {}
+        for other in family(key)[1:]:
+            theirs = _lineage(threads, character, other)
+            their_names = [thread for thread, _ in theirs]
+            common = next((thread for thread in their_names if thread in mine_names), None)
+            if common is None:
+                continue
+            ours_shared = _shared(mine, common)
+            theirs_shared = _shared(theirs, common)
+            if common == key.thread_id:
+                at = theirs_shared
+            elif common == other:
+                at = ours_shared
+            else:
+                at = min(value for value in (ours_shared, theirs_shared) if value is not None)
+            if at is None:
+                continue
+            parted.setdefault(int(at), []).append(other)
+        return parted
+    except Exception:
+        logger.debug("Model Chain: a thread's family could not be read", exc_info=True)
+        return {}
 
 
 # ----------------------------------------------------------- picture numbers --

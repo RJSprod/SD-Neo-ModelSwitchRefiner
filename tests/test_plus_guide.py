@@ -199,11 +199,12 @@ class TestWhatTheGuideSays:
     def test_each_part_of_conversation_plus_is_in_it(self):
         for words in ("Snapshot as macro", "reference to image", "ImageStitch", "MOSS-Image", "Krea 2",
                       "MiniMax H3", "LTX 2.3", "LTX 2.5", "__wildcard__", "`1;0.5`", "`1,0.8,0.6`",
-                      "`1,0.8;0.7,0.5`", "as many as you ask for", "10 × 10", "▦", "Double tap", "Escape",
+                      "`1,0.8;0.7,0.5`", "as many as you ask for", "how many replies you get", "▦", "Double tap", "Escape",
                       "up to 8", "@image", "@video", "@media", "`@image.3`", "`@video.2.again`",
                       "trimmer", "1 second to 1 minute", "first 20 seconds", "frames as pictures",
                       "What Ada saw", "brings its prompt along", "Tap a message", "second press",
-                      "Settings → **WanGP**", "Each one after it writes a new prompt", "*3 of 17*",
+                      "Settings → **WanGP**", "never sees the others", "*3 of 17*",
+                      "Swipe a reply sideways", "**Go to message**", "same seed",
                       "**Shift + ← →**", "a thread at a time", "makes a branch",
                       "**Model Chain: Forge Assistant**", "have no names under them",
                       "starred threads first", "needs a second press",
@@ -246,7 +247,8 @@ class TestWhatTheGuideSays:
         # (2026-12-14). And for your own how-to-prompt defaults (2026-12-15). And for a
         # picture shown only with its message, its notes, and @deepvision, the same day.
         # And for the @ list's history, and a layout made into a picture (round 135).
-        assert len(GUIDE.split()) < 5500
+        # And for the Count as replies, the swipe between them and the strip (round 137).
+        assert len(GUIDE.split()) < 5700
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

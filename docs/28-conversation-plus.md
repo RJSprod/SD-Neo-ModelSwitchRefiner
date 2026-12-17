@@ -4687,3 +4687,89 @@ guides of its own, an edit's asking for the change as an instruction, a new angl
 included. The 20B Qwen-Image before it (`qwen`) is not a family.
 
 Checks: `tests/test_plus_qwen21.py` (21). Nine mutations, each failing a test.
+
+## 73. Count is replies to your message (2026-12-17)
+
+The user: "I'm actually trying to weigh out if i should change how reroll works ... tell the LLM
+how many times to auto 'retry' its response. So if i tell it to make ten images with batch count
+2, then i should get two replies, each with ten images"; "make sure they give the LLM the ability
+to compose the most fresh prompt, so it does not get influenced by an effort to create the same
+thing already due to reroll / retry"; and, of a reply that makes nothing, yes, it is answered
+again too.
+
+Until then (§27) a count above 1 re-rolled each call's prompt: the reply's words up to the call
+were read again and written on, so the model read its own earlier prompt first.
+
+- `mc_llm_conversation_ops._count_left`: a Send or a Send again in a Conversation+ thread whose
+  Count is N starts a count of N - 1 more; a count's own reply carries what is left in its
+  payload (`count_left`, accepted by the service's payload check for any generating action).
+- `_next_of_count`, at the end of `_finish` for a completed reply: a REGENERATE of the last reply
+  begun under the same scope, with no voice. Regenerate is the version path (`_plan_regenerate`),
+  so every reply is built from the history before the reply -- the conversation as it stood at
+  your message -- and never reads its siblings. Each request is its own (`ChatRequest.seed` -1,
+  or the thread's fixed seed).
+- `_counting` keeps `drain` waiting across the moment between one reply's end and the next's
+  start.
+- The window's look ahead (`_look_ahead`) waits until the last reply of a count: each reply
+  would otherwise read the whole conversation again after a moved front.
+- `mc_plus.batch_for` answers a count of 1 for every job; `mc_plus_jobs.count_runs` answers no
+  runs. A WanGP card's sentence now says "Count writes more replies."
+- The bar's Count list is unchanged in place and words but its titles say replies.
+
+Tests: `tests/test_plus_count.py` (rewritten: the old file held §27's re-rolled runs),
+`tests/test_plus_batch.py` and `tests/test_plus_limits.py` translated to one run a job.
+
+## 74. A family of threads drawn as one, and the swipe (2026-12-17)
+
+The user: "could you imagine this being a way to navigate branches? SO make it a swipe gesture,
+that swipes the message and all message after it in the same branch ... set it to 3, and i get
+back the three replies, and i respond to two of them. Like, those response could exist as
+branches in the same conversation view. Even though they are really different threads, i am
+navigating them in one page."
+
+The storage is unchanged: branches are threads. What is added:
+
+- **Where a branch came from**: `mc_plus.note_branch` keeps `branch_of = {thread, at}` in a
+  Conversation+ thread's state, `at` the last message it copied -- one less for a branch that
+  replaces the message it ends on (an edit, or one version kept alone), so both read as parting
+  at that message. Called from `_branch_from` after `mc_plus.carry`, which copies the source's
+  state first.
+- **One version alone**: Branch takes `payload.version`; the copy's last message keeps that
+  version only.
+- **The family** (`mc_plus.family`, `roots`): every thread sharing the root of the branch tree.
+  **Where they part** (`mc_plus.forks`): for each other thread, the number of leading messages
+  the two share, by the copies on the way to their common ancestor (`_lineage`, `_shared`).
+- **The snapshot** (`_plus_of`'s `forks`, `_forks_of`): `{index: {versions: {version: thread},
+  others: [thread]}}` -- the thread that goes on from each version of this message (matched by
+  the reply's digest), and those that part with words of their own.
+- **The room** (`forge_assistant_plus.js`): `waysOf(row)` lists the ways, `paintVersions` draws
+  ‹ n / m › (*Version* while all are versions here, else *Way*), `turnVersion` selects a
+  version, opens a thread, or makes a branch with `{version}` when later messages here follow
+  another; `wireSwipe` turns it by a sideways swipe on the message's words (`touch-action:
+  pan-y`, a third of the bubble or a flick, the click after it swallowed); `holdForkInPlace` and
+  `putForkBack` keep the message where it was on the screen across the draw. The head's list
+  shows a family once (`onePerFamily`, the listing's `family`).
+
+Tests: `tests/test_plus_family.py`, `tests/test_plus_family_page.py` (Chromium).
+
+## 75. The strip over the composer (2026-12-17)
+
+The user: "make the gallery for the whole thread available, make it compact, make it hidden when
+not needed, and make it able to show media in full screen like the current gallery, and make it
+possible to go straight from gallery to the message it appeared in. Not to mention the right
+click / long press to attach"; "above the composer below the 'jump to latest' lol. Near my
+thumb, so i can flick scroll"; "The gallery in the strip should include it all".
+
+- `GET …/plus/strip?character&thread` (`mc_plus_api.strip`, `mc_llm_media.strip`): the family's
+  pictures and videos, a group a message of yours (shared messages one group), every version of
+  every reply, each file once, `{thread, number, kind, url, tile, playable, label, index,
+  version}`, at most `STRIP_MOST`.
+- The room: **▦** in the composer's row (`stripToggle`, kept as `plus-strip`), the strip before
+  the Last line and after the stage (`drawStrip`), a numbered mark for each message with its
+  words as its title, Gallery tiles (`galleryItem`), a hold through `galleryAttacher`, and the
+  full view's **Go to message** (`goToMessage`: the thread, that version, the message centred).
+  The full view draws Go to message for an item that carries `goTo`. The strip is asked again
+  only when the thread, its revision or its jobs' outputs change, and never while hidden; it
+  scrolls sideways with `overscroll-behavior-x: contain`.
+
+Tests: `tests/test_plus_family.py`'s strip tests, `tests/test_plus_family_page.py`.

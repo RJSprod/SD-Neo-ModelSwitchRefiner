@@ -253,6 +253,11 @@ class Operation:
     carried on from exactly as the model wrote, with no space put in."""
     page_id: str = ""
     voice_wanted: bool = False
+    scope: str = ""
+    """The access scope the command came in under: a count's next reply is begun under it."""
+    count_left: int | None = None
+    """Conversation+'s Count: how many more replies to your message are written after
+    this one, each from the conversation as it stood at your message (None: not a count's)."""
     phase: str = ACCEPTED
     status_text: str = PHASE_TEXT[ACCEPTED]
     text: str = ""
@@ -395,7 +400,8 @@ def drain(timeout: float = 30.0) -> bool:
     """
     deadline = time.monotonic() + max(0.0, float(timeout))
     with _guard:
-        while any(operation.phase not in TERMINAL for operation in _operations.values()):
+        while _counting[0] > 0 or any(operation.phase not in TERMINAL
+                                      for operation in _operations.values()):
             left = deadline - time.monotonic()
             if left <= 0:
                 return False
@@ -535,6 +541,8 @@ def begin(envelope, scope: str) -> dict:
                           page_id=envelope.page_id,
                           voice_wanted=bool(envelope.payload.get("voice", True)),
                           request=plan["request"])
+    operation.scope = scope
+    operation.count_left = _count_left(envelope, plan)
 
     import mc_llm_sessions as sessions
 
@@ -2581,8 +2589,23 @@ def _execute(operation: Operation, plan: dict) -> None:
 
     _advance(operation, WAITING)
     _deep_vision(operation, plan)
+    opening_text, opening_join = streamed, join_space
     try:
         for event in sessions.conversation(operation.request, operation.cancel):
+            if event.kind == sessions.RESTART:
+                # WanGP took the card in the middle of the reply: the language model
+                # moved to Shared and writes the reply again from its start, the same
+                # request with the same seed. What came before is no part of it.
+                streamed, join_space = opening_text, opening_join
+                with _guard:
+                    operation.text = streamed
+                    operation.reasoning = ""
+                    operation.seq += 1
+                    _guard.notify_all()
+                _publish(operation, service.REPLY_PATCH, text=streamed,
+                         target_index=operation.target_index, phase=operation.phase)
+                _advance(operation, PREPARING, status=event.text)
+                continue
             if event.kind == sessions.CHUNK:
                 if operation.phase != GENERATING:
                     _advance(operation, GENERATING)
@@ -2646,12 +2669,100 @@ def _execute(operation: Operation, plan: dict) -> None:
     _finish(operation, plan, streamed, COMPLETED)
 
 
+_counting = [0]
+"""Replies of a count between their end and the next one's start (under ``_guard``)."""
+
+COUNT_SEEDED = "count_left"
+"""The payload key a count's next reply carries: how many more after it."""
+
+
+def _count_left(envelope, plan: dict) -> int | None:
+    """How many replies to your message are still to come after this one: Conversation+'s
+    Count (2026-12-17: "tell the LLM how many times to auto retry its response. So if i
+    tell it to make ten images with batch count 2, then i should get two replies, each
+    with ten images"). A count's own reply carries it in its payload; a message you send,
+    or send again, starts one at the thread's Count; anything else is no count's."""
+    import mc_llm_conversation_service as service
+
+    carried = (envelope.payload or {}).get(COUNT_SEEDED)
+    if isinstance(carried, int) and not isinstance(carried, bool):
+        return max(carried, 0)
+    if envelope.action not in (service.SEND, service.RESEND_FROM_USER):
+        return None
+    if not (plan.get("plus") or {}).get("plus"):
+        return None
+    try:
+        import mc_plus
+
+        count = int(mc_plus.state(plan["key"]).get("batch_count") or 1)
+    except Exception:
+        return None
+    return count - 1 if count > 1 else None
+
+
+def _next_of_count(operation: Operation) -> bool:
+    """Begin the count's next reply: your message answered again, as a new version of
+    the reply beside this one, from the conversation as it stood at your message -- it
+    never reads the replies before it -- with a seed of its own. Never raises."""
+    left = operation.count_left
+    if not left:
+        return False
+    import uuid
+
+    import mc_llm_conversation_service as service
+
+    try:
+        conversation, raw = store_module.read(service.chats(), operation.key)
+        envelope = service.Envelope(
+            action=service.REGENERATE, operation_id=uuid.uuid4().hex, conversation=operation.key,
+            expected_revision=store_module.token_of(conversation, raw), target_index=None,
+            payload={COUNT_SEEDED: left - 1, "voice": False}, page_id=operation.page_id)
+    except Exception:
+        logger.debug("Model Chain: could not read the thread for a count's next reply",
+                     exc_info=True)
+        return False
+
+    try:
+        begin(envelope, operation.scope)
+    except Exception as exc:
+        logger.info("Model Chain: a count's next reply was not begun: %s",
+                    getattr(exc, "message", None) or type(exc).__name__)
+        return False
+    logger.info("Model Chain: Conversation+'s Count: your message is answered again (%d more "
+                "after this one)", left - 1)
+    return True
+
+
+_latest = {"key": None}
+"""The conversation a reply was last written in: what is read again into a server that
+takes the whole card back from WanGP (:func:`regrow`)."""
+
+
+def regrow() -> bool:
+    """Read the last conversation into a server started for the whole card, now that
+    WanGP has nothing left to do (mc_wangp, 2026-12-17: "for return to full, i want it
+    immediate"). Never raises."""
+    key = _latest.get("key")
+    if key is None:
+        return False
+    try:
+        import mc_llm_cache_update
+
+        return mc_llm_cache_update.schedule(key, lambda: _thread_request(key),
+                                            said=mc_llm_cache_update.REGROW, start=True)
+    except Exception:
+        logger.debug("Model Chain: could not read the conversation again", exc_info=True)
+        return False
+
+
 def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
             error: str = "") -> None:
     """Clean the reply, write it where it belongs, and tell everybody. Once."""
     from prompt_master.chat.prompt import clean_reply
 
     import mc_llm_conversation_service as service
+
+    _latest["key"] = operation.key
 
     character, persona = plan["character"], plan["persona"]
     turn = operation.turn
@@ -2732,10 +2843,24 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
     if described:
         _read_ahead(operation.key)
     _release(operation)
-    _advance(operation, outcome, error=error)
-    _remember(operation, whole, outcome)
-    service.publish(service.CONVERSATION_CHANGED, operation.key, revision=revision)
-    _forget_checkpoint(operation)
+    counting = outcome == COMPLETED and bool(operation.count_left)
+    if counting:
+        # Counted before the reply ends, so nothing waiting for replies to end sees a
+        # gap between this one and the next of its count.
+        with _guard:
+            _counting[0] += 1
+    try:
+        _advance(operation, outcome, error=error)
+        _remember(operation, whole, outcome)
+        service.publish(service.CONVERSATION_CHANGED, operation.key, revision=revision)
+        _forget_checkpoint(operation)
+        if counting:
+            _next_of_count(operation)
+    finally:
+        if counting:
+            with _guard:
+                _counting[0] -= 1
+                _guard.notify_all()
 
 
 def _deep_vision(operation: Operation, plan: dict) -> None:
@@ -3508,7 +3633,10 @@ def _update_cache_after(operation: Operation, plan: dict, whole: str) -> None:
     prompt is the same for the next message.
     """
     try:
-        if _look_ahead(operation.key, plan):
+        # A count's replies are each written from the conversation as it stood at
+        # your message: the window waits until the last of them, or each would read
+        # the whole conversation again (2026-12-17).
+        if not operation.count_left and _look_ahead(operation.key, plan):
             return
     except Exception:
         logger.debug("Model Chain: could not look ahead at this conversation's window",

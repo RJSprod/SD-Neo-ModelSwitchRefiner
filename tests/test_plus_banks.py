@@ -175,8 +175,10 @@ class TestTheTwoBanks:
         assert sorted(answer["threads"]) == sorted([made[0].identifier, made[2].identifier])
         assert [(thread["thread_id"], thread["title"]) for thread in answer["listed"]] == [
             (made[2].identifier, "the last train"), (made[0].identifier, "harbour at night")]
-        assert all(set(thread) == {"thread_id", "title", "updated", "pinned", "revision"}
-                   for thread in answer["listed"])
+        # And its family's first thread, which the room lists a family under once
+        # (round 137): a thread branched from nothing is its own.
+        assert all(set(thread) == {"thread_id", "title", "updated", "pinned", "revision", "family"}
+                   and thread["family"] == thread["thread_id"] for thread in answer["listed"])
         # What the Threads sheet renames or deletes a thread against (docs/28 §35): what it
         # compares as now, read fresh.
         chats = service.chats()

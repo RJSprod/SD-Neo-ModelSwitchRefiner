@@ -8874,3 +8874,43 @@ clip you attached), and the plain threads' @ list offering `@deepvision` (typing
 Not run on the user's machine, against a real llama-server answering a JSON schema with a
 picture, or with Qwen4's grounding. If a deep look takes none, the log's `deep vision — N
 look(s)` line and the failure before it are the first thing to look at.
+
+## 80. Full and Shared on WanGP's card (17 December 2026)
+
+The user, after reading why ten pictures with a re-rolled count took fifteen minutes (the model
+was held to WanGP's session peak while WanGP was idle, 29 of 41 layers on the card and the
+experts in system RAM): "as soon as wan2gp needs vram that's not available, LLM should jump into
+shared mode, so wan2gp only generates with vram"; "It should abandon the current response ... a
+real retry at that point" with "the same cache and seed"; "for return to full, i want it
+immediate when there is no queue pending in wan2gp".
+
+**Hearing WanGP.** Mini Paint NEO's bridge 1.25.0 wraps wgp's `acquire_main_GPU_ressources`, the
+one call a run makes before it loads anything, and waits up to 8 s for Forge's word that the
+card is clear; its `minipaint_neo.wangp.starts` keeps one watch open and hands subscribers each
+`start` (with the run's model) and each change between `busy` and `idle`. `mc_wangp.listen`
+subscribes once, from the watch's `arm`.
+
+**Busy** (`mc_wangp.busy`): Mini Paint's `pending()` -- a worker, a task, anything queued, a
+Clipboard job being prepared -- or a Conversation+ video queued or writing its prompt
+(`mc_plus_jobs.videos_waiting`). None when nobody can say, which keeps the old rule.
+
+**The two sizes** (`cap_bytes`): busy, `shared_cap` -- the card, less the most WanGP has needed
+for the model it runs (`model_peak`, kept in `wangp-peaks.json` in the LLM data folder, noted by
+`observe` while WanGP has work), else its session peak, less the reserve; a model never watched
+running here (`_starts["learning"]`) gets the whole card for its first run. Not busy, `cap_now`.
+The watch reads a not-busy card by the step-aside rules (`aside=True`), and stops a server over
+the shared size while busy at once.
+
+**A start** (`_make_room_for_a_run`): every server of ours on WanGP's card over the shared size is
+stopped at once, reply or not, and `aside_at` noted. `mc_llm_sessions._conversation` writes a
+reply whose server went then once more from its start: the same request, its seed drawn first
+when it asked for a new one (`_same_again`), a `RESTART` event that the ops and the re-roll take
+as "start again from nothing" (*WanGP needed the card: writing the reply again in shared mode…*).
+
+**Idle** (`_grow_back`, also each watch tick): a server placed while WanGP had work
+(`_shared_cards`) is stopped when no reply is being written on its card and the whole card would
+hold more, and `ops.regrow` reads the last conversation into a server started for the whole card
+(`mc_llm_cache_update.schedule(..., start=True)`, `_started`; *Taking the whole card back from
+WanGP: reading the conversation into it…*).
+
+Tests: `tests/test_wangp_full_shared.py`; Mini Paint's `tests/test_wangp_starts.py`.

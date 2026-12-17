@@ -279,7 +279,7 @@ The default guides:
 
 - With **The model writes it, by the guide**, the model writes each run's prompt following **How to prompt it**.
 - With **Always this prompt**, the macro runs its own words every time. When every macro a message names has a fixed prompt, no reply is written by the model at all: the reply is the calls, and they run at once.
-- A fixed prompt has nothing to re-roll, so its card has no **Re-roll prompt**. A Batch count above 1 runs as Forge's own Batch count, all at once.
+- A fixed prompt has nothing to re-roll, so its card has no **Re-roll prompt**.
 
 ### Literals
 
@@ -625,7 +625,6 @@ Ask again, or name the macro.
 - **Run**, or Ctrl+Enter in the box, runs it.
 - **Not now** leaves it unrun. The model reads "[@NAME was not run]".
 - A macro you named, and the pinned one, never wait.
-- With a Batch count above 1, **Run** runs at the bar's count at that moment.
 
 ### Pin
 
@@ -651,15 +650,28 @@ Ask again, or name the macro.
 
 ### Batch: size × count
 
-- **Batch** has two lists from 1 to 10: Batch size, the pictures made together (more VRAM), times Batch count, the runs made one after another. Up to 10 × 10.
-- It applies to Forge macros only. A WanGP macro makes one video a call.
-- For a macro whose prompt the model writes, a count above 1 makes that many runs of the call, on one card. Each run is one batch of the size. The first uses the model's prompt, and each run after it re-rolls the prompt. They run in turn.
-- For a fixed prompt, the count is Forge's own Batch count, run at once.
-- The card's head shows the batch, such as "4 × 2". Pointing at it says "Batch size × batch count: 8 pictures".
-- **Again** runs at the bar's batch as it is when pressed.
-- Under **Ask first**, **Run** runs at the bar's count at that moment. If a reply is being written when **Run** is pressed, the runs that could not be kept with the reply run as Forge's own Batch count on the first prompt.
-- **Cancel** on a run also ends the runs after it.
+- **Batch** has two lists from 1 to 10. Batch size is the pictures each Forge call makes together (more VRAM). A WanGP call makes one video, whatever the size.
+- The count is how many replies each message of yours gets. Each reply is written from the conversation as it stood at your message: it never reads the replies before it, and it has a seed of its own, so the prompts it writes are fresh. Each reply runs its own calls, once each.
+- The replies are versions of one reply, written one after another. The next is written while the last one's pictures are made. The conversation's window is moved only after the last of them.
+- A reply that makes nothing is written again too. A Retry you press is one reply.
+- **Again** runs once, at the bar's Batch size as it is when pressed.
 - A batch's pictures are numbered in a row: `@image.5` to `@image.12`. A card with several pictures shows them as a grid of small copies.
+
+### Swiping between replies and branches
+
+- Under a message with more than one way on, ‹ n / m › shows where you are. A swipe sideways on the message's words does the same as ‹ ›; up and down still scrolls.
+- The ways are the reply's versions, then the threads of its family that part from this one there.
+- A version that later messages do not follow is made a branch when you turn to it: everything before it, and that version alone. The room goes there, and your next message goes on from it.
+- A version another thread already goes on from opens that thread.
+- The message you turned stays where it is on the screen while the other line is drawn under it.
+- The room's thread list shows a family of branches once: the one you are on, else the newest.
+
+### The strip
+
+- **▦**, in the row of the box you write in, shows or hides the strip, over the box and under **Jump to latest**. This browser keeps whether it shows.
+- It holds every picture and video of the conversation and its branches, each once. A small number marks each of your messages before what came of it; pointing at the number shows the message's first words.
+- A tap shows one full screen, moving through all of them. **Go to message** leaves full screen and goes to the reply that made it, in the thread it appeared in, that version shown.
+- A hold, or a right click, attaches it to your message, as on a card.
 
 ## The cards
 
@@ -1527,6 +1539,14 @@ The reply was accepted.
 
 Something else holds the language model or the card first.
 
+> WanGP needed the card: writing the reply again in shared mode…
+
+WanGP was about to start a video while the reply was being written. The language model stopped at once, so that WanGP generates with the card's memory, and moved to its shared size. The reply is written again from its start, with the same request and the same seed, once. It often comes out the same; it can differ, because the model now runs partly from system RAM.
+
+> Taking the whole card back from WanGP: reading the conversation into it…
+
+WanGP has nothing left to do: no run, nothing in its queue, nothing being prepared for it, and none of the conversation's videos waiting. The language model is started for the whole card and reads the conversation again, after any reply being written ends.
+
 > Preparing model…
 
 The language model is being made ready for the reply.
@@ -1627,11 +1647,8 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 ### Batch, Count, Again and Re-roll prompt
 
-- Count above 1 with a model-written prompt: the runs go on one card. The first uses the reply's prompt, and each later run re-rolls it, with new wildcard lines and, with BBox on, a new layout.
-- Count with a fixed prompt: Forge's own Batch count, at once, with one prompt.
-- Count under **Ask first**: **Run** runs at the bar's count at that moment.
-- Count with a WanGP macro whose prompt the model writes: that many videos, one a run, on one card, each after the first re-rolled. With a fixed prompt it runs once, and its card says "Its prompt is fixed, so Batch count has nothing to re-roll: one video."
-- Batch size with a WanGP macro: always 1, as WanGP makes one video a run. Its card says, for example, "WanGP makes one video a run, so Batch size 4 ran as 1; Batch count makes more."
+- Count above 1: that many replies to your message, each written fresh, each with its own calls, new wildcard lines and, with BBox on, a new layout.
+- Batch size with a WanGP macro: always 1, as WanGP makes one video a run. Its card says, for example, "WanGP makes one video a run, so Batch size 4 ran as 1; Count writes more replies."
 - **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed.
 - **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one.
 
@@ -1725,9 +1742,9 @@ Pictures made one after another keep the model loaded, with its LoRAs, while the
 
 The model chooses among the macro's ticked sizes, and a size its generator cannot make runs at the nearest one it can: the card says so. Tick more sizes in **Sizes it may choose**, or give the size in numbers. A WanGP macro that offers no sizes needs Mini Paint NEO's bridge 1.24.0 and **Retake snapshot**.
 
-### The count did not re-roll
+### The count gave me replies, not more runs on one card
 
-Count re-rolls only a macro whose prompt the model writes, Forge's or WanGP's. A fixed prompt uses Forge's own Batch count on a Forge macro, and runs once on a WanGP macro.
+Since this version the count is replies: each message of yours is answered that many times, each reply written fresh with its own calls. Swipe a reply to see the others. For more pictures from one call, raise Batch size.
 
 ### BBox did nothing
 

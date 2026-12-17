@@ -207,7 +207,29 @@
     const SEEK_STEP_S = 5;
     // The room's open thread, per character, kept by this browser (its bank).
     const ROOM_THREAD_KEY = "plus-room-thread:";
+    // Whether this browser shows the strip over the room's composer.
+    const STRIP_KEY = "plus-strip";
     // What the room says once a command has taken it to a branch of its own.
+    /** A bank's threads with each family once, in the bank's order: the thread ``open``
+     *  where it is of that family, else the family's first listed (the newest). */
+    function onePerFamily(threads, open) {
+        const list = Array.isArray(threads) ? threads : [];
+        const familyOf = (thread) => String(thread.family || thread.thread_id || "");
+        const opened = list.find((thread) => thread && String(thread.thread_id) === open);
+        const openFamily = opened ? familyOf(opened) : "";
+        const seen = new Set();
+        const kept = [];
+        list.forEach((thread) => {
+            if (!thread) return;
+            const family = familyOf(thread);
+            if (openFamily && family === openFamily && String(thread.thread_id) !== open) return;
+            if (seen.has(family)) return;
+            seen.add(family);
+            kept.push(thread);
+        });
+        return kept;
+    }
+
     const BRANCHED = {
         branch: "A branch of the thread, from that message.",
         continue: "Carried on in a branch of its own.",
@@ -1624,13 +1646,18 @@
         const count = make(doc, "span", "count");
         count.setAttribute("aria-live", "polite");
         corner.appendChild(count);
+        // Go to message: from the strip over the composer, where it appeared (2026-12-17:
+        // "make it possible to go straight from gallery to the message it appeared in").
+        const goto = button(doc, "goto", "Go to message", "Leave full screen and go to the message it appeared in");
+        goto.hidden = true;
+        corner.appendChild(goto);
         const close = button(doc, "close", "✕", "Leave full screen: a double tap does too, and Escape");
         close.setAttribute("aria-label", "Leave full screen");
         corner.appendChild(close);
         viewer.appendChild(corner);
         root.appendChild(viewer);
         this.host = host;
-        this.nodes = {host, viewer, stage, tap, back, next, corner, count, close};
+        this.nodes = {host, viewer, stage, tap, back, next, corner, count, close, goto};
         this.before = doc.activeElement;
         // Where it was opened from is where the reader comes back to, whatever came
         // in, was drawn again or moved meanwhile and whichever one the view moved on
@@ -1816,6 +1843,11 @@
         onTaps(nodes.tap, {single: () => this.playPause(), double: () => this.close(),
                            hold: () => this.attach()});
         nodes.close.addEventListener("click", () => this.close());
+        nodes.goto.addEventListener("click", () => {
+            const go = this.item && typeof this.item.goTo === "function" ? this.item.goTo : null;
+            this.close();
+            if (go) go();
+        });
         nodes.back.addEventListener("click", () => this.move(-1));
         nodes.next.addEventListener("click", () => this.move(1));
         this.wireSwipe();
@@ -2044,6 +2076,7 @@
         const count = this.items.length;
         const where = (this.at + 1) + " of " + count;
         if (nodes.count.textContent !== where) nodes.count.textContent = where;
+        nodes.goto.hidden = !(this.item && typeof this.item.goTo === "function");
         [nodes.back, nodes.next, nodes.count].forEach((node) => {
             node.hidden = count < 2;
         });
@@ -4925,15 +4958,14 @@
             // want to be able to get lots more results to choose from quickly ... for forge
             // image only, up to a 10 x 10").
             const batchNode = make(doc, "span", "batch");
-            batchNode.title = "How many pictures a Forge macro makes in this thread: Batch size, made "
-                + "together (more VRAM), times Batch count, made one after another. Where the model "
-                + "writes the prompt, each run after the first re-rolls it. A WanGP macro makes one "
-                + "video a run: its Batch size is always 1, and Batch count makes more.";
+            batchNode.title = "Batch size: the pictures each Forge call makes together (more VRAM); a "
+                + "WanGP call makes one video. Count: how many replies to each message of yours, each "
+                + "written fresh, with calls of its own; swipe a reply to see the others.";
             batchNode.appendChild(make(doc, "span", "", "Batch"));
             const batchSize = batchSelect(doc, "Batch size: pictures made together (a WanGP macro "
                 + "makes one video a run)");
-            const batchCount = batchSelect(doc, "Batch count: runs made one after another, on one "
-                + "card; each after the first re-rolls the prompt the model wrote");
+            const batchCount = batchSelect(doc, "Count: replies to each message of yours, each "
+                + "written fresh from your message, with calls of its own");
             batchNode.appendChild(batchSize);
             batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
             batchNode.appendChild(batchCount);
@@ -5039,6 +5071,24 @@
             this.applyTextSizes();
             composer.appendChild(file);
             nodes.input.placeholder = PLACEHOLDER;
+            // The strip: every picture and video of the thread's family, by your message,
+            // over the composer and under Jump to latest, where a thumb can flick it
+            // (2026-12-17: "above the composer below the 'jump to latest' lol. Near my
+            // thumb, so i can flick scroll"). Its toggle is in the composer's row, and
+            // this browser keeps whether it shows.
+            const strip = make(doc, "div", "strip");
+            strip.setAttribute("role", "list");
+            strip.setAttribute("aria-label", "This conversation's pictures and videos");
+            strip.hidden = true;
+            // Before the Last line, which stays by the status line.
+            nodes.shell.insertBefore(strip, lastrow.parentNode === nodes.shell ? lastrow : nodes.status);
+            const stripToggle = button(doc, "strip-toggle", "▦", "Show or hide this conversation's pictures and videos");
+            stripToggle.setAttribute("aria-expanded", "false");
+            stripToggle.setAttribute("aria-label", "Pictures and videos");
+            composer.insertBefore(stripToggle, nodes.input);
+            nodes.strip = strip;
+            nodes.stripToggle = stripToggle;
+            this.on(stripToggle, "click", () => this.toggleStrip());
 
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, lastrow, lastText,
                                   topbar, llmMenu, llmChip,
@@ -5253,7 +5303,9 @@
         Plus.prototype.render = function (view) {
             if (!this.root || !view) return;
             base.render.call(this, view);
+            this.putForkBack();
             this.renderPlus(view);
+            this.renderStrip(view, false);
             this.renderLearn(view);
             this.keepToBank(view);
             this.afterStop(view);
@@ -5285,9 +5337,12 @@
             return this.plusLoaded === character ? this.plusListed.slice() : [];
         };
 
-        /** The head lists the bank alone (and the thread the room is on). */
+        /** The head lists the bank alone (and the thread the room is on), a family of
+         *  threads once (2026-12-17: "Even though they are really different threads, i am
+         *  navigating them in one page"): the one the room is on where it is of that
+         *  family, else the family's newest. A swipe on a message moves between them. */
         Plus.prototype.threadList = function (view) {
-            return this.bankOf(view);
+            return onePerFamily(this.bankOf(view), String((view && view.selection && view.selection.thread) || ""));
         };
 
         Plus.prototype.noThreads = function () {
@@ -5744,25 +5799,29 @@
             return node;
         };
 
-        /** ‹ n / m › under a reply's words when it has more than one version -- one
-         *  written again by Retry keeps the one it replaced -- never on a reply being
-         *  written. A turn shows that version, and its cards with it. */
+        /** ‹ n / m › under a message when there is more than one way it goes: a reply's
+         *  versions -- Retry keeps the one it replaced, a Count writes several -- and the
+         *  threads of its family that part from this one here (2026-12-17: "a way to
+         *  navigate branches ... Even though they are really different threads, i am
+         *  navigating them in one page"). Never on a reply being written. A turn shows
+         *  that version, or that thread from here on; a swipe on the message's words does
+         *  the same (``wireSwipe``). */
         Plus.prototype.paintVersions = function (node, row) {
-            const count = row && row.role === "assistant" && !row.provisional
-                ? ((row.versions && row.versions.length) || 0) : 0;
+            const options = this.waysOf(row);
+            const count = options.length;
             let pager = Array.prototype.find.call(node.children || [], (child) =>
                 child.classList && child.classList.contains("versions")) || null;
             if (count < 2) {
                 if (pager) node.removeChild(pager);
                 return;
             }
-            const active = Math.max(0, Math.min(Number(row.active) || 0, count - 1));
+            const active = Math.max(0, options.findIndex((option) => option.here));
             const doc = this.doc;
             if (!pager) {
                 pager = make(doc, "div", "versions");
-                pager.appendChild(button(doc, "turn back", "‹", "The version before"));
+                pager.appendChild(button(doc, "turn back", "‹", "The one before"));
                 pager.appendChild(make(doc, "span", "count"));
-                pager.appendChild(button(doc, "turn next", "›", "The version after"));
+                pager.appendChild(button(doc, "turn next", "›", "The one after"));
                 const text = node.querySelector(".text");
                 node.insertBefore(pager, text ? text.nextSibling : null);
             }
@@ -5777,13 +5836,281 @@
             const said = (active + 1) + " / " + count;
             const label = pager.querySelector(".count");
             if (label.textContent !== said) label.textContent = said;
-            pager.setAttribute("aria-label", "Version " + (active + 1) + " of " + count);
+            const word = options.some((option) => option.thread || option.branch) ? "Way " : "Version ";
+            pager.setAttribute("aria-label", word + (active + 1) + " of " + count);
+            const words = node.querySelector(".text");
+            if (words) this.wireSwipe(words, row);
         };
 
-        /** Show one of a reply's versions, as the thread keeps them: the one before or
-         *  after the showing one, from ‹ ›, which turn no further than either end. */
+        /** The ways a message goes, in order: each version of it in this thread -- the
+         *  thread of the family that goes on from that version, where one does -- then
+         *  the threads that part here with words of their own. ``here`` marks the one on
+         *  screen. A version that later messages here do not follow is a branch to make. */
+        Plus.prototype.waysOf = function (row) {
+            if (!row || row.provisional) return [];
+            const plus = this.plusOf(this.view);
+            const forks = (plus.forks && plus.forks[String(row.index)]) || {};
+            const after = forks.versions || {};
+            const others = Array.isArray(forks.others) ? forks.others : [];
+            const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
+            const last = messages.length ? messages[messages.length - 1].index : -1;
+            const shown = Number(row.active) || 0;
+            const ways = [];
+            const versions = row.role === "assistant" ? ((row.versions && row.versions.length) || 1) : 1;
+            for (let version = 0; version < versions; version += 1) {
+                const thread = after[String(version)] ? String(after[String(version)]) : "";
+                ways.push({version, thread: version === shown ? "" : thread,
+                           branch: version !== shown && !thread && row.index < last,
+                           here: version === shown});
+            }
+            others.forEach((thread) => ways.push({thread: String(thread), here: false}));
+            return ways;
+        };
+
+        /** Show one of a message's ways (:func:`waysOf`): a version of it here, the thread
+         *  that goes on from it, or a branch made for a version later messages here do not
+         *  follow, kept alone in it -- where your next message goes on from it. */
         Plus.prototype.turnVersion = function (row, wanted) {
-            return this.command("select_version", row, {}, false, wanted);
+            const way = this.waysOf(row)[wanted];
+            if (!way || way.here) return Promise.resolve(false);
+            const selection = (this.view && this.view.selection) || {};
+            const character = String(selection.character || "");
+            if (way.thread) {
+                const store = this.store();
+                if (!store || typeof store.select !== "function") return Promise.resolve(false);
+                this.plusThreads.add(way.thread);
+                keep(ROOM_THREAD_KEY + character, way.thread);
+                this.holdForkInPlace(row);
+                return Promise.resolve(store.select(character, way.thread)).then(() => true);
+            }
+            if (way.branch) {
+                this.holdForkInPlace(row);
+                return this.command("branch", row, {version: way.version}, true);
+            }
+            return this.command("select_version", row, {}, false, way.version);
+        };
+
+        /** Keep the message a turn was made on where it is on the screen while the room
+         *  draws the other line under it (the studio's place, by the message's place). */
+        Plus.prototype.holdForkInPlace = function (row) {
+            const transcript = this.nodes && this.nodes.transcript;
+            if (!transcript || !row) return;
+            const node = transcript.querySelector('[data-row="' + row.index + '"]');
+            if (!node) return;
+            this.forkHold = {index: String(row.index), top: node.getBoundingClientRect().top,
+                             until: Date.now() + 8000};
+        };
+
+        /** After the other line is drawn, the message the turn was made on goes back to
+         *  where it was on the screen, and the room is docked only if it was at its end. */
+        Plus.prototype.putForkBack = function () {
+            const hold = this.forkHold;
+            const transcript = this.nodes && this.nodes.transcript;
+            if (!hold || !transcript) return;
+            if (Date.now() > hold.until) { this.forkHold = null; return; }
+            const node = transcript.querySelector('[data-row="' + hold.index + '"]');
+            if (!node) return;
+            this.forkHold = null;
+            transcript.scrollTop += node.getBoundingClientRect().top - hold.top;
+            this.following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 2;
+            if (typeof this.notePlace === "function") this.notePlace();
+        };
+
+        /** A sideways swipe on a message's words turns it as ‹ › does: the words follow
+         *  the finger, and past a third of the bubble (or a flick) they go, else they
+         *  come back. Up and down is the page's; the browser's Back never hears it. */
+        Plus.prototype.wireSwipe = function (words, row) {
+            words.dataset.swipeIndex = String(row.index);
+            if (words.dataset.swipeWired === "1") return;
+            words.dataset.swipeWired = "1";
+            words.style.touchAction = "pan-y";
+            let start = null;
+            const room = this;
+            const rowOf = () => {
+                const index = Number(words.dataset.swipeIndex);
+                const messages = (room.view && room.view.conversation && room.view.conversation.messages) || [];
+                return messages.find((one) => Number(one.index) === index) || null;
+            };
+            const settle = (offset, animate) => {
+                words.style.transition = animate ? "transform 160ms ease-out, opacity 160ms ease-out" : "none";
+                words.style.transform = offset ? "translateX(" + offset + "px)" : "";
+                words.style.opacity = offset ? String(Math.max(0.35, 1 - Math.abs(offset) / 400)) : "";
+            };
+            words.addEventListener("pointerdown", (event) => {
+                if (event.button !== 0 || !event.isPrimary) return;
+                start = {x: event.clientX, y: event.clientY, at: Date.now(), id: event.pointerId,
+                         sideways: false};
+            });
+            words.addEventListener("pointermove", (event) => {
+                if (!start || event.pointerId !== start.id) return;
+                const dx = event.clientX - start.x;
+                const dy = event.clientY - start.y;
+                if (!start.sideways) {
+                    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { start = null; return; }
+                    if (Math.abs(dx) < 12) return;
+                    start.sideways = true;
+                    try { words.setPointerCapture(event.pointerId); } catch (error) { /* gone */ }
+                }
+                event.preventDefault();
+                settle(dx, false);
+            });
+            const end = (event) => {
+                if (!start || event.pointerId !== start.id) return;
+                const was = start;
+                start = null;
+                if (!was.sideways) return;
+                const dx = event.clientX - was.x;
+                const fast = Math.abs(dx) / Math.max(Date.now() - was.at, 1) > 0.6;
+                const width = words.getBoundingClientRect().width || 300;
+                const current = rowOf();
+                const ways = current ? room.waysOf(current) : [];
+                const here = Math.max(0, ways.findIndex((way) => way.here));
+                const wanted = here + (dx < 0 ? 1 : -1);
+                const go = event.type === "pointerup" && (Math.abs(dx) > width / 3 || (fast && Math.abs(dx) > 30))
+                    && wanted >= 0 && wanted < ways.length;
+                if (!go) { settle(0, true); return; }
+                settle(dx < 0 ? -width : width, true);
+                // The click after a swipe is the swipe's, not the message's tap.
+                const swallow = (click) => { click.stopPropagation(); click.preventDefault(); };
+                words.addEventListener("click", swallow, {capture: true, once: true});
+                setTimeout(() => words.removeEventListener("click", swallow, true), 400);
+                Promise.resolve(room.turnVersion(current, wanted)).then(() => settle(0, false),
+                                                                         () => settle(0, true));
+            };
+            words.addEventListener("pointerup", end);
+            words.addEventListener("pointercancel", end);
+        };
+
+        // -- the strip over the composer ------------------------------------------------- //
+
+        /** Whether this browser shows the strip. */
+        Plus.prototype.stripWanted = function () {
+            return stored(STRIP_KEY, "0") === "1";
+        };
+
+        Plus.prototype.toggleStrip = function () {
+            keep(STRIP_KEY, this.stripWanted() ? "0" : "1");
+            this.stripKey = "";
+            return this.renderStrip(this.view, true);
+        };
+
+        /** The strip as the family is now: asked again when the thread, its revision or
+         *  its jobs' outputs change, never while it is hidden. A flick scrolls it
+         *  sideways; it holds the browser's Back away from its ends. */
+        Plus.prototype.renderStrip = function (view, now) {
+            const nodes = this.nodes || {};
+            const strip = nodes.strip;
+            if (!strip || !view) return Promise.resolve(false);
+            const wanted = this.stripWanted() && !this.inLearn(view);
+            const plus = this.plusOf(view);
+            const selection = view.selection || {};
+            nodes.stripToggle.setAttribute("aria-expanded", String(wanted));
+            nodes.stripToggle.hidden = !plus.on || this.inLearn(view);
+            const shown = wanted && plus.on;
+            if (!shown) {
+                if (!strip.hidden) this.keepAcross(() => { strip.hidden = true; });
+                return Promise.resolve(false);
+            }
+            const jobs = Object.values(plus.jobs || {}).map((job) => job.id + ":" + ((job.outputs || []).length))
+                .join(",");
+            const key = [selection.character, selection.thread,
+                         (view.conversation && view.conversation.revision) || "", jobs].join("|");
+            if (!now && key === this.stripKey) {
+                if (strip.hidden) this.keepAcross(() => { strip.hidden = false; });
+                return Promise.resolve(false);
+            }
+            this.stripKey = key;
+            const character = String(selection.character || "");
+            const thread = String(selection.thread || "");
+            if (!character || !thread) return Promise.resolve(false);
+            return api("/strip?character=" + encodeURIComponent(character) + "&thread="
+                       + encodeURIComponent(thread)).then((found) => {
+                if (this.stripKey !== key) return false;
+                this.drawStrip(found.groups || []);
+                return true;
+            }).catch(() => false);
+        };
+
+        /** The strip's groups: a mark for each message of yours (its words when the mouse
+         *  rests on it), then what came of it, oldest first. A tap shows one full screen,
+         *  moving through all of them, with Go to message; a hold attaches it. */
+        Plus.prototype.drawStrip = function (groups) {
+            const nodes = this.nodes || {};
+            const strip = nodes.strip;
+            const store = this.store();
+            if (!strip || !store) return;
+            const items = [];
+            groups.forEach((group) => (group.items || []).forEach((item) => items.push({item, group})));
+            this.keepAcross(() => {
+                while (strip.firstChild) strip.removeChild(strip.firstChild);
+                strip.hidden = false;
+                if (!items.length) {
+                    strip.appendChild(make(this.doc, "span", "strip-empty",
+                                           "No pictures or videos in this conversation yet."));
+                    return;
+                }
+                const list = () => items.map(({item, group}) => ({
+                    kind: item.playable ? "video" : "image", url: item.url,
+                    attacher: galleryAttacher(item, {thread_id: item.thread, title: "another branch"}, this),
+                    goTo: () => this.goToMessage(item)}));
+                groups.forEach((group, place) => {
+                    const shown = group.items || [];
+                    if (!shown.length) return;
+                    const mark = make(this.doc, "span", "strip-mark", String(place + 1));
+                    mark.title = String(group.text || "");
+                    mark.setAttribute("aria-label", "Your message: " + String(group.text || ""));
+                    strip.appendChild(mark);
+                    shown.forEach((item) => {
+                        const tile = galleryItem(Object.assign({name: (item.kind === "video" ? "video." : "image.")
+                            + item.number}, item), store, list);
+                        tile.classList.add("strip-tile");
+                        tile.setAttribute("role", "listitem");
+                        pressHolds(tile, () => {
+                            const found = galleryAttacher(item, {thread_id: item.thread, title: "another branch"}, this);
+                            return found.attach({nodes: {media: tile.querySelector("img")}});
+                        });
+                        strip.appendChild(tile);
+                    });
+                });
+                strip.scrollLeft = strip.scrollWidth;
+            });
+        };
+
+        /** Go to message: the thread it appeared in, that reply's version shown, and the
+         *  message in view. */
+        Plus.prototype.goToMessage = function (item) {
+            const store = this.store();
+            const selection = (this.view && this.view.selection) || {};
+            const character = String(selection.character || "");
+            const thread = String(item.thread || "");
+            const index = Number(item.index);
+            const version = Number(item.version) || 0;
+            const show = () => {
+                const transcript = this.nodes && this.nodes.transcript;
+                const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
+                const row = messages.find((one) => Number(one.index) === index);
+                if (row && row.role === "assistant" && (Number(row.active) || 0) !== version) {
+                    const ways = this.waysOf(row);
+                    const wanted = ways.findIndex((way) => way.version === version);
+                    if (wanted >= 0) this.turnVersion(row, wanted);
+                }
+                const node = transcript && transcript.querySelector('[data-row="' + index + '"]');
+                if (node && typeof node.scrollIntoView === "function") {
+                    this.following = false;
+                    node.scrollIntoView({block: "center"});
+                }
+            };
+            if (!thread || thread === String(selection.thread || "") || !store
+                || typeof store.select !== "function") {
+                show();
+                return Promise.resolve(true);
+            }
+            this.plusThreads.add(thread);
+            keep(ROOM_THREAD_KEY + character, thread);
+            return Promise.resolve(store.select(character, thread)).then(() => {
+                setTimeout(show, 120);
+                return true;
+            });
         };
 
         Plus.prototype.use = function () {
@@ -6489,6 +6816,26 @@
         ".act.danger[data-armed=\"1\"] { color: var(--color-orange-600, #c2410c);",
         "  border-color: var(--color-orange-600, #c2410c); }",
         // A reply written again keeps the one it replaced: ‹ n / m › under its words.
+        // The strip over the composer: one row a thumb flicks sideways, a small mark
+        // for each message of yours before what came of it; it holds the browser's
+        // Back away from its ends.
+        ".strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden;",
+        "  overscroll-behavior-x: contain; scrollbar-width: none; padding: 4px 2px; min-height: 60px; }",
+        ".strip::-webkit-scrollbar { display: none; }",
+        ".strip[hidden] { display: none; }",
+        ".strip .strip-tile { flex: 0 0 auto; width: 52px; height: 52px; margin: 0; border-radius: 8px;",
+        "  overflow: hidden; position: relative; }",
+        ".strip .strip-tile img, .strip .strip-tile video { width: 100%; height: 100%; object-fit: cover; }",
+        ".strip .mc-plus-gallery-mark { position: absolute; right: 3px; bottom: 2px; font-size: 0.7em;",
+        "  color: #fff; text-shadow: 0 0 3px #000; pointer-events: none; }",
+        ".strip .mc-plus-gallery-tile[data-playing=\"true\"] .mc-plus-gallery-mark { display: none; }",
+        ".strip .mc-plus-gallery-video { position: absolute; inset: 0; }",
+        ".strip .mc-plus-gallery-tile.missing { opacity: 0.4; }",
+        ".strip-mark { flex: 0 0 auto; min-width: 18px; padding: 0 4px; font-size: 0.75em; opacity: 0.65;",
+        "  text-align: center; border-left: 1px solid currentColor; }",
+        ".strip-empty { font-size: 0.85em; opacity: 0.7; padding: 0 6px; }",
+        ".strip-toggle[aria-expanded=\"true\"] { outline: 1px solid currentColor; }",
+        ".text { touch-action: pan-y; }",
         ".versions { display: flex; align-items: center; gap: 4px; margin-top: 0.4em;",
         "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         ".versions .turn { min-width: 30px; min-height: 30px; padding: 0 8px; font-size: 1.1em;",
@@ -6710,7 +7057,7 @@
         ".count { display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px;",
         "  font-size: 0.9em; font-variant-numeric: tabular-nums; white-space: nowrap;",
         "  background: rgba(0, 0, 0, 0.55); }",
-        ".move[hidden], .count[hidden] { display: none; }",
+        ".move[hidden], .count[hidden], .goto[hidden] { display: none; }",
         ".missing { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);",
         "  text-align: center; color: rgba(255, 255, 255, 0.75); }",
         ".bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center;",

@@ -814,6 +814,126 @@ def gallery(character) -> list:
     return groups
 
 
+STRIP_MOST = 600
+"""The most pictures and videos the strip over the composer lists for a family."""
+
+
+def strip(key) -> list:
+    """Every picture and video of ``key``'s family of Conversation+ threads, a group a
+    message of yours (2026-12-17: "make the gallery for the whole thread available, make
+    it compact, make it hidden when not needed, and make it able to show media in full
+    screen like the current gallery, and make it possible to go straight from gallery to
+    the message it appeared in"; "The gallery in the strip should include it all").
+
+    ``[{index, text, items}]``, your messages in the order they came, each with what
+    came of it -- the pictures it carried, and what every version of every reply to it
+    made, in each thread of the family. An item is ``{thread, number, kind, url, tile,
+    playable, label, index, version}``: the thread and message it appeared in, and the
+    reply's version that made it, which is where Go to message takes you. A message the
+    family shares is one group, and each file is listed once. Never raises."""
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store_module
+    import mc_plus
+    import mc_plus_jobs
+
+    try:
+        threads = mc_plus.family(key)
+    except Exception:
+        threads = [key.thread_id]
+    groups: dict = {}
+    order: list = []
+    seen: set = set()
+    count = 0
+    for thread_id in threads:
+        thread = store_module.Key(character=key.character, thread_id=thread_id)
+        try:
+            conversation, _ = store_module.read(service.chats(), thread)
+            messages = list(conversation.messages)
+            state = mc_plus.state(thread)
+            kept = mc_plus.reply_jobs(conversation)
+            jobs = {str(job.get("id") or ""): job for job in mc_plus_jobs.for_thread(thread)}
+        except Exception:
+            logger.debug("Model Chain: a thread's pictures could not be read for the strip",
+                         exc_info=True)
+            continue
+        pictures, videos = state.get("pictures") or {}, state.get("videos") or {}
+        asked = -1
+        for index, message in enumerate(messages):
+            role = getattr(message, "role", "")
+            if role == "user":
+                asked = index
+                said = mc_plus.digest(getattr(message, "text", ""))
+                group_key = (index, said)
+                if group_key not in groups:
+                    groups[group_key] = {"index": index, "text": str(getattr(message, "text", ""))[:120],
+                                         "thread": thread_id, "items": []}
+                    order.append(group_key)
+            if asked < 0:
+                continue
+            group = groups[(asked, mc_plus.digest(getattr(messages[asked], "text", "")))]
+            if role == "user":
+                for record in _records(message):
+                    if record in seen:
+                        continue
+                    seen.add(record)
+                    served = mc_llm_attachments_url(record)
+                    if _meta(record) is not None:
+                        number = videos.get(record)
+                        if not number:
+                            continue
+                        first = served + "?first=1" if served else ""
+                        group["items"].append({"thread": thread_id, "number": int(number),
+                                               "kind": VIDEO, "url": first, "tile": first,
+                                               "playable": False, "label": "Your video",
+                                               "index": index, "version": 0})
+                    else:
+                        number = pictures.get(record)
+                        if not number:
+                            continue
+                        group["items"].append({"thread": thread_id, "number": int(number),
+                                               "kind": IMAGE, "url": served,
+                                               "tile": mc_llm_attachments_url(record, whole=False),
+                                               "playable": False, "label": "Your picture",
+                                               "index": index, "version": 0})
+                continue
+            if role != "assistant":
+                continue
+            for version, text in enumerate(getattr(message, "versions", None) or ()):
+                for job_id in kept.get(mc_plus.digest(text)) or ():
+                    job = jobs.get(job_id)
+                    if not job:
+                        continue
+                    for output in job.get("outputs") or []:
+                        number = int(output.get("number") or 0)
+                        url = str(output.get("url") or "")
+                        same = f"{job_id}:{output.get('index', number)}:{url}"
+                        if not number or not url or same in seen:
+                            continue
+                        seen.add(same)
+                        kind = IMAGE if output.get("kind") == "image" else VIDEO
+                        small = url + ("&" if "?" in url else "?") + "small=1"
+                        group["items"].append({
+                            "thread": thread_id, "number": number, "kind": kind, "url": url,
+                            "tile": small if kind == VIDEO else url, "playable": kind == VIDEO,
+                            "label": "Made by @" + str(job.get("macro") or "a macro"),
+                            "index": index, "version": version})
+                        count += 1
+                        if count >= STRIP_MOST:
+                            break
+    return [groups[group_key] for group_key in order if groups[group_key]["items"]]
+
+
+def mc_llm_attachments_url(record: str, whole: bool = True) -> str:
+    """A picture of yours as the page asks for it (``mc_llm_attachments.serving_url``)."""
+    try:
+        import mc_llm_attachments
+
+        return mc_llm_attachments.serving_url(record) if whole else \
+            mc_llm_attachments.serving_url(record, whole=False)
+    except Exception:
+        return ""
+
+
 def _replies_of(conversation) -> dict:
     """``{job id: index of the reply that keeps it}``: where in the thread what a macro
     made came in, for the list's order."""

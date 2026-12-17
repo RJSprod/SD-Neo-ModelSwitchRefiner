@@ -5902,7 +5902,8 @@ none. The log names the macro, never the prompt.
 
 **Batch size and count** (2026-12-10). The bar has **Batch size** and **Batch count**
 beside Ask first and the pin, each 1 to 10, for the thread open, and every Forge
-macro's run in the thread makes size × count pictures, as Generate's own two do. A
+macro's run in the thread makes Batch size pictures, as Generate's own Batch size does; since
+2026-12-17 the count is replies to your message (below). A
 WanGP macro makes one video a run: its size is always 1, and its card says so in a
 sentence when the bar says more (2026-12-14: "make size always map to 1 with a graceful
 message"). A card says its batch (*4 ×
@@ -5911,18 +5912,37 @@ are the batch's alone -- the grid Forge can put in front of them, and anything a
 script adds after them, are left out -- and they are numbered in a row, which the
 model reads as one range: *[@image.5 to @image.12 made by @krea.cat]*.
 
-**Count re-rolls the prompt** (2026-12-11; WanGP's macros since 2026-12-14, "batch
-count greater than one should work as defined and re roll with new prompt"). Where the
-model writes a macro's prompt, Forge's or WanGP's, Batch count is that many runs on one card: the first with the prompt the
-reply wrote, and each after it with the prompt re-rolled -- written again, with a
-seed of its own, as Re-roll prompt does (below) -- each a batch of Batch size. The
-card lays them out in one row, with the newest that has started in view; one run at
-a time (**▦**), swipe the card or press ‹ › to go from one to another. They run one after another, every run of a call before the next call.
-Under Ask first they wait with their call, and Run runs as many as the bar says
-then; Not now ends them all, and Cancel on a run ends the ones after it that have
-not started. Again makes as many runs again. A fixed prompt has nothing to re-roll,
-so its count stays Forge's own Batch count, as above
-([docs/28 §27](docs/28-conversation-plus.md)).
+**Count is replies to your message** (2026-12-17; until then it re-rolled each call's prompt,
+[docs/28 §27](docs/28-conversation-plus.md)). The user: "tell the LLM how many times to auto
+'retry' its response. So if i tell it to make ten images with batch count 2, then i should get
+two replies, each with ten images", and "make sure they give the LLM the ability to compose the
+most fresh prompt, so it does not get influenced by an effort to create the same thing already".
+With Count above 1, each message you send (or send again) is answered that many times: each
+reply a version of the reply to your message, written from the conversation as it stood at your
+message -- it never reads the replies before it -- with a seed of its own, and each running its
+own calls once, at the bar's Batch size. A reply that makes nothing is answered again too; a
+Retry you press is one reply. The next reply is written while the last one's pictures are made,
+and the conversation's window moves only after the last of them. No call is run again with its
+prompt re-rolled any more; Re-roll prompt on a card still does that for one card
+([docs/28 §73](docs/28-conversation-plus.md)).
+
+**Swiping between replies and branches** (2026-12-17: "a swipe gesture, that swipes the message
+and all message after it in the same branch ... Even though they are really different threads,
+i am navigating them in one page"). Under a message with more than one way on, ‹ n / m › and a
+sideways swipe on its words move through them: the reply's versions, then the threads of its
+family that part from this one there (a branch keeps where it came from, `mc_plus.note_branch`,
+`forks`). Turning to a version later messages do not follow makes a branch of everything before
+it and that version alone, and the room goes there; a version another thread already goes on
+from opens that thread. The message you turned stays where it was on the screen, and the
+room's thread list shows a family once ([docs/28 §74](docs/28-conversation-plus.md)).
+
+**The strip** (2026-12-17: "above the composer below the 'jump to latest' ... Near my thumb, so
+i can flick scroll ... make it compact, make it hidden when not needed"). **▦** in the composer's
+row shows or hides one sideways row of every picture and video of the conversation and its
+branches, each once, a small number marking each of your messages before what came of it
+(`GET …/plus/strip`, `mc_llm_media.strip`). A tap shows one full screen, moving through all of
+them, with **Go to message**: the reply that made it, in its thread, that version shown. A hold
+attaches it ([docs/28 §75](docs/28-conversation-plus.md)).
 
 **LoRA schedules in a WanGP macro** (2026-12-10). A WanGP macro keeps each LoRA's
 strength as WanGP writes it: one number, a strength a guidance phase (`1;0.5`), one a
@@ -8084,6 +8104,32 @@ Three mechanisms carry the rule, and each is small:
 | **A ceiling on WanGP's card** | While WanGP is running there, a placement on that card may spend at most *the card, less WanGP's footprint, less a reserve*. The footprint is the larger of what WanGP holds now and the most it has been seen holding this session — a video model is loaded and unloaded around every generation, so the idle reading is the one number never to size against. The same ladder then shrinks the context, moves the experts and drops blocks against the smaller figure, and lands in system RAM when nothing is spare. |
 | **A watch that stops the server when it is squeezed** | Nothing in WanGP asks this extension for memory; it allocates, and either gets it or fails. So while a llama-server of ours holds VRAM on WanGP's card, a thread reads that card every two seconds and stops the server the moment it holds more than the ceiling allows — WanGP has grown into the reserve, or WanGP's known peak leaves no room for it — or the moment WanGP goes from idle to generating on a card whose needs have never been measured. Stopping is the only surrender a process has, and the weights stay warm in the page cache; the next request places again against what WanGP now leaves. |
 | **Fewer processor threads while WanGP is up** | A placement with weights in system RAM runs its arithmetic on the processor, and llama.cpp takes every core for it by default. WanGP needs the processor too — to encode a prompt, move tensors, decode a frame — so while WanGP is running, any start that leaves part of the model on the processor is held to half the physical cores (`--threads` and `--threads-batch`, in the spelling the build advertises). A full offload is not touched, whichever card it is on. |
+
+**Full and Shared** (2026-12-17, with Mini Paint NEO's bridge 1.25.0). The user: "as soon as
+wan2gp needs vram that's not available, LLM should jump into shared mode, so wan2gp only
+generates with vram"; "It should abandon the current response ... a real retry at that point";
+and "for return to full, i want it immediate when there is no queue pending in wan2gp". The
+language model has two sizes on WanGP's card:
+
+- **Full**, while WanGP has nothing to do: the card, less what WanGP holds now, less the reserve.
+- **Shared**, while WanGP has work -- a run, anything in its queue, a job of the Clipboard's
+  being prepared for it, or one of Conversation+'s videos waiting: the card, less the most
+  WanGP has needed for the model it runs, less the reserve. That peak is kept a model at a
+  time, across Forge's starts (`wangp-peaks.json` in the LLM data folder), so WanGP's growth
+  from step to step within a video is never a reason to move. A model WanGP has never been
+  watched running gets the whole card for its first run, and its peak is kept.
+
+Mini Paint's bridge announces every WanGP run from in front of WanGP's GPU lock, before it loads
+anything, and waits a few seconds at most for Forge to say the card is clear
+(`minipaint_neo.wangp.starts`). The language model's server is stopped at once if it holds more
+than Shared leaves -- a reply being written included -- and that reply is written again once,
+from its start, with the same request and the same seed, in Shared: *WanGP needed the card:
+writing the reply again in shared mode…*. It often comes out the same; it can differ, because
+part of the model then runs from system RAM. The moment WanGP has nothing pending, a server
+placed in Shared is stopped (after a reply being written ends) and started again for the whole
+card, reading the conversation back in: *Taking the whole card back from WanGP: reading the
+conversation into it…*. Without bridge 1.25.0 everything is as described below
+([docs/07 §80](docs/07-llm-studio.md)).
 
 **What is remembered.** WanGP's peak on its card, for the session, and the least
 it has held there, which is what a long required context waits for (below). The first

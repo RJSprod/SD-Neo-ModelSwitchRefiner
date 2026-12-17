@@ -81,13 +81,14 @@ class TestTheThreadKeepsIt:
 
     def test_a_forge_macro_makes_the_threads_batch_and_wangps_one_video_a_run(self, key):
         mc_plus.set_state(key, batch_size=3, batch_count=2)
-        assert mc_plus.batch_for(key, macro("krea.cat")) == {"size": 3, "count": 2}
+        # The thread's Count is replies to your message since 2026-12-17
+        # (test_plus_count): a job runs once, at the bar's size.
+        assert mc_plus.batch_for(key, macro("krea.cat")) == {"size": 3, "count": 1}
         assert mc_plus.batch_for(key, macro("moss.fix", target="img2img", family="moss", kind="edit")) == \
-            {"size": 3, "count": 2}
-        # A WanGP macro makes one video a run: its size is 1, its count the thread's
-        # (2026-12-14, mc_plus_jobs.count_runs makes the runs).
+            {"size": 3, "count": 1}
+        # A WanGP macro makes one video a run: its size is 1.
         assert mc_plus.batch_for(key, macro("ltx.cat", target="wangp", family="ltx23", kind="video")) == \
-            {"size": 1, "count": 2}
+            {"size": 1, "count": 1}
         assert mc_plus.batch_for(key, None) is None
 
 
@@ -130,7 +131,7 @@ class TestAJobRecordsIt:
         macro("ltx.cat", target="wangp", family="ltx23", kind="video")
         mc_plus.set_state(key, batch_size=4, batch_count=2)
         first, second = made(key, [call("krea.cat"), call("ltx.cat")], named=["krea.cat", "ltx.cat"])
-        assert first["batch"] == {"size": 4, "count": 2} and second["batch"] == {"size": 1, "count": 2}
+        assert first["batch"] == {"size": 4, "count": 1} and second["batch"] == {"size": 1, "count": 1}
         assert "Batch size 4 ran as 1" in second["note"] and first["note"] == ""
 
     def test_again_runs_at_the_bar_as_it_is_when_it_is_pressed(self, conversation):
@@ -141,11 +142,10 @@ class TestAJobRecordsIt:
             jobs._end_locked(job(first), jobs.DONE)
         mc_plus.set_state(conversation.key, batch_size=10, batch_count=10)
         fresh = jobs.again(first)
-        # Each of the count a run of its own, its prompt re-rolled after the first
-        # (2026-12-11: "Count re-rolls the prompt"), every one at the bar's size.
+        # One run at the bar's size: the Count is replies to your message since
+        # 2026-12-17, never runs of one call.
         assert fresh["batch"] == {"size": 10, "count": 1}
-        runs = [one for one in jobs._jobs.values() if one.get("count_of") == fresh["id"]]
-        assert len(runs) == 9 and all(one["batch"] == {"size": 10, "count": 1} for one in runs)
+        assert not [one for one in jobs._jobs.values() if one.get("count_of") == fresh["id"]]
         # The run it is again of keeps what it ran with.
         assert job(first)["batch"] == {"size": 1, "count": 1}
 
@@ -156,7 +156,7 @@ class TestAJobRecordsIt:
         assert found["state"] == "proposed" and found["batch"] == {"size": 2, "count": 1}
         mc_plus.set_state(key, batch_size=6, batch_count=3)
         ran = jobs.run(found["id"])
-        assert ran["batch"] == {"size": 6, "count": 3} and job(found["id"])["batch"] == {"size": 6, "count": 3}
+        assert ran["batch"] == {"size": 6, "count": 1} and job(found["id"])["batch"] == {"size": 6, "count": 1}
 
     def test_a_job_made_before_the_thread_had_a_batch_makes_one_picture(self):
         assert jobs.batch_of({}) == {"size": 1, "count": 1}
@@ -173,11 +173,13 @@ class TestAForgeRunMakesThemAll:
         monkeypatch.setattr(mc_plus_forge, "shape_words", lambda tab, args: "first pass 832x1024, no Hires fix")
         macro("krea.cat")
         mc_plus.number_pictures(key, ["you.jpg"])
-        mc_plus.set_state(key, batch_size=3, batch_count=2)
+        # The bar's Count is replies to your message since 2026-12-17: one job is
+        # Forge's batch at the bar's size, once.
+        mc_plus.set_state(key, batch_size=6, batch_count=2)
         (found,) = made(key, [call("krea.cat", "a grey cat")], named=["krea.cat"])
         with caplog.at_level(logging.INFO, logger="model_chain"):
             jobs._work(jobs._next("forge"))
-        assert forge.prepared[0]["batch"] == {"size": 3, "count": 2}
+        assert forge.prepared[0]["batch"] == {"size": 6, "count": 1}
         assert forge.wanted == [6]
         done = job(found["id"])
         assert done["state"] == "done"
@@ -189,7 +191,7 @@ class TestAForgeRunMakesThemAll:
             with Image.open(data / jobs.OUTPUTS_DIRNAME / f"{found['id']}-{n}.png") as opened:
                 assert opened.info.get("parameters") == f"a cat\nSeed: {99 + n}"
         assert mc_plus.picture_record(key, 7) == f"plus:{found['id']}:6"
-        assert f"Conversation+ macro @{TAG('krea.cat')} makes 3 x 2 pictures" in lines(caplog)
+        assert f"Conversation+ macro @{TAG('krea.cat')} makes 6 x 1 pictures" in lines(caplog)
         assert f"Conversation+ macro @{TAG('krea.cat')} runs at first pass 832x1024, no Hires fix" \
             in lines(caplog)
         # Each keeps the seed its own infotext says; its result line says the pictures as
