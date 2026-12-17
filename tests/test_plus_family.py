@@ -48,7 +48,8 @@ class TestABranchKeepsItsPlace:
         made = branch(plus, index, version=1)
         found, _ = service.store_module.read(service.chats(), service.Key(character=plus.character,
                                                                  thread_id=made))
-        assert found.messages[-1].versions == ["Reply number 2."]
+        assert found.messages[-1].versions == [shown.messages[-1].versions[1]]
+        assert len(shown.messages[-1].versions) == 3
 
     def test_the_family_is_every_thread_branched_from_it(self, plus, monkeypatch):
         shown = counted(plus, monkeypatch)
