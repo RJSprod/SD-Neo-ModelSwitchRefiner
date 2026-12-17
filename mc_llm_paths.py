@@ -95,9 +95,10 @@ restart is half a copy, and :func:`mc_llm_library.recover` removes it.
 """
 
 PROMPT_CACHES_DIRNAME = ".prompt-caches"
-"""Where saved prompt caches are kept in the default model folder.
+"""Where builds before 2026-12-17 kept saved prompt caches in a model folder.
 
-``mc_llm_slot_cache`` writes them there -- files of up to fifteen gigabytes,
+Since then they are kept only on a RAM disk, and ``mc_llm_slot_cache`` only
+removes what is left here. It wrote them there -- files of up to fifteen gigabytes,
 each a snapshot of a conversation llama-server read -- and nothing in it is a
 model: no scan lists it, no size counts it and no move carries or deletes it.
 Spelled here rather than imported, so this module never imports the cache's.

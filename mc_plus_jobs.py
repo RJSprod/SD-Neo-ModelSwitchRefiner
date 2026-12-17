@@ -2027,7 +2027,7 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
                     failure = "the model took too long"
     finally:
         timer.cancel()
-        # The cache was set aside for the call's moment: given back from RAM, or read
+        # The cache was set aside for the call's moment: given back from the RAM disk, or read
         # again where it could not be held.
         ops.rewarm(key, said=mc_llm_cache_update.RESTORE, restore=True)
     if stop is not None and stop.is_set():

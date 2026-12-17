@@ -1,4 +1,4 @@
-"""Saved prompt caches: a conversation's llama.cpp slot, kept on disk across restarts.
+"""Saved prompt caches: a conversation's llama.cpp slot, kept on a RAM disk across restarts.
 
 llama-server keeps what it has read of a prompt -- the key/value cache -- in the
 slot that read it, and a reply that continues the conversation reads only what
@@ -65,14 +65,26 @@ A model without a window -- pure attention, or a hybrid whose recurrent state
 llama.cpp either resumes exactly or re-reads -- is saved and restored with no
 check, and resumes exactly where a reply in a running server would have.
 
-**Where they are kept, and only when they fit.** A file is the conversation's
-whole cache: tens of megabytes for a short conversation, about 15 GB for Qwen4
-at a million tokens. Once a default models folder has been chosen they are kept
-in a folder of their own inside it (:func:`directory`), on the drive chosen for
-big files, and a start sweeps the ones kept anywhere else (:func:`sweep`). A save
-is weighed before it is made -- llama-server's own count of the slot's tokens
-times the model's cache per token (:func:`expected_bytes`) -- and made only when
-it leaves its drive :data:`FREE_LEFT_BYTES` (:meth:`Server.save`).
+**Kept on a RAM disk, or nowhere.** Since 2026-12-17, at the user's word ("I
+don't want this to touch my SSD ... There should be a toggle to decide whether or
+not I want to save that cache inside of my RAM folder or not at all"), slot files
+are written only into a folder on a RAM disk the user chose (:data:`OPT_FOLDER`,
+:func:`directory`), and only while the switch is on (:data:`OPT_SAVE`, off by
+default). llama-server hands a slot over only as a file in the folder it was
+started with, so with no RAM disk folder it is started with none and writes no
+slot file anywhere: the saved caches and a re-roll's backup
+(:mod:`mc_llm_reroll_backup`) both stand down. A folder on the drive Windows runs
+from, or on a drive Windows reports as an SSD, a hard drive, a USB drive or a
+file-backed virtual disk, is refused (:func:`folder_refusal`), and a RAM disk that
+is not there when a server starts leaves that server saving nothing -- never
+falling back to a drive. Every start removes the slot files earlier builds kept
+on the SSD (:func:`sweep`). A file is the conversation's whole cache: tens of
+megabytes for a short conversation, about 15 GB for Qwen4 at a million tokens. A
+save is weighed before it is made -- llama-server's own count of the slot's
+tokens times the model's cache per token (:func:`expected_bytes`) -- and made only
+when it leaves the RAM disk :data:`FREE_LEFT_BYTES` (:meth:`Server.save`), within
+the space the user gave them (:data:`OPT_BUDGET_GB`), which a re-roll's backups
+count against too.
 
 Nothing here is content. The files hold what llama-server wrote; the names are
 hashes; the console lines give token counts, sizes and times, never text, and
@@ -97,12 +109,12 @@ SLOT_SAVE_FLAG = "--slot-save-path"
 the build refuses to start on a path that is not a directory."""
 
 DIRNAME = "prompt_caches"
-"""Under the LLM data root, beside ``logs`` and ``data``: where saved caches are
-kept until a default models folder has been chosen."""
+"""Under the LLM data root: where builds before 2026-12-17 kept saved caches until
+a default models folder had been chosen. Only swept now (:func:`sweep`)."""
 
 MODELS_DIRNAME = ".prompt-caches"
-"""Inside the default models folder, beside its ``.downloads``: where saved caches
-are kept once a default has been chosen (:func:`directory`)."""
+"""Inside a models folder: where builds before 2026-12-17 kept saved caches once a
+default had been chosen. Only swept now (:func:`sweep`)."""
 
 SUFFIX = ".slot"
 
@@ -111,11 +123,18 @@ STIRRED = "stirred"
 ASIDE = "aside"
 """What a conversation's request leaves in its slot (:meth:`Server.note`)."""
 
-OPT_SAVE = "model_chain_llm_saved_caches"
-"""Whether conversations' prompt caches are saved to disk and restored."""
+OPT_SAVE = "model_chain_llm_ram_disk_caches"
+"""Whether conversations' caches are kept on the RAM disk (:data:`OPT_FOLDER`).
+Off, the default, no slot file is written anywhere."""
+
+OPT_FOLDER = "model_chain_llm_ram_disk_folder"
+"""The folder on a RAM disk the caches are kept in, such as ``R:\\llm-slots``."""
+
+RETIRED_SAVE = "model_chain_llm_saved_caches"
+"""The switch before 2026-12-17, which saved to the models folder's drive. Not read."""
 
 OPT_BUDGET_GB = "model_chain_llm_saved_caches_gb"
-"""How much disk the saved caches may take, oldest removed first."""
+"""How much of the RAM disk the caches may take, oldest removed first."""
 
 DEFAULT_BUDGET_GB = 4.0
 """Room for a working set. A saved cache is the conversation's key/value cache,
@@ -189,9 +208,9 @@ _MB = 1024 ** 2
 def enabled() -> bool:
     import mc_broker
 
-    value = mc_broker.option(OPT_SAVE, True)
+    value = mc_broker.option(OPT_SAVE, False)
     if isinstance(value, str):
-        return value.strip().casefold() not in ("false", "0", "off", "no")
+        return value.strip().casefold() in ("true", "1", "on", "yes")
     return bool(value)
 
 
@@ -206,25 +225,208 @@ def budget_bytes() -> int:
     return int(max(gigabytes, 0.0) * _GB)
 
 
+def folder_setting() -> str:
+    import mc_broker
+
+    return str(mc_broker.option(OPT_FOLDER, "") or "").strip()
+
+
 def active() -> bool:
-    """Whether saving and restoring happen now: the setting on and disk to spend."""
-    return enabled() and budget_bytes() > 0
+    """Whether saving and restoring happen now: the switch on, room given, and a
+    RAM disk folder that is there and is not on a drive."""
+    return enabled() and budget_bytes() > 0 and directory() is not None
 
 
-def directory() -> Path:
-    """Where saved caches are written: in the default models folder, once there is one.
+def directory() -> Path | None:
+    """The RAM disk folder caches are kept in, or None when none is to be written."""
+    if not enabled():
+        return None
+    raw = folder_setting()
+    if folder_refusal(raw) is not None:
+        return None
+    return Path(raw)
 
-    A saved cache is the conversation's whole key/value cache, written after
-    every reply -- tens of megabytes for a short conversation, about 15 GB for
-    Qwen4 at a million tokens -- so it goes where the models go, on the drive
-    the user chose for big files: :data:`MODELS_DIRNAME` inside the default
-    models folder (:mod:`mc_llm_library`). Until a default has been chosen, or
-    while it is missing, the LLM data folder's :data:`DIRNAME`, as before.
+
+def why_not() -> str | None:
+    """Why nothing is kept now, in a sentence with no path in it; None when caches
+    are kept. For the Setup's line and the log."""
+    if not enabled():
+        return "Conversation caches are off: nothing is kept, on any drive."
+    if budget_bytes() <= 0:
+        return "Conversation caches are on with no space given, so nothing is kept."
+    return folder_refusal(folder_setting())
+
+
+# --------------------------------------------------------------------------- #
+# The RAM disk folder
+# --------------------------------------------------------------------------- #
+
+PHYSICAL_MEDIA = ("SSD", "HDD", "SCM")
+"""``MSFT_PhysicalDisk.MediaType`` names of a real drive."""
+
+PHYSICAL_BUSES = ("ATA", "ATAPI", "SATA", "NVMe", "SAS", "USB", "SD", "MMC", "RAID",
+                  "iSCSI", "Fibre Channel", "1394", "SSA", "Spaces", "File Backed Virtual")
+"""``MSFT_Disk.BusType`` names of a drive or of something kept on one: a disk on
+these is not a RAM disk. A RAM disk's driver reports a virtual or SCSI bus, or no
+disk at all."""
+
+_kinds: dict = {}
+_kinds_guard = threading.Lock()
+
+
+def folder_refusal(raw) -> str | None:
+    """Why ``raw`` is no folder for caches, in a sentence with no path in it; None
+    when it is one.
+
+    It has to be a whole path on a drive that is there, and not on a drive this
+    machine says is a real one. Windows can report a drive as an SSD or a hard
+    drive; it cannot always say a drive is RAM, so a drive it says nothing about
+    is taken at the user's word.
     """
-    chosen = _default_models_folder()
-    if chosen is not None:
-        return chosen / MODELS_DIRNAME
-    return _data_directory()
+    text = str(raw or "").strip()
+    if not text:
+        return "No RAM disk folder is chosen, so nothing is kept."
+    path = Path(text)
+    if not path.is_absolute():
+        return "The RAM disk folder must be a whole path, such as R:\\llm-slots."
+    if path.drive.startswith("\\\\") or text.startswith("\\\\"):
+        return "A network folder is not a RAM disk, so nothing is kept."
+    if not _drive_there(path):
+        return ("The RAM disk is not there, so nothing is kept. Start the RAM disk, "
+                "then load the model again.")
+    kind = drive_kind(path)
+    if kind == "system":
+        return ("That folder is on the drive Windows runs from, which is not a RAM disk, "
+                "so nothing is kept.")
+    if kind in ("ssd", "hdd", "disk"):
+        named = {"ssd": "an SSD", "hdd": "a hard drive"}.get(kind, "a drive")
+        return (f"This machine reports that folder's drive as {named}, not a RAM disk, "
+                "so nothing is kept.")
+    return None
+
+
+def _drive_there(path: Path) -> bool:
+    """Whether ``path``'s drive is there: a RAM disk not yet made is not."""
+    try:
+        return Path(path.anchor).exists()
+    except OSError:
+        return False
+
+
+def drive_kind(path: Path) -> str | None:
+    """What ``path``'s drive is: ``"ram"``, ``"system"``, ``"ssd"``, ``"hdd"``,
+    ``"disk"``, or None when this machine does not say. Asked once a drive."""
+    key = (os.name, (path.drive or path.anchor).casefold() if os.name == "nt"
+           else str(_mount_of(path)))
+    with _kinds_guard:
+        if key in _kinds:
+            return _kinds[key]
+    kind = _windows_kind(path) if os.name == "nt" else _posix_kind(path)
+    with _kinds_guard:
+        _kinds[key] = kind
+    return kind
+
+
+def forget_kinds() -> None:
+    """Ask every drive again: a RAM disk made or removed since."""
+    with _kinds_guard:
+        _kinds.clear()
+
+
+def _windows_kind(path: Path) -> str | None:
+    drive = path.drive
+    system = os.environ.get("SystemDrive", "C:")
+    if drive and drive.casefold() == system.casefold():
+        return "system"
+    letter = drive[:1]
+    if not letter.isalpha():
+        return None
+    script = (f"$p = Get-Partition -DriveLetter {letter} -ErrorAction SilentlyContinue; "
+              "if ($p) { $d = $p | Get-Disk; "
+              "$m = (Get-PhysicalDisk | Where-Object DeviceId -eq $d.Number).MediaType; "
+              "\"$m|$($d.BusType)\" }")
+    answer = _powershell(script)
+    if not answer:
+        return None
+    media, _, bus = answer.strip().partition("|")
+    media, bus = media.strip(), bus.strip()
+    if media in PHYSICAL_MEDIA:
+        kind = "hdd" if media == "HDD" else "ssd"
+    elif bus in PHYSICAL_BUSES:
+        kind = "disk"
+    else:
+        kind = "ram"
+    logger.info("Model Chain: the conversation caches' drive reports media %s on bus %s; "
+                "taken as %s", media or "none", bus or "none",
+                "a RAM disk" if kind == "ram" else "a real drive")
+    return kind
+
+
+def _powershell(script: str) -> str:
+    import subprocess
+
+    try:
+        done = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        logger.debug("Model Chain: could not ask Windows what a drive is", exc_info=True)
+        return ""
+    return done.stdout or ""
+
+
+RAM_FILESYSTEMS = ("tmpfs", "ramfs")
+
+
+def _mounts() -> list[tuple[str, str]]:
+    try:
+        lines = Path("/proc/mounts").read_text().splitlines()
+    except OSError:
+        return []
+    found = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) >= 3:
+            found.append((parts[1].replace("\\040", " "), parts[2]))
+    return found
+
+
+def _mount_of(path: Path) -> str:
+    best = ""
+    for point, _kind in _mounts():
+        if (str(path) == point or str(path).startswith(point.rstrip("/") + "/")) \
+                and len(point) > len(best):
+            best = point
+    return best
+
+
+def _posix_kind(path: Path) -> str | None:
+    mounts = _mounts()
+    if not mounts:
+        return None
+    point = _mount_of(path)
+    filesystem = next((kind for found, kind in mounts if found == point), "")
+    return "ram" if filesystem in RAM_FILESYSTEMS else "disk"
+
+
+def ssd_places() -> list[Path]:
+    """Every folder builds before 2026-12-17 may have kept slot files in: the LLM
+    data folder's, and every models folder's own."""
+    places = [_data_directory()]
+    try:
+        import mc_llm_library
+
+        places += [Path(found.path) / MODELS_DIRNAME for found in mc_llm_library.folders()]
+    except Exception:
+        logger.debug("Model Chain: could not list the models folders", exc_info=True)
+    seen, unique = set(), []
+    for place in places:
+        key = str(place).casefold()
+        if key not in seen:
+            seen.add(key)
+            unique.append(place)
+    return unique
 
 
 def _data_directory() -> Path:
@@ -233,65 +435,26 @@ def _data_directory() -> Path:
     return mc_llm_paths.data_root() / DIRNAME
 
 
-def _default_models_folder() -> Path | None:
-    """The default models folder when one has been chosen and is there, else None."""
-    try:
-        import mc_llm_library
+def sweep(current: Path | None = None) -> int:
+    """Remove the slot files kept in the old folders; how many were.
 
-        chosen = mc_llm_library.default_folder()
-    except Exception:
-        logger.debug("Model Chain: could not read the default models folder", exc_info=True)
-        return None
-    path = getattr(chosen, "path", None) if chosen is not None else None
-    if path is None:
-        return None
-    try:
-        return Path(path) if Path(path).is_dir() else None
-    except OSError:
-        return None
-
-
-def elsewhere(current: Path) -> list[Path]:
-    """Every other folder this extension may have kept saved caches in.
-
-    The LLM data folder's, and every models folder's own -- a default chosen
-    later, or changed, leaves the caches written before it where they were.
+    Run at every start, saving or not: a cache in one of those folders is on a
+    drive the user asked never to have one, and no server reads it again.
+    ``current`` is left alone if it is one of them. Only :data:`SUFFIX` and
+    re-roll files in this extension's own cache folders are ever touched.
     """
-    places = [_data_directory()]
-    try:
-        import mc_llm_library
+    import mc_llm_reroll_backup
 
-        places += [Path(found.path) / MODELS_DIRNAME for found in mc_llm_library.folders()]
-    except Exception:
-        logger.debug("Model Chain: could not list the models folders", exc_info=True)
-    seen, others = set(), []
-    for place in places:
-        try:
-            same = place.resolve() == Path(current).resolve()
-        except OSError:
-            same = place == Path(current)
-        key = str(place).casefold()
-        if same or key in seen:
-            continue
-        seen.add(key)
-        others.append(place)
-    return others
-
-
-def sweep(current: Path) -> int:
-    """Remove the saved caches kept anywhere but ``current``; how many were.
-
-    Run at a start that saves into ``current``. A cache in another folder is
-    one no server will read again -- a server reads files from the one folder
-    it was started with -- so it is only taking room, and the first place it
-    was taking it from was the drive the user asked to have it moved off.
-    Only :data:`SUFFIX` files in this extension's own cache folders are ever
-    touched.
-    """
     removed, freed = 0, 0
-    for place in elsewhere(current):
+    for place in ssd_places():
         try:
-            found = list(place.glob(f"*{SUFFIX}")) if place.is_dir() else []
+            if current is not None and place.resolve() == Path(current).resolve():
+                continue
+        except OSError:
+            pass
+        try:
+            found = ([path for suffix in (SUFFIX, mc_llm_reroll_backup.SUFFIX)
+                      for path in place.glob(f"*{suffix}")] if place.is_dir() else [])
         except OSError:
             continue
         for path in found:
@@ -304,9 +467,9 @@ def sweep(current: Path) -> int:
             removed += 1
             freed += size
     if removed:
-        logger.info("Model Chain: removed %d saved prompt cache%s, %.1f GB, from a folder "
-                    "they are no longer kept in; each of those conversations is read in "
-                    "full once more", removed, "" if removed == 1 else "s", freed / _GB)
+        logger.info("Model Chain: removed %d conversation cache file%s, %.1f GB, from the "
+                    "drive earlier builds kept them on; caches are kept only on a RAM disk "
+                    "now", removed, "" if removed == 1 else "s", freed / _GB)
     return removed
 
 
@@ -347,19 +510,25 @@ def resumable(model, full_cache: bool = False, template_fixed: bool = False) -> 
 
 def launch_flags(configuration, full_cache: bool = False,
                  template_fixed: bool = False) -> list[str]:
-    """``--slot-save-path <folder>`` when saving is on, the model can be resumed
-    and the build has the flag.
+    """``--slot-save-path <folder>`` when caches are kept on the RAM disk, the
+    model can be resumed and the build has the flag.
 
     ``full_cache`` and ``template_fixed`` are what the rest of this start's
     command line says: whether ``--swa-full`` and ``--chat-template-file`` are on
-    it. The folder (:func:`directory`) is made here, before the start, because
-    llama-server refuses a path that is not a directory as a bad argument and
-    would not start at all. A folder that cannot be made leaves the flag off:
-    the server starts as it always did, and nothing is saved. Caches kept in any
-    other folder are removed here (:func:`sweep`).
+    it. Every start first removes the slot files earlier builds kept on a drive
+    (:func:`sweep`), saving or not. The folder (:func:`directory`) is made here,
+    before the start, because llama-server refuses a path that is not a
+    directory as a bad argument and would not start at all. A folder that cannot
+    be made, or a RAM disk that is not there, leaves the flag off: the server
+    starts with no folder and writes no slot file anywhere.
     """
-    if not active() or not resumable(getattr(configuration, "model", None), full_cache,
-                                     template_fixed):
+    sweep(None)
+    if not active():
+        reason = why_not()
+        if reason and enabled():
+            _say_once(reason)
+        return []
+    if not resumable(getattr(configuration, "model", None), full_cache, template_fixed):
         return []
     import mc_llm_runtime
 
@@ -369,11 +538,20 @@ def launch_flags(configuration, full_cache: bool = False,
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError:
-        logger.debug("Model Chain: could not make the folder for saved prompt caches",
-                     exc_info=True)
+        _say_once("The RAM disk folder could not be made, so nothing is kept.")
         return []
-    sweep(folder)
     return [SLOT_SAVE_FLAG, str(folder)]
+
+
+_said: set = set()
+
+
+def _say_once(reason: str) -> None:
+    """A reason caches are not kept, in the log once a session."""
+    if reason in _said:
+        return
+    _said.add(reason)
+    logger.info("Model Chain: %s", reason)
 
 
 def identity(runtime, model, projector, full_cache: bool, cache_types: str = "",
@@ -753,7 +931,9 @@ class Server:
                 return False
             expected = self._expected(slot)
             budget = budget_bytes()
-            doomed = (beyond_budget(self.folder, keep=name, budget=budget, incoming=expected)
+            reserved = _held_by_rerolls()
+            doomed = (beyond_budget(self.folder, keep=name, budget=budget, incoming=expected,
+                                    reserved=reserved)
                       if expected else [])
             if not self._room_for(name, expected, freed=sum(size for _path, size in doomed)):
                 return False
@@ -771,7 +951,7 @@ class Server:
             logger.info("Model Chain: saved this conversation's prompt cache — %s tokens, "
                         "%.0f MB in %.1fs", f"{tokens:,}", written / _MB,
                         time.monotonic() - began)
-            prune(self.folder, keep=name)
+            prune(self.folder, keep=name, reserved=_held_by_rerolls())
             return True
 
     def _expected(self, slot: int) -> int:
@@ -941,8 +1121,18 @@ def _remove_file(path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
+def _held_by_rerolls() -> int:
+    """What re-rolls' backups take of the same space (:mod:`mc_llm_reroll_backup`)."""
+    try:
+        import mc_llm_reroll_backup
+
+        return int(mc_llm_reroll_backup.held_bytes())
+    except Exception:
+        return 0
+
+
 def prune(folder: Path, keep: str = "", budget: int | None = None,
-          incoming: int = 0) -> int:
+          incoming: int = 0, reserved: int = 0) -> int:
     """Remove the least recently used saved caches beyond the disk budget.
 
     ``keep`` is the file just written, and it stays whatever it weighs: the
@@ -951,16 +1141,18 @@ def prune(folder: Path, keep: str = "", budget: int | None = None,
     (it touches the file), so the conversations in use are the ones kept.
     ``incoming`` is for a prune *before* ``keep`` is written: what it is
     expected to weigh, so that the ones that will not fit beside it are gone
-    before the write needs their room.
+    before the write needs their room. ``reserved`` is what re-rolls' backups
+    take of the same space, which the saved caches make room for.
     """
     budget = budget_bytes() if budget is None else int(budget)
-    return _remove(beyond_budget(folder, keep, budget, incoming), budget)
+    return _remove(beyond_budget(folder, keep, budget, incoming, reserved), budget)
 
 
 def beyond_budget(folder: Path, keep: str = "", budget: int | None = None,
-                  incoming: int = 0) -> list[tuple[Path, int]]:
+                  incoming: int = 0, reserved: int = 0) -> list[tuple[Path, int]]:
     """``(path, size)`` of every saved cache :func:`prune` would remove."""
     budget = budget_bytes() if budget is None else int(budget)
+    budget = max(budget - max(int(reserved or 0), 0), 0)
     incoming = max(int(incoming or 0), 0)
     found = []
     try:
@@ -1004,8 +1196,11 @@ def _remove(doomed: list[tuple[Path, int]], budget: int) -> int:
 def usage() -> tuple[int, int]:
     """``(files, bytes)`` of saved caches on disk, for a status line."""
     count, size = 0, 0
+    folder = directory()
+    if folder is None:
+        return 0, 0
     try:
-        for path in directory().glob(f"*{SUFFIX}"):
+        for path in folder.glob(f"*{SUFFIX}"):
             try:
                 size += path.stat().st_size
                 count += 1
@@ -1224,6 +1419,8 @@ def _define_client():
 
 __all__ = ["ASIDE", "DEFAULT_BUDGET_GB", "FREE_LEFT_BYTES", "KEPT", "STIRRED", "MODELS_DIRNAME", "OPT_BUDGET_GB",
            "OPT_SAVE", "SLOT_SAVE_FLAG", "Refused", "Server", "active", "beyond_budget",
-           "budget_bytes", "client", "directory", "elsewhere", "enabled", "expected_bytes",
+           "OPT_FOLDER", "RETIRED_SAVE", "budget_bytes", "client", "directory", "drive_kind",
+           "enabled", "expected_bytes", "folder_refusal", "folder_setting", "forget_kinds",
+           "ssd_places", "why_not",
            "free_bytes", "identity", "launch_flags", "prune", "resumable", "saved_tokens",
            "slot_fields", "started", "sweep", "usage", "watching", "windowed"]

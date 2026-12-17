@@ -696,7 +696,7 @@ The page asks for the cards every 2 seconds while they are on screen. A card for
 - **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP is asked to stop that one task -- taken out of its queue if WanGP has not begun it, stopped where it is if WanGP is making it. Nothing else in WanGP's queue is touched.
 - **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's batch now, and keeps only the setting changes the macro still allows. With a count above 1, its prompt runs once more and the runs after it re-roll.
 - When the message a reply answers carried pictures, **Again** and **Re-roll prompt** on an edit edit the first of them, as its first run did -- never the newest picture a macro made since. A card a branch copied runs again in the branch.
-- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation's memory is kept in RAM for that moment and put back after it, in seconds; it is read again only when it could not be kept (see *Waiting lines* and *How a re-roll keeps the conversation*). The card says:
+- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation's memory is kept on the RAM disk for that moment and put back after it, in seconds; it is read again only when it could not be kept (see *Waiting lines* and *How a re-roll keeps the conversation*). The card says:
 
 > Its prompt was re-rolled: written again with a new seed.
 
@@ -1611,7 +1611,7 @@ The model writes down what it saw in a video.
 
 > Bringing the conversation back after the re-roll…
 
-A re-roll read the conversation only up to the call it wrote again. The conversation's memory, kept in RAM for the re-roll, is put back now; where it could not be kept, the rest is read again.
+A re-roll read the conversation only up to the call it wrote again. The conversation's memory, kept on the RAM disk for the re-roll, is put back now; where it could not be kept, the rest is read again.
 
 > Waiting for the conversation to come back after the re-roll…
 
@@ -1669,11 +1669,12 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 ### How a re-roll keeps the conversation
 
 - A re-roll writes into the chat's memory where the conversation is kept, and only the part before the call stays. Reading the rest again -- every message after it and every picture in them -- was the slow part.
-- Before a re-roll, that memory is copied into RAM. The re-roll runs, and the copy is put back after it. Putting it back is a copy, not a reading: seconds, whatever pictures are in it.
+- Before a re-roll, that memory is copied to the RAM disk. The re-roll runs, and the copy is put back after it. Putting it back is a copy, not a reading: seconds, whatever pictures are in it.
 - A Count of re-rolls copies once and puts back after each.
-- The copies are kept apart from everything else the chat keeps: they take at most a sixth of the machine's RAM, always leave 4 GB of RAM free, and the conversation used least recently goes first.
+- The copies share the space Setup gives the conversation caches, and the conversation used least recently goes first.
 - A message or reply after the copy was made makes it stale; the next re-roll copies afresh.
-- The copy needs **Saved prompt caches** in LLM Studio's Setup, on by default. Without it, or without room, the conversation is read again after the re-roll as before.
+- The copy needs **Conversation caches** set to *RAM disk* in LLM Studio's Setup, with a **RAM disk folder**. They are off by default, and then nothing is written to any drive. Without them, or without room, the conversation is read again after the re-roll as before.
+- A folder on an SSD, a hard drive or the drive Windows runs from is refused: the chat's memory never goes on a drive.
 
 ### Pictures, videos and objects
 

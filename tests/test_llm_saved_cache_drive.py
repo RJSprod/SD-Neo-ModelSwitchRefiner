@@ -1,20 +1,19 @@
-"""Saved prompt caches on the models drive, and a save made only when it fits.
+"""Saved prompt caches only on a RAM disk, and a save made only when it fits.
 
 A saved prompt cache is the conversation's whole key/value cache, written after
-every reply: about 15 GB for Qwen4 at a million tokens. It was written into the
-LLM data folder, on the drive the user said was nearly full, and the newest was
-kept whatever it weighed. The approved design: the caches go to the models
-drive -- a folder of their own in the default models folder -- and a save that
-will not fit is skipped.
+every reply: about 15 GB for Qwen4 at a million tokens. Builds before 2026-12-17
+kept them on the models folder's drive; since then they are kept only in a
+folder on a RAM disk the user chose (``tests/test_llm_ram_disk_caches.py`` holds
+the folder's rules), and a save that will not fit is skipped.
 
 These tests hold that:
 
-* the folder is the default models folder's :data:`MODELS_DIRNAME` once one has
-  been chosen and is there, the LLM data folder's otherwise, and a start that
-  saves sweeps the caches kept anywhere else (``TestTheFolder``);
+* every start removes the caches earlier builds kept on a drive -- the LLM data
+  folder's :data:`DIRNAME` and every models folder's :data:`MODELS_DIRNAME` --
+  whether or not it saves, and nothing else (``TestAStartSweepsTheOldFolders``);
 * a save is weighed before it is made, from llama-server's own count of the
   slot's tokens and the model's cache per token (``TestTheWeight``);
-* a save that would leave the drive less than :data:`FREE_LEFT_BYTES` is not
+* a save that would leave the RAM disk less than :data:`FREE_LEFT_BYTES` is not
   made, counting as room the conversation's previous file and the caches the
   budget would remove anyway -- which go before the write, not after -- and a
   save that does not fit removes nothing (``TestASaveMadeOnlyWhenItFits``).
@@ -36,6 +35,7 @@ import mc_llm_context as ctx
 import mc_llm_paths
 import mc_llm_runtime as runtime
 import mc_llm_slot_cache as cache
+from conftest import keep_caches_on_ram_disk
 from test_llm_slot_cache import a_model, a_server, saved_file, server  # noqa: F401
 
 GB = 1024 ** 3
@@ -86,47 +86,10 @@ def privacy(records, *places):
 # --------------------------------------------------------------------------- #
 
 
-class TestTheFolder:
-
-    def test_without_a_default_models_folder_it_is_the_llm_data_folders(self, data,
-                                                                         monkeypatch):
-        a_library(monkeypatch, default=None)
-
-        assert cache.directory() == data / cache.DIRNAME
-
-    def test_without_the_library_at_all_it_is_the_llm_data_folders(self, data, monkeypatch):
-        monkeypatch.setitem(sys.modules, "mc_llm_library", None)
-
-        assert cache.directory() == data / cache.DIRNAME
-
-    def test_once_a_default_is_chosen_it_is_a_folder_of_its_own_in_it(self, data, models,
-                                                                       monkeypatch):
-        a_library(monkeypatch, default=models)
-
-        assert cache.directory() == models / cache.MODELS_DIRNAME
-
-    def test_a_default_that_is_not_there_leaves_them_in_the_llm_data_folder(
-            self, data, tmp_path, monkeypatch):
-        a_library(monkeypatch, default=tmp_path / "unplugged")
-
-        assert cache.directory() == data / cache.DIRNAME
-
-    def test_a_library_that_fails_leaves_them_in_the_llm_data_folder(self, data,
-                                                                     monkeypatch):
-        module = a_library(monkeypatch)
-
-        def broken():
-            raise OSError("library.json could not be read")
-
-        module.default_folder = broken
-
-        assert cache.directory() == data / cache.DIRNAME
-
-
-class TestAStartSweepsTheOtherFolders:
-    """A server reads files from the one folder it was started with, so a cache
-    kept anywhere else is only taking room -- and the first place it was taking
-    it was the drive the user asked to have it moved off."""
+class TestAStartSweepsTheOldFolders:
+    """Builds before 2026-12-17 kept caches on a drive: the LLM data folder's,
+    then the default models folder's. Every start removes them, saving or not --
+    the user's word was that a cache must never be on the SSD."""
 
     LISTS_IT = "  --slot-save-path PATH   path to save slot kv cache (default: disabled)\n"
 
@@ -148,68 +111,70 @@ class TestAStartSweepsTheOtherFolders:
             device="CUDA0", gpu_layers="all", context_size=8192, context_mode="fixed",
             context_buffer_gb=4.0, kv_type_k="f16", kv_type_v="f16")
 
-    def test_the_start_saves_into_the_models_folder_and_makes_it(self, data, models,
-                                                                 configuration, monkeypatch):
-        a_library(monkeypatch, default=models)
-
-        flags = cache.launch_flags(configuration)
-
-        assert flags == [cache.SLOT_SAVE_FLAG, str(models / cache.MODELS_DIRNAME)]
-        assert (models / cache.MODELS_DIRNAME).is_dir()
-
-    def test_the_caches_kept_elsewhere_are_removed_and_nothing_else(
-            self, data, models, tmp_path, configuration, monkeypatch, caplog):
+    def old_caches(self, data, models, tmp_path):
         other = tmp_path / "E-Models"
         (other / cache.MODELS_DIRNAME).mkdir(parents=True)
-        a_library(monkeypatch, default=models, others=[other])
         old = data / cache.DIRNAME
         old.mkdir()
         (old / "a-abc.slot").write_bytes(b"\0" * (3 * MB))
-        (old / "b-abc.slot").write_bytes(b"\0" * MB)
+        (old / "b-abc.reroll").write_bytes(b"\0" * MB)
         (old / "notes.txt").write_text("the user's")
         (other / cache.MODELS_DIRNAME / "c-abc.slot").write_bytes(b"\0" * MB)
         (other / "model.slot").write_bytes(b"not ours: outside the cache folder")
-        current = models / cache.MODELS_DIRNAME
-        current.mkdir()
-        (current / "d-abc.slot").write_bytes(b"\0" * MB)
+        (models / cache.MODELS_DIRNAME).mkdir()
+        (models / cache.MODELS_DIRNAME / "d-abc.slot").write_bytes(b"\0" * MB)
+        return old, other
+
+    def test_a_start_that_saves_on_the_ram_disk_removes_them_and_nothing_else(
+            self, data, models, tmp_path, configuration, monkeypatch, caplog, ram_disk):
+        old, other = self.old_caches(data, models, tmp_path)
+        a_library(monkeypatch, default=models, others=[other])
+        (ram_disk / "e-abc.slot").write_bytes(b"\0" * MB)
 
         with caplog.at_level(logging.INFO, logger="model_chain"):
-            cache.launch_flags(configuration)
+            flags = cache.launch_flags(configuration)
 
+        assert flags == [cache.SLOT_SAVE_FLAG, str(ram_disk)]
         assert sorted(path.name for path in old.iterdir()) == ["notes.txt"]
         assert not list((other / cache.MODELS_DIRNAME).iterdir())
+        assert not list((models / cache.MODELS_DIRNAME).iterdir())
         assert (other / "model.slot").exists()
-        assert (current / "d-abc.slot").exists()
+        assert (ram_disk / "e-abc.slot").exists(), "the RAM disk's own are kept"
         said = [record.getMessage() for record in caplog.records
-                if "no longer kept in" in record.getMessage()]
-        assert said and "removed 3 saved prompt caches, 0.0 GB" in said[0]
+                if "earlier builds kept them on" in record.getMessage()]
+        assert said and "removed 4 conversation cache files, 0.0 GB" in said[0]
         privacy(caplog.records, tmp_path)
 
-    def test_with_no_default_the_llm_data_folder_is_kept_and_the_models_ones_swept(
-            self, data, tmp_path, configuration, monkeypatch):
-        other = tmp_path / "E-Models"
-        (other / cache.MODELS_DIRNAME).mkdir(parents=True)
-        (other / cache.MODELS_DIRNAME / "c-abc.slot").write_bytes(b"\0" * MB)
-        a_library(monkeypatch, default=None, others=[other])
-        old = data / cache.DIRNAME
-        old.mkdir()
-        (old / "a-abc.slot").write_bytes(b"\0" * MB)
-
-        assert cache.launch_flags(configuration) == [cache.SLOT_SAVE_FLAG, str(old)]
-
-        assert (old / "a-abc.slot").exists()
-        assert not (other / cache.MODELS_DIRNAME / "c-abc.slot").exists()
-
-    def test_a_start_that_does_not_save_sweeps_nothing(self, data, models, configuration,
-                                                       monkeypatch, host):
-        a_library(monkeypatch, default=models)
-        old = data / cache.DIRNAME
-        old.mkdir()
-        (old / "a-abc.slot").write_bytes(b"\0" * MB)
+    def test_a_start_with_caches_off_removes_them_too(self, data, models, tmp_path,
+                                                       configuration, monkeypatch, host):
+        old, other = self.old_caches(data, models, tmp_path)
+        a_library(monkeypatch, default=models, others=[other])
         host.shared.opts.set(cache.OPT_SAVE, False)
 
         assert cache.launch_flags(configuration) == []
-        assert (old / "a-abc.slot").exists()
+
+        assert sorted(path.name for path in old.iterdir()) == ["notes.txt"]
+        assert not list((models / cache.MODELS_DIRNAME).iterdir())
+
+    def test_the_first_start_of_the_page_removes_them_before_any_model_loads(
+            self, data, models, tmp_path, monkeypatch, host):
+        import model_chain
+
+        old, other = self.old_caches(data, models, tmp_path)
+        a_library(monkeypatch, default=models, others=[other])
+
+        model_chain._recover_llm_models()
+
+        assert sorted(path.name for path in old.iterdir()) == ["notes.txt"]
+
+    def test_nothing_is_kept_in_the_old_folders_whatever_the_library_says(
+            self, data, models, configuration, monkeypatch, host):
+        a_library(monkeypatch, default=models)
+        host.shared.opts.set(cache.OPT_SAVE, True)
+
+        assert cache.launch_flags(configuration) == [], "no RAM disk folder: nothing"
+        assert not (models / cache.MODELS_DIRNAME).exists()
+        assert not (data / cache.DIRNAME).exists()
 
 
 # --------------------------------------------------------------------------- #
@@ -291,9 +256,7 @@ class TestASaveMadeOnlyWhenItFits:
     @pytest.fixture
     def folder(self, tmp_path, monkeypatch, host):
         monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path)
-        made = tmp_path / cache.DIRNAME
-        made.mkdir()
-        return made
+        return keep_caches_on_ram_disk(host, monkeypatch, tmp_path / "ram-disk")
 
     @pytest.fixture
     def free(self, monkeypatch):

@@ -1695,8 +1695,7 @@ def folders_html() -> str:
             f'<ul class="mc-llm-setup-folder-models">{rows}</ul></div>')
     return (f'<div class="mc-llm-setup-folders">{"".join(blocks)}'
             f'<p class="mc-llm-hint">Every download asks which folder to use. Moving a model '
-            f'copies it, checks the copy, then deletes the original. Saved prompt caches go on '
-            f'the default folder\'s drive.</p></div>')
+            f'copies it, checks the copy, then deletes the original.</p></div>')
 
 
 def folder_choices() -> tuple[list, str | None]:
@@ -2160,6 +2159,67 @@ def use_data_folder(path) -> str:
     logger.info("Model Chain: LLM Studio — the LLM data folder was changed")
     return ui.notice("LLM Studio keeps its chats, characters, llama.cpp builds and logs there "
                      "from now on. Nothing was moved: copy across what you want to keep.")
+
+
+def ram_disk_html() -> str:
+    """The line under Conversation caches: where they are kept now, or why nowhere."""
+    import mc_llm_reroll_backup
+    import mc_llm_slot_cache as cache
+
+    reason = cache.why_not()
+    if reason:
+        return f'<p class="mc-llm-hint" data-ram-disk="off">{ui.escape(reason)}</p>'
+    files, size = cache.usage()
+    held = mc_llm_reroll_backup.held()
+    total = size + int(held.get("bytes", 0))
+    return ('<p class="mc-llm-hint" data-ram-disk="on">Kept on the RAM disk in '
+            f'{ui.escape(cache.folder_setting())}: {files} conversation'
+            f'{"" if files == 1 else "s"}, {ui.escape(ui.gigabytes(total))} of '
+            f'{ui.escape(ui.gigabytes(cache.budget_bytes()))}. A re-roll keeps its '
+            'conversation there too. Nothing is written to any other drive. From the '
+            'next time the model loads.</p>')
+
+
+def save_ram_disk_switch(value):
+    """Conversation caches: Off or RAM disk."""
+    import mc_llm_slot_cache as cache
+
+    said = saved_choice(cache.OPT_SAVE, value, as_flag=True)
+    cache.forget_kinds()
+    if not said and str(value) == "on" and cache.why_not():
+        said = ui.notice(cache.why_not(), "warn")
+    return said, ram_disk_html()
+
+
+def save_ram_disk_budget(value):
+    import mc_llm_slot_cache as cache
+
+    return saved_number(cache.OPT_BUDGET_GB, value), ram_disk_html()
+
+
+def use_ram_disk_folder(path):
+    """RAM disk folder: written, unless the folder is on a drive this machine says
+    is a real one -- that one is refused and not saved, so a cache can never be
+    pointed at the SSD."""
+    import mc_llm_slot_cache as cache
+
+    text = str(path or "").strip().strip('"')
+    cache.forget_kinds()
+    refusal = cache.folder_refusal(text)
+    if refusal and text and "is not there" not in refusal:
+        return ui.notice(f"Not saved. {refusal}", "warn"), ram_disk_html()
+    said = write_option(cache.OPT_FOLDER, text)
+    if said:
+        return said, ram_disk_html()
+    logger.info("Model Chain: LLM Studio — the RAM disk folder for conversation caches "
+                "was %s", "changed" if text else "cleared")
+    if refusal:
+        return ui.notice(refusal, "warn"), ram_disk_html()
+    if not cache.enabled():
+        return ui.notice("Saved. Turn Conversation caches to RAM disk to use it."), \
+            ram_disk_html()
+    return ui.notice("Saved. Caches go there from the next time the model loads."), \
+        ram_disk_html()
 
 
 def default_folder_value() -> str | None:
@@ -2927,16 +2987,20 @@ def build() -> dict:
                              mc_llm_runtime.SLOTS_AUTOMATIC),
                 visible=not side_cache(model), elem_id=ui.ident("setup", "slots"))
             with gr.Row(elem_classes=ui.classes("setup-pair")):
-                saved = gr.Radio(label="Saved prompt caches", choices=[("On", "on"),
-                                                                       ("Off", "off")],
-                                 value=_flag_choice(mc_llm_slot_cache.OPT_SAVE, True),
+                saved = gr.Radio(label="Conversation caches", choices=[("Off", "off"),
+                                                                       ("RAM disk", "on")],
+                                 value=_flag_choice(mc_llm_slot_cache.OPT_SAVE, False),
                                  elem_id=ui.ident("setup", "saved"))
-                budget = gr.Number(label="Disk space for them (GB)",
+                budget = gr.Number(label="RAM disk space for them (GB)",
                                    value=number(mc_llm_slot_cache.OPT_BUDGET_GB,
                                                 mc_llm_slot_cache.DEFAULT_BUDGET_GB),
                                    minimum=0, elem_id=ui.ident("setup", "saved-gb"))
-            gr.Markdown("Written to the default models folder's drive, and skipped when the "
-                        "drive is short.", elem_classes=ui.classes("hint"))
+            ram_folder = gr.Textbox(label="RAM disk folder",
+                                    value=mc_llm_slot_cache.folder_setting(),
+                                    placeholder="R:\\llm-slots",
+                                    elem_id=ui.ident("setup", "ram-disk-folder"))
+            use_ram_folder = gr.Button("Use this RAM disk folder", size="sm")
+            ram_state = gr.HTML(ram_disk_html(), elem_id=ui.ident("setup", "ram-disk"))
 
             # -- Prompt writers ---------------------------------------------- #
             _section("Prompt writers", "Each can use LLM Studio's model or one of its own. "
@@ -3250,7 +3314,6 @@ def build() -> dict:
     notice = [parts["notice"]]
     for control, save in (
             (parts["slots"], _saver(mc_llm_runtime.OPT_LLM_SLOTS)),
-            (saved, _saver(mc_llm_slot_cache.OPT_SAVE, as_flag=True)),
             (processes, _saver(mc_llm_runtime.OPT_ROLE_PROCESSES)),
             (sharing, _saver(mc_llm_runtime.OPT_ROLE_SHARING)),
             (priority, remember_priority),
@@ -3265,8 +3328,13 @@ def build() -> dict:
             (marker, _saver(mc_llm_template.OPT_KEEP_MARKER, as_flag=True, on="keep"))):
         _picked(control)(fn=save, inputs=[control], outputs=notice, queue=False)
     _picked(cap)(fn=_cap_saver, inputs=[cap], outputs=notice + [cap_gb], queue=False)
+    _picked(saved)(fn=save_ram_disk_switch, inputs=[saved], outputs=notice + [ram_state],
+                   queue=False)
+    _picked(budget)(fn=save_ram_disk_budget, inputs=[budget], outputs=notice + [ram_state],
+                    queue=False)
+    use_ram_folder.click(fn=use_ram_disk_folder, inputs=[ram_folder],
+                         outputs=notice + [ram_state], queue=False)
     for control, save in (
-            (budget, _number_saver(mc_llm_slot_cache.OPT_BUDGET_GB)),
             (cap_gb, _number_saver(mc_plan.OPT_CAP_GB)),
             (headroom, _number_saver(mc_plan.OPT_SAFETY_GB)),
             (kept_free, _number_saver(mc_memory.OPT_VRAM_RESERVE)),
@@ -3301,7 +3369,8 @@ def build() -> dict:
         "unload": unload, "weights": weights_, "draft": draft, "projector": projector,
         "video_install": video_install,
         "every": every, "detail": detail, "window": window, "marker": marker, "saved": saved,
-        "budget": budget, "processes": processes, "sharing": sharing,
+        "budget": budget, "ram_folder": ram_folder, "use_ram_folder": use_ram_folder,
+        "ram_state": ram_state, "processes": processes, "sharing": sharing,
         "priority": priority, "residency_mode": residency_mode, "release": release,
         "cap": cap, "cap_gb": cap_gb, "headroom": headroom, "kept_free": kept_free,
         "wangp_mode": wangp_mode, "wangp_reserve": wangp_reserve,

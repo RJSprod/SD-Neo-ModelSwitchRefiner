@@ -101,7 +101,7 @@ class TestLLMStudiosSettings:
 
     BEFORE = (
         "model_chain_llm_vision_projector", "model_chain_llm_every_picture",
-        "model_chain_llm_full_window", "model_chain_llm_saved_caches",
+        "model_chain_llm_full_window",
         "model_chain_llm_keep_thought_marker", "model_chain_llm_saved_caches_gb",
         "model_chain_memory_mode", "model_chain_llm_cap_mode", "model_chain_llm_cap_gb",
         "model_chain_plan_safety_gb", "model_chain_llm_release", "model_chain_wangp_mode",
@@ -112,7 +112,10 @@ class TestLLMStudiosSettings:
         "model_chain_llm_context_size", "model_chain_llm_kv_type_k",
         "model_chain_llm_kv_type_v",
         # Kept here since 2026-12-15 and drawn in the Setup with the rest.
-        "model_chain_llm_picture_detail")
+        "model_chain_llm_picture_detail",
+        # Since 2026-12-17 conversation caches are kept only on a RAM disk, so the
+        # switch that saved them on the models drive gave way to these two.
+        "model_chain_llm_ram_disk_caches", "model_chain_llm_ram_disk_folder")
     """What the section held besides the tab's switch, by key, before the Setup -- and
     what has been stored beside it since."""
 
@@ -139,7 +142,9 @@ class TestLLMStudiosSettings:
         assert templates[mc_llm_paths.OPT_ROOT].default == ""
         assert templates["model_chain_llm_context_size"].default == 8192
         assert templates["model_chain_llm_kv_type_k"].default == "f16"
-        assert templates["model_chain_llm_saved_caches"].default is True
+        assert templates["model_chain_llm_ram_disk_caches"].default is False
+        assert templates["model_chain_llm_ram_disk_folder"].default == ""
+        assert "model_chain_llm_saved_caches" not in templates
 
 
 class TestTheDescriptions:
