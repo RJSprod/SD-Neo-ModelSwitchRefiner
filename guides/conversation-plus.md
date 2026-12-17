@@ -342,6 +342,17 @@ Each macro that runs is a card under the reply.
 - An NVIDIA card allows 4 looks a message, the Intel GPU 2, the processor 1.
 - The status line says what it is doing, such as *Deep vision: zooming in…*.
 
+## Counting a prompt: @token
+
+- Write `@token` with a picture or video: `@token @image.3`. The model is told
+  how many tokens, words and characters its prompt has.
+- With none named, it counts the newest picture a macro made.
+- With a macro named, it counts the prompt the macro was made with.
+- You don't have to write it. Ask "how many tokens is that prompt?" or "how
+  long was the prompt?" and the counts go with your message.
+- The count uses your conversation model's tokenizer. The picture's own model
+  may count a little differently.
+
 ## Pasting into the box
 
 - **Paste** pictures or a video into the box, as if you had attached them.

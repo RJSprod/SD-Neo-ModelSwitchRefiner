@@ -4804,3 +4804,50 @@ appear, drag up make is hide ... only appear when i drag down and hold for 1 sec
 
 Tests: `tests/test_plus_top_bar_page.py`, `tests/test_plus_edit_retry_page.py`,
 `tests/test_plus_family_page.py`, `tests/test_plus_settings_page.py` (Chromium).
+
+## 77. MOSS-Image's guides as instructions, and @token (2026-12-17)
+
+The user, with OpenMOSS's USERGUIDE: "i have been getting burnt images with moss, is there a
+problem we can adress with giving the macro proper instruction by default? ... I'm wondering if
+something like token or word count plays a factor for moss and leads to burnt images. can you
+update the default for Moss and make it so that it's not too long? It just needs to be very
+precise. Remember, it's a machine that's reading this. Also ... introduce a tool that does
+token count @token ... I would also like the LLM to be capable of using this tool without me
+telling it directly."
+
+### 77.1 The guides
+
+The USERGUIDE says nothing of a prompt's length or of burnt pictures; its own long prompts run
+at CFG 3 ("generally sufficient for long prompts"), and it asks for 50 steps or more, SLG on,
+shift 5. The user's MOSS macro of round 96 ran at 12 steps. So the burn is the snapshot's
+settings first, and the words a model adds when nothing forbids them second. The three MOSS
+texts in `mc_plus_guides.SYSTEM_GUIDES` are terse instructions now: English, literal sentences
+in a fixed order (subject and action, place in the frame, background, light, camera or medium,
+style), no tag lists, weights, brackets, or quality and intensity words (a list of them), text
+to show in double quotes with a line break between its lines, 60 to 150 words; an edit under
+60, the change first, then what must not change; a reference, what each picture gives first.
+A system guide reaches a macro made after it, as §69 holds; a macro made before keeps its own
+until **Use system default**.
+
+### 77.2 @token
+
+`asked_in` gains `tokens`: `@token` (`TOKEN_TOOL`, the tool's own name alone) or words that ask
+about tokens, a word count or a prompt's length (`TOKENS_ASKED`). A count is no setting, so a
+message about the settings as a whole is not counted unless it asks. `decide` gives such a
+message `tokens_line` for that request alone, as §55's seeds and sizes:
+
+- the prompt each picture or video the message names or carries was made from
+  (`mc_plus_jobs.media_prompt`: `mc_llm_media.made_by`'s for what a macro made, else
+  `own_prompt` from the settings it carried, `mc_plus_attached.prompt_of_kept`, Forge's
+  infotext split as Forge splits it, `prompt_in`; or the macro an `@object.info` of it made);
+- else each macro it names: its fixed prompt, or `made_with`;
+- else the newest picture a macro made in the thread.
+
+Counted by `mc_llm_tokens.for_server()` -- the running server's `/tokenize`, else an estimate --
+and the line says which, and that the image or video model's own text encoder may count
+differently. "Without me telling it directly" is the words: the model is handed the counts
+whenever the message asks about them; it does not decide by itself to count in the middle of a
+reply. `token` is reserved (`RESERVED` in both modules), a tool in the @ history
+(`TOOL_WORDS`), and a row of the room's @ list (`tokenMatches`).
+
+Tests: `tests/test_plus_tokens.py`, `tests/test_plus_tokens_page.py` (Chromium).

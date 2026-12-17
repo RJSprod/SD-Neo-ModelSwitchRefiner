@@ -107,7 +107,7 @@ You have no macros. The banner offers **Macros…**.
 
 > Conversation+ is off: this thread is an ordinary conversation again.
 
-- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and every `@` name -- a macro's, `@deepvision`, `@image.N`, `@video.N`, `@wildcard`, `@object`, `@forge.lora` -- is sent as typed. LLM Studio's own send box offers no `@` list, and the Forge Assistant's panel and the WanGP studio offer one only on a Conversation+ thread.
+- A thread turned off is an ordinary conversation again and is listed in LLM Studio's Conversation. In an ordinary thread nothing is made, no call in a reply is read, and every `@` name -- a macro's, `@deepvision`, `@token`, `@image.N`, `@video.N`, `@wildcard`, `@object`, `@forge.lora` -- is sent as typed. LLM Studio's own send box offers no `@` list, and the Forge Assistant's panel and the WanGP studio offer one only on a Conversation+ thread.
 
 ## Macros
 
@@ -263,7 +263,8 @@ The same form is used for a new snapshot and for **Edit**.
 The default guides:
 
 - Krea 2: plain descriptive English, two to four sentences, concrete words, no negative prompt, weights or brackets.
-- MOSS-Image: careful literal descriptions, the main subject first, text that must appear in double quotes, under about 120 words.
+- MOSS-Image: short, exact instructions for a machine. English, literal sentences in a fixed order: the subject and what it does, its place in the frame, the background, the light, the camera or medium, the style. No tag lists, weights, brackets or quality and intensity words such as masterpiece, 8k, vivid or HDR. Text to show in double quotes. 60 to 150 words; an edit under 60, its change first, then what must not change.
+- A burnt MOSS-Image picture comes from its settings more than from its prompt's length. OpenMOSS's guide asks for 50 steps or more and a CFG of 3 for a long prompt, higher only for a short one. A macro keeps the steps and CFG it was snapshotted with: set them on the tab and press **Retake snapshot**, or tick steps and the CFG scale in its **Settings** and ask for them.
 - MiniMax H3: one continuous shot in the present tense with what is heard, speech in double quotes, one paragraph under about 150 words on one line.
 - LTX 2.3 and LTX 2.5: one flowing present-tense paragraph in the order things happen, under about 200 words, on one line, because WanGP reads every line as a prompt of its own.
 - Each guide ends with a line for its kind. For an edit, the change comes first. For a first frame to video, what happens from that frame on.
@@ -271,7 +272,7 @@ The default guides:
 ### Names
 
 - A name is 1 to 48 characters: lower-case letters, digits, dots, dashes and underscores, starting with a letter or a digit. A typed name is made lower case, and a leading `@` is dropped.
-- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object` or `deepvision` as its first part. These words name the conversation's own things.
+- A name may not start with `image`, `video`, `output`, `step`, `media`, `wildcard`, `object`, `deepvision` or `token` as its first part. These words name the conversation's own things.
 - In a message, a name is read after an `@` that does not stand inside a word or after a dot. Case is ignored, and a full stop after it is not part of it.
 - A name matches a macro of that exact name. It also matches when exactly one macro's name starts with it and a dot: `@moss` means `moss.image` when that is the only macro starting with `moss.`.
 - Two macros may not share a name.
@@ -948,7 +949,7 @@ In the room, `@` alone first lists your macros and `@output.last`; the pictures 
 ### The @ list's history
 
 - What the @ lists offer first is what your last 50 Conversation+ messages used, kept on the server, so every browser of yours sees the same.
-- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
+- Tools count across every conversation: your macros and their `.update` and `.new`, `@deepvision` and its tools, `@token`, `@wildcard.NAME`, `@forge.lora.NAME` and `@object.FILE`. Pictures and videos count in their own thread: `@image.N` and `@video.N` (with `.again` or `.info` too).
 - A name's place is how often it is in those 50, the latest use breaking a tie. One not used lately keeps the list's own order above them.
 - A thread's list goes with it when it is deleted, and a branch keeps a copy. An ordinary thread keeps nothing.
 - **Clear @ history**, under **The @ list** in **⚙** Settings, erases every list. It asks "Clear it? Press again" first, then says:
@@ -1307,6 +1308,18 @@ The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
 > <WORD> is no longer on disk.
 
 WORD is the name as written, such as `@image.3`; KIND is image or video, and THING picture or video. The checkpoint, VAE/TE and LoRA sentences of `@object.info` apply too.
+
+## @token: a prompt's tokens, counted
+
+`@token` in a message hands the model how many tokens, words and characters a prompt has, for that request alone. It works only in a Conversation+ thread; anywhere else it is a word.
+
+- It counts the prompt each picture or video the message names or carries was made from: for what a macro made, the prompt the model wrote for it; for what you attached, the prompt its settings say.
+- With no picture or video in the message, it counts the prompt of each macro the message names: its fixed prompt, or the prompt it was made with. With none of either, the newest picture a macro made in this thread.
+- A message does not need the word. One that asks about tokens, a word count, or how long a prompt is gets the same counts.
+- A message about the settings as a whole is not counted unless it asks.
+- The tokens are counted by the conversation's model while it runs, and estimated when it does not; the line the model reads says which. The picture or video model's own text encoder may count a little differently.
+- A picture or video whose prompt is not kept is said as having none.
+- `token` is no macro's name.
 
 ## @forge.lora: a Forge LoRA added to a macro
 
@@ -1742,6 +1755,10 @@ Pictures made one after another keep the model loaded, with its LoRAs, while the
 ### The picture is not the size I asked for
 
 The model chooses among the macro's ticked sizes, and a size its generator cannot make runs at the nearest one it can: the card says so. Tick more sizes in **Sizes it may choose**, or give the size in numbers. A WanGP macro that offers no sizes needs Mini Paint NEO's bridge 1.24.0 and **Retake snapshot**.
+
+### MOSS-Image pictures come out burnt
+
+A burnt, oversaturated MOSS-Image picture comes from its steps and CFG more than from its prompt's length. OpenMOSS's guide asks for 50 steps or more, and a CFG of 3 for a long prompt. A macro runs at the steps and CFG it was snapshotted with. Its guide also tells the model to leave out words such as masterpiece, 8k or vivid. A macro made before keeps its own guide: press **Use system default** under it.
 
 ### The count gave me replies, not more runs on one card
 

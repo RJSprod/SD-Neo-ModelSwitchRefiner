@@ -458,6 +458,33 @@ def seed_of_kept(settings, file) -> int | None:
     return None
 
 
+def prompt_of_kept(settings, file) -> str | None:
+    """The prompt the settings kept as ``file`` say their picture or video was made from --
+    Forge's infotext's prompt, WanGP's own ``prompt`` -- or None: none said, or a file that
+    cannot be read (2026-12-17: "how many tokens is the prompt for this image"). Never
+    raises."""
+    found = path_of(file)
+    if found is None:
+        return None
+    try:
+        if settings == FORGE and found.suffix == ".txt":
+            import mc_plus_jobs
+
+            return mc_plus_jobs.prompt_in(found.read_text(encoding="utf-8")) or None
+        if settings == WANGP and found.suffix == ".png":
+            from PIL import Image
+
+            with Image.open(found) as picture:
+                said = picture.info.get("comment")
+            data = json.loads(said) if isinstance(said, str) else None
+            prompt = data.get("prompt") if isinstance(data, dict) else None
+            if isinstance(prompt, str) and prompt.strip():
+                return prompt.strip()
+    except Exception:
+        logger.debug("Model Chain: a kept attachment's prompt could not be read", exc_info=True)
+    return None
+
+
 def size_of_kept(settings, file) -> tuple | None:
     """``(width, height)`` the settings kept as ``file`` say their picture or video was
     made at -- Forge's infotext's ``Size``, WanGP's own ``resolution`` -- or None: none

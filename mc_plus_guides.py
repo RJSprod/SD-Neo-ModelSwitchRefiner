@@ -67,24 +67,33 @@ SYSTEM_GUIDES = {
         "camera. No weights, no brackets."
     ),
     # ------------------------------------------------------------- MOSS-Image --
+    # MOSS-Image (2026-12-17: "It just needs to be very precise. Remember, it's a machine
+    # that's reading this"). Written from OpenMOSS's USERGUIDE: English, literal
+    # description, text to render in double quotes. A burnt picture is not the prompt's
+    # length -- the guide's own long prompts run at CFG 3 -- but its steps and CFG, and
+    # the intensity words a model adds when nobody tells it not to, which is what these
+    # texts forbid.
     ("moss", IMAGE): (
-        "MOSS-Image follows careful, literal descriptions. Describe the main subject "
-        "first, then its place in the frame, the background, the light and the style, in "
-        "full sentences. Text that must appear in the picture goes in double quotes. Keep "
-        "it under about 120 words. Write one prompt for one picture."
+        "MOSS-Image, new picture. English. Literal, concrete sentences; no tag lists, "
+        "weights, brackets or negative words. Order: subject and action; place in the "
+        "frame; background; light; camera or medium; style. No quality or intensity words: "
+        "masterpiece, best quality, 8k, ultra, hyper, vivid, vibrant, saturated, HDR, "
+        "dramatic, glowing, intense. Text to show in the picture: in double quotes, a line "
+        "break between its lines. 60 to 150 words. One prompt, one picture."
     ),
     ("moss", EDIT): (
-        "This macro changes a picture you are given, with MOSS-Image. State the change "
-        "literally and first: what to add, take away or replace, and where in the frame. "
-        "Then say what must not change. Text that must appear goes in double quotes. Do "
-        "not describe the whole picture again. Under about 80 words. " + _PICTURES_IN_ORDER
+        "MOSS-Image, changes a picture it is given. English. First sentence: the change -- "
+        "what to add, remove or replace, and where in the frame. Second sentence: what "
+        "must not change. Do not describe the picture again. No weights, brackets, or "
+        "quality and intensity words. Text to show: in double quotes. Under 60 words. "
+        + _PICTURES_IN_ORDER
     ),
     ("moss", REFERENCE): (
-        "This macro makes a new picture from the pictures you are given, with MOSS-Image. "
-        "Say what each contributes, by its place in the order they were given: picture 1, "
-        "picture 2 and so on. Then describe the new picture literally: the main subject, "
-        "its place in the frame, the background, the light and the style, in full "
-        "sentences. Text that must appear goes in double quotes. Under about 120 words."
+        "MOSS-Image, new picture from the pictures it is given. English. First: what to "
+        "take from each, named picture 1, picture 2 in the order given. Then the new "
+        "picture in literal sentences: subject and action; place in the frame; background; "
+        "light; camera or medium; style. No weights, brackets, or quality and intensity "
+        "words. Text to show: in double quotes. 60 to 150 words."
     ),
     # ------------------------------------------------------------------- SDXL --
     ("sdxl", IMAGE): (

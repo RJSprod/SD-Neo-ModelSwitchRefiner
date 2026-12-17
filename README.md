@@ -3817,6 +3817,18 @@ are kept per picture and character (`<LLM data root>/picture-notes/`), grow with
 menu's More. *The last one* and *Every one* are as they were; Setup's *Show the model every
 picture* on still makes Every one the default.
 
+**@token** (2026-12-17: "Please introduce a tool that does token count @token ... I would
+also like the LLM to be capable of using this tool without me telling it directly"). In a
+Conversation+ thread -- elsewhere it is a word -- `@token` hands the model, with that message
+alone, how many tokens, words and characters a prompt has: the prompt of each picture or video
+the message names or carries (what the model wrote for a macro's run, or what your own
+picture's settings say), else the prompt each macro it names was made with or its fixed
+prompt, else the newest picture a macro made in the thread. A message that asks about tokens,
+a word count or a prompt's length gets the same counts without the word. They are counted by
+the conversation's model while it runs and estimated when it does not, and the line says which;
+the picture or video model's own text encoder may count a little differently. `token` is no
+macro's name, and the room's @ list offers it.
+
 **@deepvision** (2026-12-15: "what if there is image of a guy wearing a red hat. The first
 pass doesnt see it's design well, so i say "@deepvision tell me about that red hat"").
 Anywhere in a message in a Conversation+ thread -- elsewhere it is a word -- it has the model look closer before it answers, in
@@ -5260,6 +5272,17 @@ their defaults folded away. Only the name, a few words about it, its kind, its
 prompt (written by the model, or fixed), its size, its LoRAs, a Forge macro's
 literals, its guide and which settings the model may change are edited by hand; the
 rest is the snapshot's.
+
+**MOSS-Image's system guides are instructions for a machine** (2026-12-17: "It just needs to
+be very precise. Remember, it's a machine that's reading this"). Written from OpenMOSS's
+USERGUIDE: English, literal sentences in a fixed order -- the subject and what it does, its
+place in the frame, the background, the light, the camera or medium, the style -- no tag lists,
+weights, brackets, or quality and intensity words (masterpiece, 8k, vivid, HDR and their
+kind), text to show in double quotes, 60 to 150 words; an edit under 60, the change first and
+then what must not change. A burnt picture is its steps and CFG more than its prompt's length:
+the USERGUIDE asks for 50 steps or more and a CFG of 3 for a long prompt, and a macro runs at
+the steps and CFG it was snapshotted with. A macro made before keeps its own guide until
+**Use system default** is pressed.
 
 **How to prompt it: the system's, yours, and the macro's own** (2026-12-15: "i dont
 want to remove the system default, i just the ability for new macro to inherit my

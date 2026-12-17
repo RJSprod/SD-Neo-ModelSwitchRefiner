@@ -926,6 +926,19 @@
         return rows;
     }
 
+    // @token (mc_plus.tokens_line): the prompts of the pictures and videos the message
+    // names or carries, counted -- tokens, words, characters -- and given to the model
+    // with the message. A message that asks about tokens without it is counted too.
+    const TOKEN_WORD = "token";
+
+    /** The @ list's row for @token, for a query that starts it. */
+    function tokenMatches(query) {
+        const wanted = String(query || "").toLowerCase();
+        return wanted && TOKEN_WORD.indexOf(wanted) === 0
+            ? [{name: TOKEN_WORD, kind: "tool", detail: "Count the tokens of a picture's or video's prompt"}]
+            : [];
+    }
+
     /** The @ list's rows for your wildcards (2026-12-11: "@wildcard.kangles tells the LLM
      *  a wildcard is in play"): for "@", "@w" or "@wild", the word itself, to go on to a
      *  name; after "@wildcard." the names that start with what follows, then those that
@@ -6429,7 +6442,7 @@
                                                  attachedFiles.key === key ? attachedFiles.rows : []) : [];
             const things = objectMatches(found.query, objectFiles.objects, wildcardNames.names, mine);
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
-                deepMatches(found.query));
+                deepMatches(found.query), tokenMatches(found.query));
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
             const manage = naming && wildcardManager() ? [wildcardManageRow(wildcardNames.names)] : [];
             if (this.view && historyStale(this.view)) {

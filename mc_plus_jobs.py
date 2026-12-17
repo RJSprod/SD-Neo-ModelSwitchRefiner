@@ -1732,6 +1732,56 @@ def own_size(key, records) -> tuple | None:
     return _yours(key, records, mc_plus_attached.size_of_kept, _size_of_macro, "size")
 
 
+def prompt_in(info) -> str:
+    """The prompt a picture's own Forge infotext says it was made from, as Forge's reading
+    splits it: the lines before ``Negative prompt:`` and before the line of parameters.
+    ``""`` for none."""
+    lines = str(info or "").strip().split("\n")
+    if lines and "Steps:" in lines[-1]:
+        lines = lines[:-1]
+    kept = []
+    for line in lines:
+        if line.startswith("Negative prompt:"):
+            break
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def _prompt_of_macro(record: dict) -> str | None:
+    import mc_plus_macros
+
+    return mc_plus_macros.made_with(record) or None
+
+
+def own_prompt(key, records) -> str | None:
+    """The prompt a picture of yours says it was made from: the settings it carried
+    (:func:`mc_plus_attached.prompt_of_kept`), else the macro an ``@object.info`` of it made
+    (:func:`_yours`). None when it carries none."""
+    import mc_plus_attached
+
+    return _yours(key, records, mc_plus_attached.prompt_of_kept, _prompt_of_macro, "prompt")
+
+
+def media_prompt(key, kind: str, number: int) -> str | None:
+    """The prompt ``@kind.number`` of ``key``'s thread was made from (2026-12-17: "how
+    many tokens is the prompt for this image"): where a macro made it here, the one the
+    model wrote for it (:func:`mc_llm_media.made_by`); for one of yours, the one the
+    settings it carried say (:func:`own_prompt`). None for one that carries none, or whose
+    job is no longer kept. Never raises."""
+    try:
+        import mc_llm_media
+
+        made = mc_llm_media.made_by(key, "video" if kind == "video" else "image", int(number))
+        if made and made.get("prompt"):
+            return str(made["prompt"])
+        return own_prompt(key, mc_llm_media.records_of(key, "video" if kind == "video" else "image",
+                                                       int(number)))
+    except Exception:
+        logger.debug("Model Chain: the prompt a picture was made from could not be read",
+                     exc_info=True)
+        return None
+
+
 def seed_in(info) -> int | None:
     """The seed a picture's own infotext says it was made with, or None."""
     found = SEED_IN_INFO.findall(str(info or ""))
