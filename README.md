@@ -5955,9 +5955,10 @@ prompt re-rolled any more; Re-roll prompt on a card still does that for one card
 **Swiping between replies and branches** (2026-12-17: "a swipe gesture, that swipes the message
 and all message after it in the same branch ... Even though they are really different threads,
 i am navigating them in one page"). Beside a message with more than one way on -- to the right of
-a reply, to the left of yours -- ‹ n/m › is always drawn, held in view down a long message
-(2026-12-17: "something that is always present, that does not require me to tap anything to see
-it"); it and a sideways swipe on the words move through them: the reply's versions, then the threads of its
+a reply, to the left of yours -- ‹ n/m › is always drawn at the message's foot, held at the
+view's foot down a long message (2026-12-17: "something that is always present, that does not
+require me to tap anything to see it"; "I want it to be lower on the screen. That's where my
+finger actually is"); it and a sideways swipe on the words move through them: the reply's versions, then the threads of its
 family that part from this one there (a branch keeps where it came from, `mc_plus.note_branch`,
 `forks`). Turning to a version later messages do not follow makes a branch of everything before
 it and that version alone, and the room goes there; a version another thread already goes on

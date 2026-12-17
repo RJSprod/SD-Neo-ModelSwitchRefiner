@@ -420,8 +420,25 @@ def test_a_long_replys_ways_stay_in_view_as_it_is_read(page):
         return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
             const view = t.getBoundingClientRect(); const rail = node.querySelector('.versions').getBoundingClientRect();
             const box = node.getBoundingClientRect();
-            done({tall: box.height > view.height, seen: rail.top >= view.top && rail.bottom <= view.bottom}); }))); }""")
+            done({tall: box.height > view.height, seen: rail.top >= view.top && rail.bottom <= view.bottom,
+                  low: view.bottom - rail.bottom}); }))); }""")
+    # At the view's foot, just clear of the transcript's 18 px fade.
+    low = found.pop("low")
     assert found == {"tall": True, "seen": True}
+    assert 18 <= low <= 30, low
+
+
+def test_the_ways_stand_at_the_foot_of_their_message(page):
+    # Where the thumb is (2026-12-17: "I want it to be lower on the screen").
+    page.evaluate("""() => { fake.view.conversation.messages[1] = {index: 1, role: "assistant",
+        text: "One line.\\n\\nTwo lines.\\n\\nThree.\\n\\nFour.\\n\\nFive.\\n\\nSix.",
+        versions: ["Short.", "Long"], active: 1}; }""")
+    page.evaluate("openPlus()")
+    settle(page, 160)
+    found = page.evaluate("""() => { const node = $('.bubble.reply'); const box = node.getBoundingClientRect();
+        const rail = node.querySelector('.versions').getBoundingClientRect();
+        return {taller: box.height > rail.height + 20, foot: Math.abs(box.bottom - rail.bottom) <= 6}; }""")
+    assert found == {"taller": True, "foot": True}
 
 
 def test_the_strip_toggle_is_drawn_as_the_paperclip_is(page):
