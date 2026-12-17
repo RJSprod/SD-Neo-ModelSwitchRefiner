@@ -860,7 +860,8 @@ def threads(query: dict) -> tuple:
     mine = set(ids)
     listed = [{"thread_id": thread["thread_id"], "title": thread.get("title") or "",
                "updated": thread.get("updated") or 0, "pinned": bool(thread.get("pinned")),
-               "revision": _revision(character, thread["thread_id"])}
+               "revision": _revision(character, thread["thread_id"]),
+               "family": thread.get("family") or thread["thread_id"]}
               for thread in service.threads(character) if thread.get("thread_id") in mine]
     return 200, {"ok": True, "threads": ids, "listed": listed}
 

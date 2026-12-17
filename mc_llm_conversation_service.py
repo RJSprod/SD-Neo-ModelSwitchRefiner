@@ -2092,14 +2092,27 @@ def threads(character: str) -> list:
     """
     try:
         plus = _plus_threads(character)
-        return [{"thread_id": info.identifier, "title": info.title,
-                 "updated": info.updated, "pinned": bool(getattr(info, "pinned", False)),
-                 "plus": info.identifier in plus}
+        roots = _plus_roots(character)
+        return [dict({"thread_id": info.identifier, "title": info.title,
+                      "updated": info.updated, "pinned": bool(getattr(info, "pinned", False)),
+                      "plus": info.identifier in plus},
+                     **({"family": roots[info.identifier]} if info.identifier in roots else {}))
                 for info in chats().listing(str(character or ""))]
     except Exception:
         logger.debug("Model Chain: could not list threads for %s", character,
                      exc_info=True)
         return []
+
+
+def _plus_roots(character) -> dict:
+    """``{thread: its family's first thread}`` for ``character``'s Conversation+ threads:
+    the room lists a family once (mc_plus.root_of). Never raises."""
+    try:
+        import mc_plus
+
+        return mc_plus.roots(character)
+    except Exception:
+        return {}
 
 
 def _plus_threads(character) -> set:

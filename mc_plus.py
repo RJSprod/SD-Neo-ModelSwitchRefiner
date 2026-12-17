@@ -494,6 +494,17 @@ def _shared(chain: list, ancestor: str) -> int | None:
     return None
 
 
+def roots(character) -> dict:
+    """``{thread: the first thread of its family}`` for every Conversation+ thread of
+    ``character``'s: what the room lists a family under once."""
+    character = str(character or "").strip()
+    with _lock:
+        threads = dict(_read()["threads"])
+    prefix = character + "/"
+    return {name[len(prefix):]: _lineage(threads, character, name[len(prefix):])[-1][0]
+            for name in threads if name.startswith(prefix)}
+
+
 def family(key) -> list:
     """Every Conversation+ thread of ``key``'s family: its root's, and each one branched
     from a thread of it, ``key``'s own first."""

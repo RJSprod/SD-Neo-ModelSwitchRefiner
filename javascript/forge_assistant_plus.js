@@ -208,6 +208,26 @@
     // The room's open thread, per character, kept by this browser (its bank).
     const ROOM_THREAD_KEY = "plus-room-thread:";
     // What the room says once a command has taken it to a branch of its own.
+    /** A bank's threads with each family once, in the bank's order: the thread ``open``
+     *  where it is of that family, else the family's first listed (the newest). */
+    function onePerFamily(threads, open) {
+        const list = Array.isArray(threads) ? threads : [];
+        const familyOf = (thread) => String(thread.family || thread.thread_id || "");
+        const opened = list.find((thread) => thread && String(thread.thread_id) === open);
+        const openFamily = opened ? familyOf(opened) : "";
+        const seen = new Set();
+        const kept = [];
+        list.forEach((thread) => {
+            if (!thread) return;
+            const family = familyOf(thread);
+            if (openFamily && family === openFamily && String(thread.thread_id) !== open) return;
+            if (seen.has(family)) return;
+            seen.add(family);
+            kept.push(thread);
+        });
+        return kept;
+    }
+
     const BRANCHED = {
         branch: "A branch of the thread, from that message.",
         continue: "Carried on in a branch of its own.",
@@ -5253,6 +5273,7 @@
         Plus.prototype.render = function (view) {
             if (!this.root || !view) return;
             base.render.call(this, view);
+            this.putForkBack();
             this.renderPlus(view);
             this.renderLearn(view);
             this.keepToBank(view);
@@ -5285,9 +5306,12 @@
             return this.plusLoaded === character ? this.plusListed.slice() : [];
         };
 
-        /** The head lists the bank alone (and the thread the room is on). */
+        /** The head lists the bank alone (and the thread the room is on), a family of
+         *  threads once (2026-12-17: "Even though they are really different threads, i am
+         *  navigating them in one page"): the one the room is on where it is of that
+         *  family, else the family's newest. A swipe on a message moves between them. */
         Plus.prototype.threadList = function (view) {
-            return this.bankOf(view);
+            return onePerFamily(this.bankOf(view), String((view && view.selection && view.selection.thread) || ""));
         };
 
         Plus.prototype.noThreads = function () {
@@ -5744,25 +5768,29 @@
             return node;
         };
 
-        /** ‹ n / m › under a reply's words when it has more than one version -- one
-         *  written again by Retry keeps the one it replaced -- never on a reply being
-         *  written. A turn shows that version, and its cards with it. */
+        /** ‹ n / m › under a message when there is more than one way it goes: a reply's
+         *  versions -- Retry keeps the one it replaced, a Count writes several -- and the
+         *  threads of its family that part from this one here (2026-12-17: "a way to
+         *  navigate branches ... Even though they are really different threads, i am
+         *  navigating them in one page"). Never on a reply being written. A turn shows
+         *  that version, or that thread from here on; a swipe on the message's words does
+         *  the same (``wireSwipe``). */
         Plus.prototype.paintVersions = function (node, row) {
-            const count = row && row.role === "assistant" && !row.provisional
-                ? ((row.versions && row.versions.length) || 0) : 0;
+            const options = this.waysOf(row);
+            const count = options.length;
             let pager = Array.prototype.find.call(node.children || [], (child) =>
                 child.classList && child.classList.contains("versions")) || null;
             if (count < 2) {
                 if (pager) node.removeChild(pager);
                 return;
             }
-            const active = Math.max(0, Math.min(Number(row.active) || 0, count - 1));
+            const active = Math.max(0, options.findIndex((option) => option.here));
             const doc = this.doc;
             if (!pager) {
                 pager = make(doc, "div", "versions");
-                pager.appendChild(button(doc, "turn back", "‹", "The version before"));
+                pager.appendChild(button(doc, "turn back", "‹", "The one before"));
                 pager.appendChild(make(doc, "span", "count"));
-                pager.appendChild(button(doc, "turn next", "›", "The version after"));
+                pager.appendChild(button(doc, "turn next", "›", "The one after"));
                 const text = node.querySelector(".text");
                 node.insertBefore(pager, text ? text.nextSibling : null);
             }
@@ -5777,13 +5805,148 @@
             const said = (active + 1) + " / " + count;
             const label = pager.querySelector(".count");
             if (label.textContent !== said) label.textContent = said;
-            pager.setAttribute("aria-label", "Version " + (active + 1) + " of " + count);
+            pager.setAttribute("aria-label", "Way " + (active + 1) + " of " + count);
+            const words = node.querySelector(".text");
+            if (words) this.wireSwipe(words, row);
         };
 
-        /** Show one of a reply's versions, as the thread keeps them: the one before or
-         *  after the showing one, from ‹ ›, which turn no further than either end. */
+        /** The ways a message goes, in order: each version of it in this thread -- the
+         *  thread of the family that goes on from that version, where one does -- then
+         *  the threads that part here with words of their own. ``here`` marks the one on
+         *  screen. A version that later messages here do not follow is a branch to make. */
+        Plus.prototype.waysOf = function (row) {
+            if (!row || row.provisional) return [];
+            const plus = this.plusOf(this.view);
+            const forks = (plus.forks && plus.forks[String(row.index)]) || {};
+            const after = forks.versions || {};
+            const others = Array.isArray(forks.others) ? forks.others : [];
+            const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
+            const last = messages.length ? messages[messages.length - 1].index : -1;
+            const shown = Number(row.active) || 0;
+            const ways = [];
+            const versions = row.role === "assistant" ? ((row.versions && row.versions.length) || 1) : 1;
+            for (let version = 0; version < versions; version += 1) {
+                const thread = after[String(version)] ? String(after[String(version)]) : "";
+                ways.push({version, thread: version === shown ? "" : thread,
+                           branch: version !== shown && !thread && row.index < last,
+                           here: version === shown});
+            }
+            others.forEach((thread) => ways.push({thread: String(thread), here: false}));
+            return ways;
+        };
+
+        /** Show one of a message's ways (:func:`waysOf`): a version of it here, the thread
+         *  that goes on from it, or a branch made for a version later messages here do not
+         *  follow, kept alone in it -- where your next message goes on from it. */
         Plus.prototype.turnVersion = function (row, wanted) {
-            return this.command("select_version", row, {}, false, wanted);
+            const way = this.waysOf(row)[wanted];
+            if (!way || way.here) return Promise.resolve(false);
+            const selection = (this.view && this.view.selection) || {};
+            const character = String(selection.character || "");
+            if (way.thread) {
+                const store = this.store();
+                if (!store || typeof store.select !== "function") return Promise.resolve(false);
+                this.plusThreads.add(way.thread);
+                keep(ROOM_THREAD_KEY + character, way.thread);
+                this.holdForkInPlace(row);
+                return Promise.resolve(store.select(character, way.thread)).then(() => true);
+            }
+            if (way.branch) {
+                this.holdForkInPlace(row);
+                return this.command("branch", row, {version: way.version}, true);
+            }
+            return this.command("select_version", row, {}, false, way.version);
+        };
+
+        /** Keep the message a turn was made on where it is on the screen while the room
+         *  draws the other line under it (the studio's place, by the message's place). */
+        Plus.prototype.holdForkInPlace = function (row) {
+            const transcript = this.nodes && this.nodes.transcript;
+            if (!transcript || !row) return;
+            const node = transcript.querySelector('[data-row="' + row.index + '"]');
+            if (!node) return;
+            this.forkHold = {index: String(row.index), top: node.getBoundingClientRect().top,
+                             until: Date.now() + 8000};
+        };
+
+        /** After the other line is drawn, the message the turn was made on goes back to
+         *  where it was on the screen, and the room is docked only if it was at its end. */
+        Plus.prototype.putForkBack = function () {
+            const hold = this.forkHold;
+            const transcript = this.nodes && this.nodes.transcript;
+            if (!hold || !transcript) return;
+            if (Date.now() > hold.until) { this.forkHold = null; return; }
+            const node = transcript.querySelector('[data-row="' + hold.index + '"]');
+            if (!node) return;
+            this.forkHold = null;
+            transcript.scrollTop += node.getBoundingClientRect().top - hold.top;
+            this.following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 2;
+            if (typeof this.notePlace === "function") this.notePlace();
+        };
+
+        /** A sideways swipe on a message's words turns it as ‹ › does: the words follow
+         *  the finger, and past a third of the bubble (or a flick) they go, else they
+         *  come back. Up and down is the page's; the browser's Back never hears it. */
+        Plus.prototype.wireSwipe = function (words, row) {
+            words.dataset.swipeIndex = String(row.index);
+            if (words.dataset.swipeWired === "1") return;
+            words.dataset.swipeWired = "1";
+            words.style.touchAction = "pan-y";
+            let start = null;
+            const room = this;
+            const rowOf = () => {
+                const index = Number(words.dataset.swipeIndex);
+                const messages = (room.view && room.view.conversation && room.view.conversation.messages) || [];
+                return messages.find((one) => Number(one.index) === index) || null;
+            };
+            const settle = (offset, animate) => {
+                words.style.transition = animate ? "transform 160ms ease-out, opacity 160ms ease-out" : "none";
+                words.style.transform = offset ? "translateX(" + offset + "px)" : "";
+                words.style.opacity = offset ? String(Math.max(0.35, 1 - Math.abs(offset) / 400)) : "";
+            };
+            words.addEventListener("pointerdown", (event) => {
+                if (event.button !== 0 || !event.isPrimary) return;
+                start = {x: event.clientX, y: event.clientY, at: Date.now(), id: event.pointerId,
+                         sideways: false};
+            });
+            words.addEventListener("pointermove", (event) => {
+                if (!start || event.pointerId !== start.id) return;
+                const dx = event.clientX - start.x;
+                const dy = event.clientY - start.y;
+                if (!start.sideways) {
+                    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { start = null; return; }
+                    if (Math.abs(dx) < 12) return;
+                    start.sideways = true;
+                    try { words.setPointerCapture(event.pointerId); } catch (error) { /* gone */ }
+                }
+                event.preventDefault();
+                settle(dx, false);
+            });
+            const end = (event) => {
+                if (!start || event.pointerId !== start.id) return;
+                const was = start;
+                start = null;
+                if (!was.sideways) return;
+                const dx = event.clientX - was.x;
+                const fast = Math.abs(dx) / Math.max(Date.now() - was.at, 1) > 0.6;
+                const width = words.getBoundingClientRect().width || 300;
+                const current = rowOf();
+                const ways = current ? room.waysOf(current) : [];
+                const here = Math.max(0, ways.findIndex((way) => way.here));
+                const wanted = here + (dx < 0 ? 1 : -1);
+                const go = event.type === "pointerup" && (Math.abs(dx) > width / 3 || (fast && Math.abs(dx) > 30))
+                    && wanted >= 0 && wanted < ways.length;
+                if (!go) { settle(0, true); return; }
+                settle(dx < 0 ? -width : width, true);
+                // The click after a swipe is the swipe's, not the message's tap.
+                const swallow = (click) => { click.stopPropagation(); click.preventDefault(); };
+                words.addEventListener("click", swallow, {capture: true, once: true});
+                setTimeout(() => words.removeEventListener("click", swallow, true), 400);
+                Promise.resolve(room.turnVersion(current, wanted)).then(() => settle(0, false),
+                                                                         () => settle(0, true));
+            };
+            words.addEventListener("pointerup", end);
+            words.addEventListener("pointercancel", end);
         };
 
         Plus.prototype.use = function () {
