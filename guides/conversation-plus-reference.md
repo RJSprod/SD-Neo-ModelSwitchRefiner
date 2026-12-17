@@ -656,7 +656,7 @@ Ask again, or name the macro.
 - The count is how many replies each message of yours gets. Each reply is written from the conversation as it stood at your message: it never reads the replies before it, and it has a seed of its own, so the prompts it writes are fresh. Each reply runs its own calls, once each.
 - The replies are versions of one reply, written one after another. The next is written while the last one's pictures are made. The conversation's window is moved only after the last of them.
 - A reply that makes nothing is written again too. A Retry you press is one reply.
-- **Again** runs once, at the bar's Batch size as it is when pressed.
+- **Again** and **Re-roll prompt** on a card run the bar's Count as it is when pressed: that many runs on the card, at the bar's Batch size. **Again**'s first run keeps its prompt and the runs after it each get a new one; every run of **Re-roll prompt** gets a new one. With Count 3, that is three pictures, each from its own prompt but the first of **Again**'s. A fixed prompt runs once.
 - A batch's pictures are numbered in a row: `@image.5` to `@image.12`. A card with several pictures shows them as a grid of small copies.
 
 ### Swiping between replies and branches
@@ -696,7 +696,7 @@ The page asks for the cards every 2 seconds while they are on screen. A card for
 - **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP is asked to stop that one task -- taken out of its queue if WanGP has not begun it, stopped where it is if WanGP is making it. Nothing else in WanGP's queue is touched.
 - **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's batch now, and keeps only the setting changes the macro still allows. With a count above 1, its prompt runs once more and the runs after it re-roll.
 - When the message a reply answers carried pictures, **Again** and **Re-roll prompt** on an edit edit the first of them, as its first run did -- never the newest picture a macro made since. A card a branch copied runs again in the branch.
-- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation is set aside for that moment and read again after (see *Waiting lines*). The card says:
+- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation's memory is kept in RAM for that moment and put back after it, in seconds; it is read again only when it could not be kept (see *Waiting lines* and *How a re-roll keeps the conversation*). The card says:
 
 > Its prompt was re-rolled: written again with a new seed.
 
@@ -1611,7 +1611,7 @@ The model writes down what it saw in a video.
 
 > Bringing the conversation back after the re-roll…
 
-A re-roll read the conversation only up to the call it wrote again, so the rest is read again now.
+A re-roll read the conversation only up to the call it wrote again. The conversation's memory, kept in RAM for the re-roll, is put back now; where it could not be kept, the rest is read again.
 
 > Waiting for the conversation to come back after the re-roll…
 
@@ -1663,8 +1663,17 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 
 - Count above 1: that many replies to your message, each written fresh, each with its own calls, new wildcard lines and, with BBox on, a new layout.
 - Batch size with a WanGP macro: always 1, as WanGP makes one video a run. Its card says, for example, "WanGP makes one video a run, so Batch size 4 ran as 1; Count writes more replies."
-- **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed.
-- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one.
+- **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed. With Count above 1, the runs after the first each re-roll their prompt.
+- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one. With Count above 1, that many re-rolled runs.
+
+### How a re-roll keeps the conversation
+
+- A re-roll writes into the chat's memory where the conversation is kept, and only the part before the call stays. Reading the rest again -- every message after it and every picture in them -- was the slow part.
+- Before a re-roll, that memory is copied into RAM. The re-roll runs, and the copy is put back after it. Putting it back is a copy, not a reading: seconds, whatever pictures are in it.
+- A Count of re-rolls copies once and puts back after each.
+- The copies are kept apart from everything else the chat keeps: they take at most a sixth of the machine's RAM, always leave 4 GB of RAM free, and the conversation used least recently goes first.
+- A message or reply after the copy was made makes it stale; the next re-roll copies afresh.
+- The copy needs **Saved prompt caches** in LLM Studio's Setup, on by default. Without it, or without room, the conversation is read again after the re-roll as before.
 
 ### Pictures, videos and objects
 
@@ -1796,7 +1805,7 @@ Name it, such as `@krea.portrait`, or **Pin** it.
 
 ### What is the difference between Again and Re-roll prompt?
 
-**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, or the one this thread fixed.
+**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, or the one this thread fixed. With Count above 1, both make that many runs; after the first, every run's prompt is re-rolled.
 
 ### Can I change a prompt before it runs?
 

@@ -69,7 +69,8 @@ class Writer:
 def warmed(monkeypatch):
     """Every read the conversation is given again afterwards, and what it says."""
     found = []
-    monkeypatch.setattr(ops, "rewarm", lambda key, said="": found.append((key, said)))
+    monkeypatch.setattr(ops, "rewarm",
+                        lambda key, said="", restore=False: found.append((key, said)))
     return found
 
 

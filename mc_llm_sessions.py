@@ -829,6 +829,11 @@ class ChatRequest:
     for a request that names its conversation. False for Learn's conversation
     (:mod:`mc_plus_learn`): it is never written to disk, and runs on a start of
     its own (:attr:`context`) that is stopped when Learn closes."""
+    aside: bool = False
+    """A re-rolled prompt (``mc_plus_jobs._reroll``): sent to the slot that holds its
+    conversation once that slot's state is held in RAM, so it can be given back after
+    rather than read again (:mod:`mc_llm_reroll_backup`). False is the request as it
+    always was."""
     context: int = 0
     """A context this request asks for of its own, or 0 for the model's own: Learn's
     conversation's (:mod:`mc_plus_learn`), which runs the model on a start of its own
@@ -1034,6 +1039,19 @@ def _same_again(request: ChatRequest) -> ChatRequest:
     return dataclasses.replace(request, seed=random.randint(0, 2 ** 31 - 2))
 
 
+def _leaves(request) -> str:
+    """What ``request`` leaves in its conversation's slot, when it is not the
+    conversation as it stands: a re-roll set aside (``aside``), or a question with a
+    prefilled answer beside the conversation. ``""`` for a reply."""
+    import mc_llm_slot_cache
+
+    if getattr(request, "aside", False):
+        return mc_llm_slot_cache.ASIDE
+    if request.prefilled and not request.start_with:
+        return mc_llm_slot_cache.STIRRED
+    return ""
+
+
 def _stepped_aside(began: float) -> bool:
     try:
         import mc_wangp
@@ -1110,6 +1128,12 @@ def _conversation(request: ChatRequest, cancel: Cancellation, retried: bool = Fa
             # Asked only of a prefilled reply, so a client from before the
             # keyword is called exactly as it always was.
             unsaved = {"save": False} if request.prefilled or not request.saved else {}
+            # What it leaves in its slot (mc_llm_slot_cache.Server.note), asked only of a
+            # request beside the conversation, so a client from before the keyword is
+            # called as it always was for a reply.
+            leaves = _leaves(request)
+            if leaves and _takes(saving, "cache"):
+                unsaved["cache"] = leaves
 
             def work(on_text):
                 return saving(request.conversation, request.messages, request.max_tokens,

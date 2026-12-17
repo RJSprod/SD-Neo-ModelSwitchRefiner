@@ -4851,3 +4851,23 @@ reply. `token` is reserved (`RESERVED` in both modules), a tool in the @ history
 (`TOOL_WORDS`), and a row of the room's @ list (`tokenMatches`).
 
 Tests: `tests/test_plus_tokens.py`, `tests/test_plus_tokens_page.py` (Chromium).
+
+
+## 78. Again and Re-roll prompt run the bar's Count; a re-roll keeps the conversation (2026-12-17)
+
+"Please consider I can set reroll at a batch level ... if I have reroll set to a number
+at the batch count level and I choose to press again, then that should reroll the number
+of rerolls. So I should be able to get, like, if I have it set to 3, I get 3 rerolled
+images. All of these need to be considered for how the cache is saved so that I can get
+maximum speed and less latency."
+
+- A press of **Again** or **Re-roll prompt** on a card runs the bar's Count of the thread
+  pressed in: that many runs on the card, Again's first keeping its prompt and the rest
+  re-rolled, every run of Re-roll prompt re-rolled (`mc_plus_jobs.again`,
+  `_thread_count`). A reply's Count stays replies (§73).
+- Every re-roll is sent to the conversation's own slot once its state is held in RAM,
+  and the slot is given back after it rather than read again; a Count of re-rolls holds
+  it once (docs/07 §81, `mc_llm_reroll_backup`).
+
+Tests: `tests/test_plus_reroll_count.py`, `tests/test_llm_reroll_backup.py`.
+

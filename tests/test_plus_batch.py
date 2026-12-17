@@ -142,10 +142,12 @@ class TestAJobRecordsIt:
             jobs._end_locked(job(first), jobs.DONE)
         mc_plus.set_state(conversation.key, batch_size=10, batch_count=10)
         fresh = jobs.again(first)
-        # One run at the bar's size: the Count is replies to your message since
-        # 2026-12-17, never runs of one call.
+        # A run at the bar's size, and the bar's Count of them on the card, each after
+        # the first re-rolled (2026-12-17: "if I have it set to 3, I get 3 rerolled
+        # images"); a reply's Count is replies to your message.
         assert fresh["batch"] == {"size": 10, "count": 1}
-        assert not [one for one in jobs._jobs.values() if one.get("count_of") == fresh["id"]]
+        runs = [one for one in jobs._jobs.values() if one.get("count_of") == fresh["id"]]
+        assert len(runs) == 9 and all(one["reroll"] for one in runs)
         # The run it is again of keeps what it ran with.
         assert job(first)["batch"] == {"size": 1, "count": 1}
 

@@ -5996,6 +5996,34 @@ the conversation is read again in the background, and every status line says
 *Bringing the conversation back after the re-roll…* with how far. A message sent
 meanwhile waits for it, and says so ([docs/28 §24](docs/28-conversation-plus.md)).
 
+**A re-roll keeps the conversation in RAM** (2026-12-17: "should we revisit this idea
+of having a separate cache? like a backup cache ... I'm okay with reroll pushing a save
+of the cache to my system RAM, and it should not compete with any other of my cached LLM
+RAM"). Reading the conversation again after a re-roll -- every message after the call,
+every picture in them encoded again -- was the slow part. Before a re-roll, the slot
+llama-server holds the conversation in is now saved with its own slot save and the bytes
+kept in this process's memory; the re-roll is sent to that slot; after it the bytes are
+handed back and llama-server restores the slot from them, which is a copy, seconds where
+the reading was most of a minute. *Bringing the conversation back after the re-roll…*
+still says it, and a message still waits for it. A Count of re-rolls saves once and gives
+back after each; a message, reply or cache update in between makes the copy stale and the
+next re-roll saves afresh. The copies are a container of their own: at most a sixth of
+the machine's RAM, never leaving less than 4 GB free, the conversation used least recently
+let go first, counted against neither llama-server's `--cache-ram` nor the saved prompt
+caches on disk. llama-server hands a slot over only as a file, so one is written in the
+saved caches' folder for the moment of each hand-over and removed at once (`.reroll`,
+never counted as a saved cache). It needs Setup's **Saved prompt caches** (on by
+default) and a server started with it; without it, without room, or when llama-server
+refuses, the conversation is read again after the re-roll, as before
+([docs/07 §81](docs/07-llm-studio.md)).
+
+**Again and Re-roll prompt run the bar's Count** (2026-12-17: "if I have it set to 3, I
+get 3 rerolled images"). A reply's Count is replies to your message; a press on a card
+is that many runs of its call on the card, at the bar's Batch size: **Again**'s first run
+keeps its prompt and each after it re-rolls, every run of **Re-roll prompt** re-rolls. A
+fixed prompt runs once. The Count is the thread's whose card was pressed, a branch's in a
+branch.
+
 **How far it has got.** A Forge macro's card shows Forge's progress and its live
 preview. A WanGP macro's card shows WanGP's, while WanGP makes the video: *Step 12
 of 30 · Denoising · 40% · 0:42, about 1:03 left*, over a bar that fills, or moves

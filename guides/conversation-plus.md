@@ -218,6 +218,8 @@ Each macro that runs is a card under the reply.
 - **Progress:** Forge shows its progress and a live preview. WanGP shows the
   step, what it is doing and the time.
 - **Cancel** stops a run. **Again** runs it once more on the same card.
+- With **Count** above 1 on the bar, **Again** and **Re-roll prompt** make that
+  many runs on the card. After the first, each run gets a new prompt.
 - An edit's **Again** and **Re-roll prompt** edit the picture your message gave it,
   never a picture made since.
 - Pictures and videos on a card have no names under them. Point at one to see
@@ -560,9 +562,11 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - *Taking the whole card back from WanGP: reading the conversation into it…*:
   WanGP is done. The model has the whole card again.
 - *Re-rolling its prompt…*, on a card: a new prompt is being written.
-- *Bringing the conversation back after the re-roll…*: the chat's memory is being
-  read again. A message you send meanwhile waits: *Waiting for the conversation to
-  come back after the re-roll…*.
+- *Bringing the conversation back after the re-roll…*: the chat's memory is
+  being put back. It was kept in RAM through the re-roll, so this takes seconds.
+  Without room for it, the memory is read again instead. A message you send
+  meanwhile waits: *Waiting for the conversation to come back after the
+  re-roll…*.
 - *Describing the video…*: the model is writing down what it saw.
 - *Waiting for the cache update…*: the chat's memory is being brought up to date
   first.

@@ -8914,3 +8914,67 @@ hold more, and `ops.regrow` reads the last conversation into a server started fo
 WanGP: reading the conversation into it…*).
 
 Tests: `tests/test_wangp_full_shared.py`; Mini Paint's `tests/test_wangp_starts.py`.
+
+
+## 81. A re-roll keeps the conversation's slot in RAM (17 December 2026)
+
+The user, after round 137's re-rolls: "I'm starting to think that reroll takes too long.
+especially when I have image data in the cache that's being re-rolled. should we revisit
+this idea of having a separate cache? like a backup cache"; then, "I'm okay with reroll
+pushing a save of the cache to my system RAM, and it should not compete with any other of
+my cached LLM RAM. It's a whole new container per se."
+
+### 81.1 Why it was slow
+
+A re-rolled prompt (`mc_plus_jobs._reroll`) is the thread up to the call, sharing the
+conversation's front, so llama-server writes it into the conversation's own slot: the
+front kept, everything after the call dropped. The update after it (`RESTORE`) read the
+rest again -- every message after the call, every picture encoded again, and on a hybrid
+model (Qwen4) from the checkpoint before the cut. llama-server's `--cache-ram`
+(`mc_llm_prompt_ram`, §74) never helps: it saves a slot's state only when a request would
+lose most of it, and a re-roll shares the front. A second slot was weighed and not built:
+the re-roll would read the whole front in it.
+
+### 81.2 What it does
+
+- **Whose each slot is.** `mc_llm_slot_cache.Server` counts every conversation request
+  that uses a slot (`note`): `KEPT` -- a reply or a cache update, which leaves the slot
+  holding the conversation as it stands; `STIRRED` -- a prefilled question beside it
+  (the refine pass, the check); `ASIDE` -- a re-roll. A request stopped before the slot
+  is known stirs the conversation's. `clean_slot` answers the slot holding the
+  conversation untouched since; a disk restore counts as `KEPT`.
+- **Kept.** `ChatRequest.aside` (set by `_reroll`, through `_set_aside`) reaches
+  `stream_conversation` as `cache=ASIDE` (`mc_llm_sessions._leaves`, asked only of a
+  client that takes the word). There `mc_llm_reroll_backup.keep` saves the clean slot
+  with llama-server's slot save (`.reroll`, in the saved caches' folder), reads the
+  bytes into its container, removes the file, and the re-roll is pinned to that slot
+  (`id_slot`).
+- **Given back.** `_reroll` asks `ops.rewarm(..., restore=True)`, which schedules the
+  cache update with `restore`: once its turn comes (`_Gpu`), `_given_back` writes the
+  bytes back, `POST /slots/N?action=restore`, removes the file and marks the slot clean
+  again (`restored_to`). Not given back -- no backup still good, a refusal -- it reads
+  the conversation again as before. A message waits for it rather than taking its
+  place (`holds`); another re-roll's while it waits is the same giving back, and any
+  other change comes after it (`again`).
+- **Stale.** A backup is good while the conversation's last `KEPT` turn is the one it
+  was saved at and the server is the one it was saved on; a Count of re-rolls saves once.
+- **Its room.** `SHARE` (a sixth) of total RAM, `RAM_LEFT` (4 GB) always free, the
+  least recently used let go first (`_make_room`), and the drive's own 2 GB for the
+  moment of the file. A stopped server's backups are let go (`_let_go_of_backups` in the
+  runtime), and a start sweeps `.reroll` files a stopped process left.
+
+Correctness never rests on it: llama-server keeps a slot's tokens with its state and
+resumes only as far as they match, so a backup that does not hold what the next prompt
+has is a slower start, never a wrong word.
+
+### 81.3 The Count on a card
+
+`mc_plus_jobs.again` reads the bar's Count of the thread pressed in (`_thread_count`;
+`mc_plus.batch_for` answers a count of 1 since §73 of docs/28): Again's runs after the
+first and every run of Re-roll prompt are `_count_run`s, each re-rolled when its turn
+comes. A fixed prompt runs once.
+
+Tests: `tests/test_llm_reroll_backup.py` (a stand-in llama-server that keeps what each
+slot holds), `tests/test_plus_reroll_count.py`; `tests/test_plus_batch.py`'s Again
+translated to the Count's runs.
+
