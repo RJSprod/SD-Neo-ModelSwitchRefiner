@@ -4958,15 +4958,14 @@
             // want to be able to get lots more results to choose from quickly ... for forge
             // image only, up to a 10 x 10").
             const batchNode = make(doc, "span", "batch");
-            batchNode.title = "How many pictures a Forge macro makes in this thread: Batch size, made "
-                + "together (more VRAM), times Batch count, made one after another. Where the model "
-                + "writes the prompt, each run after the first re-rolls it. A WanGP macro makes one "
-                + "video a run: its Batch size is always 1, and Batch count makes more.";
+            batchNode.title = "Batch size: the pictures each Forge call makes together (more VRAM); a "
+                + "WanGP call makes one video. Count: how many replies to each message of yours, each "
+                + "written fresh, with calls of its own; swipe a reply to see the others.";
             batchNode.appendChild(make(doc, "span", "", "Batch"));
             const batchSize = batchSelect(doc, "Batch size: pictures made together (a WanGP macro "
                 + "makes one video a run)");
-            const batchCount = batchSelect(doc, "Batch count: runs made one after another, on one "
-                + "card; each after the first re-rolls the prompt the model wrote");
+            const batchCount = batchSelect(doc, "Count: replies to each message of yours, each "
+                + "written fresh from your message, with calls of its own");
             batchNode.appendChild(batchSize);
             batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
             batchNode.appendChild(batchCount);

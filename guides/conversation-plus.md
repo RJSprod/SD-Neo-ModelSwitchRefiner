@@ -177,15 +177,27 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - **BBox:** Krea 2 and MOSS-Image macros get a layout. The model gives each
   person, thing or word in the picture a box, and the picture follows it.
   MOSS-Image does this for new pictures only.
-- **Batch** (size × count): how many pictures each Forge macro makes, up to
-  10 × 10. WanGP makes one video a run, so its size is always 1 and its card
-  says so; its count makes more videos.
-- A count above 1 makes that many runs, all on one card. The first uses the
-  model's prompt. Each one after it writes a new prompt. The card shows them all
-  in one row.
-- A macro with a fixed prompt makes its whole count at once.
+- **Batch** (size × count): the size is how many pictures each Forge call
+  makes together, up to 10. WanGP makes one video a call, so its size is
+  always 1 and its card says so.
+- The count is how many replies you get to each message, up to 10. Each reply
+  is written fresh from your message and never sees the others, so you get
+  variety. Each runs its own calls.
+- Swipe a reply sideways, or press ‹ ›, to see the others. Reply to any of
+  them, and the conversation goes on from that one in a branch of its own. The
+  swipe moves between the branches in the same view.
 - The **Last:** line, over the box you write in, shows the newest picture or
   video's size, shape, seed and macro.
+
+## The strip
+
+- **▦**, beside the box you write in, shows or hides the strip over the box.
+  It holds every picture and video of this conversation and its branches.
+- Flick it sideways. A small number marks each of your messages; point at it
+  to read the message.
+- Tap one to see it full screen, and move through all of them. **Go to
+  message** takes you to the reply that made it.
+- Hold one, or right click it, to attach it to your message.
 
 ## The @ list
 
@@ -360,7 +372,7 @@ manager, to add, see and change them.
   `@wildcard.kangles.after` puts one at the end. The model doesn't write these.
 - With **BBox** off, each picture gets a line of its own. With **BBox** on, one
   line goes into the layout's description for the whole run.
-- **Re-roll prompt**, and each run of a count after the first, picks new lines.
+- **Re-roll prompt**, and each reply of a count, picks new lines.
   **Again** keeps the lines it had.
 - A wildcard with no lines stops your message, and says which one.
 
@@ -527,6 +539,11 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 
 - *Checking whether to make something…*: the model is asked once more whether you
   wanted a picture or a video.
+- *WanGP needed the card: writing the reply again in shared mode…*: WanGP
+  started a video while a reply was being written. The model makes room on the
+  card at once and writes the reply again, from the start, with the same seed.
+- *Taking the whole card back from WanGP: reading the conversation into it…*:
+  WanGP is done. The model has the whole card again.
 - *Re-rolling its prompt…*, on a card: a new prompt is being written.
 - *Bringing the conversation back after the re-roll…*: the chat's memory is being
   read again. A message you send meanwhile waits: *Waiting for the conversation to

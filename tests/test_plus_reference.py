@@ -129,8 +129,10 @@ def test_it_stays_within_its_words():
     is sent and ``@deepvision``, the same day; 21,400 until round 134 added the room's top
     bar and ``.layout``'s layout kept in the note, the same day; 21,600 until round 135
     added the @ list's history and a layout made into a picture, the same day; 21,800 until
-    round 136 added Qwen-Image 2.1 macros, 2026-12-16.)"""
-    assert len(text().split()) <= 22_000
+    round 136 added Qwen-Image 2.1 macros, 2026-12-16; 22,000 until round 137 added the
+    Count as replies, the swipe between them and their branches, the strip and the two
+    lines of the language model's Full and Shared sizes, 2026-12-17.)"""
+    assert len(text().split()) <= 22_400
 
 
 def test_it_names_nothing_of_the_code():
@@ -247,7 +249,7 @@ def prose():
          f"{_n(mc_plus_jobs.REFINE_TOKENS)} tokens", True),
         (f"At most {_n(mc_plus_jobs.MAX_KEPT)} jobs are kept", True),
         (f"two lists from 1 to {mc_plus.MAX_BATCH}", True),
-        (f"Up to {mc_plus.MAX_BATCH} × {mc_plus.MAX_BATCH}", True),
+        (f"**Batch** has two lists from 1 to {mc_plus.MAX_BATCH}", True),
         (f"At most {mc_plus_layout.MAX_ITEMS} boxes are kept. A description is kept up to "
          f"{_n(mc_plus_layout.CAPTION)} characters", True),
         (f"from 0 to {mc_plus_layout.SCALE}", True),
