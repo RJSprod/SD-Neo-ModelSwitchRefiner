@@ -516,6 +516,19 @@ def _payload(raw, action: str) -> dict:
                                             required=action == STOP)
     if "voice" in raw:
         found["voice"] = bool(raw.get("voice"))
+    if "version" in raw and action == BRANCH:
+        # A branch that keeps one version of the message it ends on (Conversation+'s swipe).
+        version = raw.get("version")
+        if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+            raise Refused(INVALID_INPUT, "version must be a version's place.")
+        found["version"] = version
+    if "count_left" in raw:
+        # Conversation+'s Count: how many more replies to your message after this one,
+        # carried by a count's own reply (mc_llm_conversation_ops._count_left).
+        count = raw.get("count_left")
+        if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 99:
+            raise Refused(INVALID_INPUT, "count_left must be a count.")
+        found["count_left"] = count
     if "settings" in raw:
         found["settings"] = _settings(raw.get("settings"))
     if "media" in raw:
@@ -1427,8 +1440,13 @@ def _branch(envelope: Envelope) -> dict:
     store = chats()
     key = envelope.conversation
     index = envelope.target_index
+    # One version of the message it ends on (Conversation+'s swipe, 2026-12-17): a
+    # count's reply you go on from, kept alone in the branch.
+    version = (envelope.payload or {}).get("version")
+    version = version if isinstance(version, int) and not isinstance(version, bool) else None
     committed = _branch_from(store, key, envelope.expected_revision, index,
-                             envelope.operation_id, envelope.issued_at, envelope.digest())
+                             envelope.operation_id, envelope.issued_at, envelope.digest(),
+                             version=version)
     branched = committed.conversation
     made = Key(character=branched.character, thread_id=branched.identifier)
     publish(THREAD_CREATED, made, revision=committed.revision)
@@ -1448,7 +1466,8 @@ def _drawn_for(text) -> list:
 
 
 def _branch_from(store, key: Key, expected, index: int, operation_id: str,
-                 issued_at: str, digest: str, edit: str | None = None, loras=None):
+                 issued_at: str, digest: str, edit: str | None = None, loras=None,
+                 version: int | None = None):
     """The shared half of every branching action. Returns the new conversation.
 
     Used by Branch from here, by mid-thread Regenerate, by Continue on an
@@ -1499,6 +1518,11 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
             mc_plus.carry_replies(source, copy)
         except Exception:
             logger.debug("Model Chain: a branch's cards were not carried", exc_info=True)
+        if version is not None and copy.messages:
+            ending = copy.messages[-1]
+            if 0 <= version < len(ending.versions):
+                ending.versions = [ending.versions[version]]
+                ending.active = 0
         if edit is not None and copy.messages:
             edited = copy.messages[-1]
             edited.versions = [edit]
@@ -1530,6 +1554,10 @@ def _branch_from(store, key: Key, expected, index: int, operation_id: str,
         import mc_plus
 
         mc_plus.carry(key, made)
+        # Where it came from, for Conversation+'s family of threads drawn as one
+        # conversation (mc_plus.forks).
+        mc_plus.note_branch(key, made, index - 1 if version is not None or edit is not None
+                            else index)
     except Exception:
         logger.debug("Model Chain: could not carry a Conversation+ thread's state into its "
                      "branch", exc_info=True)
@@ -1590,10 +1618,47 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
                 "batch_size": settings["batch_size"], "batch_count": settings["batch_count"],
                 "bbox": settings["bbox"],
                 "jobs": {job["id"]: job for job in mc_plus_jobs.for_ids(ids)},
-                "busy": mc_plus_jobs.busy(key)}
+                "busy": mc_plus_jobs.busy(key),
+                "forks": _forks_of(key, conversation)}
     except Exception:
         logger.debug("Model Chain: could not read a thread's Conversation+ state", exc_info=True)
         return {"on": False}
+
+
+def _forks_of(key: Key, conversation) -> dict:
+    """Where a Conversation+ thread's family parts from it, for its swipe (mc_plus.forks):
+    ``{index: {"versions": {version: thread}, "others": [thread]}}`` -- at the message
+    ``index``, the thread that goes on from each of this message's versions, and those
+    that part with words of their own. Never raises."""
+    try:
+        import mc_plus
+
+        parted = mc_plus.forks(key)
+    except Exception:
+        return {}
+    shown = {}
+    for index, threads in parted.items():
+        if not 0 <= index < len(conversation.messages):
+            continue
+        mine = {mc_plus.digest(text): version
+                for version, text in enumerate(conversation.messages[index].versions)}
+        versions, others = {}, []
+        for thread_id in threads:
+            try:
+                other, _ = store_module.read(chats(), Key(character=key.character,
+                                                          thread_id=thread_id))
+            except Exception:
+                continue
+            if other.damaged or index >= len(other.messages):
+                continue
+            version = mine.get(mc_plus.digest(other.messages[index].text))
+            if version is not None and str(version) not in versions:
+                versions[str(version)] = thread_id
+            else:
+                others.append(thread_id)
+        if versions or others:
+            shown[str(index)] = {"versions": versions, "others": others}
+    return shown
 
 
 def _stop(envelope: Envelope) -> dict:
