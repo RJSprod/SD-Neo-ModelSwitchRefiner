@@ -4865,9 +4865,11 @@ maximum speed and less latency."
   pressed in: that many runs on the card, Again's first keeping its prompt and the rest
   re-rolled, every run of Re-roll prompt re-rolled (`mc_plus_jobs.again`,
   `_thread_count`). A reply's Count stays replies (§73).
-- Every re-roll is sent to the conversation's own slot once its state is held in RAM,
-  and the slot is given back after it rather than read again; a Count of re-rolls holds
-  it once (docs/07 §81, `mc_llm_reroll_backup`).
+- Every re-roll is sent to the conversation's own slot once its state is kept, and the
+  slot is given back after it rather than read again; a Count of re-rolls keeps it once
+  (docs/07 §81, `mc_llm_reroll_backup`). Since round 141 it is kept as a file on the RAM
+  disk the conversation caches are kept on, and only with one (docs/07 §82): with
+  Conversation caches off, a re-roll reads the conversation again after it.
 
 Tests: `tests/test_plus_reroll_count.py`, `tests/test_llm_reroll_backup.py`.
 

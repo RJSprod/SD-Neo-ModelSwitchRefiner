@@ -2641,3 +2641,27 @@ def _nothing_written_to_the_host_data_directory():
         pytest.fail("wrote into the host's data directory, shared by every test and every "
                     "run: " + ", ".join(str(base / name) for name in changed)
                     + " -- use voice_root or tmp_path", pytrace=False)
+
+
+def keep_caches_on_ram_disk(host, monkeypatch, folder):
+    """Conversation caches on, kept in ``folder``, which is taken as a RAM disk.
+
+    Since 2026-12-17 a slot file is written only into a folder on a RAM disk the
+    user chose (``mc_llm_slot_cache.directory``), and nothing is kept while the
+    switch is off, its default. A test of saving says where its RAM disk is.
+    """
+    import mc_llm_slot_cache
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    host.shared.opts.set(mc_llm_slot_cache.OPT_SAVE, True)
+    host.shared.opts.set(mc_llm_slot_cache.OPT_FOLDER, str(folder))
+    mc_llm_slot_cache.forget_kinds()
+    monkeypatch.setattr(mc_llm_slot_cache, "drive_kind", lambda path: "ram")
+    return folder
+
+
+@pytest.fixture
+def ram_disk(tmp_path, monkeypatch, host):
+    """A folder taken as a RAM disk, with conversation caches kept in it."""
+    return keep_caches_on_ram_disk(host, monkeypatch, tmp_path / "ram-disk" / "llm-slots")

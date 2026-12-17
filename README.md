@@ -3420,7 +3420,9 @@ saved there before carries over. Top to bottom, with two columns beside them:
 - **Context** -- the model's **Required context** ([Context, and what it
   costs](#context-and-what-it-costs)) and what it costs, **Warm caches** (*One
   at 1M, plus a small one* for a required context of 131,072 or more), and
-  **Saved prompt caches** with the disk space they may take.
+  **Conversation caches** -- *Off*, or *RAM disk* with the folder on it and the
+  space they may take ([A conversation's cache across a
+  restart](#a-conversations-cache-across-a-restart)).
 - **Prompt writers** -- the Neutralizer, Creative and Spatial roles, each on
   LLM Studio's model or on a model and device of its own, and the two choices
   about servers ([More than one llama-server](#more-than-one-llama-server-the-two-settings)).
@@ -3649,7 +3651,8 @@ preselected wherever a download asks where.
 
 Hidden folders of the extension's own inside a model folder -- `.downloads`,
 `.moving`, `.shared` (the one copy of a table several weights share) and
-`.prompt-caches` (the saved conversation caches, see
+`.prompt-caches` (where earlier builds saved conversation caches; every start now
+removes what is left there, see
 [A conversation's cache across a restart](#a-conversations-cache-across-a-restart))
 -- are never listed as models, counted or moved.
 
@@ -5997,25 +6000,23 @@ the conversation is read again in the background, and every status line says
 meanwhile waits for it, and says so ([docs/28 §24](docs/28-conversation-plus.md)).
 
 **A re-roll keeps the conversation in RAM** (2026-12-17: "should we revisit this idea
-of having a separate cache? like a backup cache ... I'm okay with reroll pushing a save
-of the cache to my system RAM, and it should not compete with any other of my cached LLM
-RAM"). Reading the conversation again after a re-roll -- every message after the call,
-every picture in them encoded again -- was the slow part. Before a re-roll, the slot
-llama-server holds the conversation in is now saved with its own slot save and the bytes
-kept in this process's memory; the re-roll is sent to that slot; after it the bytes are
-handed back and llama-server restores the slot from them, which is a copy, seconds where
-the reading was most of a minute. *Bringing the conversation back after the re-roll…*
-still says it, and a message still waits for it. A Count of re-rolls saves once and gives
-back after each; a message, reply or cache update in between makes the copy stale and the
-next re-roll saves afresh. The copies are a container of their own: at most a sixth of
-the machine's RAM, never leaving less than 4 GB free, the conversation used least recently
-let go first, counted against neither llama-server's `--cache-ram` nor the saved prompt
-caches on disk. llama-server hands a slot over only as a file, so one is written in the
-saved caches' folder for the moment of each hand-over and removed at once (`.reroll`,
-never counted as a saved cache). It needs Setup's **Saved prompt caches** (on by
-default) and a server started with it; without it, without room, or when llama-server
-refuses, the conversation is read again after the re-roll, as before
-([docs/07 §81](docs/07-llm-studio.md)).
+of having a separate cache? like a backup cache"). Reading the conversation again after
+a re-roll -- every message after the call, every picture in them encoded again -- was the
+slow part. Before a re-roll, the slot llama-server holds the conversation in is now saved
+with its own slot save, as a file on the RAM disk the conversation caches are kept on;
+the re-roll is sent to that slot; after it llama-server restores the slot from that file,
+which is a copy, seconds where the reading was most of a minute. *Bringing the
+conversation back after the re-roll…* still says it, and a message still waits for it. A
+Count of re-rolls saves once and gives back after each; a message, reply or cache update
+in between makes the copy stale and the next re-roll saves afresh. The copies share the
+space Setup gives the conversation caches -- the saved caches make room for them -- and
+the conversation used least recently goes first. It needs **Conversation caches** set to
+*RAM disk* with a RAM disk folder: with caches *Off* nothing is written anywhere, and a
+re-roll reads the conversation again after it, as before -- as it does without room, or
+when llama-server refuses ([docs/07 §81, §82](docs/07-llm-studio.md)). (The first build,
+the same day, kept the bytes in this process and wrote the file into the saved caches'
+folder on the models drive for a moment; the user asked that nothing of it touch the
+SSD.)
 
 **Again and Re-roll prompt run the bar's Count** (2026-12-17: "if I have it set to 3, I
 get 3 rerolled images"). A reply's Count is replies to your message; a press on a card
@@ -8032,14 +8033,28 @@ the whole conversation again — from one user's logs, four to six thousand toke
 at 25 to 90 a second on the Intel GPU, one to four minutes before the first word,
 on top of the model load.
 
-The conversation's cache is kept on disk:
+**Kept on a RAM disk, or nowhere** (2026-12-17: "rebuild our cache handling so that
+it never writes to SSD. There should be a toggle to decide whether or not I want to
+save that cache inside of my RAM folder or not at all"). Setup's **Conversation
+caches** is *Off* by default: llama-server is then started with no folder for slot
+files and writes none, on any drive. *RAM disk* keeps them in **RAM disk folder**, a
+folder on a RAM disk you made (AIM Toolkit's, say). A folder on the drive Windows
+runs from, or on a drive Windows reports as an SSD, a hard drive, a USB drive or a
+file-backed virtual disk, is refused and not saved; a network folder or a relative
+path is too. Windows cannot always say that a drive is RAM, so a drive it says
+nothing about is taken at your word. A RAM disk that is not there when the model
+loads -- not made yet after a reboot -- leaves that start keeping nothing, and never
+falls back to a drive. Every start, and the first start of the page, removes the
+cache files earlier builds kept on a drive -- `.prompt-caches` in each models folder
+and `prompt_caches` in the LLM data folder. The line under the setting says where
+caches are kept and how much they take, or why nowhere. A RAM disk is emptied at a
+reboot of the computer, so the first reply after one reads the conversation again; a
+WebUI restart keeps them.
+
+With caches on the RAM disk:
 
 - **Saved after every completed reply**, by llama-server itself
-  (`--slot-save-path`), into a folder of their own in the **default models
-  folder**, `.prompt-caches` — on the drive you chose for models — or into
-  `prompt_caches` under the LLM data root until a default has been chosen
-  (*Model folders*, in Setup). A start that saves removes the caches kept in any
-  other of those folders, because no server reads them again. The reply
+  (`--slot-save-path`), into the RAM disk folder. The reply
   asks llama-server which of its warm caches answered, so the right one is saved
   when several roles share the server. A stopped reply is not saved. A reply
   written with the thread's emotion is not saved either — its cache holds the
@@ -8074,10 +8089,10 @@ model:
   have been without saving, and the console says where it parted from the saved
   one.
 
-It costs disk, not memory. **Disk space for them (GB)** caps the folder (4 GB by
-default) and removes the least recently used first; 0, or **Saved prompt
-caches** *Off*, saves nothing. Both are in Setup's **Context** section. The console
-says each step:
+It costs the RAM disk's room. **RAM disk space for them (GB)** caps the folder (4 GB
+by default), counting a re-roll's backups too, and removes the least recently used
+first; 0, or **Conversation caches** *Off*, keeps nothing. All three are in Setup's
+**Context** section. The console says each step:
 
 ```
 Model Chain: saved this conversation's prompt cache — 4,861 tokens, 212 MB in 0.3s
@@ -8090,10 +8105,10 @@ key/value cache: tens of megabytes for a short conversation, about 15 GB for
 Qwen4 at a million tokens. Before each save it is weighed — llama-server's own
 count of the slot's tokens, times what one token of the model's cache weighs at
 its cache types, with a hybrid model's recurrent state and the checkpoints
-llama.cpp appends to it — and made only when its drive keeps **2 GB free** after
+llama.cpp appends to it — and made only when the RAM disk keeps **2 GB free** after
 it. The conversation's previous file counts as room (llama-server writes over
 it), and so do the caches the budget would remove once the new one is written,
-which now go *before* the write rather than after it: a drive never holds one
+which now go *before* the write rather than after it: the RAM disk never holds one
 conversation's million-token cache and the next one's at once. The newest cache
 is still kept whatever it weighs, which is what lets a long conversation come
 back after a restart. A save that does not fit removes nothing, and says so:
@@ -8103,6 +8118,10 @@ Model Chain: this conversation's prompt cache was not saved: it takes about 14.6
              and the drive it is kept on has 9.3 GB free, and a save leaves 2 GB
              there. Its next start reads the conversation in full
 ```
+
+So make the RAM disk a few gigabytes larger than the space you give the caches. A
+million-token Qwen4 conversation's cache, about 15 GB, needs a RAM disk of about 20
+GB and that much space given; a shorter conversation is a fraction of a gigabyte.
 
 The model still has to load: the first reply after a restart waits for
 llama-server to start, and then skips the re-read.

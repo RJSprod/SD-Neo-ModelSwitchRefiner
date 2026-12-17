@@ -1407,11 +1407,17 @@ class TestTheValues:
                 ("slots", mc_llm_runtime.OPT_LLM_SLOTS, "2", "2"),
                 ("window", mc_llm_runtime.OPT_FULL_WINDOW, mc_llm_runtime.FULL_WINDOW_NEVER,
                  mc_llm_runtime.FULL_WINDOW_NEVER),
-                ("saved", mc_llm_slot_cache.OPT_SAVE, "off", False),
                 ("every", mc_llm_vision.OPT_EVERY_PICTURE, "on", True),
                 ("marker", mc_llm_template.OPT_KEEP_MARKER, "drop", False)):
             assert _saved(built[name])(value) == "", name
             assert getattr(opts, option) == written, name
+        # Conversation caches answer with the line under them as well
+        # (tests/test_llm_ram_disk_caches.py).
+        for value, written in (("on", True), ("off", False)):
+            said, line = _saved(built["saved"])(value)
+            assert getattr(opts, mc_llm_slot_cache.OPT_SAVE) is written
+            assert 'data-ram-disk="off"' in line
+        assert said == ""
 
     def test_numbers_are_saved_as_numbers_and_never_below_nothing(self, built, host):
         import mc_llm_slot_cache
@@ -1423,9 +1429,9 @@ class TestTheValues:
             kinds = [kind for kind, _kwargs in built[name]._callbacks]
             assert kinds == ["input"], name
         save = _bindings(built["budget"])[0]["fn"]
-        assert save(12.5) == ""
+        assert save(12.5)[0] == ""
         assert getattr(opts, mc_llm_slot_cache.OPT_BUDGET_GB) == 12.5
-        assert "less than nothing" in save(-1)
+        assert "less than nothing" in save(-1)[0]
         assert getattr(opts, mc_llm_slot_cache.OPT_BUDGET_GB) == 12.5
         assert _bindings(built["kept_free"])[0]["fn"](2) == ""
         assert getattr(opts, mc_memory.OPT_VRAM_RESERVE) == 2.0

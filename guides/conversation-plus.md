@@ -563,8 +563,9 @@ alone: it saves a new macro of yours, and nothing goes to the model.
   WanGP is done. The model has the whole card again.
 - *Re-rolling its prompt…*, on a card: a new prompt is being written.
 - *Bringing the conversation back after the re-roll…*: the chat's memory is
-  being put back. It was kept in RAM through the re-roll, so this takes seconds.
-  Without room for it, the memory is read again instead. A message you send
+  being put back. It was kept on your RAM disk through the re-roll, so this
+  takes seconds. With Conversation caches off, or without room, the memory is
+  read again instead. A message you send
   meanwhile waits: *Waiting for the conversation to come back after the
   re-roll…*.
 - *Describing the video…*: the model is writing down what it saw.

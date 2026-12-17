@@ -1664,9 +1664,8 @@ class TestAStartThatCanSave:
         runtime._arm_flags([])
 
     def test_the_start_records_its_folder_and_the_client_can_save(self, placed, server,
-                                                                  tmp_path, monkeypatch):
-        import mc_llm_slot_cache
-
+                                                                  tmp_path, monkeypatch,
+                                                                  ram_disk):
         managed, started = server
         configure(monkeypatch, tmp_path, gpu_layers="all")
         set_free(monkeypatch, 20)
@@ -1675,13 +1674,13 @@ class TestAStartThatCanSave:
 
         saving = managed._saved_caches
         assert saving is not None
-        assert saving.folder == tmp_path / "data" / mc_llm_slot_cache.DIRNAME
+        assert saving.folder == ram_disk
         assert saving.base_url == "http://127.0.0.1:8080" and saving.api_key == "test"
         assert callable(getattr(made, "stream_conversation", None))
 
     def test_a_start_with_saving_off_hands_out_the_vendored_client(self, placed, server,
                                                                     tmp_path, monkeypatch,
-                                                                    host):
+                                                                    host, ram_disk):
         import mc_llm_slot_cache
         from prompt_master.inference.llama_client import LlamaClient
 
@@ -1695,7 +1694,8 @@ class TestAStartThatCanSave:
         assert managed._saved_caches is None
         assert type(made) is LlamaClient
 
-    def test_a_stopped_server_saves_nothing_more(self, placed, server, tmp_path, monkeypatch):
+    def test_a_stopped_server_saves_nothing_more(self, placed, server, tmp_path, monkeypatch,
+                                                 ram_disk):
         managed, started = server
         configure(monkeypatch, tmp_path, gpu_layers="all")
         set_free(monkeypatch, 20)

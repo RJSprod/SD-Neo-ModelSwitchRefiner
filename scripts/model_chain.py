@@ -610,15 +610,17 @@ _LLM_STORED = {
         "full cache on every device"
     ),
     mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(
-        True,
-        "Save each conversation's prompt cache to disk and read it back after a "
-        "restart",
+        False,
+        "Keep each conversation's cache on a RAM disk",
     ).info(
-        "After a restart, an Unload or a model change, the first reply then reads "
-        "only what is new instead of the whole conversation. Costs disk, not memory. "
-        "A sliding-window model is saved only with the full cache, and read back "
-        "only when the new prompt continues the saved one exactly"
+        "Off, nothing is kept on any drive. On, caches go only into the RAM disk "
+        "folder, and a re-roll keeps the conversation there while it runs. A "
+        "folder on an SSD or hard drive is refused"
     ),
+    mc_llm_slot_cache.OPT_FOLDER: shared.OptionInfo(
+        "",
+        "RAM disk folder for conversation caches",
+    ).info("A folder on a RAM disk, such as R:\\llm-slots"),
     mc_llm_template.OPT_KEEP_MARKER: shared.OptionInfo(
         True,
         "Keep Gemma's empty thought marker on its past replies",
@@ -630,9 +632,9 @@ _LLM_STORED = {
     ),
     mc_llm_slot_cache.OPT_BUDGET_GB: shared.OptionInfo(
         mc_llm_slot_cache.DEFAULT_BUDGET_GB,
-        "Disk space for saved prompt caches (GB)",
+        "RAM disk space for conversation caches (GB)",
         gr.Number,
-    ).info("The least recently used caches are removed beyond this. 0 saves nothing"),
+    ).info("The least recently used caches are removed beyond this. 0 keeps nothing"),
     mc_broker.OPT_MODE: shared.OptionInfo(
         mc_broker.MODE_HYBRID,
         "VRAM residency mode",
@@ -4549,6 +4551,16 @@ def _recover_llm_models() -> None:
     except Exception:
         logger.warning("Model Chain: what an interrupted model download or move left behind "
                        "could not be put right", exc_info=True)
+    # Conversation caches are kept only on a RAM disk since 2026-12-17: the
+    # files earlier builds kept on a drive go at the first start, not at the
+    # first model load.
+    try:
+        import mc_llm_slot_cache
+
+        mc_llm_slot_cache.sweep(mc_llm_slot_cache.directory())
+    except Exception:
+        logger.warning("Model Chain: the conversation caches earlier builds kept on a drive "
+                       "could not be removed", exc_info=True)
 
 
 def _on_cfg_denoiser(_params) -> None:

@@ -1,12 +1,14 @@
-"""A re-roll's backup: the conversation's cache held in RAM through a re-roll and given
-back after it (mc_llm_reroll_backup).
+"""A re-roll's backup: the conversation's cache kept on the RAM disk through a re-roll
+and given back after it (mc_llm_reroll_backup).
 
 2026-12-17: "I'm starting to think that reroll takes too long. especially when I have
 image data in the cache that's being re-rolled ... like a backup cache, such that
 whenever there is a re-roll, that it can return back to the original cache really
 quickly without having to rebuild it"; and "I'm okay with reroll pushing a save of the
 cache to my system RAM, and it should not compete with any other of my cached LLM RAM.
-It's a whole new container per se."
+It's a whole new container per se." Then, the same day: "I don't want this to touch
+my SSD" -- so the backup is a file on the RAM disk the conversation caches are kept
+on, and nothing at all without one.
 
 A stand-in llama-server keeps what each slot holds -- the prompt last read into it --
 and writes and reads a slot as a file, as llama-server's slot save and restore do, so a
@@ -28,6 +30,7 @@ import mc_llm_reroll_backup as backup
 import mc_llm_sessions as sessions
 import mc_llm_slot_cache as cache
 from test_character_emotion import Client, Warm, real_update, request_for  # noqa: F401
+from conftest import keep_caches_on_ram_disk
 from test_llm_slot_cache import FakeLlamaServer, FakeResponse, a_server, rendered
 
 GB = 1024 ** 3
@@ -45,6 +48,8 @@ class Holding(FakeLlamaServer):
         self.state: dict[int, str] = {}
         self.pad = 0
         self.files_while_saving: list[bool] = []
+        self.partial = False
+        """Leave part of a file behind when a save is refused, as a write cut short does."""
 
     def chat(self, body):
         slot = body.get("id_slot", -1)
@@ -57,7 +62,7 @@ class Holding(FakeLlamaServer):
         if method == "POST" and path.startswith("/slots/"):
             slot = int(path[len("/slots/"):].split("?")[0])
             target = self.folder / body["filename"]
-            if path.endswith("action=save") and self.save_status == 200:
+            if path.endswith("action=save") and (self.save_status == 200 or self.partial):
                 target.write_bytes(self.state.get(slot, "").encode() + b"\0" * self.pad)
             if path.endswith("action=restore") and self.restore_status == 200:
                 if not target.is_file():
@@ -71,9 +76,7 @@ class Holding(FakeLlamaServer):
 def folder(tmp_path, monkeypatch, host):
     monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path)
     monkeypatch.setattr(cache, "free_bytes", lambda where: 1024 * GB)
-    made = tmp_path / cache.DIRNAME
-    made.mkdir()
-    return made
+    return keep_caches_on_ram_disk(host, monkeypatch, tmp_path / "ram-disk")
 
 
 @pytest.fixture
@@ -104,13 +107,10 @@ def llama(folder, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def ram(monkeypatch):
-    """A machine of 96 GB with 60 GB free, and no backup left from another test."""
+def fresh():
+    """No backup left from another test."""
     backup.reset()
-    room = {"total": 96 * GB, "free": 60 * GB}
-    monkeypatch.setattr(backup, "total_ram", lambda: room["total"])
-    monkeypatch.setattr(backup, "free_ram", lambda: room["free"])
-    yield room
+    yield
     backup.reset()
 
 
@@ -153,8 +153,9 @@ class TestHeldThroughAReroll:
         assert llama.chats()[-1]["id_slot"] == 3
         assert backup.held()["conversations"] == 1
         assert backup.held_bytes() == len(held.encode())
-        # The hand-over file is gone at once: the drive keeps nothing of it.
-        assert reroll_files(folder) == []
+        # The backup is a file on the RAM disk, and only there.
+        assert len(reroll_files(folder)) == 1
+        assert list(folder.parent.parent.glob(f"*{backup.SUFFIX}")) == []
 
     def test_given_back_the_slot_holds_the_conversation_again(self, client, llama, folder):
         talk(client, ADA, "the conversation")
@@ -166,7 +167,7 @@ class TestHeldThroughAReroll:
 
         assert llama.state[3] == held
         assert llama.posted("restore")[-1][0] == "http://127.0.0.1:58915/slots/3?action=restore"
-        assert reroll_files(folder) == []
+        assert len(reroll_files(folder)) == 1, "kept for the next re-roll of the count"
         assert client.saved_caches.clean_slot(ADA)[0] == 3
 
     def test_a_second_reroll_saves_nothing_more(self, client, llama):
@@ -271,25 +272,30 @@ class TestNothingHeldThatIsNotTheConversation:
         assert llama.chats()[-1]["id_slot"] == 0
 
 
-class TestItsOwnRoom:
-    def test_a_cache_larger_than_its_share_of_ram_is_not_held(self, client, llama, ram):
+class TestItsRoomOnTheRamDisk:
+    def test_a_cache_larger_than_the_space_given_is_not_kept(self, client, llama, host,
+                                                            monkeypatch):
         talk(client, ADA, "the conversation")
-        ram["total"] = 6 * MB
+        monkeypatch.setattr(cache.Server, "_expected", lambda self, slot: 2 * GB)
+        host.shared.opts.set(cache.OPT_BUDGET_GB, 1)
 
         talk(client, ADA, "the re-roll", cache.ASIDE)
 
         assert saves(llama) == []
 
-    def test_its_share_is_a_sixth_of_ram(self, ram):
-        assert backup.cap_bytes() == 16 * GB
+    def test_the_saved_caches_make_room_for_the_backups(self, folder):
+        """One space for both: what the backups take is taken off the saved caches'
+        budget, so the RAM disk holds no more than the user gave them."""
+        for name, age in (("a", 2), ("b", 1)):
+            path = folder / f"{name}-abc{cache.SUFFIX}"
+            path.write_bytes(b"\0" * MB)
+            stamp = time.time() - age
+            import os
+            os.utime(path, (stamp, stamp))
 
-    def test_it_never_leaves_ram_short(self, client, llama, ram):
-        talk(client, ADA, "the conversation")
-        ram["free"] = backup.RAM_LEFT
-
-        talk(client, ADA, "the re-roll", cache.ASIDE)
-
-        assert saves(llama) == []
+        assert cache.beyond_budget(folder, budget=2 * MB) == []
+        doomed = cache.beyond_budget(folder, budget=2 * MB, reserved=MB)
+        assert [path.name for path, _size in doomed] == [f"a-abc{cache.SUFFIX}"]
 
     def test_a_drive_too_full_to_hand_it_over(self, client, llama, monkeypatch):
         talk(client, ADA, "the conversation")
@@ -299,20 +305,22 @@ class TestItsOwnRoom:
 
         assert saves(llama) == []
 
-    def test_the_conversation_used_least_recently_goes_first(self, client, llama, ram,
-                                                            monkeypatch):
+    def test_the_conversation_used_least_recently_goes_first(self, client, llama, host,
+                                                            monkeypatch, folder):
         monkeypatch.setattr(cache.Server, "_expected", lambda self, slot: 0)
-        ram["total"] = 6 * 30 * MB
+        host.shared.opts.set(cache.OPT_BUDGET_GB, 30 * MB / GB)
         llama.pad = 20 * MB
         talk(client, ADA, "the conversation")
         talk(client, ADA, "the re-roll", cache.ASIDE)
         backup.put_back(client.saved_caches, ADA)
         llama.answering = 4
         talk(client, BO, "another conversation")
+        monkeypatch.setattr(cache.Server, "_expected", lambda self, slot: 20 * MB)
 
         talk(client, BO, "its re-roll", cache.ASIDE)
 
         assert backup.held()["conversations"] == 1
+        assert len(reroll_files(folder)) == 1, "the first one's file went with it"
         assert backup.put_back(client.saved_caches, BO) is True
         assert backup.put_back(client.saved_caches, ADA) is False
 
@@ -343,6 +351,27 @@ class TestWhenItCannotBeDone:
         assert "id_slot" not in llama.chats()[-1]
         assert backup.held()["conversations"] == 0
 
+    def test_a_save_cut_short_leaves_nothing_on_the_ram_disk(self, client, llama, folder):
+        talk(client, ADA, "the conversation")
+        llama.save_status, llama.partial = 500, True
+
+        talk(client, ADA, "the re-roll", cache.ASIDE)
+
+        assert reroll_files(folder) == []
+        assert backup.held()["conversations"] == 0
+
+    def test_a_backup_whose_file_is_gone_is_not_given_back(self, client, llama, folder):
+        """The RAM disk emptied under it -- a reboot of the disk, a user's delete."""
+        talk(client, ADA, "the conversation")
+        talk(client, ADA, "the re-roll", cache.ASIDE)
+        for path in folder.glob(f"*{backup.SUFFIX}"):
+            path.unlink()
+
+        assert backup.put_back(client.saved_caches, ADA) is False
+        assert backup.held()["conversations"] == 0
+        assert [body for _, body in llama.posted("restore")
+                if body["filename"].endswith(backup.SUFFIX)] == []
+
     def test_a_restore_refused_says_so_and_holds_nothing_more(self, client, llama, folder):
         talk(client, ADA, "the conversation")
         talk(client, ADA, "the re-roll", cache.ASIDE)
@@ -352,13 +381,14 @@ class TestWhenItCannotBeDone:
         assert backup.held()["conversations"] == 0
         assert reroll_files(folder) == []
 
-    def test_a_stopped_server_takes_its_backups_with_it(self, client, llama):
+    def test_a_stopped_server_takes_its_backups_with_it(self, client, llama, folder):
         talk(client, ADA, "the conversation")
         talk(client, ADA, "the re-roll", cache.ASIDE)
 
         backup.let_go(client.saved_caches)
 
         assert backup.held()["conversations"] == 0
+        assert reroll_files(folder) == []
 
     def test_another_server_never_takes_this_ones_backup(self, client, llama, folder):
         talk(client, ADA, "the conversation")
@@ -369,6 +399,7 @@ class TestWhenItCannotBeDone:
 
         assert backup.put_back(other, ADA) is False
         assert backup.held()["conversations"] == 0
+        assert reroll_files(folder) == []
 
     def test_the_runtime_lets_go_when_its_server_stops(self, monkeypatch):
         import mc_llm_runtime as runtime
@@ -506,7 +537,7 @@ class TestTheCacheUpdateGivesItBack:
         said = cache_update._update(lambda: built.append(1) or request_for(), update)
 
         assert given["asked"] == [(Backed.saved_caches, "Ada/one")]
-        assert said.startswith("the conversation's cache was given back from RAM")
+        assert said.startswith("the conversation's cache was given back from the RAM disk")
         assert built == [] and client.streamed == []
 
     def test_not_given_back_it_is_read_again(self, real_update, given):

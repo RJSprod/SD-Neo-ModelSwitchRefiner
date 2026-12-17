@@ -132,7 +132,7 @@ class _Update:
         self.key = None
         self.name = ""
         self.start = False
-        # A re-roll's: the conversation's slot given back from RAM first
+        # A re-roll's: the conversation's slot given back from the RAM disk first
         # (mc_llm_reroll_backup), read again only when that cannot be done. Waited
         # for by a message, never stopped by one: giving it back is seconds, and a
         # message that went ahead would read what it gives back.
@@ -448,7 +448,7 @@ def _update(build, update: _Update) -> str:
                 update.reading = True
             began = time.monotonic()
             if _given_back(update):
-                return (f"the conversation's cache was given back from RAM after the re-roll "
+                return (f"the conversation's cache was given back from the RAM disk after the re-roll "
                         f"in {time.monotonic() - began:.1f}s; nothing was read again")
         request = build()
         if request is None:

@@ -8978,3 +8978,70 @@ Tests: `tests/test_llm_reroll_backup.py` (a stand-in llama-server that keeps wha
 slot holds), `tests/test_plus_reroll_count.py`; `tests/test_plus_batch.py`'s Again
 translated to the Count's runs.
 
+
+## 82. Conversation caches on a RAM disk, or nowhere (17 December 2026)
+
+Asked of §81's hand-over file: "Isn't that going to introduce SSD thrashing? Why can't we
+just write it directly to the RAM? I don't want this to touch my SSD." Read against
+llama.cpp b13007's own server: the only way it hands a slot over is a file it writes
+itself (`SERVER_TASK_TYPE_SLOT_SAVE` and `_RESTORE` call `llama_state_seq_save_file` and
+`_load_file` on a path in `--slot-save-path`); there is no slot-to-slot copy on the API
+and no way to pass the bytes. And the saved prompt caches of §30 and §54.5 had written
+every reply's slot to the models drive since they were made. Then: "rebuild our cache
+handling so that it never writes to SSD. There should be a toggle to decide whether or
+not I want to save that cache inside of my RAM folder or not at all."
+
+### 82.1 The setting
+
+`mc_llm_slot_cache.OPT_SAVE` is now `model_chain_llm_ram_disk_caches`, **off** by
+default, beside `OPT_FOLDER` (`model_chain_llm_ram_disk_folder`); the old switch
+(`model_chain_llm_saved_caches`, `RETIRED_SAVE`) is not read. Setup → Context:
+**Conversation caches** *Off* / *RAM disk*, **RAM disk space for them (GB)** (the old
+budget's key), **RAM disk folder** with **Use this RAM disk folder**, and a line saying
+where they are kept and how much they take, or why nowhere (`ram_disk_html`,
+`why_not`).
+
+`directory()` is that folder or None, and `launch_flags` gives llama-server a folder only
+then: with none it writes no slot file anywhere, the saved caches stand down and so does
+§81's backup. A RAM disk not there at a start (`_drive_there`) leaves that start keeping
+nothing, said once a session; it never falls back to a drive.
+
+### 82.2 What counts as a RAM disk
+
+`folder_refusal`: a whole path, not a network folder, its drive there, and not a drive
+this machine says is real (`drive_kind`, asked once a drive until `forget_kinds`). On
+Windows: the drive Windows runs from (`SystemDrive`) is refused; otherwise PowerShell's
+`Get-Partition -DriveLetter X | Get-Disk` and the matching `Get-PhysicalDisk` give
+`MediaType|BusType`, and SSD, HDD or SCM media, or a bus in `PHYSICAL_BUSES` (SATA,
+NVMe, USB, File Backed Virtual, Spaces …), is a real drive. A RAM disk's driver lists
+no partition, or a virtual or SCSI bus with unspecified media, and is taken; so is a
+drive PowerShell says nothing of, since Windows cannot always say a drive is RAM. The
+log says what the drive reported, never the folder. On Linux only tmpfs or ramfs is
+taken. The Setup never saves a folder refused as a real drive; one whose RAM disk is
+not made yet is saved and said.
+
+Not checked against a real AIM Toolkit RAM disk: the bus it reports is read from the
+driver's kind (a Storport miniport) and not seen. If Setup refuses a RAM disk, the
+console's line *the conversation caches' drive reports media … on bus …* says what
+Windows reported.
+
+### 82.3 The backup's file stays on the RAM disk
+
+`mc_llm_reroll_backup` keeps the slot's file where llama-server wrote it rather than
+reading it into this process and writing it back at each hand-over: one copy, no copy
+step. `_Backup` holds the path and size; a backup whose file is gone is stale; `forget`,
+`let_go` and `_make_room` remove the files. Its room is the caches' own: a backup bigger
+than the space given is not made, backups make room among themselves least recently used
+first, the saved caches' prune counts what backups take (`beyond_budget(reserved=)`), and
+the RAM disk keeps `FREE_LEFT_BYTES`. §81's `SHARE` and `RAM_LEFT` are gone.
+
+### 82.4 The old files
+
+`sweep` runs at every start, saving or not, and at the page's first build
+(`model_chain._recover_llm_models`): `.slot` and `.reroll` files in the LLM data folder's
+`prompt_caches` and every models folder's `.prompt-caches` are removed.
+
+Tests: `tests/test_llm_ram_disk_caches.py`; `tests/conftest.py`'s `ram_disk` fixture and
+`keep_caches_on_ram_disk`, through which every test of saving now says where its RAM disk
+is; `tests/test_llm_saved_cache_drive.py`'s folder tests replaced by the sweep's;
+`tests/test_llm_reroll_backup.py` translated to the file on the RAM disk.

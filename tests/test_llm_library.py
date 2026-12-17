@@ -560,14 +560,14 @@ class TestTheModels:
 
     def test_the_folder_left_alone_is_the_one_the_caches_are_saved_in(self, install,
                                                                      catalogue, tmp_path):
-        """Two modules name it: the saved caches write there (mc_llm_slot_cache)
-        and the library leaves it alone. A cache saved where the cache code
-        saves it -- tens of gigabytes at a long context -- is no model."""
+        """Two modules name it: builds before 2026-12-17 saved caches there
+        (mc_llm_slot_cache, which only sweeps it now) and the library leaves it
+        alone. A cache left there -- tens of gigabytes at a long context -- is no
+        model, until a start removes it."""
         import mc_llm_slot_cache
 
         added = library.add_folder(tmp_path / "D", make_default=True)
-        saved = mc_llm_slot_cache.directory()
-        assert saved.parent == added.path
+        saved = added.path / mc_llm_slot_cache.MODELS_DIRNAME
         put(saved / "qwen4" / "slot-0.gguf", gguf("cache"))
 
         assert library.models(refresh=True) == []

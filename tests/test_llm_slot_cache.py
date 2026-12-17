@@ -40,6 +40,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from conftest import keep_caches_on_ram_disk
+
 import mc_gguf
 import mc_llm_context as ctx
 import mc_llm_paths
@@ -225,9 +227,7 @@ def folder(tmp_path, monkeypatch, host):
     # A drive with room, whatever the machine running the tests has: a save
     # that would not fit is ``tests/test_llm_saved_cache_drive.py``'s.
     monkeypatch.setattr(cache, "free_bytes", lambda where: 1024 * GB)
-    made = tmp_path / cache.DIRNAME
-    made.mkdir()
-    return made
+    return keep_caches_on_ram_disk(host, monkeypatch, tmp_path / "ram-disk")
 
 
 def a_model(where: Path, name="model.gguf", window=0) -> Path:
@@ -297,7 +297,7 @@ class TestTheStartCarriesTheFolder:
         return announce
 
     def test_a_model_with_a_sliding_window_is_saved_only_on_the_full_cache(
-            self, build, tmp_path, monkeypatch):
+            self, build, tmp_path, monkeypatch, ram_disk):
         monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "root")
         configuration = build(self.LISTS_IT, model=a_model(tmp_path, "windowed.gguf",
                                                             window=1024))
@@ -307,7 +307,7 @@ class TestTheStartCarriesTheFolder:
         assert cache.launch_flags(configuration, full_cache=True)[0] == cache.SLOT_SAVE_FLAG
 
     def test_a_model_whose_header_cannot_be_read_is_not_saved(self, build, tmp_path,
-                                                              monkeypatch):
+                                                              monkeypatch, ram_disk):
         monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "root")
         broken = tmp_path / "broken.gguf"
         broken.write_bytes(b"not a gguf")
@@ -315,17 +315,19 @@ class TestTheStartCarriesTheFolder:
         assert cache.launch_flags(build(self.LISTS_IT, model=broken)) == []
 
     def test_a_build_that_lists_it_is_given_the_folder_and_the_folder_is_made(
-            self, build, tmp_path, monkeypatch):
+            self, build, tmp_path, monkeypatch, ram_disk):
         monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "root")
+        ram_disk.rmdir()
         configuration = build(self.LISTS_IT)
 
         flags = cache.launch_flags(configuration)
 
-        assert flags == [cache.SLOT_SAVE_FLAG, str(tmp_path / "root" / cache.DIRNAME)]
-        assert (tmp_path / "root" / cache.DIRNAME).is_dir()
+        assert flags == [cache.SLOT_SAVE_FLAG, str(ram_disk)]
+        assert ram_disk.is_dir()
+        assert not (tmp_path / "root" / cache.DIRNAME).exists()
 
     def test_a_build_that_does_not_list_it_starts_as_it_always_did(
-            self, build, tmp_path, monkeypatch):
+            self, build, tmp_path, monkeypatch, ram_disk):
         monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "root")
         configuration = build("  --swa-full\n")
 
@@ -333,7 +335,7 @@ class TestTheStartCarriesTheFolder:
         assert not (tmp_path / "root" / cache.DIRNAME).exists()
 
     def test_the_setting_off_or_no_disk_to_spend_saves_nothing(self, build, tmp_path,
-                                                               monkeypatch, host):
+                                                               monkeypatch, host, ram_disk):
         monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "root")
         configuration = build(self.LISTS_IT)
 
@@ -344,22 +346,24 @@ class TestTheStartCarriesTheFolder:
         assert cache.launch_flags(configuration) == []
 
     def test_a_folder_that_cannot_be_made_leaves_the_flag_off(self, build, tmp_path,
-                                                              monkeypatch):
+                                                              monkeypatch, host):
         blocked = tmp_path / "a-file"
         blocked.write_text("not a directory")
-        monkeypatch.setattr(mc_llm_paths, "data_root", lambda: blocked)
+        monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "root")
+        keep_caches_on_ram_disk(host, monkeypatch, tmp_path / "ram")
+        host.shared.opts.set(cache.OPT_FOLDER, str(blocked / "slots"))
         configuration = build(self.LISTS_IT)
 
         assert cache.launch_flags(configuration) == []
 
     def test_the_launch_line_carries_it_beside_the_placement_flags(self, build, tmp_path,
-                                                                   monkeypatch):
+                                                                   monkeypatch, ram_disk):
         monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "root")
         configuration = build(self.LISTS_IT + "  -cms, --checkpoint-min-step N\n")
 
         flags = runtime._launch_flags(configuration, ctx.Placement(uma=True), None)
 
-        assert flags[-2:] == [cache.SLOT_SAVE_FLAG, str(tmp_path / "root" / cache.DIRNAME)]
+        assert flags[-2:] == [cache.SLOT_SAVE_FLAG, str(ram_disk)]
         assert runtime.CHECKPOINT_SPACING_FLAG in flags
 
     def test_a_refusal_of_it_is_not_blamed_on_the_model(self):
@@ -1182,12 +1186,14 @@ class TestTheSettingsPageOffersIt:
         source = (root / "scripts" / "model_chain.py").read_text(encoding="utf-8")
 
         # Stored for LLM Studio's Setup, which draws them (scripts/model_chain.py's
-        # _LLM_STORED), with the defaults they always had.
-        assert "mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(\n        True," in source
+        # _LLM_STORED): off, and no folder, until the user chooses a RAM disk.
+        assert "mc_llm_slot_cache.OPT_SAVE: shared.OptionInfo(\n        False," in source
+        assert "mc_llm_slot_cache.OPT_FOLDER: shared.OptionInfo(\n        \"\"," in source
         assert ("mc_llm_slot_cache.OPT_BUDGET_GB: shared.OptionInfo(\n"
                 "        mc_llm_slot_cache.DEFAULT_BUDGET_GB,") in source
 
-    def test_saving_is_on_and_the_budget_is_a_working_set_by_default(self, host):
-        assert cache.enabled() is True
+    def test_saving_is_off_and_the_budget_is_a_working_set_by_default(self, host):
+        assert cache.enabled() is False
+        assert cache.directory() is None and not cache.active()
         assert cache.budget_bytes() == int(cache.DEFAULT_BUDGET_GB * GB)
         assert 1 <= cache.DEFAULT_BUDGET_GB <= 16
