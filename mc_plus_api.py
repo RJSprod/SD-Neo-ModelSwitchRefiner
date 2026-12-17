@@ -36,6 +36,9 @@ wrote into it), each a request and its answer -- nothing is held open
                                             or ``forge`` (Forge's Save folder)
     GET    {PREFIX}/guide                   Learn's guide, ``guides/conversation-plus.md``,
                                             as written: ``{ok, text}``
+    GET    {PREFIX}/strip?character&thread  the strip over the composer: every picture and
+                                            video of the thread's family, by your message
+                                            (``mc_llm_media.strip``)
     GET    {PREFIX}/gallery?character       the Gallery: every picture and video of the
                                             character's Conversation+ threads, a group a
                                             thread (``mc_llm_media.gallery``)
@@ -116,6 +119,7 @@ OUTPUT_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}"
 SAVE_ROUTE = f"{PREFIX}/output/{{job}}/{{index}}/save"
 GUIDE_ROUTE = f"{PREFIX}/guide"
 GALLERY_ROUTE = f"{PREFIX}/gallery"
+STRIP_ROUTE = f"{PREFIX}/strip"
 WILDCARDS_ROUTE = f"{PREFIX}/wildcards"
 OBJECTS_ROUTE = f"{PREFIX}/objects"
 OBJECT_PICTURE_ROUTE = f"{PREFIX}/objects/picture"
@@ -134,7 +138,7 @@ ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
           SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
-          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE)
+          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -890,6 +894,18 @@ def gallery(query: dict) -> tuple:
     return 200, {"ok": True, "groups": mc_llm_media.gallery(character)}
 
 
+def strip(query: dict) -> tuple:
+    """Every picture and video of a thread's family, a group a message of yours
+    (:func:`mc_llm_media.strip`): the strip over the room's composer."""
+    import mc_llm_media
+
+    try:
+        key = _key(query.get("character"), query.get("thread"))
+    except Refused as said:
+        return _error(str(said))
+    return 200, {"ok": True, "groups": mc_llm_media.strip(key)}
+
+
 # ------------------------------------------------------------------ the jobs --
 
 
@@ -1283,6 +1299,12 @@ def install(_demo=None, app=None) -> bool:
             return refused
         return answered(await _offload(guide))
 
+    async def strip_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(strip, dict(request.query_params)))
+
     async def gallery_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1408,6 +1430,7 @@ def install(_demo=None, app=None) -> bool:
                                        (SAVE_ROUTE, save_route, ["POST"]),
                                        (GUIDE_ROUTE, guide_route, ["GET"]),
                                        (GALLERY_ROUTE, gallery_route, ["GET"]),
+                                       (STRIP_ROUTE, strip_route, ["GET"]),
                                        (WILDCARDS_ROUTE, wildcards_route, ["GET"]),
                                        (OBJECTS_ROUTE, objects_route, ["GET"]),
                                        (OBJECT_PICTURE_ROUTE, object_picture_route, ["GET"]),

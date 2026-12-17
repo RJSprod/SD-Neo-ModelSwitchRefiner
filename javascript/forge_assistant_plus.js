@@ -207,6 +207,8 @@
     const SEEK_STEP_S = 5;
     // The room's open thread, per character, kept by this browser (its bank).
     const ROOM_THREAD_KEY = "plus-room-thread:";
+    // Whether this browser shows the strip over the room's composer.
+    const STRIP_KEY = "plus-strip";
     // What the room says once a command has taken it to a branch of its own.
     /** A bank's threads with each family once, in the bank's order: the thread ``open``
      *  where it is of that family, else the family's first listed (the newest). */
@@ -1644,13 +1646,18 @@
         const count = make(doc, "span", "count");
         count.setAttribute("aria-live", "polite");
         corner.appendChild(count);
+        // Go to message: from the strip over the composer, where it appeared (2026-12-17:
+        // "make it possible to go straight from gallery to the message it appeared in").
+        const goto = button(doc, "goto", "Go to message", "Leave full screen and go to the message it appeared in");
+        goto.hidden = true;
+        corner.appendChild(goto);
         const close = button(doc, "close", "✕", "Leave full screen: a double tap does too, and Escape");
         close.setAttribute("aria-label", "Leave full screen");
         corner.appendChild(close);
         viewer.appendChild(corner);
         root.appendChild(viewer);
         this.host = host;
-        this.nodes = {host, viewer, stage, tap, back, next, corner, count, close};
+        this.nodes = {host, viewer, stage, tap, back, next, corner, count, close, goto};
         this.before = doc.activeElement;
         // Where it was opened from is where the reader comes back to, whatever came
         // in, was drawn again or moved meanwhile and whichever one the view moved on
@@ -1836,6 +1843,11 @@
         onTaps(nodes.tap, {single: () => this.playPause(), double: () => this.close(),
                            hold: () => this.attach()});
         nodes.close.addEventListener("click", () => this.close());
+        nodes.goto.addEventListener("click", () => {
+            const go = this.item && typeof this.item.goTo === "function" ? this.item.goTo : null;
+            this.close();
+            if (go) go();
+        });
         nodes.back.addEventListener("click", () => this.move(-1));
         nodes.next.addEventListener("click", () => this.move(1));
         this.wireSwipe();
@@ -2064,6 +2076,7 @@
         const count = this.items.length;
         const where = (this.at + 1) + " of " + count;
         if (nodes.count.textContent !== where) nodes.count.textContent = where;
+        nodes.goto.hidden = !(this.item && typeof this.item.goTo === "function");
         [nodes.back, nodes.next, nodes.count].forEach((node) => {
             node.hidden = count < 2;
         });
@@ -5059,6 +5072,24 @@
             this.applyTextSizes();
             composer.appendChild(file);
             nodes.input.placeholder = PLACEHOLDER;
+            // The strip: every picture and video of the thread's family, by your message,
+            // over the composer and under Jump to latest, where a thumb can flick it
+            // (2026-12-17: "above the composer below the 'jump to latest' lol. Near my
+            // thumb, so i can flick scroll"). Its toggle is in the composer's row, and
+            // this browser keeps whether it shows.
+            const strip = make(doc, "div", "strip");
+            strip.setAttribute("role", "list");
+            strip.setAttribute("aria-label", "This conversation's pictures and videos");
+            strip.hidden = true;
+            // Before the Last line, which stays by the status line.
+            nodes.shell.insertBefore(strip, lastrow.parentNode === nodes.shell ? lastrow : nodes.status);
+            const stripToggle = button(doc, "strip-toggle", "▦", "Show or hide this conversation's pictures and videos");
+            stripToggle.setAttribute("aria-expanded", "false");
+            stripToggle.setAttribute("aria-label", "Pictures and videos");
+            composer.insertBefore(stripToggle, nodes.input);
+            nodes.strip = strip;
+            nodes.stripToggle = stripToggle;
+            this.on(stripToggle, "click", () => this.toggleStrip());
 
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, lastrow, lastText,
                                   topbar, llmMenu, llmChip,
@@ -5275,6 +5306,7 @@
             base.render.call(this, view);
             this.putForkBack();
             this.renderPlus(view);
+            this.renderStrip(view, false);
             this.renderLearn(view);
             this.keepToBank(view);
             this.afterStop(view);
@@ -5805,7 +5837,8 @@
             const said = (active + 1) + " / " + count;
             const label = pager.querySelector(".count");
             if (label.textContent !== said) label.textContent = said;
-            pager.setAttribute("aria-label", "Way " + (active + 1) + " of " + count);
+            const word = options.some((option) => option.thread || option.branch) ? "Way " : "Version ";
+            pager.setAttribute("aria-label", word + (active + 1) + " of " + count);
             const words = node.querySelector(".text");
             if (words) this.wireSwipe(words, row);
         };
@@ -5947,6 +5980,138 @@
             };
             words.addEventListener("pointerup", end);
             words.addEventListener("pointercancel", end);
+        };
+
+        // -- the strip over the composer ------------------------------------------------- //
+
+        /** Whether this browser shows the strip. */
+        Plus.prototype.stripWanted = function () {
+            return stored(STRIP_KEY, "0") === "1";
+        };
+
+        Plus.prototype.toggleStrip = function () {
+            keep(STRIP_KEY, this.stripWanted() ? "0" : "1");
+            this.stripKey = "";
+            return this.renderStrip(this.view, true);
+        };
+
+        /** The strip as the family is now: asked again when the thread, its revision or
+         *  its jobs' outputs change, never while it is hidden. A flick scrolls it
+         *  sideways; it holds the browser's Back away from its ends. */
+        Plus.prototype.renderStrip = function (view, now) {
+            const nodes = this.nodes || {};
+            const strip = nodes.strip;
+            if (!strip || !view) return Promise.resolve(false);
+            const wanted = this.stripWanted() && !this.inLearn(view);
+            const plus = this.plusOf(view);
+            const selection = view.selection || {};
+            nodes.stripToggle.setAttribute("aria-expanded", String(wanted));
+            nodes.stripToggle.hidden = !plus.on || this.inLearn(view);
+            const shown = wanted && plus.on;
+            if (!shown) {
+                if (!strip.hidden) this.keepAcross(() => { strip.hidden = true; });
+                return Promise.resolve(false);
+            }
+            const jobs = Object.values(plus.jobs || {}).map((job) => job.id + ":" + ((job.outputs || []).length))
+                .join(",");
+            const key = [selection.character, selection.thread,
+                         (view.conversation && view.conversation.revision) || "", jobs].join("|");
+            if (!now && key === this.stripKey) {
+                if (strip.hidden) this.keepAcross(() => { strip.hidden = false; });
+                return Promise.resolve(false);
+            }
+            this.stripKey = key;
+            const character = String(selection.character || "");
+            const thread = String(selection.thread || "");
+            if (!character || !thread) return Promise.resolve(false);
+            return api("/strip?character=" + encodeURIComponent(character) + "&thread="
+                       + encodeURIComponent(thread)).then((found) => {
+                if (this.stripKey !== key) return false;
+                this.drawStrip(found.groups || []);
+                return true;
+            }).catch(() => false);
+        };
+
+        /** The strip's groups: a mark for each message of yours (its words when the mouse
+         *  rests on it), then what came of it, oldest first. A tap shows one full screen,
+         *  moving through all of them, with Go to message; a hold attaches it. */
+        Plus.prototype.drawStrip = function (groups) {
+            const nodes = this.nodes || {};
+            const strip = nodes.strip;
+            const store = this.store();
+            if (!strip || !store) return;
+            const items = [];
+            groups.forEach((group) => (group.items || []).forEach((item) => items.push({item, group})));
+            this.keepAcross(() => {
+                while (strip.firstChild) strip.removeChild(strip.firstChild);
+                strip.hidden = false;
+                if (!items.length) {
+                    strip.appendChild(make(this.doc, "span", "strip-empty",
+                                           "No pictures or videos in this conversation yet."));
+                    return;
+                }
+                const list = () => items.map(({item, group}) => ({
+                    kind: item.playable ? "video" : "image", url: item.url,
+                    attacher: galleryAttacher(item, {thread_id: item.thread, title: "another branch"}, this),
+                    goTo: () => this.goToMessage(item)}));
+                groups.forEach((group, place) => {
+                    const shown = group.items || [];
+                    if (!shown.length) return;
+                    const mark = make(this.doc, "span", "strip-mark", String(place + 1));
+                    mark.title = String(group.text || "");
+                    mark.setAttribute("aria-label", "Your message: " + String(group.text || ""));
+                    strip.appendChild(mark);
+                    shown.forEach((item) => {
+                        const tile = galleryItem(Object.assign({name: (item.kind === "video" ? "video." : "image.")
+                            + item.number}, item), store, list);
+                        tile.classList.add("strip-tile");
+                        tile.setAttribute("role", "listitem");
+                        pressHolds(tile, () => {
+                            const found = galleryAttacher(item, {thread_id: item.thread, title: "another branch"}, this);
+                            return found.attach({nodes: {media: tile.querySelector("img")}});
+                        });
+                        strip.appendChild(tile);
+                    });
+                });
+                strip.scrollLeft = strip.scrollWidth;
+            });
+        };
+
+        /** Go to message: the thread it appeared in, that reply's version shown, and the
+         *  message in view. */
+        Plus.prototype.goToMessage = function (item) {
+            const store = this.store();
+            const selection = (this.view && this.view.selection) || {};
+            const character = String(selection.character || "");
+            const thread = String(item.thread || "");
+            const index = Number(item.index);
+            const version = Number(item.version) || 0;
+            const show = () => {
+                const transcript = this.nodes && this.nodes.transcript;
+                const messages = (this.view && this.view.conversation && this.view.conversation.messages) || [];
+                const row = messages.find((one) => Number(one.index) === index);
+                if (row && row.role === "assistant" && (Number(row.active) || 0) !== version) {
+                    const ways = this.waysOf(row);
+                    const wanted = ways.findIndex((way) => way.version === version);
+                    if (wanted >= 0) this.turnVersion(row, wanted);
+                }
+                const node = transcript && transcript.querySelector('[data-row="' + index + '"]');
+                if (node && typeof node.scrollIntoView === "function") {
+                    this.following = false;
+                    node.scrollIntoView({block: "center"});
+                }
+            };
+            if (!thread || thread === String(selection.thread || "") || !store
+                || typeof store.select !== "function") {
+                show();
+                return Promise.resolve(true);
+            }
+            this.plusThreads.add(thread);
+            keep(ROOM_THREAD_KEY + character, thread);
+            return Promise.resolve(store.select(character, thread)).then(() => {
+                setTimeout(show, 120);
+                return true;
+            });
         };
 
         Plus.prototype.use = function () {
@@ -6652,6 +6817,26 @@
         ".act.danger[data-armed=\"1\"] { color: var(--color-orange-600, #c2410c);",
         "  border-color: var(--color-orange-600, #c2410c); }",
         // A reply written again keeps the one it replaced: ‹ n / m › under its words.
+        // The strip over the composer: one row a thumb flicks sideways, a small mark
+        // for each message of yours before what came of it; it holds the browser's
+        // Back away from its ends.
+        ".strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden;",
+        "  overscroll-behavior-x: contain; scrollbar-width: none; padding: 4px 2px; min-height: 60px; }",
+        ".strip::-webkit-scrollbar { display: none; }",
+        ".strip[hidden] { display: none; }",
+        ".strip .strip-tile { flex: 0 0 auto; width: 52px; height: 52px; margin: 0; border-radius: 8px;",
+        "  overflow: hidden; position: relative; }",
+        ".strip .strip-tile img, .strip .strip-tile video { width: 100%; height: 100%; object-fit: cover; }",
+        ".strip .mc-plus-gallery-mark { position: absolute; right: 3px; bottom: 2px; font-size: 0.7em;",
+        "  color: #fff; text-shadow: 0 0 3px #000; pointer-events: none; }",
+        ".strip .mc-plus-gallery-tile[data-playing=\"true\"] .mc-plus-gallery-mark { display: none; }",
+        ".strip .mc-plus-gallery-video { position: absolute; inset: 0; }",
+        ".strip .mc-plus-gallery-tile.missing { opacity: 0.4; }",
+        ".strip-mark { flex: 0 0 auto; min-width: 18px; padding: 0 4px; font-size: 0.75em; opacity: 0.65;",
+        "  text-align: center; border-left: 1px solid currentColor; }",
+        ".strip-empty { font-size: 0.85em; opacity: 0.7; padding: 0 6px; }",
+        ".strip-toggle[aria-expanded=\"true\"] { outline: 1px solid currentColor; }",
+        ".text { touch-action: pan-y; }",
         ".versions { display: flex; align-items: center; gap: 4px; margin-top: 0.4em;",
         "  font-size: 0.85em; color: var(--body-text-color-subdued, inherit); }",
         ".versions .turn { min-width: 30px; min-height: 30px; padding: 0 8px; font-size: 1.1em;",
@@ -6873,7 +7058,7 @@
         ".count { display: inline-flex; align-items: center; padding: 0 12px; border-radius: 999px;",
         "  font-size: 0.9em; font-variant-numeric: tabular-nums; white-space: nowrap;",
         "  background: rgba(0, 0, 0, 0.55); }",
-        ".move[hidden], .count[hidden] { display: none; }",
+        ".move[hidden], .count[hidden], .goto[hidden] { display: none; }",
         ".missing { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);",
         "  text-align: center; color: rgba(255, 255, 255, 0.75); }",
         ".bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center;",

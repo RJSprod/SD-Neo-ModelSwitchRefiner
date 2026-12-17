@@ -85,3 +85,39 @@ class TestABranchKeepsItsPlace:
         assert mc_plus.forks(key_of(thread)) == {}
         assert "branch_of" not in (mc_plus._read()["threads"].get(
             mc_plus.thread_key(thread.character, made)) or {})
+
+
+class TestTheStripListsTheWholeFamily:
+    """The strip over the composer (2026-12-17): "The gallery in the strip should include
+    it all", grouped by your message, each item with where it appeared."""
+
+    def test_every_versions_pictures_under_your_message_and_each_once(self, plus, monkeypatch):
+        import mc_llm_media
+        import mc_plus_jobs
+
+        shown = counted(plus, monkeypatch)
+        index = len(shown.messages) - 1
+        versions = shown.messages[-1].versions
+        one = branch(plus, index, version=1, operation_id="op-b1")
+        made = {mc_plus.digest(text): [f"job{n}"] for n, text in enumerate(versions)}
+        monkeypatch.setattr(mc_plus, "reply_jobs", lambda conversation: made)
+        outputs = {f"job{n}": {"id": f"job{n}", "macro": "krea.cat", "outputs": [
+            {"number": 10 + n, "kind": "image", "url": f"/out/job{n}/0", "index": 0}]}
+            for n in range(3)}
+        monkeypatch.setattr(mc_plus_jobs, "for_thread", lambda key: list(outputs.values()))
+
+        groups = mc_llm_media.strip(key_of(plus))
+
+        assert len(groups) == 1 and groups[0]["text"] == "Tell me something"
+        items = groups[0]["items"]
+        assert [item["number"] for item in items] == [10, 11, 12]
+        assert [item["version"] for item in items] == [0, 1, 2]
+        assert {item["thread"] for item in items} == {plus.identifier}
+        assert all(item["index"] == index for item in items)
+        assert one in mc_plus.family(key_of(plus))
+
+    def test_the_route_needs_a_thread(self):
+        import mc_plus_api
+
+        status, body = mc_plus_api.strip({"character": "Ada"})
+        assert status != 200 and not body["ok"]
