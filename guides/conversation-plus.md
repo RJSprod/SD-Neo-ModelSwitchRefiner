@@ -166,7 +166,9 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 - The conversation fills the room. Its buttons, switches, LLM Studio's **☰** and
   model chip sit in one top bar.
-- Scroll up and the top bar slides down. Back at the newest message, it hides.
+- To show the top bar, drag the conversation down and hold your finger there
+  for a second. With a mouse, keep the wheel turning back for a second.
+- Drag the conversation up, or turn the wheel forward, and it hides.
 - The status line always stays over the box you write in.
 
 ## The switches on the bar
@@ -183,7 +185,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - The count is how many replies you get to each message, up to 10. Each reply
   is written fresh from your message and never sees the others, so you get
   variety. Each runs its own calls.
-- Swipe a reply sideways, or press ‹ ›, to see the others. Reply to any of
+- A reply with others shows **‹ ›** and its number, such as 1/3, beside it.
+  Swipe a reply sideways, or press **‹ ›**, to see the others. Reply to any of
   them, and the conversation goes on from that one in a branch of its own. The
   swipe moves between the branches in the same view.
 - The **Last:** line, over the box you write in, shows the newest picture or
@@ -191,7 +194,8 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 ## The strip
 
-- **▦**, beside the box you write in, shows or hides the strip over the box.
+- The round button with four squares, beside **Aa**, shows or hides the strip
+  over the box you write in.
   It holds every picture and video of this conversation and its branches.
 - Flick it sideways. A small number marks each of your messages; point at it
   to read the message.
@@ -490,7 +494,7 @@ alone: it saves a new macro of yours, and nothing goes to the model.
 - **Tap a message** for its buttons. A reply has Retry, Continue, Branch, New
   thread, Copy, Delete and Delete from here. Yours has Edit and the same, without
   Retry and Continue. The two deletes need a second press.
-- **Retry** writes the newest reply again, in its place. **‹ ›** under it turns
+- **Retry** writes the newest reply again, in its place. **‹ ›** beside it turns
   between the old and the new. On an earlier reply, Retry makes a branch.
 - A reply written again runs its macros again.
 - **Edit** your message to change its words. A note says what each choice does.

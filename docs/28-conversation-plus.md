@@ -4743,7 +4743,7 @@ The storage is unchanged: branches are threads. What is added:
   others: [thread]}}` -- the thread that goes on from each version of this message (matched by
   the reply's digest), and those that part with words of their own.
 - **The room** (`forge_assistant_plus.js`): `waysOf(row)` lists the ways, `paintVersions` draws
-  ‹ n / m › (*Version* while all are versions here, else *Way*), `turnVersion` selects a
+  ‹ n/m › (*Version* while all are versions here, else *Way*; beside the message since §76), `turnVersion` selects a
   version, opens a thread, or makes a branch with `{version}` when later messages here follow
   another; `wireSwipe` turns it by a sideways swipe on the message's words (`touch-action:
   pan-y`, a third of the bubble or a flick, the click after it swallowed); `holdForkInPlace` and
@@ -4773,3 +4773,34 @@ thumb, so i can flick scroll"; "The gallery in the strip should include it all".
   scrolls sideways with `overscroll-behavior-x: contain`.
 
 Tests: `tests/test_plus_family.py`'s strip tests, `tests/test_plus_family_page.py`.
+
+## 76. Always-shown ways, the strip's button, the top bar held, Settings' width (2026-12-17)
+
+After #393 merged, with two screenshots: "The UI for switching between replies is not what i
+expected ... I need something that is always present, that does not require me to tap
+anything to see it. I was thinking of something to the left or right of the reply message
+that has more than one reply"; "See the grid icon as well. Its no good, I need the look and
+feel to match the other UI"; "i want it to hide anytime i scroll up! Drag down makes it
+appear, drag up make is hide ... only appear when i drag down and hold for 1 second"; and
+"Did you change the UI of the of the conversations+ settings? I thought it was wider."
+
+- **The ways beside the message** (`paintVersions`): a `.ways` column placed absolutely beside
+  the bubble -- right of a reply, left of yours -- holding a sticky `.versions` rail of two round
+  buttons with drawn chevrons (`turnIcon`) and the count, *1/3*. The bubble gives up 46 px for
+  it (`.bubble.has-ways`). A swipe now needs a third of the words or 60 px, since a short reply
+  is a narrow bubble once its ways are beside it.
+- **The strip's toggle** is a round 38 px button with four drawn tiles (`stripIcon`, the
+  paperclip's `strokeIcon`), lit as **Aa** is while the strip shows.
+- **The top bar** (`wireBar`): shown by a finger dragged down `BAR_DRAG_PX` and still on the
+  glass `BAR_HOLD_MS` later (`barTouch`, measured on the finger, so a pull at the very top
+  counts), by a wheel or the scroll bar kept going back for `BAR_HOLD_MS` with no gap over
+  `BAR_WHEEL_GAP_MS` (`barWheel`, `barBack`), or at once by Page Up, Home or ↑ (`barKey`); put
+  away by a finger dragged up, the wheel turned forward, any forward scroll of the reader's
+  (`readerScrolling`, never the layout keeping the place) and the newest message.
+- **Settings' width**: nothing had changed it. The macro editor's settings list and Settings'
+  box share `.mc-plus-settings`, and the list's `align-items: flex-start` shrank every row of
+  Settings to its content -- sliders a few centimetres long in a sheet a thousand pixels wide.
+  Settings' box is `.mc-plus-writes` too, stretched.
+
+Tests: `tests/test_plus_top_bar_page.py`, `tests/test_plus_edit_retry_page.py`,
+`tests/test_plus_family_page.py`, `tests/test_plus_settings_page.py` (Chromium).

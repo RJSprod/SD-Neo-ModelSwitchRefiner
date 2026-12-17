@@ -365,3 +365,22 @@ def test_where_it_can_run_ask_about_this_is_offered(page):
     settle(page, 150)
 
     assert page.evaluate("document.querySelector('.mc-plus-learn-ask').disabled") is False
+
+
+def test_settings_rows_take_the_sheets_width(page):
+    """2026-12-17: "I thought it was wider." The macro editor's settings list shares
+    ``.mc-plus-settings`` and starts its children at their own width; that had reached
+    Settings' rows, so every slider was a few centimetres long."""
+    from test_plus_learn_page import STYLE
+    page.add_style_tag(content=STYLE)
+    page.set_viewport_size({"width": 1200, "height": 900})
+    opened(page)
+    serve_settings(page)
+    settings(page)
+    settle(page, 300)
+    found = page.evaluate("""() => { const l = document.querySelector('%s');
+        const box = l.querySelector('.mc-plus-writes').getBoundingClientRect();
+        const row = l.querySelector('.mc-plus-settings-row').getBoundingClientRect();
+        const range = l.querySelector('.mc-plus-settings-range').getBoundingClientRect();
+        return {row: Math.round(row.width) === Math.round(box.width), range: range.width > box.width / 2}; }""" % LAYER)
+    assert found == {"row": True, "range": True}

@@ -5839,7 +5839,7 @@ Branch and send. The thread's context window keeps pointing at the messages left
 ([docs/28 §30](docs/28-conversation-plus.md)).
 
 **Retry** writes a reply again. The newest is written again where it is, and the
-one it replaced is kept behind ‹ › under the reply (*1 / 2*); an earlier reply is
+one it replaced is kept behind ‹ › beside the reply (*1/2*); an earlier reply is
 written again in a branch of its own, which opens. A retried reply's macros run
 again ([docs/28 §30](docs/28-conversation-plus.md)).
 
@@ -5928,8 +5928,10 @@ prompt re-rolled any more; Re-roll prompt on a card still does that for one card
 
 **Swiping between replies and branches** (2026-12-17: "a swipe gesture, that swipes the message
 and all message after it in the same branch ... Even though they are really different threads,
-i am navigating them in one page"). Under a message with more than one way on, ‹ n / m › and a
-sideways swipe on its words move through them: the reply's versions, then the threads of its
+i am navigating them in one page"). Beside a message with more than one way on -- to the right of
+a reply, to the left of yours -- ‹ n/m › is always drawn, held in view down a long message
+(2026-12-17: "something that is always present, that does not require me to tap anything to see
+it"); it and a sideways swipe on the words move through them: the reply's versions, then the threads of its
 family that part from this one there (a branch keeps where it came from, `mc_plus.note_branch`,
 `forks`). Turning to a version later messages do not follow makes a branch of everything before
 it and that version alone, and the room goes there; a version another thread already goes on
@@ -5937,8 +5939,8 @@ from opens that thread. The message you turned stays where it was on the screen,
 room's thread list shows a family once ([docs/28 §74](docs/28-conversation-plus.md)).
 
 **The strip** (2026-12-17: "above the composer below the 'jump to latest' ... Near my thumb, so
-i can flick scroll ... make it compact, make it hidden when not needed"). **▦** in the composer's
-row shows or hides one sideways row of every picture and video of the conversation and its
+i can flick scroll ... make it compact, make it hidden when not needed"). A round button with four
+squares in the composer's row, drawn as the paperclip and **Aa** are, shows or hides one sideways row of every picture and video of the conversation and its
 branches, each once, a small number marking each of your messages before what came of it
 (`GET …/plus/strip`, `mc_llm_media.strip`). A tap shows one full screen, moving through all of
 them, with **Go to message**: the reply that made it, in its thread, that version shown. A hold
@@ -6042,9 +6044,12 @@ always be there ... a top bar that only shows up when you drag / scroll down on 
 head and its bar are one top bar laid over the top of the conversation, which takes the
 whole room from Forge's tab bar to the bottom of the window: LLM Studio's own bar is not
 drawn while Conversation+ shows, and its **☰** and model chip are at the two ends of the
-head. The top bar is put away while you are at the newest message, slides down as soon
-as you scroll up -- a wheel, a finger, a key or the scroll bar -- and goes again when you
-come back to the newest; it stays while there is nothing to scroll, and while one of its
+head. The top bar is put away until it is asked for: a finger dragging the conversation
+down and held for a second, a wheel or the scroll bar kept going back for a second, or a
+key that goes back (2026-12-17: "Drag down makes it appear, drag up make is hide ... only
+appear when i drag down and hold for 1 second"). Whatever the reader does that takes it
+forward puts it away again, and so does the newest message -- never the room keeping their
+place as pictures come; it stays while there is nothing to scroll, and while one of its
 controls has the keyboard. The status line and the **Last:** line are not in it: they
 stay over the box you write in ("i still need the status bar for the conversation").
 **Jump to latest** floats over the foot of the conversation and takes no room, and

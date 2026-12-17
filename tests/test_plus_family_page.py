@@ -75,7 +75,7 @@ class TestTheFamilyPager:
         page.evaluate(THREE)
         page.evaluate("openPlus()")
         settle(page, 120)
-        assert versions(page)[1]["count"] == "1 / 3"
+        assert versions(page)[1]["count"] == "1/3"
         swipe(page, -400)
         settle(page, 200)
         assert sent(page) == [["select_version", {"index": 1, "version": 1}, {}]]
@@ -101,7 +101,7 @@ class TestTheFamilyPager:
             others: ["t9"]}}; }""")
         page.evaluate("openPlus()")
         settle(page, 120)
-        assert versions(page)[1] == {"count": "1 / 4", "back": False, "next": True, "label": "Way 1 of 4"}
+        assert versions(page)[1] == {"count": "1/4", "back": False, "next": True, "label": "Way 1 of 4"}
         page.evaluate("$('.bubble.reply .versions .next').click()")
         settle(page, 200)
         assert selected(page)[-1] == ["Ada", "t8"]

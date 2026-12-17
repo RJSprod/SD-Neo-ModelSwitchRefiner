@@ -60,15 +60,34 @@ def opened(page, many=14):
     settle(page, 600)
 
 
-def wheel_up(page, by=300):
-    box = page.evaluate("() => { const r = $('.transcript').getBoundingClientRect();"
-                        " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
+def middle(page):
+    return page.evaluate("() => { const r = $('.transcript').getBoundingClientRect();"
+                         " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
+
+
+def wheel_up(page, by=300, steps=11):
+    """The wheel kept turning back for over a second, which is what shows the bar
+    (2026-12-17: "only appear when i drag down and hold for 1 second")."""
+    box = middle(page)
     page.mouse.move(box["x"], box["y"])
-    page.mouse.wheel(0, -by)
-    settle(page, 400)
+    for _ in range(steps):
+        page.mouse.wheel(0, -by / steps)
+        settle(page, 110)
+    settle(page, 300)
 
 
-def test_at_the_end_the_bar_is_put_away_and_comes_back_when_scrolled_up(page):
+def finger(page):
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 1})
+    box = middle(page)
+
+    def touch(kind, y):
+        points = [] if kind == "touchEnd" else [{"x": box["x"], "y": y}]
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    return box, touch
+
+
+def test_at_the_end_the_bar_is_put_away_and_comes_back_when_scrolled_back_and_held(page):
     opened(page)
     shown = page.evaluate(BAR)
     assert shown["end"] <= 2 and shown["open"] == "0" and shown["visible"] == "hidden"
@@ -184,3 +203,99 @@ def test_the_chip_says_what_llm_studio_s_says_when_the_bar_shows(page):
     page.evaluate("document.getElementById('mc-llm-runtime').textContent = '○ Unloaded'")
     wheel_up(page)
     assert page.evaluate("$('.llm-chip').textContent") == "○ Unloaded"
+
+
+# -- shown by a pull held for a second, put away by anything forward (2026-12-17) ------ #
+
+def test_one_quick_turn_of_the_wheel_back_does_not_show_the_bar(page):
+    opened(page)
+    box = middle(page)
+    page.mouse.move(box["x"], box["y"])
+    for _ in range(4):
+        page.mouse.wheel(0, -80)
+        settle(page, 100)
+    settle(page, 500)
+    shown = page.evaluate(BAR)
+    assert shown["end"] > 100 and shown["open"] == "0"
+
+
+def test_a_finger_dragged_down_and_held_shows_the_bar_after_a_second(page):
+    opened(page)
+    box, touch = finger(page)
+    touch("touchStart", box["y"])
+    touch("touchMove", box["y"] + 10)
+    touch("touchMove", box["y"] + 40)
+    settle(page, 600)
+    assert page.evaluate(BAR)["open"] == "0"
+    settle(page, 600)
+    assert page.evaluate(BAR)["open"] == "1"
+    touch("touchEnd", 0)
+
+
+def test_a_pull_let_go_before_the_second_shows_nothing(page):
+    opened(page)
+    box, touch = finger(page)
+    touch("touchStart", box["y"])
+    touch("touchMove", box["y"] + 60)
+    settle(page, 300)
+    touch("touchEnd", 0)
+    settle(page, 1200)
+    assert page.evaluate(BAR)["open"] == "0"
+
+
+def test_a_pull_at_the_very_top_shows_the_bar_too(page):
+    opened(page)
+    page.evaluate("() => { const t = $('.transcript'); t.scrollTop = 0; }")
+    settle(page, 200)
+    page.evaluate("$('.topbar').dataset.open = '0'")
+    box, touch = finger(page)
+    touch("touchStart", box["y"])
+    touch("touchMove", box["y"] + 30)
+    settle(page, 1200)
+    assert page.evaluate(BAR)["open"] == "1"
+    touch("touchEnd", 0)
+
+
+def test_a_finger_dragged_up_puts_the_bar_away(page):
+    opened(page)
+    wheel_up(page, 900)
+    assert page.evaluate(BAR)["open"] == "1"
+    box, touch = finger(page)
+    touch("touchStart", box["y"])
+    touch("touchMove", box["y"] - 30)
+    settle(page, 200)
+    touch("touchEnd", 0)
+    shown = page.evaluate(BAR)
+    assert shown["open"] == "0" and shown["end"] > 100
+
+
+def test_the_wheel_turned_forward_puts_the_bar_away_far_from_the_end(page):
+    opened(page)
+    wheel_up(page, 2000)
+    assert page.evaluate(BAR)["open"] == "1"
+    page.mouse.wheel(0, 120)
+    settle(page, 300)
+    shown = page.evaluate(BAR)
+    assert shown["open"] == "0" and shown["end"] > 100
+
+
+def test_the_layout_moving_the_place_forward_leaves_the_bar(page):
+    opened(page)
+    wheel_up(page, 2000)
+    assert page.evaluate(BAR)["open"] == "1"
+    settle(page, 600)
+    page.evaluate("() => { const t = $('.transcript'); t.scrollTop += 120; }")
+    settle(page, 300)
+    assert page.evaluate(BAR)["open"] == "1"
+
+
+def test_a_pull_turned_back_up_before_the_second_shows_nothing(page):
+    opened(page)
+    box, touch = finger(page)
+    touch("touchStart", box["y"])
+    touch("touchMove", box["y"] + 40)
+    settle(page, 400)
+    touch("touchMove", box["y"] - 20)
+    settle(page, 900)
+    assert page.evaluate(BAR)["open"] == "0"
+    touch("touchEnd", 0)

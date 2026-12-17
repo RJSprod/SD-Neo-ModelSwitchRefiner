@@ -23,7 +23,8 @@ Conversation+ is a conversation with your character in which the character can m
 
 The room's head and its bar are one top bar over the top of the conversation. The conversation takes the whole room, from Forge's tab bar to the bottom of the window; LLM Studio's own bar is not drawn while Conversation+ shows, and its **☰** and model chip (such as "● Loaded") are at the two ends of the head instead.
 
-- The top bar is put away while you are at the newest message. Scroll up -- a wheel, a finger, a key or the scroll bar -- and it slides down over the conversation; come back down to the newest and it goes again.
+- The top bar is put away until you ask for it. Drag the conversation down with a finger and hold it there for a second, and the bar slides down over the conversation; a pull let go sooner, or a quick flick, shows nothing. With a mouse, keep the wheel (or the scroll bar) going back for a second. A key that goes back (Page Up, Home, ↑) shows it at once.
+- Anything you do that takes the conversation forward -- a finger dragged up, the wheel turned forward, a key -- puts the bar away, and so does coming to the newest message. Pictures arriving while you read never put it away.
 - It stays while the conversation is too short to scroll, and while one of its controls has the keyboard.
 - The status line and the **Last:** line are never in it: they stay over the box you write in.
 - Messages fade out at the top and bottom edges of the conversation rather than stop at a hard line.
@@ -659,7 +660,7 @@ Ask again, or name the macro.
 
 ### Swiping between replies and branches
 
-- Under a message with more than one way on, ‹ n / m › shows where you are. A swipe sideways on the message's words does the same as ‹ ›; up and down still scrolls.
+- Beside a message with more than one way on -- to the right of a reply, to the left of yours -- **‹**, its number ("1/3") and **›** are always shown, with nothing to tap first. They stay in view while you read down a long message. A swipe sideways on the message's words does the same as **‹ ›**; up and down still scrolls.
 - The ways are the reply's versions, then the threads of its family that part from this one there.
 - A version that later messages do not follow is made a branch when you turn to it: everything before it, and that version alone. The room goes there, and your next message goes on from it.
 - A version another thread already goes on from opens that thread.
@@ -668,7 +669,7 @@ Ask again, or name the macro.
 
 ### The strip
 
-- **▦**, in the row of the box you write in, shows or hides the strip, over the box and under **Jump to latest**. This browser keeps whether it shows.
+- The round button with four squares, in the row of the box you write in, beside **Aa**, shows or hides the strip, over the box and under **Jump to latest**. This browser keeps whether it shows.
 - It holds every picture and video of the conversation and its branches, each once. A small number marks each of your messages before what came of it; pointing at the number shows the message's first words.
 - A tap shows one full screen, moving through all of them. **Go to message** leaves full screen and goes to the reply that made it, in the thread it appeared in, that version shown.
 - A hold, or a right click, attaches it to your message, as on a card.
@@ -1448,7 +1449,7 @@ Tap a message to show its buttons:
 
 What each does:
 
-- **Retry** writes the newest reply again in its place. The old version stays behind **‹** and **›** under it ("1 / 2"). On an earlier reply, Retry writes it again in a branch. A reply written again runs its macros again.
+- **Retry** writes the newest reply again in its place. The old version stays behind **‹** and **›** beside it ("1/2"). On an earlier reply, Retry writes it again in a branch. A reply written again runs its macros again.
 - **Continue** carries the reply on. An earlier reply is carried on in a branch.
 - **Branch** makes a new thread of everything up to and including this message, and the room goes there.
 - **New thread** starts a new Conversation+ thread.
