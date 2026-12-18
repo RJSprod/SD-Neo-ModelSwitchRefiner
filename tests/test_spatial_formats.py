@@ -131,13 +131,88 @@ def test_a_head_seen_from_behind_reads_as_turned_away():
     assert found["turn"] == "back"
 
 
-def test_nearest_and_farthest_come_from_depth_and_ties_name_nothing():
-    person = standing()
-    text = pose.person_block(person, 1, depth_at=lambda x, y: 0.9 if y < 100 else
-                             (0.1 if y > 850 else 0.5))
-    assert "Nearest: right hand; farthest: right foot and left foot." in text
-    flat = pose.person_block(person, 1, depth_at=lambda x, y: 0.5)
-    assert "about the same depth" in flat
+class TestDepthByPart:
+    """Depth at a limb's level (2026-12-18: "i was hoping for depth detail at a limb level.
+    so body, head, and limbs ... it should go into the notes, not the sidecar")."""
+
+    @staticmethod
+    def line(person, depth_at):
+        return [line for line in pose.person_block(person, 1, depth_at=depth_at).splitlines()
+                if line.startswith("Depth by part:")]
+
+    def test_the_head_the_torso_and_each_segment_are_read_with_the_nearest_and_farthest(self):
+        # Nearer up the picture: the raised right forearm nearest, the shins farthest.
+        [line] = self.line(standing(), lambda x, y: 0.9 - 0.6 * y / 1000)
+        assert line.startswith("Depth by part: head .81; torso .68 (shoulders nearer than hips);")
+        assert "right arm: upper .79, forearm .84;" in line
+        assert "left arm: upper .73, forearm .68;" in line
+        # Along a shin this slope is .036 from end to end: below ENDS, so nothing is said.
+        assert "right leg: thigh .54, shin .42;" in line
+        assert line.endswith("Nearest: right forearm; farthest: right shin and left shin.")
+
+    def test_a_segment_says_which_end_is_nearer_not_how_it_moves(self):
+        # Steeply nearer down the picture: every leg's foot end nearer, none "kicked".
+        [line] = self.line(standing(), lambda x, y: 0.1 + 0.8 * y / 1000)
+        assert "right leg: thigh .58 (knee end nearer), shin .74 (foot end nearer)" in line
+        assert "toward the camera" not in line and "away from the camera" not in line
+        assert "(hips nearer than shoulders)" in line
+
+    def test_a_body_at_one_depth_names_no_nearest_part(self):
+        [line] = self.line(standing(), lambda x, y: 0.5)
+        assert "(" not in line
+        assert line.endswith("Every part at about the same depth.")
+
+    def test_a_forearm_reaching_toward_the_camera_has_its_hand_end_nearer(self):
+        # The right wrist at (240, 60): nearer the closer to it.
+        def depth_at(x, y):
+            return 0.4 + 0.5 * max(0.0, 1 - ((x - 240) ** 2 + (y - 60) ** 2) ** 0.5 / 100)
+
+        [line] = self.line(standing(), depth_at)
+        right_arm = line.split("right arm: ")[1].split(";")[0]
+        assert right_arm.split(", forearm ")[1].endswith("(hand end nearer)")
+        assert "Nearest: right forearm;" in line
+
+    def test_a_nose_on_the_heads_outline_does_not_read_the_background(self):
+        """In profile the nose is the head's edge: through the real models it read .27
+        where the rest of the head read .83 (a catcher, 2026-12-18)."""
+        def depth_at(x, y):
+            return 0.2 if abs(x - 300) < 4 and abs(y - 150) < 4 else 0.8
+
+        [line] = self.line(standing(), depth_at)
+        assert line.startswith("Depth by part: head .8;")
+
+    def test_a_head_with_one_point_seen_is_not_read(self):
+        lone = standing(hidden=("nose", "l_eye", "r_eye", "l_ear"))
+        [line] = self.line(lone, lambda x, y: 0.5)
+        assert line.startswith("Depth by part: torso .5;")
+
+    def test_which_side_of_the_torso_is_nearer_is_the_persons_own(self):
+        # Their right shoulder and hip are on the image's left (x 250-270).
+        [line] = self.line(standing(), lambda x, y: 0.8 if x < 300 else 0.5)
+        assert "torso .8 (their right side nearer)" in line or \
+            "(their right side nearer)" in line.split(";")[1]
+
+    def test_a_forearm_over_the_chest_lies_across_the_body(self):
+        crossed = dict(POINTS, r_elb=(260, 380), r_wri=(330, 300))
+        [line] = self.line(standing(crossed), lambda x, y: 0.5)
+        assert "right arm: upper .5, forearm .5 (across the body)" in line
+
+    def test_a_segment_with_an_end_not_seen_is_marked_and_a_limb_with_none_is_not_seen(self):
+        [line] = self.line(standing(hidden=("l_wri",)), lambda x, y: 0.5)
+        assert "left arm: upper .5, forearm ?" in line
+        [line] = self.line(standing(hidden=("r_elb", "r_wri")), lambda x, y: 0.5)
+        assert "right arm not seen" in line
+
+    def test_a_person_too_small_for_limbs_has_the_head_and_torso_alone(self):
+        small = standing({name: (x // 8 + 400, y // 8 + 400) for name, (x, y) in POINTS.items()})
+        [line] = self.line(small, lambda x, y: 0.5)
+        assert line.startswith("Depth by part: head .5; torso .5.")
+        assert "arm" not in line and "leg" not in line
+        assert "Too small in the picture to read the limbs one by one." in line
+
+    def test_without_depth_there_is_no_line(self):
+        assert not self.line(standing(), None)
+        assert pose.depth_by_part(standing(), lambda x, y: float("nan")) == ""
 
 
 def test_at_most_four_people_go_in_the_note_left_to_right():

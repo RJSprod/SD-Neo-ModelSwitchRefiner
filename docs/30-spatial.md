@@ -30,6 +30,12 @@ build differs from what follows, *As built* says so.
 - **Which four people the note holds:** the four largest by box, still numbered from left
   to right, and the rest named (*3 more people in the sidecar: 3, 4 and 7.*). A person
   with no joint seen gets no Joints line (§4).
+- **Depth by part instead of the nearest and farthest point** (2026-12-18, "i was hoping
+  for depth detail at a limb level. so body, head, and limbs ... it should go into the
+  notes, not the sidecar"). Each person's block ends with the depth of the head, the
+  torso and each segment of each arm and leg, which end of a segment is nearer, and the
+  nearest and farthest of them. It is worked out each time the note is written and never kept in
+  the sidecar (§4).
 - **The first run on your machine, and what changed after it** (2026-12-18, "Deep vision
   seems slow for now, very slow. Can you show visually what is taking all that time?").
   The first `@deepvision` took 108.7 s: 48.4 s for depth to compile for the Arc and be
@@ -199,12 +205,49 @@ standing, weight on left leg, right arm raised above head, left arm at side.
 Head: facing image-left (their right), three-quarter, tilted slightly down.
 Joints: neck 318,190; r_sho 270,230; r_elb 230,140; r_wri 250,60; l_sho 366,232;
 l_elb 380,330; l_wri 372,420?; r_hip 290,520; l_hip 350,522; r_kne 286,700;
-l_kne 356,705; r_ank 280,900; l_ank 362,905. Nearest: right hand; farthest: left foot.
+l_kne 356,705; r_ank 280,900; l_ank 362,905.
+Depth by part: head .81; torso .68 (shoulders nearer than hips); right arm: upper .79,
+forearm .9 (hand end nearer); left arm: upper .73, forearm ?; right leg: thigh .54,
+shin .42; left leg: thigh .54, shin .43. Nearest: right forearm; farthest: right shin
+and left shin.
 ```
 
 - **Kept:** 13 points (neck, which is the mid-shoulder point, plus shoulders, elbows,
   wrists, hips, knees and ankles), the person's box, the head's direction and tilt, a
-  one-line description of the pose, and the nearest and farthest body parts from depth.
+  one-line description of the pose, and, with depth, the depth of each part (as built:
+  *Depth by part*, below).
+- **Depth by part** (as built, 2026-12-18: "i was hoping for depth detail at a limb level.
+  so body, head, and limbs ... it should go into the notes, not the sidecar"). On the
+  depth note's scale (0–1, 1 nearest, this picture only):
+  - **Head:** read at the middle of its seen points (nose, eyes, ears) and half way
+    from there to each, never at a point itself. In profile the nose is the head's
+    outline: through the real models it read the background behind it, .27 where the
+    rest of the head read .83. A head with fewer than two points seen is not read.
+  - **Torso:** read at twelve points inside the shoulders and hips. It says which end is
+    nearer (*shoulders nearer than hips*) and which of the person's own sides is, when
+    they differ by .05 or more.
+  - **Each arm and leg:** two segments (upper arm and forearm, thigh and shin), each read
+    at seven points along its middle, never at its ends, where a joint's point can sit
+    on what is behind the limb.
+    - A segment whose far end reads .05 or more nearer than its near end says so, by the
+      end's name: *hand end nearer*, *foot end farther*, *elbow end nearer*, *knee end
+      farther*. It is said as which end is nearer, not as a movement. A leg hanging
+      straight down, seen from a little above, has its foot end nearer, and was not
+      kicked toward the camera. Through the real models a segment's own readings wander
+      by a few hundredths, hence .05 and not the .03 that names no nearest part.
+    - One lying mostly inside the torso says *across the body*.
+    - A segment with an end not seen is `?`; a limb with neither, *not seen*.
+  - **Head against torso:** Depth Anything reads a face turned to the camera a little
+    farther than the chest, about .1 in two seated people through the real models, the
+    whole head evenly. That is the model's reading, not the sampling. A head .1 behind
+    the torso says little.
+  - **Nearest and farthest:** named from these same readings, so the line never
+    disagrees with itself. Before, the note named them from single points.
+  - **Small people:** a person whose box is less than 150 of 1000 tall gets the head and
+    torso alone.
+  - **Where it lives:** it is worked out from the pose's points and the raw depth each
+    time the note is written (`mc_spatial_pose.depth_by_part`), and is never kept in the
+    sidecar. A pose with no depth read for its picture has no such line.
 - **Head direction is computed, not stored as face points:** yaw from the nose against the
   eyes and ears (and which ears are visible), pitch from the nose against the eye–ear line,
   roll from the eye line. It is written in coarse words: front, three-quarter, profile,

@@ -4,9 +4,12 @@ docs/30-spatial.md §4. The pose model (RTMPose-m, body only) gives COCO's 17 po
 scores for each person; the note keeps 13 of them -- the neck (the mid-shoulder point),
 shoulders, elbows, wrists, hips, knees and ankles -- the person's box, the head's direction
 computed from the nose, eyes and ears (never stored as face points), a one-line
-description computed from joint angles (Qwen does not write it), and the nearest and
-farthest body parts from depth. At most :data:`MAX_IN_NOTE` people go in the note, left
-to right by box; the rest stay in the sidecar and are counted.
+description computed from joint angles (Qwen does not write it), and, with depth, the
+depth of the head, the torso and each arm and leg, segment by segment
+(:func:`depth_by_part`). At most :data:`MAX_IN_NOTE` people go in the note, left to right
+by box; the rest stay in the sidecar and are counted. The depth by part is the note's
+alone: it is worked out again whenever the note is written, and never kept in the
+sidecar.
 
 Conventions (§3): coordinates are whole numbers 0--1000 across and down, origin top-left;
 joint names use the **person's own** left and right (``l_wrist`` is their left wrist);
@@ -31,13 +34,36 @@ SEEN = 0.3
 """A point scored below this is one the model could not see: ``?`` in the note."""
 MAX_IN_NOTE = 4
 SPREAD = 0.03
-"""Depth closer than this across the body names no nearest or farthest part."""
+"""Depth closer than this across the body names no nearest or farthest part, and along a
+segment or across the torso says nothing of which way it goes."""
 SCALE = 1000
 
-PARTS = {"head": "nose", "right hand": "r_wri", "left hand": "l_wri", "right foot": "r_ank",
-         "left foot": "l_ank", "right knee": "r_kne", "left knee": "l_kne",
-         "right elbow": "r_elb", "left elbow": "l_elb", "hips": "mid_hip"}
-"""Body parts named for nearest and farthest, and the point each is read at."""
+LIMBS = (("right arm", "right", ("r_sho", "r_elb", "r_wri"), ("upper arm", "forearm"),
+          ("elbow", "hand")),
+         ("left arm", "left", ("l_sho", "l_elb", "l_wri"), ("upper arm", "forearm"),
+          ("elbow", "hand")),
+         ("right leg", "right", ("r_hip", "r_kne", "r_ank"), ("thigh", "shin"),
+          ("knee", "foot")),
+         ("left leg", "left", ("l_hip", "l_kne", "l_ank"), ("thigh", "shin"),
+          ("knee", "foot")))
+"""Each limb as :func:`depth_by_part` reads it: its name, its side, its three joints from
+the body out, the names of its two segments, and the names of their far ends."""
+
+ENDS = 0.05
+"""How much nearer one end of a segment, or of the torso, must read than the other for the
+note to say so. Above :data:`SPREAD`: through the real models, a segment's own readings
+wander by a few hundredths."""
+
+ALONG = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
+"""Where along a segment its depth is read: its middle, never its ends, where a joint's
+point can sit on whatever is behind the limb."""
+
+ACROSS_BODY = 0.6
+"""The share of a segment's readings inside the torso that has it lie across the body."""
+
+LIMB_MIN_HEIGHT = 150
+"""A person whose box is shorter than this (0--1000) is too small in the picture for its
+limbs to be read one by one: a forearm is then a few pixels of the depth map."""
 
 
 def _clip(value: float) -> float:
@@ -346,34 +372,192 @@ def joints_line(found: dict) -> str:
     return "Joints: " + "; ".join(parts) + "."
 
 
-def depth_parts(found: dict, depth_at) -> str:
-    """``Nearest: …; farthest: ….`` from ``depth_at(x, y)`` (0--1, 1 nearest), over the
-    body parts that were seen, or ``""``."""
+def _read(depth_at, x: float, y: float):
+    try:
+        value = float(depth_at(x, y))
+    except Exception:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _median(values) -> float | None:
+    found = sorted(value for value in values if value is not None)
+    if not found:
+        return None
+    middle = len(found) // 2
+    return found[middle] if len(found) % 2 else (found[middle - 1] + found[middle]) / 2
+
+
+def _depth_word(value: float) -> str:
+    """A depth as the depth note writes one: ``.64``, ``0``, ``1``."""
+    value = min(max(float(value), 0.0), 1.0)
+    if value >= 0.995:
+        return "1"
+    if value < 0.005:
+        return "0"
+    return f"{value:.2f}".lstrip("0").rstrip("0").rstrip(".") or "0"
+
+
+def _between(a, b, t: float) -> tuple:
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+def _inside(x: float, y: float, polygon: list) -> bool:
+    inside = False
+    j = len(polygon) - 1
+    for i, (xi, yi) in enumerate(polygon):
+        xj, yj = polygon[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _head_depth(found: dict, depth_at):
+    """The head's depth: read at the middle of the head's seen points (nose, eyes, ears)
+    and half way from there to each, never at a point itself -- in profile the nose is
+    the head's outline, and through the real models it read the background behind it
+    (.27 against .83 for the rest of the head). None with fewer than two points seen."""
+    face = [point(found, name)[:2] for name in ("nose", "l_eye", "r_eye", "l_ear", "r_ear")
+            if seen(found, name)]
+    if len(face) < 2:
+        return None
+    middle = (sum(x for x, _ in face) / len(face), sum(y for _, y in face) / len(face))
+    return _median(_read(depth_at, x, y)
+                   for x, y in [middle] + [_between(middle, each, 0.5) for each in face])
+
+
+def _torso_depth(found: dict, depth_at):
+    """``(depth, words, outline)`` of the torso -- read inside the shoulders and hips,
+    with which of its ends and sides is nearer -- or None unless all four are seen."""
+    names = ("r_sho", "l_sho", "l_hip", "r_hip")
+    if not all(seen(found, name) for name in names):
+        return None
+    r_sho, l_sho, l_hip, r_hip = (point(found, name)[:2] for name in names)
+    grid = {}
+    for u in (0.25, 0.5, 0.75):
+        top, bottom = _between(r_sho, l_sho, u), _between(r_hip, l_hip, u)
+        for v in (0.2, 0.4, 0.6, 0.8):
+            grid[(u, v)] = _read(depth_at, *_between(top, bottom, v))
+    whole = _median(grid.values())
+    if whole is None:
+        return None
+    words = []
+    shoulders = _median(grid[(u, 0.2)] for u in (0.25, 0.5, 0.75))
+    hips = _median(grid[(u, 0.8)] for u in (0.25, 0.5, 0.75))
+    if shoulders is not None and hips is not None:
+        if shoulders - hips >= ENDS:
+            words.append("shoulders nearer than hips")
+        elif hips - shoulders >= ENDS:
+            words.append("hips nearer than shoulders")
+    right = _median(grid[(0.25, v)] for v in (0.2, 0.4, 0.6, 0.8))
+    left = _median(grid[(0.75, v)] for v in (0.2, 0.4, 0.6, 0.8))
+    if right is not None and left is not None:
+        if right - left >= ENDS:
+            words.append("their right side nearer")
+        elif left - right >= ENDS:
+            words.append("their left side nearer")
+    return whole, words, [r_sho, l_sho, l_hip, r_hip]
+
+
+def _segment_depth(found: dict, first: str, second: str, depth_at, outline, end: str):
+    """``(depth, words)`` of the bone from ``first`` to ``second``, read along its middle,
+    or None unless both ends are seen. Its words: whether it lies across the body, and
+    whether its far end -- ``end``, *hand*, *foot* -- reads nearer or farther. Said as
+    which end is nearer, not as a movement: a leg hanging straight down, seen from a
+    little above, has its foot end nearer, and is not kicked toward the camera."""
+    if not (seen(found, first) and seen(found, second)):
+        return None
+    a, b = point(found, first)[:2], point(found, second)[:2]
+    readings, inside = [], 0
+    for t in ALONG:
+        x, y = _between(a, b, t)
+        readings.append(_read(depth_at, x, y))
+        if outline is not None and _inside(x, y, outline):
+            inside += 1
+    whole = _median(readings)
+    if whole is None:
+        return None
+    words = []
+    if inside >= ACROSS_BODY * len(ALONG):
+        words.append("across the body")
+    near, far = _median(readings[:3]), _median(readings[-3:])
+    if near is not None and far is not None:
+        if far - near >= ENDS:
+            words.append(f"{end} end nearer")
+        elif near - far >= ENDS:
+            words.append(f"{end} end farther")
+    return whole, words
+
+
+def _said(value: float, words: list) -> str:
+    return _depth_word(value) + (f" ({', '.join(words)})" if words else "")
+
+
+def depth_by_part(found: dict, depth_at) -> str:
+    """``Depth by part: …`` -- the depth of the head, the torso and each segment of each
+    arm and leg, from ``depth_at(x, y)`` (0--1, 1 nearest), with the nearest and farthest
+    of them -- or ``""`` without depth or with nothing measured.
+
+    For the note alone (2026-12-18, "i was hoping for depth detail at a limb level. so
+    body, head, and limbs ... it should go into the notes, not the sidecar"): worked out
+    from the pose's points and the picture's depth each time the note is written. A
+    segment is read along its middle (:data:`ALONG`), the torso inside its shoulders and
+    hips, the head inside its seen points; a segment with an end not seen is ``?``; a
+    person too small in the picture (:data:`LIMB_MIN_HEIGHT`) has its head and torso
+    alone."""
     if depth_at is None:
         return ""
-    values = []
-    for label, name in PARTS.items():
-        x, y, s = point(found, name)
-        if s < SEEN:
-            continue
-        try:
-            value = float(depth_at(x, y))
-        except Exception:
-            continue
-        if math.isfinite(value):
-            values.append((value, label))
-    if len(values) < 2:
+    parts = []
+    measured = []
+    head_depth = _head_depth(found, depth_at)
+    if head_depth is not None:
+        parts.append(f"head {_depth_word(head_depth)}")
+        measured.append(("head", head_depth))
+    torso = _torso_depth(found, depth_at)
+    outline = None
+    if torso is not None:
+        whole, words, outline = torso
+        parts.append(f"torso {_said(whole, words)}")
+        measured.append(("torso", whole))
+    box = found.get("box") or [0, 0, 0, 0]
+    small = (box[3] - box[1]) < LIMB_MIN_HEIGHT
+    if not small:
+        for limb, side, joints, names, ends in LIMBS:
+            segments = [_segment_depth(found, joints[0], joints[1], depth_at, outline,
+                                       ends[0]),
+                        _segment_depth(found, joints[1], joints[2], depth_at, outline,
+                                       ends[1])]
+            if all(segment is None for segment in segments):
+                parts.append(f"{limb} not seen")
+                continue
+            said = []
+            for name, segment in zip(names, segments):
+                label = "upper" if name == "upper arm" else name
+                if segment is None:
+                    said.append(f"{label} ?")
+                    continue
+                said.append(f"{label} {_said(*segment)}")
+                measured.append((f"{side} {name}", segment[0]))
+            parts.append(f"{limb}: " + ", ".join(said))
+    if not measured:
         return ""
-    values.sort()
-    if values[-1][0] - values[0][0] < SPREAD:
-        return "Every part at about the same depth."
+    line = "Depth by part: " + "; ".join(parts) + "."
+    if small:
+        line += " Too small in the picture to read the limbs one by one."
+    if len(measured) < 2:
+        return line
+    values = [value for _, value in measured]
+    if max(values) - min(values) < SPREAD:
+        return line + " Every part at about the same depth."
 
     def group(edge):
-        near = {label for value, label in values if abs(value - edge) <= SPREAD / 2}
-        found = [label for label in PARTS if label in near]
-        return " and ".join(found) if len(found) <= 2 else "most of the body"
+        names = [name for name, value in measured if abs(value - edge) <= SPREAD / 2]
+        if len(names) > len(measured) / 2:
+            return "most of the body"
+        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
-    return f"Nearest: {group(values[-1][0])}; farthest: {group(values[0][0])}."
+    return line + f" Nearest: {group(max(values))}; farthest: {group(min(values))}."
 
 
 def person_block(found: dict, number: int, depth_at=None) -> str:
@@ -382,9 +566,9 @@ def person_block(found: dict, number: int, depth_at=None) -> str:
              describe(joints_2d(found), torso=_torso(found)), head(found)["words"]]
     if any(seen(found, name) for name in NOTE_JOINTS):
         lines.append(joints_line(found))
-    near = depth_parts(found, depth_at)
-    if near:
-        lines[-1] += " " + near
+    by_part = depth_by_part(found, depth_at)
+    if by_part:
+        lines.append(by_part)
     return "\n".join(lines)
 
 
@@ -423,6 +607,6 @@ def detail(found: dict, number: int) -> str:
     return f"Person {number}, box [{box}], points with scores: {points}."
 
 
-__all__ = ["COCO", "INDEX", "MAX_IN_NOTE", "NOTE_JOINTS", "SEEN", "depth_parts", "describe",
-           "detail", "head", "head_words", "in_note", "joints_2d", "joints_line", "note_text",
-           "ordered", "person", "person_block", "point", "seen", "short_line"]
+__all__ = ["COCO", "INDEX", "LIMBS", "MAX_IN_NOTE", "NOTE_JOINTS", "SEEN", "depth_by_part",
+           "describe", "detail", "head", "head_words", "in_note", "joints_2d", "joints_line",
+           "note_text", "ordered", "person", "person_block", "point", "seen", "short_line"]

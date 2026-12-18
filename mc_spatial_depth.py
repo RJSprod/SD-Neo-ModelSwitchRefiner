@@ -1051,7 +1051,7 @@ def depth_at(array, *, points=None, line=None, samples: int = 9, box=None) -> di
 
 
 def sampler(array):
-    """``depth(x, y)`` on the 0--1000 grid, for the pose's nearest and farthest."""
+    """``depth(x, y)`` on the 0--1000 grid, for the pose note's depth by part."""
     import numpy
 
     values = numpy.asarray(array, dtype=numpy.float32)
