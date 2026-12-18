@@ -3876,7 +3876,11 @@ for the note each time it is written and never kept in the sidecar)
 and the picture's depth as a map of regions covering the whole frame, on the Intel GPU, or
 on the processor while the language model is on the Intel GPU or a model will not run
 there; both are kept in the picture's note as findings, so every later normal or BBox
-prompt has them, and `.layout`'s character boxes come from the people found.
+prompt has them, and `.layout`'s character boxes come from the people found -- each
+person's box, and the boxes of their head, body, arms and legs measured from their pose
+(the head round the face, the body from the shoulders to the hips, each arm and leg along
+its joints and on past the wrist for the hand and the ankle for the foot), the model writing
+only what is in them and boxing itself a part the pose could not see.
 `@deepvision.pose`, `.depth` and `.spatial` (the last adds each person in 3D) bring a
 picture's note up to date, and inside its rounds the model may turn a person, change a limb
 or the camera, and ask for exact depths. **Depth map detail** (Compact by default, Standard
@@ -5574,7 +5578,18 @@ by the Clipboard. Mini Paint NEO calls this extension's `window.mcPlus.attach`
 you turn it on. While it is on, a Krea 2 or MOSS-Image macro is called with a layout as
 its prompt -- one line of JSON, the same for both models: the whole picture described,
 what is behind, and a box for each person, thing or text that matters, four whole
-numbers from 0 to 1000 across and down the picture, at most twelve. The model is told
+numbers from 0 to 1000 across and down the picture, at most twenty-four. **Every person
+must have a box for their head, their body and each arm and leg that is in the picture**
+(2026-12-18), as well as their own: the model numbers the people from the left and gives
+each part's box that person's number and the part's name. A part that is not in the
+picture -- outside it or hidden entirely -- has no box ("If there are no legs in the
+image, there doesnt need to be a bbox for it"): a portrait cut at the chest has no leg
+boxes. With too many people for twenty-four boxes, the people nearest the front get
+their parts first. The image model reads each part's box as that
+part of that person (*person 1's left arm: raised, holding a torch*), drawn over the
+person's own. The same rule is in what BBox tells the model, in the refine pass that
+writes a layout for a macro, and in `@deepvision.layout`'s question, whose layout goes
+into the picture's note. The model is told
 the shape, and each macro that takes a layout is marked so in its list. The run hands
 the image model a layout of its own:
 - **Krea 2**: the Spatial Layout Txt2Img's editor makes, written by that editor's own

@@ -607,6 +607,106 @@ def detail(found: dict, number: int) -> str:
     return f"Person {number}, box [{box}], points with scores: {points}."
 
 
-__all__ = ["COCO", "INDEX", "LIMBS", "MAX_IN_NOTE", "NOTE_JOINTS", "SEEN", "depth_by_part",
-           "describe", "detail", "head", "head_words", "in_note", "joints_2d", "joints_line",
-           "note_text", "ordered", "person", "person_block", "point", "seen", "short_line"]
+# ------------------------------------------------------------ parts' boxes --
+
+FACE = ("nose", "l_eye", "r_eye", "l_ear", "r_ear")
+PART_LIMBS = (("left arm", ("l_sho", "l_elb", "l_wri"), 0.5, 0.11),
+              ("right arm", ("r_sho", "r_elb", "r_wri"), 0.5, 0.11),
+              ("left leg", ("l_hip", "l_kne", "l_ank"), 0.2, 0.15),
+              ("right leg", ("r_hip", "r_kne", "r_ank"), 0.2, 0.15))
+"""Each limb a layout boxes, in :data:`mc_plus_layout.PARTS`'s order: its name there, its
+three joints from the body out, how far past its last joint the hand or the foot reaches
+(a share of the segment before it), and how far the box stands off its joints (a share of
+the person's size, :func:`_size`)."""
+
+
+def _size(found: dict, aspect: float) -> float:
+    """How big the person is, as the length of their torso, in units across the picture:
+    the neck to the hips, or 1.3 times the shoulders' width when that is longer (a torso
+    leaning towards the camera is short in the picture), or a third of the box's height
+    when neither was seen."""
+    def at(name):
+        x, y, _score = point(found, name)
+        return (x, y / aspect)
+
+    found_sizes = []
+    if seen(found, "neck") and seen(found, "mid_hip"):
+        found_sizes.append(math.dist(at("neck"), at("mid_hip")))
+    if seen(found, "l_sho") and seen(found, "r_sho"):
+        found_sizes.append(1.3 * math.dist(at("l_sho"), at("r_sho")))
+    size = max(found_sizes, default=0.0)
+    if size > 1.0:
+        return size
+    _x1, y1, _x2, y2 = found["box"]
+    return max((y2 - y1) / aspect / 3.0, 10.0)
+
+
+def _boxed(found: dict, points: list, aspect: float, left: float, top: float, right: float,
+           bottom: float):
+    """The box round ``points`` (units across the picture), stood off them by ``left``,
+    ``top``, ``right`` and ``bottom``, in 0--1000 and inside the person's box; None when
+    nothing of it is left."""
+    across = [u for u, _v in points]
+    down = [v for _u, v in points]
+    x1, y1, x2, y2 = found["box"]
+    box = [max(min(across) - left, x1, 0.0), max((min(down) - top) * aspect, y1, 0.0),
+           min(max(across) + right, x2, float(SCALE)),
+           min((max(down) + bottom) * aspect, y2, float(SCALE))]
+    box = [int(round(value)) for value in box]
+    if box[2] - box[0] < 2 or box[3] - box[1] < 2:
+        return None
+    return box
+
+
+def part_boxes(found: dict, aspect: float = 1.0) -> dict:
+    """A box for each part of ``found`` the pose could see, ``{part: [x1, y1, x2, y2]}``
+    in 0--1000 inside the person's box, in :data:`mc_plus_layout.PARTS`'s order
+    (2026-12-18: a layout's people each with "a box for the head, body, and limbs"). The
+    head from the face's points, the body from the shoulders and hips (carried down a
+    torso's length when no hip was seen), each arm and leg from its three joints and on
+    past the wrist for the hand and the ankle for the foot; a part with fewer than two
+    points seen has none. ``aspect``: the picture's width over its height, so a box
+    stands as far off its points down as across."""
+    aspect = max(float(aspect or 1.0), 0.05)
+
+    def at(name):
+        x, y, _score = point(found, name)
+        return (x, y / aspect)
+
+    size = _size(found, aspect)
+    boxes = {}
+    face = [at(name) for name in FACE if seen(found, name)]
+    if len(face) >= 2:
+        across = [u for u, _v in face]
+        down = [v for _u, v in face]
+        middle = (sum(across) / len(face), sum(down) / len(face))
+        span = max(max(across) - min(across), max(down) - min(down))
+        height = max(0.42 * size, 1.3 * span)
+        width = max(0.8 * height, max(across) - min(across) + 0.1 * height)
+        boxes["head"] = _boxed(found, [middle], aspect, width / 2, 0.6 * height, width / 2,
+                               0.5 * height)
+    shoulders = [at(name) for name in ("l_sho", "r_sho") if seen(found, name)]
+    hips = [at(name) for name in ("l_hip", "r_hip") if seen(found, name)]
+    if shoulders and len(shoulders) + len(hips) >= 2:
+        torso = shoulders + hips
+        if not hips:
+            torso.append((sum(u for u, _v in shoulders) / len(shoulders),
+                          max(v for _u, v in shoulders) + size))
+        boxes["body"] = _boxed(found, torso, aspect, 0.12 * size, 0.08 * size, 0.12 * size,
+                               0.06 * size)
+    for name, joints, reach, off in PART_LIMBS:
+        limb = [at(joint) for joint in joints if seen(found, joint)]
+        if len(limb) < 2:
+            continue
+        if seen(found, joints[1]) and seen(found, joints[2]):
+            (bu, bv), (cu, cv) = at(joints[1]), at(joints[2])
+            limb.append((cu + (cu - bu) * reach, cv + (cv - bv) * reach))
+        pad = off * size
+        boxes[name] = _boxed(found, limb, aspect, pad, pad, pad, pad)
+    return {part: box for part, box in boxes.items() if box is not None}
+
+
+__all__ = ["COCO", "FACE", "INDEX", "LIMBS", "MAX_IN_NOTE", "NOTE_JOINTS", "PART_LIMBS", "SEEN",
+           "depth_by_part", "describe", "detail", "head", "head_words", "in_note", "joints_2d",
+           "joints_line", "note_text", "ordered", "part_boxes", "person", "person_block",
+           "point", "seen", "short_line"]

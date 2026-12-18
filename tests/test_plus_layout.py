@@ -140,8 +140,11 @@ class TestWhatTheModelWrote:
         found = layout.read('{"caption": "c", "items": [{"label": "object", "box": [10, 10, 90, 90]}]}')
         assert found["items"] == [] and found["notes"]
 
-    def test_at_most_twelve_boxes(self):
-        items = ",".join('{"caption": "x%d", "box": [10, 10, 90, 90]}' % at for at in range(20))
+    def test_at_most_twenty_four_boxes_as_krea_2_takes(self):
+        from prompt_master.krea import spatial
+
+        assert layout.MAX_ITEMS == spatial.MAX_REGIONS == 24
+        items = ",".join('{"caption": "x%d", "box": [10, 10, 90, 90]}' % at for at in range(30))
         found = layout.read('{"caption": "many", "items": [%s]}' % items)
         assert len(found["items"]) == layout.MAX_ITEMS
         assert any("first" in note for note in found["notes"])
@@ -153,6 +156,84 @@ class TestWhatTheModelWrote:
     def test_boxes_alone_describe_the_whole(self):
         found = layout.read('{"items": [{"caption": "a fox", "box": [0, 0, 500, 500]}]}')
         assert found["caption"] == "a fox"
+
+
+class TestPeopleAndTheirParts:
+    """Every person with "a box for the head, body, and limbs" (2026-12-18)."""
+
+    @staticmethod
+    def read(*items):
+        return layout.read(json.dumps({"caption": "c", "items": list(items)}))
+
+    def test_a_persons_number_and_part_are_kept(self):
+        found = self.read(
+            {"label": "character", "person": 1, "caption": "a knight", "box": [0, 0, 500, 900]},
+            {"label": "character", "person": 1, "part": "head", "caption": "a helmet",
+             "box": [200, 0, 300, 120]},
+            {"label": "character", "person": 1, "part": "body", "caption": "a breastplate",
+             "box": [150, 120, 350, 450]})
+        assert found["items"][1] == {"label": "character", "caption": "a helmet",
+                                     "box": [200, 0, 300, 120], "person": 1, "part": "head"}
+        assert found["notes"] == []
+
+    @pytest.mark.parametrize("written, part", [
+        ("torso", "body"), ("Left_Arm", "left arm"), ("right-leg", "right leg"), ("face", "head"),
+        ("l arm", "left arm"), ("tail", "")])
+    def test_a_part_is_read_leniently(self, written, part):
+        found = self.read({"label": "character", "person": "person 2", "part": written,
+                           "caption": "x", "box": [0, 0, 10, 10]})
+        assert found["items"][0].get("part", "") == part
+        assert found["items"][0]["person"] == 2
+
+    def test_a_part_is_a_character_whatever_its_label(self):
+        found = self.read({"label": "object", "person": 1, "part": "head", "caption": "x",
+                           "box": [0, 0, 10, 10]})
+        assert found["items"][0]["label"] == "character"
+
+    def test_a_part_that_names_no_person_is_the_only_persons(self):
+        found = self.read(
+            {"label": "character", "caption": "a knight", "box": [0, 0, 500, 900]},
+            {"label": "character", "part": "head", "caption": "a helmet", "box": [0, 0, 10, 10]})
+        assert found["items"][1]["person"] == 1 and found["items"][1]["part"] == "head"
+
+    def test_with_two_people_a_part_that_names_neither_is_no_part(self):
+        found = self.read(
+            {"label": "character", "person": 1, "caption": "a", "box": [0, 0, 100, 900]},
+            {"label": "character", "person": 2, "caption": "b", "box": [500, 0, 600, 900]},
+            {"label": "character", "part": "head", "caption": "a hat", "box": [0, 0, 10, 10]})
+        assert "part" not in found["items"][2] and "person" not in found["items"][2]
+
+    def test_a_part_that_is_not_there_is_not_asked_for(self):
+        found = self.read(
+            {"label": "character", "person": 1, "caption": "a portrait cut at the chest",
+             "box": [200, 100, 800, 1000]},
+            {"label": "character", "person": 1, "part": "head", "caption": "smiling",
+             "box": [350, 100, 650, 500]})
+        assert found["notes"] == [] and len(found["items"]) == 2
+
+    def test_the_image_model_reads_each_part_as_that_persons_after_the_person(self):
+        draft = self.read(
+            {"label": "character", "person": 1, "part": "left arm", "caption": "raised, a torch",
+             "box": [100, 0, 200, 400]},
+            {"label": "object", "caption": "a tree", "box": [800, 0, 1000, 1000]},
+            {"label": "character", "person": 1, "caption": "a knight", "box": [0, 0, 500, 900]})
+        krea = json.loads(layout.krea_prompt(draft, 1024, 1024, "a knight"))
+        descs = [element["desc"] for element in krea["compositional_deconstruction"]["elements"]]
+        assert descs[0].startswith("a tree")
+        assert descs[1].startswith("person 1: a knight")
+        assert descs[2].startswith("person 1's left arm: raised, a torch")
+        moss = json.loads(layout.moss_prompt(draft, 1024, 1024, "a knight"))
+        assert [item["caption"] for item in moss["items"]] == [
+            "a tree", "person 1: a knight", "person 1's left arm: raised, a torch"]
+
+    @pytest.mark.parametrize("item, said", [
+        ({"caption": "a tree"}, "a tree"),
+        ({"caption": "head", "person": 1, "part": "head"}, "person 1's head"),
+        ({"caption": "person 1's head: a helmet", "person": 1, "part": "head"},
+         "person 1's head: a helmet"),
+        ({"caption": "", "person": 3}, "person 3")])
+    def test_what_an_item_says(self, item, said):
+        assert layout.item_words(item) == said
 
 
 class TestWhatStandsInTheDescription:
@@ -196,4 +277,13 @@ class TestWhatTheModelIsAsked:
     def test_the_refine_pass_asks_for_the_json_alone(self):
         assert layout.REFINE.endswith("Reply with the JSON alone.")
         assert layout.SHAPE in layout.REFINE
+
+    def test_every_person_must_have_a_head_a_body_and_each_limb(self):
+        assert ('Every person must have a character item with "person"' in layout.BOXES)
+        assert "head, body, left arm, right arm, left leg and right leg" in layout.BOXES
+        assert 'one item for each of their parts that is in the picture' in layout.BOXES
+        assert ("A part that is not in the picture -- outside it, or hidden entirely -- has "
+                "no box: a portrait cut at the chest has no leg boxes.") in layout.BOXES
+        assert '"part": "head"' in layout.SHAPE and '"person": 1' in layout.SHAPE
+        assert layout.BOXES in layout.NOTE and layout.BOXES in layout.REFINE
 

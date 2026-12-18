@@ -640,7 +640,8 @@ Ask again, or name the macro.
 - With **BBox** on, a Krea 2 macro that makes a new image or an image edit (Reference to image included), and a MOSS-Image macro that makes a new image, is called with a layout instead of plain words. MOSS-Image reads layouts for new pictures only.
 - The model writes the layout as one line: a description of the whole picture, what is behind, and a box for each person, thing or word that matters.
 - Each box has a label (object, character or text), what is in it, and four whole numbers from 0 to 1000: left and right across the picture, top and bottom down it. A text box also has the exact words to show. Boxes may overlap.
-- At most 12 boxes are kept. A description is kept up to 1,600 characters. A box with no area, or one that says nothing about what is in it, is left out.
+- Every person must have a box of their own, numbered from the left, and a box for each of their parts in the picture: the head, the body (the torso, neck to hips), and each arm and leg, their own left and right. A part outside the picture or hidden has no box: a portrait cut at the chest has no leg boxes. The image model reads each part's box as that part of that person ("person 1's left arm: ...").
+- At most 24 boxes are kept. A description is kept up to 1,600 characters. A box with no area, or one that says nothing about what is in it, is left out. With too many people for 24 boxes, the people nearest the front get their parts first.
 - Krea 2 is given its Spatial Layout, as Txt2Img's layout editor writes it. MOSS-Image is given its own layout prompt, the boxes in the picture's pixels.
 - For that run, Creative Mode, Spatial Layout and Neutralize are off, and so is Forge's "Remove Comments from Prompts".
 - The macro's literals and the `@wildcard` lines for `.before` and `.after` go into the layout's description, word for word.

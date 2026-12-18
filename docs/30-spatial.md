@@ -556,7 +556,9 @@ pictures is measured, not assumed (§14).
 
 - **`.layout`:** before its boxes are asked for, it runs `pose` (and uses an active pose if
   there is one). Each detected person's box goes into the layout as a `character` item, and
-  Qwen writes only that item's `caption`. Boxes for objects and text are still Qwen's,
+  Qwen writes only that item's `caption`. Since 2026-12-18 each person's head, body, arms
+  and legs go in too, as part items with boxes measured from the pose
+  (`mc_spatial_pose.part_boxes`, `Session.people_parts`; docs/28 §33.1). Boxes for objects and text are still Qwen's,
   because there is no object detector here. With BBox on, the macro runs that layout as it
   does today. With BBox off, the layout is kept in the note as it is today.
 - **`use`:** the version's projected boxes replace the character boxes of the picture's

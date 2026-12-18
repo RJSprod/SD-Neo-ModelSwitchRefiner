@@ -215,6 +215,60 @@ class TestDepthByPart:
         assert pose.depth_by_part(standing(), lambda x, y: float("nan")) == ""
 
 
+class TestPartBoxes:
+    """A layout's people each with "a box for the head, body, and limbs" (2026-12-18),
+    measured from the pose when deep vision found them."""
+
+    @staticmethod
+    def inside(box, outer):
+        return outer[0] <= box[0] < box[2] <= outer[2] and outer[1] <= box[1] < box[3] <= outer[3]
+
+    def test_every_part_seen_has_a_box_inside_the_persons_box_in_the_layouts_order(self):
+        found = standing()
+        parts = pose.part_boxes(found)
+        assert tuple(parts) == ("head", "body", "left arm", "right arm", "left leg", "right leg")
+        assert all(self.inside(box, found["box"]) for box in parts.values())
+
+    def test_the_head_goes_round_the_face_above_the_body(self):
+        parts = pose.part_boxes(standing())
+        head, body = parts["head"], parts["body"]
+        for name in pose.FACE:
+            x, y = POINTS[name]
+            assert head[0] < x < head[2] and head[1] < y < head[3], name
+        assert head[1] < body[1] and head[3] < body[3]
+
+    def test_the_body_runs_from_the_shoulders_to_the_hips(self):
+        body = pose.part_boxes(standing())["body"]
+        assert body[1] < 230 and body[3] > 500
+
+    def test_an_arm_reaches_past_the_wrist_for_the_hand(self):
+        parts = pose.part_boxes(standing())
+        assert parts["right arm"][1] < POINTS["r_wri"][1], "the raised arm's hand above it"
+        assert parts["left arm"][3] > POINTS["l_wri"][1] + 40, "the hanging arm's hand below"
+        assert parts["left leg"][3] > POINTS["l_ank"][1]
+
+    def test_without_the_wrist_the_arm_stops_round_the_elbow(self):
+        whole = pose.part_boxes(standing())["left arm"]
+        cut = pose.part_boxes(standing(hidden=("l_wri",)))["left arm"]
+        assert cut[3] < POINTS["l_wri"][1] < whole[3]
+
+    def test_a_part_with_fewer_than_two_points_seen_has_none(self):
+        parts = pose.part_boxes(standing(hidden=("l_elb", "l_wri", "nose", "l_eye", "r_eye",
+                                                 "l_ear")))
+        assert "left arm" not in parts and "head" not in parts
+        assert {"body", "right arm", "left leg", "right leg"} <= set(parts)
+
+    def test_a_body_whose_hips_were_not_seen_goes_a_torso_down_from_the_shoulders(self):
+        body = pose.part_boxes(standing(hidden=("l_hip", "r_hip")))["body"]
+        assert body[1] < 230 < body[3] - 100
+
+    @pytest.mark.parametrize("aspect", [2 / 3, 1.0, 1.5])
+    def test_a_box_stands_as_far_off_down_as_across_whatever_the_pictures_shape(self, aspect):
+        head = pose.part_boxes(standing(), aspect)["head"]
+        in_pixels = (head[2] - head[0]) * aspect / (head[3] - head[1])
+        assert in_pixels == pytest.approx(0.72, abs=0.03)
+
+
 def test_at_most_four_people_go_in_the_note_left_to_right():
     people = [standing(shift=shift) for shift in (400, -200, 0, 200, 600)]
     text = pose.note_text("p1", "@image.1", people)

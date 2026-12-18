@@ -5,14 +5,20 @@ layout as its prompt instead of plain words -- one line of JSON, the same for bo
 models, which is all the model has to learn::
 
     {"caption": "the whole picture", "background": "what is behind",
-     "items": [{"label": "character", "caption": "what is in this box",
+     "items": [{"label": "character", "person": 1, "caption": "who is in this box",
                 "box": [left, top, right, bottom]},
+               {"label": "character", "person": 1, "part": "head",
+                "caption": "how their head looks", "box": [left, top, right, bottom]},
                {"label": "text", "caption": "how the words look", "text": "EXPLORE",
                 "box": [left, top, right, bottom]}]}
 
--- each box four whole numbers from 0 to 1000 across and down the picture. This module
-reads what the model wrote (leniently: a model's JSON), keeps only boxes with an area
-inside the picture, and writes the prompt the image model reads:
+-- each box four whole numbers from 0 to 1000 across and down the picture. Every person
+is a ``character`` item with ``"person"``, numbered from the left, and has a box of its own
+for each of :data:`PARTS` in the picture -- head, body and each arm and leg -- with the
+same ``"person"`` and a ``"part"`` (2026-12-18: "mandate a box for the head, body, and
+limbs for the bbox prompt, thats for both the notes and when i want to generate a bbox
+prompt"; "If there are no legs in the image, there doesnt need to be a bbox for it"). This module reads what the model wrote (leniently: a model's JSON), keeps only
+boxes with an area inside the picture, and writes the prompt the image model reads:
 
 * **Krea 2**: the Spatial Layout the Txt2Img editor makes, through the same composer
   (``prompt_master.krea.spatial``: :func:`spatial.parse` validates the regions,
@@ -51,10 +57,20 @@ LABELS = ("object", "character", "text")
 LABEL_WORDS = {"person": "character", "people": "character", "subject": "character",
                "figure": "character", "human": "character", "words": "text", "title": "text",
                "caption": "text", "thing": "object", "item": "object", "prop": "object"}
-MAX_ITEMS = 12
+MAX_ITEMS = 24
+"""The most boxes a layout keeps: Krea 2's Spatial Layout takes no more regions
+(``prompt_master.krea.spatial.MAX_REGIONS``), and a person is seven of them."""
 SCALE = 1000
 CAPTION = 1600
 """The longest description a layout keeps: of the whole, and of each box."""
+
+PARTS = ("head", "body", "left arm", "right arm", "left leg", "right leg")
+"""The boxes every person in a layout has besides their own, in this order: the body is
+the torso, neck to hips; left and right are the person's own."""
+PART_WORDS = {"torso": "body", "chest": "body", "trunk": "body", "upper body": "body",
+              "face": "head", "l arm": "left arm", "r arm": "right arm", "l leg": "left leg",
+              "r leg": "right leg", "arm left": "left arm", "arm right": "right arm",
+              "leg left": "left leg", "leg right": "right leg"}
 
 
 def takes_layout(record) -> bool:
@@ -146,10 +162,51 @@ def _box(value) -> list | None:
     return [left, top, right, bottom]
 
 
+def _person(value) -> int:
+    """A person's number, 1 or more, from ``1``, ``"1"`` or ``"person 1"``; 0 for none."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)):
+        number = value
+    else:
+        found = re.search(r"\d+", str(value or ""))
+        number = int(found.group(0)) if found else 0
+    try:
+        number = int(number)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return number if 1 <= number <= 999 else 0
+
+
+def _part(value) -> str:
+    """One of :data:`PARTS`, read leniently (*torso* is the body, ``left_arm`` the left
+    arm); ``""`` for anything else."""
+    if not isinstance(value, str):
+        return ""
+    word = " ".join(value.strip().lower().replace("_", " ").replace("-", " ").split())
+    word = PART_WORDS.get(word, word)
+    return word if word in PARTS else ""
+
+
+def _parted(items: list) -> None:
+    """The people's parts made whole, in place: a part that names no person is the only
+    person's, or no part. A part missing is not asked for: one that is not in the
+    picture has no box (2026-12-18: "If there are no legs in the image, there doesnt
+    need to be a bbox for it")."""
+    people = sorted({item["person"] for item in items if item.get("person")})
+    for item in items:
+        if item.get("part") and not item.get("person"):
+            if len(people) <= 1:
+                item["person"] = people[0] if people else 1
+            else:
+                item.pop("part")
+
+
 def read(prompt) -> dict | None:
     """The layout a call's prompt holds: ``{caption, background, items, notes}``, each
-    item ``{label, caption, text, box}``; None when the prompt holds none -- plain
-    words, or JSON with no box that can be drawn and no description."""
+    item ``{label, caption, text, box}`` and, for a person, ``person`` and ``part``;
+    None when the prompt holds none -- plain words, or JSON with no box that can be
+    drawn and no description."""
     raw = _json_object(prompt)
     if not isinstance(raw, dict):
         return None
@@ -186,11 +243,20 @@ def read(prompt) -> dict | None:
         item = {"label": label, "caption": described, "box": box}
         if label == "text":
             item["text"] = text
+        person, part = _person(entry.get("person")), _part(entry.get("part"))
+        if part:
+            item["label"] = "character"
+            item.pop("text", None)
+        if person and item["label"] == "character":
+            item["person"] = person
+        if part:
+            item["part"] = part
         items.append(item)
         if len(items) >= MAX_ITEMS:
             if len(listed) > position + 1:
                 notes.append(f"only the first {MAX_ITEMS} boxes were kept")
             break
+    _parted(items)
     if not items and not caption:
         return None
     if not caption:
@@ -212,15 +278,49 @@ def described(draft: dict, before=(), after=(), literals=None) -> str:
     return joined
 
 
+def item_words(item: dict) -> str:
+    """What an item says to the image model: its caption, a person's and a part's named
+    in front of it (*person 1's left arm: raised, holding a torch*), so a part's box is
+    read as that part of that person."""
+    caption = str(item.get("caption") or "").strip()
+    number, part = item.get("person"), item.get("part")
+    if not number:
+        return caption
+    named = f"person {number}'s {part}" if part else f"person {number}"
+    if not caption or caption.lower() in (part or "", named.lower()):
+        return named
+    if caption.lower().startswith(named.lower() + ":"):
+        return caption
+    return f"{named}: {caption}"
+
+
+def drawn(items: list) -> list:
+    """``items`` in the order they are drawn: each person's parts right after the person,
+    so a part lies over its person; everything else as written."""
+    wholes = {}
+    for index, item in enumerate(items):
+        if item.get("person") and not item.get("part"):
+            wholes.setdefault(item["person"], index)
+
+    def order(entry):
+        index, item = entry
+        if item.get("part") and item.get("person") in wholes:
+            return (wholes[item["person"]], 1, index)
+        return (index, 0, index)
+
+    return [item for _index, item in sorted(enumerate(items), key=order)]
+
+
 def krea_prompt(draft: dict, width: int, height: int, caption: str) -> str:
     """Krea 2's Spatial Layout prompt for ``draft``: its boxes as the editor's regions,
     composed by the editor's own composer."""
     from prompt_master.krea import spatial
 
     regions = []
-    for index, item in enumerate(draft.get("items") or []):
-        region = {"id": f"r{index + 1}", "name": item["caption"][:40], "type": spatial.OBJECT,
-                  "bbox": list(item["box"]), "prompt": item["caption"], "z": index}
+    for index, item in enumerate(drawn(draft.get("items") or [])):
+        words = item_words(item)
+        region = {"id": f"r{index + 1}", "name": words[:40], "type": spatial.OBJECT,
+                  "bbox": list(item["box"]), "prompt": words, "z": index}
         if item["label"] == "text":
             region.update(type=spatial.TEXT, text=item.get("text") or "")
         regions.append(region)
@@ -254,8 +354,8 @@ def moss_prompt(draft: dict, width: int, height: int, caption: str) -> str:
         summary_caption = (f"{caption.rstrip(' .')}. Background: {background}" if caption.strip(" .")
                            else background)
     items = []
-    for item in draft.get("items") or []:
-        written = {"label": item["label"], "caption": item["caption"]}
+    for item in drawn(draft.get("items") or []):
+        written = {"label": item["label"], "caption": item_words(item)}
         if item["label"] == "text":
             written["text"] = item.get("text") or ""
         written["bbox"] = moss_box(item["box"], width, height)
@@ -276,16 +376,30 @@ def prompt_for(family: str, draft: dict, width: int, height: int, *, before=(), 
 
 
 SHAPE = ('{"caption": "the whole picture: subject, setting, style, light and camera", '
-         '"background": "what is behind", "items": [{"label": "character", "caption": '
-         '"who or what is in this box, and how they look", "box": [left, top, right, bottom]}]}')
+         '"background": "what is behind", "items": [{"label": "character", "person": 1, '
+         '"caption": "who they are, how they look and what they do", "box": [left, top, '
+         'right, bottom]}, {"label": "character", "person": 1, "part": "head", "caption": '
+         '"how the head looks: face, hair, expression, where it turns", "box": [left, top, '
+         'right, bottom]}, {"label": "object", "caption": "a thing and how it looks", "box": '
+         '[left, top, right, bottom]}]}')
 """The layout's shape, as the model is shown it."""
+
+PARTS_WORDS = ", ".join(PARTS[:-1]) + " and " + PARTS[-1]
 
 BOXES = ("A box is four whole numbers from 0 to 1000: left and right across the picture, top "
          "and bottom down it. label is object, character or text; a text item also has "
-         '"text", the exact words to show. Give each person or thing that matters a box, at '
-         f"most {MAX_ITEMS}; boxes may overlap. Place them to suit the camera the request "
-         "describes, and keep the caption a full description of the picture: the boxes only "
-         "say where.")
+         '"text", the exact words to show. Every person must have a character item with '
+         '"person", numbered 1, 2 and on from the left, and also one item for each of their '
+         'parts that is in the picture, with the same "person" and a "part": '
+         f"{PARTS_WORDS} -- the body is the torso, neck to hips; left and right are the "
+         "person's own. Each part's box goes round that part alone, inside the person's box, "
+         "and its caption says how that part looks and what it does. A part that is not in "
+         "the picture -- outside it, or hidden entirely -- has no box: a portrait cut at the "
+         "chest has no leg boxes. Give every other thing that matters a box too, at most "
+         f"{MAX_ITEMS} boxes in all (with too many people for that, the people nearest the "
+         "front get their parts first); boxes may overlap. Place them to suit the camera the "
+         "request describes, and keep the caption a full description of the picture: the "
+         "boxes only say where.")
 
 NOTE = ("[Layouts]\n"
         "BBox is on: a macro marked layout is called with a layout as its prompt instead of "

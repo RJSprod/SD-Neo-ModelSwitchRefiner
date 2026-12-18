@@ -577,9 +577,14 @@ LAYOUT_STATUS = "Deep vision: writing the layout…"
 
 
 def layout_schema() -> dict:
-    """A layout, held to :mod:`mc_plus_layout`'s shape."""
+    """A layout, held to :mod:`mc_plus_layout`'s shape: a person's items carry their
+    number and, for each part, which part it is."""
+    import mc_plus_layout
+
     item = {"type": "object", "required": ["label", "caption", "box"],
             "properties": {"label": {"type": "string", "enum": ["object", "character", "text"]},
+                           "person": {"type": "integer", "minimum": 1},
+                           "part": {"type": "string", "enum": list(mc_plus_layout.PARTS)},
                            "caption": {"type": "string"}, "text": {"type": "string"},
                            "box": {"type": "array", "items": {"type": "integer", "minimum": 0,
                                                               "maximum": SCALE},
@@ -595,12 +600,30 @@ def layout_format() -> dict:
         "max_tokens": LAYOUT_TOKENS}
 
 
+def _box_words(box) -> str:
+    return "[" + ",".join(str(int(round(value))) for value in list(box)[:4]) + "]"
+
+
+def _person_words(number: int, found) -> str:
+    """One person Enhanced deep vision found, as the layout question lists them: their
+    box and the boxes of the parts that could be seen."""
+    if isinstance(found, dict):
+        box, parts = found.get("box") or [], found.get("parts") or {}
+    else:
+        box, parts = found, {}
+    said = f"person {number} {_box_words(box)}"
+    if parts:
+        said += " (" + "; ".join(f"{part} {_box_words(parts[part])}" for part in parts) + ")"
+    return said
+
+
 def layout_question(macro: str = "", people=()) -> str:
     """What the model is asked for ``.layout``, after its looks: the layout alone, held
     to a schema. It is kept in the picture's note, never shown in the reply (2026-12-15:
     "i want those details to go into the image notes that are hidden, not in the
-    reply"). ``people``: the boxes of the people Enhanced deep vision found, left to
-    right, which go in as its character items (docs/30 §9)."""
+    reply"). ``people``: the people Enhanced deep vision found, left to right -- each a
+    box, or ``{"box", "parts"}`` with the boxes of the parts the pose could see -- which
+    go in as its character items (docs/30 §9)."""
     import mc_plus_layout
 
     what = ("the picture the message asks for: keep from each picture what it asks for -- "
@@ -610,11 +633,16 @@ def layout_question(macro: str = "", people=()) -> str:
     said = (f"[Deep vision] Now write a layout of {what}. Write it as one line of JSON: "
             f"{mc_plus_layout.SHAPE}\n{mc_plus_layout.BOXES}\n")
     if people:
-        boxes = "; ".join(f"person {number} [{','.join(str(int(round(v))) for v in box[:4])}]"
-                          for number, box in enumerate(people, 1))
-        said += (f"The people in the picture were found, left to right: {boxes}. Put each "
-                 "in as a character item with exactly that box and write only its caption; "
-                 "the boxes of objects and words are yours.\n")
+        listed = "; ".join(_person_words(number, found)
+                           for number, found in enumerate(people, 1))
+        parted = any(isinstance(found, dict) and found.get("parts") for found in people)
+        said += ("The people in the picture were found, left to right"
+                 + (", with the boxes of the parts that could be seen" if parted else "")
+                 + f": {listed}. Put each in as a character item with that number and exactly "
+                 "that box"
+                 + (", and each part listed with exactly its box," if parted else "")
+                 + " and write only the captions; give any other part of theirs that is in "
+                 "the picture a box of your own; the boxes of objects and words are yours.\n")
     return said + "Answer with the JSON alone."
 
 
@@ -971,9 +999,10 @@ def _prepare(spatial, recipe: str, status, stopped) -> str:
 
 
 def _people_boxes(spatial, choice) -> list:
-    """The boxes of the people in ``choice`` a ``.layout`` puts in. Never raises."""
+    """The people in ``choice`` a ``.layout`` puts in, each ``{"box", "parts"}``. Never
+    raises."""
     try:
-        return spatial.people_boxes(choice) if not choice.video else []
+        return spatial.people_parts(choice) if not choice.video else []
     except Exception:
         logger.info("Model Chain: deep vision — the people's boxes could not be read")
         return []

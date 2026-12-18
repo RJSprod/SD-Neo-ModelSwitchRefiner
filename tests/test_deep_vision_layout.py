@@ -47,6 +47,29 @@ class TestTheAsk:
         assert "the picture you looked at" in deep.layout_question()
         assert deep.layout_format()["max_tokens"] == deep.LAYOUT_TOKENS
 
+    @pytest.mark.parametrize("macro", ["", "krea.scene"])
+    def test_the_layout_question_mandates_the_parts_as_a_bbox_prompt_does(self, macro):
+        import mc_plus_layout
+
+        assert mc_plus_layout.BOXES in deep.layout_question(macro)
+        assert mc_plus_layout.SHAPE in deep.layout_question(macro)
+
+    def test_the_schema_takes_a_persons_number_and_part(self):
+        item = deep.layout_schema()["properties"]["items"]["items"]["properties"]
+        assert item["person"] == {"type": "integer", "minimum": 1}
+        assert item["part"]["enum"] == ["head", "body", "left arm", "right arm", "left leg",
+                                        "right leg"]
+
+    def test_the_people_found_are_listed_with_their_parts(self):
+        said = deep.layout_question("", [
+            {"box": [100, 90, 400, 950], "parts": {"head": [200, 100, 300, 220],
+                                                   "left arm": [300, 220, 380, 480]}},
+            [500, 90, 700, 950]])
+        assert ("person 1 [100,90,400,950] (head [200,100,300,220]; left arm "
+                "[300,220,380,480]); person 2 [500,90,700,950]") in said
+        assert "and each part listed with exactly its box" in said
+        assert "give any other part of theirs that is in the picture a box of your own" in said
+
     def answers(self, *plans):
         queue = [json.dumps(plan) if isinstance(plan, dict) else plan for plan in plans]
         asked = []

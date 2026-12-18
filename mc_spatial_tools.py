@@ -734,15 +734,28 @@ class Session:
         """The boxes of the people a ``.layout`` of ``choice`` puts in as its characters,
         left to right: the active view's projected person when one is in use, else the
         active pose's people (§9)."""
+        return [entry["box"] for entry in self._laid_out(choice.record)]
+
+    def people_parts(self, choice) -> list:
+        """The people of ``choice`` a ``.layout`` puts in, left to right, as
+        :meth:`people_boxes` finds them, each ``{"box", "parts"}``: the person's box and a
+        box for each part the pose could see (:func:`mc_spatial_pose.part_boxes`)."""
+        return self._laid_out(choice.record)
+
+    def _laid_out(self, record: str) -> list:
         import mc_spatial_geometry as geometry
         import mc_spatial_pose as pose
         import mc_spatial_store as store
 
-        record = choice.record
         view = store.active_item(record, "view")
         if view is not None and view.get("state") != store.OUTDATED:
-            return [list(geometry.as_person(view["data"])["box"])]
-        return [list(person["box"]) for person in pose.ordered(self._people_of(record))]
+            found = geometry.as_person(view["data"])
+            aspect = float(view["data"].get("aspect") or 1.0)
+            return [{"box": list(found["box"]), "parts": pose.part_boxes(found, aspect)}]
+        current = store.active_item(record, "pose")
+        aspect = float(((current or {}).get("data") or {}).get("aspect") or 1.0)
+        return [{"box": list(found["box"]), "parts": pose.part_boxes(found, aspect)}
+                for found in pose.ordered(self._people_of(record))]
 
 
 # ------------------------------------------------------------ the inspector --
@@ -1056,18 +1069,29 @@ def _sentence(error) -> str:
     return said if said.endswith(".") else said + "."
 
 
-def fit_layout(layout: dict, boxes: list) -> dict:
-    """``.layout``'s layout with each detected person as a ``character`` item (§9): the
-    model's character items take the detected boxes, nearest first; a person it did not
-    write gets an item of its own; its other items are left as they are."""
+def fit_layout(layout: dict, people: list) -> dict:
+    """``.layout``'s layout with each detected person as a ``character`` item (§9), left
+    to right: ``people`` each a box, or ``{"box", "parts"}``. The model's person of the
+    same number takes the detected box, or else the nearest of its people; a person it
+    did not write gets an item of its own. Each takes the number it was found as, and the
+    model's parts of that person follow it. Then each part found takes its box, the
+    model's item for it or one of its own (2026-12-18: "a box for the head, body, and
+    limbs"), the largest people's first, while the layout has room
+    (:data:`mc_plus_layout.MAX_ITEMS`). Its other items are left as they are."""
     import copy
 
-    if not boxes or not isinstance(layout, dict):
+    import mc_plus_layout
+
+    if not people or not isinstance(layout, dict):
         return layout
     made = copy.deepcopy(layout)
     items = list(made.get("items") or [])
-    characters = [index for index, item in enumerate(items)
-                  if str(item.get("label") or "") == "character"]
+    found = [dict(entry, box=[int(round(value)) for value in entry["box"][:4]])
+             if isinstance(entry, dict) else
+             {"box": [int(round(value)) for value in list(entry)[:4]], "parts": {}}
+             for entry in people]
+    wholes = [index for index, item in enumerate(items)
+              if str(item.get("label") or "") == "character" and not item.get("part")]
 
     def centre(box):
         return ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0)
@@ -1076,16 +1100,50 @@ def fit_layout(layout: dict, boxes: list) -> dict:
         (ax, ay), (bx, by) = centre(a), centre(b)
         return math.hypot(ax - bx, ay - by)
 
-    taken = set()
-    for box in boxes:
-        box = [int(round(value)) for value in box[:4]]
-        free = [index for index in characters if index not in taken]
-        if free:
-            chosen = min(free, key=lambda index: distance(items[index].get("box") or box, box))
-            items[chosen] = dict(items[chosen], box=box)
+    taken, renumbered = set(), {}
+    for number, person in enumerate(found, 1):
+        box = person["box"]
+        free = [index for index in wholes if index not in taken]
+        same = [index for index in free if items[index].get("person") == number]
+        if same or free:
+            chosen = same[0] if same else min(
+                free, key=lambda index: distance(items[index].get("box") or box, box))
+            if items[chosen].get("person"):
+                renumbered[items[chosen]["person"]] = number
+            items[chosen] = dict(items[chosen], box=box, person=number)
             taken.add(chosen)
         else:
-            items.append({"label": "character", "caption": "a person", "box": box})
+            items.append({"label": "character", "caption": "a person", "box": box,
+                          "person": number})
+    # The model's people that were not found keep their items, numbered after the found.
+    later = len(found)
+    for index in wholes:
+        number = items[index].get("person")
+        if index not in taken and number and number not in renumbered:
+            later += 1
+            renumbered[number] = later
+            items[index] = dict(items[index], person=later)
+    for index, item in enumerate(items):
+        if item.get("part") and item.get("person") in renumbered:
+            items[index] = dict(item, person=renumbered[item["person"]])
+
+    def area(entry):
+        x1, y1, x2, y2 = entry[1]["box"]
+        return max(x2 - x1, 0) * max(y2 - y1, 0)
+
+    for number, person in sorted(enumerate(found, 1), key=lambda entry: -area(entry)):
+        for part in mc_plus_layout.PARTS:
+            box = (person.get("parts") or {}).get(part)
+            if not box:
+                continue
+            box = [int(round(value)) for value in box[:4]]
+            mine = [index for index, item in enumerate(items)
+                    if item.get("person") == number and item.get("part") == part]
+            if mine:
+                items[mine[0]] = dict(items[mine[0]], box=box)
+            elif len(items) < mc_plus_layout.MAX_ITEMS:
+                items.append({"label": "character", "caption": part, "box": box,
+                              "person": number, "part": part})
     made["items"] = items
     return made
 
