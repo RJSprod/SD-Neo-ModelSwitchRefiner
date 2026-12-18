@@ -1,0 +1,221 @@
+{
+ "schema": 1,
+ "version": 1,
+ "notes": "Enhanced deep vision's runtime and models (docs/30-spatial.md, section 10). The runtime is OpenVINO and NumPy unpacked into a venv of Forge's own Python, every wheel named, sized and hashed from pypi.org. OpenVINO's other declared dependency, openvino-telemetry, is not imported by inference and is left out, as are pip and OpenCV. The models are the publishers' own end-to-end ONNX exports; their digests are recorded on the machine that first fetches them, and checked against that record afterwards.",
+ "runtime": {
+  "openvino": "2026.5.1",
+  "numpy": "2.4.6",
+  "license": "Apache-2.0 (OpenVINO); BSD-3-Clause (NumPy)",
+  "platforms": [
+   {
+    "id": "windows-x86_64-cp311",
+    "system": "windows",
+    "machines": [
+     "amd64",
+     "x86_64"
+    ],
+    "python": "3.11",
+    "artifacts": [
+     {
+      "filename": "openvino-2026.5.1-23908-cp311-cp311-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/c1/02/ffe17492fab61ad4de51874a8821ec4eda88113547c6467b8229eba28105/openvino-2026.5.1-23908-cp311-cp311-win_amd64.whl",
+      "bytes": 87595689,
+      "sha256": "f5a3de8eca410d150e807a40118e67331b0053e133a375dfce87dc8b7aa914fb"
+     },
+     {
+      "filename": "numpy-2.4.6-cp311-cp311-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/c5/31/7fc6239c12bce7e931463251cca4426c465e1876ba3cc785402ef4dd8f4e/numpy-2.4.6-cp311-cp311-win_amd64.whl",
+      "bytes": 12608406,
+      "sha256": "1e254a00cdf42b1e4d5b3d68d33af63268d41340d8885df2ab6470f2e1500147"
+     }
+    ]
+   },
+   {
+    "id": "windows-x86_64-cp312",
+    "system": "windows",
+    "machines": [
+     "amd64",
+     "x86_64"
+    ],
+    "python": "3.12",
+    "artifacts": [
+     {
+      "filename": "openvino-2026.5.1-23908-cp312-cp312-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/ae/4f/8f8da7581d2e96dff8f372cc5fc452799a407789e7a0922abf4e702a2896/openvino-2026.5.1-23908-cp312-cp312-win_amd64.whl",
+      "bytes": 87603817,
+      "sha256": "4820625a8b4e1070738ada559b0007200e6942fd73694102cef897397a1aa969"
+     },
+     {
+      "filename": "numpy-2.4.6-cp312-cp312-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/ab/ca/feab00bd44aa5fe1ad2c18f08b4d3bb92e26484b0b1d1443897809ed528c/numpy-2.4.6-cp312-cp312-win_amd64.whl",
+      "bytes": 12321687,
+      "sha256": "d8e8286dd7cea7895157318d1b91cdacac64c479f3cbc8dce548331728484751"
+     }
+    ]
+   },
+   {
+    "id": "windows-x86_64-cp313",
+    "system": "windows",
+    "machines": [
+     "amd64",
+     "x86_64"
+    ],
+    "python": "3.13",
+    "artifacts": [
+     {
+      "filename": "openvino-2026.5.1-23908-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/07/45/5d3717a5400f50923584d3ee2c4a18bc637965d2ce535e71f9e29cce94b2/openvino-2026.5.1-23908-cp313-cp313-win_amd64.whl",
+      "bytes": 87603846,
+      "sha256": "1640e3b5c5c9b43c74ad75b6bd04da657b1302f3bab6cdb46372b3a362bb6b6d"
+     },
+     {
+      "filename": "numpy-2.4.6-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/b5/cd/9cc4dc876fb065d5c220aae4d5e14826b2715331bb7618ce1fb07a679d99/numpy-2.4.6-cp313-cp313-win_amd64.whl",
+      "bytes": 12318598,
+      "sha256": "c4fc99836233ea196540b17ab0983aff60ed07941751930f5f4d05bc3b3b7359"
+     }
+    ]
+   },
+   {
+    "id": "windows-x86_64-cp314",
+    "system": "windows",
+    "machines": [
+     "amd64",
+     "x86_64"
+    ],
+    "python": "3.14",
+    "artifacts": [
+     {
+      "filename": "openvino-2026.5.1-23908-cp314-cp314-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/46/e0/22e38189a99b222740fc43e64bd2ddb8f53d42be131b5a9f74b153e0ad80/openvino-2026.5.1-23908-cp314-cp314-win_amd64.whl",
+      "bytes": 87605469,
+      "sha256": "77ffbdfc64d50c2fe8a003d2b138a2d65b937f542bf8fcaa7f7a0fb5d8d7f592"
+     },
+     {
+      "filename": "numpy-2.4.6-cp314-cp314-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/df/ac/46de6dda46478f7942f839e094970be2d4a861e005c4b3bf07c92e291a09/numpy-2.4.6-cp314-cp314-win_amd64.whl",
+      "bytes": 12450334,
+      "sha256": "b507f5c4c1d508876d1819b6bf9a49d365b96320b5d4993426b33a23ca4b8261"
+     }
+    ]
+   },
+   {
+    "id": "linux-x86_64-cp311",
+    "system": "linux",
+    "machines": [
+     "x86_64"
+    ],
+    "python": "3.11",
+    "artifacts": [
+     {
+      "filename": "openvino-2026.5.1-23908-cp311-cp311-manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/da/1b/00c873440a7f4ff2f5b4ea660da005d2c4965d49d37861a1b0ed766981e6/openvino-2026.5.1-23908-cp311-cp311-manylinux_2_28_x86_64.whl",
+      "bytes": 60598053,
+      "sha256": "edbdf0c106b3bd6c303efb890994cb3c9e5d603c0b694aa4b5e18f7205ac99e6"
+     },
+     {
+      "filename": "numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/02/03/74fe2a4cb3817d94d86402f2506554130a2f01414e299b5a843e5a8a957f/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "bytes": 16918164,
+      "sha256": "89cd468399cfd2504718f0ba50e410dca55a170b61a02ad92bb18c8a65186e93"
+     }
+    ]
+   },
+   {
+    "id": "linux-x86_64-cp312",
+    "system": "linux",
+    "machines": [
+     "x86_64"
+    ],
+    "python": "3.12",
+    "artifacts": [
+     {
+      "filename": "openvino-2026.5.1-23908-cp312-cp312-manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/f3/ff/3a5d14755dd0ff549544f1119981d47d4bf1f26a7dac54f79be0b1c4a283/openvino-2026.5.1-23908-cp312-cp312-manylinux_2_28_x86_64.whl",
+      "bytes": 60610081,
+      "sha256": "e5861b1d6cc8ad199fe47700a5fe30b181d33363c8ad01663ee76f414b558d00"
+     },
+     {
+      "filename": "numpy-2.4.6-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/99/60/14115e6364fa676c5397c2ad3004e527e9aa487abf5d0706ec81bbd08529/numpy-2.4.6-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "bytes": 16645538,
+      "sha256": "90f9849678c75fe7afa2d348ac842c168b0a4d3d61919687216dfc547976d853"
+     }
+    ]
+   },
+   {
+    "id": "linux-x86_64-cp313",
+    "system": "linux",
+    "machines": [
+     "x86_64"
+    ],
+    "python": "3.13",
+    "artifacts": [
+     {
+      "filename": "openvino-2026.5.1-23908-cp313-cp313-manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/96/64/af9e527e236ab98e420230743bded3dcb059e6d11f244e928982a4b1689a/openvino-2026.5.1-23908-cp313-cp313-manylinux_2_28_x86_64.whl",
+      "bytes": 60611128,
+      "sha256": "8a237a208e312063189f97240c7f706382c6e5044ea5d30a0fc1c0ffe7df2d06"
+     },
+     {
+      "filename": "numpy-2.4.6-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/a5/9d/3584b9984ca4c047aea75214ce1a4c4c73d849bd71b604264b7f5653f8a8/numpy-2.4.6-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "bytes": 16633220,
+      "sha256": "a7830bab239b79cda9c08c2da014761cafb48da6150e1da17ac06283f43b6089"
+     }
+    ]
+   },
+   {
+    "id": "linux-x86_64-cp314",
+    "system": "linux",
+    "machines": [
+     "x86_64"
+    ],
+    "python": "3.14",
+    "artifacts": [
+     {
+      "filename": "openvino-2026.5.1-23908-cp314-cp314-manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/84/2b/cf1ae84b3c967e322924f6188c28ce1664f19a0b09cac62675c649e3077e/openvino-2026.5.1-23908-cp314-cp314-manylinux_2_28_x86_64.whl",
+      "bytes": 60613001,
+      "sha256": "709dbaabd833f09168af59236409db0862e2a825b028de3c0bcdc5f48a4a1ac8"
+     },
+     {
+      "filename": "numpy-2.4.6-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/f3/eb/ebffaa97dc55502df69584a8f0dcf07f69a3e0b3e2323670a2722db9aa39/numpy-2.4.6-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "bytes": 16638245,
+      "sha256": "a2c306dea656c12c68f51f4cea133cbe78ca7435eb28c735eac1d3ebe73be6e8"
+     }
+    ]
+   }
+  ]
+ },
+ "models": {
+  "detector": {
+   "label": "YOLOX-m (Human-Art), person detector",
+   "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_m_8xb8-300e_humanart-c2c7a14a.zip",
+   "member": "end2end.onnx",
+   "local_name": "detector.onnx",
+   "about_bytes": 100000000,
+   "license": "Apache-2.0 (OpenMMLab)",
+   "required": true
+  },
+  "pose": {
+   "label": "RTMPose-m (body7, 256x192), COCO's 17 body points",
+   "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip",
+   "member": "end2end.onnx",
+   "local_name": "pose-m.onnx",
+   "about_bytes": 55000000,
+   "license": "Apache-2.0 (OpenMMLab)",
+   "required": true
+  },
+  "depth": {
+   "label": "Depth Anything V2 Small",
+   "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx",
+   "member": "",
+   "local_name": "depth.onnx",
+   "about_bytes": 99000000,
+   "license": "Apache-2.0 (Depth Anything V2 Small; Base, Large and Giant are CC BY-NC 4.0 and not offered)",
+   "required": true
+  }
+ }
+}

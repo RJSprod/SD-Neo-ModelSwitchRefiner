@@ -1397,6 +1397,10 @@ def pytest_configure(config):
         "markers",
         "pipeline(**plan): how the fake Voice Pipeline worker should behave for this "
         "test.")
+    config.addinivalue_line(
+        "markers",
+        "spatial_live: runs Enhanced deep vision's real worker and models; skipped unless "
+        "MC_SPATIAL_LIVE names an LLM data folder where they are installed.")
 
 
 @pytest.fixture
