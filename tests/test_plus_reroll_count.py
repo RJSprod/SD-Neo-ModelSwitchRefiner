@@ -1,13 +1,15 @@
-"""A card's Again and Re-roll prompt run the bar's Count, and a re-roll sets the
-conversation's cache aside in RAM (mc_llm_reroll_backup).
+"""A card's Again runs once at the bar's Batch size, its Re-roll prompt runs the bar's
+Reroll, and a re-roll sets the conversation's cache aside in RAM (mc_llm_reroll_backup).
 
-2026-12-17: "if I have reroll set to a number at the batch count level and I choose to
-press again, then that should reroll the number of rerolls. So I should be able to get,
-like, if I have it set to 3, I get 3 rerolled images. All of these need to be considered
-for how the cache is saved so that I can get maximum speed and less latency."
+2026-12-17: "if I hit reroll on any one of those, then I would get four more images,
+because the reroll button adheres to the value"; "Again, should use my batch size from
+the settings bar". Before that day Again and Re-roll ran the bar's Count, which is
+replies to your message now.
 """
 
 from __future__ import annotations
+
+import pytest
 
 import mc_llm_cache_update
 import mc_llm_conversation_ops as ops
@@ -29,66 +31,70 @@ def runs_of(fresh_id):
     return [jobs._jobs[fresh_id]] + others
 
 
-class TestTheBarsCount:
-    def test_again_with_a_count_of_three_makes_three_runs_each_after_the_first_rerolled(
+class TestTheBarsReroll:
+    def test_again_is_one_run_at_the_bars_batch_size_with_the_prompt_it_ran(
             self, plus, monkeypatch):
         job_id = ran(plus, monkeypatch)
-        mc_plus.set_state(key_of(plus), batch_count=3)
+        mc_plus.set_state(key_of(plus), batch_size=3, reroll=4, batch_count=5)
 
         fresh = jobs.again(job_id)
 
         made = runs_of(fresh["id"])
-        assert len(made) == 3
-        assert made[0]["reroll"] is None and made[0]["prompt"]
-        assert [bool(job["reroll"]) for job in made[1:]] == [True, True]
-        assert [job["run"] for job in made[1:]] == [2, 3]
-        assert all(job["batch"]["count"] == 1 for job in made)
+        assert len(made) == 1
+        assert made[0]["reroll"] is None and made[0]["prompt"] == jobs._jobs[job_id]["prompt"]
+        assert made[0]["batch"] == {"size": 3, "count": 1}
 
-    def test_reroll_with_a_count_of_three_makes_three_rerolled_runs(self, plus, monkeypatch):
+    def test_reroll_with_a_reroll_of_three_makes_three_rerolled_runs(self, plus, monkeypatch):
         job_id = ran(plus, monkeypatch)
-        mc_plus.set_state(key_of(plus), batch_count=3)
+        mc_plus.set_state(key_of(plus), reroll=3, batch_count=5)
 
         fresh = jobs.again(job_id, reroll=True)
 
         made = runs_of(fresh["id"])
         assert len(made) == 3 and all(job["reroll"] for job in made)
+        assert [job.get("run") or 1 for job in made] == [1, 2, 3]
+        # Every run waits for its pass: the conversation is set aside for each in turn.
+        assert all(job["pass_wait"] for job in made)
 
     def test_every_run_is_kept_with_the_reply(self, plus, monkeypatch):
         job_id = ran(plus, monkeypatch)
-        mc_plus.set_state(key_of(plus), batch_count=2)
+        mc_plus.set_state(key_of(plus), reroll=2)
 
-        fresh = jobs.again(job_id)
+        fresh = jobs.again(job_id, reroll=True)
 
         kept = snapshot(plus)["messages"][-1]["plus_jobs"]
         assert {job["id"] for job in runs_of(fresh["id"])} <= set(kept)
 
-    def test_a_count_of_one_is_one_run(self, plus, monkeypatch):
+    def test_a_reroll_of_one_is_one_run(self, plus, monkeypatch):
         job_id = ran(plus, monkeypatch)
 
-        fresh = jobs.again(job_id)
+        fresh = jobs.again(job_id, reroll=True)
 
         assert runs_of(fresh["id"]) == [jobs._jobs[fresh["id"]]]
 
-    def test_a_fixed_prompt_runs_once_whatever_the_count(self, plus, monkeypatch):
+    def test_a_fixed_prompt_runs_once_whatever_the_reroll(self, plus, monkeypatch):
         job_id = ran(plus, monkeypatch, reply='<macro name="krea.cat"/>', text="@krea.cat",
                      prompt={"mode": "fixed", "text": "a cat, always"})
-        mc_plus.set_state(key_of(plus), batch_count=3)
+        mc_plus.set_state(key_of(plus), reroll=3)
 
         fresh = jobs.again(job_id)
 
         assert len(runs_of(fresh["id"])) == 1
+        # Re-roll prompt has nothing to write again.
+        with pytest.raises(jobs.Refused):
+            jobs.again(job_id, reroll=True)
 
-    def test_the_count_and_the_runs_are_the_thread_pressed_ins(self, data):
-        """A branch shows its reply's cards: a press there runs the branch's Count, and
+    def test_the_reroll_and_the_runs_are_the_thread_pressed_ins(self, data):
+        """A branch shows its reply's cards: a press there runs the branch's Reroll, and
         every run is the branch's."""
         made = media_thread(data, still(), CALL)
         copy = made.chats.branch(made.thread, 1)
         branch = Key(character="Ada", thread_id=copy.identifier)
         mc_plus.carry(made.key, branch)
-        mc_plus.set_state(made.key, batch_count=1)
-        mc_plus.set_state(branch, batch_count=3)
+        mc_plus.set_state(made.key, reroll=1)
+        mc_plus.set_state(branch, reroll=3)
 
-        fresh = jobs.again(made.ids[0], thread=copy.identifier)
+        fresh = jobs.again(made.ids[0], reroll=True, thread=copy.identifier)
 
         made_now = runs_of(fresh["id"])
         assert len(made_now) == 3

@@ -40,19 +40,23 @@ def with_pictures(page):
 # -- the bar ------------------------------------------------------------------------------- #
 
 
-BAR = """() => { const node = $('.plusbar .batch'); const [size, count] = node.querySelectorAll('select');
-    return {words: node.textContent.replace(/\\d+/g, '').trim(), size: size.value, count: count.value,
-            options: [...size.options].map((o) => o.value), many: node.classList.contains('many'),
-            disabled: [size.disabled, count.disabled]}; }"""
+BAR = """() => { const node = $('.plusbar .batch');
+    const [size, reroll, count] = node.querySelectorAll('select');
+    return {words: node.textContent.replace(/\\d+/g, '').trim(), size: size.value, reroll: reroll.value,
+            count: count.value, options: [...size.options].map((o) => o.value),
+            rerollOptions: [...reroll.options].map((o) => o.value), many: node.classList.contains('many'),
+            pictures: node.getAttribute('data-pictures'),
+            disabled: [size.disabled, reroll.disabled, count.disabled]}; }"""
 
 
-def test_the_bar_has_batch_size_times_count_from_one_to_ten(page):
+def test_the_bar_has_batch_size_reroll_and_count_from_one_to_ten(page):
     shown(page, [], {})
     found = page.evaluate(BAR)
-    assert found["size"] == "1" and found["count"] == "1" and found["many"] is False
-    assert found["options"] == [str(n) for n in range(1, 11)]
-    assert found["words"].startswith("Batch") and "×" in found["words"]
-    assert found["disabled"] == [False, False]
+    assert (found["size"], found["reroll"], found["count"], found["many"]) == ("1", "1", "1", False)
+    assert found["options"] == found["rerollOptions"] == [str(n) for n in range(1, 11)]
+    # Batch [size] × Reroll [n] × Count [n] (2026-12-17: "we would have both").
+    assert found["words"].replace(" ", "") == "Batch×Reroll×Count"
+    assert found["disabled"] == [False, False, False]
     # Beside Ask first, BBox and Pin.
     assert page.evaluate("[...$('.plusbar').children].map((n) => n.className.split(' ')[0])") == \
         ["switch", "switch", "pin", "batch"]
@@ -62,16 +66,26 @@ def test_a_choice_is_the_threads_and_the_bar_shows_what_the_thread_keeps(page):
     shown(page, [], {})
     page.select_option(".plusbar .batch select >> nth=0", "4")
     settle(page, 120)
-    page.select_option(".plusbar .batch select >> nth=1", "3")
+    page.select_option(".plusbar .batch select >> nth=1", "5")
+    settle(page, 120)
+    page.select_option(".plusbar .batch select >> nth=2", "3")
     settle(page, 120)
     sent = page.evaluate("requests('POST', '/plus/thread').map((c) => c[3])")
     assert sent == [{"character": "Ada", "thread": "t1", "batch_size": 4},
+                    {"character": "Ada", "thread": "t1", "reroll": 5},
                     {"character": "Ada", "thread": "t1", "batch_count": 3}]
     # What the thread keeps is what the bar shows.
-    page.evaluate("setPlus(Object.assign({}, fake.view.conversation.plus, {batch_size: 7, batch_count: 2}))")
+    page.evaluate("setPlus(Object.assign({}, fake.view.conversation.plus, "
+                  "{batch_size: 7, reroll: 3, batch_count: 2}))")
     settle(page, 80)
     found = page.evaluate(BAR)
-    assert (found["size"], found["count"], found["many"]) == ("7", "2", True)
+    assert (found["size"], found["reroll"], found["count"], found["many"]) == ("7", "3", "2", True)
+    assert found["pictures"] == str(7 * 3 * 2)
+    # Reroll alone is many too.
+    page.evaluate("setPlus(Object.assign({}, fake.view.conversation.plus, "
+                  "{batch_size: 1, reroll: 4, batch_count: 1}))")
+    settle(page, 80)
+    assert page.evaluate(BAR)["many"] is True
 
 
 def test_no_thread_no_batch(page):
@@ -79,7 +93,7 @@ def test_no_thread_no_batch(page):
     page.evaluate("() => { fake.view.selection = {character: 'Ada', thread: ''}; "
                   "fake.view.conversation = null; fake.announce(); }")
     settle(page, 80)
-    assert page.evaluate(BAR)["disabled"] == [True, True]
+    assert page.evaluate(BAR)["disabled"] == [True, True, True]
 
 
 # -- the cards ------------------------------------------------------------------------------ #

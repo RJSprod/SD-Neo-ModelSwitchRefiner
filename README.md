@@ -5946,11 +5946,11 @@ most fresh prompt, so it does not get influenced by an effort to create the same
 With Count above 1, each message you send (or send again) is answered that many times: each
 reply a version of the reply to your message, written from the conversation as it stood at your
 message -- it never reads the replies before it -- with a seed of its own, and each running its
-own calls once, at the bar's Batch size. A reply that makes nothing is answered again too; a
+own calls at the bar's Batch size and Reroll. A reply that makes nothing is answered again too; a
 Retry you press is one reply. The next reply is written while the last one's pictures are made,
-and the conversation's window moves only after the last of them. No call is run again with its
-prompt re-rolled any more; Re-roll prompt on a card still does that for one card
-([docs/28 §73](docs/28-conversation-plus.md)).
+and the conversation's window moves only after the last of them. A result written into the
+conversation as one reply ends no longer stops the next: it is begun again on the conversation as
+it is then ([docs/28 §73, §79](docs/28-conversation-plus.md)).
 
 **Swiping between replies and branches** (2026-12-17: "a swipe gesture, that swipes the message
 and all message after it in the same branch ... Even though they are really different threads,
@@ -6019,12 +6019,22 @@ the same day, kept the bytes in this process and wrote the file into the saved c
 folder on the models drive for a moment; the user asked that nothing of it touch the
 SSD.)
 
-**Again and Re-roll prompt run the bar's Count** (2026-12-17: "if I have it set to 3, I
-get 3 rerolled images"). A reply's Count is replies to your message; a press on a card
-is that many runs of its call on the card, at the bar's Batch size: **Again**'s first run
-keeps its prompt and each after it re-rolls, every run of **Re-roll prompt** re-rolls. A
-fixed prompt runs once. The Count is the thread's whose card was pressed, a branch's in a
-branch.
+**Reroll on the bar, and the card's presses** (2026-12-17: "let's say I have a retry reply set
+to 3 and reroll set to 2. I expect to get 3 replies that have 2 rows in them each for each
+image"; "it creates 3 images, then rerolls, then creates 3 more, then rerolls. The LLM reply
+should stay the same"). The bar reads *Batch [size] × Reroll [n] × Count [n]*, each 1 to 10, kept
+by the thread. With Reroll above 1 every call of a reply that is not a fixed prompt runs that
+many times, on its card, in passes: the reply's calls once each with the prompts it wrote, then
+every call once more with its prompt written again, and so on. The reply's words stay as they
+were. Each pass after the first is one continuation of the reply from its first call -- every
+call's prompt written in one go, with a new seed -- and the conversation's slot is given back
+once after it ([docs/07 §81](docs/07-llm-studio.md)): Reroll 4 sets the conversation aside three
+times. The passes are written while the pass before them is made. Count still multiplies whole
+replies, each with its own passes. Ask first's **Run** starts every pass of its card. On a card,
+**Again** is one run at the bar's Batch size with the prompt it ran and a new seed; **Re-roll
+prompt** is the bar's Reroll of runs, each with its prompt written again. A fixed prompt runs
+once, and its card says so. The bar is the thread's whose card was pressed, a branch's in a
+branch ([docs/28 §79](docs/28-conversation-plus.md)).
 
 **How far it has got.** A Forge macro's card shows Forge's progress and its live
 preview. A WanGP macro's card shows WanGP's, while WanGP makes the video: *Step 12

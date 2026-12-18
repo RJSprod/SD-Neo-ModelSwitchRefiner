@@ -650,13 +650,16 @@ Ask again, or name the macro.
 
 - A WanGP macro, and a MOSS-Image edit, are called with words as before.
 
-### Batch: size × count
+### Batch: size × Reroll × Count
 
-- **Batch** has two lists from 1 to 10. Batch size is the pictures each Forge call makes together (more VRAM). A WanGP call makes one video, whatever the size.
-- The count is how many replies each message of yours gets. Each reply is written from the conversation as it stood at your message: it never reads the replies before it, and it has a seed of its own, so the prompts it writes are fresh. Each reply runs its own calls, once each.
+- **Batch** has three lists from 1 to 10: Batch size, **Reroll** and **Count**. Batch size is the pictures each Forge run makes together (more VRAM). A WanGP run makes one video, whatever the size.
+- **Reroll** is how many times each call of a reply runs. The reply's words stay as they were. The calls run in passes: every call once with the prompt the reply wrote, then every call once more with its prompt written again, and so on. With three pictures asked for and Reroll 4, that is three pictures, then three more, four times: four in each card's row.
+- Each pass after the first writes every call's prompt in one go, from the reply's words up to its first call, with a new seed. The conversation is set aside for it and brought back after it, once a pass (see *How a re-roll keeps the conversation*). The next pass is written while the one before it is made.
+- A fixed prompt runs once, and its card says: "Its macro always runs the prompt it was given, so Reroll ran it once."
+- The count is how many replies each message of yours gets. Each reply is written from the conversation as it stood at your message: it never reads the replies before it, and it has a seed of its own, so the prompts it writes are fresh. Each reply runs its own calls, with **Reroll**'s passes. Count 3 and Reroll 2 is three replies, each with two runs of every call.
 - The replies are versions of one reply, written one after another. The next is written while the last one's pictures are made. The conversation's window is moved only after the last of them.
 - A reply that makes nothing is written again too. A Retry you press is one reply.
-- **Again** and **Re-roll prompt** on a card run the bar's Count as it is when pressed: that many runs on the card, at the bar's Batch size. **Again**'s first run keeps its prompt and the runs after it each get a new one; every run of **Re-roll prompt** gets a new one. With Count 3, that is three pictures, each from its own prompt but the first of **Again**'s. A fixed prompt runs once.
+- **Again** on a card is one run, at the bar's Batch size as it is when pressed, with the prompt it ran and a new seed. **Re-roll prompt** is the bar's **Reroll** of runs, each with its prompt written again. **Run** under **Ask first** starts every pass of its card.
 - A batch's pictures are numbered in a row: `@image.5` to `@image.12`. A card with several pictures shows them as a grid of small copies.
 
 ### Swiping between replies and branches
@@ -694,9 +697,9 @@ The page asks for the cards every 2 seconds while they are on screen. A card for
 - **Run**: runs a card waiting for it.
 - **Not now**: leaves it unrun. The model is told so.
 - **Cancel**: stops it. One waiting is not run. One writing its prompt or running is stopped where it is ("Stopping…"): Forge's run is interrupted, and WanGP is asked to stop that one task -- taken out of its queue if WanGP has not begun it, stopped where it is if WanGP is making it. Nothing else in WanGP's queue is touched.
-- **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's batch now, and keeps only the setting changes the macro still allows. With a count above 1, its prompt runs once more and the runs after it re-roll.
+- **Again**: runs it once more with the prompt it ran, on the same card. It keeps the wildcard lines it had, uses the bar's Batch size now, and keeps only the setting changes the macro still allows. It is one run, whatever **Reroll** says.
 - When the message a reply answers carried pictures, **Again** and **Re-roll prompt** on an edit edit the first of them, as its first run did -- never the newest picture a macro made since. A card a branch copied runs again in the branch.
-- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation's memory is kept on the RAM disk for that moment and put back after it, in seconds; it is read again only when it could not be kept (see *Waiting lines* and *How a re-roll keeps the conversation*). The card says:
+- **Re-roll prompt**: writes the prompt again from the same place in the conversation, with a new seed, and runs it, as many times as the bar's **Reroll** says. It is not offered for a fixed prompt. It draws new wildcard lines and follows **BBox** as it is now. The conversation's memory is kept on the RAM disk for that moment and put back after it, in seconds; it is read again only when it could not be kept (see *Waiting lines* and *How a re-roll keeps the conversation*). The card says:
 
 > Its prompt was re-rolled: written again with a new seed.
 
@@ -1142,7 +1145,7 @@ A wildcard is a `.txt` file in the Wildcards folder, `wildcards` in the extensio
 - With **BBox** off, a Forge run is given the wildcard itself round the prompt, so Forge draws a new line for each picture. This needs **Fill __wildcards__ in prompts** on. With it off, the one line drawn at Send is used.
 - With **BBox** on, one line is drawn for the whole run. For a layout macro it goes into the layout's description.
 - A WanGP run is given the drawn line round its prompt.
-- **Re-roll prompt**, and each run of a count after the first, draws new lines. **Again** keeps the lines it had.
+- **Re-roll prompt**, each pass of **Reroll** after the first and each reply of a count draw new lines. **Again** keeps the lines it had.
 - A message names up to 8 wildcards.
 - `@object.wildcard.colors.txt` is the same as `@wildcard.colors`: a line of that file where it stands.
 - Wildcards in a message work in Conversation+ threads only. Elsewhere the words are sent as typed.
@@ -1659,12 +1662,13 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 - BBox off, `@wildcard.kangles.before`: Forge draws a new line for every picture of a batch.
 - With BBox on, the macro's literals go into the layout's description, word for word.
 
-### Batch, Count, Again and Re-roll prompt
+### Batch, Reroll, Count, Again and Re-roll prompt
 
 - Count above 1: that many replies to your message, each written fresh, each with its own calls, new wildcard lines and, with BBox on, a new layout.
+- Reroll above 1: every call of each reply runs that many times, in passes, each pass after the first with every prompt written again. The reply's words stay.
 - Batch size with a WanGP macro: always 1, as WanGP makes one video a run. Its card says, for example, "WanGP makes one video a run, so Batch size 4 ran as 1; Count writes more replies."
-- **Again**: the prompt it ran, the wildcard lines it had, the bar's batch now, and a new seed. With Count above 1, the runs after the first each re-roll their prompt.
-- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one. With Count above 1, that many re-rolled runs.
+- **Again**: one run, the prompt it ran, the wildcard lines it had, the bar's Batch size now, and a new seed.
+- **Re-roll prompt**: a new prompt, new wildcard lines, and **BBox** as it is now. The picture's seed is the one the call asked for, the thread fixed or the macro keeps, else a new one. The bar's Reroll of runs.
 
 ### How a re-roll keeps the conversation
 
@@ -1806,7 +1810,7 @@ Name it, such as `@krea.portrait`, or **Pin** it.
 
 ### What is the difference between Again and Re-roll prompt?
 
-**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, or the one this thread fixed. With Count above 1, both make that many runs; after the first, every run's prompt is re-rolled.
+**Again** runs the same prompt once more, with a new seed. **Re-roll prompt** writes a new prompt from the same place in the conversation, the model writing with a new seed of its own; the picture keeps the seed the call asked for, or the one this thread fixed. **Again** is one run at the bar's Batch size; **Re-roll prompt** makes as many runs as **Reroll** says.
 
 ### Can I change a prompt before it runs?
 

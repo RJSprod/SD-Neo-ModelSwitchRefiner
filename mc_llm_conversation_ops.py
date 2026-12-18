@@ -2705,10 +2705,21 @@ def _count_left(envelope, plan: dict) -> int | None:
     return count - 1 if count > 1 else None
 
 
+COUNT_TRIES = 8
+COUNT_RETRY_SECONDS = 0.5
+"""How often, and how far apart, a count's next reply is begun again when the conversation
+changed under it or was busy: a picture an earlier reply made writes its result line into
+the conversation as soon as a reply is no longer being written, which is the moment the
+next reply starts (2026-12-17: "even when I have replies set to a high number, I only see
+up to 2 replies")."""
+
+
 def _next_of_count(operation: Operation) -> bool:
     """Begin the count's next reply: your message answered again, as a new version of
     the reply beside this one, from the conversation as it stood at your message -- it
-    never reads the replies before it -- with a seed of its own. Never raises."""
+    never reads the replies before it -- with a seed of its own. Begun again, on the
+    conversation as it is then, when it changed under it or was busy for a moment
+    (:data:`COUNT_TRIES`). Never raises."""
     left = operation.count_left
     if not left:
         return False
@@ -2716,26 +2727,37 @@ def _next_of_count(operation: Operation) -> bool:
 
     import mc_llm_conversation_service as service
 
-    try:
-        conversation, raw = store_module.read(service.chats(), operation.key)
-        envelope = service.Envelope(
-            action=service.REGENERATE, operation_id=uuid.uuid4().hex, conversation=operation.key,
-            expected_revision=store_module.token_of(conversation, raw), target_index=None,
-            payload={COUNT_SEEDED: left - 1, "voice": False}, page_id=operation.page_id)
-    except Exception:
-        logger.debug("Model Chain: could not read the thread for a count's next reply",
-                     exc_info=True)
-        return False
-
-    try:
-        begin(envelope, operation.scope)
-    except Exception as exc:
-        logger.info("Model Chain: a count's next reply was not begun: %s",
-                    getattr(exc, "message", None) or type(exc).__name__)
-        return False
-    logger.info("Model Chain: Conversation+'s Count: your message is answered again (%d more "
-                "after this one)", left - 1)
-    return True
+    refusal = ""
+    for attempt in range(COUNT_TRIES):
+        if attempt:
+            time.sleep(COUNT_RETRY_SECONDS)
+        try:
+            conversation, raw = store_module.read(service.chats(), operation.key)
+            envelope = service.Envelope(
+                action=service.REGENERATE, operation_id=uuid.uuid4().hex,
+                conversation=operation.key,
+                expected_revision=store_module.token_of(conversation, raw), target_index=None,
+                payload={COUNT_SEEDED: left - 1, "voice": False}, page_id=operation.page_id)
+        except Exception:
+            logger.debug("Model Chain: could not read the thread for a count's next reply",
+                         exc_info=True)
+            return False
+        try:
+            begin(envelope, operation.scope)
+        except service.Refused as exc:
+            refusal = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+            if getattr(exc, "code", "") in (service.STALE_REVISION, service.THREAD_BUSY):
+                continue
+            break
+        except Exception as exc:
+            refusal = getattr(exc, "message", None) or type(exc).__name__
+            break
+        logger.info("Model Chain: Conversation+'s Count: your message is answered again (%d more "
+                    "after this one)%s", left - 1,
+                    f", begun on try {attempt + 1}" if attempt else "")
+        return True
+    logger.info("Model Chain: a count's next reply was not begun: %s", refusal)
+    return False
 
 
 _latest = {"key": None}

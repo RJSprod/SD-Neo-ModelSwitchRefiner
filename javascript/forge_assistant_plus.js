@@ -3933,13 +3933,16 @@
             });
             acts.appendChild(lane);
         } else if (isOver(job) && job.state !== "gone" && !job.starting) {
-            act("again", "Again", "Run it once more, with the prompt it ran");
+            act("again", "Again", "Run it once more with the prompt it ran and a new seed: the bar's "
+                + "Batch size of pictures");
             // A new prompt from the same place in the conversation, with a new seed
             // (2026-12-10: "I want for the exact same message to generate a brand new
-            // prompt"): the conversation is set aside for that moment and brought back.
+            // prompt"), as many times as the bar's Reroll says (2026-12-17): the
+            // conversation is set aside for each and brought back.
             if (canReroll(job)) {
                 act("reroll", "Re-roll prompt", "Write its prompt again from the same place in the "
-                    + "conversation, with a new seed, and run it. The conversation is read again after.");
+                    + "conversation, with a new seed, and run it, as many times as the bar's Reroll "
+                    + "says. The conversation is brought back after each.");
             }
         }
         if (acts.firstChild) card.appendChild(acts);
@@ -5008,17 +5011,27 @@
             // sliders say it (2026-12-10: "add batch size and count to this menu as well, i
             // want to be able to get lots more results to choose from quickly ... for forge
             // image only, up to a 10 x 10").
+            // Reroll beside them (2026-12-17: "I want to introduce reroll again ... we would
+            // have both. let's say I have a retry reply set to 3 and reroll set to 2. I expect
+            // to get 3 replies that have 2 rows in them each").
             const batchNode = make(doc, "span", "batch");
-            batchNode.title = "Batch size: the pictures each Forge call makes together (more VRAM); a "
-                + "WanGP call makes one video. Count: how many replies to each message of yours, each "
-                + "written fresh, with calls of its own; swipe a reply to see the others.";
+            batchNode.title = "Batch size: the pictures each Forge run makes together (more VRAM); a "
+                + "WanGP run makes one video. Reroll: how many runs each call of a reply makes, each "
+                + "after the first with its prompt written again. Count: how many replies to each "
+                + "message of yours, each written fresh; swipe a reply to see the others.";
             batchNode.appendChild(make(doc, "span", "", "Batch"));
             const batchSize = batchSelect(doc, "Batch size: pictures made together (a WanGP macro "
                 + "makes one video a run)");
+            const batchReroll = batchSelect(doc, "Reroll: runs of each call of a reply, each after "
+                + "the first with its prompt written again and a new seed");
             const batchCount = batchSelect(doc, "Count: replies to each message of yours, each "
                 + "written fresh from your message, with calls of its own");
             batchNode.appendChild(batchSize);
             batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
+            batchNode.appendChild(make(doc, "span", "batch-word", "Reroll"));
+            batchNode.appendChild(batchReroll);
+            batchNode.appendChild(make(doc, "span", "batch-times", "\u00d7"));
+            batchNode.appendChild(make(doc, "span", "batch-word", "Count"));
             batchNode.appendChild(batchCount);
             // BBox: a Krea 2 or MOSS-Image macro is called with a layout, a box for each
             // thing that matters, and a wildcard's .before and .after draw one line a roll
@@ -5145,7 +5158,7 @@
             Object.assign(nodes, {head, gallery, macros, learn, plusbar, lastrow, lastText,
                                   topbar, llmMenu, llmChip,
                                   ask: ask.input, askNode: ask.node,
-                                  bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchCount, banner, bannerText, freshPlus,
+                                  bbox: bbox.input, bboxNode: bbox.node, pin, batchNode, batchSize, batchReroll, batchCount, banner, bannerText, freshPlus,
                                   openMacros, bannerLearn, list, composer, clip, file,
                                   learnbar, learnText, learnBack, learnStart});
             this.wirePlus();
@@ -5365,6 +5378,7 @@
             this.on(nodes.bbox, "change", () => this.setThread({bbox: nodes.bbox.checked}));
             this.on(nodes.pin, "change", () => this.setThread({pin: nodes.pin.value}));
             this.on(nodes.batchSize, "change", () => this.setThread({batch_size: Number(nodes.batchSize.value)}));
+            this.on(nodes.batchReroll, "change", () => this.setThread({reroll: Number(nodes.batchReroll.value)}));
             this.on(nodes.batchCount, "change", () => this.setThread({batch_count: Number(nodes.batchCount.value)}));
             this.on(nodes.freshPlus, "click", () => this.newThread());
             this.on(nodes.clip, "click", () => {
@@ -5549,7 +5563,7 @@
             const plus = (conversation && conversation.plus) || {};
             const pending = this.pending && this.pending.key === viewKey(view) ? this.pending.changes : {};
             return Object.assign({on: false, ask_first: false, pin: "", batch_size: 1, batch_count: 1,
-                                  jobs: {}, busy: false}, plus, pending);
+                                  reroll: 1, jobs: {}, busy: false}, plus, pending);
         };
 
         Plus.prototype.renderPlus = function (view) {
@@ -5607,11 +5621,14 @@
             const nodes = this.nodes;
             const size = String(batchValue(plus.batch_size));
             const count = String(batchValue(plus.batch_count));
+            const reroll = String(batchValue(plus.reroll));
             if (nodes.batchSize.value !== size) nodes.batchSize.value = size;
+            if (nodes.batchReroll.value !== reroll) nodes.batchReroll.value = reroll;
             if (nodes.batchCount.value !== count) nodes.batchCount.value = count;
             nodes.batchSize.disabled = !enabled;
+            nodes.batchReroll.disabled = !enabled;
             nodes.batchCount.disabled = !enabled;
-            const many = Number(size) * Number(count);
+            const many = Number(size) * Number(reroll) * Number(count);
             nodes.batchNode.classList.toggle("many", many > 1);
             nodes.batchNode.setAttribute("data-pictures", String(many));
         };
@@ -6900,6 +6917,7 @@
         "  background: var(--input-background-fill, transparent); }",
         ".batch.many .batch-select { border-color: var(--color-accent, currentColor); }",
         ".batch-times { opacity: 0.7; }",
+        ".batch-word { opacity: 0.8; }",
         ".pinned { height: 30px; max-width: 14em; padding: 0 8px; border-radius: 8px;",
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--input-background-fill, transparent); }",

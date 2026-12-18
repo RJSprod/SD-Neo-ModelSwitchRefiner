@@ -96,6 +96,12 @@ CUT_PROMPT = ("The model reached its length limit ({tokens} tokens) while writin
 
 REROLL_READING = "Re-rolling its prompt: setting the conversation aside, reading it up to this call…"
 REROLL_WRITING = "Re-rolling its prompt: writing it again…"
+REROLL_WAITING = "Waiting to re-roll its prompt…"
+FIXED_ONCE = "Its macro always runs the prompt it was given, so Reroll ran it once."
+"""A rerolled run's line while its prompt waits to be written (:func:`_roll`): behind the
+reply being written, or behind the passes before it."""
+ROLL_POLL_SECONDS = 0.5
+"""How often a roller looks again whether its conversation is free to be read."""
 """What a re-rolled job's card says while its prompt is written again: the
 conversation's cache is set aside for the thread as it was at the call, which
 llama-server reads -- how far, once it says -- and then the prompt is written with a
@@ -148,6 +154,9 @@ _jobs: dict = {}
 _loaded = {"done": False}
 _threads: dict = {}
 _cancels: dict = {}
+_rollers: dict = {}
+"""The threads writing rerolled runs' prompts ahead of their lane (:func:`_roll`), by the
+reply and the moment their runs were made (:func:`_root`)."""
 
 
 class Refused(ValueError):
@@ -394,22 +403,41 @@ def rerolls_its_count(record) -> bool:
 
 
 def count_runs(key, calls: list, ids: list) -> dict:
-    """The runs each call of a reply makes after its first: none since 2026-12-17. The
-    thread's Count is replies to your message, each written fresh from the conversation
-    as it stood at your message, with its own calls (mc_llm_conversation_ops._count_left:
-    "if i tell it to make ten images with batch count 2, then i should get two replies,
-    each with ten images"); a call is never run again with its prompt re-rolled. Kept, an
-    empty answer, for a reply's write, which keeps whatever it answers."""
-    return {}
+    """The runs each call of a reply makes after its first, ``{id: [run ids]}``: the
+    thread's Reroll less one, each with its prompt written again from the reply's cache
+    point, where the reply wrote it, and a seed of its own (2026-12-17: "I would like to
+    bring back the original reroll in addition to our retry ... I expect to get a certain
+    number back of images that have been re-rolled was seeded and reprompted by LLM").
+    Beside the Count, which is replies to your message (mc_llm_conversation_ops._count_left):
+    Count 3 and Reroll 2 is three replies, each card two runs. A fixed prompt has nothing
+    to re-roll, and runs once. The ids are kept with the reply in the write that saves it;
+    :func:`create` makes the runs."""
+    import mc_plus
+    import mc_plus_macros as macros
 
-def _thread_count(key) -> int:
-    """The thread's Count on the bar, 1 to 10; 1 when it cannot be read."""
+    reroll = _thread_reroll(key)
+    if reroll <= 1:
+        return {}
+    found = {}
+    for call, job_id in zip(calls, ids):
+        if call.get("cut"):
+            continue
+        record = (macros.get(call.get("name")) or mc_plus.resolve(call.get("name"))
+                  or _object_macro(key, call.get("name")))
+        if record is None or not rerolls_its_count(record):
+            continue
+        found[job_id] = [new_id() for _ in range(reroll - 1)]
+    return found
+
+
+def _thread_reroll(key) -> int:
+    """The thread's Reroll on the bar, 1 to 10; 1 when it cannot be read."""
     import mc_plus
 
     try:
-        return max(1, min(int(mc_plus.state(key)["batch_count"] or 1), mc_plus.MAX_BATCH))
+        return max(1, min(int(mc_plus.state(key)["reroll"] or 1), mc_plus.MAX_BATCH))
     except Exception:
-        logger.debug("Model Chain: could not read a thread's Count", exc_info=True)
+        logger.debug("Model Chain: could not read a thread's Reroll", exc_info=True)
         return 1
 
 
@@ -425,7 +453,9 @@ def _count_run(job: dict, run: int, job_id: str) -> dict:
                   "written": False, "seq": 1, "progress": None, "prompt": "", "refine": True,
                   "wrote": wrote(job),
                   "reroll": {"how": wrote(job), "of": job["id"]}, "count_of": job["id"],
-                  "run": run})
+                  "run": run,
+                  # Its prompt is written ahead of its lane, pass by pass (:func:`_roll`).
+                  "pass_wait": True})
     if job["state"] in OVER:
         # A call that could not run: neither can its count.
         fresh.update(error=job.get("error") or "", finished=job.get("finished") or 0.0)
@@ -593,6 +623,8 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             batch_said = mc_plus.batch_note(key, record)
             if batch_said:
                 job["note"] = " ".join(part for part in (job["note"], batch_said) if part)
+            if job["fixed"] and _thread_reroll(key) > 1:
+                job["note"] = " ".join(part for part in (job["note"], FIXED_ONCE) if part)
             _only_your_pictures(job, record, pictures)
             if ask_first and chosen:
                 # The model chose it: under Ask first nothing it chose runs until you
@@ -645,10 +677,11 @@ def _own(job_id: str) -> dict:
 
 def run(job_id: str, prompt: str | None = None) -> dict:
     """Run a proposed job (B), with its prompt as changed on its card when it was, at
-    the thread's Batch size and count as they are when Run is pressed. The count of a
-    macro that re-rolls it (:func:`count_runs`) is that many runs of the call, one batch
-    of the size each: those the reply made for it, one more kept with the reply for
-    each it lacks, and those past the count not run."""
+    the thread's Batch size and Reroll as they are when Run is pressed: Run starts every
+    run of its Reroll, not the first alone (2026-12-17: Ask first decides whether a card
+    runs, not how much of it). The Reroll of a macro that re-rolls (:func:`count_runs`) is
+    that many runs of the call, one batch of the size each: those the reply made for it,
+    one more kept with the reply for each it lacks, and those past the Reroll not run."""
     import mc_plus
     import mc_plus_macros as macros
 
@@ -661,7 +694,7 @@ def run(job_id: str, prompt: str | None = None) -> dict:
     batch = mc_plus.batch_for(_key(job), record) if record else job.get("batch")
     more, past = [], []
     if isinstance(batch, dict) and rerolls_its_count(record):
-        wanted = 1 if job.get("count_of") else int(batch.get("count") or 1)
+        wanted = 1 if job.get("count_of") else _thread_reroll(_key(job))
         batch = {"size": batch.get("size", 1), "count": 1}
         if not job.get("count_of"):
             past = waiting[max(wanted - 1, 0):]
@@ -758,6 +791,11 @@ def cancel(job_id: str) -> dict:
             _end_locked(other, CANCELLED)
         if job["state"] in (PROPOSED, QUEUED):
             _end_locked(job, CANCELLED)
+            held = _cancels.get(job["id"])
+            if held is not None:
+                # Its prompt was being re-rolled ahead of its lane: that stops too.
+                for token in held.values():
+                    token.cancel()
             _wake()
             return describe(job)
         held = _cancels.get(job["id"])
@@ -832,12 +870,17 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
     """Run a job's call once more: a new job on the same reply, with the prompt the
     last one ran (or its draft, written again, when it never got one).
 
-    ``reroll``: with its prompt written again instead (2026-12-10: "I want for the
-    exact same message to generate a brand new prompt ... the cache up to the point of
-    creating the prompt ... and then just a different seed"): where it was first
-    written -- the reply's own call, continued from the reply's words before it, or
-    the refine pass -- from the thread as it was then, with a new seed
-    (:func:`_reroll`). A fixed prompt has nothing to re-roll.
+    Again is one run, the bar's Batch size of pictures, the same prompt and a new seed
+    (2026-12-17: "Again, should use my batch size from the settings bar").
+
+    ``reroll``: the card's Reroll, as many runs as the bar's Reroll says, each with its
+    prompt written again (2026-12-17: "if I hit reroll on any one of those, then I would
+    get four more images, because the reroll button adheres to the value"; and before
+    it, 2026-12-10: "the cache up to the point of creating the prompt ... and then just a
+    different seed"): where it was first written -- the reply's own call, continued from
+    the reply's words before it, or the refine pass -- from the thread as it was then
+    (:func:`_reroll`), ahead of its lane (:func:`_roll`). A fixed prompt has nothing to
+    re-roll.
 
     ``thread``: the thread whose card was pressed -- a branch shows the cards of the
     replies it copied, and their runs again are the branch's. An edit is given the
@@ -879,7 +922,8 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1,
                   "progress": None, "reroll": None, "wrote": wrote(old)})
     if reroll:
-        fresh.update({"prompt": "", "refine": True, "reroll": {"how": wrote(old), "of": old["id"]}})
+        fresh.update({"prompt": "", "refine": True, "reroll": {"how": wrote(old), "of": old["id"]},
+                      "pass_wait": True})
         # Written anew, so in the shape the thread's BBox asks for now.
         fresh["bbox"] = bool(mc_plus.state(_key(old))["bbox"])
     # A job that ran has its prompt and no refine left; one that never got a prompt
@@ -890,13 +934,10 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
 
         key = Key(character=key.character, thread_id=str(thread).strip())
         fresh["thread_id"] = key.thread_id
-    # The bar's Count, of the thread pressed in: that many runs on the card, each after
-    # the first with its prompt re-rolled (2026-12-17: "if I have reroll set to a number
-    # at the batch count level and I choose to press again, then that should reroll the
-    # number of rerolls ... if I have it set to 3, I get 3 rerolled images"). A reply's
-    # Count is replies; a press on a card is runs of that card's call.
+    # The card's Reroll: the bar's Reroll of the thread pressed in, that many runs on the
+    # card, every one with its prompt re-rolled. Again is one run, a new seed.
     made = [fresh]
-    count = _thread_count(key) if record is not None else 1
+    count = _thread_reroll(key) if record is not None and reroll else 1
     if count > 1 and rerolls_its_count(record):
         fresh["batch"] = {"size": batch_of(fresh)["size"], "count": 1}
         made.extend(_count_run(fresh, run, new_id()) for run in range(2, count + 1))
@@ -929,7 +970,7 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
     service.publish(service.CONVERSATION_CHANGED, key, revision=committed.revision)
     logger.info("Model Chain: Conversation+ job for @%s %s%s", _logged(fresh["macro"]),
                 "run again with its prompt re-rolled" if reroll else "run again",
-                f", {len(made)} runs, each after the first with its prompt re-rolled" if len(made) > 1 else "")
+                f", {len(made)} runs, each with its prompt re-rolled" if len(made) > 1 else "")
     _wake()
     return describe(fresh)
 
@@ -1010,6 +1051,11 @@ def _ensure_threads() -> None:
                                       daemon=True)
             _threads[name] = thread
             thread.start()
+        # Rerolled runs' prompts are written ahead of their lane, while it runs the passes
+        # before them (2026-12-17: the user took the recommendation).
+        for job in list(_jobs.values()):
+            if job.get("pass_wait") and job["state"] == QUEUED:
+                _ensure_roller_locked(job)
 
 
 def _lane(lane: str) -> None:
@@ -1041,15 +1087,23 @@ def _lane(lane: str) -> None:
 
 def _next(lane: str) -> dict | None:
     """The next job this lane may take, marked as taken: the oldest queued whose
-    earlier calls are all over. A job whose input was never made ends here."""
+    earlier calls are all over, pass by pass -- a reply's calls run once each, then each
+    again with its first reroll, and so on (2026-12-17: "it creates 3 images, then
+    rerolls, then creates 3 more"). A rerolled run whose prompt its roller is writing
+    is passed over (:func:`_roll`); one with no roller is taken, and the lane writes its
+    pass itself (:func:`_work`). A job whose input was never made ends here."""
     import mc_llm_sessions as sessions
 
     with _lock:
         _load()
         queued = sorted((job for job in _jobs.values()
                          if job["state"] == QUEUED and _lane_of(job) == lane),
-                        key=lambda job: (job["created"], job["step"], int(job.get("run") or 1)))
+                        key=lambda job: (job["created"], int(job.get("run") or 1), job["step"]))
         for job in queued:
+            if job.get("pass_wait"):
+                roller = _rollers.get(_root(job))
+                if roller is not None and roller.is_alive():
+                    continue
             earlier = [_jobs.get(sibling) for sibling in job["siblings"][:max(job["step"] - 1, 0)]]
             if any(sibling is not None and sibling["state"] not in OVER for sibling in earlier):
                 continue
@@ -1237,6 +1291,20 @@ def _work(job: dict) -> None:
         _set(job, changes=_allowed(record, changes))
     changes = job.get("changes") or {}
     try:
+        if job.get("pass_wait"):
+            # No roller wrote it ahead: the lane writes its pass, the others of it too.
+            with _lock:
+                unit = [other for other in _pending(_root(job))
+                        if int(other.get("run") or 1) == int(job.get("run") or 1)]
+            written = _write_unit(sorted(unit + [job], key=lambda one: int(one.get("step") or 0)),
+                                  taken=job)
+            if stop is not None and stop.is_set():
+                raise _Cancelled()
+            if written:
+                _set(job, prompt=written, refine=False, pass_wait=False, progress=None,
+                     note=_joined_note(job, "Its prompt was re-rolled: written again with a new seed."))
+            else:
+                _set(job, pass_wait=False)
         pictures = _inputs(job, record)
         prompt = job.get("prompt") or ""
         if job.get("refine") and job.get("reroll"):
@@ -2054,6 +2122,281 @@ def _set_aside(request):
         return dataclasses.replace(request, aside=True)
     except TypeError:
         return request
+
+
+# ------------------------------------------------------------- the rollers --
+
+
+def _root(job: dict) -> tuple:
+    """What a rerolled run's roller is for: its reply and when its runs were made -- a
+    reply's own runs, or those one press of a card's Reroll made."""
+    return (str(job.get("character") or ""), str(job.get("thread_id") or ""),
+            float(job.get("created") or 0.0), tuple(job.get("siblings") or ()))
+
+
+def _ensure_roller_locked(job: dict) -> None:
+    """A roller for ``job``'s runs, started where none is (under the lock)."""
+    root = _root(job)
+    thread = _rollers.get(root)
+    if thread is not None and thread.is_alive():
+        return
+    thread = threading.Thread(target=_roll, args=(root,), name="mc-plus-roller", daemon=True)
+    _rollers[root] = thread
+    thread.start()
+
+
+def _pending(root: tuple) -> list:
+    """The runs of ``root`` waiting for their prompts, under the lock."""
+    return [job for job in _jobs.values()
+            if job.get("pass_wait") and job["state"] == QUEUED and _root(job) == root]
+
+
+def _conversation_busy(key) -> bool:
+    """Whether a reply is being written in ``key``'s conversation, or the Count is between
+    two of its replies: a reroll reads the conversation from its reply's cache point, so
+    it waits for the replies first (2026-12-17: "those roles should start after the
+    reply")."""
+    try:
+        import mc_llm_conversation_ops as ops
+
+        if ops.for_conversation(key) is not None:
+            return True
+        return bool(getattr(ops, "_counting", [0])[0])
+    except Exception:
+        return False
+
+
+def _roll(root: tuple) -> None:
+    """Write the prompts of ``root``'s rerolled runs, pass by pass, ahead of their lane.
+
+    A pass is every run with the same reroll of the reply's calls. Those whose prompts
+    the reply wrote are written in one go: the model goes on from the reply's words
+    before the first of them, as it first did, and writes every call's prompt again,
+    stopped after the last; the cache is put back to the reply's cache point after it
+    (2026-12-17: "The 4 rows should mean that we have to interact with refreshing cache
+    3 times, after the first takes place"). A run whose prompt the refine pass wrote, or
+    one the pass did not give a prompt, is written on its own (:func:`_reroll`). The
+    reply's text is never changed. Never raises."""
+    try:
+        while True:
+            with _lock:
+                pending = _pending(root)
+                if not pending:
+                    return
+                run = min(int(job.get("run") or 1) for job in pending)
+                unit = sorted((job for job in pending if int(job.get("run") or 1) == run),
+                              key=lambda job: int(job.get("step") or 0))
+                for job in unit:
+                    if job.get("status") != REROLL_WAITING:
+                        job["status"] = REROLL_WAITING
+                        _touch(job)
+            key = _key(unit[0])
+            if _conversation_busy(key):
+                time.sleep(ROLL_POLL_SECONDS)
+                continue
+            _write_unit(unit)
+            _wake()
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s rerolls stumbled", exc_info=True)
+    finally:
+        with _lock:
+            if _rollers.get(root) is threading.current_thread():
+                _rollers.pop(root, None)
+            # A run left waiting is written by the next roller its lane starts.
+            _lanes.notify_all()
+
+
+def _write_unit(unit: list, taken: dict | None = None) -> str:
+    """One pass of a reply's rerolled runs written (:func:`_roll`). ``taken``: a run of it
+    its lane has taken (:func:`_work`), whose prompt is answered rather than set, or
+    ``""`` for it to be written on its own there."""
+    import mc_plus_macros as macros
+
+    together = [job for job in unit if (job.get("reroll") or {}).get("how") == WROTE_REPLY]
+    # One call alone is written as Re-roll prompt writes it: a pass is for several.
+    written = _reroll_pass(together) if len(together) > 1 else {}
+    for job in unit:
+        if taken is not None and job is taken:
+            continue
+        with _lock:
+            if job["state"] != QUEUED:
+                continue
+        prompt = written.get(job["id"])
+        if prompt:
+            _set(job, prompt=prompt, refine=False, pass_wait=False, progress=None, status="",
+                 note=_joined_note(job, "Its prompt was re-rolled: written again with a new seed."))
+            continue
+        record = macros.get(job.get("macro_id")) or macros.get(job.get("macro"))
+        if record is None:
+            _end(job, FAILED, error=f"The macro @{job['macro']} is gone.")
+            continue
+        _reroll_one(job, record)
+    return written.get(taken["id"], "") if taken is not None else ""
+
+
+def _joined_note(job: dict, said: str) -> str:
+    return " ".join(part for part in (job.get("note") or "", said) if part)
+
+
+def _reroll_one(job: dict, record: dict) -> None:
+    """One rerolled run's prompt written on its own (:func:`_reroll`), ahead of its lane."""
+    import mc_llm_sessions as sessions
+
+    held = {"job": sessions.Cancellation(), "model": sessions.Cancellation()}
+    with _lock:
+        if job["state"] != QUEUED:
+            return
+        _cancels[job["id"]] = held
+    try:
+        prompt = _reroll(job, record, held["model"], held["job"])
+    except _Cancelled:
+        _end(job, CANCELLED)
+        return
+    except Refused as said:
+        _end(job, FAILED, error=str(said))
+        return
+    except Exception as exc:
+        logger.warning("Model Chain: a rerolled run's prompt could not be written", exc_info=True)
+        said = f"{type(exc).__name__}: {exc}"
+        _explained(said)
+        _end(job, FAILED, error=said)
+        return
+    finally:
+        with _lock:
+            if _cancels.get(job["id"]) is held:
+                _cancels.pop(job["id"], None)
+    with _lock:
+        if held["job"].is_set() or job["state"] in OVER:
+            if job["state"] not in OVER:
+                _end_locked(job, CANCELLED)
+            return
+    _set(job, QUEUED, prompt=prompt, refine=False, pass_wait=False, progress=None, status="",
+         note=_joined_note(job, "Its prompt was re-rolled: written again with a new seed."))
+
+
+PASS_TOKENS_EACH = REFINE_TOKENS
+PASS_TOKENS_MOST = 16384
+"""The most tokens one pass may write: a pass of several calls writes each of them."""
+
+
+def _reroll_pass(jobs: list) -> dict:
+    """``{job_id: prompt}``: one pass of a reply's rerolled runs whose prompts the reply
+    wrote, written in one go from the reply's cache point (:func:`_roll`). A run the
+    model did not write a prompt for here is left out, and written on its own. Never
+    raises."""
+    import mc_llm_cache_update
+    import mc_llm_conversation_ops as ops
+    import mc_llm_conversation_service as service
+    import mc_llm_conversation_store as store
+    import mc_llm_sessions as sessions
+    import mc_plus
+    import mc_plus_macros as macros
+
+    jobs = sorted(jobs, key=lambda job: int(job.get("step") or 0))
+    first = jobs[0]
+    key = _key(first)
+    for job in jobs:
+        _live(job, status=REROLL_READING, progress=None)
+    try:
+        conversation, _ = store.read(service.chats(), key)
+    except Exception:
+        logger.debug("Model Chain: a pass of rerolls could not read its conversation", exc_info=True)
+        return {}
+    found = _locate(conversation, first["id"])
+    if found is None:
+        return {}
+    text = found[2]
+    calls = mc_plus.calls(text)
+    low = int(first.get("step") or 0)
+    high = int(jobs[-1].get("step") or 0)
+    prefill = mc_plus.before_call(text, low)
+    if prefill is None or not 1 <= low <= high <= len(calls):
+        return {}
+    # The calls the model writes again in this pass, the ones between included, and the
+    # closes that end them: a call with no prompt closes itself.
+    wanted = sum(1 for call in calls[low - 1:high] if not call["fixed"])
+    drawn = list(first.get("wildcards") or [])
+    if drawn:
+        import random
+
+        fresh = mc_plus.redrawn(drawn, random.SystemRandom().randrange(2 ** 32))
+        for job in jobs:
+            _set(job, wildcards=copy.deepcopy(fresh))
+        drawn = fresh
+    tokens = min(PASS_TOKENS_EACH * max(len(jobs), 1), PASS_TOKENS_MOST)
+    try:
+        request = ops.plus_request(key, None, tokens, upto=mc_plus.digest(text), prefill=prefill,
+                                   draws=drawn or None)
+    except Exception:
+        logger.debug("Model Chain: a pass of rerolls could not build its request", exc_info=True)
+        return {}
+    if request is None:
+        return {}
+    request = _set_aside(request)
+    token = sessions.Cancellation()
+    timer = threading.Timer(REFINE_LIMIT_SECONDS * min(len(jobs), 3), token.cancel)
+    timer.daemon = True
+    timer.start()
+    pieces, closed, left = [], False, False
+    logger.info("Model Chain: Conversation+ re-rolls the prompts of %d call(s) of a reply in "
+                "one pass", len(jobs))
+    try:
+        for event in sessions.conversation(request, token):
+            with _lock:
+                if all(job["state"] in OVER for job in jobs):
+                    left = True
+            if left:
+                token.cancel()
+            if event.kind == sessions.STATUS:
+                said = str(event.text or "")
+                if said.startswith(sessions.READING):
+                    said = REROLL_READING + said[len(sessions.READING):]
+                shown = ((event.data or {}).get("progress") or {}) if isinstance(event.data, dict) else {}
+                for job in jobs:
+                    _live(job, status=said[:240],
+                          progress=progress_of({"fraction": shown.get("share"), "left": shown.get("left")}))
+            elif event.kind == sessions.RESTART:
+                pieces, closed = [], False
+                for job in jobs:
+                    _live(job, status=str(event.text or "")[:240], progress=None)
+            elif event.kind == sessions.CHUNK:
+                if not pieces:
+                    for job in jobs:
+                        _live(job, status=REROLL_WRITING, progress=None)
+                pieces.append(str(event.text or ""))
+                if not closed and len(mc_plus.CLOSE.findall("".join(pieces))) >= wanted:
+                    closed = True
+                    token.cancel()
+            elif event.kind in (sessions.DONE, sessions.CANCELLED, sessions.FAILED):
+                if event.kind != sessions.FAILED and not pieces and event.text:
+                    pieces.append(str(event.text))
+    except Exception:
+        logger.debug("Model Chain: a pass of rerolls stumbled", exc_info=True)
+    finally:
+        timer.cancel()
+        # Back to the reply's cache point, for the next pass and the next message.
+        ops.rewarm(key, said=mc_llm_cache_update.RESTORE, restore=True)
+    if left:
+        return {}
+    opening = mc_plus.TAG.match(prefill, prefill.rfind("<"))
+    whole = (opening.group(0) if opening else "") + "".join(pieces)
+    again = mc_plus.calls(whole)
+    answered = {}
+    for job in jobs:
+        index = int(job.get("step") or 0) - low
+        if not 0 <= index < len(again):
+            continue
+        call = again[index]
+        if call["fixed"] or call["form"] == "open" and index == len(again) - 1 and not closed:
+            continue
+        record = macros.get(job.get("macro_id")) or macros.get(job.get("macro"))
+        one_line = bool(record) and record.get("kind") in macros.MAKES_VIDEO
+        prompt = clean_prompt(call["prompt"], one_line)
+        if prompt:
+            answered[job["id"]] = prompt
+    logger.info("Model Chain: Conversation+'s pass of rerolls wrote %d of %d prompt(s)",
+                len(answered), len(jobs))
+    return answered
 
 
 # ------------------------------------------------------ wildcards and layouts --

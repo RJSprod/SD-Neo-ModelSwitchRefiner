@@ -137,7 +137,8 @@ def _write(data: dict) -> None:
 
 def _blank() -> dict:
     return {"on": False, "ask_first": False, "pin": "", "pictures": {}, "next": 1, "videos": {},
-            "next_video": 1, "kept_off": False, "batch_size": 1, "batch_count": 1, "bbox": False}
+            "next_video": 1, "kept_off": False, "batch_size": 1, "batch_count": 1, "reroll": 1,
+            "bbox": False}
 
 
 def _batch_value(value) -> int:
@@ -167,8 +168,10 @@ def batch_number(value, name: str) -> int:
 def state(key) -> dict:
     """``{on, ask_first, pin}`` for a thread, and its pictures' numbers. ``kept_off``:
     its switch was last turned off by hand, which a message sent from Conversation+'s
-    room respects (:func:`adopt`). ``batch_size`` and ``batch_count``: how many pictures
-    each run of a Forge macro makes in the thread, as Generate's two sliders say it.
+    room respects (:func:`adopt`). ``batch_size``: how many pictures each run of a Forge
+    macro makes; ``batch_count``: the Count, how many replies to each message of yours;
+    ``reroll``: how many runs each call of a reply makes, each after the first with its
+    prompt written again (:func:`mc_plus_jobs.count_runs`).
     ``bbox``: a Krea 2 or MOSS-Image macro is called with a layout (:mod:`mc_plus_layout`)."""
     with _lock:
         found = _read()["threads"].get(thread_key(key.character, key.thread_id))
@@ -183,6 +186,7 @@ def state(key) -> dict:
                       "kept_off": bool(found.get("kept_off")),
                       "batch_size": _batch_value(found.get("batch_size", 1)),
                       "batch_count": _batch_value(found.get("batch_count", 1)),
+                      "reroll": _batch_value(found.get("reroll", 1)),
                       "bbox": bool(found.get("bbox"))})
     return shown
 
@@ -265,7 +269,7 @@ def is_plus(key) -> bool:
 
 
 def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_count=None,
-              bbox=None) -> dict:
+              reroll=None, bbox=None) -> dict:
     """Change a thread's Conversation+ switches. No revision: a thread file is not
     written, so a reply streaming meanwhile still saves (the emotions' rule)."""
     import mc_plus_macros
@@ -280,6 +284,8 @@ def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_
         batch_size = batch_number(batch_size, "Batch size")
     if batch_count is not None:
         batch_count = batch_number(batch_count, "Batch count")
+    if reroll is not None:
+        reroll = batch_number(reroll, "Reroll")
     with _lock:
         data = _read()
         name = thread_key(key.character, key.thread_id)
@@ -295,6 +301,8 @@ def set_state(key, *, on=None, ask_first=None, pin=None, batch_size=None, batch_
             found["batch_size"] = batch_size
         if batch_count is not None:
             found["batch_count"] = batch_count
+        if reroll is not None:
+            found["reroll"] = reroll
         if bbox is not None:
             found["bbox"] = bool(bbox)
         data["threads"][name] = found
