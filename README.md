@@ -3869,7 +3869,10 @@ on, with a progress bar Settings can be closed under; the switch pressed before 
 the same press. A failure says why in words, and pressed again it fetches only what it
 lacked. On, every `@deepvision` and `.layout` first works out each person's pose (head
 direction, body, arms and legs, numbered left to right, left and right the person's own;
-the four largest in the note and the rest named there)
+the four largest in the note and the rest named there; with depth, each person's **depth
+by part** -- the head, the torso and each arm's and leg's two segments, which end of a
+segment is nearer (*hand end nearer*), and the nearest and farthest of them -- worked out
+for the note each time it is written and never kept in the sidecar)
 and the picture's depth as a map of regions covering the whole frame, on the Intel GPU, or
 on the processor while the language model is on the Intel GPU or a model will not run
 there; both are kept in the picture's note as findings, so every later normal or BBox

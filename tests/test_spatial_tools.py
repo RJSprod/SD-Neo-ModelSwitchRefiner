@@ -138,6 +138,21 @@ class TestPrepare:
         assert again.calls == [], "read from the sidecar"
         assert "Pose p1 (current)" in repeated and "Map m1" in repeated
 
+    def test_the_depth_by_part_goes_in_the_note_and_never_in_the_sidecar(self, sidecar,
+                                                                         tmp_path):
+        """2026-12-18: "it should go into the notes, not the sidecar"."""
+        found = session(tmp_path)
+        said = found.prepare()
+
+        assert "Depth by part: head " in said
+        [pose_note] = [text for _record, _word, tool, text, _mark in found.findings
+                       if tool == tools.POSE]
+        assert "Depth by part: head " in pose_note
+        kept = [path for path in (tmp_path / store.DIRNAME).rglob("*") if path.is_file()]
+        assert kept, "the sidecar was written"
+        for path in kept:
+            assert b"Depth by part" not in path.read_bytes(), path.name
+
     def test_its_findings_are_the_pose_and_the_map(self, sidecar, tmp_path):
         made = session(tmp_path)
         made.prepare()
@@ -167,7 +182,9 @@ class TestPrepare:
         said = made.prepare(tools.POSE)
 
         assert runtime.calls == ["pose"]
-        assert "Pose p2 (current)" in said and "Depth" not in said
+        assert "Pose p2 (current)" in said and "Depth d" not in said
+        # The picture's depth, already read, gives the new pose its depth by part.
+        assert "Depth by part: " in said
         assert [found[4]["id"] for found in made.findings] == ["p2"]
 
     def test_the_dedicated_depth_is_fresh_and_keeps_the_pose(self, sidecar, tmp_path):
