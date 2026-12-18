@@ -17,6 +17,13 @@ import logging
 import os
 import time
 
+# First, before anything else of this extension's loads: a start that stalls from
+# here on shows on the console where every thread is (mc_startup_watch), until
+# Forge's app_started, the first callback registered below, cancels it.
+import mc_startup_watch
+
+mc_startup_watch.arm()
+
 import gradio as gr
 
 import mc_arch
@@ -4529,6 +4536,15 @@ def _on_script_unloaded():
         mc_llm_runtime.shutdown()
     except Exception:
         errors.report("Model Chain: failed to stop the LLM runtime", exc_info=True)
+    # Nothing writes to the RAM disk now: what it holds of the conversations goes,
+    # so a reload holds no memory for them (docs/07 §86).
+    try:
+        import mc_llm_reroll_backup
+
+        mc_llm_reroll_backup.forget()
+        mc_llm_slot_cache.empty_ram_disk("as the page was reloaded")
+    except Exception:
+        errors.report("Model Chain: failed to empty the RAM disk", exc_info=True)
     mc_broker.clear()
     # The LoRA details' background jobs -- a Civitai fetch, image downloads, a
     # hash run -- cancelled, and the hash cache they fill written out, so a
@@ -4540,6 +4556,10 @@ def _on_script_unloaded():
         errors.report("Model Chain: failed to stop the LoRA details' jobs", exc_info=True)
 
 
+RECOVER_WAIT_SECONDS = 20.0
+"""How long the page waits for :func:`_recover_llm_models`, at most."""
+
+
 def _recover_llm_models() -> None:
     """What a restart cut short in a model folder, put right before the page is built.
 
@@ -4548,7 +4568,26 @@ def _recover_llm_models() -> None:
     the page and lists the models as they then are. It asks only which files
     are there -- nothing is read through or hashed -- so it costs the start
     next to nothing, and a folder it cannot look into is said once and left.
+
+    On a thread of its own, waited for :data:`RECOVER_WAIT_SECONDS` at most
+    (2026-12-18, "after i installed extension and rebooted, forge wont start!"):
+    a drive that holds a question to it -- a RAM disk still coming up, a drive
+    asleep -- is the page's wait no longer than that, and the work carries on
+    beside the page.
     """
+    import threading
+
+    worker = threading.Thread(target=_recover_llm_models_now, daemon=True,
+                              name="model-chain-recover-models")
+    worker.start()
+    worker.join(RECOVER_WAIT_SECONDS)
+    if worker.is_alive():
+        logger.warning("Model Chain: putting right what a restart cut short in the model "
+                       "folders took longer than %g s; the page is built without waiting "
+                       "for it", RECOVER_WAIT_SECONDS)
+
+
+def _recover_llm_models_now() -> None:
     try:
         import mc_llm_library
 
@@ -4566,6 +4605,14 @@ def _recover_llm_models() -> None:
     except Exception:
         logger.warning("Model Chain: the conversation caches earlier builds kept on a drive "
                        "could not be removed", exc_info=True)
+    # And what a Forge before this one left on the RAM disk -- one that was killed,
+    # whose guard could not run -- goes before anything is loaded (docs/07 §86).
+    try:
+        import mc_llm_slot_cache
+
+        mc_llm_slot_cache.empty_ram_disk("left from before this start")
+    except Exception:
+        logger.warning("Model Chain: the RAM disk could not be emptied", exc_info=True)
 
 
 def _on_cfg_denoiser(_params) -> None:
@@ -4580,6 +4627,9 @@ def _on_cfg_denoiser(_params) -> None:
 try:
     from modules import script_callbacks
 
+    # Forge has started: the start's stall report is cancelled, first of all.
+    script_callbacks.on_app_started(mc_startup_watch.disarm)
+    script_callbacks.on_script_unloaded(mc_startup_watch.disarm)
     script_callbacks.on_script_unloaded(_on_script_unloaded)
     # LLM Studio's Setup lists the model folders as the page is built, so what
     # an interrupted download or move left there is put right just before.

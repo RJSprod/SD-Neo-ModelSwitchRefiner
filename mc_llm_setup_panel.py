@@ -2200,13 +2200,15 @@ def save_ram_disk_budget(value):
 def use_ram_disk_folder(path):
     """RAM disk folder: written, unless the folder is on a drive this machine says
     is a real one -- that one is refused and not saved, so a cache can never be
-    pointed at the SSD."""
+    pointed at the SSD. One on a RAM disk that is not there, or did not answer,
+    is saved and said: every model load asks its drive again before anything is
+    written to it."""
     import mc_llm_slot_cache as cache
 
     text = str(path or "").strip().strip('"')
     cache.forget_kinds()
     refusal = cache.folder_refusal(text)
-    if refusal and text and "is not there" not in refusal:
+    if refusal and text and refusal not in (cache.NOT_THERE, cache.STALLED):
         return ui.notice(f"Not saved. {refusal}", "warn"), ram_disk_html()
     said = write_option(cache.OPT_FOLDER, text)
     if said:

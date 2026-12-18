@@ -897,6 +897,18 @@ def _forget_external_jobs():
 
 
 @pytest.fixture(autouse=True)
+def _forget_conversation_plus_notes():
+    """No Conversation+ note read in one test, and no reading waiting to follow a change
+    of the macros or BBox (``mc_llm_conversation_ops.system_changed``), outlives it: the
+    reading is a timer thread, which would otherwise fire after the test's data folder
+    is gone. Only where the module is already imported: most tests never load it."""
+    yield
+    ops = sys.modules.get("mc_llm_conversation_ops")
+    if ops is not None and hasattr(ops, "forget_notes"):
+        ops.forget_notes()
+
+
+@pytest.fixture(autouse=True)
 def _forget_runtime_roles():
     """An empty runtime registry, and a shared runtime nobody has claimed.
 
@@ -1408,6 +1420,10 @@ def pytest_configure(config):
         "markers",
         "llm_preload: @deepvision loads the language model ahead (mc_llm_sessions.preload), "
         "as shipped.")
+    config.addinivalue_line(
+        "markers",
+        "ram_disk_guard: a llama-server start given a RAM disk folder starts the process that "
+        "empties it when Forge ends (mc_ram_disk_guard.watch), as shipped.")
 
 
 @pytest.fixture
@@ -2622,6 +2638,42 @@ def _saves_made_at_once(request, monkeypatch):
 
     monkeypatch.setattr(mc_llm_slot_cache, "SAVE_SETTLE_SECONDS", 0.0)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_ram_disk_guard_started(request):
+    """A llama-server start given a RAM disk folder starts a process that empties it
+    when Forge ends (``mc_ram_disk_guard.watch``, since 2026-12-18). Here none is
+    started, so no test leaves a process behind watching the run;
+    ``tests/test_ram_disk_emptied.py`` asks for it, by the mark ``ram_disk_guard``.
+
+    Put back by hand rather than through ``monkeypatch``: an autouse fixture that asks
+    for ``monkeypatch`` makes it before the fixtures after it, so a test's own patches
+    would be undone only after their teardowns had run (``os.scandir`` refused while
+    ``_nothing_written_to_the_host_data_directory`` reads the folders)."""
+    if request.node.get_closest_marker("ram_disk_guard"):
+        yield
+        return
+    import mc_ram_disk_guard
+
+    real = mc_ram_disk_guard.watch
+    mc_ram_disk_guard.watch = lambda *args, **kwargs: False
+    try:
+        yield
+    finally:
+        mc_ram_disk_guard.watch = real
+
+
+@pytest.fixture(autouse=True)
+def _no_stall_report_left_armed():
+    """Importing ``scripts/model_chain.py`` sets the start's stall report
+    (``mc_startup_watch.arm``, since 2026-12-18), which Forge's ``app_started``
+    cancels. No test starts the app, so it is cancelled after each: left set, it
+    would write every thread's stack into the run's output two minutes on."""
+    yield
+    found = sys.modules.get("mc_startup_watch")
+    if found is not None:
+        found.disarm()
 
 
 @pytest.fixture(autouse=True)

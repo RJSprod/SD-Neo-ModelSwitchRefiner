@@ -1965,6 +1965,9 @@ at a time first where they are about it (`one_at_a_time` in
 **BBox** is the room's third switch, after Ask first: the thread's, kept with its other
 choices in `plus-threads.json` (`mc_plus.state`'s `bbox`, `set_state(bbox=)`, the thread
 route's `bbox`), off until turned on, carried by a branch and forgotten with the thread.
+Turned on or off, the thread is read again in the background four seconds later, so the
+next message does not read the whole conversation under the new system prompt (docs/07
+§87, 2026-12-18); a change of the macros does the same for the thread last sent.
 While it is on, a Krea 2 or MOSS-Image macro that takes a layout is called with one as its
 prompt (`mc_plus_layout.py`).
 
@@ -1980,13 +1983,20 @@ model has to learn:
 ```
 {"caption": "the whole picture: subject, setting, style, light and camera",
  "background": "what is behind",
- "items": [{"label": "character", "caption": "who or what is in this box, and how they look",
+ "items": [{"label": "character", "person": 1,
+            "caption": "who they are, how they look and what they do",
+            "box": [left, top, right, bottom]},
+           {"label": "character", "person": 1, "part": "head",
+            "caption": "how the head looks: face, hair, expression, where it turns",
+            "box": [left, top, right, bottom]},
+           {"label": "object", "caption": "a thing and how it looks",
             "box": [left, top, right, bottom]}]}
 ```
 
 -- each box four whole numbers from 0 to 1000 across and down the picture; `label` one of
 object, character and text, a text item with `text`, the exact words to show; at most
-twelve items, which may overlap. While BBox is on the thread's note ends with `NOTE`
+twenty-four items (Krea 2's Spatial Layout takes no more regions), which may overlap. The
+shape was a character item alone until 2026-12-18; the parts are §33.1. While BBox is on the thread's note ends with `NOTE`
 (`[Layouts]`, the shape and the rule for boxes), and each macro that takes one is marked
 *layout* in the list of macros (`kind_line(..., layouts=True)`); the note is the same for
 every message while the switch is, so the cache's front stays. A macro the model picks
@@ -2048,6 +2058,63 @@ order, which macros take one, what the model is asked), `tests/test_plus_layout_
 the hook's), `tests/test_plus_wildcards_conversation.py` (`TestARunWithBBoxOn`,
 `TestTheRefinePass`) and `tests/test_plus_wildcards_page.py` (the switch, the thread it
 follows, held while its answer is on its way).
+
+### 33.1 A box for the head, body and each limb (2026-12-18)
+
+> "Layout should store a bbox in the image notes, can you confirm? Also, for bbox prompts,
+> i want the instruction given to the model to mandate a box for the head, body, and limbs
+> for the bbox prompt, thats for both the notes and when i want to generate a bbox prompt."
+>
+> "The mandate should be conditional of course. If there are no legs in the image, there
+> doesnt need to be a bbox for it"
+
+**The rule** (`BOXES`, shown by `NOTE`, `REFINE` and `@deepvision.layout`'s question, so
+one sentence reaches every place a layout is written): every person *must* have a
+character item with `"person"`, numbered 1, 2 and on from the left, and one item for each
+of their parts *that is in the picture*, with the same `"person"` and a `"part"` --
+`PARTS`: head, body, left arm, right arm, left leg, right leg; the body is the torso, neck
+to hips, and left and right are the person's own. Each part's box goes round that part
+alone, inside the person's, and its caption says how that part looks and what it does. A
+part that is not in the picture -- outside it, or hidden entirely -- has no box (*a
+portrait cut at the chest has no leg boxes*), and nothing asks for it afterwards. With too
+many people for `MAX_ITEMS` (24),
+the people nearest the front get their parts first. `@deepvision.layout`'s schema has
+`person` (an integer from 1) and `part` (one of `PARTS`).
+
+**What is read** (`read`): `person` from `1`, `"1"` or `"person 1"`; `part` leniently
+(*torso* the body, `left_arm` the left arm, `face` the head, an unknown word no part); a
+part is a character whatever its label; a part that names no person is the only person's,
+and with two or more people no part. A part missing is not a fault: it is not in the
+picture. An item with neither is read as before.
+
+**What the image model is given** (`item_words`, `drawn`): a part's box says whose part it
+is in front of its caption -- *person 1's left arm: raised, holding a torch* -- and a
+person's *person 1: ...*, in Krea 2's region description and MOSS-Image's item caption
+alike; each person's parts are drawn right after the person, so they lie over it (Krea 2's
+`z`), everything else in the order written.
+
+**With Enhanced deep vision on** (docs/30 §9): `Session.people_parts` gives each detected
+person's box and a box for each part the pose could see (`mc_spatial_pose.part_boxes`:
+the head round the face's points, the body from the shoulders to the hips -- a torso's
+length down when no hip was seen -- each arm and leg along its joints and on past the
+wrist or ankle, half the forearm or a fifth of the shin, every box stood off its points
+by a share of the torso's length, as far down as across in the picture's own proportion,
+and kept inside the person's box). The question lists them (*person 1 [..] (head [..];
+body [..]; left arm [..])*), and `fit_layout` puts them in: the model's person of the
+same number takes the detected box, or else the nearest; each takes the number it was
+found as and its parts follow it; each part found takes its box, the model's item for it
+or one of its own, the largest people's first while the layout has room. A part the pose
+could not see keeps the box the model gave it.
+
+Changing `NOTE` changes a BBox thread's system prompt once, so its first reply after the
+update reads the conversation again.
+
+Checks: `tests/test_plus_layout.py` (`TestPeopleAndTheirParts`, and the rule in `NOTE` and
+`REFINE`), `tests/test_deep_vision_layout.py` (the rule, the schema and the people listed
+with their parts), `tests/test_spatial_formats.py` (`TestPartBoxes`: every part inside the
+person, the hand and the foot past the wrist and the ankle, a part seen at fewer than two
+points none, the same proportion in pixels whatever the picture's shape) and
+`tests/test_spatial_tools.py` (`TestFitLayout`, and the parts a `.layout` round puts in).
 
 ## 34. @wildcard: a line of yours, drawn once a roll (2026-12-11)
 

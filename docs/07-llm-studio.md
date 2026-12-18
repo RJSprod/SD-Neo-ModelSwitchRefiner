@@ -9004,7 +9004,8 @@ where they are kept and how much they take, or why nowhere (`ram_disk_html`,
 `directory()` is that folder or None, and `launch_flags` gives llama-server a folder only
 then: with none it writes no slot file anywhere, the saved caches stand down and so does
 §81's backup. A RAM disk not there at a start (`_drive_there`) leaves that start keeping
-nothing, said once a session; it never falls back to a drive.
+nothing, said once a session; it never falls back to a drive. Since §85 so does one
+that does not answer in 10 s.
 
 ### 82.2 What counts as a RAM disk
 
@@ -9038,8 +9039,9 @@ the RAM disk keeps `FREE_LEFT_BYTES`. §81's `SHARE` and `RAM_LEFT` are gone.
 ### 82.4 The old files
 
 `sweep` runs at every start, saving or not, and at the page's first build
-(`model_chain._recover_llm_models`): `.slot` and `.reroll` files in the LLM data folder's
-`prompt_caches` and every models folder's `.prompt-caches` are removed.
+(`model_chain._recover_llm_models`, waited for 20 s at most since §85.2): `.slot` and
+`.reroll` files in the LLM data folder's `prompt_caches` and every models folder's
+`.prompt-caches` are removed.
 
 Tests: `tests/test_llm_ram_disk_caches.py`; `tests/conftest.py`'s `ram_disk` fixture and
 `keep_caches_on_ram_disk`, through which every test of saving now says where its RAM disk
@@ -9161,3 +9163,204 @@ Tests: `tests/test_llm_reroll_backup.py` (*TestTheSavedCacheIsTheBackup*,
 *TestNothingIsAskedOfAServerOrDriveThatDoesNotAnswer*), `tests/test_llm_slot_cache.py`
 (*TestNothingIsAskedOfAServerThatDoesNotAnswer*, *TestASaveKnowsWhatItHolds*),
 `tests/test_llm_watchdog.py`.
+
+
+## 85. A RAM disk that does not answer never holds the start (18 December 2026)
+
+The user, after updating the extension and restarting the computer: "major issue, after
+i installed extension and rebooted, forge wont start!" The console stopped after the
+theme's line (*this Gradio does not know chatbot_code_background_color …*) and said
+nothing more. `model_chain.log` ended with the session before the restart, because the
+log file is opened only at `app_started` (`mc_logfile.attach`). The session before it
+ran the build before §84, and nothing §84 or docs/30's later rounds added runs at the
+start or while the page is made.
+
+What runs there and touches the RAM disk is §82's: `_recover_llm_models`, a
+`before_ui` callback, sweeps the old folders with `directory()`, and the Setup's
+Conversation caches line, made with the page, asks `why_not()` and `usage()`. On
+Windows each asks `Path(anchor).exists()` of the RAM disk and, on a drive not yet
+asked, PowerShell's storage cmdlets; nothing bounded the first, and `subprocess.run`'s
+own timeout, on Windows, kills PowerShell and then reads its pipes again with no
+limit. A process held in a disk driver -- a RAM disk's driver still coming up after
+a restart -- cannot end until the driver lets go, and its pipe stays open until then.
+That is the likeliest hold. It was not seen happen: nothing was logged.
+
+### 85.1 Every question to the RAM disk is bounded
+
+- `drive_answer` asks whether the drive is there and what it is on a thread of its own
+  and waits `DRIVE_CHECK_SECONDS` (10 s). Past that, `DriveStalled`, and
+  `folder_refusal` answers `STALLED`: *The RAM disk did not answer, so nothing is kept
+  for now. It is asked again the next time the model loads.* The question is left to
+  finish (`_Asking`, in `_asking` by folder). Until it has, the same folder's next
+  question raises at once and starts no thread. A question still inside its time is
+  waited for, to the end of that time.
+- `usage()` lists the folder (`_count`) through `_within`, at the same limit, and
+  counts nothing past it. `launch_flags` makes the folder the same way and keeps
+  nothing past it, said once.
+- `_powershell` is a `Popen` with `stdin` `DEVNULL` and `communicate(timeout=15)`.
+  Past that, `_end_tree` (`taskkill /T /F`, then `kill`), never a second
+  `communicate`, and `DriveStalled`. `drive_kind` does not keep a kind it could not
+  learn, so the drive is asked again rather than taken at the user's word.
+- The Setup saves a folder whose RAM disk did not answer, as it saves one whose RAM disk
+  is not there: every model load asks its drive again before anything is written.
+
+### 85.2 The start waits 20 s at most
+
+`model_chain._recover_llm_models` runs `mc_llm_library.recover()` and the sweep on a
+thread (`_recover_llm_models_now`). The page waits for it `RECOVER_WAIT_SECONDS` (20 s)
+at most, then says so and builds itself while the thread goes on.
+
+### 85.3 A start that stalls says where
+
+`mc_startup_watch.arm()` runs first when `scripts/model_chain.py` loads:
+`faulthandler.dump_traceback_later(120, repeat=True, file=sys.__stderr__)`. If Forge has
+not started 2 minutes on, every thread's stack is written to the console, and again
+every 2 minutes. `disarm` cancels it, on `app_started` (the first callback this script
+registers) and on `script_unloaded`. A start in time writes nothing. It is the
+console's alone: Model Chain's log file is not open yet, and `NoPaths` cannot filter
+`faulthandler`, which writes past `logging`. A stack names the installation's folders,
+as any traceback on that console does.
+
+Tests: `tests/test_startup_stall.py`; `tests/conftest.py`'s
+`_no_stall_report_left_armed`, which cancels the report the import of
+`scripts/model_chain.py` sets, after every test.
+
+
+## 86. The RAM disk emptied whenever Forge ends, starts or reloads (18 December 2026)
+
+The user, after §85: "Can we ensure that we empty our memory from RAM disk when [Forge
+is] restarted or killed? I don't want it to be held if we have to do a restart for any
+reason." Until now a WebUI restart kept the saved caches, by design (§30, §82): the
+first reply after it read the file back. On a RAM disk that file is memory, and a Forge
+that does not come back, or comes back with another model, leaves it held until the
+computer restarts. Since this round nothing of ours outlives the Forge that wrote it.
+
+### 86.1 What is removed, and where
+
+`mc_llm_slot_cache.empty_ram_disk(when)` removes the files directly in the RAM disk
+folder (`folder_setting()`) whose names end in `_suffixes()` -- `.slot` and
+`mc_llm_reroll_backup.SUFFIX`, `.reroll` -- and answers `(files, bytes)`. It runs
+whether caches are on or off: a folder chosen once is emptied for as long as it is
+chosen. It never touches a folder `folder_refusal` refuses -- a real drive, a RAM disk
+not there, one that did not answer -- and lists and removes through `_within` at
+`DRIVE_CHECK_SECONDS`, so a stalled RAM disk costs a start 10 s at most and its files go
+at the next. The log line counts files and gigabytes and names no folder. Never raises.
+
+It runs:
+
+- **At every start**, in `model_chain._recover_llm_models_now` after the sweep of
+  §82.4, before any model is loaded (`"left from before this start"`), inside §85.2's
+  20 s.
+- **At Reload UI**, in `_on_script_unloaded`, after `mc_llm_runtime.shutdown()` has
+  stopped llama-server, so no server is writing; `mc_llm_reroll_backup.forget()` lets go
+  of the backups it held first, since their files are about to go.
+
+### 86.2 A process that waits for Forge to end
+
+A killed process runs no `atexit`, no signal handler and no `finally`, so the emptying
+at the end is another process's: `mc_ram_disk_guard.py`, Python's own library alone
+(`-I -S`; it imports nothing of the extension's). `launch_flags` asks for one
+(`_guard`, then `mc_ram_disk_guard.watch(folder, suffixes)`) the first time it gives a
+llama-server the folder; one a folder, started again only if the last one has ended.
+`watch` logs once a session and never raises; a guard that cannot start leaves the
+folder to the next start.
+
+The guard (`main`):
+
+1. **Waits for Forge's process** (`wait_for(parent)`). Windows: `OpenProcess(SYNCHRONIZE)`
+   and `WaitForSingleObject(INFINITE)`; `ERROR_INVALID_PARAMETER` (87) from
+   `OpenProcess` means the process is already gone. Any other refusal, or a handle it
+   cannot get, removes nothing. Linux: once a second, whether `os.getppid()` is still
+   Forge's process -- once Forge ends the guard is handed to another parent.
+2. **Empties the folder** (`empty`): only files directly in it whose names end in the
+   suffixes it was given, and only those last written no later than
+   `LATER_SECONDS` (10 s) after Forge ended, so a file a new Forge has already written
+   is never touched. A file still held open -- a llama-server Windows is ending with
+   Forge's job (`mc_llm_runtime._die_with_us`) -- is tried again every half second for
+   `EMPTY_SECONDS` (30 s).
+3. Ends. It writes nothing anywhere else and logs nothing.
+
+It is started on its own, so that what ends Forge does not end it (`_options`):
+Windows `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB`,
+standard handles on `DEVNULL` and none inherited; a job Forge was started in that
+refuses the breakaway is retried without it (`_spawn`). Closing Forge's console ends
+every process attached to it, and the guard is attached to none. Linux:
+`start_new_session=True`.
+
+### 86.3 What it does not cover
+
+A guard ended together with Forge -- a launcher whose job ends every process its
+children start and refuses a breakaway, or a Linux kill of the whole process tree --
+removes nothing; the next start does. A power loss or a crash of Windows takes the RAM
+disk with it. And the files are only this extension's: a RAM disk's other files, and
+the RAM disk itself, are AIM's or the user's.
+
+What it costs: the first reply of each conversation after Forge starts again reads the
+conversation whole, as after a reboot of the computer. Within one Forge session a
+saved cache is read back as before -- after an Unload, a change of device, WanGP's
+Shared mode (§80), a server ended by the watchdog (§84) or a move to system RAM.
+
+Tests: `tests/test_ram_disk_emptied.py`, among them a real Forge stand-in killed on
+Linux whose files are gone within seconds while a file not ours stays;
+`tests/conftest.py`'s `_no_ram_disk_guard_started`, which keeps every other test from
+starting a guard (a test that wants one is marked `ram_disk_guard`).
+
+## 87. A Conversation+ thread read again when its macros or BBox change (18 December 2026)
+
+From the user's logs of 18 December: at 16:24:48 a reply read 25,676 tokens from
+nothing, 28.8 s, after a macro was saved at 16:23:02 and two deleted at 16:24:16 and
+16:24:18; at 16:35:48 one read 36,237, 41.2 s, after BBox was turned on at 16:34:58.
+Both are the front of the prompt changing: a Conversation+ thread's system prompt ends
+with the list of the user's macros and, with BBox on, the layout's rule
+(`mc_plus.plus_note`), and everything after a change is read again. The user: "Fix
+rereads then merge"; then "Also those BBOX changes too". A re-roll's wait for the cache
+update was looked at in the same logs and kept: the re-roll then read 95% of its prompt
+from the cache.
+
+### 87.1 What its cache was read with
+
+`ops._plus_note(key)`, which every request of a thread calls -- a reply's and the cache
+update's (`_windowed`), Learn's measure (`_learn_needed`) and Compact's -- keeps a
+SHA-256 of the note it answered in `_notes_read`, by character and thread, the empty
+note of a plain thread too, and the thread in `_latest_plus` when its note is not empty:
+the Conversation+ thread whose request was built last. Learn's conversation (§76) is not
+kept: it has its own start and its own note. Nothing is written to disk; a thread not
+sent in this process has no cache in llama-server to keep.
+
+### 87.2 A change, and the reading after it settles
+
+`ops.system_changed(key=None, why="")` is told of a change:
+
+- by `mc_plus_macros._write`, after every write of the macros file (`_changed`, with no
+  key: the thread in `_latest_plus`), saved, renamed, deleted or edited. It only starts
+  a timer, so it is safe under the store's lock;
+- by the thread route (`mc_plus_api.thread_set`), with the thread, when its BBox or its
+  Conversation+ switch changed (`BBOX_ON`, `BBOX_OFF`, *Conversation+ was turned on* or
+  *off*). Ask first, the pin, the batch and Reroll are not in the system prompt and tell
+  it nothing.
+
+It answers False for a thread `_notes_read` does not have and when
+`mc_llm_cache_update.warm()` says no server is running. Otherwise it (re)starts a timer
+of `SETTLE_SECONDS`, 4 s, for that thread, cancelling one already waiting: a macro saved
+and two deleted are one reading. When the timer runs out, `_settled` reads the note
+again and, if its digest is not the one kept, calls `rewarm(key)` -- the cache update of
+§40, *Updating cache…*, with its rules: a message sent while it waits takes its place,
+one sent while it reads waits for it. The update builds the thread's request, which
+keeps the new note's digest, so the same note is never read twice. The log line names
+why and no thread: *Conversation+ — the macros changed, so a thread's system prompt
+changed; it is read again in the background so the next message reads only itself*.
+
+A change back before the timer runs out (a macro added and deleted) reads nothing; so
+does a change the list does not show -- a guide, LoRAs, literals (`fingerprint`, §20
+of docs/28). Never raises: a failure is a debug line and the next message reads the
+conversation whole, as before.
+
+### 87.3 What it does not cover
+
+Only the thread last sent is read again after a change of the macros: every other
+Conversation+ thread lists them too and reads its conversation whole at its next message,
+as before: reading every one would hold the card once for each, for threads that may
+not be sent again. `forget_notes()` empties it all, for the tests (`tests/conftest.py`'s
+`_forget_conversation_plus_notes`).
+
+Tests: `tests/test_plus_system_rewarm.py`.

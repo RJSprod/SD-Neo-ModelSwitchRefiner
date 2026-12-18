@@ -369,6 +369,20 @@ def _write(data: dict) -> None:
     from prompt_master.core.config import atomic_write_json
 
     atomic_write_json(path(), {"schema": SCHEMA, "macros": data["macros"]})
+    _changed()
+
+
+def _changed() -> None:
+    """Every Conversation+ thread lists the macros in its system prompt: the thread last
+    sent a request is read again in the background once the changes settle, if its list
+    is not the one its cache was read with (mc_llm_conversation_ops.system_changed).
+    It only sets a timer, so it is safe under :data:`_lock`."""
+    try:
+        import mc_llm_conversation_ops as ops
+
+        ops.system_changed(None, ops.MACROS_CHANGED)
+    except Exception:
+        logger.debug("Model Chain: could not follow a change of the macros", exc_info=True)
 
 
 def _clean_line(text, limit: int) -> str:

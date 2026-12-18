@@ -286,6 +286,32 @@ disk at all."""
 _kinds: dict = {}
 _kinds_guard = threading.Lock()
 
+NOT_THERE = ("The RAM disk is not there, so nothing is kept. Start the RAM disk, "
+             "then load the model again.")
+
+STALLED = ("The RAM disk did not answer, so nothing is kept for now. It is asked again "
+           "the next time the model loads.")
+""":func:`folder_refusal` when the drive did not say in :data:`DRIVE_CHECK_SECONDS`
+whether it is there and what it is."""
+
+DRIVE_CHECK_SECONDS = 10.0
+"""Seconds the RAM disk has to say it is there and what it is, and to list its
+folder (:func:`drive_answer`, :func:`usage`).
+
+2026-12-18, from the user ("after i installed extension and rebooted, forge wont
+start!"): the console stopped while the page was being made, where the Setup
+asks the RAM disk about itself. A RAM disk whose driver is still coming up after
+a restart can hold a question to it for as long as it likes, and a Windows
+process held in a disk driver cannot be ended until the driver lets go. So the
+question is asked on a thread of its own and its caller waits this long at
+most: no cache is kept that time, and Forge goes on starting."""
+
+POWERSHELL_SECONDS = 15.0
+"""Seconds Windows has to say what a drive is (:func:`_powershell`)."""
+
+_asking: dict = {}
+"""The question to each folder's drive still being asked (:class:`_Asking`)."""
+
 
 def folder_refusal(raw) -> str | None:
     """Why ``raw`` is no folder for caches, in a sentence with no path in it; None
@@ -304,10 +330,12 @@ def folder_refusal(raw) -> str | None:
         return "The RAM disk folder must be a whole path, such as R:\\llm-slots."
     if path.drive.startswith("\\\\") or text.startswith("\\\\"):
         return "A network folder is not a RAM disk, so nothing is kept."
-    if not _drive_there(path):
-        return ("The RAM disk is not there, so nothing is kept. Start the RAM disk, "
-                "then load the model again.")
-    kind = drive_kind(path)
+    try:
+        there, kind = drive_answer(path)
+    except DriveStalled:
+        return STALLED
+    if not there:
+        return NOT_THERE
     if kind == "system":
         return ("That folder is on the drive Windows runs from, which is not a RAM disk, "
                 "so nothing is kept.")
@@ -316,6 +344,76 @@ def folder_refusal(raw) -> str | None:
         return (f"This machine reports that folder's drive as {named}, not a RAM disk, "
                 "so nothing is kept.")
     return None
+
+
+class _Asking:
+    """One question to a folder's drive -- is it there, and what is it -- on a
+    thread of its own, to be answered by :attr:`deadline`."""
+
+    def __init__(self, path: Path, deadline: float):
+        self.deadline = deadline
+        self.found: dict = {}
+        self.thread = threading.Thread(target=self._ask, args=(path,), daemon=True,
+                                       name="model-chain-ram-disk-check")
+
+    def _ask(self, path: Path) -> None:
+        try:
+            there = _drive_there(path)
+            self.found["answer"] = (there, drive_kind(path) if there else None)
+        except BaseException as exc:  # handed to the caller, who raises it
+            self.found["error"] = exc
+
+
+def drive_answer(path: Path, seconds: float | None = None) -> tuple[bool, str | None]:
+    """``(there, kind)`` for ``path``'s drive: whether it is there
+    (:func:`_drive_there`) and, if it is, what it is (:func:`drive_kind`).
+
+    Asked on a thread of its own. A drive that has not answered in ``seconds``
+    (:data:`DRIVE_CHECK_SECONDS`) raises :class:`DriveStalled`; its question is
+    left to finish, and until it has, a question about the same folder raises
+    at once rather than asking again, so a drive that holds every question
+    holds one thread and nobody's start. A question already being asked inside
+    its own time is waited for, to the end of that time.
+    """
+    limit = DRIVE_CHECK_SECONDS if seconds is None else max(float(seconds), 0.0)
+    key = str(path).casefold() if os.name == "nt" else str(path)
+    with _kinds_guard:
+        asking = _asking.get(key)
+        if asking is None or not asking.thread.is_alive():
+            asking = _Asking(path, time.monotonic() + limit)
+            _asking[key] = asking
+            asking.thread.start()
+    asking.thread.join(max(asking.deadline - time.monotonic(), 0.0))
+    if asking.thread.is_alive():
+        raise DriveStalled("the RAM disk did not answer in time")
+    with _kinds_guard:
+        if _asking.get(key) is asking:
+            del _asking[key]
+    if "error" in asking.found:
+        raise asking.found["error"]
+    return asking.found["answer"]
+
+
+def _within(seconds: float, work, *args, **kwargs):
+    """``work(*args, **kwargs)`` on a thread of its own; its answer, or what it
+    raised. :class:`DriveStalled` when it has not finished in ``seconds``, and it
+    is left to finish on its own."""
+    found: dict = {}
+
+    def run():
+        try:
+            found["answer"] = work(*args, **kwargs)
+        except BaseException as exc:  # handed to the caller, who raises it
+            found["error"] = exc
+
+    worker = threading.Thread(target=run, name="model-chain-ram-disk", daemon=True)
+    worker.start()
+    worker.join(max(float(seconds), 0.0))
+    if worker.is_alive():
+        raise DriveStalled(f"the RAM disk did not answer in {seconds:g} s")
+    if "error" in found:
+        raise found["error"]
+    return found.get("answer")
 
 
 def _drive_there(path: Path) -> bool:
@@ -376,17 +474,57 @@ def _windows_kind(path: Path) -> str | None:
 
 
 def _powershell(script: str) -> str:
+    """What PowerShell writes for ``script``; "" when it cannot be asked.
+
+    Given no input (``stdin`` is nothing), so it never waits on Forge's console.
+    One that has not answered in :data:`POWERSHELL_SECONDS` is ended with every
+    process it started (:func:`_end_tree`) and raises :class:`DriveStalled`, so
+    the drive is not taken as one nothing is known of: it is asked again the
+    next time. Its output is never waited for after that -- a process held in a
+    disk driver keeps its pipe open after it is told to end, which is what
+    ``subprocess.run`` would wait for.
+    """
     import subprocess
 
     try:
-        done = subprocess.run(
+        child = subprocess.Popen(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, text=True, timeout=20,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception:
         logger.debug("Model Chain: could not ask Windows what a drive is", exc_info=True)
         return ""
-    return done.stdout or ""
+    try:
+        out, _err = child.communicate(timeout=POWERSHELL_SECONDS)
+    except subprocess.TimeoutExpired:
+        _end_tree(child)
+        logger.info("Model Chain: Windows did not say what the conversation caches' drive "
+                    "is in %g s; it is asked again the next time the model loads",
+                    POWERSHELL_SECONDS)
+        raise DriveStalled("Windows did not say what the drive is") from None
+    except Exception:
+        _end_tree(child)
+        logger.debug("Model Chain: could not ask Windows what a drive is", exc_info=True)
+        return ""
+    return out or ""
+
+
+def _end_tree(child) -> None:
+    """End ``child`` and every process it started; never waits on its output."""
+    import subprocess
+
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=5,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception:
+            logger.debug("Model Chain: taskkill could not end PowerShell", exc_info=True)
+    try:
+        child.kill()
+    except Exception:
+        pass
 
 
 RAM_FILESYSTEMS = ("tmpfs", "ramfs")
@@ -548,12 +686,96 @@ def launch_flags(configuration, full_cache: bool = False,
     if not mc_llm_runtime.runtime_supports(SLOT_SAVE_FLAG, configuration):
         return []
     folder = directory()
+    if folder is None:
+        return []
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        _within(DRIVE_CHECK_SECONDS, folder.mkdir, parents=True, exist_ok=True)
+    except DriveStalled:
+        _say_once(STALLED)
+        return []
     except OSError:
         _say_once("The RAM disk folder could not be made, so nothing is kept.")
         return []
+    _guard(folder)
     return [SLOT_SAVE_FLAG, str(folder)]
+
+
+def _suffixes() -> tuple[str, ...]:
+    """The names of this extension's files on the RAM disk: saved caches and re-roll
+    backups."""
+    import mc_llm_reroll_backup
+
+    return (SUFFIX, mc_llm_reroll_backup.SUFFIX)
+
+
+def _guard(folder: Path) -> None:
+    """``folder`` emptied once Forge has ended, however it ends (mc_ram_disk_guard)."""
+    try:
+        import mc_ram_disk_guard
+
+        mc_ram_disk_guard.watch(folder, _suffixes())
+    except Exception:
+        logger.debug("Model Chain: the RAM disk's guard could not be asked for", exc_info=True)
+
+
+def empty_ram_disk(when: str = "") -> tuple[int, int]:
+    """Remove every conversation cache and re-roll backup this extension keeps in the
+    RAM disk folder; ``(files, bytes)``.
+
+    2026-12-18, from the user: "empty our memory from RAM disk when [Forge is]
+    restarted or killed ... I don't want it to be held if we have to do a restart
+    for any reason." Run at every start, before anything is loaded, and when the
+    page is reloaded, after the language model has stopped; the files of a Forge
+    that was killed go when it ends (:mod:`mc_ram_disk_guard`) or, failing that,
+    here at the next start. Whether caches are on or off: a folder chosen once is
+    emptied for as long as it is chosen. A folder on a drive this machine says is
+    real is never touched -- nothing of ours was ever written there -- nor one
+    whose RAM disk is not there or does not answer. Only files directly in the
+    folder whose names end in :func:`_suffixes` are removed. Never raises.
+    """
+    raw = folder_setting()
+    if not raw:
+        return 0, 0
+    try:
+        if folder_refusal(raw) is not None:
+            return 0, 0
+        removed, freed = _within(DRIVE_CHECK_SECONDS, _remove_ours, Path(raw))
+    except DriveStalled:
+        logger.info("Model Chain: the RAM disk did not answer, so its conversation caches "
+                    "are removed the next time instead")
+        return 0, 0
+    except Exception:
+        logger.debug("Model Chain: the RAM disk could not be emptied", exc_info=True)
+        return 0, 0
+    if removed:
+        logger.info("Model Chain: emptied the RAM disk of %d conversation cache file%s "
+                    "(%.1f GB)%s", removed, "" if removed == 1 else "s", freed / _GB,
+                    f" {when}" if when else "")
+    return removed, freed
+
+
+def _remove_ours(folder: Path) -> tuple[int, int]:
+    removed, freed = 0, 0
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return 0, 0
+    suffixes = _suffixes()
+    for entry in entries:
+        if not entry.name.endswith(suffixes):
+            continue
+        try:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            size = entry.stat(follow_symlinks=False).st_size
+            os.unlink(entry.path)
+        except OSError:
+            logger.debug("Model Chain: could not remove a conversation cache from the RAM "
+                         "disk", exc_info=True)
+            continue
+        removed += 1
+        freed += size
+    return removed, freed
 
 
 _said: set = set()
@@ -1354,10 +1576,18 @@ def _remove(doomed: list[tuple[Path, int]], budget: int) -> int:
 
 def usage() -> tuple[int, int]:
     """``(files, bytes)`` of saved caches on disk, for a status line."""
-    count, size = 0, 0
     folder = directory()
     if folder is None:
         return 0, 0
+    try:
+        return _within(DRIVE_CHECK_SECONDS, _count, folder)
+    except DriveStalled:
+        logger.debug("Model Chain: the RAM disk did not list its conversation caches in time")
+        return 0, 0
+
+
+def _count(folder: Path) -> tuple[int, int]:
+    count, size = 0, 0
     try:
         for path in folder.glob(f"*{SUFFIX}"):
             try:

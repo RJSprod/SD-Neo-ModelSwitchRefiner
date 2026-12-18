@@ -2127,11 +2127,110 @@ def _plus_note(key: Key) -> str:
     try:
         import mc_plus
 
-        return mc_plus.plus_note(key)
+        note = mc_plus.plus_note(key)
     except Exception:
         logger.debug("Model Chain: could not read whether this is a Conversation+ thread",
                      exc_info=True)
         return ""
+    with _settle_lock:
+        # Kept for every thread, the empty note too: a thread turned on or off is read
+        # again as one whose BBox changed is.
+        _notes_read[_ident(key)] = _digest(note)
+        if note:
+            _latest_plus["key"] = key
+    return note
+
+
+SETTLE_SECONDS = 4.0
+"""How long after the last change of a Conversation+ thread's macros or BBox its
+conversation is read again: a few changes in a row -- a macro saved, two deleted --
+are one reading, not one each."""
+MACROS_CHANGED = "the macros changed"
+BBOX_ON = "BBox was turned on"
+BBOX_OFF = "BBox was turned off"
+_settle_lock = threading.Lock()
+_notes_read: dict = {}
+"""Each Conversation+ thread's note -- its list of macros and, with BBox on, the
+layout's rule -- as its last request was built with it in this process: what
+llama-server's cache of it begins with."""
+_latest_plus = {"key": None}
+_settling: dict = {}
+
+
+def _ident(key: Key) -> tuple:
+    return (key.character, key.thread_id)
+
+
+def _digest(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()
+
+
+def system_changed(key: Key | None = None, why: str = "") -> bool:
+    """A Conversation+ thread's system prompt may have changed: its BBox switch (``key``)
+    or the user's macros, which every Conversation+ thread lists (no ``key``: the one
+    last sent a request). Once nothing has changed for :data:`SETTLE_SECONDS`, the
+    thread is read again in the background (:func:`rewarm`) if its note is not the one
+    its cache was read with, so the next message reads only itself (2026-12-18, from
+    the user's logs: a macro saved and two deleted cost the next reply 28.8 s reading
+    25,676 tokens from nothing, and BBox turned on 41.2 s reading 36,237; "Fix
+    rereads"). A thread no request was built for in this process has no cache to keep,
+    and with no server running there is none either. Never raises; True when a reading
+    is set to follow."""
+    try:
+        with _settle_lock:
+            key = key if key is not None else _latest_plus["key"]
+            if key is None or _ident(key) not in _notes_read:
+                return False
+        import mc_llm_cache_update
+
+        if not mc_llm_cache_update.warm():
+            return False
+        with _settle_lock:
+            waiting = _settling.pop(_ident(key), None)
+            if waiting is not None:
+                waiting.cancel()
+            timer = threading.Timer(SETTLE_SECONDS, _settled, args=(key, why))
+            timer.daemon = True
+            _settling[_ident(key)] = timer
+        timer.start()
+        return True
+    except Exception:
+        logger.debug("Model Chain: could not follow a change of a thread's system prompt",
+                     exc_info=True)
+        return False
+
+
+def _settled(key: Key, why: str) -> None:
+    """The changes have settled: read the thread again if its note is new."""
+    try:
+        with _settle_lock:
+            if _settling.get(_ident(key)) is threading.current_thread():
+                _settling.pop(_ident(key), None)
+            read = _notes_read.get(_ident(key))
+        import mc_plus
+
+        now = mc_plus.plus_note(key)
+        if read is None or _digest(now) == read:
+            return
+        if rewarm(key):
+            logger.info("Model Chain: Conversation+ — %s, so a thread's system prompt "
+                        "changed; it is read again in the background so the next message "
+                        "reads only itself", why or "its note changed")
+    except Exception:
+        logger.debug("Model Chain: could not read a thread again after its system prompt "
+                     "changed", exc_info=True)
+
+
+def forget_notes() -> None:
+    """Forget every note read and every reading waiting to follow (a test, a reload)."""
+    with _settle_lock:
+        for timer in _settling.values():
+            timer.cancel()
+        _settling.clear()
+        _notes_read.clear()
+        _latest_plus["key"] = None
 
 
 def _injection_note(key: Key) -> str:

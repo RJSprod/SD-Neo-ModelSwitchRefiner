@@ -23,6 +23,7 @@ import mc_llm_deep_vision as deep
 import mc_llm_paths
 import mc_llm_picture_notes as notes
 import mc_plus
+import mc_spatial_pose as pose
 import mc_spatial_store as store
 import mc_spatial_tools as tools
 from prompt_master.chat.history import ASSISTANT, USER, Message
@@ -322,15 +323,69 @@ class TestFitLayout:
         fitted = tools.fit_layout(layout, [[100, 120, 280, 950], [620, 110, 880, 960]])
 
         assert fitted["items"][0] == {"label": "character", "caption": "the knight",
-                                      "box": [620, 110, 880, 960]}
+                                      "box": [620, 110, 880, 960], "person": 2}
         assert fitted["items"][2]["box"] == [100, 120, 280, 950]
+        assert fitted["items"][2]["person"] == 1, "numbered from the left as found"
         assert fitted["items"][1] == layout["items"][1]
         assert layout["items"][0]["box"] == [600, 100, 900, 900], "a copy"
 
     def test_a_person_the_layout_left_out_is_put_in(self):
         fitted = tools.fit_layout({"caption": "c", "items": []}, [[1, 2, 3, 4]])
         assert fitted["items"] == [{"label": "character", "caption": "a person",
-                                    "box": [1, 2, 3, 4]}]
+                                    "box": [1, 2, 3, 4], "person": 1}]
+
+    def test_the_models_person_of_the_same_number_takes_the_box(self):
+        layout = {"caption": "two", "items": [
+            {"label": "character", "person": 2, "caption": "the squire", "box": [0, 0, 300, 900]},
+            {"label": "character", "person": 1, "caption": "the knight", "box": [600, 0, 900, 900]}]}
+        fitted = tools.fit_layout(layout, [[100, 120, 280, 950], [620, 110, 880, 960]])
+        assert fitted["items"][1]["box"] == [100, 120, 280, 950]
+        assert fitted["items"][0]["box"] == [620, 110, 880, 960]
+
+    def test_each_part_found_takes_its_box_and_the_rest_are_put_in(self):
+        layout = {"caption": "a knight", "items": [
+            {"label": "character", "person": 1, "caption": "the knight", "box": [0, 0, 500, 900]},
+            {"label": "character", "person": 1, "part": "head", "caption": "a helmet",
+             "box": [10, 10, 60, 60]},
+            {"label": "character", "person": 1, "part": "left leg", "caption": "armoured",
+             "box": [10, 500, 60, 900]}]}
+        parts = {"head": [200, 100, 300, 220], "body": [180, 220, 320, 500],
+                 "right arm": [120, 220, 190, 480]}
+        fitted = tools.fit_layout(layout, [{"box": [100, 90, 400, 950], "parts": parts}])
+        items = fitted["items"]
+        assert items[1] == {"label": "character", "person": 1, "part": "head",
+                            "caption": "a helmet", "box": [200, 100, 300, 220]}
+        assert items[2]["box"] == [10, 500, 60, 900], "a part not found keeps the model's box"
+        assert items[3:] == [
+            {"label": "character", "caption": "body", "box": [180, 220, 320, 500],
+             "person": 1, "part": "body"},
+            {"label": "character", "caption": "right arm", "box": [120, 220, 190, 480],
+             "person": 1, "part": "right arm"}]
+
+    def test_the_models_parts_follow_their_person_to_the_number_found(self):
+        layout = {"caption": "c", "items": [
+            {"label": "character", "person": 1, "caption": "the knight", "box": [600, 0, 900, 900]},
+            {"label": "character", "person": 1, "part": "head", "caption": "a helmet",
+             "box": [700, 0, 800, 100]},
+            {"label": "character", "person": 2, "caption": "a ghost", "box": [0, 0, 100, 100]}]}
+        fitted = tools.fit_layout(layout, [{"box": [610, 10, 890, 950], "parts": {}}])
+        assert [(item["caption"], item["person"]) for item in fitted["items"]] == [
+            ("the knight", 1), ("a helmet", 1), ("a ghost", 2)]
+
+    def test_parts_are_added_only_while_the_layout_has_room_the_largest_first(self):
+        import mc_plus_layout
+
+        layout = {"caption": "c", "items": [
+            {"label": "object", "caption": f"thing {at}", "box": [0, 0, 10, 10]}
+            for at in range(mc_plus_layout.MAX_ITEMS - 4)]}
+        small = {"box": [0, 0, 100, 200], "parts": {"head": [10, 10, 50, 50],
+                                                    "body": [10, 50, 90, 150]}}
+        large = {"box": [500, 0, 900, 900], "parts": {"head": [600, 10, 700, 150],
+                                                      "body": [550, 150, 850, 500]}}
+        fitted = tools.fit_layout(layout, [small, large])
+        assert len(fitted["items"]) == mc_plus_layout.MAX_ITEMS
+        parted = [(item["person"], item["part"]) for item in fitted["items"] if item.get("part")]
+        assert parted == [(2, "head"), (2, "body")]
 
 
 # ---------------------------------------------------------------------- notes --
@@ -576,9 +631,15 @@ class TestRounds:
                                         deep.LAYOUT, ask, left=1, spatial=made)
 
         question = json.dumps(asked[-1][0])
-        assert "The people in the picture were found, left to right: person 1" in question
+        assert ("The people in the picture were found, left to right, with the boxes of the "
+                "parts that could be seen: person 1 [") in question
+        assert "(head [" in question and "; left arm [" in question
         assert record.layout["items"][0]["box"] == standing()["box"]
         assert record.layout["items"][0]["caption"] == "a woman waving"
+        assert record.layout["items"][0]["person"] == 1
+        parts = {item["part"]: item["box"] for item in record.layout["items"] if item.get("part")}
+        aspect = store.active_item(made.choices[0].record, "pose")["data"]["aspect"]
+        assert aspect != 1.0 and parts == pose.part_boxes(standing(), aspect)
 
 
 class TestAsking:
