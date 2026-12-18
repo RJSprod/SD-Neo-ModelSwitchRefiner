@@ -38,6 +38,15 @@ And of the intent's third version (2026-12-18), which redefines depth (§6):
 - **The raw depth array is preserved**, so the fit can be checked and refined and Qwen can
   ask for exact values.
 
+And of the third round:
+
+- **Every spatial tool is a `@deepvision` tool** (§7): there is no other way in.
+- **Depth maps are `compact` by default**, and the default is a setting (§6.5).
+- **The depth map goes in the picture's note**, whole, at the quality it was made; spatial
+  findings get a larger allowance than other findings (§6.6).
+- **The raw array is kept on the SSD**: the tools read it after the first extraction and it
+  never changes (§5).
+
 ---
 
 ## 1. What this adds, in one paragraph
@@ -129,8 +138,15 @@ note finding the first time it asks.
 
 - `spatial.json`: candidates, versions, the active ids, provenance and dependencies.
 - `depth-<id>.npz`: the raw depth array, **float32**, compressed, at the model's working
-  size (518 on the short side, about 1.4 MB raw, typically under 1 MB compressed). The
-  intent requires it to be kept (§6). Where it is kept is the open question of §15.
+  size (518 on the short side, about 1.4 MB raw, typically under 1 MB compressed), on the
+  SSD beside the notes. It is written once, when the depth model runs, and only ever read
+  after that: an edit changes the map, never the array. It is read for exact values
+  (`depth_at`), finer detail (`depth_detail`), checking a map (`depth_check`), a map at
+  another quality, the depth at the joints of a pose chosen or edited later, the 3D lift,
+  and the inspector's depth view. Recomputing it instead would cost a second each time and
+  could differ slightly from the first run on another device (the Arc or the CPU), so maps
+  made from the two would not line up exactly. It is deleted with its picture's spatial
+  data.
 - `map-<id>.json`: the whole-image vector map at full detail (§6), a few tens of KB.
 
 Its records:
@@ -196,7 +212,7 @@ field, and the map does not pretend to.
 ### 6.3 In context
 
 ```
-Type: Estimated vector depth map. Image: @image.3. Source: d1 → m1 (quality: standard).
+Type: Estimated vector depth map. Image: @image.3. Source: d1 → m1 (quality: compact).
 Coordinates: 0–1000 across and down, origin top-left (viewBox 0 0 1000 1000).
 Depth: relative inverse, 0–1, 1 = nearest; this picture only, not metres.
 Coverage: entire image. Paint order: as listed, back to front. Fill rule: even-odd (holes
@@ -241,10 +257,13 @@ m1.9  d=null invalid path="M0 0H1000V12H0Z"
 
 | Quality | Bands | Simplification | Error tolerance | Typical size in context |
 |---|---|---|---|---|
-| `compact` | 4 | coarse | loose | about 15 regions, 400 tokens |
-| `standard` (default) | 6 | medium | medium | about 40 regions, 1,000 tokens |
+| `compact` (default) | 4 | coarse | loose | about 15 regions, 400 tokens |
+| `standard` | 6 | medium | medium | about 40 regions, 1,000 tokens |
 | `detailed` | 10 | fine | tight | about 120 regions, 3,000 tokens |
 
+- **The default is a setting**: LLM Studio → Setup, *Depth map detail* (Compact, Standard,
+  Detailed), beside *Picture detail the model sees*. A message can still ask for another
+  (`@deepvision.depth` with "in detail", which Qwen passes as `quality`).
 - `budget` (tokens) chooses the quality for Qwen: the map is made at the finest quality
   that fits, by **coarsening**, never by leaving regions out.
 - **Detail is supplementary:** `depth_detail` re-vectorizes one region or box from the raw
@@ -257,23 +276,49 @@ m1.9  d=null invalid path="M0 0H1000V12H0Z"
 
 ### 6.6 What reaches the note
 
-The whole map does not go in the note: a finding holds 2,000 characters and a standard map
-is several times that. The note gets one line per depth candidate:
+The whole map goes in the note, in §6.3's form, as a finding with `tool="depth"`, at the
+quality it was made. With it, one line saying what it shows:
 
 ```
 Depth d1 (current) of @image.3, estimated: nearest the person (centre-left, .56–.72),
-a floor rising to the back, far wall at .18; 38 regions in map m1.
+a floor rising to the back, far wall at .18. Map m1, compact, 15 regions:
+m1.0 d=.18 path="M0 0H1000V1000H0Z"
+...
 ```
 
-The map itself reaches Qwen when a message asks for depth (`.depth`, `.spatial`, or a look
-that chooses it), in that request. `@deepvision`'s looks are not saved with the reply
-(docs/07 §79.4), so a later message that needs the map asks for it again -- from the
-sidecar, in milliseconds.
+**The note's allowance grows for spatial findings.** Today a finding holds 2,000 characters
+(`mc_llm_picture_notes.MAX_FINDING`). A compact map is about 1,500–2,500 characters, a
+standard one about 4,000 and a detailed one about 12,000, so:
+
+- a finding whose tool is `pose` or `depth` may hold **16,000 characters**
+  (`MAX_SPATIAL_FINDING`); every other finding keeps 2,000;
+- the 60-finding cap counts spatial findings as it counts any other.
+
+**What it costs.** A finding goes into every later prompt of the thread from the reply that
+found it, as findings do today, so a compact map adds about 400 tokens to every later prompt
+of a thread that showed that picture, and a detailed one about 3,000. That is why compact is
+the default.
+
+**A newer map supersedes the older one.** When a picture gets a new depth map (a retry
+made active, or a map at another quality), the older depth finding is shortened to its one
+line plus *superseded by m2*, so a thread does not carry two maps of one picture. This
+changes text earlier in a thread's prompt, so llama-server reads that thread again once,
+the next time it is used. Pose findings are handled the same way: only the current pose of
+a picture is carried in full. The library keeps every version in the sidecar.
 
 ## 7. The tools Qwen operates
 
-`@deepvision`'s rounds stay as they are. The schema gains a `spatial` look whose `op` and
-`args` are held to a JSON schema llama-server turns into a grammar (`plan_format`).
+**Every spatial tool is a `@deepvision` tool.** Nothing here is reachable any other way,
+and like `@deepvision` itself, only in Conversation+.
+
+- **What you type:** `@deepvision`, `@deepvision.layout` and the existing tools as today, and
+  three new ones, `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial`, which
+  the @ list offers beside the others.
+- **What Qwen chooses inside a `@deepvision`:** the operations below. `@deepvision`'s
+  rounds stay as they are; the schema gains a `spatial` look whose `op` and `args` are held
+  to a JSON schema llama-server turns into a grammar (`plan_format`). So "turn her 45
+  degrees to her left @deepvision" lets Qwen choose `turn`, and `@deepvision.pose` starts
+  with `pose`.
 
 | `op` | Args | Answers |
 |---|---|---|
@@ -436,10 +481,10 @@ about 10 of your pictures, before steps 4–8 build on them.
 
 ## 15. Open questions
 
-1. **Where the raw depth array is kept.** The intent now requires it to be preserved
-   (§6). On the SSD beside the notes (under 1 MB a picture, kept for good), or on the RAM
-   disk (kept until a reboot, recomputed after one)?
+None at this draft.
 
 Settled on 2026-12-18: *Galaxy* (the intent's mistake), the inspector (LLM Studio's
-picture-notes library only), the pose model (RTMPose-m, body only), and when pose runs (every
-`@deepvision` and `.layout`, plus the dedicated recipes).
+picture-notes library only), the pose model (RTMPose-m, body only), when pose runs (every
+`@deepvision` and `.layout`, plus the dedicated recipes), every tool under `@deepvision`,
+compact depth maps by default as a setting, the whole map in the note with a larger
+allowance, and the raw array on the SSD.
