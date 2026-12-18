@@ -47,6 +47,15 @@ And of the third round:
 - **The raw array is kept on the SSD**: the tools read it after the first extraction and it
   never changes (§5).
 
+And of the fourth round:
+
+- **A plain `@deepvision` builds the enhanced notes**: it runs pose and a depth map on the
+  message's pictures, then Qwen's looks, and everything found reaches the notes, which every
+  later prompt -- a reply's own calls, the refine pass, a re-roll, a BBox layout -- reads
+  (§9).
+- **Enhanced deep vision is one switch for all of Conversation+** (§9.1). Off, everything
+  works as it does today.
+
 ---
 
 ## 1. What this adds, in one paragraph
@@ -350,12 +359,14 @@ and like `@deepvision` itself, only in Conversation+.
 - **Budget.** Spatial ops don't count against `budget()`'s picture looks (4, 2 or 1),
   because they show Qwen no picture. They have their own cap of 16 per message, inside the
   existing four-minute `DEEP_LIMIT_SECONDS`.
-- **Pose with every look:** any `@deepvision` -- a plain one, a tool such as `.zoom`, or
-  `.check` -- and every `.layout` runs `pose` on the pictures of the message (or, where it
-  has none, the pictures the look chooses among) before the first round, and the pose finding
-  reaches the note. A picture already posed is read from the sidecar, so this costs a
-  picture once. A picture with no person in it is recorded as such in the sidecar, so it is
-  not asked again, and its note gets no pose finding.
+- **Pose and depth with every look:** any `@deepvision` -- a plain one, a tool such as
+  `.zoom`, or `.check` -- and every `.layout` runs `pose` and `depth` (a map at the default
+  quality, §6.5) on the pictures of the message (or, where it has none, the pictures the
+  look chooses among) before the first round. Their results are on the wire for Qwen's looks
+  and its reply, and their findings reach the notes. A picture already posed and mapped is
+  read from the sidecar, so this costs a picture once (about 0.5–1.5 s the first time). A
+  picture with no person in it is recorded as such, so it is not asked again, and its note
+  gets no pose finding.
 - **Dedicated calls that bring the notes up to date:** `@deepvision.pose`, `.depth` and
   `.spatial` (pose, depth and lift). Each runs its ops on the message's pictures and writes
   the findings to their notes even when the sidecar already has a result -- a fresh pose is
@@ -389,6 +400,24 @@ Interactions from the intent, as they would run:
 
 ## 9. Reaching generation, unchanged
 
+How the spatial notes reach every prompt Qwen writes (checked against the code at
+`a614482`):
+
+1. **The reply after `@deepvision`** is written on the wire its rounds built
+   (`mc_llm_deep_vision.rounds`), so the pose, the depth map and the looks are in view when
+   it writes a call's prompt.
+2. **Every later message** is built through `_as_sent`, which puts each finding at the reply
+   that found it (`mc_llm_picture_notes.as_sent`, `findings_for_reply`).
+3. **The refine pass and a re-roll** build their request with `plus_request`, which goes
+   through `_sent` and `_as_sent` too, so they read the same notes.
+4. **Order:** a reply's findings are kept (`_keep_findings`) before any job of that reply
+   starts its refine pass. Today the order is not guaranteed for a job whose refine pass
+   starts at once; the build makes it so and a test holds it.
+
+What it does not do: the image model never reads coordinates or depth. The gain is Qwen's
+better understanding, written as words or as BBox's boxes. Whether that makes better
+pictures is measured, not assumed (§14).
+
 - **`.layout`:** before its boxes are asked for, it runs `pose` (and uses an active pose if
   there is one). Each detected person's box goes into the layout as a `character` item, and
   Qwen writes only that item's `caption`. Boxes for objects and text are still Qwen's,
@@ -399,6 +428,35 @@ Interactions from the intent, as they would run:
   plain-words prompt can draw on it. The prompt-writing instructions are not changed.
 - **Generated pictures** can be analysed like any other: they are already candidates for
   `@deepvision`.
+
+### 9.1 The switch: Enhanced deep vision
+
+One switch for **every Conversation+ thread**, in the room's ⚙ Settings, beside the
+character's generation settings but not one of them (it is the same for every character).
+Stored in LLM Studio's preferences (`mc_llm_state`), **off** until it is turned on, so an
+update changes nothing until you choose it.
+
+**On:** everything in this document -- pose and depth with every `@deepvision`, the
+`.pose`, `.depth` and `.spatial` tools in the @ list, the spatial operations offered to Qwen
+inside its rounds, `.layout`'s character boxes from detected people, the spatial findings in
+prompts, and the inspector's Spatial view.
+
+**Off:** Conversation+ works as it does at `a614482`:
+
+- the spatial worker is not started (and is stopped if it was running), so it holds no RAM;
+- `@deepvision` offers its current tools only, and its schema is the current one;
+- the @ list does not offer `.pose`, `.depth` or `.spatial`; one typed anyway is read as a
+  plain `@deepvision`, and the status line says *Enhanced deep vision is off*;
+- `.layout`'s boxes are Qwen's, as today;
+- the spatial findings stay in the notes, the sidecar and the library, but are **left out
+  of prompts** (`as_sent` skips findings whose tool is `pose` or `depth`);
+- the inspector's Spatial view shows what is kept, read-only, and says the switch is off.
+
+**Changing it** changes what earlier messages carry, so each thread's prompt is read again
+once, the next time it is used, as after a change of emotion.
+
+**Tests:** with the switch off, a Conversation+ request is built byte for byte as at
+`a614482` (the same discipline as Spatial Layout's *Off is off*, `mc_spatial.py`).
 
 ## 10. Where it runs: the Arc, else the CPU
 
@@ -450,9 +508,11 @@ A **Spatial** view in each picture note of the library:
    depth (tests with a fake worker; a live test marked `spatial_live`).
 4. The notes: the pose finding, pending findings, current markers (tests).
 5. The `@deepvision` tools, recipes, schema and budget (tests with a fake `ask`).
-6. `.layout` and `use` (tests).
+6. `.layout`, `use`, the switch (off is byte for byte today's), and the order of findings
+   before refine passes (tests).
 7. The inspector, its routes and its page (tests in the page harness).
 8. README, Learn's guide and reference, and the CLAUDE.md row.
+9. The A/B check of §14, with you, on your machine.
 
 **Stop for one live check after step 3:** latency and accuracy on the Arc and the CPU, on
 about 10 of your pictures, before steps 4–8 build on them.
@@ -476,6 +536,7 @@ about 10 of your pictures, before steps 4–8 build on them.
 | Uncached depth, warm | under 500 ms on the Arc, under 1.5 s on the CPU |
 | Whole-image vectorization, standard quality | under 150 ms on the CPU |
 | Standard map's error against the raw array | RMSE under 0.03 on the test set |
+| Better pictures (A/B) | Same message and picture with the switch on and off, about 10 pairs, normal and BBox: does the made picture keep the pose, facing, framing and who is in front? Judged by you; recorded in this document |
 | First call after start (cold) | recorded, not targeted |
 | Worker RAM, warm | under 2 GB, measured at peak |
 
@@ -487,4 +548,5 @@ Settled on 2026-12-18: *Galaxy* (the intent's mistake), the inspector (LLM Studi
 picture-notes library only), the pose model (RTMPose-m, body only), when pose runs (every
 `@deepvision` and `.layout`, plus the dedicated recipes), every tool under `@deepvision`,
 compact depth maps by default as a setting, the whole map in the note with a larger
-allowance, and the raw array on the SSD.
+allowance, the raw array on the SSD, a plain `@deepvision` building the full notes, and one
+*Enhanced deep vision* switch for all of Conversation+, off by default.
