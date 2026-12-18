@@ -16,6 +16,16 @@ against this repository at `a614482`, with the user's decisions of 2026-12-18:
   serializer at the tool boundary.
 - **One PR.**
 
+And of the second round:
+
+- The intent's *Galaxy* was a mistake in the intent; its corrected version says *spatial
+  tool interactions*. There is no other harness.
+- The inspector is in **LLM Studio's picture-notes library only**.
+- The pose model is **RTMPose-m, body only** (COCO's 17 points).
+- Pose runs with **every `@deepvision`** and every `.layout`, and the spatial recipes are
+  dedicated calls that bring a picture's notes up to date (§7).
+- Where the depth array lives is **open** (§5, §15).
+
 ---
 
 ## 1. What this adds, in one paragraph
@@ -113,7 +123,7 @@ Its records:
 
 | Id | What | Provenance |
 |---|---|---|
-| `p1`, `p2`, … | A 2D pose candidate: COCO-WholeBody's points, all of them (face, hands and feet included) with scores, plus person boxes | model, model size, detector threshold, input size, flip test, device, time |
+| `p1`, `p2`, … | A 2D pose candidate: COCO's 17 body points (nose, eyes and ears included) with scores, plus person boxes | model, model size, detector threshold, input size, flip test, device, time |
 | `d1`, … | A depth candidate and its array file | model, input size, device, time |
 | `r1`, … | Depth regions (§6) made from a depth candidate | source depth id, number of bands, simplification tolerance |
 | `s1`, … | A 3D skeleton lifted from a pose and a depth | source pose and depth ids, method |
@@ -168,7 +178,7 @@ Coverage: 4 bands, largest regions only, 6 of 11 regions shown; ask for more by 
 | `op` | Args | Answers |
 |---|---|---|
 | `pose` | `picture`, optional `retry` (§11) | §4's block for each person, and the id |
-| `pose_detail` | `id`, `person`, `parts` (`hands`, `face`, `feet`) | Those points from the sidecar |
+| `pose_detail` | `id`, `person` | All 17 points of that person with their scores, and the person's box |
 | `depth` | `picture` | Depth at each person's joints, nearest and farthest, and the id |
 | `depth_regions` | `id`, optional `bands`, `region`, `more` | §6's compact regions |
 | `depth_regions_set` | `id`, `changes` | The new compact regions |
@@ -192,8 +202,18 @@ Coverage: 4 bands, largest regions only, 6 of 11 regions shown; ask for more by 
 - **Budget.** Spatial ops don't count against `budget()`'s picture looks (4, 2 or 1),
   because they show Qwen no picture. They have their own cap of 16 per message, inside the
   existing four-minute `DEEP_LIMIT_SECONDS`.
-- **Recipes:** `@deepvision.pose`, `.depth` and `.spatial` (pose, depth and lift). Each
-  starts with its ops, as `.check` and `.layout` start with a scan.
+- **Pose with every look:** any `@deepvision` -- a plain one, a tool such as `.zoom`, or
+  `.check` -- and every `.layout` runs `pose` on the pictures of the message (or, where it
+  has none, the pictures the look chooses among) before the first round, and the pose finding
+  reaches the note. A picture already posed is read from the sidecar, so this costs a
+  picture once. A picture with no person in it is recorded as such in the sidecar, so it is
+  not asked again, and its note gets no pose finding.
+- **Dedicated calls that bring the notes up to date:** `@deepvision.pose`, `.depth` and
+  `.spatial` (pose, depth and lift). Each runs its ops on the message's pictures and writes
+  the findings to their notes even when the sidecar already has a result -- a fresh pose is
+  a new candidate made active, at the settings of the last retry chosen in the inspector, so
+  asking again is how the notes are refreshed. Qwen then answers in words. None of them
+  spends a picture look.
 
 Interactions from the intent, as they would run:
 
@@ -210,8 +230,6 @@ Interactions from the intent, as they would run:
   from depth at its two joints, and each bone's out-of-plane angle from its foreshortened
   2D length. Every 3D joint is marked `estimated`, and a joint that was hidden in 2D is
   marked `inferred`.
-- **Optional:** RTMLib's `Wholebody3d` (RTMW3D) as a second lift method, used only if its
-  checkpoint's licence checks out (§13) and it beats the geometric lift on the test set.
 - **Projection:** perspective by the pinhole formula. Fisheye with
   `cv2.fisheye.projectPoints` (equidistant model, k1–k4). A limb under fisheye is sampled
   at 16 points along its 3D bone and returned as a quadratic-Bézier SVG path fitted to
@@ -268,8 +286,8 @@ A **Spatial** view in each picture note of the library:
   regions, the raw numbers, and a rotatable 3D view of the lifted skeleton and its versions
   (Three.js, MIT, vendored in `vendor/three`).
 - **Retry 1, 5 or 10:** each retry changes a real setting rather than repeating the same
-  one: pose model size (RTMPose s/m/l, RTMW), input size, flip test, detector threshold,
-  crop padding; for depth, input size 518 or 770. Results appear as they arrive, and the
+  one: pose model size (RTMPose-s, -m, -l; -m is the default), input size, flip test,
+  detector threshold, crop padding; for depth, input size 518 or 770. Results appear as they arrive, and the
   queue can be cancelled.
 - **Compare** two candidates side by side, then **Make active**: that adds a pending
   finding (§4) and marks dependent results outdated (§5).
@@ -293,13 +311,12 @@ about 10 of your pictures, before steps 4–8 build on them.
 
 ## 13. Licences to confirm before shipping
 
-- RTMLib: Apache-2.0. The RTMPose and RTMW checkpoints are Apache-2.0 as published by
-  OpenMMLab, trained on COCO-WholeBody and others. **Confirm each checkpoint used.**
+- RTMLib: Apache-2.0. The RTMPose body checkpoints (s, m, l) and RTMLib's YOLOX person
+  detector are Apache-2.0 as published by OpenMMLab. **Confirm each checkpoint used.**
 - Depth Anything V2 **Small**: Apache-2.0. Base, Large and Giant are CC BY-NC 4.0 and are
   not offered.
-- RTMW3D (optional): its checkpoint's licence and training data are **unconfirmed**.
 - OpenVINO: Apache-2.0. OpenCV: Apache-2.0. NumPy: BSD. Three.js: MIT.
-- Not used: CMU OpenPose, MotionBERT.
+- Not used: CMU OpenPose, MotionBERT, RTMW and RTMW3D (whole body; the body is enough).
 
 ## 14. Targets to measure (goals, not promises)
 
@@ -314,14 +331,9 @@ about 10 of your pictures, before steps 4–8 build on them.
 
 ## 15. Open questions
 
-1. *Galaxy* in the intent: is that Conversation+ and `@deepvision`, or something else?
-2. The inspector in LLM Studio's picture-notes library (this draft), or also in Mini Paint
-   NEO's Clipboard?
-3. Default pose model: RTMPose-m (body only, fastest) or RTMW-m (whole body, so the
-   sidecar has hands, face and feet)? The draft uses **RTMW-m**, because the sidecar is
-   meant to hold everything.
-4. Should the depth array be written to the SSD (about 0.7 MB a picture) or kept on the
-   RAM disk, as the conversation caches are since handoff 141?
-5. Should pose and depth run automatically on every picture that gets a note, or only when
-   asked? The draft says **only when asked**, as the intent does, except that `.layout`
-   runs pose.
+1. **Where the depth array lives**, and so what the depth tools can do after the first
+   extraction. See the discussion of 2026-12-18; this section is written once it is settled.
+
+Settled on 2026-12-18: *Galaxy* (the intent's mistake), the inspector (LLM Studio's
+picture-notes library only), the pose model (RTMPose-m, body only), and when pose runs (every
+`@deepvision` and `.layout`, plus the dedicated recipes).
