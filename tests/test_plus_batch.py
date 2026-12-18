@@ -107,7 +107,7 @@ class TestTheBar:
                                             "batch_count": "3"})
         assert status == 200 and (found["batch_size"], found["batch_count"]) == (4, 3)
         assert api.thread_state({"character": "Ada", "thread": "t1"})[1]["batch_size"] == 4
-        assert "Conversation+ off for a thread, 4 x 3 pictures a Forge macro" in lines(caplog)
+        assert "Conversation+ off for a thread, batch 4, reroll 1, count 3" in lines(caplog)
 
     def test_a_number_out_of_bounds_is_refused_in_a_sentence(self, published):
         status, found = api.thread_set({"character": "Ada", "thread": "t1", "batch_count": 12})
@@ -140,14 +140,14 @@ class TestAJobRecordsIt:
         with jobs._lock:
             job(first)["prompt"] = "a tabby cat"
             jobs._end_locked(job(first), jobs.DONE)
-        mc_plus.set_state(conversation.key, batch_size=10, batch_count=10)
+        mc_plus.set_state(conversation.key, batch_size=10, reroll=10, batch_count=10)
         fresh = jobs.again(first)
-        # A run at the bar's size, and the bar's Count of them on the card, each after
-        # the first re-rolled (2026-12-17: "if I have it set to 3, I get 3 rerolled
-        # images"); a reply's Count is replies to your message.
+        # One run at the bar's Batch size (2026-12-17: "Again, should use my batch size
+        # from the settings bar"); Re-roll prompt runs the bar's Reroll, and a reply's
+        # Count is replies to your message.
         assert fresh["batch"] == {"size": 10, "count": 1}
         runs = [one for one in jobs._jobs.values() if one.get("count_of") == fresh["id"]]
-        assert len(runs) == 9 and all(one["reroll"] for one in runs)
+        assert runs == []
         # The run it is again of keeps what it ran with.
         assert job(first)["batch"] == {"size": 1, "count": 1}
 

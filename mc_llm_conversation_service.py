@@ -1616,7 +1616,7 @@ def _plus_of(key: Key, views: list, conversation) -> dict:
         ids = [job_id for view in views for job_id in view.get("plus_jobs") or []]
         return {"on": True, "ask_first": settings["ask_first"], "pin": settings["pin"],
                 "batch_size": settings["batch_size"], "batch_count": settings["batch_count"],
-                "bbox": settings["bbox"],
+                "reroll": settings["reroll"], "bbox": settings["bbox"],
                 "jobs": {job["id"]: job for job in mc_plus_jobs.for_ids(ids)},
                 "busy": mc_plus_jobs.busy(key),
                 "forks": _forks_of(key, conversation)}

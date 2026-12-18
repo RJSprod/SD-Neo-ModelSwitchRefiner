@@ -4855,6 +4855,9 @@ Tests: `tests/test_plus_tokens.py`, `tests/test_plus_tokens_page.py` (Chromium).
 
 ## 78. Again and Re-roll prompt run the bar's Count; a re-roll keeps the conversation (2026-12-17)
 
+*Again and Re-roll prompt's runs replaced the same day by §79: Again is one run, Re-roll
+prompt runs the bar's Reroll. What a re-roll keeps of the conversation stands.*
+
 "Please consider I can set reroll at a batch level ... if I have reroll set to a number
 at the batch count level and I choose to press again, then that should reroll the number
 of rerolls. So I should be able to get, like, if I have it set to 3, I get 3 rerolled
@@ -4873,3 +4876,53 @@ maximum speed and less latency."
 
 Tests: `tests/test_plus_reroll_count.py`, `tests/test_llm_reroll_backup.py`.
 
+
+## 79. Reroll on the bar, in passes after a reply; Again at the Batch size (2026-12-17)
+
+"I noticed that even when I have replies set to a high number, I only see up to 2 replies
+that I can arrow through"; "I like to bring back the original reroll in addition to our
+retry ... let's say I have a retry reply set to 3 and reroll set to 2. I expect to get 3
+replies that have 2 rows in them each for each image"; "if I have a request to create 3
+images and I currently have reroll set to 4 ... it creates 3 images, then rerolls, then
+creates 3 more, then rerolls. The LLM reply should stay the same"; "those roles should start
+after the reply, before the prompt is in cache ... The 4 rows should mean that we have to
+interact with refreshing cache 3 times, after the first takes place"; "Again, should use my
+batch size from the settings bar". Of Run under Ask first the user asked for the
+recommendation, and took it: Run starts every pass.
+
+### 79.1 The bar and the passes
+
+- A thread keeps `reroll`, 1 to 10 (`mc_plus.state`, `set_state(reroll=)`, the route's
+  `reroll`, the snapshot's), drawn between Batch size and Count (`batchReroll`); the bar is
+  *many* when size × reroll × count is above 1.
+- `mc_plus_jobs.count_runs` gives every call of a reply that re-rolls (not a fixed prompt,
+  not one its limit cut) `reroll - 1` runs more, kept with the reply in the write that saves
+  it (`_plus_calls`), each `reroll.how` `wrote` and `pass_wait`.
+- The lanes take a reply's jobs by `(created, run, step)`: a pass whole before the next.
+- A pass's prompts are written by a roller thread per reply (`_roll`) once the
+  conversation is not being written, ahead of the lane, or by the lane itself when no
+  roller is on (`_work`): one continuation of the reply from its first call's opening tag
+  (`_reroll_pass`: the prefill `before_call(text, low)`, set aside, stopped once every call
+  of the pass has closed, a new seed, the wildcards drawn again once), mapped back to its
+  calls by their place, the conversation given back once after (`ops.rewarm(restore=True)`).
+  A call the pass did not write is written on its own as Re-roll prompt writes one; a pass
+  of one call is written that way too.
+
+### 79.2 The card's presses
+
+- **Again** (`again`): one run, the prompt it ran, a new seed, the bar's Batch size.
+- **Re-roll prompt** (`again(reroll=True)`): the bar's Reroll of runs, every one written
+  again, each its own pass.
+- **Run** under Ask first (`run`): every pass of the call, at the bar's Reroll as it is.
+- A fixed prompt runs once; with Reroll above 1 its card says so (`FIXED_ONCE`).
+
+### 79.3 The Count's next reply
+
+A result line written into the conversation the moment a reply ends made the Count's next
+reply stale as it was begun, and the count stopped there -- the likeliest cause of a Count
+that showed two replies. `ops._next_of_count` begins it again on the conversation as it is
+then, up to `COUNT_TRIES` times, when it was refused as stale or busy; any other refusal ends
+the count, said in the log.
+
+Tests: `tests/test_plus_reroll_passes.py`, `tests/test_plus_reroll_count.py`,
+`tests/test_plus_batch_page.py`.

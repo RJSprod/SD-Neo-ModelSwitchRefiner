@@ -20,7 +20,7 @@ wrote into it), each a request and its answer -- nothing is held open
                                             it shows and a ``preview`` to save it by
     GET    {PREFIX}/thread?character&thread a thread's switches
     POST   {PREFIX}/thread                  ``{character, thread, on, ask_first, pin,
-                                             batch_size, batch_count, bbox}``
+                                             batch_size, batch_count, reroll, bbox}``
     GET    {PREFIX}/wildcards               the wildcards a message can name, for the
                                             ``@wildcard.`` list: ``{ok, names}``
     GET    {PREFIX}/threads?character       a character's Conversation+ threads: ids, and
@@ -535,7 +535,7 @@ def thread_state(query: dict) -> tuple:
 def _thread_answer(found: dict) -> dict:
     return {"ok": True, "on": found["on"], "ask_first": found["ask_first"], "pin": found["pin"],
             "batch_size": found["batch_size"], "batch_count": found["batch_count"],
-            "bbox": found["bbox"]}
+            "reroll": found["reroll"], "bbox": found["bbox"]}
 
 
 def thread_set(body: dict) -> tuple:
@@ -552,7 +552,7 @@ def thread_set(body: dict) -> tuple:
             changes[name] = bool(body.get(name))
     if "pin" in body:
         changes["pin"] = str(body.get("pin") or "")
-    for name in ("batch_size", "batch_count"):
+    for name in ("batch_size", "batch_count", "reroll"):
         if name in body:
             changes[name] = body.get(name)
     try:
@@ -561,11 +561,12 @@ def thread_set(body: dict) -> tuple:
         return _error(str(said))
     # Its system prompt ends otherwise now: the next message reads it again.
     service.publish(service.CONVERSATION_CHANGED, key)
-    batch = found["batch_size"] * found["batch_count"]
+    batch = found["batch_size"] * found["batch_count"] * found["reroll"]
     logger.info("Model Chain: Conversation+ %s for a thread%s%s%s%s",
                 "on" if found["on"] else "off", ", asking first" if found["ask_first"] else "",
                 f", @{found['pin']} pinned" if found["pin"] else "",
-                f", {found['batch_size']} x {found['batch_count']} pictures a Forge macro" if batch > 1 else "",
+                f", batch {found['batch_size']}, reroll {found['reroll']}, count "
+                f"{found['batch_count']}" if batch > 1 else "",
                 ", BBox on" if found["bbox"] else "")
     return 200, _thread_answer(found)
 

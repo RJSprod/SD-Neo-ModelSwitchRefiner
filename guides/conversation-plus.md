@@ -179,9 +179,12 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 - **BBox:** Krea 2 and MOSS-Image macros get a layout. The model gives each
   person, thing or word in the picture a box, and the picture follows it.
   MOSS-Image does this for new pictures only.
-- **Batch** (size × count): the size is how many pictures each Forge call
-  makes together, up to 10. WanGP makes one video a call, so its size is
+- **Batch** (size × Reroll × Count): the size is how many pictures each Forge
+  run makes together, up to 10. WanGP makes one video a run, so its size is
   always 1 and its card says so.
+- **Reroll** is how many times each call of a reply runs, up to 10. The first
+  runs the prompts the reply wrote. Each pass after it writes every call's
+  prompt again, with a new seed. The reply's words stay as they were.
 - The count is how many replies you get to each message, up to 10. Each reply
   is written fresh from your message and never sees the others, so you get
   variety. Each runs its own calls.
@@ -218,8 +221,9 @@ Each macro that runs is a card under the reply.
 - **Progress:** Forge shows its progress and a live preview. WanGP shows the
   step, what it is doing and the time.
 - **Cancel** stops a run. **Again** runs it once more on the same card.
-- With **Count** above 1 on the bar, **Again** and **Re-roll prompt** make that
-  many runs on the card. After the first, each run gets a new prompt.
+- **Again** makes one more run at the bar's **Batch** size, with the same
+  prompt and a new seed. **Re-roll prompt** makes as many runs as **Reroll**
+  says, each with a new prompt.
 - An edit's **Again** and **Re-roll prompt** edit the picture your message gave it,
   never a picture made since.
 - Pictures and videos on a card have no names under them. Point at one to see
