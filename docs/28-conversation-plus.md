@@ -2614,7 +2614,7 @@ room's all go through it; a second press while it saves does nothing.
 (`mc_plus_jobs.last_run`'s `loras`, from `ran_loras`; since §51 the whole run); for a macro that has not run here, its
 own with what the thread adds to it put in; refused when it has neither (*@krea.photo has
 not run in this conversation and has no LoRAs from it, so there is nothing to save.*), for
-a WanGP macro, for a macro of an object (the thread's alone), and past 12 LoRAs. Saved, the
+a WanGP macro, for a macro of an object (the thread's alone). Saved, the
 thread's additions to it are spent (`mc_plus.clear_loras`: how many messages of yours there
 were and the newest one's digest, kept with the thread's switches), so the next run is the
 macro as saved.
@@ -4926,3 +4926,14 @@ the count, said in the log.
 
 Tests: `tests/test_plus_reroll_passes.py`, `tests/test_plus_reroll_count.py`,
 `tests/test_plus_batch_page.py`.
+
+
+## 80. No limit on a macro's LoRAs (2026-12-18)
+
+"i noticed that there is 12 lora limit on macro? Please remove the limit, macro should
+support whatever i set. No limit!" A macro keeps every LoRA it is given -- in its editor,
+from a snapshot (a WanGP form's `activated_loras` whole), from `.update` and `.new` -- and
+a message adds every `@forge.lora` it names: `mc_plus_macros.MAX_LORAS`,
+`mc_plus_loras.MAX_PER_MESSAGE` and a turn's `prompt_master.chat.history.MAX_LORAS` are
+gone, with their refusals. Each LoRA is still checked: a name, a strength from -10 to 10,
+a schedule WanGP reads. Tests: `tests/test_plus_lora_limit.py`.

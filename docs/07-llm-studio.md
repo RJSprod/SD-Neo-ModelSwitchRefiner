@@ -9045,3 +9045,50 @@ Tests: `tests/test_llm_ram_disk_caches.py`; `tests/conftest.py`'s `ram_disk` fix
 `keep_caches_on_ram_disk`, through which every test of saving now says where its RAM disk
 is; `tests/test_llm_saved_cache_drive.py`'s folder tests replaced by the sweep's;
 `tests/test_llm_reroll_backup.py` translated to the file on the RAM disk.
+
+
+## 83. A reply's save settles; a thread is read again once its results are in (18 December 2026)
+
+The user, with `model_chain.log` and `llama-server.log` from a day on the RAM disk:
+"based on logs, feel like there is still delay / latency on the chat thread, even with
+the ram drive. Let me know if you can see any other improvement opportunities." Read
+from them, on Qwen4 at 86,000 tokens with the experts of 12 of 41 layers in system RAM:
+
+- every message after a Conversation+ reply read about 2,400 tokens again (5.2 s at
+  about 520 a second), the checkpoint restored at the end of the message before it;
+- the reply's result lines were written into it as each picture finished, after
+  llama-server had read the reply, and the one cache update that ran (after the
+  picture notes) came after the first of four results;
+- every reply was saved at once -- 3.4 to 3.55 GB in about 5 s -- and the question
+  that notes its pictures waited behind that save (6.1 s to read 117 tokens); the
+  cache update then saved again.
+
+Built at the user's word ("lets go with your low risk recommendations"):
+
+### 83.1 Read again after the last result
+
+`mc_plus_jobs.write_pending` notes each thread a result was written into, and once a
+thread has nothing still to write -- no job of it queued, writing its prompt or running,
+and no result of it waiting (`_results_to_come`) -- reads it again through `ops.rewarm`
+(`_read_ahead`). One reading for a reply's results, never one a result. A job waiting for
+Run under Ask first is the user's to start and holds nothing back. `mc_llm_cache_update.schedule`
+keeps a re-roll's giving back that is waiting, and reads after it.
+
+### 83.2 A reply's save settles
+
+`mc_llm_slot_cache.Server.save_later` waits `SAVE_SETTLE_SECONDS` (1.5) before the save,
+and makes it only when the slot's turn (`_touched`, kept by `note`) is the one the reply
+left and no later save of the conversation is waiting (`_waiting`, `_take_waiting`). A
+request of the same slot first -- the picture notes, the check, a cache update -- means
+the save is not made; what used the slot saves it as it is then (a reply its own, a
+question beside the conversation the cache update after it). `Runtime._stop_locked` makes
+a save still waiting before it lets the process go (`_save_waiting`, `Server.save_waiting`),
+only for a process still running.
+
+Not built, and said to the user to try and measure: a larger `--ubatch-size` for prompt
+reading with experts in system RAM (it takes compute-buffer VRAM), and fewer context
+checkpoints (about 70 MB each, 30 in each 3.5 GB file).
+
+Tests: `tests/test_llm_save_settles.py`; `tests/conftest.py`'s `_saves_made_at_once`,
+under which every other test's save is made at once, as they were written for.
+

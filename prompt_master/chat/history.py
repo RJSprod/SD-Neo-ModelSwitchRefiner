@@ -298,15 +298,13 @@ def objects_of(value) -> list:
     return kept
 
 
-MAX_LORAS = 24
-"""The most LoRA entries one turn keeps: twelve LoRAs, each for up to two macros."""
-
 LORA_NAME = 200
 
 
 def loras_of(value) -> list:
     """``value`` as :attr:`Message.loras` keeps it: each entry with a name, a macro's id
-    and a strength from -10 to 10, at most :data:`MAX_LORAS`."""
+    and a strength from -10 to 10, as many as the message named (2026-12-18: "No
+    limit!")."""
     if not isinstance(value, list):
         return []
     kept = []
@@ -328,8 +326,6 @@ def loras_of(value) -> list:
                      "weight": round(float(weight), 3),
                      "macro": macro.strip()[:96] if isinstance(macro, str) else "",
                      "macro_id": macro_id.strip()[:64]})
-        if len(kept) >= MAX_LORAS:
-            break
     return kept
 
 

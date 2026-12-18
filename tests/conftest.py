@@ -2582,6 +2582,22 @@ def _pictures_as_the_older_tests_knew_them(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _saves_made_at_once(request, monkeypatch):
+    """A reply's save waits a moment to settle on the user's machine
+    (``mc_llm_slot_cache.SAVE_SETTLE_SECONDS``, since 2026-12-18); here it is made at
+    once, as every test before it was written for, so no test's save lands in a later
+    test's stand-in server. ``tests/test_llm_save_settles.py`` asks for the wait, by
+    the mark ``save_settles``."""
+    if request.node.get_closest_marker("save_settles"):
+        yield
+        return
+    import mc_llm_slot_cache
+
+    monkeypatch.setattr(mc_llm_slot_cache, "SAVE_SETTLE_SECONDS", 0.0)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _forget_learn():
     """No Learn context, question in flight, close waiting or idle timer survives a test
     (``mc_plus_learn``): a timer left armed would stop a later test's server."""

@@ -168,6 +168,19 @@ SAVE_TIMEOUT = 120.0
 """Seconds. A save or restore is a file of a few hundred megabytes read or
 written by llama-server, and every request has a deadline."""
 
+SAVE_SETTLE_SECONDS = 1.5
+"""Seconds a reply's save waits before it is made (:meth:`Server.save_later`).
+
+2026-12-18, from the user's logs: a save is llama-server writing the slot -- 3.5 GB
+for Qwen4 at 86,000 tokens, about 5 s on a RAM disk -- and nothing else is served
+while it writes. A Conversation+ reply that saw pictures is followed at once by the
+question that notes them, which waited behind that save, and then by a cache update
+that saves again. A save that a later request of the same slot overtakes inside this
+time is not made: that request has changed the slot, and what made it saves the slot
+as it is then -- a reply its own, a question beside the conversation the cache update
+after it. A server stopping first makes the saves still waiting
+(:meth:`Server.save_waiting`)."""
+
 SEQUENCE_MAGIC = 0x67677371
 """``ggsq``: llama.cpp's sequence state file (``LLAMA_STATE_SEQ_MAGIC``)."""
 
@@ -705,6 +718,9 @@ class Server:
         self._turn = 0
         self._kept: dict[str, tuple[int, int]] = {}
         self._touched: dict[int, int] = {}
+        self._waiting: dict[str, tuple] = {}
+        """Saves after a reply not made yet (:meth:`save_later`): a conversation's
+        ``(slot, turn, conversation)``."""
 
     # -- whose each slot is ------------------------------------------------ #
 
@@ -894,19 +910,59 @@ class Server:
     # -- save ------------------------------------------------------------- #
 
     def save_later(self, conversation, slot: int) -> None:
-        """Save ``slot`` for ``conversation`` on a thread of its own.
+        """Save ``slot`` for ``conversation`` on a thread of its own, once it has
+        settled.
 
         After the reply rather than inside it: the words have all arrived, and
         a save is llama-server writing a file, which nothing on screen should
-        wait for. A reply that follows at once queues behind the save in
-        llama-server, for the fraction of a second the write takes.
+        wait for. It waits :data:`SAVE_SETTLE_SECONDS` first, and is not made when
+        a request has used the slot since -- whatever used it saves it as it is
+        then -- or when a later save of the conversation is waiting.
         """
         key = _conversation_id(conversation)
         with self._lock:
             self._seen.add(key)
-        worker = threading.Thread(target=self._save_quietly, args=(conversation, slot),
+            turn = self._touched.get(slot)
+            self._waiting[key] = (slot, turn, conversation)
+        worker = threading.Thread(target=self._save_when_settled,
+                                  args=(conversation, key, slot, turn),
                                   name="model-chain-save-prompt-cache", daemon=True)
         worker.start()
+
+    def _save_when_settled(self, conversation, key: str, slot: int, turn) -> None:
+        time.sleep(max(float(SAVE_SETTLE_SECONDS), 0.0))
+        if self._take_waiting(key, slot, turn):
+            self._save_quietly(conversation, slot)
+
+    def _take_waiting(self, key: str, slot: int, turn) -> bool:
+        """Whether the save waiting for ``key`` at ``(slot, turn)`` is to be made now:
+        taken off the waiting saves when it is still that one, and made only when
+        nothing has used the slot since."""
+        with self._lock:
+            waiting = self._waiting.get(key)
+            if waiting is None or waiting[:2] != (slot, turn):
+                return False
+            del self._waiting[key]
+            if self._touched.get(slot) != turn:
+                logger.debug("Model Chain: a reply's prompt cache was not saved: its slot "
+                             "was used again first, and what used it saves it")
+                return False
+            return True
+
+    def save_waiting(self) -> int:
+        """Make every save still waiting to settle, now: the server is about to
+        stop, and a save not made is a conversation read again in full at its next
+        message. Never raises; how many were made."""
+        with self._lock:
+            waiting = list(self._waiting.items())
+        made = 0
+        for key, (slot, turn, conversation) in waiting:
+            if self._take_waiting(key, slot, turn):
+                try:
+                    made += bool(self.save(conversation, slot))
+                except Exception:
+                    logger.debug("Model Chain: saving a prompt cache failed", exc_info=True)
+        return made
 
     def _save_quietly(self, conversation, slot: int) -> None:
         try:

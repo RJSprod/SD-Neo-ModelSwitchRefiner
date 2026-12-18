@@ -440,8 +440,7 @@ class TestThePlanAtSend:
 
     @pytest.mark.parametrize("text, said", [
         ("@forge.lora. and more", "Choose a LoRA after @forge.lora."),
-        ("@forge.lora.realism @11", "a LoRA's strength is from -10 to 10."),
-        (" ".join(["@forge.lora.realism"] * 13), "A message adds at most 12 LoRAs.")])
+        ("@forge.lora.realism @11", "a LoRA's strength is from -10 to 10.")])
     def test_what_cannot_go_is_said(self, key, networks, text, said):
         record = macro("krea.photo")
         with pytest.raises(loras.LoraRefused) as caught:
@@ -621,14 +620,13 @@ class TestSavingAMacro:
                                     last_run=lambda macro_id: [])
         assert found["said"] == "@krea.photo keeps no LoRAs now."
 
-    def test_more_loras_than_a_macro_keeps_is_said(self, key, networks):
+    def test_a_run_of_more_than_twelve_loras_is_saved_whole(self, key, networks):
+        # 2026-12-18: "No limit!" -- refused until then.
         macro("krea.photo")
-        ran = [{"name": f"l{n}", "weight": 0.5} for n in range(macros.MAX_LORAS + 1)]
-        with pytest.raises(loras.LoraRefused) as caught:
-            loras.save_last_run(key, "krea.photo", [you("x")], last_run=lambda macro_id: ran,
-                                networks=networks)
-        assert str(caught.value) == (f"@krea.photo's last run used {macros.MAX_LORAS + 1} LoRAs, and a "
-                                     f"macro keeps at most {macros.MAX_LORAS}.")
+        ran = [{"name": f"l{n}", "weight": 0.5} for n in range(13)]
+        loras.save_last_run(key, "krea.photo", [you("x")], last_run=lambda macro_id: ran,
+                            networks=networks)
+        assert len(macros.get("krea.photo")["loras"]) == 13
 
     @pytest.mark.parametrize("name, said, code", [
         ("nowhere", "There is no macro called @nowhere.", loras.UNKNOWN_MACRO),
