@@ -8137,12 +8137,30 @@ file-backed virtual disk, is refused and not saved; a network folder or a relati
 path is too. Windows cannot always say that a drive is RAM, so a drive it says
 nothing about is taken at your word. A RAM disk that is not there when the model
 loads -- not made yet after a reboot -- leaves that start keeping nothing, and never
-falls back to a drive. Every start, and the first start of the page, removes the
+falls back to a drive. Nor does one that does not answer: the question whether the
+RAM disk is there and what it is, the listing of its folder and the making of it each
+wait **10 s** at most, and PowerShell, which says what the drive is, 15 s, after which
+it is ended with every process it started. The line under the setting then says *The
+RAM disk did not answer, so nothing is kept for now*; that start keeps nothing, and the
+next model load asks again. A drive that holds one question is not asked another until
+it lets go (2026-12-18: "after i installed extension and rebooted, forge wont start!"
+-- the console stopped while the page was being made, where the Setup asks the RAM
+disk about itself). Every start, and the first start of the page, removes the
 cache files earlier builds kept on a drive -- `.prompt-caches` in each models folder
-and `prompt_caches` in the LLM data folder. The line under the setting says where
+and `prompt_caches` in the LLM data folder; the page waits 20 s at most for that
+and for what an interrupted download or move left behind, and builds itself while
+the rest goes on. The line under the setting says where
 caches are kept and how much they take, or why nowhere. A RAM disk is emptied at a
 reboot of the computer, so the first reply after one reads the conversation again; a
 WebUI restart keeps them.
+
+**When Forge does not finish starting.** From the moment this extension loads until
+Forge has started, a start that takes more than **2 minutes** writes, on the console,
+where every thread of Forge is waiting -- *Timeout (0:02:00)!* and then each thread,
+most recent call first -- and again every 2 minutes until it has started. A start in
+time writes nothing. Copy those lines into an issue: they say what the start is
+waiting for. They name no picture or prompt, but they do show folder names of the
+Forge installation, as any traceback does.
 
 With caches on the RAM disk:
 

@@ -9004,7 +9004,8 @@ where they are kept and how much they take, or why nowhere (`ram_disk_html`,
 `directory()` is that folder or None, and `launch_flags` gives llama-server a folder only
 then: with none it writes no slot file anywhere, the saved caches stand down and so does
 §81's backup. A RAM disk not there at a start (`_drive_there`) leaves that start keeping
-nothing, said once a session; it never falls back to a drive.
+nothing, said once a session; it never falls back to a drive. Since §85 so does one
+that does not answer in 10 s.
 
 ### 82.2 What counts as a RAM disk
 
@@ -9038,8 +9039,9 @@ the RAM disk keeps `FREE_LEFT_BYTES`. §81's `SHARE` and `RAM_LEFT` are gone.
 ### 82.4 The old files
 
 `sweep` runs at every start, saving or not, and at the page's first build
-(`model_chain._recover_llm_models`): `.slot` and `.reroll` files in the LLM data folder's
-`prompt_caches` and every models folder's `.prompt-caches` are removed.
+(`model_chain._recover_llm_models`, waited for 20 s at most since §85.2): `.slot` and
+`.reroll` files in the LLM data folder's `prompt_caches` and every models folder's
+`.prompt-caches` are removed.
 
 Tests: `tests/test_llm_ram_disk_caches.py`; `tests/conftest.py`'s `ram_disk` fixture and
 `keep_caches_on_ram_disk`, through which every test of saving now says where its RAM disk
@@ -9161,3 +9163,64 @@ Tests: `tests/test_llm_reroll_backup.py` (*TestTheSavedCacheIsTheBackup*,
 *TestNothingIsAskedOfAServerOrDriveThatDoesNotAnswer*), `tests/test_llm_slot_cache.py`
 (*TestNothingIsAskedOfAServerThatDoesNotAnswer*, *TestASaveKnowsWhatItHolds*),
 `tests/test_llm_watchdog.py`.
+
+
+## 85. A RAM disk that does not answer never holds the start (18 December 2026)
+
+The user, after updating the extension and restarting the computer: "major issue, after
+i installed extension and rebooted, forge wont start!" The console stopped after the
+theme's line (*this Gradio does not know chatbot_code_background_color …*) and said
+nothing more. `model_chain.log` ended with the session before the restart, because the
+log file is opened only at `app_started` (`mc_logfile.attach`). The session before it
+ran the build before §84, and nothing §84 or docs/30's later rounds added runs at the
+start or while the page is made.
+
+What runs there and touches the RAM disk is §82's: `_recover_llm_models`, a
+`before_ui` callback, sweeps the old folders with `directory()`, and the Setup's
+Conversation caches line, made with the page, asks `why_not()` and `usage()`. On
+Windows each asks `Path(anchor).exists()` of the RAM disk and, on a drive not yet
+asked, PowerShell's storage cmdlets; nothing bounded the first, and `subprocess.run`'s
+own timeout, on Windows, kills PowerShell and then reads its pipes again with no
+limit. A process held in a disk driver -- a RAM disk's driver still coming up after
+a restart -- cannot end until the driver lets go, and its pipe stays open until then.
+That is the likeliest hold. It was not seen happen: nothing was logged.
+
+### 85.1 Every question to the RAM disk is bounded
+
+- `drive_answer` asks whether the drive is there and what it is on a thread of its own
+  and waits `DRIVE_CHECK_SECONDS` (10 s). Past that, `DriveStalled`, and
+  `folder_refusal` answers `STALLED`: *The RAM disk did not answer, so nothing is kept
+  for now. It is asked again the next time the model loads.* The question is left to
+  finish (`_Asking`, in `_asking` by folder). Until it has, the same folder's next
+  question raises at once and starts no thread. A question still inside its time is
+  waited for, to the end of that time.
+- `usage()` lists the folder (`_count`) through `_within`, at the same limit, and
+  counts nothing past it. `launch_flags` makes the folder the same way and keeps
+  nothing past it, said once.
+- `_powershell` is a `Popen` with `stdin` `DEVNULL` and `communicate(timeout=15)`.
+  Past that, `_end_tree` (`taskkill /T /F`, then `kill`), never a second
+  `communicate`, and `DriveStalled`. `drive_kind` does not keep a kind it could not
+  learn, so the drive is asked again rather than taken at the user's word.
+- The Setup saves a folder whose RAM disk did not answer, as it saves one whose RAM disk
+  is not there: every model load asks its drive again before anything is written.
+
+### 85.2 The start waits 20 s at most
+
+`model_chain._recover_llm_models` runs `mc_llm_library.recover()` and the sweep on a
+thread (`_recover_llm_models_now`). The page waits for it `RECOVER_WAIT_SECONDS` (20 s)
+at most, then says so and builds itself while the thread goes on.
+
+### 85.3 A start that stalls says where
+
+`mc_startup_watch.arm()` runs first when `scripts/model_chain.py` loads:
+`faulthandler.dump_traceback_later(120, repeat=True, file=sys.__stderr__)`. If Forge has
+not started 2 minutes on, every thread's stack is written to the console, and again
+every 2 minutes. `disarm` cancels it, on `app_started` (the first callback this script
+registers) and on `script_unloaded`. A start in time writes nothing. It is the
+console's alone: Model Chain's log file is not open yet, and `NoPaths` cannot filter
+`faulthandler`, which writes past `logging`. A stack names the installation's folders,
+as any traceback on that console does.
+
+Tests: `tests/test_startup_stall.py`; `tests/conftest.py`'s
+`_no_stall_report_left_armed`, which cancels the report the import of
+`scripts/model_chain.py` sets, after every test.

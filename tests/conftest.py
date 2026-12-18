@@ -2625,6 +2625,18 @@ def _saves_made_at_once(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_stall_report_left_armed():
+    """Importing ``scripts/model_chain.py`` sets the start's stall report
+    (``mc_startup_watch.arm``, since 2026-12-18), which Forge's ``app_started``
+    cancels. No test starts the app, so it is cancelled after each: left set, it
+    would write every thread's stack into the run's output two minutes on."""
+    yield
+    found = sys.modules.get("mc_startup_watch")
+    if found is not None:
+        found.disarm()
+
+
+@pytest.fixture(autouse=True)
 def _forget_learn():
     """No Learn context, question in flight, close waiting or idle timer survives a test
     (``mc_plus_learn``): a timer left armed would stop a later test's server."""
