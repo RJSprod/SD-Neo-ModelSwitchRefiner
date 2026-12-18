@@ -3862,10 +3862,12 @@ it can store, and utilize when creating normal or bbox prompts"; docs/30). One s
 every Conversation+ thread, in the room's ⚙ Settings, **off** until you turn it on; off,
 `@deepvision` is exactly as above. **Set up** beside it is one press ("id like a one click
 setup for these new tools in settings"): it downloads OpenVINO, NumPy and three models (a
-person detector, RTMPose-m for the body and Depth Anything V2 Small, about 340 MB, once),
-checks every file and that they run on this machine, then turns the switch on, with a
-progress bar Settings can be closed under; the switch pressed before then is the same
-press. On, every `@deepvision` and `.layout` first works out each person's pose (head
+person detector, RTMPose-m for the body and Depth Anything V2 Small, about 330 MB, once,
+from Hugging Face and, for the first two, OpenMMLab's own server when Hugging Face cannot
+be reached), checks every file and that they run on this machine, then turns the switch
+on, with a progress bar Settings can be closed under; the switch pressed before then is
+the same press. A failure says why in words, and pressed again it fetches only what it
+lacked. On, every `@deepvision` and `.layout` first works out each person's pose (head
 direction, body, arms and legs, numbered left to right, left and right the person's own;
 the four largest in the note and the rest named there)
 and the picture's depth as a map of regions covering the whole frame, on the Intel GPU, or

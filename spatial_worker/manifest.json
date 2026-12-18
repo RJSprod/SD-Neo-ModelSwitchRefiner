@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "version": 1,
- "notes": "Enhanced deep vision's runtime and models (docs/30-spatial.md, section 10). The runtime is OpenVINO and NumPy unpacked into a venv of Forge's own Python, every wheel named, sized and hashed from pypi.org. OpenVINO's other declared dependency, openvino-telemetry, is not imported by inference and is left out, as are pip and OpenCV. The models are the publishers' own end-to-end ONNX exports; their digests are recorded on the machine that first fetches them, and checked against that record afterwards.",
+ "notes": "Enhanced deep vision's runtime and models (docs/30-spatial.md, section 10). The runtime is OpenVINO and NumPy unpacked into a venv of Forge's own Python, every wheel named, sized and hashed from pypi.org. OpenVINO's other declared dependency, openvino-telemetry, is not imported by inference and is left out, as are pip and OpenCV. The models are the publishers' own end-to-end ONNX exports, each pinned by size and SHA-256 as read from the publisher's file on 2026-12-18. A model's urls are tried in order and every one is held to that digest: OpenMMLab's two zips are also on Hugging Face, byte for byte, in Tau-J/RTMPose (RTMLib's author), at a fixed revision, and that copy is tried first.",
  "runtime": {
   "openvino": "2026.5.1",
   "numpy": "2.4.6",
@@ -192,29 +192,39 @@
  "models": {
   "detector": {
    "label": "YOLOX-m (Human-Art), person detector",
-   "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_m_8xb8-300e_humanart-c2c7a14a.zip",
+   "urls": [
+    "https://huggingface.co/Tau-J/RTMPose/resolve/cd4d7095f5cfc9cfc4f46289bee91ea4a1e1d9fd/rtmposev1/onnx_sdk/yolox_m_8xb8-300e_humanart-c2c7a14a.zip",
+    "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_m_8xb8-300e_humanart-c2c7a14a.zip"
+   ],
    "member": "end2end.onnx",
    "local_name": "detector.onnx",
    "bytes": 94223081,
    "sha256": "a000224fd8ba283202bc62d4a5fcdfe353adb9f468777dbac1ea2ada2093adde",
    "about_bytes": 94223081,
    "license": "Apache-2.0 (OpenMMLab)",
-   "required": true
+   "required": true,
+   "mirror_revision": "cd4d7095f5cfc9cfc4f46289bee91ea4a1e1d9fd"
   },
   "pose": {
    "label": "RTMPose-m (body7, 256x192), COCO's 17 body points",
-   "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip",
+   "urls": [
+    "https://huggingface.co/Tau-J/RTMPose/resolve/cd4d7095f5cfc9cfc4f46289bee91ea4a1e1d9fd/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip",
+    "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip"
+   ],
    "member": "end2end.onnx",
    "local_name": "pose-m.onnx",
    "bytes": 50799818,
    "sha256": "f7fbb6c5c11a1bb70f3d445e4ddec5d144ea89ad5649c081ef976f9b24a0b741",
    "about_bytes": 50799818,
    "license": "Apache-2.0 (OpenMMLab)",
-   "required": true
+   "required": true,
+   "mirror_revision": "cd4d7095f5cfc9cfc4f46289bee91ea4a1e1d9fd"
   },
   "depth": {
    "label": "Depth Anything V2 Small",
-   "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
+   "urls": [
+    "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx"
+   ],
    "revision": "4472b7362082ad9968fee890ca0f1e5aca36b93d",
    "member": "",
    "local_name": "depth.onnx",

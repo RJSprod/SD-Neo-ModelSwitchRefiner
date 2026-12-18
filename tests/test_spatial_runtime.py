@@ -14,8 +14,11 @@ import hashlib
 import io
 import json
 import os
+import socket
+import ssl
 import sys
 import textwrap
+import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -216,7 +219,8 @@ def test_the_manifest_pins_every_wheel_for_every_platform():
             assert entry["python"].replace(".", "") in item["filename"]
     models = found["models"]
     assert {"detector", "pose", "depth"} <= set(models)
-    assert "rtmpose-m" in models["pose"]["url"] and "small" in models["depth"]["url"]
+    assert "rtmpose-m" in runtime.sources(models["pose"])[0]
+    assert "small" in runtime.sources(models["depth"])[0]
     assert all(model["local_name"].endswith(".onnx") for model in models.values())
 
 
@@ -229,9 +233,113 @@ def test_the_manifest_pins_every_model_it_needs():
         int(model["sha256"], 16)
         assert int(model["bytes"]) > 0 and int(model["about_bytes"]) == int(model["bytes"])
     depth = models["depth"]
-    assert "/resolve/main/" not in depth["url"]
-    assert f"/resolve/{depth['revision']}/" in depth["url"]
+    assert "/resolve/main/" not in runtime.sources(depth)[0]
+    assert f"/resolve/{depth['revision']}/" in runtime.sources(depth)[0]
     assert len(depth["revision"]) == 40
+
+
+def test_openmmlabs_models_come_from_hugging_face_first_then_openmmlab():
+    """Set up on Windows could not reach download.openmmlab.com (2026-12-18). The
+    same zips, byte for byte, are in RTMLib's author's repository on Hugging Face."""
+    models = runtime.manifest()["models"]
+    for name in ("detector", "pose"):
+        model = models[name]
+        first, second = runtime.sources(model)
+        revision = model["mirror_revision"]
+        assert len(revision) == 40
+        assert first.startswith(f"https://huggingface.co/Tau-J/RTMPose/resolve/{revision}/")
+        assert second.startswith("https://download.openmmlab.com/")
+        assert first.rsplit("/", 1)[1] == second.rsplit("/", 1)[1]
+
+
+@pytest.mark.parametrize("error, words, reached", [
+    (urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed")),
+     "the address could not be found", False),
+    (urllib.error.URLError(TimeoutError()), "it timed out", False),
+    (TimeoutError(), "it timed out", False),
+    (urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer")),
+     "its certificate could not be checked", False),
+    (urllib.error.URLError(ConnectionRefusedError()), "the connection was refused", False),
+    (ConnectionResetError(), "the connection was cut off", True),
+    (urllib.error.HTTPError("https://example.invalid/x", 404, "Not Found", {}, None),
+     "HTTP 404", True),
+])
+def test_a_failed_download_says_why_in_words(error, words, reached):
+    assert runtime._reason(error) == words
+    assert runtime._reached(error) is reached
+
+
+def test_a_source_that_fails_or_sends_another_file_gives_way_to_the_next(tmp_path,
+                                                                          monkeypatch):
+    monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "data")
+    right, wrong = tmp_path / "right.bin", tmp_path / "wrong.bin"
+    right.write_bytes(b"\x08right")
+    wrong.write_bytes(b"\x08wrong")
+    digest = hashlib.sha256(right.read_bytes()).hexdigest()
+    kept = runtime.fetch([wrong.as_uri(), right.as_uri()], "model.onnx", digest, 6)
+    assert kept == runtime.downloads_root() / "model.onnx"
+    assert kept.read_bytes() == b"\x08right"
+    with pytest.raises(runtime.SpatialRuntimeError) as failed:
+        runtime.fetch([wrong.as_uri()], "other.onnx", digest, 6, label="The model")
+    assert str(failed.value).startswith("The model could not be downloaded (?: it sent a "
+                                        "different file). Nothing was installed.")
+    assert "firewall" not in str(failed.value)
+
+
+def test_set_up_pressed_again_fetches_only_what_it_lacked(tmp_path, monkeypatch):
+    """The user's Set up failed three times on the person detector, fetching the
+    95 MB of wheels again each time."""
+    monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "data")
+    wheel, model = b"wheel", b"\x08model"
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+    system, machine, python = runtime.current_platform()
+    entry = {"id": "test", "system": system, "machines": [machine], "python": python,
+             "artifacts": [{"filename": "openvino-test.whl", "bytes": len(wheel),
+                            "url": "https://files.example/openvino-test.whl",
+                            "sha256": sha(wheel)}]}
+    models = {"detector": {"label": "The detector", "member": "", "required": True,
+                           "urls": ["https://mirror.example/d.onnx",
+                                    "https://origin.example/d.onnx"],
+                           "local_name": "detector.onnx", "bytes": len(model),
+                           "sha256": sha(model), "about_bytes": len(model)}}
+    monkeypatch.setattr(runtime, "manifest",
+                        lambda: {"runtime": {"platforms": [entry]}, "models": models})
+    asked, offline = [], {"mirror.example", "origin.example"}
+
+    def download(url, destination, sha256, size, report=None):
+        asked.append(runtime.host_of(url))
+        if runtime.host_of(url) in offline:
+            raise runtime.DownloadError("unused", "the address could not be found",
+                                        reachable=False)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(wheel if url.endswith(".whl") else model)
+        return sha256
+
+    monkeypatch.setattr(runtime, "download", download)
+    monkeypatch.setattr(runtime, "_build_environment",
+                        lambda staging, entry, wheels=None: (staging / "env").mkdir())
+    monkeypatch.setattr(runtime, "_selftest",
+                        lambda interpreter: {"openvino": "t", "numpy": "t", "devices": []})
+    monkeypatch.setattr(runtime, "stop", lambda *args, **kwargs: None)
+    with pytest.raises(runtime.SpatialRuntimeError) as failed:
+        runtime.install()
+    assert str(failed.value) == (
+        "The detector could not be downloaded (mirror.example: the address could not be "
+        "found; origin.example: the address could not be found). Nothing was installed. "
+        "This machine could not reach any of them: a firewall, a proxy or a DNS filter may "
+        "be blocking them.")
+    assert asked == ["files.example", "mirror.example", "origin.example"]
+    assert (runtime.downloads_root() / "openvino-test.whl").read_bytes() == wheel
+
+    asked.clear()
+    offline.discard("origin.example")
+    runtime.install()
+    assert asked == ["mirror.example", "origin.example"]
+    assert (runtime.models_root() / "detector.onnx").read_bytes() == model
+    assert not runtime.downloads_root().exists()
 
 
 def test_a_model_is_checked_against_the_manifests_digest(tmp_path, monkeypatch):

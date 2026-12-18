@@ -41,9 +41,12 @@ import os
 import re
 import shutil
 import signal
+import socket
+import ssl
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -142,6 +145,12 @@ def staging_root() -> Path:
     return root() / ".staging"
 
 
+def downloads_root() -> Path:
+    """Files that passed their check, kept until an install succeeds, so Set up
+    pressed again after a failure fetches only what is missing."""
+    return root() / ".downloads"
+
+
 def cache_root() -> Path:
     """OpenVINO's compiled-model cache (docs/30 §10)."""
     return root() / ".ov-cache"
@@ -200,7 +209,10 @@ def closure_id(entry: dict) -> str:
     parts += [f"{item['filename']}:{item['sha256']}" for item in entry.get("artifacts") or ()]
     for name, model in sorted((manifest().get("models") or {}).items()):
         if model.get("required"):
-            parts.append(f"{name}:{model.get('url')}:{model.get('member')}")
+            # The file, not where it came from: a mirror of the same bytes is the
+            # same install.
+            what = model.get("sha256") or ",".join(sources(model))
+            parts.append(f"{name}:{what}:{model.get('member')}")
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -340,7 +352,7 @@ def install() -> dict:
         if entry is None:
             raise SpatialRuntimeError(status()["message"])
         shutil.rmtree(staging, ignore_errors=True)
-        (staging / "wheels").mkdir(parents=True, exist_ok=True)
+        staging.mkdir(parents=True, exist_ok=True)
         artifacts = list(entry.get("artifacts") or ())
         total = max(sum(int(item.get("bytes") or 0) for item in artifacts), 1)
         done = 0
@@ -352,12 +364,12 @@ def install() -> dict:
             def report(received, base=base):
                 _say_fraction(0.45 * (base + received) / total)
 
-            download(item["url"], staging / "wheels" / item["filename"], item["sha256"],
-                     int(item.get("bytes") or 0), report)
+            fetch([str(item["url"])], item["filename"], item["sha256"],
+                  int(item.get("bytes") or 0), report, label=item["filename"])
             done += int(item.get("bytes") or 0)
 
         _say("Building the runtime…", 0.47)
-        _build_environment(staging, entry)
+        _build_environment(staging, entry, downloads_root())
 
         digests = _fetch_models(staging)
 
@@ -367,6 +379,7 @@ def install() -> dict:
         _say("Finishing…", 0.98)
         stop("its runtime is being replaced")
         _promote(staging, entry, report, digests)
+        shutil.rmtree(downloads_root(), ignore_errors=True)
         _say(f"{LABEL} is installed.", 1.0)
         logger.info("Model Chain: %s is installed — OpenVINO %s, NumPy %s, devices %s",
                     LABEL, report.get("openvino"), report.get("numpy"),
@@ -422,22 +435,133 @@ def download(url: str, destination: Path, sha256: str, size: int, report=None) -
         raise
     except Exception as exc:
         partial.unlink(missing_ok=True)
-        code = getattr(exc, "code", None)
-        raise SpatialRuntimeError(
-            f"{name} could not be downloaded"
-            f"{f' (HTTP {code})' if code else f' ({exc.__class__.__name__})'}. Nothing was "
-            f"installed.") from None
+        reason = _reason(exc)
+        raise DownloadError(f"{name} could not be downloaded ({reason}). Nothing was "
+                            f"installed.", reason, reachable=_reached(exc)) from None
     found = digest.hexdigest()
     if received == 0 or (size and received != size) or (sha256 and found != sha256.lower()):
         partial.unlink(missing_ok=True)
-        raise SpatialRuntimeError(f"{name} is not the file this extension expects. Nothing "
-                                  f"was installed.")
+        raise DownloadError(f"{name} is not the file this extension expects. Nothing "
+                            f"was installed.", "it sent a different file")
     os.replace(partial, destination)
     return found
 
 
-def _build_environment(staging: Path, entry: dict) -> None:
-    """A venv of this Python, without pip, with each checked wheel unpacked into it."""
+class DownloadError(SpatialRuntimeError):
+    """One source that did not give the file: ``reason`` in a few words, and whether
+    the host was reached at all."""
+
+    def __init__(self, message: str, reason: str, reachable: bool = True):
+        super().__init__(message)
+        self.reason = reason
+        self.reachable = reachable
+
+
+def _reason(exc: BaseException) -> str:
+    """Why a download failed, in words (a class name says nothing to the person
+    reading Settings: Set up on Windows once said only *URLError*)."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, int):
+        return f"HTTP {code}"
+    reason = getattr(exc, "reason", None)
+    found = reason if isinstance(reason, BaseException) else exc
+    if isinstance(found, socket.gaierror):
+        return "the address could not be found"
+    if isinstance(found, TimeoutError):
+        return "it timed out"
+    if isinstance(found, ssl.SSLCertVerificationError):
+        return "its certificate could not be checked"
+    if isinstance(found, ssl.SSLError):
+        return "the secure connection failed"
+    if isinstance(found, ConnectionRefusedError):
+        return "the connection was refused"
+    if isinstance(found, (ConnectionResetError, ConnectionAbortedError)):
+        return "the connection was cut off"
+    if type(found).__name__ in ("RemoteDisconnected", "IncompleteRead"):
+        return "the connection was cut off"
+    if isinstance(found, OSError):
+        return "the network could not be reached"
+    if isinstance(reason, str) and reason and "/" not in reason and "\\" not in reason:
+        return reason[:80]
+    return type(found).__name__
+
+
+def _reached(exc: BaseException) -> bool:
+    """False when the host never answered: no address, no route, no connection, a
+    certificate nothing here trusts."""
+    if isinstance(getattr(exc, "code", None), int):
+        return True
+    reason = getattr(exc, "reason", None)
+    found = reason if isinstance(reason, BaseException) else exc
+    if isinstance(found, (ConnectionResetError, ConnectionAbortedError)):
+        return True
+    return not isinstance(found, OSError)
+
+
+def sources(model: dict) -> list:
+    """Where a model may be fetched, in the order they are tried: the manifest's
+    ``urls``, else its ``url``. Every source is held to the same digest."""
+    found = [str(url) for url in (model.get("urls") or ()) if url]
+    if not found and model.get("url"):
+        found = [str(model["url"])]
+    return found
+
+
+def host_of(url: str) -> str:
+    return urllib.parse.urlsplit(url).hostname or "?"
+
+
+def _digest_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(CHUNK * 4), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def fetch(urls: list, name: str, sha256: str, size: int, report=None,
+          label: str = "", announce=None) -> Path:
+    """One file into :func:`downloads_root`, from the first source that gives exactly
+    it. A file already there that matches its pinned digest is used as it is.
+
+    ``announce(host)``: called before a source after the first is tried, so the
+    progress line can say where it is fetching from now."""
+    kept = downloads_root() / name
+    if sha256 and kept.is_file() and (not size or kept.stat().st_size == size) \
+            and _digest_of(kept) == sha256.lower():
+        if report is not None:
+            report(kept.stat().st_size)
+        logger.info("Model Chain: %s install — %s was already downloaded and checked",
+                    LABEL, label or name)
+        return kept
+    failures = []
+    for index, url in enumerate(urls):
+        host = host_of(url)
+        if index and announce is not None:
+            announce(host)
+        try:
+            download(url, kept, sha256, size, report)
+            return kept
+        except DownloadError as error:
+            failures.append((host, error))
+            logger.info("Model Chain: %s install — %s did not come from %s (%s)%s", LABEL,
+                        label or name, host, error.reason,
+                        "; trying the next source" if index + 1 < len(urls) else "")
+            if report is not None:
+                report(0)
+    said = "; ".join(f"{host}: {error.reason}" for host, error in failures)
+    hint = ""
+    if failures and not any(error.reachable for _, error in failures):
+        hint = (" This machine could not reach " + ("it" if len(failures) == 1 else "any of them")
+                + ": a firewall, a proxy or a DNS filter may be blocking "
+                + ("it." if len(failures) == 1 else "them."))
+    raise SpatialRuntimeError(f"{label or name} could not be downloaded ({said}). Nothing was "
+                              f"installed.{hint}")
+
+
+def _build_environment(staging: Path, entry: dict, wheels: "Path | None" = None) -> None:
+    """A venv of this Python, without pip, with each checked wheel (from ``wheels``,
+    the downloads folder) unpacked into it."""
     import venv
 
     import mc_voice_models
@@ -456,7 +580,8 @@ def _build_environment(staging: Path, entry: dict) -> None:
     target = mc_voice_models.site_packages(environment)
     target.mkdir(parents=True, exist_ok=True)
     for item in entry.get("artifacts") or ():
-        mc_voice_models._unpack_wheel(staging / "wheels" / item["filename"], target)
+        mc_voice_models._unpack_wheel((wheels or staging / "wheels") / item["filename"],
+                                      target)
     for name in ("openvino", "numpy"):
         if not (target / name).exists():
             raise SpatialRuntimeError(f"The runtime has no {name} in it. Nothing was "
@@ -483,30 +608,38 @@ def _fetch_models(staging: Path) -> dict:
     digests = {}
     for index, (name, model) in enumerate(wanted, start=1):
         start = 0.5 + 0.43 * (index - 1) / len(wanted)
-        _say(f"Downloading model {index} of {len(wanted)}: {model.get('label') or name}",
-             start)
+        label = str(model.get("label") or name)
+        line = f"Downloading model {index} of {len(wanted)}: {label}"
+        _say(line, start)
         about = max(int(model.get("about_bytes") or 0), 1)
 
         def report(received, start=start, about=about):
             _say_fraction(start + 0.43 / len(wanted) * min(received / about, 1.0))
 
-        url = str(model["url"])
+        def announce(host, line=line, start=start):
+            _say(f"{line}, from {host}", start)
+
+        urls = sources(model)
+        if not urls:
+            raise SpatialRuntimeError(f"{label} has no address to download it from. "
+                                      f"Nothing was installed.")
+        url = urls[0]
         pin = ({"sha256": model["sha256"], "bytes": model.get("bytes") or 0}
                if model.get("sha256") else pins.get(url) or {})
-        fetched = folder / (Path(url.split("?")[0]).name or f"{name}.bin")
-        digest = download(url, fetched, str(pin.get("sha256") or ""),
-                          int(pin.get("bytes") or 0), report)
+        kept_as = f"{name}-{Path(urllib.parse.urlsplit(url).path).name or 'model'}"
+        fetched = fetch(urls, kept_as, str(pin.get("sha256") or ""),
+                        int(pin.get("bytes") or 0), report, label=label, announce=announce)
+        digest = str(pin.get("sha256") or "").lower() or _digest_of(fetched)
         digests[url] = {"sha256": digest, "bytes": fetched.stat().st_size}
         target = folder / str(model["local_name"])
         if model.get("member"):
             _extract(fetched, str(model["member"]), target)
-            fetched.unlink(missing_ok=True)
         else:
-            os.replace(fetched, target)
+            shutil.copyfile(fetched, target)
         with open(target, "rb") as handle:
             if handle.read(1) != ONNX_FIRST_BYTE:
-                raise SpatialRuntimeError(f"{model.get('label') or name} is not an ONNX "
-                                          f"model. Nothing was installed.")
+                raise SpatialRuntimeError(f"{label} is not an ONNX model. Nothing was "
+                                          f"installed.")
         logger.info("Model Chain: %s fetched %s — digest %s", LABEL, name,
                     "matched the manifest's" if model.get("sha256")
                     else "matched the one recorded before" if pin else "recorded")
@@ -587,7 +720,7 @@ def uninstall() -> None:
     """The runtime, its models and its compiled-model cache. The sidecar, which is
     the pictures' spatial data, is kept."""
     stop("it is being removed")
-    for folder in (runtime_root(), cache_root(), staging_root()):
+    for folder in (runtime_root(), cache_root(), staging_root(), downloads_root()):
         shutil.rmtree(folder, ignore_errors=True)
     logger.info("Model Chain: %s's runtime was removed", LABEL)
 

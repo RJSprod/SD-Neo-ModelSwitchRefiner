@@ -351,7 +351,7 @@ Each macro that runs is a card under the reply.
 ## Pose and depth: Enhanced deep vision
 
 - Turn it on in **⚙** Settings, under **Enhanced deep vision**. It is off until you do.
-- **Set up** installs what it needs in one press, about 340 MB once. Then it turns itself on.
+- **Set up** installs what it needs in one press, about 330 MB once. Then it turns itself on.
 - On, every `@deepvision` also works out each person's pose and the picture's depth. Both go into the picture's note.
 - Your later prompts, normal or BBox, use them. `@deepvision.layout` boxes the people it found.
 - `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial` bring a picture's note up to date. `spatial` adds each person in 3D.

@@ -20,6 +20,13 @@ build differs from what follows, *As built* says so.
   detector's threshold and the crop's padding, ten combinations; depth at 518 or 770 (§11).
 - **One-click Set up** in ⚙ Settings (§9.1), at the user's word: "if we need a setup lets
   make that, id like a one click setup for these new tools in settings".
+- **Two sources for OpenMMLab's models** (2026-12-18). Your first Set up, on Windows,
+  could not reach `download.openmmlab.com`: three tries, each fetching the 95 MB of wheels
+  again, then *yolox_m_8xb8-300e_humanart-c2c7a14a.zip could not be downloaded
+  (URLError)*. The same two zips, byte for byte, are in `Tau-J/RTMPose` on Hugging Face
+  (RTMLib's author's, Apache-2.0), at revision `cd4d7095`. They are tried first, and
+  OpenMMLab's server second. A failure now says why in words, and checked files are kept
+  for the next press (§9.1).
 - **Which four people the note holds:** the four largest by box, still numbered from left
   to right, and the rest named (*3 more people in the sidecar: 3, 4 and 7.*). A person
   with no joint seen gets no Joints line (§4).
@@ -39,6 +46,9 @@ annotated people:
 - **Two faults found and fixed:** the depth line called the person *nearest* when the
   ground in front of them was nearer (§6.6), and a crowd put a small figure far back in
   the note and the subject's companions in the sidecar (§4).
+- **Both sources fetched for real:** from scratch, Hugging Face first, Set up took 22 s.
+  With Hugging Face made unreachable, the two OpenMMLab zips came from OpenMMLab's server
+  and matched their pins. Depth Anything, which has no other source, failed in words.
 - **Not checked:** the Arc, the check of the Arc against the CPU (§10) and the A/B.
 
 Source: the user's *Spatial Image Understanding and Pose Control* design intent, reviewed
@@ -500,12 +510,16 @@ once, the next time it is used, as after a change of emotion.
 **Set up, in one press** (2026-12-18: "if we need a setup lets make that, id like a one
 click setup for these new tools in settings"). Under the switch, while nothing is
 installed, **Set up** says what it downloads (OpenVINO, NumPy and the three models, about
-340 MB, once) and, pressed, installs them on a thread of its own -- every file checked
+330 MB, once) and, pressed, installs them on a thread of its own -- every file checked
 against its SHA-256, then a model run in the new runtime before anything replaces what
 was there -- with a progress bar and its words; Settings can be closed meanwhile. When it
 succeeds, the switch turns on. The switch pressed while nothing is installed is the same
-one press; pressed again while it installs, it stays off once done. A failure says why and
-offers Set up again. Installed, the section shows the switch, **Depth map detail**, what is
+one press; pressed again while it installs, it stays off once done. A failure says why,
+in words and naming each address tried, and offers Set up again. Each model has its
+sources in order, every one held to the same digest: the two OpenMMLab zips come from
+Hugging Face first and from OpenMMLab's own server second, and Depth Anything V2 Small
+from Hugging Face. A file that passed its check is kept (`<LLM data>/spatial/.downloads`)
+until an install succeeds, so Set up pressed again fetches only what it lacked. Installed, the section shows the switch, **Depth map detail**, what is
 installed and where it runs, **Install again** and **Remove** (pressed twice; the tools go
 off, and what was kept of the pictures stays). `POST …/plus/spatial` `{"setup": true}`
 (`mc_spatial_api.setup`).
@@ -582,7 +596,8 @@ about 10 of your pictures, before steps 4–8 build on them.
   as published by OpenMMLab. **Confirm each checkpoint used.** (RTMLib is not used.) The
   two files fetched are OpenMMLab's own ONNX exports, from `download.openmmlab.com`, each
   zip holding one `end2end.onnx` and its `pipeline.json`. The pipelines match the worker's
-  constants.
+  constants. The same zips, byte for byte, are fetched first from `Tau-J/RTMPose` on
+  Hugging Face, whose card says Apache-2.0.
 - Depth Anything V2 **Small**: Apache-2.0, as the model card at the pinned revision says.
   Base, Large and Giant are CC BY-NC 4.0 and are not offered.
 - OpenVINO: Apache-2.0. OpenCV: Apache-2.0. NumPy: BSD. (Three.js is not used.)
