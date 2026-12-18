@@ -8113,7 +8113,10 @@ llama-server keeps what it has read of a conversation only while it runs. The
 first reply after a WebUI restart, Unload, or a change of model or device reads
 the whole conversation again — from one user's logs, four to six thousand tokens
 at 25 to 90 a second on the Intel GPU, one to four minutes before the first word,
-on top of the model load.
+on top of the model load. A cache kept on the RAM disk spares that while Forge
+runs: after an Unload, a change of device, WanGP taking the card back, or a server
+ended for not answering. Never after Forge itself restarts: Forge's end empties the
+RAM disk of them (below).
 
 **A Conversation+ reply is read again once its results are in** (2026-12-18, from
 the user's logs: "there is still delay / latency on the chat thread"). Each picture or
@@ -8150,9 +8153,32 @@ cache files earlier builds kept on a drive -- `.prompt-caches` in each models fo
 and `prompt_caches` in the LLM data folder; the page waits 20 s at most for that
 and for what an interrupted download or move left behind, and builds itself while
 the rest goes on. The line under the setting says where
-caches are kept and how much they take, or why nowhere. A RAM disk is emptied at a
-reboot of the computer, so the first reply after one reads the conversation again; a
-WebUI restart keeps them.
+caches are kept and how much they take, or why nowhere.
+
+**Emptied whenever Forge ends, starts or reloads** (2026-12-18: "Can we ensure that
+we empty our memory from RAM disk when [Forge is] restarted or killed? I don't want it
+to be held if we have to do a restart for any reason"). A cache on the RAM disk is
+memory, and kept after Forge has gone it is memory nothing will read. So this
+extension's files in the RAM disk folder -- the saved caches (`.slot`) and a re-roll's
+backups (`.reroll`) -- are removed:
+
+- **When Forge ends, however it ends**: closed, Ctrl+C, Forge's own restart, the
+  process killed in Task Manager or by a launcher. A process that is killed runs
+  nothing of its own, so the first time a model is given the RAM disk folder a small
+  Python process is started beside Forge -- no window, nothing of the extension's
+  imported, nothing logged -- that waits for Forge's process to end, removes the files
+  and ends itself. The console says once *the RAM disk is emptied of the conversation
+  caches when Forge ends, however it ends*.
+- **At every start**, before anything is loaded: whatever an earlier Forge left --
+  one whose watcher was ended with it, say, by a launcher that ends every process it
+  started.
+- **At Reload UI**, once the language model has stopped.
+
+Only files directly in that folder whose names end in `.slot` or `.reroll` are removed,
+whether caches are on or off; nothing else in the folder, and nothing in a folder this
+machine reports as a real drive, is ever touched. A RAM disk that does not answer is not
+waited on: its files go at the next start. So the first reply of a conversation after
+Forge starts again reads it whole, as after a reboot of the computer.
 
 **When Forge does not finish starting.** From the moment this extension loads until
 Forge has started, a start that takes more than **2 minutes** writes, on the console,
@@ -8177,9 +8203,10 @@ With caches on the RAM disk:
   written with the thread's emotion is not saved either — its cache holds the
   emotion's line, which no later prompt has — and the cache update after it is
   (*A thread's emotion*, above).
-- **Read back before the first reply after a restart**, once per conversation,
-  into a warm cache nobody has used since the server started, and that reply is
-  sent to it. It then reads only what is new, as it would have before the restart.
+- **Read back before the first reply after the server starts again** while Forge
+  runs, once per conversation, into a warm cache nobody has used since the server
+  started, and that reply is sent to it. It then reads only what is new, as it would
+  have before the server stopped.
 - **Filed under the conversation and the server that wrote it**: the llama-server
   build, the model file, the projector, the kind of window cache, the cache types
   and the chat template. Another combination's file is never offered. A file
@@ -11304,7 +11331,10 @@ mc_llm_vision.py      which projector belongs to the model, and repairing it
 mc_llm_attachments.py      where a conversation's pictures are kept
 mc_llm_state.py       shared preferences + the mode histories
 mc_llm_sessions.py    the run orchestrations, as streaming generators
-mc_llm_slot_cache.py  a conversation's llama.cpp slot, saved to disk and read back after a restart
+mc_llm_slot_cache.py  a conversation's llama.cpp slot, saved to the RAM disk and read back after
+                      the server starts again; the RAM disk emptied at each start and reload
+mc_ram_disk_guard.py  the small process that empties the RAM disk once Forge has ended, however
+                      it ends
 mc_llm_template.py    Gemma 4's chat template with its thought marker kept on past replies
 mc_llm_instructions.py     the writers' system prompts as the user saved them, read by every run
 mc_llm_instructions_api.py the route the system prompt editor reads and writes them over

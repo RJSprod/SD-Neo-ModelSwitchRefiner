@@ -696,7 +696,86 @@ def launch_flags(configuration, full_cache: bool = False,
     except OSError:
         _say_once("The RAM disk folder could not be made, so nothing is kept.")
         return []
+    _guard(folder)
     return [SLOT_SAVE_FLAG, str(folder)]
+
+
+def _suffixes() -> tuple[str, ...]:
+    """The names of this extension's files on the RAM disk: saved caches and re-roll
+    backups."""
+    import mc_llm_reroll_backup
+
+    return (SUFFIX, mc_llm_reroll_backup.SUFFIX)
+
+
+def _guard(folder: Path) -> None:
+    """``folder`` emptied once Forge has ended, however it ends (mc_ram_disk_guard)."""
+    try:
+        import mc_ram_disk_guard
+
+        mc_ram_disk_guard.watch(folder, _suffixes())
+    except Exception:
+        logger.debug("Model Chain: the RAM disk's guard could not be asked for", exc_info=True)
+
+
+def empty_ram_disk(when: str = "") -> tuple[int, int]:
+    """Remove every conversation cache and re-roll backup this extension keeps in the
+    RAM disk folder; ``(files, bytes)``.
+
+    2026-12-18, from the user: "empty our memory from RAM disk when [Forge is]
+    restarted or killed ... I don't want it to be held if we have to do a restart
+    for any reason." Run at every start, before anything is loaded, and when the
+    page is reloaded, after the language model has stopped; the files of a Forge
+    that was killed go when it ends (:mod:`mc_ram_disk_guard`) or, failing that,
+    here at the next start. Whether caches are on or off: a folder chosen once is
+    emptied for as long as it is chosen. A folder on a drive this machine says is
+    real is never touched -- nothing of ours was ever written there -- nor one
+    whose RAM disk is not there or does not answer. Only files directly in the
+    folder whose names end in :func:`_suffixes` are removed. Never raises.
+    """
+    raw = folder_setting()
+    if not raw:
+        return 0, 0
+    try:
+        if folder_refusal(raw) is not None:
+            return 0, 0
+        removed, freed = _within(DRIVE_CHECK_SECONDS, _remove_ours, Path(raw))
+    except DriveStalled:
+        logger.info("Model Chain: the RAM disk did not answer, so its conversation caches "
+                    "are removed the next time instead")
+        return 0, 0
+    except Exception:
+        logger.debug("Model Chain: the RAM disk could not be emptied", exc_info=True)
+        return 0, 0
+    if removed:
+        logger.info("Model Chain: emptied the RAM disk of %d conversation cache file%s "
+                    "(%.1f GB)%s", removed, "" if removed == 1 else "s", freed / _GB,
+                    f" {when}" if when else "")
+    return removed, freed
+
+
+def _remove_ours(folder: Path) -> tuple[int, int]:
+    removed, freed = 0, 0
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return 0, 0
+    suffixes = _suffixes()
+    for entry in entries:
+        if not entry.name.endswith(suffixes):
+            continue
+        try:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            size = entry.stat(follow_symlinks=False).st_size
+            os.unlink(entry.path)
+        except OSError:
+            logger.debug("Model Chain: could not remove a conversation cache from the RAM "
+                         "disk", exc_info=True)
+            continue
+        removed += 1
+        freed += size
+    return removed, freed
 
 
 _said: set = set()

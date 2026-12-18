@@ -1408,6 +1408,10 @@ def pytest_configure(config):
         "markers",
         "llm_preload: @deepvision loads the language model ahead (mc_llm_sessions.preload), "
         "as shipped.")
+    config.addinivalue_line(
+        "markers",
+        "ram_disk_guard: a llama-server start given a RAM disk folder starts the process that "
+        "empties it when Forge ends (mc_ram_disk_guard.watch), as shipped.")
 
 
 @pytest.fixture
@@ -2622,6 +2626,30 @@ def _saves_made_at_once(request, monkeypatch):
 
     monkeypatch.setattr(mc_llm_slot_cache, "SAVE_SETTLE_SECONDS", 0.0)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_ram_disk_guard_started(request):
+    """A llama-server start given a RAM disk folder starts a process that empties it
+    when Forge ends (``mc_ram_disk_guard.watch``, since 2026-12-18). Here none is
+    started, so no test leaves a process behind watching the run;
+    ``tests/test_ram_disk_emptied.py`` asks for it, by the mark ``ram_disk_guard``.
+
+    Put back by hand rather than through ``monkeypatch``: an autouse fixture that asks
+    for ``monkeypatch`` makes it before the fixtures after it, so a test's own patches
+    would be undone only after their teardowns had run (``os.scandir`` refused while
+    ``_nothing_written_to_the_host_data_directory`` reads the folders)."""
+    if request.node.get_closest_marker("ram_disk_guard"):
+        yield
+        return
+    import mc_ram_disk_guard
+
+    real = mc_ram_disk_guard.watch
+    mc_ram_disk_guard.watch = lambda *args, **kwargs: False
+    try:
+        yield
+    finally:
+        mc_ram_disk_guard.watch = real
 
 
 @pytest.fixture(autouse=True)

@@ -4536,6 +4536,15 @@ def _on_script_unloaded():
         mc_llm_runtime.shutdown()
     except Exception:
         errors.report("Model Chain: failed to stop the LLM runtime", exc_info=True)
+    # Nothing writes to the RAM disk now: what it holds of the conversations goes,
+    # so a reload holds no memory for them (docs/07 §86).
+    try:
+        import mc_llm_reroll_backup
+
+        mc_llm_reroll_backup.forget()
+        mc_llm_slot_cache.empty_ram_disk("as the page was reloaded")
+    except Exception:
+        errors.report("Model Chain: failed to empty the RAM disk", exc_info=True)
     mc_broker.clear()
     # The LoRA details' background jobs -- a Civitai fetch, image downloads, a
     # hash run -- cancelled, and the hash cache they fill written out, so a
@@ -4596,6 +4605,14 @@ def _recover_llm_models_now() -> None:
     except Exception:
         logger.warning("Model Chain: the conversation caches earlier builds kept on a drive "
                        "could not be removed", exc_info=True)
+    # And what a Forge before this one left on the RAM disk -- one that was killed,
+    # whose guard could not run -- goes before anything is loaded (docs/07 §86).
+    try:
+        import mc_llm_slot_cache
+
+        mc_llm_slot_cache.empty_ram_disk("left from before this start")
+    except Exception:
+        logger.warning("Model Chain: the RAM disk could not be emptied", exc_info=True)
 
 
 def _on_cfg_denoiser(_params) -> None:

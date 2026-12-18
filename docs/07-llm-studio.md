@@ -9224,3 +9224,83 @@ as any traceback on that console does.
 Tests: `tests/test_startup_stall.py`; `tests/conftest.py`'s
 `_no_stall_report_left_armed`, which cancels the report the import of
 `scripts/model_chain.py` sets, after every test.
+
+
+## 86. The RAM disk emptied whenever Forge ends, starts or reloads (18 December 2026)
+
+The user, after §85: "Can we ensure that we empty our memory from RAM disk when [Forge
+is] restarted or killed? I don't want it to be held if we have to do a restart for any
+reason." Until now a WebUI restart kept the saved caches, by design (§30, §82): the
+first reply after it read the file back. On a RAM disk that file is memory, and a Forge
+that does not come back, or comes back with another model, leaves it held until the
+computer restarts. Since this round nothing of ours outlives the Forge that wrote it.
+
+### 86.1 What is removed, and where
+
+`mc_llm_slot_cache.empty_ram_disk(when)` removes the files directly in the RAM disk
+folder (`folder_setting()`) whose names end in `_suffixes()` -- `.slot` and
+`mc_llm_reroll_backup.SUFFIX`, `.reroll` -- and answers `(files, bytes)`. It runs
+whether caches are on or off: a folder chosen once is emptied for as long as it is
+chosen. It never touches a folder `folder_refusal` refuses -- a real drive, a RAM disk
+not there, one that did not answer -- and lists and removes through `_within` at
+`DRIVE_CHECK_SECONDS`, so a stalled RAM disk costs a start 10 s at most and its files go
+at the next. The log line counts files and gigabytes and names no folder. Never raises.
+
+It runs:
+
+- **At every start**, in `model_chain._recover_llm_models_now` after the sweep of
+  §82.4, before any model is loaded (`"left from before this start"`), inside §85.2's
+  20 s.
+- **At Reload UI**, in `_on_script_unloaded`, after `mc_llm_runtime.shutdown()` has
+  stopped llama-server, so no server is writing; `mc_llm_reroll_backup.forget()` lets go
+  of the backups it held first, since their files are about to go.
+
+### 86.2 A process that waits for Forge to end
+
+A killed process runs no `atexit`, no signal handler and no `finally`, so the emptying
+at the end is another process's: `mc_ram_disk_guard.py`, Python's own library alone
+(`-I -S`; it imports nothing of the extension's). `launch_flags` asks for one
+(`_guard`, then `mc_ram_disk_guard.watch(folder, suffixes)`) the first time it gives a
+llama-server the folder; one a folder, started again only if the last one has ended.
+`watch` logs once a session and never raises; a guard that cannot start leaves the
+folder to the next start.
+
+The guard (`main`):
+
+1. **Waits for Forge's process** (`wait_for(parent)`). Windows: `OpenProcess(SYNCHRONIZE)`
+   and `WaitForSingleObject(INFINITE)`; `ERROR_INVALID_PARAMETER` (87) from
+   `OpenProcess` means the process is already gone. Any other refusal, or a handle it
+   cannot get, removes nothing. Linux: once a second, whether `os.getppid()` is still
+   Forge's process -- once Forge ends the guard is handed to another parent.
+2. **Empties the folder** (`empty`): only files directly in it whose names end in the
+   suffixes it was given, and only those last written no later than
+   `LATER_SECONDS` (10 s) after Forge ended, so a file a new Forge has already written
+   is never touched. A file still held open -- a llama-server Windows is ending with
+   Forge's job (`mc_llm_runtime._die_with_us`) -- is tried again every half second for
+   `EMPTY_SECONDS` (30 s).
+3. Ends. It writes nothing anywhere else and logs nothing.
+
+It is started on its own, so that what ends Forge does not end it (`_options`):
+Windows `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB`,
+standard handles on `DEVNULL` and none inherited; a job Forge was started in that
+refuses the breakaway is retried without it (`_spawn`). Closing Forge's console ends
+every process attached to it, and the guard is attached to none. Linux:
+`start_new_session=True`.
+
+### 86.3 What it does not cover
+
+A guard ended together with Forge -- a launcher whose job ends every process its
+children start and refuses a breakaway, or a Linux kill of the whole process tree --
+removes nothing; the next start does. A power loss or a crash of Windows takes the RAM
+disk with it. And the files are only this extension's: a RAM disk's other files, and
+the RAM disk itself, are AIM's or the user's.
+
+What it costs: the first reply of each conversation after Forge starts again reads the
+conversation whole, as after a reboot of the computer. Within one Forge session a
+saved cache is read back as before -- after an Unload, a change of device, WanGP's
+Shared mode (§80), a server ended by the watchdog (§84) or a move to system RAM.
+
+Tests: `tests/test_ram_disk_emptied.py`, among them a real Forge stand-in killed on
+Linux whose files are gone within seconds while a file not ours stays;
+`tests/conftest.py`'s `_no_ram_disk_guard_started`, which keeps every other test from
+starting a guard (a test that wants one is marked `ram_disk_guard`).
