@@ -2956,6 +2956,10 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
 
         named_macro = _layout_macro(operation, plan) if wanted["tool"] == deep.LAYOUT else ""
         more = {} if spatial is None else {"spatial": spatial}
+        if spatial is not None:
+            # The model loaded while pose and depth are read, not after (2026-12-18).
+            threading.Thread(target=sessions.preload, args=(True, bool(request.needs_video)),
+                             name="model-chain-llm-preload", daemon=True).start()
         messages, record = deep.rounds(wire, choices, wanted["tool"], ask, status=status,
                                        left=deep.budget(), stopped=lambda: _stopping(operation)
                                        or time.monotonic() >= deadline,

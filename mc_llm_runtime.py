@@ -5483,6 +5483,10 @@ def _end_process(process) -> None:
                      exc_info=True)
 
 
+STUCK_EXIT_SECONDS = 10.0
+"""How long a llama-server that stopped answering is given to exit once ended
+(:meth:`Runtime.end_stuck`) before it is killed."""
+
 START_ATTEMPTS = 3
 """How many placements to try before giving up on a start.
 
@@ -7368,6 +7372,42 @@ class Runtime:
                 return False
             self._stop_locked(reason)
             return True
+
+    def end_stuck(self, sentence: str) -> bool:
+        """End the running server because it stopped answering (:mod:`mc_llm_watchdog`),
+        and say whether there was one.
+
+        The child is ended first, without the lock: whoever holds the lock may be waiting
+        on that same server -- a stop making its waiting saves -- and lets go once every
+        request to it has failed. Then it is stopped as any stop is, with no save made: a
+        server that does not answer writes nothing, and the saves still settling are
+        dropped rather than sent to whatever starts next on its port."""
+        process = self._process
+        if process is None:
+            return False
+        _end_process(process)
+        child = getattr(process, "process", None)
+        if child is not None:
+            try:
+                child.wait(timeout=STUCK_EXIT_SECONDS)
+            except Exception:
+                try:
+                    child.kill()
+                except Exception:
+                    logger.debug("Model Chain: could not kill a llama-server that stopped "
+                                 "answering", exc_info=True)
+        with self._lock:
+            if self._process is not process:
+                return True
+            drop = getattr(getattr(self, "_saved_caches", None), "drop_waiting", None)
+            if callable(drop):
+                try:
+                    drop()
+                except Exception:
+                    logger.debug("Model Chain: could not drop the waiting saves",
+                                 exc_info=True)
+            self._stop_locked("it stopped answering")
+        return True
 
     def warm_client(self, needs_vision: bool = False, needs_video: bool = False):
         """A client for the server already up from the settings in force, or None.

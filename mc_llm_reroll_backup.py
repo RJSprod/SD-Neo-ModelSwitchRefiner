@@ -46,6 +46,19 @@ re-rolls, or Re-roll prompt pressed again, saves once and puts back after each.
 A message, a reply or a cache update in between makes it stale, and the next
 re-roll saves afresh.
 
+**One write at a time, and never the same bytes twice.** 2026-12-18, from the user's
+logs: a re-roll pass that had waited for the cache update started the moment it ended,
+and its backup and the cache update's own save -- the same two gigabytes of the same
+slot -- were asked of llama-server within a fraction of a second. The server never
+answered again, and the re-roll held the card until it was stopped by hand. So a save
+the conversation's last request left waiting is made at once and its file is the
+backup (:meth:`mc_llm_slot_cache.Server.take_waiting`, ``saved_file``); a save already
+being made is waited for and used the same way; a backup that has to be written is
+written under the same lock as every save; and a server that does not answer the
+question of how long the slot is, or a drive that does not say how much room it has,
+gets nothing written to it -- the re-roll goes on without a backup and the
+conversation is read again after it, as before.
+
 **Nothing is ever wrong because of it.** llama-server keeps a slot's tokens with
 its state, and resumes a prompt only as far as its tokens match; a backup that
 does not hold what the next prompt has is a slower start, never a wrong word.
@@ -80,9 +93,10 @@ class _Backup:
     """One conversation's slot, kept: whose server, which slot, the turn of the
     conversation's own request it holds (``Server.note``), and its file."""
 
-    __slots__ = ("server", "slot", "turn", "path", "size", "tokens", "made")
+    __slots__ = ("server", "slot", "turn", "path", "size", "tokens", "made", "owned")
 
-    def __init__(self, server, slot: int, turn: int, path: Path, size: int, tokens: int):
+    def __init__(self, server, slot: int, turn: int, path: Path, size: int, tokens: int,
+                 owned: bool = True):
         self.server = server
         self.slot = int(slot)
         self.turn = int(turn)
@@ -90,6 +104,9 @@ class _Backup:
         self.size = int(size)
         self.tokens = int(tokens)
         self.made = time.monotonic()
+        self.owned = bool(owned)
+        """False when the file is the conversation's saved cache, which the saves own:
+        it is never removed here and does not count as a backup's room."""
 
 
 _guard = threading.Lock()
@@ -104,14 +121,17 @@ def _conversation_id(conversation) -> str:
 
 
 def held_bytes() -> int:
+    """What the backups' own files take of the RAM disk; a saved cache used as one is
+    the saves' and counted there."""
     with _guard:
-        return sum(backup.size for backup in _held.values())
+        return sum(backup.size for backup in _held.values() if backup.owned)
 
 
 def held() -> dict:
     """How many conversations are held and what they weigh, for a status line."""
     with _guard:
-        return {"conversations": len(_held), "bytes": sum(b.size for b in _held.values())}
+        return {"conversations": len(_held),
+                "bytes": sum(b.size for b in _held.values() if b.owned)}
 
 
 def _current(server, conversation) -> "_Backup | None":
@@ -129,7 +149,7 @@ def _current(server, conversation) -> "_Backup | None":
         else:
             _held.move_to_end(name)
             return backup
-    _remove(stale.path)
+    _let_go_of_file(stale)
     return None
 
 
@@ -148,10 +168,73 @@ def keep(server, conversation) -> int | None:
     if found is None:
         return None
     slot, turn = found
+    # The save the conversation's last request left settling holds the very state the
+    # backup would: made now, and its file is the backup.
+    take = getattr(server, "take_waiting", None)
+    if callable(take) and take(conversation, slot, turn):
+        try:
+            server.save(conversation, slot)
+        except Exception:
+            logger.debug("Model Chain: a waiting save could not be made before a re-roll",
+                         exc_info=True)
+    saving = getattr(server, "_saving", None)
+    with (saving if saving is not None else _NoLock()):
+        # Whatever was being saved has been, and nothing is written beside this.
+        if server.clean_slot(conversation) != found:
+            return None
+        reused = _saved_file(server, conversation, slot, turn)
+        if reused is not None:
+            return _held_as(server, conversation, slot, turn, reused)
+        return _written(server, conversation, slot, turn)
+
+
+class _NoLock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _saved_file(server, conversation, slot: int, turn: int) -> Path | None:
+    finder = getattr(server, "saved_file", None)
+    if not callable(finder):
+        return None
+    try:
+        return finder(conversation, slot, turn)
+    except Exception:
+        return None
+
+
+def _held_as(server, conversation, slot: int, turn: int, path: Path) -> int:
+    """The conversation's saved cache, which holds the slot as it stands, kept as its
+    backup: nothing more is written."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    with _guard:
+        _held[_conversation_id(conversation)] = _Backup(server, slot, turn, path, size, 0,
+                                                        owned=False)
+    logger.info("Model Chain: kept this conversation's cache through the re-roll — its saved "
+                "cache on the RAM disk holds it as it stands, so nothing more was written")
+    return slot
+
+
+def _written(server, conversation, slot: int, turn: int) -> int | None:
+    """The slot written to a backup file of its own, under the saves' lock."""
     import mc_llm_slot_cache
 
     budget = mc_llm_slot_cache.budget_bytes()
-    expected = server._expected(slot)
+    try:
+        expected = server._expected(slot, strict=True)
+    except TypeError:  # a server from before ``strict``
+        expected = server._expected(slot)
+    except mc_llm_slot_cache.NotAnswering:
+        logger.info("Model Chain: llama-server did not answer in %.0f s, so nothing was kept "
+                    "through the re-roll; the conversation is read again after it",
+                    mc_llm_slot_cache.SLOTS_TIMEOUT)
+        return None
     if expected and expected > budget:
         logger.info("Model Chain: this conversation's cache (about %.1f GB) is more than the "
                     "RAM disk space given to conversation caches (%.1f GB), so it is read "
@@ -192,9 +275,11 @@ def put_back(server, conversation) -> bool:
     import mc_llm_slot_cache
 
     began = time.monotonic()
+    saving = getattr(server, "_saving", None)
     try:
-        answer = server._post(f"/slots/{backup.slot}?action=restore",
-                              {"filename": backup.path.name}, RESTORE_TIMEOUT)
+        with (saving if saving is not None else _NoLock()):
+            answer = server._post(f"/slots/{backup.slot}?action=restore",
+                                  {"filename": backup.path.name}, RESTORE_TIMEOUT)
     except Exception as exc:
         logger.info("Model Chain: could not give this conversation's cache back after the "
                     "re-roll (%s); it is read again instead", mc_llm_slot_cache._reason(exc))
@@ -218,7 +303,7 @@ def forget(conversation=None) -> None:
             found = _held.pop(_conversation_id(conversation), None)
             gone = [found] if found is not None else []
     for backup in gone:
-        _remove(backup.path)
+        _let_go_of_file(backup)
 
 
 def let_go(server) -> None:
@@ -228,7 +313,7 @@ def let_go(server) -> None:
         names = [name for name, backup in _held.items() if backup.server is server]
         gone = [_held.pop(name) for name in names]
     for backup in gone:
-        _remove(backup.path)
+        _let_go_of_file(backup)
 
 
 def reset() -> None:
@@ -243,10 +328,11 @@ def _make_room(needed: int, budget: int) -> None:
     space given to the caches."""
     gone = []
     with _guard:
-        while _held and sum(b.size for b in _held.values()) + int(needed or 0) > budget:
+        while _held and (sum(b.size for b in _held.values() if b.owned) + int(needed or 0)
+                         > budget):
             gone.append(_held.popitem(last=False)[1])
     for backup in gone:
-        _remove(backup.path)
+        _let_go_of_file(backup)
 
 
 def _disk_room(server, expected: int) -> bool:
@@ -254,7 +340,13 @@ def _disk_room(server, expected: int) -> bool:
     saved caches' rule)."""
     import mc_llm_slot_cache
 
-    free = mc_llm_slot_cache.free_bytes(Path(server.folder))
+    try:
+        free = mc_llm_slot_cache.free_bytes(Path(server.folder))
+    except mc_llm_slot_cache.DriveStalled:
+        logger.info("Model Chain: the RAM disk did not say how much room it has in %.0f s, "
+                    "so nothing was kept through the re-roll; the conversation is read "
+                    "again after it", mc_llm_slot_cache.DRIVE_TIMEOUT)
+        return False
     if free is None or free - int(expected or 0) >= mc_llm_slot_cache.FREE_LEFT_BYTES:
         return True
     logger.info("Model Chain: the RAM disk has %.1f GB free, too little to keep this "
@@ -265,6 +357,12 @@ def _disk_room(server, expected: int) -> bool:
 
 def _file_name(server, conversation) -> str:
     return f"{_conversation_id(conversation)}-{server.identity}{SUFFIX}"
+
+
+def _let_go_of_file(backup: _Backup) -> None:
+    """A backup's own file removed; a saved cache used as one is left to the saves."""
+    if backup.owned:
+        _remove(backup.path)
 
 
 def _remove(path: Path) -> None:

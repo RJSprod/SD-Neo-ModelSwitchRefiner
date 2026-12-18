@@ -497,12 +497,46 @@ def test_simcc_decodes_into_the_picture_and_the_flip_mirrors_back():
 
 @pytest.mark.parametrize("size, short, expected", [((1024, 768), 518, (686, 518)),
                                                    ((768, 1024), 518, (518, 686)),
-                                                   ((300, 200), 518, (518, 350)),
+                                                   ((1024, 1024), 518, (518, 518)),
+                                                   ((1024, 1536), 518, (518, 784)),
+                                                   ((300, 200), 518, (784, 518)),
+                                                   ((1920, 1080), 518, (924, 518)),
+                                                   ((2048, 800), 518, (1204, 518)),
                                                    ((1920, 1080), 770, (1372, 770))])
-def test_the_depth_input_is_the_processors_size(size, short, expected):
+def test_the_depth_input_is_the_nearest_fixed_shape(size, short, expected):
     width, height = worker.depth_shape(*size, short)
     assert (width, height) == expected
     assert width % 14 == 0 and height % 14 == 0
+    assert (width, height) in worker.depth_shapes(short)
+
+
+def test_there_are_nine_depth_shapes_a_size_each_compiled_once():
+    """2026-12-18: every new shape of picture was a model of its own to compile for the
+    Arc, 30 to 50 seconds each on the user's machine."""
+    shapes = worker.depth_shapes(518)
+    assert len(set(shapes)) == 9
+    seen = {worker.depth_shape(width, height)
+            for width in range(256, 2049, 64) for height in range(256, 2049, 64)}
+    assert seen <= set(shapes)
+    assert worker.shape_label((784, 518)) == "3:2"
+
+
+def test_a_picture_sits_in_its_shape_with_its_edges_carried_out_and_comes_back_cut():
+    rgb = numpy.zeros((100, 300, 3), numpy.uint8)   # 3:1, nearest 21:9
+    rgb[:, :150] = 255
+    tensor, box = worker.depth_input(rgb, 518)
+    assert tensor.shape == (1, 3, 518, 1204)
+    left, top, fitted_w, fitted_h = box
+    assert (fitted_w, left) == (1204, 0) and fitted_h < 518 and top > 0
+    # The rows over and under the picture repeat its first and last row.
+    assert numpy.allclose(tensor[0, :, 0, :], tensor[0, :, top, :])
+    assert numpy.allclose(tensor[0, :, -1, :], tensor[0, :, top + fitted_h - 1, :])
+    raw = numpy.zeros((518, 1204), numpy.float32)
+    raw[top:top + fitted_h, left:left + fitted_w] = 1.0
+    cut = worker.depth_cropped(raw[None], (1204, 518), box)
+    assert cut.shape == (fitted_h, fitted_w) and float(cut.min()) == 1.0
+    half = worker.depth_cropped(numpy.ones((259, 602), numpy.float32), (1204, 518), box)
+    assert half.shape == (round((top + fitted_h) / 2) - round(top / 2), 602)
 
 
 def test_depth_is_normalized_nearest_one_with_nan_kept():
@@ -526,17 +560,28 @@ def test_the_arcs_check_against_the_cpu():
 
 
 class _Engine(worker.Engine):
-    """The engine's placement without OpenVINO: two jobs whose answers are given."""
+    """The engine's placement without OpenVINO: two jobs whose answers are given, the
+    Arc's models compiled already unless ``ready`` says otherwise."""
 
-    def __init__(self, gpu="GPU", answers=None, broken=False):
+    def __init__(self, gpu="GPU", answers=None, broken=False, ready=True, checks=""):
+        self._fresh()
         self.gpu = gpu
-        self.placed = {job: {"state": "unchecked", "reason": ""} for job in worker.JOBS}
-        self.said = set()
-        self.compiled = {}
-        self.depth_order = []
+        self.gpu_name = "Intel(R) Arc(TM) Graphics" if gpu else ""
+        self.openvino = "2026.5.1"
+        self.paths = {"detector": "", "pose": "", "depth": ""}
+        self.checks_path = checks
         self.answers = answers or {}
         self.broken = broken
+        self.ready = ready
         self.ran = []
+        self.later = []
+        self._recall()
+
+    def _ready(self, job, shape=None):
+        return self.ready
+
+    def _compile_later(self, job, shape=None):
+        self.later.append((job, shape))
 
     def pose(self, rgb, device, settings):
         self.ran.append(device)
@@ -561,6 +606,7 @@ def test_a_job_that_disagrees_or_breaks_on_the_arc_stays_on_the_cpu():
                              "CPU": [{"points": [[100.0, 100.0, 0.9]] * 17}]})
     answer, device, note = wrong.run("pose", rgb, "GPU", {})
     assert device == "CPU" and "did not match" in note
+    assert "grid units from the CPU's" in note
     assert wrong.run("pose", rgb, "GPU", {})[1] == "CPU"
     broken = _Engine(broken=True)
     assert broken.run("pose", rgb, "GPU", {})[1] == "CPU"
@@ -578,6 +624,135 @@ def test_no_arc_or_the_cpu_wanted_means_the_cpu():
     rgb = numpy.zeros((10, 10, 3), numpy.uint8)
     assert _Engine(gpu="").run("pose", rgb, "GPU", {})[1] == "CPU"
     assert _Engine().run("pose", rgb, "CPU", {})[1] == "CPU"
+
+
+class TestTheCpuAnswersWhileTheArcCompiles:
+    """2026-12-18: the first ``@deepvision`` waited 48 s for depth to compile for the
+    Arc, and a picture of a new shape 31 s more."""
+
+    def test_a_job_not_compiled_for_the_arc_yet_is_answered_by_the_cpu(self):
+        person = [{"points": [[100.0, 100.0, 0.9]] * 17}]
+        engine = _Engine(answers={"GPU": person, "CPU": person}, ready=False)
+        rgb = numpy.zeros((10, 10, 3), numpy.uint8)
+
+        answer, device, note = engine.run("pose", rgb, "GPU", {})
+
+        assert (device, note) == ("CPU", "") and answer == person
+        assert engine.ran == ["CPU"]
+        assert engine.later == [("pose", None)]
+        assert engine.placed["pose"]["state"] == "unchecked"
+
+    def test_a_model_that_did_not_compile_puts_the_job_on_the_cpu(self):
+        engine = _Engine(ready=False)
+        engine.failed[("detector", None)] = "RuntimeError"
+        rgb = numpy.zeros((10, 10, 3), numpy.uint8)
+
+        answer, device, note = engine.run("pose", rgb, "GPU", {})
+
+        assert device == "CPU" and "did not compile" in note
+        assert engine.placed["pose"]["state"] == "refused"
+
+    def test_the_compiling_thread_compiles_each_model_once_on_the_arc(self, monkeypatch):
+        import threading
+
+        engine = _Engine()
+        compiled, done = [], threading.Event()
+
+        def compile_(name, device, shape=None):
+            compiled.append((name, device, shape))
+            engine.compiled[(name, device, shape)] = object()
+            if len(compiled) == 2:
+                done.set()
+
+        monkeypatch.setattr(engine, "_compile", compile_)
+        worker.Engine._compile_later(engine, "pose")
+        worker.Engine._compile_later(engine, "pose")
+        assert done.wait(5)
+        time = __import__("time")
+        time.sleep(0.05)
+        assert compiled == [("detector", "GPU", None), ("pose", "GPU", None)]
+        assert worker.Engine._ready(engine, "pose")
+        worker.Engine._compile_later(engine, "pose")
+        time.sleep(0.05)
+        assert len(compiled) == 2
+
+
+class TestWhatTheArcsCheckFoundIsKept:
+    def test_a_job_that_did_not_match_goes_to_the_cpu_next_session(self, tmp_path):
+        checks = str(tmp_path / worker.CHECKS_FILE)
+        rgb = numpy.zeros((10, 10, 3), numpy.uint8)
+        wrong = _Engine(answers={"GPU": [{"points": [[300.0, 100.0, 0.9]] * 17}],
+                                 "CPU": [{"points": [[100.0, 100.0, 0.9]] * 17}]},
+                        checks=checks)
+        wrong.run("pose", rgb, "GPU", {})
+
+        later = _Engine(answers={"GPU": [], "CPU": []}, checks=checks)
+
+        assert later.placed["pose"]["state"] == "refused"
+        assert later.run("pose", rgb, "GPU", {})[1] == "CPU" and later.ran == ["CPU"]
+        assert later.placed["depth"]["state"] == "unchecked"
+
+    def test_a_job_that_matched_is_not_checked_again(self, tmp_path):
+        checks = str(tmp_path / worker.CHECKS_FILE)
+        person = [{"points": [[100.0, 100.0, 0.9]] * 17}]
+        rgb = numpy.zeros((10, 10, 3), numpy.uint8)
+        _Engine(answers={"GPU": person, "CPU": person}, checks=checks).run(
+            "pose", rgb, "GPU", {})
+
+        later = _Engine(answers={"GPU": person, "CPU": person}, checks=checks)
+        assert later.run("pose", rgb, "GPU", {})[1] == "GPU"
+        assert later.ran == ["GPU"]
+
+    def test_a_failed_compile_is_this_sessions_alone(self, tmp_path):
+        checks = str(tmp_path / worker.CHECKS_FILE)
+        rgb = numpy.zeros((10, 10, 3), numpy.uint8)
+        _Engine(broken=True, checks=checks).run("pose", rgb, "GPU", {})
+
+        assert _Engine(checks=checks).placed["pose"]["state"] == "unchecked"
+
+    def test_another_gpu_or_openvino_is_checked_afresh(self, tmp_path):
+        checks = str(tmp_path / worker.CHECKS_FILE)
+        rgb = numpy.zeros((10, 10, 3), numpy.uint8)
+        _Engine(answers={"GPU": [{"points": [[300.0, 100.0, 0.9]] * 17}],
+                         "CPU": [{"points": [[100.0, 100.0, 0.9]] * 17}]},
+                checks=checks).run("pose", rgb, "GPU", {})
+
+        other = _Engine.__new__(_Engine)
+        other._fresh()
+        other.gpu, other.gpu_name, other.openvino = "GPU.1", "Another GPU", "2026.5.1"
+        other.paths = {"detector": "", "pose": "", "depth": ""}
+        other.checks_path = checks
+        other._recall()
+        assert other.placed["pose"]["state"] == "unchecked"
+
+    def test_the_depth_shapes_last_used_are_warmed_first(self, tmp_path):
+        checks = str(tmp_path / worker.CHECKS_FILE)
+        engine = _Engine(checks=checks)
+        engine._used(518, (784, 518))
+        engine._used(518, (518, 518))
+
+        later = _Engine(checks=checks)
+        later.warm()
+        assert later.later == [("pose", None), ("depth", (518, 518)),
+                               ("depth", (784, 518))]
+
+
+class _Core:
+    def __init__(self, names):
+        self.names = names
+        self.available_devices = ["CPU", *names, "NPU"]
+
+    def get_property(self, device, key):
+        return self.names[device]
+
+
+def test_the_arc_is_picked_by_its_own_name():
+    assert worker.pick_gpu(_Core({"GPU.0": "NVIDIA GeForce RTX 5090",
+                                  "GPU.1": "Intel(R) UHD Graphics",
+                                  "GPU.2": "Intel(R) Arc(TM) Graphics"})) == \
+        ("GPU.2", "Intel(R) Arc(TM) Graphics")
+    assert worker.pick_gpu(_Core({"GPU": "Intel(R) Arc(TM) B580 Graphics"}))[0] == "GPU"
+    assert worker.pick_gpu(_Core({})) == ("", "")
 
 
 # --------------------------------------------------------------------- live --

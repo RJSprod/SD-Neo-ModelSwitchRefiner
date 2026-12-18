@@ -803,9 +803,12 @@ def ensure_started() -> dict:
             globals()["_handshake"] = None
             raise
         _install_hooks()
-        logger.info("Model Chain: %s's worker is running — OpenVINO %s, devices %s, pid %s",
+        gpu = str(_handshake.get("gpu") or "")
+        logger.info("Model Chain: %s's worker is running — OpenVINO %s, devices %s, %s, pid %s",
                     LABEL, _handshake.get("openvino"),
-                    ", ".join(_handshake.get("devices") or ()) or "none", started.pid)
+                    ", ".join(_handshake.get("devices") or ()) or "none",
+                    (f"the Arc is {gpu} ({_handshake.get('gpu_name') or 'no name given'})"
+                     if gpu else "no Intel GPU"), started.pid)
         return dict(_handshake)
 
 
@@ -877,10 +880,13 @@ def _die_with_us(started) -> None:
 
 
 def _handshake_with() -> dict:
+    # ``warm``: where the jobs are wanted now -- on the Arc, the worker begins compiling
+    # there what the last session used, while nothing waits for it.
     reply, _payload = _request({"op": "start", "parent_pid": os.getpid(),
                                 "models": {name: str(path)
                                            for name, path in model_paths().items()},
-                                "cache": str(cache_root())}, b"", START_TIMEOUT)
+                                "cache": str(cache_root()), "warm": wanted_device()},
+                               b"", START_TIMEOUT)
     protocol = _protocol()
     if int(reply.get("protocol_version") or 0) != protocol.PROTOCOL_VERSION:
         raise SpatialRuntimeError(f"{LABEL}'s worker speaks protocol "
