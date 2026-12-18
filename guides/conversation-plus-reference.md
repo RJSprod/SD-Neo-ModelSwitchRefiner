@@ -253,7 +253,7 @@ The same form is used for a new snapshot and for **Edit**.
 - **Made with**: after **Prompt** and its literals, the prompt the snapshot was taken with, to read and never to change: what WanGP's form held, or what the tab's Prompt box held without its LoRA tags, a wildcard in it as it was typed. A macro saved with `.new` from a picture's settings shows the picture's own prompt. It is folded to its first line; open it for the whole. **Retake snapshot** brings the new one, and `@NAME.update` leaves it. The hint says: "The prompt its snapshot was taken with. The model sees it only when you ask it to look at this macro or to edit it." A macro made with no prompt shows no **Made with**.
 - **Size**: tick **Set a size** to give a width and a height. The boxes take what the macro's generator takes: a Forge macro's tab's Width and Height sliders, a WanGP macro's 64 to 4096 in steps of 16 and one of the sizes WanGP offers for its model (see *Sizes*). A size the generator would not take is refused, with the nearest one it would. Unset, the macro runs at the snapshot's size. For Image edit, Reference to image and First frame to video, **Take the picture's shape, at this area** runs at the given picture's shape, with the width × height you set as its area, moved each run to the nearest size the generator takes.
 - **Sizes it may choose**: the macro's recommended sizes, each with a tick, a row an area (1 MP, 1.5 MP, 2 MP) or one of WanGP's groups (such as 720p). All are ticked at first. The line above them says how many are ticked, such as "27 of 27 recommended sizes ticked". A WanGP macro whose sizes WanGP has not said shows "None: a call cannot change its size." The hint ends with what the generator allows, such as "What Forge's sliders take: 64 to 4096 a side, in steps of 64."
-- **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out. Up to 12. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
+- **LoRAs**: one row per LoRA: its name as its tag writes it, and its strength. **Add a LoRA** adds a row, **Remove** takes one out, as many as you like. A Forge LoRA's weight is from -10 to 10, in steps of 0.05. A WanGP LoRA takes one strength or a schedule (see *LoRA schedules*).
 - **Settings**: every setting the snapshot holds, as PNG Info (or WanGP's Load Settings) would show it, each with a tick. The line above says how many are kept and which the model may change, such as "12 settings kept · the model may change none of them". **Show them** opens the list. The Settings page's settings still at their defaults are folded under "N more at the Settings page's defaults". The model and the VAE/TE have no tick: "The macro's own: it never changes". The seed reads "a new one each run", or the seed the macro keeps, with "(fixed)" after it. A value `@NAME.update` saved is shown with "(saved)" after it. **Retake snapshot** is here, in **Edit**.
 - **How to prompt it**: the guide, up to 6,000 characters. It is sent to the model only with a request that uses this macro. The guide is this macro's own: no other macro sees it.
 - Every model and kind has a system guide, which never changes. New image, Image edit and Reference to image each have their own. You can also save your own default for a model and kind. A new macro copies your default when you have one, else the system's, once, when it is made. While you make it, its guide follows **Makes** until you edit the guide by hand.
@@ -464,7 +464,7 @@ Press it once on a macro whose settings line says:
 | Fixed prompt | 24,000 characters |
 | Guide | 6,000 characters |
 | Each literal | 2,000 characters |
-| LoRAs in a macro | 12 |
+| LoRAs in a macro | No limit |
 | A LoRA's name | 200 characters |
 | A LoRA's strength | -10 to 10 |
 | A WanGP schedule | 400 characters |
@@ -498,11 +498,11 @@ WHERE is "Forge's sliders take" or "WanGP offers for this model". A size the mac
 
 > Only a macro given a picture can take its shape from it.
 
-> Each LoRA needs a name and a strength from -10 to 10, at most <N>.
+> Each LoRA needs a name and a strength from -10 to 10.
 
 That one is for a Forge macro. A WanGP macro's says:
 
-> Each LoRA needs a name and a strength from -10 to 10, at most <N> -- one number, or a schedule: 1;0.5 a strength per phase, 1,0.8,0.6 per step.
+> Each LoRA needs a name and a strength from -10 to 10 -- one number, or a schedule: 1;0.5 a strength per phase, 1,0.8,0.6 per step.
 
 > Literals are for Forge's macros: WanGP is given its prompt as it is.
 
@@ -1334,7 +1334,7 @@ WORD is the name as written, such as `@image.3`; KIND is image or video, and THI
 - The name is the file's name with its extension. Its name without the extension, its alias, or the start of a name only one LoRA has also work. Case is ignored, and a folder in front is ignored.
 - A name with a space goes in quotes before its extension: `@forge.lora."photo real".safetensors`.
 - The strength is from -10 to 10: `@0.8`, `@-0.5`, or with spaces, `@forge.lora.detail.safetensors @ 0.8`. Without one, the LoRA's card's Preferred weight is used, else 0.5.
-- A message adds up to 12 LoRAs.
+- A message adds as many LoRAs as it names.
 - `@forge.lora.` lists the LoRAs the macro it goes to can load, with their pictures, folders, the model each is for, and the strength it is added at. The macro is the one Send gives the LoRA (below): one the message names -- a macro of an object it names among them, as Send would make it -- else the pinned Forge macro, else the last Forge macro this thread ran. The list is asked for again when the macros or objects the message names change, never while a LoRA's name or its strength is typed. Typing more narrows it, as the extra networks' search does. The list shows up to 24 at a time.
 - Where the LoRA has no Forge macro to go to, the list says so in the words Send refuses with, and offers nothing.
 
@@ -1360,8 +1360,6 @@ WORD is the name as written, such as `@image.3`; KIND is image or video, and THI
 > <FILE>: a LoRA's strength is from <MIN> to <MAX>.
 
 MIN is -10 and MAX is 10.
-
-> A message adds at most <N> LoRAs.
 
 > <FILE> cannot go to @<NAME>, which makes its pictures with <FAMILY>: <WHY>.
 
@@ -1399,10 +1397,6 @@ WHY says how it was told, such as "its card's Preset is krea", "it is not in the
 > @<NAME> has not run in this conversation and has no LoRAs from it, so there is nothing to save.
 
 The same for a WanGP macro ends "has not run in this conversation, so there is nothing to save."
-
-> @<NAME>'s last run used <N> LoRAs, and a macro keeps at most <MOST>.
-
-> @<NAME> would keep <N> LoRAs, and a macro keeps at most <MOST>.
 
 > @<NAME> is a macro of a file's settings, for this conversation alone: it cannot be saved into. @<NAME>.new saves it as a new macro.
 

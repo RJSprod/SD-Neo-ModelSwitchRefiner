@@ -318,23 +318,23 @@ class TestSavingAMacroAsANewOne:
         assert macros.get("krea.real")["loras"] == [{"name": "realism", "weight": 0.6}]
         assert macros.get("moss.plain")["loras"] == []
 
-    def test_more_loras_than_a_macro_keeps_after_a_run_too(self, key, networks):
-        twelve = [{"name": f"l{n}", "weight": 1.0} for n in range(macros.MAX_LORAS)]
+    # 2026-12-18: "macro should support whatever i set. No limit!" -- what twelve
+    # LoRAs were refused for until then is saved whole.
+    def test_more_than_twelve_loras_are_kept_after_a_run_too(self, key, networks):
+        twelve = [{"name": f"l{n}", "weight": 1.0} for n in range(12)]
         record = macro("krea.photo", loras=twelve)
-        said = refused(key, "@krea.photo.new.krea.full @forge.lora.realism.safetensors",
-                       networks=networks, last_run=lambda macro_id: {"loras": twelve})
-        assert str(said) == (f"@krea.photo would keep {macros.MAX_LORAS + 1} LoRAs, and a macro "
-                             f"keeps at most {macros.MAX_LORAS}.")
+        saved(key, "@krea.photo.new.krea.full @forge.lora.realism.safetensors",
+              networks=networks, last_run=lambda macro_id: {"loras": twelve})
+        assert len(macros.get("krea.full")["loras"]) == 13
         assert macros.get("krea.photo") == record
 
-    def test_more_loras_than_a_macro_keeps(self, key, networks):
+    def test_more_than_twelve_loras_are_kept(self, key, networks):
         record = macro("krea.photo", loras=[{"name": f"l{n}", "weight": 1.0}
-                                            for n in range(macros.MAX_LORAS)])
-        said = refused(key, "@krea.photo.new.krea.full @forge.lora.realism.safetensors",
-                       networks=networks)
-        assert str(said) == (f"@krea.photo would keep {macros.MAX_LORAS + 1} LoRAs, and a macro "
-                             f"keeps at most {macros.MAX_LORAS}.")
-        assert macros.get("krea.full") is None and macros.get("krea.photo") == record
+                                            for n in range(12)])
+        saved(key, "@krea.photo.new.krea.full @forge.lora.realism.safetensors",
+              networks=networks)
+        assert len(macros.get("krea.full")["loras"]) == 13
+        assert macros.get("krea.photo") == record
 
 
 class TestWhatIsRefused:

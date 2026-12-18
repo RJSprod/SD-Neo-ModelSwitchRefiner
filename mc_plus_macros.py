@@ -190,7 +190,6 @@ MAX_GUIDE = 6000
 MAX_FIXED = 24000
 """A fixed prompt, in characters: a call's own (``mc_plus.MAX_PROMPT``) since 2026-12-12,
 6,000 until then ("creating very long prompts")."""
-MAX_LORAS = 12
 LITERAL_SIDES = ("positive", "negative")
 MAX_LITERAL = 2000
 MAX_LORA_NAME = 200
@@ -433,7 +432,7 @@ def _clean_loras(raw, schedules: bool = False) -> list:
     number; one whose token cannot be read is left out, as one whose weight cannot be.
     Forge's LoRAs take one weight: Forge has no strength per step."""
     kept = []
-    for item in list(raw or [])[:MAX_LORAS]:
+    for item in list(raw or []):
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or "").strip()
@@ -472,7 +471,7 @@ def wangp_loras(settings) -> list:
     lines = [line.strip() for line in str(settings.get("loras_multipliers") or "").replace("\r", "").split("\n")]
     tokens = " ".join(line for line in lines if line and not line.startswith("#")).replace("|", " ").split()
     return [{"name": name[:MAX_LORA_NAME], "multiplier": tokens[index] if index < len(tokens) else "1"}
-            for index, name in enumerate(names[:MAX_LORAS])]
+            for index, name in enumerate(names)]
 
 
 def _snapshot_settings(record: dict) -> dict:
@@ -1063,7 +1062,7 @@ def temporary(*, target: str, family: str, kind: str, name: str, settings: dict,
     if _clean_size(size) is not None:
         changes["size"] = size
     if loras is not None:
-        changes["loras"] = list(loras)[:MAX_LORAS]
+        changes["loras"] = list(loras)
     if literals is not None:
         changes["literals"] = literals
     return _edited(record, {key: value for key, value in changes.items() if value is not None})
@@ -1172,10 +1171,12 @@ def _edited(record: dict, changes: dict) -> dict:
             raise Refused("LoRAs are a list.")
         schedules = changed["target"] == WANGP
         kept = _clean_loras(raw, schedules=schedules)
-        if len(kept) != len(raw[:MAX_LORAS]) or len(raw) > MAX_LORAS:
-            raise Refused(f"Each LoRA needs a name and a strength from -10 to 10, at most {MAX_LORAS}"
-                          + (" -- one number, or a schedule: 1;0.5 a strength per phase, "
-                             "1,0.8,0.6 per step." if schedules else "."))
+        # As many LoRAs as the user sets (2026-12-18: "macro should support whatever i
+        # set. No limit!"): 12 until then.
+        if len(kept) != len(raw):
+            raise Refused("Each LoRA needs a name and a strength from -10 to 10 -- one number, "
+                          "or a schedule: 1;0.5 a strength per phase, 1,0.8,0.6 per step."
+                          if schedules else "Each LoRA needs a name and a strength from -10 to 10.")
         # A weight with no token -- an older page's, a snapshot from before tokens -- is
         # its snapshot's schedule where it is that schedule's first number, as a read
         # takes it (_normalized), so what is saved is what is read back.

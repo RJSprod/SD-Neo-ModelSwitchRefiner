@@ -5443,7 +5443,7 @@ macro, else to the Forge macro the thread ran last. Refused at Send, kept in the
 LoRA Forge does not have, one the macro cannot load, judged as the list is (a Krea 2 LoRA
 for a MOSS-Image macro: by its card's Preset, the folders the macro's preset shows, its
 metadata, LoRA Details' library, then its tensors' names), saying why, a strength outside
--10 to 10, more than 12 in a message, a WanGP macro, or no Forge macro to go to. The model reads each as *[LoRA realism.safetensors
+-10 to 10, a WanGP macro, or no Forge macro to go to. The model reads each as *[LoRA realism.safetensors
 at -0.5, added to @krea.photo for this conversation]* and never writes one into a call; a
 card says *LoRAs from this conversation: …* ([docs/28 §38](docs/28-conversation-plus.md)).
 

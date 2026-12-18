@@ -69,9 +69,6 @@ DEFAULT_WEIGHT = 0.5
 
 MIN_WEIGHT = -10.0
 MAX_WEIGHT = 10.0
-MAX_PER_MESSAGE = 12
-"""The most LoRAs one message adds: a macro keeps at most as many
-(:data:`mc_plus_macros.MAX_LORAS`)."""
 
 MAX_NAME = 200
 LIST_MAX = 5000
@@ -773,7 +770,7 @@ def plan(key, text, *, named_records=(), last_forge=None, pinned=None, networks=
     macro, macro_id}`` for each LoRA and each macro it goes to, in the order written,
     or None for a message that names none. Raises :class:`LoraRefused` with the page's
     sentence -- a LoRA Forge does not have, a strength outside -10 to 10, one whose
-    model is not the macro's, too many, or no Forge macro to go to."""
+    model is not the macro's, or no Forge macro to go to."""
     if not names_in(text):
         return None
     refs = references(text)
@@ -783,8 +780,6 @@ def plan(key, text, *, named_records=(), last_forge=None, pinned=None, networks=
         if ref.status == UNFINISHED:
             raise LoraRefused("Choose a LoRA after @forge.lora. -- type @forge.lora. to list "
                               "Forge's LoRAs.")
-    if len(refs) > MAX_PER_MESSAGE:
-        raise LoraRefused(f"A message adds at most {MAX_PER_MESSAGE} LoRAs.")
     targets = targets_for(key, text, named_records, last_forge=last_forge, pinned=pinned)
     networks = networks if networks is not None else _networks()
     if networks is None:
@@ -1096,11 +1091,6 @@ def current_setup(key, record, history, *, last_run=None, networks=None, extra=N
         loras = merged(loras if loras is not None else record.get("loras") or [], extra, networks)
     changes = {}
     if loras is not None:
-        if len(loras) > macros.MAX_LORAS:
-            raise LoraRefused(f"@{record['name']}'s last run used {len(loras)} LoRAs, and a macro "
-                              f"keeps at most {macros.MAX_LORAS}." if ran is not None and not extra
-                              else f"@{record['name']} would keep {len(loras)} LoRAs, and a macro "
-                              f"keeps at most {macros.MAX_LORAS}.")
         changes["loras"] = loras
     said = []
     if ran is not None:
