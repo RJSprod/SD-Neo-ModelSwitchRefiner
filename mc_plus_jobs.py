@@ -3085,6 +3085,7 @@ def write_pending() -> bool:
     with _lock:
         pending = [job for job in _jobs.values() if job["state"] in OVER and not job.get("written")]
     waited = False
+    written = {}
     for job in sorted(pending, key=lambda item: (item.get("finished") or 0.0, item.get("step") or 0)):
         try:
             outcome = _write_result(job)
@@ -3098,7 +3099,47 @@ def write_pending() -> bool:
                 continue
             job["written"] = True
             _save_locked()
+        if outcome == "written":
+            key = _key(job)
+            written[(key.character, key.thread_id)] = key
+    for key in written.values():
+        if not _results_to_come(key):
+            _read_ahead(key)
     return waited
+
+
+def _results_to_come(key) -> bool:
+    """Whether a job of ``key``'s thread will still write into it on its own: one queued,
+    writing its prompt or running, or one ended whose result is not in yet. A job
+    waiting for Run under Ask first is the user's to start, and does not count."""
+    with _lock:
+        for job in _jobs.values():
+            if (job.get("character") or "", job.get("thread_id") or "") \
+                    != (key.character, key.thread_id):
+                continue
+            if job["state"] in ACTIVE or (job["state"] in OVER and not job.get("written")):
+                return True
+    return False
+
+
+def _read_ahead(key) -> None:
+    """Read the thread again in the background once the last result is written into
+    its reply (2026-12-18, from the user's logs: "there is still delay / latency on the
+    chat thread"). Each result line changes a reply llama-server has already read, and
+    a model that goes back only to a checkpoint -- Qwen4 -- then reads the whole reply
+    again at the next message, about 2,400 tokens and 5 s on the user's 5090. Read
+    here, the next message reads only itself. One reading for a reply's results, never
+    one a result; a re-roll's giving back that is waiting is not replaced
+    (mc_llm_cache_update.schedule)."""
+    try:
+        import mc_llm_conversation_ops as ops
+
+        if ops.rewarm(key):
+            logger.info("Model Chain: a Conversation+ reply's results are written; its "
+                        "conversation is read again so the next message reads only itself")
+    except Exception:
+        logger.debug("Model Chain: could not read a thread again after its results",
+                     exc_info=True)
 
 
 def _writer() -> None:

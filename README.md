@@ -8044,6 +8044,17 @@ the whole conversation again — from one user's logs, four to six thousand toke
 at 25 to 90 a second on the Intel GPU, one to four minutes before the first word,
 on top of the model load.
 
+**A Conversation+ reply is read again once its results are in** (2026-12-18, from
+the user's logs: "there is still delay / latency on the chat thread"). Each picture or
+video a reply's call makes writes a line into the reply -- what it made, by which macro
+-- after llama-server has read that reply. A model that goes back only to a checkpoint,
+Qwen4 among them, then read the whole reply again at the next message: about 2,400
+tokens, 5 s on the 5090, every time. Once the last result of a thread is written, with
+nothing of the thread still queued, writing its prompt or running, the conversation is
+read again in the background (*Updating cache…*), so the next message reads only itself.
+A job waiting for **Run** under Ask first does not hold it back. A re-roll's giving back
+that is waiting is not replaced; the reading comes after it.
+
 **Kept on a RAM disk, or nowhere** (2026-12-17: "rebuild our cache handling so that
 it never writes to SSD. There should be a toggle to decide whether or not I want to
 save that cache inside of my RAM folder or not at all"). Setup's **Conversation
@@ -8065,7 +8076,13 @@ WebUI restart keeps them.
 With caches on the RAM disk:
 
 - **Saved after every completed reply**, by llama-server itself
-  (`--slot-save-path`), into the RAM disk folder. The reply
+  (`--slot-save-path`), into the RAM disk folder, once the reply's cache has
+  settled for a second and a half: a save of Qwen4 at 86,000 tokens is 3.5 GB and
+  about 5 s, and llama-server serves nothing else while it writes. A request that
+  uses the same cache before then -- the question that notes the reply's pictures,
+  a cache update -- means that save is not made, and what used the cache saves it
+  as it is then; a server about to stop makes a save still waiting first
+  (2026-12-18). The reply
   asks llama-server which of its warm caches answered, so the right one is saved
   when several roles share the server. A stopped reply is not saved. A reply
   written with the thread's emotion is not saved either — its cache holds the

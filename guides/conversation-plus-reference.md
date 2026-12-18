@@ -1586,7 +1586,7 @@ The conversation's memory is brought up to date first, such as after a change of
 
 > Updating cache…
 
-The quiet line while that update reads, with a thin bar.
+The quiet line while that update reads, with a thin bar. It also shows once every picture and video a reply asked for is made: each one's line written into the reply changed it, so the conversation is read again then and the next message reads only itself.
 
 > Thinking…
 

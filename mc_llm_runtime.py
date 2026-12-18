@@ -4966,6 +4966,21 @@ def _profile_arguments(configuration: Config,
     return found
 
 
+def _save_waiting(server, process) -> None:
+    """The saves after a reply still settling, made before the server stops
+    (:meth:`mc_llm_slot_cache.Server.save_waiting`): only for a process still
+    running. Never raises."""
+    if server is None or process is None:
+        return
+    try:
+        if process.poll() is not None:
+            return
+        server.save_waiting()
+    except Exception:
+        logger.debug("Model Chain: could not make a waiting save before a stop",
+                     exc_info=True)
+
+
 def _let_go_of_backups(server) -> None:
     """What re-rolls held in RAM of a server that is stopping, let go
     (:mod:`mc_llm_reroll_backup`): no other server can take it back. Never raises."""
@@ -8163,6 +8178,9 @@ class Runtime:
                          exc_info=True)
 
     def _stop_locked(self, reason: str) -> None:
+        # A reply's save still settling is made while the server can still make it
+        # (mc_llm_slot_cache.SAVE_SETTLE_SECONDS).
+        _save_waiting(getattr(self, "_saved_caches", None), self._process)
         process, self._process = self._process, None
         held = self.report.observed_bytes if self._placement is not None else 0
         said_vision = self._projector is not None
