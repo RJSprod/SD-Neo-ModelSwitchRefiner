@@ -1034,7 +1034,7 @@ def _joint_depths(people: list, array) -> str:
         return ""
     read = depth.sampler(array)
     lines = []
-    for number, found in enumerate(pose.ordered(people)[:pose.MAX_IN_NOTE], 1):
+    for number, found in pose.in_note(people)[0]:
         values = []
         for name in pose.NOTE_JOINTS:
             x, y, score = pose.point(found, name)

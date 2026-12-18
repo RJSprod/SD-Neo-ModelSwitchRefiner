@@ -195,7 +195,9 @@
    "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_m_8xb8-300e_humanart-c2c7a14a.zip",
    "member": "end2end.onnx",
    "local_name": "detector.onnx",
-   "about_bytes": 100000000,
+   "bytes": 94223081,
+   "sha256": "a000224fd8ba283202bc62d4a5fcdfe353adb9f468777dbac1ea2ada2093adde",
+   "about_bytes": 94223081,
    "license": "Apache-2.0 (OpenMMLab)",
    "required": true
   },
@@ -204,16 +206,21 @@
    "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip",
    "member": "end2end.onnx",
    "local_name": "pose-m.onnx",
-   "about_bytes": 55000000,
+   "bytes": 50799818,
+   "sha256": "f7fbb6c5c11a1bb70f3d445e4ddec5d144ea89ad5649c081ef976f9b24a0b741",
+   "about_bytes": 50799818,
    "license": "Apache-2.0 (OpenMMLab)",
    "required": true
   },
   "depth": {
    "label": "Depth Anything V2 Small",
-   "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx",
+   "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
+   "revision": "4472b7362082ad9968fee890ca0f1e5aca36b93d",
    "member": "",
    "local_name": "depth.onnx",
-   "about_bytes": 99000000,
+   "bytes": 99060839,
+   "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
+   "about_bytes": 99060839,
    "license": "Apache-2.0 (Depth Anything V2 Small; Base, Large and Giant are CC BY-NC 4.0 and not offered)",
    "required": true
   }

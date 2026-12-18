@@ -3866,7 +3866,8 @@ person detector, RTMPose-m for the body and Depth Anything V2 Small, about 340 M
 checks every file and that they run on this machine, then turns the switch on, with a
 progress bar Settings can be closed under; the switch pressed before then is the same
 press. On, every `@deepvision` and `.layout` first works out each person's pose (head
-direction, body, arms and legs, numbered left to right, left and right the person's own)
+direction, body, arms and legs, numbered left to right, left and right the person's own;
+the four largest in the note and the rest named there)
 and the picture's depth as a map of regions covering the whole frame, on the Intel GPU, or
 on the processor while the language model is on the Intel GPU or a model will not run
 there; both are kept in the picture's note as findings, so every later normal or BBox

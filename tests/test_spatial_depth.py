@@ -208,3 +208,23 @@ def test_the_note_line_says_what_the_map_shows(made):
     assert first.startswith("Depth d1 (current) of @image.3, estimated:")
     assert "Map m1, compact" in first
     assert depth.short_line("d1", "@image.3", "m1", "m2").endswith("superseded by m2.")
+
+
+def test_the_person_is_called_nearest_only_when_nothing_is_nearer():
+    """On a real photo the ground at the foot of the frame is nearer than the person:
+    the line once said "nearest the person ..., nearest at [...]" there."""
+    def region(depth_value, box, person=None):
+        x1, y1, x2, y2 = box
+        found = {"depth": depth_value, "subpaths": [[[x1, y1], [x2, y1], [x2, y2],
+                                                     [x1, y2]]]}
+        if person:
+            found["person"] = person
+        return found
+
+    wall = region(0.05, (0, 0, 1000, 300))
+    person = region(0.6, (400, 100, 600, 900), person=1)
+    behind = depth.summary({"regions": [wall, person, region(0.86, (0, 700, 1000, 1000))]})
+    assert behind.startswith("the person (centre, .6–.6), nearest at [0,700,1000,1000] (.86)")
+    assert "nearest the person" not in behind
+    front = depth.summary({"regions": [wall, person, region(0.3, (0, 700, 1000, 1000))]})
+    assert front.startswith("nearest the person (centre, .6–.6), farthest at")

@@ -1,10 +1,12 @@
 # 30. Spatial: pose, depth and camera for @deepvision (2026-12-18)
 
-Status: **built, steps 1–8 of §12, on `claude/spatial-spec-draft`, as one PR. Not yet run
-on the Arc:** the model files' addresses and checksums are unverified from here (their
-hosts were not reachable from the session that built it), and the live check and the A/B
-of §14 (step 9) are with you. Where the build differs from what follows, *As built* says
-so.
+Status: **built, steps 1–8 of §12, on `claude/spatial-spec-draft`, as one PR. Run for real
+on a CPU, not yet on the Arc.** The three model files were fetched from their publishers,
+and their sizes and SHA-256 are pinned in `spatial_worker/manifest.json` (Depth Anything V2
+Small at a fixed revision, `4472b736`, not `main`). Set up installed the runtime and the
+models from those addresses, and the worker ran on real photos (*Checked on real photos*,
+below). The live check on the Arc and the A/B of §14 (step 9) are with you. Where the
+build differs from what follows, *As built* says so.
 
 ### As built
 
@@ -18,6 +20,26 @@ so.
   detector's threshold and the crop's padding, ten combinations; depth at 518 or 770 (§11).
 - **One-click Set up** in ⚙ Settings (§9.1), at the user's word: "if we need a setup lets
   make that, id like a one click setup for these new tools in settings".
+- **Which four people the note holds:** the four largest by box, still numbered from left
+  to right, and the rest named (*3 more people in the sidecar: 3, 4 and 7.*). A person
+  with no joint seen gets no Joints line (§4).
+
+### Checked on real photos
+
+On 2026-12-18, in the build session's container (a 4-core Xeon at 2.1 GHz, Linux,
+Python 3.13; OpenVINO 2026.5.1 on the CPU), Set up installed everything in 39 s, every
+download matching its pinned digest. Three COCO pictures from mmpose's test data, seven
+annotated people:
+
+- **Pose:** OKS 0.90 to 0.97 against the annotations for every one of the seven, and 0.07
+  to 0.37 with left and right swapped, so the decoding (letterbox, crop, SimCC, flip) and
+  the person's own left and right are right.
+- **Depth:** 1 nearest holds. The ground at the foot of each frame read .7 to .95 and the
+  far background .01 to .06.
+- **Two faults found and fixed:** the depth line called the person *nearest* when the
+  ground in front of them was nearer (§6.6), and a crowd put a small figure far back in
+  the note and the subject's companions in the sidecar (§4).
+- **Not checked:** the Arc, the check of the Arc against the CPU (§10) and the A/B.
 
 Source: the user's *Spatial Image Understanding and Pose Control* design intent, reviewed
 against this repository at `a614482`, with the user's decisions of 2026-12-18:
@@ -139,8 +161,8 @@ l_kne 356,705; r_ank 280,900; l_ank 362,905. Nearest: right hand; farthest: left
 - **The description is computed** from joint angles (arm raised, elbow bent, knee bent,
   sitting, crouching, weight shift). Qwen does not write it.
 - **More than one person:** one block per person, numbered by box from left to right. At
-  most 4 people go in the note; the rest are in the sidecar and counted (*2 more people in
-  the sidecar*).
+  most 4 people go in the note, the four largest by box (as built); the rest are in the
+  sidecar, counted and named (*2 more people in the sidecar: 1 and 4.*).
 - **Never overwritten:** choosing another candidate, or keeping an edited pose (§8), adds a
   new finding marked `(current)`. The old ones stay, as notes do today. The 60-finding cap
   applies as it does today.
@@ -310,6 +332,10 @@ a floor rising to the back, far wall at .18. Map m1, compact, 15 regions:
 m1.0 d=.18 path="M0 0H1000V1000H0Z"
 ...
 ```
+
+The person is called *nearest* only when no region is nearer. Otherwise the line says
+where the nearest region is: *the person (centre, .57–.64), nearest at [0,240,1000,1000]
+(.86)*.
 
 **The note's allowance grows for spatial findings.** Today a finding holds 2,000 characters
 (`mc_llm_picture_notes.MAX_FINDING`). A compact map is about 1,500–2,500 characters, a
@@ -553,9 +579,12 @@ about 10 of your pictures, before steps 4–8 build on them.
 ## 13. Licences to confirm before shipping
 
 - The RTMPose-m body checkpoint and the YOLOX-m person detector (Human-Art) are Apache-2.0
-  as published by OpenMMLab. **Confirm each checkpoint used.** (RTMLib is not used.)
-- Depth Anything V2 **Small**: Apache-2.0. Base, Large and Giant are CC BY-NC 4.0 and are
-  not offered.
+  as published by OpenMMLab. **Confirm each checkpoint used.** (RTMLib is not used.) The
+  two files fetched are OpenMMLab's own ONNX exports, from `download.openmmlab.com`, each
+  zip holding one `end2end.onnx` and its `pipeline.json`. The pipelines match the worker's
+  constants.
+- Depth Anything V2 **Small**: Apache-2.0, as the model card at the pinned revision says.
+  Base, Large and Giant are CC BY-NC 4.0 and are not offered.
 - OpenVINO: Apache-2.0. OpenCV: Apache-2.0. NumPy: BSD. (Three.js is not used.)
 - Not used: CMU OpenPose, MotionBERT, RTMW and RTMW3D (whole body; the body is enough).
 
@@ -572,6 +601,16 @@ about 10 of your pictures, before steps 4–8 build on them.
 | Better pictures (A/B) | Same message and picture with the switch on and off, about 10 pairs, normal and BBox: does the made picture keep the pose, facing, framing and who is in front? Judged by you; recorded in this document |
 | First call after start (cold) | recorded, not targeted |
 | Worker RAM, warm | under 2 GB, measured at peak |
+
+Measured on a CPU on 2026-12-18 (the container of *Checked on real photos*, not your
+machine), warm, five runs each:
+
+- pose, one person: 105 to 136 ms; seven people: 189 to 235 ms;
+- depth: 87 to 102 ms;
+- standard vectorization: 56 to 110 ms;
+- first calls after start: 1.0 s for pose and 0.7 s for depth with OpenVINO's cache
+  filled, 8.5 s for depth's very first compile;
+- the worker's peak: 0.87 GB.
 
 ## 15. Open questions
 

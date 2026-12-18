@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import mc_llm_paths  # noqa: E402
 import mc_spatial_runtime as runtime  # noqa: E402
 from spatial_worker import worker  # noqa: E402
 
@@ -217,6 +218,44 @@ def test_the_manifest_pins_every_wheel_for_every_platform():
     assert {"detector", "pose", "depth"} <= set(models)
     assert "rtmpose-m" in models["pose"]["url"] and "small" in models["depth"]["url"]
     assert all(model["local_name"].endswith(".onnx") for model in models.values())
+
+
+def test_the_manifest_pins_every_model_it_needs():
+    models = runtime.manifest()["models"]
+    for name, model in models.items():
+        if not model.get("required"):
+            continue
+        assert len(model["sha256"]) == 64, name
+        int(model["sha256"], 16)
+        assert int(model["bytes"]) > 0 and int(model["about_bytes"]) == int(model["bytes"])
+    depth = models["depth"]
+    assert "/resolve/main/" not in depth["url"]
+    assert f"/resolve/{depth['revision']}/" in depth["url"]
+    assert len(depth["revision"]) == 40
+
+
+def test_a_model_is_checked_against_the_manifests_digest(tmp_path, monkeypatch):
+    monkeypatch.setattr(mc_llm_paths, "data_root", lambda: tmp_path / "data")
+    pinned = {"label": "Pinned", "url": "https://example.invalid/pinned.onnx",
+              "member": "", "local_name": "pinned.onnx", "bytes": 3,
+              "sha256": "a" * 64, "about_bytes": 3, "required": True}
+    unpinned = dict(pinned, label="Unpinned", url="https://example.invalid/other.onnx",
+                    local_name="other.onnx", sha256="", bytes=0)
+    monkeypatch.setattr(runtime, "manifest",
+                        lambda: {"models": {"one": pinned, "two": unpinned}})
+    asked = []
+
+    def download(url, destination, sha256, size, report=None):
+        asked.append((url, sha256, size))
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"\x08ok")
+        return sha256 or "b" * 64
+
+    monkeypatch.setattr(runtime, "download", download)
+    digests = runtime._fetch_models(tmp_path / "staging")
+    assert asked == [(pinned["url"], "a" * 64, 3), (unpinned["url"], "", 0)]
+    assert digests[pinned["url"]]["sha256"] == "a" * 64
+    assert (tmp_path / "staging" / "models" / "pinned.onnx").exists()
 
 
 def test_a_changed_wheel_reads_as_an_install_from_an_earlier_build():

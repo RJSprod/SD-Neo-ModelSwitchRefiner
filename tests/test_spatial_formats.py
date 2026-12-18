@@ -144,10 +144,30 @@ def test_at_most_four_people_go_in_the_note_left_to_right():
     people = [standing(shift=shift) for shift in (400, -200, 0, 200, 600)]
     text = pose.note_text("p1", "@image.1", people)
     assert text.count("Person ") == 4
-    assert "1 more person in the sidecar." in text
+    assert "1 more person in the sidecar: " in text
     boxes = [int(line.split("box [")[1].split(",")[0]) for line in text.splitlines()
              if line.startswith("Person")]
     assert boxes == sorted(boxes)
+
+
+def test_the_note_keeps_the_largest_people_and_names_the_rest():
+    """A crowd photo through the real models put a speck in the background first and
+    the subject's companions in the sidecar."""
+    people = [standing(shift=shift) for shift in (-300, -150, 0, 150, 300, 450)]
+    small = [dict(people[0], box=[10, 100, 30, 160]), dict(people[3], box=[460, 100, 480, 160])]
+    text = pose.note_text("p1", "@image.1", [small[0], people[1], people[2], small[1],
+                                             people[4], people[5]])
+    numbers = [line.split(",")[0] for line in text.splitlines() if line.startswith("Person")]
+    assert numbers == ["Person 2", "Person 3", "Person 5", "Person 6"]
+    assert text.endswith("2 more people in the sidecar: 1 and 4.")
+
+
+def test_a_person_with_no_joint_seen_gets_no_joints_line():
+    unclear = standing(hidden=tuple(pose.COCO))
+    block = pose.person_block(unclear, 3)
+    assert block.splitlines()[0].startswith("Person 3, box [")
+    assert "Joints:" not in block and "pose unclear." in block
+    assert "Joints:" in pose.person_block(standing(), 1)
 
 
 def test_a_picture_with_no_person_says_so():

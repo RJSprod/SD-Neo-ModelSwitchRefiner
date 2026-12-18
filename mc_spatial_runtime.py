@@ -472,8 +472,9 @@ def _pins() -> dict:
 
 
 def _fetch_models(staging: Path) -> dict:
-    """The required models, each checked against the digest recorded when this
-    machine first fetched it, or recorded now. Returns the digests."""
+    """The required models, each checked against the digest the manifest pins (read
+    from the publisher's file on 2026-12-18), else the one recorded when this machine
+    first fetched it, else recorded now. Returns the digests."""
     pins = _pins()
     wanted = [(name, model) for name, model in (manifest().get("models") or {}).items()
               if model.get("required")]
@@ -490,7 +491,8 @@ def _fetch_models(staging: Path) -> dict:
             _say_fraction(start + 0.43 / len(wanted) * min(received / about, 1.0))
 
         url = str(model["url"])
-        pin = pins.get(url) or {}
+        pin = ({"sha256": model["sha256"], "bytes": model.get("bytes") or 0}
+               if model.get("sha256") else pins.get(url) or {})
         fetched = folder / (Path(url.split("?")[0]).name or f"{name}.bin")
         digest = download(url, fetched, str(pin.get("sha256") or ""),
                           int(pin.get("bytes") or 0), report)
@@ -506,7 +508,8 @@ def _fetch_models(staging: Path) -> dict:
                 raise SpatialRuntimeError(f"{model.get('label') or name} is not an ONNX "
                                           f"model. Nothing was installed.")
         logger.info("Model Chain: %s fetched %s — digest %s", LABEL, name,
-                    "matched the one recorded before" if pin else "recorded")
+                    "matched the manifest's" if model.get("sha256")
+                    else "matched the one recorded before" if pin else "recorded")
     return digests
 
 

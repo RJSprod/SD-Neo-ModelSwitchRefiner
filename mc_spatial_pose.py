@@ -84,6 +84,29 @@ def ordered(people: list) -> list:
     return sorted(people, key=lambda entry: (entry["box"][0] + entry["box"][2]) / 2)
 
 
+def in_note(people: list) -> tuple:
+    """Which people the note holds: ``(kept, left)``, each ``[(number, person)]`` in
+    the left-to-right numbering. The note keeps the :data:`MAX_IN_NOTE` largest by
+    box, so a figure far in the background never pushes the subject out (a crowd
+    photo, checked against the real models on 2026-12-18)."""
+    numbered = list(enumerate(ordered(people), 1))
+
+    def area(entry):
+        x1, y1, x2, y2 = entry[1]["box"]
+        return max(x2 - x1, 0) * max(y2 - y1, 0)
+
+    largest = {number for number, _ in sorted(numbered, key=lambda entry: (-area(entry),
+                                                                          entry[0]))
+               [:MAX_IN_NOTE]}
+    return ([entry for entry in numbered if entry[0] in largest],
+            [entry for entry in numbered if entry[0] not in largest])
+
+
+def _and(numbers: list) -> str:
+    words = [str(number) for number in numbers]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
 # ------------------------------------------------------------------- head --
 
 def head(found: dict) -> dict:
@@ -356,8 +379,9 @@ def depth_parts(found: dict, depth_at) -> str:
 def person_block(found: dict, number: int, depth_at=None) -> str:
     box = ",".join(_number(value) for value in found["box"])
     lines = [f"Person {number}, box [{box}]:",
-             describe(joints_2d(found), torso=_torso(found)),
-             head(found)["words"], joints_line(found)]
+             describe(joints_2d(found), torso=_torso(found)), head(found)["words"]]
+    if any(seen(found, name) for name in NOTE_JOINTS):
+        lines.append(joints_line(found))
     near = depth_parts(found, depth_at)
     if near:
         lines[-1] += " " + near
@@ -366,19 +390,21 @@ def person_block(found: dict, number: int, depth_at=None) -> str:
 
 def note_text(identifier: str, word: str, people: list, *, depth_at=None,
               current: bool = True, view: str = "") -> str:
-    """The pose finding of §4: one block per person, at most :data:`MAX_IN_NOTE`."""
-    people = ordered(people)
+    """The pose finding of §4: one block per person, at most :data:`MAX_IN_NOTE`
+    (:func:`in_note`)."""
     mark = f"(view {view})" if view else ("(current)" if current else "")
     head_line = f"Pose {identifier} {mark} of {word or 'the picture'}, estimated.".replace(
         "  ", " ")
     if not people:
         return head_line + " No person was found in the picture."
     blocks = [head_line]
-    for number, found in enumerate(people[:MAX_IN_NOTE], 1):
+    kept, left = in_note(people)
+    for number, found in kept:
         blocks.append(person_block(found, number, depth_at))
-    extra = len(people) - MAX_IN_NOTE
-    if extra > 0:
-        blocks.append(f"{extra} more {'person' if extra == 1 else 'people'} in the sidecar.")
+    if left:
+        extra = len(left)
+        blocks.append(f"{extra} more {'person' if extra == 1 else 'people'} in the sidecar: "
+                      f"{_and([number for number, _ in left])}.")
     return "\n".join(blocks)
 
 
@@ -398,5 +424,5 @@ def detail(found: dict, number: int) -> str:
 
 
 __all__ = ["COCO", "INDEX", "MAX_IN_NOTE", "NOTE_JOINTS", "SEEN", "depth_parts", "describe",
-           "detail", "head", "head_words", "joints_2d", "joints_line", "note_text", "ordered",
-           "person", "person_block", "point", "seen", "short_line"]
+           "detail", "head", "head_words", "in_note", "joints_2d", "joints_line", "note_text",
+           "ordered", "person", "person_block", "point", "seen", "short_line"]

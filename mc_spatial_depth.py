@@ -1076,17 +1076,19 @@ def summary(map_data: dict, people: list | None = None) -> str:
         return "nothing could be measured"
     said = []
     persons = [region for region in regions if region.get("person")]
+    nearest = max(regions, key=lambda region: region["depth"])
+    farthest = min(regions, key=lambda region: region["depth"])
+    person_nearest = bool(persons) and nearest.get("person") is not None
     if persons:
         low = min(region["depth"] for region in persons)
         high = max(region["depth"] for region in persons)
         centre = sum((region_box(region)[0] + region_box(region)[2]) / 2
                      for region in persons) / len(persons)
         place = "left" if centre < 380 else ("right" if centre > 620 else "centre")
-        said.append(f"the person{'s' if len({r['person'] for r in persons}) > 1 else ''} "
+        said.append(f"{'nearest ' if person_nearest else ''}"
+                    f"{'the people' if len({r['person'] for r in persons}) > 1 else 'the person'} "
                     f"({place}, {_fmt(low)}–{_fmt(high)})")
-    nearest = max(regions, key=lambda region: region["depth"])
-    farthest = min(regions, key=lambda region: region["depth"])
-    if not persons or nearest.get("person") is None:
+    if not person_nearest:
         box = region_box(nearest)
         said.append(f"nearest at [{','.join(str(v) for v in box)}] ({_fmt(nearest['depth'])})")
     rising = [region for region in regions if region.get("gradient")
@@ -1095,7 +1097,7 @@ def summary(map_data: dict, people: list | None = None) -> str:
         said.append("a floor or ground rising to the back")
     box = region_box(farthest)
     said.append(f"farthest at [{','.join(str(v) for v in box)}] ({_fmt(farthest['depth'])})")
-    return "nearest " + ", ".join(said) if persons else ", ".join(said)
+    return ", ".join(said)
 
 
 def note_text(map_data: dict, identifier: str, word: str, *, current: bool = True) -> str:
