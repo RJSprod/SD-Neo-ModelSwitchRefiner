@@ -60,6 +60,9 @@ LABELS = (
     ("room", "Gallery"), ("room", "Per row"), ("room", "Open thread"), ("room", "Clip"),
     # Threads…: the room's threads, found, opened, starred, renamed and deleted.
     ("room", "Threads…"), ("room", "Open now"), ("room", "Rename"),
+    # Enhanced deep vision: its switch and one-click Set up, and a note's Spatial view.
+    ("room", "Enhanced deep vision"), ("room", "Set up"), ("room", "Depth map detail"),
+    ("media", "Spatial"), ("media", "Make active"),
     # The @ list and videos.
     ("media", "List"), ("media", "Grid"), ("media", "Video descriptions…"),
     ("trimmer", "Watch it again"), ("setup", "Install ffmpeg"),
@@ -248,7 +251,9 @@ class TestWhatTheGuideSays:
         # picture shown only with its message, its notes, and @deepvision, the same day.
         # And for the @ list's history, and a layout made into a picture (round 135).
         # And for the Count as replies, the swipe between them and the strip (round 137).
-        assert len(GUIDE.split()) < 5900
+        # And for Enhanced deep vision's pose and depth, and its one-click Set up
+        # (2026-12-18).
+        assert len(GUIDE.split()) < 6100
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

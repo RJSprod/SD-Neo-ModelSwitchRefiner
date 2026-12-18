@@ -348,6 +348,18 @@ Each macro that runs is a card under the reply.
 - An NVIDIA card allows 4 looks a message, the Intel GPU 2, the processor 1.
 - The status line says what it is doing, such as *Deep vision: zooming in…*.
 
+## Pose and depth: Enhanced deep vision
+
+- Turn it on in **⚙** Settings, under **Enhanced deep vision**. It is off until you do.
+- **Set up** installs what it needs in one press, about 340 MB once. Then it turns itself on.
+- On, every `@deepvision` also works out each person's pose and the picture's depth. Both go into the picture's note.
+- Your later prompts, normal or BBox, use them. `@deepvision.layout` boxes the people it found.
+- `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial` bring a picture's note up to date. `spatial` adds each person in 3D.
+- **Depth map detail** in Settings is how much of the depth map a note keeps.
+- **Spatial** on a row of **Picture notes…** shows the pose, the depth and the 3D skeleton. Drag the skeleton to turn it.
+- There you can try again at other settings, then **Make active** the one you like.
+- Off, `@deepvision` works as before. The notes keep what was found, but no prompt carries it.
+
 ## Counting a prompt: @token
 
 - Write `@token` with a picture or video: `@token @image.3`. The model is told

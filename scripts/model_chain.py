@@ -35,6 +35,7 @@ import mc_literal_report
 import mc_llm_conversation_api
 import mc_llm_instructions_api
 import mc_llm_media_api
+import mc_spatial_api
 import mc_llm_video_api
 import mc_plus_api
 import mc_plus_forge
@@ -89,6 +90,7 @@ import mc_voice_runtime
 import mc_voice_sopro
 import mc_voice_sopro_profile
 import mc_voice_cleanup_runtime
+import mc_spatial_runtime
 import mc_voice_sopro_runtime
 import mc_voice_pocket
 import mc_voice_pocket_profile
@@ -4472,7 +4474,10 @@ def _on_script_unloaded():
             # Separately owned, and stopped separately (section 82). A clone is
             # a long CPU job that has nothing to do with speech residency, and
             # its process tree must not outlive this one either.
-            ("the Kokoro cloning tool", mc_voice_clone.shutdown)):
+            ("the Kokoro cloning tool", mc_voice_clone.shutdown),
+            # Enhanced deep vision's worker (docs/30 §10): pose and depth on the Arc
+            # or the CPU, a process of its own holding up to 2 GB of system RAM.
+            ("Enhanced deep vision's worker", mc_spatial_runtime.shutdown)):
         try:
             stop()
         except Exception:
@@ -4662,6 +4667,9 @@ try:
     # The thread's pictures and videos for @media, and the video description
     # library (mc_llm_media_api).
     script_callbacks.on_app_started(mc_llm_media_api.install)
+    # Enhanced deep vision's switch in Conversation+'s Settings, and the Spatial view
+    # of a picture note in the library (mc_spatial_api, docs/30-spatial.md).
+    script_callbacks.on_app_started(mc_spatial_api.install)
     # Conversation+: macros, snapshots, a thread's switches and its jobs, behind
     # the same key, and the jobs' lanes started (mc_plus_api, mc_plus_jobs).
     script_callbacks.on_app_started(mc_plus_api.install)

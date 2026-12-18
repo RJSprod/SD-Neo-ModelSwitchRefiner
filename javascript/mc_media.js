@@ -25,6 +25,9 @@
  *   window.mcMedia.deleteDescription(id)   deleted: watched again next time
  *   window.mcMedia.notesLibrary({character})  every picture note, to read, edit or
  *                                          delete (mc_llm_picture_notes)
+ *   window.mcMedia.spatialView(entry, o)   a note's pose, depth and 3D skeleton:
+ *                                          candidates, Make active, retries
+ *                                          (mc_spatial_api, docs/30 §11)
  *   window.mcMedia.library({character})    every description, to read, edit or
  *                                          delete (mc_sheet.js)
  *
@@ -1406,6 +1409,47 @@ window.mcMedia = window.mcMedia || (function () {
         "  border-radius: 6px; border: 1px solid var(--border-color-primary, rgba(127,127,127,.35));",
         "  background: transparent; color: inherit; cursor: pointer; }",
         ".mc-media-library-empty { opacity: .8; padding: 8px 0; }",
+        ".mc-media-finding-tag { display: inline-block; margin-left: 6px; padding: 0 7px; font-size: 11px;",
+        "  border-radius: 999px; border: 1px solid currentColor; opacity: .8; vertical-align: 1px; }",
+        // The Spatial view (docs/30 §11).
+        ".mc-spatial { display: flex; flex-direction: column; gap: 14px; }",
+        ".mc-spatial-said { padding: 8px 10px; border-radius: 8px;",
+        "  background: var(--background-fill-secondary, rgba(127,127,127,.15)); }",
+        ".mc-spatial-figures { display: grid; gap: 10px;",
+        "  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }",
+        ".mc-spatial-figure { margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }",
+        ".mc-spatial-frame { position: relative; border-radius: 8px; overflow: hidden;",
+        "  background: var(--background-fill-secondary, rgba(127,127,127,.2)); }",
+        ".mc-spatial-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }",
+        ".mc-spatial-map img { background: #fff; }",
+        ".mc-spatial-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }",
+        ".mc-spatial-caption { font-size: 12px; opacity: .85; display: flex; gap: 8px; align-items: center;",
+        "  flex-wrap: wrap; }",
+        ".mc-spatial-section { display: flex; flex-direction: column; gap: 6px; }",
+        ".mc-spatial-section h4 { margin: 0; font-size: 13px; font-weight: 600; }",
+        ".mc-spatial-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }",
+        ".mc-spatial button, .mc-spatial select { font: inherit; font-size: 13px; padding: 4px 10px; min-width: 0;",
+        "  border-radius: 6px; border: 1px solid var(--border-color-primary, rgba(127,127,127,.35));",
+        "  background: transparent; color: inherit; cursor: pointer; }",
+        ".mc-spatial button:disabled { opacity: .45; cursor: default; }",
+        ".mc-spatial .mc-spatial-small { padding: 1px 8px; font-size: 12px; }",
+        ".mc-spatial-label { font-weight: 600; font-size: 13px; margin-left: 4px; }",
+        ".mc-spatial-turn { display: block; width: min(100%, 420px); aspect-ratio: 1; border-radius: 8px;",
+        "  touch-action: none; cursor: grab; background: var(--background-fill-secondary, rgba(127,127,127,.2)); }",
+        ".mc-spatial-turn.turning { cursor: grabbing; }",
+        ".mc-spatial-turn:focus-visible { outline: 2px solid var(--color-accent, #4ea1ff); outline-offset: 2px; }",
+        ".mc-spatial-note { font-size: 13px; opacity: .85; overflow-wrap: anywhere; }",
+        ".mc-spatial-items { display: flex; flex-direction: column; gap: 4px; }",
+        ".mc-spatial-item { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 8px;",
+        "  border-radius: 6px; border: 1px solid transparent; }",
+        ".mc-spatial-item.active { border-color: var(--color-accent, #4ea1ff); }",
+        ".mc-spatial-item-words { flex: 1 1 14em; min-width: 0; font-size: 13px; opacity: .9; overflow-wrap: anywhere; }",
+        ".mc-spatial-compare-tick { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; }",
+        ".mc-spatial-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }",
+        ".mc-spatial-compare[hidden] { display: none; }",
+        ".mc-spatial-progress { font-size: 12px; opacity: .85; min-height: 1.2em; }",
+        ".mc-spatial-raw pre { white-space: pre-wrap; font-size: 12px; max-height: 40vh; overflow: auto;",
+        "  margin: 6px 0 0; }",
         "@media (max-width: 560px) { .mc-media-entry { flex-wrap: wrap; }",
         "  .mc-media-entry-actions { width: 100%; } }",
     ].join("\n");
@@ -1608,8 +1652,27 @@ window.mcMedia = window.mcMedia || (function () {
             words.appendChild(make(document, "span", "mc-media-entry-meta", meta));
             words.appendChild(make(document, "span", "mc-media-entry-preview", entry.preview || ""));
             (entry.findings || []).forEach((finding, at) => {
+                // A pose or a depth map is long: its first line says what it is, and the
+                // Spatial view has the rest (docs/30 §11).
+                const spatial = finding.spatial || null;
+                const text = spatial ? String(finding.text || "").split("\n")[0]
+                    : String(finding.text || "");
                 const line = make(document, "span", "mc-media-entry-preview mc-media-finding",
-                                  "Found " + when(finding.at) + ": " + (finding.text || ""));
+                                  "Found " + when(finding.at) + ": " + text);
+                if (spatial) {
+                    line.classList.add("mc-media-finding-spatial");
+                    if (finding.pending) {
+                        const tag = make(document, "span", "mc-media-finding-tag", "waiting");
+                        tag.title = "Made active in the Spatial view: it reaches the next reply "
+                            + "saved in a thread that shows this picture";
+                        line.appendChild(tag);
+                    }
+                    if (spatial.superseded) {
+                        const tag = make(document, "span", "mc-media-finding-tag", "superseded");
+                        tag.title = "A newer finding of the same kind replaces it";
+                        line.appendChild(tag);
+                    }
+                }
                 const drop = make(document, "button", "mc-media-finding-drop", "Take out");
                 drop.type = "button";
                 twice(drop, "Take out", "Take out? Press again", () => change(entry.id,
@@ -1619,6 +1682,13 @@ window.mcMedia = window.mcMedia || (function () {
             });
             node.appendChild(words);
             const actions = make(document, "div", "mc-media-entry-actions");
+            if (entry.own_picture !== false) {
+                const view = make(document, "button", "mc-media-entry-spatial", "Spatial");
+                view.type = "button";
+                view.title = "The pose, depth and 3D skeleton kept of this picture";
+                view.addEventListener("click", () => spatialView(entry, {changed: load}));
+                actions.appendChild(view);
+            }
             const edit = make(document, "button", "", "Edit");
             edit.type = "button";
             edit.addEventListener("click", () => {
@@ -1672,6 +1742,692 @@ window.mcMedia = window.mcMedia || (function () {
         return sheet;
     }
 
+
+    // -- the Spatial view ------------------------------------------------------ //
+    //
+    // What @deepvision keeps of a picture's pose and depth, opened from a row of the
+    // picture notes (docs/30-spatial.md §11; "Only in LLM studio picture notes
+    // library", 2026-12-18): the active pose over the picture, the active depth as a
+    // grey picture, its map as the SVG the model is described, the raw numbers, the
+    // 3D skeleton turned by a drag, every candidate and version with Make active and
+    // Compare, and retries at other settings. A model's work is the server's: this
+    // only asks for it, one request at a time, and draws what comes back. Off, the
+    // view shows what is kept and changes nothing.
+
+    const SPATIAL_DEADLINE = 30000;
+    // A retry may start the worker and load its model on the Intel GPU first.
+    const RETRY_DEADLINE = 240000;
+    const CHOOSE_DEADLINE = 120000;
+    const SEEN_SCORE = 0.3;
+    const SIDE_COLOURS = {left: "#4ea1ff", right: "#ff9f43", middle: "#e5e7eb"};
+    const TURN_STEP = 0.15;
+    const PITCH_LIMIT = 1.45;
+
+    function sideOf(name) {
+        const text = String(name || "");
+        if (text.indexOf("l_") === 0) return "left";
+        if (text.indexOf("r_") === 0) return "right";
+        return "middle";
+    }
+
+    function boneColour(one, two) {
+        const side = sideOf(one) === "middle" ? sideOf(two) : sideOf(one);
+        return SIDE_COLOURS[side];
+    }
+
+    /** A person's named point on the 0-1000 grid, ``[x, y, score]``; the neck and
+     *  the middle of the hips are made from two, as the server makes them. */
+    function pointOf(person, names, name) {
+        const points = (person && person.points) || [];
+        const at = (wanted) => points[names.indexOf(wanted)] || [0, 0, 0];
+        if (name === "neck" || name === "mid_hip") {
+            const one = at(name === "neck" ? "l_sho" : "l_hip");
+            const two = at(name === "neck" ? "r_sho" : "r_hip");
+            return [(one[0] + two[0]) / 2, (one[1] + two[1]) / 2, Math.min(one[2], two[2])];
+        }
+        const index = names.indexOf(name);
+        return index < 0 ? null : (points[index] || null);
+    }
+
+    /** A pose's people drawn on ``canvas``, sized as the picture under it. */
+    function drawPose(canvas, people, names, bones) {
+        const context = canvas.getContext && canvas.getContext("2d");
+        if (!context) return;
+        const width = canvas.width, height = canvas.height;
+        context.clearRect(0, 0, width, height);
+        const at = (x, y) => [x * width / 1000, y * height / 1000];
+        const stroke = Math.max(2, Math.round(Math.min(width, height) / 150));
+        (people || []).forEach((person, index) => {
+            const box = person.box || [];
+            if (box.length === 4) {
+                const one = at(box[0], box[1]), two = at(box[2], box[3]);
+                context.save();
+                context.strokeStyle = "rgba(255,255,255,.7)";
+                context.lineWidth = Math.max(1, stroke / 2);
+                context.setLineDash([stroke * 2, stroke * 2]);
+                context.strokeRect(one[0], one[1], two[0] - one[0], two[1] - one[1]);
+                context.restore();
+                const label = String(index + 1);
+                context.font = "600 " + Math.max(11, stroke * 5) + "px sans-serif";
+                const size = context.measureText(label).width + stroke * 3;
+                context.fillStyle = "rgba(0,0,0,.7)";
+                context.fillRect(one[0], one[1], size, Math.max(14, stroke * 7));
+                context.fillStyle = "#fff";
+                context.textBaseline = "top";
+                context.fillText(label, one[0] + stroke * 1.5, one[1] + stroke);
+            }
+            context.lineCap = "round";
+            (bones || []).forEach((bone) => {
+                const one = pointOf(person, names, bone[0]), two = pointOf(person, names, bone[1]);
+                if (!one || !two || one[2] < SEEN_SCORE || two[2] < SEEN_SCORE) return;
+                const a = at(one[0], one[1]), b = at(two[0], two[1]);
+                context.strokeStyle = "rgba(0,0,0,.55)";
+                context.lineWidth = stroke + 2;
+                context.beginPath(); context.moveTo(a[0], a[1]); context.lineTo(b[0], b[1]); context.stroke();
+                context.strokeStyle = boneColour(bone[0], bone[1]);
+                context.lineWidth = stroke;
+                context.beginPath(); context.moveTo(a[0], a[1]); context.lineTo(b[0], b[1]); context.stroke();
+            });
+            (names || []).forEach((name) => {
+                const found = pointOf(person, names, name);
+                if (!found || found[2] < SEEN_SCORE) return;
+                const a = at(found[0], found[1]);
+                context.fillStyle = SIDE_COLOURS[sideOf(name)];
+                context.strokeStyle = "rgba(0,0,0,.7)";
+                context.lineWidth = 1;
+                context.beginPath();
+                context.arc(a[0], a[1], stroke * 1.1, 0, Math.PI * 2);
+                context.fill();
+                context.stroke();
+            });
+        });
+    }
+
+    // Each picture's shape, once seen, so a view drawn again keeps its height while the
+    // picture comes back from the cache.
+    const shapes = new Map();
+
+    function framed(address, alt) {
+        const frame = make(document, "div", "mc-spatial-frame");
+        const image = make(document, "img");
+        image.alt = alt || "";
+        if (shapes.has(address)) frame.style.aspectRatio = shapes.get(address);
+        image.addEventListener("load", () => {
+            if (image.naturalWidth && image.naturalHeight) {
+                shapes.set(address, image.naturalWidth + " / " + image.naturalHeight);
+            }
+        });
+        frame.appendChild(image);
+        picture(address).then((made) => { image.src = made; },
+                              () => { image.alt = (alt ? alt + ": " : "") + "not kept"; });
+        return {frame, image};
+    }
+
+    /** A picture with a pose drawn over it, once the picture has come. */
+    function posedFigure(address, people, names, bones) {
+        const made = framed(address, "");
+        const frame = made.frame, image = made.image;
+        const canvas = make(document, "canvas", "mc-spatial-overlay");
+        canvas.setAttribute("aria-hidden", "true");
+        frame.appendChild(canvas);
+        const draw = () => {
+            canvas.width = image.naturalWidth || 1000;
+            canvas.height = image.naturalHeight || 1000;
+            drawPose(canvas, people, names, bones);
+        };
+        image.addEventListener("load", draw);
+        return frame;
+    }
+
+    /** A 3D skeleton, turned by a drag or the arrow keys: drawn as seen facing the
+     *  person, their left on the right of the screen (screen x is +X, screen y -Y in
+     *  the subject's frame, docs/30 §5). A canvas of our own: Three.js would be
+     *  700 KB for a stick figure. */
+    function turntable(bones, held) {
+        const canvas = make(document, "canvas", "mc-spatial-turn");
+        canvas.tabIndex = 0;
+        canvas.setAttribute("role", "img");
+        // ``held`` keeps the turn across the view being drawn again (a retry coming in).
+        const angle = held || {yaw: 0, pitch: 0};
+        let joints = {}, inferred = [], drag = null;
+
+        function rotated(xyz) {
+            const x = xyz[0], y = xyz[1], z = xyz[2];
+            const cy = Math.cos(angle.yaw), sy = Math.sin(angle.yaw);
+            const cp = Math.cos(angle.pitch), sp = Math.sin(angle.pitch);
+            const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
+            return [x1, y * cp - z1 * sp, y * sp + z1 * cp];
+        }
+
+        function draw() {
+            const context = canvas.getContext && canvas.getContext("2d");
+            if (!context) return;
+            const ratio = window.devicePixelRatio || 1;
+            const side = Math.max(160, Math.round(canvas.clientWidth || 320));
+            if (canvas.width !== Math.round(side * ratio)) {
+                canvas.width = Math.round(side * ratio);
+                canvas.height = Math.round(side * ratio);
+            }
+            const size = canvas.width;
+            context.clearRect(0, 0, size, size);
+            const names = Object.keys(joints);
+            canvas.setAttribute("aria-label", names.length
+                ? "The 3D skeleton, turned " + Math.round(angle.yaw * 180 / Math.PI) + " degrees. "
+                  + "Drag, or use the arrow keys, to turn it; Home faces it again."
+                : "No skeleton is kept yet.");
+            if (!names.length) return;
+            const centre = [0, 0, 0];
+            names.forEach((name) => { for (let i = 0; i < 3; i += 1) centre[i] += joints[name][i] / names.length; });
+            let reach = 0.5;
+            names.forEach((name) => {
+                const d = joints[name].map((value, i) => value - centre[i]);
+                reach = Math.max(reach, Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+            });
+            const scale = size * 0.42 / reach;
+            const seen = {};
+            names.forEach((name) => {
+                const r = rotated(joints[name].map((value, i) => value - centre[i]));
+                seen[name] = [size / 2 + r[0] * scale, size / 2 - r[1] * scale, r[2]];
+            });
+            const unit = size / 160;
+            // Which way the chest faces: +Z from the neck, dashed.
+            if (joints.neck) {
+                const from = joints.neck.map((value, i) => value - centre[i]);
+                const r0 = rotated(from), r1 = rotated([from[0], from[1], from[2] + 0.45]);
+                context.save();
+                context.strokeStyle = "rgba(255,255,255,.45)";
+                context.setLineDash([unit * 3, unit * 3]);
+                context.lineWidth = unit;
+                context.beginPath();
+                context.moveTo(size / 2 + r0[0] * scale, size / 2 - r0[1] * scale);
+                context.lineTo(size / 2 + r1[0] * scale, size / 2 - r1[1] * scale);
+                context.stroke();
+                context.restore();
+            }
+            const drawn = (bones || []).filter((bone) => seen[bone[0]] && seen[bone[1]])
+                .map((bone) => ({bone, z: (seen[bone[0]][2] + seen[bone[1]][2]) / 2}))
+                .sort((one, two) => one.z - two.z);
+            const near = (z) => 1 + Math.max(-0.4, Math.min(0.4, z / reach * 0.4));
+            context.lineCap = "round";
+            drawn.forEach((item) => {
+                const a = seen[item.bone[0]], b = seen[item.bone[1]];
+                context.strokeStyle = boneColour(item.bone[0], item.bone[1]);
+                context.globalAlpha = 0.55 + 0.45 * (near(item.z) - 0.6) / 0.8;
+                context.lineWidth = unit * 2.2 * near(item.z);
+                context.beginPath(); context.moveTo(a[0], a[1]); context.lineTo(b[0], b[1]); context.stroke();
+            });
+            context.globalAlpha = 1;
+            names.slice().sort((one, two) => seen[one][2] - seen[two][2]).forEach((name) => {
+                const a = seen[name];
+                context.beginPath();
+                context.arc(a[0], a[1], unit * 2.2 * near(a[2]), 0, Math.PI * 2);
+                if (inferred.indexOf(name) >= 0) {
+                    context.strokeStyle = SIDE_COLOURS[sideOf(name)];
+                    context.lineWidth = unit;
+                    context.fillStyle = "rgba(0,0,0,.6)";
+                    context.fill();
+                    context.stroke();
+                } else {
+                    context.fillStyle = SIDE_COLOURS[sideOf(name)];
+                    context.fill();
+                }
+            });
+        }
+
+        function turn(byYaw, byPitch) {
+            const whole = Math.PI * 2;
+            angle.yaw = ((angle.yaw + byYaw + Math.PI) % whole + whole) % whole - Math.PI;
+            angle.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, angle.pitch + byPitch));
+            draw();
+        }
+
+        function face() {
+            angle.yaw = 0;
+            angle.pitch = 0;
+            draw();
+        }
+
+        canvas.addEventListener("pointerdown", (event) => {
+            drag = {x: event.clientX, y: event.clientY, id: event.pointerId};
+            try { canvas.setPointerCapture(event.pointerId); } catch (error) { /* fine */ }
+            canvas.classList.add("turning");
+            event.preventDefault();
+        });
+        canvas.addEventListener("pointermove", (event) => {
+            if (!drag || drag.id !== event.pointerId) return;
+            const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+            drag.x = event.clientX;
+            drag.y = event.clientY;
+            turn(dx * 0.012, dy * 0.012);
+        });
+        const release = (event) => {
+            if (!drag || drag.id !== event.pointerId) return;
+            drag = null;
+            canvas.classList.remove("turning");
+        };
+        canvas.addEventListener("pointerup", release);
+        canvas.addEventListener("pointercancel", release);
+        canvas.addEventListener("keydown", (event) => {
+            const moves = {ArrowLeft: [-TURN_STEP, 0], ArrowRight: [TURN_STEP, 0],
+                           ArrowUp: [0, -TURN_STEP], ArrowDown: [0, TURN_STEP]};
+            if (moves[event.key]) {
+                turn(moves[event.key][0], moves[event.key][1]);
+            } else if (event.key === "Home") {
+                face();
+            } else {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+        });
+        return {
+            canvas,
+            show(found) {
+                joints = (found && found.joints) || {};
+                inferred = (found && found.inferred) || [];
+                draw();
+            },
+            face,
+            angles() { return {yaw: angle.yaw, pitch: angle.pitch}; },
+            draw,
+        };
+    }
+
+    function settingsWords(settings) {
+        return Object.keys(settings || {}).map((name) => {
+            const value = settings[name];
+            if (name === "flip") return value ? "flipped" : "";
+            if (name === "input") return value + " px";
+            return name + " " + value;
+        }).filter(Boolean).join(", ");
+    }
+
+    function provenanceWords(item) {
+        const made = item.provenance || {};
+        return [made.retry ? "retry " + made.retry : "", settingsWords(made.settings),
+                made.quality || "", made.method || "", made.device || "",
+                made.ms ? Math.round(made.ms) + " ms" : "", when(item.at),
+                item.state === "outdated" ? "outdated" : ""].filter(Boolean).join(" · ");
+    }
+
+    /** The Spatial view of one picture note. ``options.changed()`` follows a change
+     *  that reaches the note (Make active adds a waiting finding). */
+    function spatialView(entry, options) {
+        const o = options || {};
+        if (!window.mcSheet || typeof window.mcSheet.open !== "function") {
+            said("The Spatial view needs the pop-over, which did not load. Reload the page.");
+            return null;
+        }
+        libraryStyle();
+        const base = "/picture-notes/" + encodeURIComponent(String(entry.id));
+        let touched = false;
+        const sheet = window.mcSheet.open({
+            name: "picture-spatial", kind: "media", title: "Spatial view",
+            subtitle: [entry.name || "A picture", entry.character ? "noted by " + entry.character : ""]
+                .filter(Boolean).join(" · "),
+            closed: () => {
+                if (running) running.cancelled = true;
+                if (touched && typeof o.changed === "function") {
+                    try { o.changed(); } catch (error) { /* fine */ }
+                }
+            },
+        });
+        const root = make(document, "div", "mc-spatial");
+        sheet.body.appendChild(root);
+        const done = make(document, "button", "mc-sheet-use", "Done");
+        done.type = "button";
+        done.addEventListener("click", () => sheet.close("done"));
+        sheet.end.appendChild(done);
+        const failed = (error) => sheet.say((error && error.message) || "That could not be done.", "warn");
+        let shown = null;         // the last answer
+        let running = null;       // the retries being asked for
+        let compared = [];        // ids ticked for Compare
+        let skeletonId = "";
+        const turned = {yaw: 0, pitch: 0};
+        const table = {bones: [], names: []};
+
+        function post(body, ms, why) {
+            return ask(base + "/spatial", {method: "POST", headers: {"content-type": "application/json"},
+                                           body: JSON.stringify(body)}, ms, why);
+        }
+
+        function section(title) {
+            const node = make(document, "section", "mc-spatial-section");
+            node.appendChild(make(document, "h4", "", title));
+            return node;
+        }
+
+        function button(text, title, act) {
+            const node = make(document, "button", "", text);
+            node.type = "button";
+            if (title) node.title = title;
+            node.addEventListener("click", (event) => {
+                event.preventDefault();
+                act();
+            });
+            return node;
+        }
+
+        function figure(caption, content, extra) {
+            const node = make(document, "figure", "mc-spatial-figure");
+            node.appendChild(content);
+            const words = make(document, "figcaption", "mc-spatial-caption");
+            words.appendChild(make(document, "span", "", caption));
+            (extra || []).forEach((item) => words.appendChild(item));
+            node.appendChild(words);
+            return node;
+        }
+
+        function depthImage(id) {
+            return framed(ROUTE + base + "/spatial/depth/" + encodeURIComponent(id),
+                          "Depth " + id + ", nearer is lighter").frame;
+        }
+
+        function exportMap(id) {
+            picture(ROUTE + base + "/spatial/svg/" + encodeURIComponent(id)).then((made) => {
+                const link = make(document, "a");
+                link.href = made;
+                link.download = "depth-map-" + id + ".svg";
+                link.hidden = true;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+            }, failed);
+        }
+
+        function find(list, id) {
+            return (list || []).filter((item) => item.id === id)[0] || null;
+        }
+
+        function draw() {
+            while (root.firstChild) root.removeChild(root.firstChild);
+            const on = !!(shown && shown.on);
+            if (shown && shown.said) root.appendChild(make(document, "div", "mc-spatial-said", shown.said));
+            if (!shown || !shown.kept) return;
+            const kept = shown.spatial || {};
+            table.bones = kept.bones || [];
+            table.names = kept.points || [];
+            const active = kept.active || {};
+            const pose = find(kept.poses, active.pose);
+            const depth = find(kept.depths, active.depth);
+            const map = find(kept.maps, active.map);
+
+            // The picture, its depth and its map.
+            const figures = make(document, "div", "mc-spatial-figures");
+            const thumb = ROUTE + base + "/thumb";
+            if (pose) {
+                figures.appendChild(figure("Pose " + pose.id + " · " + pose.people.length
+                    + (pose.people.length === 1 ? " person" : " people"),
+                    posedFigure(thumb, pose.people, table.names, table.bones)));
+            } else {
+                figures.appendChild(figure(kept.no_person ? "No person was found" : "No pose yet",
+                                           posedFigure(thumb, [], table.names, table.bones)));
+            }
+            if (depth) figures.appendChild(figure("Depth " + depth.id + " · nearer is lighter",
+                                                  depthImage(depth.id)));
+            if (map) {
+                const frame = framed(ROUTE + base + "/spatial/svg/" + encodeURIComponent(map.id),
+                                     "Map " + map.id + " as the model is told it").frame;
+                frame.classList.add("mc-spatial-map");
+                const save = button("Export SVG", "Save this map as an SVG file", () => exportMap(map.id));
+                save.className = "mc-spatial-small";
+                figures.appendChild(figure("Map " + map.id + " · " + (map.quality || "") + " · "
+                    + map.regions + " regions", frame, [save]));
+            }
+            root.appendChild(figures);
+
+            // The 3D skeleton.
+            const skeletons = kept.skeletons || [];
+            const turn = section("3D skeleton");
+            const controls = make(document, "div", "mc-spatial-row");
+            const choice = make(document, "select", "mc-spatial-skeleton");
+            choice.setAttribute("aria-label", "Skeleton or version");
+            skeletons.forEach((item) => {
+                const option = make(document, "option", "",
+                                    item.id + (item.kind === "view" ? " (version)" : "")
+                                    + (item.active ? " · active" : "")
+                                    + (item.state === "outdated" ? " · outdated" : ""));
+                option.value = item.id;
+                choice.appendChild(option);
+            });
+            if (!skeletonId || !find(skeletons, skeletonId)) {
+                const preferred = skeletons.filter((item) => item.active)[0] || skeletons[skeletons.length - 1];
+                skeletonId = preferred ? preferred.id : "";
+            }
+            choice.value = skeletonId;
+            choice.hidden = !skeletons.length;
+            controls.appendChild(choice);
+            const lift = button("Refresh from the active pose",
+                                "Lift the active pose into 3D again, with the active depth",
+                                () => act({action: "lift"}, "The skeleton was not made in time."));
+            lift.disabled = !on || !pose || !pose.people.length;
+            controls.appendChild(lift);
+            const table3 = turntable(table.bones, turned);
+            const face = button("Face it", "Turn the skeleton to face you again", () => table3.face());
+            face.hidden = !skeletons.length;
+            controls.appendChild(face);
+            turn.appendChild(controls);
+            const words = make(document, "div", "mc-spatial-note");
+            const shownSkeleton = () => {
+                const item = find(skeletons, skeletonId);
+                table3.show(item);
+                words.textContent = item ? [item.words, item.camera].filter(Boolean).join(" ")
+                    : "No skeleton yet: @deepvision.spatial lifts the pose into 3D, or Refresh "
+                      + "from the active pose here.";
+            };
+            choice.addEventListener("change", () => { skeletonId = choice.value; shownSkeleton(); });
+            turn.appendChild(table3.canvas);
+            turn.appendChild(words);
+            root.appendChild(turn);
+            // Drawn once the canvas has its width on the page.
+            window.requestAnimationFrame(shownSkeleton);
+
+            // Every candidate and version.
+            root.appendChild(candidates("Poses", kept.poses, on, (item) =>
+                item.people.length + (item.people.length === 1 ? " person" : " people")));
+            root.appendChild(candidates("Depths", kept.depths, on, (item) =>
+                (item.shape || []).join(" × ")));
+            if ((kept.maps || []).length) {
+                root.appendChild(candidates("Maps", kept.maps, on, (item) =>
+                    [item.quality, item.regions + " regions",
+                     item.error === null || item.error === undefined ? "" : "error " + item.error]
+                        .filter(Boolean).join(" · ")));
+            }
+            const versions = skeletons.filter((item) => item.kind === "view");
+            if (versions.length) {
+                root.appendChild(candidates("Versions", versions, on, (item) => item.words || ""));
+            }
+            root.appendChild(comparison(kept));
+
+            // Retries.
+            const retries = section("Try again at other settings");
+            retries.appendChild(make(document, "div", "mc-spatial-note",
+                "Each try changes a real setting and is kept beside the others; none is made "
+                + "active until you choose it."));
+            const row = make(document, "div", "mc-spatial-row mc-spatial-retries");
+            const left = (kind) => {
+                const next = (kept.next || {})[kind];
+                return next === null || next === undefined ? 0 : (kept.retries || {})[kind] - next;
+            };
+            [["pose", [1, 5, 10]], ["depth", [1, 2]]].forEach((spec) => {
+                const kind = spec[0];
+                row.appendChild(make(document, "span", "mc-spatial-label",
+                                     kind === "pose" ? "Pose" : "Depth"));
+                spec[1].forEach((count) => {
+                    const press = button("×" + count, count === 1 ? "One more try of the " + kind
+                                         : count + " more tries of the " + kind,
+                                         () => retry(kind, count));
+                    press.setAttribute("data-kind", kind);
+                    press.disabled = !on || !!running || left(kind) < count;
+                    row.appendChild(press);
+                });
+            });
+            const cancel = button("Cancel", "Stop after the try being made",
+                                  () => { if (running) { running.cancelled = true; progress.textContent = "Stopping after this try…"; } });
+            cancel.className = "mc-spatial-cancel";
+            cancel.hidden = !running;
+            row.appendChild(cancel);
+            retries.appendChild(row);
+            const progress = make(document, "div", "mc-spatial-progress");
+            progress.setAttribute("aria-live", "polite");
+            if (running) progress.textContent = running.words;
+            retries.appendChild(progress);
+            root.appendChild(retries);
+
+            // The numbers themselves.
+            const raw = make(document, "details", "mc-spatial-raw");
+            raw.appendChild(make(document, "summary", "", "Raw numbers"));
+            const text = [];
+            if (pose) text.push("Pose " + pose.id + "\n" + (pose.words || []).join("\n"));
+            if (map && map.text) text.push(map.text);
+            const skeleton = find(skeletons, skeletonId);
+            if (skeleton) {
+                text.push("Skeleton " + skeleton.id + " (torso = 1.0; +Y up, +X the person's left, "
+                          + "+Z out of the chest)\n" + Object.keys(skeleton.joints || {}).map((name) =>
+                              name + ": " + skeleton.joints[name].join(", ")
+                              + ((skeleton.inferred || []).indexOf(name) >= 0 ? " (inferred)" : ""))
+                              .join("\n"));
+            }
+            raw.appendChild(make(document, "pre", "", text.join("\n\n") || "Nothing is kept yet."));
+            root.appendChild(raw);
+        }
+
+        function candidates(title, list, on, words) {
+            const node = section(title);
+            const items = make(document, "div", "mc-spatial-items");
+            (list || []).forEach((item) => {
+                const line = make(document, "div", "mc-spatial-item" + (item.active ? " active" : ""));
+                line.setAttribute("data-id", item.id);
+                const name = make(document, "b", "mc-spatial-item-id", item.id);
+                line.appendChild(name);
+                const text = make(document, "span", "mc-spatial-item-words",
+                                  [words(item), provenanceWords(item)].filter(Boolean).join(" · "));
+                line.appendChild(text);
+                if (item.active) {
+                    line.appendChild(make(document, "span", "mc-media-finding-tag", "active"));
+                } else {
+                    const choose = button("Make active", "Use " + item.id + " from now on: the note gets it "
+                                          + "with the next reply in a thread that shows this picture",
+                                          () => act({action: "choose", id: item.id},
+                                                    "It was not made active in time."));
+                    choose.className = "mc-spatial-choose";
+                    choose.disabled = !on || !!running;
+                    line.appendChild(choose);
+                }
+                if (title === "Poses" || title === "Depths") {
+                    const tick = make(document, "label", "mc-spatial-compare-tick");
+                    const box = make(document, "input");
+                    box.type = "checkbox";
+                    box.checked = compared.indexOf(item.id) >= 0;
+                    box.addEventListener("change", () => {
+                        compared = compared.filter((id) => id !== item.id);
+                        if (box.checked) {
+                            // Two of one kind, side by side.
+                            compared = compared.filter((id) => id[0] === item.id[0]).concat([item.id]).slice(-2);
+                        }
+                        draw();
+                    });
+                    tick.appendChild(box);
+                    tick.appendChild(make(document, "span", "", "Compare"));
+                    line.appendChild(tick);
+                }
+                items.appendChild(line);
+            });
+            if (!(list || []).length) items.appendChild(make(document, "div", "mc-spatial-note", "None yet."));
+            node.appendChild(items);
+            return node;
+        }
+
+        function comparison(kept) {
+            const node = make(document, "div", "mc-spatial-compare");
+            if (compared.length !== 2) {
+                node.hidden = true;
+                return node;
+            }
+            compared.forEach((id) => {
+                const pose = find(kept.poses, id);
+                if (pose) {
+                    node.appendChild(figure(id + " · " + provenanceWords(pose),
+                                            posedFigure(ROUTE + base + "/thumb", pose.people,
+                                                        table.names, table.bones)));
+                    return;
+                }
+                const depth = find(kept.depths, id);
+                if (depth) node.appendChild(figure(id + " · " + provenanceWords(depth), depthImage(id)));
+            });
+            return node;
+        }
+
+        function take(found) {
+            if (sheet.closed) return;
+            shown = found || null;
+            compared = compared.filter((id) => shown && shown.spatial
+                && (find(shown.spatial.poses, id) || find(shown.spatial.depths, id)));
+            draw();
+        }
+
+        function act(body, why) {
+            sheet.say("");
+            return post(body, body.action === "choose" ? CHOOSE_DEADLINE : SPATIAL_DEADLINE, why).then((found) => {
+                if (body.action === "lift" && found.made) skeletonId = found.made.id;
+                if (body.action === "choose") {
+                    touched = true;
+                    const chosen = found.chosen || {};
+                    sheet.say(body.id + " is active."
+                              + (chosen.noted ? " " + (entry.character || "The character")
+                                 + "'s note gets it with the next reply in a thread that shows this picture." : "")
+                              + ((chosen.outdated || []).length ? " Made from the one before, now outdated: "
+                                 + chosen.outdated.join(", ") + "." : ""));
+                }
+                take(found);
+            }, failed);
+        }
+
+        function retry(kind, count) {
+            if (running || !shown || !shown.on) return;
+            const run = {kind, count, done: 0, cancelled: false, words: ""};
+            running = run;
+            sheet.say("");
+            const step = () => {
+                if (sheet.closed) return;
+                if (run.cancelled || run.done >= count) {
+                    running = null;
+                    draw();
+                    sheet.say(run.done ? run.done + (run.done === 1 ? " try" : " tries") + " of the "
+                              + kind + " kept" + (run.cancelled && run.done < count ? ", then stopped." : ".") : "");
+                    return;
+                }
+                run.words = "Trying the " + kind + " again: " + (run.done + 1) + " of " + count + "…";
+                draw();
+                post({action: "retry", kind}, RETRY_DEADLINE, "The try was not made in time.").then((found) => {
+                    run.done += 1;
+                    if (sheet.closed) return;
+                    shown = found;
+                    step();
+                }, (error) => {
+                    running = null;
+                    if (sheet.closed) return;
+                    draw();
+                    failed(error);
+                });
+            };
+            step();
+        }
+
+        function load() {
+            return ask(base + "/spatial", {method: "GET"}, SPATIAL_DEADLINE,
+                       "What is kept was not read in time.").then(take, (error) => {
+                if (sheet.closed) return;
+                failed(error);
+            });
+        }
+
+        root.appendChild(make(document, "div", "mc-spatial-note", "Reading what is kept…"));
+        load();
+        sheet.spatial = {load, shown: () => shown, turned: () => ({yaw: turned.yaw, pitch: turned.pitch})};
+        return sheet;
+    }
+
     return {VERSION, attach, query, named, matching, nearest, list, forget, picture, detail, sawFold,
-            editDescription, deleteDescription, library, notesLibrary, List};
+            editDescription, deleteDescription, library, notesLibrary, spatialView, List};
 })();

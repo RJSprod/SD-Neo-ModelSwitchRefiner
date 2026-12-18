@@ -212,6 +212,12 @@ DEFAULTS: dict = {
     # which reads the recorded device's own mode instead, so an installation
     # set up before the Setup had this choice keeps the placement it had.
     "llm_weights_on_card": "",
+    # Enhanced deep vision (docs/30-spatial.md §9.1): one switch for every
+    # Conversation+ thread, off until it is turned on, so an update changes
+    # nothing until it is chosen; and the depth map's detail when a message does
+    # not ask for one (§6.5), compact by default.
+    "spatial_enhanced": False,
+    "spatial_depth_quality": "compact",
 }
 
 

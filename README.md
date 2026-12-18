@@ -3857,6 +3857,33 @@ reply's slot is not saved with them; what it saw is kept in the picture's note, 
 later prompt has it in the message that asked. The status line says *Deep vision: zooming
 in…* and the like.
 
+**Enhanced deep vision** (2026-12-18: "I want to give the LLM more context for images, that
+it can store, and utilize when creating normal or bbox prompts"; docs/30). One switch for
+every Conversation+ thread, in the room's ⚙ Settings, **off** until you turn it on; off,
+`@deepvision` is exactly as above. **Set up** beside it is one press ("id like a one click
+setup for these new tools in settings"): it downloads OpenVINO, NumPy and three models (a
+person detector, RTMPose-m for the body and Depth Anything V2 Small, about 340 MB, once),
+checks every file and that they run on this machine, then turns the switch on, with a
+progress bar Settings can be closed under; the switch pressed before then is the same
+press. On, every `@deepvision` and `.layout` first works out each person's pose (head
+direction, body, arms and legs, numbered left to right, left and right the person's own;
+the four largest in the note and the rest named there)
+and the picture's depth as a map of regions covering the whole frame, on the Intel GPU, or
+on the processor while the language model is on the Intel GPU or a model will not run
+there; both are kept in the picture's note as findings, so every later normal or BBox
+prompt has them, and `.layout`'s character boxes come from the people found.
+`@deepvision.pose`, `.depth` and `.spatial` (the last adds each person in 3D) bring a
+picture's note up to date, and inside its rounds the model may turn a person, change a limb
+or the camera, and ask for exact depths. **Depth map detail** (Compact by default, Standard
+or Detailed) is how much of the map goes in a note. Everything spatial is kept beside the
+notes (`<LLM data root>/spatial/`), the raw depth too; a newer pose or map supersedes the
+older one in that thread's note. **Spatial** on a row of **Picture notes** shows it: the
+pose over the picture, the depth, the map as SVG (Export SVG), the raw numbers, the 3D
+skeleton turned by a drag, every candidate with Compare and **Make active** (the note gets it
+with the next reply in a thread that shows the picture), and retries at other settings, ×1,
+×5 or ×10, with Cancel. Off, the findings stay in the notes but no prompt carries them, and
+the Spatial view only shows.
+
 A picture that has been sent is **kept**, and kept where you can find it:
 
 ```

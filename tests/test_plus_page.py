@@ -180,6 +180,13 @@ window.serve = (method, path, body) => {
         return window.answers.save || {ok: true, macro: Object.assign({}, window.MACROS[0], {name: body.name})};
     }
     if (path.indexOf("/plus/macros/") === 0) return {ok: true, macro: window.MACROS[0]};
+    // Enhanced deep vision, as a machine that has not set it up answers (docs/30 §9.1).
+    if (path === "/plus/spatial" && method === "GET") {
+        return window.answers.spatial || {ok: true, on: false, quality: "compact", qualities: [],
+                                          ready: false, setting_up: false, on_when_ready: false,
+                                          runtime: {supported: true, ready: false, bytes: 0,
+                                                    message: "Not installed", progress: {}}};
+    }
     return new Error("no such route: " + method + " " + path);
 };
 NS.store = () => window.fake;

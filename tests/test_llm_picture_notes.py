@@ -99,7 +99,7 @@ class TestTheLibrary:
         notes.add_finding("Ada/a.jpg", "Ada", "gold band", word="@image.1", reply="r1")
         notes.add_finding("Ada/b.jpg", "Ada", "blue sky", word="@image.2", reply="r2")
 
-        assert notes.findings_for_reply("Ada", "r1") == [{"word": "@image.1",
+        assert notes.findings_for_reply("Ada", "r1") == [{"word": "@image.1", "tool": "",
                                                           "text": "gold band"}]
         assert notes.findings_for_reply("Bo", "r1") == []
 

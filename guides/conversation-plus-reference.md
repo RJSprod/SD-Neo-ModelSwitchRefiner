@@ -1011,6 +1011,20 @@ With **BBox** off, nothing is made from the layout: a macro your message names r
 - A model that reads no pictures, or a message with no picture to look at, is answered without a closer look.
 - `deepvision` is no macro's name.
 
+### Enhanced deep vision: pose and depth
+
+One switch in **⚙** Settings, **Enhanced deep vision**, for every Conversation+ thread. It is off until you turn it on, and off, `@deepvision` is exactly as above.
+
+- **Set up** is one press. It downloads OpenVINO, NumPy and three models -- a person detector, RTMPose-m for the body, and Depth Anything V2 Small -- about 340 MB, once. Every file is checked, and a model is run on this machine before anything is replaced. Then the switch turns on. Settings can be closed while it installs; the switch pressed before then is the same press, and pressed again while it installs it stays off. A failure says why, and Set up is offered again. Installed, **Install again** and **Remove** (pressed twice) are there too; removing turns it off and keeps what was found.
+- Where it runs: the Intel GPU, or the processor while the language model is on the Intel GPU or a model will not run there. The NVIDIA cards are never used.
+- On, every `@deepvision` and `@deepvision.layout` first works out each person's pose and the picture's depth, and keeps both in the picture's note as findings. The pose is head direction, body, arms and legs, people numbered left to right, left and right each person's own. The depth is a map of regions covering the whole frame, 0 to 1, 1 nearest. Coordinates are 0 to 1000 across and down.
+- `@deepvision.pose`, `@deepvision.depth` and `@deepvision.spatial` work them out again and bring the note up to date; `spatial` adds each person in 3D. While it is off they are plain `@deepvision`, and the status line says *Enhanced deep vision is off*.
+- Inside its rounds the model may also ask for exact depths, turn a person, change a limb, move the camera, and use the result in its layout. `@deepvision.layout`'s people boxes are the people found.
+- **Depth map detail**: Compact (the default, about 400 tokens), Standard (about 1,100) or Detailed (about 3,400) -- how much of the map a note keeps.
+- A newer pose or map replaces the older one in the note of that thread; the older says it was superseded.
+- **Spatial**, on a row of **Picture notes…**, shows the pose drawn over the picture, the depth (nearer is lighter), the map as an SVG with **Export SVG**, the raw numbers, and the 3D skeleton: drag it or use the arrow keys to turn it, Home to face it. **Refresh from the active pose** lifts it again. Every pose, depth, map and version is listed; tick two of one kind to **Compare** them, and **Make active** the one you want. The note gets it with the next reply in a thread that shows the picture. **Try again at other settings** makes ×1, ×5 or ×10 more poses or ×1 or ×2 depths, each at a setting not yet tried, shown as they come; **Cancel** stops after the one being made. None is made active by itself.
+- Off, the findings stay in the notes and the Spatial view, but no prompt carries them, and the Spatial view only shows.
+
 ### A picture a macro made brings its prompt
 
 When a picture or video a macro made goes with your message (named, held or attached), the prompt the model wrote for it goes too: "[@image.3 was made by @krea.cat from this prompt: …]". It never includes the macro's literals. An edit that changes the picture takes that prompt with it, and a branch keeps it. Under your picture, a fold "Made by @krea.cat" holds that prompt.
