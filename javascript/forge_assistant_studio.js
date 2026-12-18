@@ -278,6 +278,34 @@
     };
 
     /** Draw the conversation in the studio's room, once. */
+    /** The RAM disk notice (javascript/mc_ram_disk.js, docs/07 §88): true, with the
+     *  notice open, while the RAM disk is off and that is not acknowledged; a send
+     *  then sends nothing. The server refuses it then too (RAM_DISK_OFF). */
+    function ramDiskHolds() {
+        const notice = window.mcRamDisk;
+        return !!(notice && typeof notice.holds === "function" && notice.holds());
+    }
+
+    /** What the RAM disk check last said (the view's capabilities), and its chip, made
+     *  once the notice's script is there, where :meth:`ramDiskPlace` puts it. */
+    Studio.prototype.paintRamDisk = function (view) {
+        const notice = window.mcRamDisk;
+        if (!notice || !this.nodes) return;
+        notice.take(view && view.capabilities && view.capabilities.ram_disk, true);
+        if (!this.nodes.ramDisk && typeof notice.chip === "function") {
+            const chip = notice.chip(this.doc);
+            if (this.ramDiskPlace(chip)) this.nodes.ramDisk = chip;
+        }
+    };
+
+    /** The chip at the end of the head, after New thread. */
+    Studio.prototype.ramDiskPlace = function (chip) {
+        const head = this.nodes.who && this.nodes.who.parentNode;
+        if (!head) return false;
+        head.appendChild(chip);
+        return true;
+    };
+
     Studio.prototype.open = function (room) {
         if (!room || room.nodeType !== 1) return false;
         if (this.room === room && this.root && room.isConnected !== false) return true;
@@ -295,6 +323,7 @@
         this.room = room;
         this.doc = doc;
         this.root = root;
+        if (window.mcRamDisk) window.mcRamDisk.opened();
         this.shownEpoch = "";
         this.lastRendered = "";
         this.headKey = "";
@@ -591,6 +620,7 @@
         if (!this.root || !view) return;
         this.view = view;
         this.renderHead(view);
+        this.paintRamDisk(view);
         this.renderTranscript(view);
         this.renderCards(view);
         this.renderStatus(view);
@@ -1365,6 +1395,7 @@
     Studio.prototype.sendAgain = function () {
         const store = this.store();
         if (!store || typeof store.sendAgain !== "function") return Promise.resolve(null);
+        if (ramDiskHolds()) return Promise.resolve(null);
         if (this.nodes.retry) this.nodes.retry.hidden = true;
         return Promise.resolve(store.sendAgain()).then((outcome) => {
             if (outcome && !outcome.ok) {
@@ -1552,6 +1583,7 @@
 
     Studio.prototype.send = function (view) {
         if (this.sending || !this.canSend(view)) return Promise.resolve(false);
+        if (ramDiskHolds()) return Promise.resolve(false);
         const store = this.store();
         const typed = String((this.nodes.input && this.nodes.input.value) || "");
         // `@krea.photo.update` alone saves the macro and sends nothing (2026-12-11: "The

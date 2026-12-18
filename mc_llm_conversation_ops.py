@@ -500,6 +500,22 @@ def listen(operation_id: str, idle: float = 0.2, timeout: float | None = None):
 # --------------------------------------------------------------------------- #
 
 
+def _ram_disk_refusal(service) -> None:
+    """Refuse while conversation caches are on, the RAM disk does not answer and that has
+    not been acknowledged (mc_ram_disk_check, docs/07 §88). Every view locks Send itself;
+    this holds for a view whose page had not heard yet, and for LLM Studio's own Send."""
+    try:
+        import mc_ram_disk_check
+
+        refusal = mc_ram_disk_check.refusal()
+        reading = mc_ram_disk_check.summary() if refusal else {}
+    except Exception:
+        logger.debug("Model Chain: could not read the RAM disk check", exc_info=True)
+        return
+    if refusal:
+        raise service.Refused(service.RAM_DISK_OFF, refusal, ram_disk=reading)
+
+
 def begin(envelope, scope: str) -> dict:
     """Accept one generating command, then start it. Returns before inference.
 
@@ -528,6 +544,7 @@ def begin(envelope, scope: str) -> dict:
         raise service.Refused(service.SERVICE_UNAVAILABLE,
                               "There are unsaved replies waiting for a decision. "
                               "Save or discard one before starting another.")
+    _ram_disk_refusal(service)
 
     plan = _plan(store, envelope)
     operation = Operation(operation_id=envelope.operation_id, key=plan["key"],
@@ -755,6 +772,60 @@ def _picture_tokens(message, still: int) -> int:
     except Exception:
         found = None
     return still if found is None else found
+
+
+_parts_readings: dict = {}
+
+
+def prompt_parts(key: Key) -> dict | None:
+    """What the thread's next prompt is made of, for Conversation+'s token bar
+    (:mod:`mc_llm_prompt_parts`): the prompt :func:`context_reading` counts, split into
+    the instructions, the words, and each picture, note, finding and video. ``None`` for
+    no thread. Remembered as a reading is, so asking again costs nothing."""
+    import mc_llm_conversation_service as service
+    import mc_llm_prompt_parts as parts
+    import mc_llm_tokens
+    import mc_llm_vision
+    import mc_llm_window
+
+    reading = context_reading(key)
+    if not reading:
+        return None
+    conversation, raw = store_module.read(service.chats(), key)
+    memo = (key.character, key.thread_id, str(store_module.token_of(conversation, raw)),
+            int(reading["used"]), int(reading["front"]), bool(reading["exact"]),
+            int(reading["limit"]), mc_llm_vision.still_tokens())
+    with _readings_lock:
+        found = _parts_readings.get(memo)
+    if found is None:
+        history = list(conversation.messages)
+        window = mc_llm_window.for_thread(key.character, key.thread_id)
+        every = _every_picture(key)
+        counter = mc_llm_tokens.for_server(window.ratio)
+        # As the reading builds it: the same copies, so the same lines in them.
+        history = _as_sent(key, history, spent=_ends_on_reply(history))
+        front = int(reading["front"])
+        carried = {index for index in mc_llm_window.stills(history, every, window.sight)
+                   if index >= front}
+        still = mc_llm_vision.still_tokens()
+
+        def media(message, index):
+            return parts.carried_parts(key, message, index, still,
+                                       lambda shown: _picture_tokens(shown, still))
+
+        found = parts.summary(parts.breakdown(history[front:], front, carried, counter, media),
+                              int(reading["used"]))
+        with _readings_lock:
+            _parts_readings[memo] = found
+            while len(_parts_readings) > READINGS_KEPT:
+                _parts_readings.pop(next(iter(_parts_readings)))
+    answer = dict(found)
+    answer.update({"used": int(reading["used"]), "limit": int(reading["limit"]),
+                   "exact": bool(reading["exact"]), "sent": int(reading["sent"]),
+                   "messages": int(reading["messages"]),
+                   "pictures": mc_llm_window.mode(
+                       mc_llm_window.for_thread(key.character, key.thread_id))})
+    return answer
 
 
 def _compaction_progress(key: Key):

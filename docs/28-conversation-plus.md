@@ -5004,3 +5004,67 @@ a message adds every `@forge.lora` it names: `mc_plus_macros.MAX_LORAS`,
 `mc_plus_loras.MAX_PER_MESSAGE` and a turn's `prompt_master.chat.history.MAX_LORAS` are
 gone, with their refusals. Each LoRA is still checked: a name, a strength from -10 to 10,
 a schedule WanGP reads. Tests: `tests/test_plus_lora_limit.py`.
+
+## 81. The token bar in ⚙ Settings (2026-12-18)
+
+"i want you to build a token visuallizer that i can access in conversation+ settings. I
+just want a bar that shows how much of the conversation is taken up in text, or media.
+Right now, i have a long conversation with lots of images. Each media should be
+represented uniquely on the bar."
+
+### 81.1 What is counted
+
+The prompt the next message is added to: the thread built as a reply's request builds it
+(`ops.prompt_parts`) -- the window's front (`context_reading`), the messages after it read
+by `_as_sent` with the thread's picture mode, the pictures `stills` would carry -- and the
+whole of it is the context meter's `used`, so the bar and the meter agree. 100% of the bar
+is that prompt; the lead line also says it against the model's context.
+
+`as_sent` tags what it puts into a message it copies: `mc_llm_picture_notes.as_sent` a
+note line (`("note", "@image.N", line)`) and each finding (`("finding", word, line)`),
+`mc_llm_media.as_sent` a macro-made picture's line (`note`) and a video's description,
+header or forgotten line (`video`), as `prompt_parts` on the copy (`mc_llm_media.noted`; a
+copy of a copy keeps the parts before it). Nothing reads the attribute but the count, and
+the request is built from the text as before.
+
+`mc_llm_prompt_parts.breakdown` counts each message as the counter counts it for the
+window, without pictures, takes each tagged line out of it at its own count, and calls
+the rest the message's words (`text`); a picture the message carries is `picture` at the
+detail's tokens (`still_tokens`), a video `video` at the counter's tokens for it, each with
+its `@image.N` or `@video.N`. **Instructions** is what is left of `used` once every
+message is counted: the system prompt, the macros' note, the template's own tokens.
+`summary` gives each kind's tokens and share and each picture or video by kind, an
+unnamed one *a picture in message N*.
+
+### 81.2 The route
+
+`GET /model-chain/conversation/v2/plus/tokens?character=&thread=` (`mc_plus_api.tokens`):
+`ok`, `used`, `limit`, `exact`, `sent`, `messages`, `pictures` (the thread's mode), `total`,
+`media`, `kinds` (`kind`, `label`, `tokens`, `share`, in the order above) and `items`
+(`word`, `at`, `tokens`, `by_kind`). 400 without a thread, 404 for one with nothing to
+count. A reading is kept for the thread while its messages, window, store, count and
+picture detail are what they were (`_parts_readings`).
+
+### 81.3 The bar
+
+The first section of Settings while a thread is open (`tokenSettings`), counted once as
+Settings opens. A segment a kind, 2 px of the surface between kinds, the order fixed
+whatever is there; inside **Pictures it sees**, **Picture notes**, **Deep vision
+findings** and **Videos** a piece for each picture or video in the conversation's order,
+every other one shaded, no gap. Colours are the reference palette's slots, gray for
+Instructions, then blue, orange, aqua, yellow and magenta, each with its dark mode's own
+step (`.dark` on the body), each behind a theme hook -- `--mc-chart-neutral` and
+`--mc-chart-1` to `5` -- as every colour of this stylesheet is one a theme can set; the
+validator passes them on the dark surface and warns on contrast on the light one, which
+the legend's numbers and the list answer. Text stays in
+the text colours.
+
+Pointing at a piece (a tap is a pointer too) says *@image.2: its note, 800 tokens (4%)* on
+the line under the bar and lights every piece with that picture's word, fading the rest;
+leaving the bar lets go. The legend is a swatch, the kind's name, its tokens and share.
+**Each picture and video (N)**, folded, is the table view: every item largest first, what
+it takes by kind, and its tokens and share; pointing at a row lights its pieces.
+
+Tests: `tests/test_plus_token_bar.py` (the parts, the count through the service, the
+route), `tests/test_plus_token_bar_page.py` (the section on the page, both modes).
+

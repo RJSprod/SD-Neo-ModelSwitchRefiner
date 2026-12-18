@@ -3810,6 +3810,8 @@
         // while no reply is on its way. See `Store.check`.
         this.store.check();
         this.store.clearUnread();
+        // And asks after the RAM disk (docs/07 §88).
+        if (window.mcRamDisk) window.mcRamDisk.opened();
         const input = this.nodes.input;
         if (input && !input.hidden) input.focus();
     };
@@ -7711,9 +7713,20 @@
 
     // -- sending --------------------------------------------------------------- //
 
+    // The RAM disk notice (javascript/mc_ram_disk.js, docs/07 §88): Send, Send again,
+    // Regenerate and Continue hold, with the notice open, while the RAM disk is off and
+    // that is not acknowledged. The server refuses them then too (RAM_DISK_OFF).
+    const RAM_DISK_ACTIONS = ["regenerate", "continue", "resend_from_user"];
+
+    function ramDiskHolds() {
+        const notice = window.mcRamDisk;
+        return !!(notice && typeof notice.holds === "function" && notice.holds());
+    }
+
     Shell.prototype.send = function () {
         const view = this.store.snapshot();
         if (!this.canSend(view) || this.savingUpdates) return;
+        if (ramDiskHolds()) return;
         // `@krea.photo.update` alone saves the macro and sends nothing, its answer
         // on the status line (the store's submitUpdates; 2026-12-11: "The
         // confirmation message should just show up as a quick status where other
@@ -8161,7 +8174,21 @@
 
     /** Send the thread's unanswered message again (the store's `sendAgain`),
      *  and say so when it could not be. */
+    /** What the RAM disk check last said (the view's capabilities), and its chip in the
+     *  header before the grip, made once the notice's script is there (docs/07 §88). */
+    Shell.prototype.paintRamDisk = function (view) {
+        const notice = window.mcRamDisk;
+        if (!notice) return;
+        notice.take(view && view.capabilities && view.capabilities.ram_disk, !!this.state.panelOpen);
+        const nodes = this.nodes;
+        if (!nodes.ramDisk && nodes.header && nodes.grip && typeof notice.chip === "function") {
+            nodes.ramDisk = notice.chip(document);
+            nodes.header.insertBefore(nodes.ramDisk, nodes.grip);
+        }
+    };
+
     Shell.prototype.sendAgain = function () {
+        if (ramDiskHolds()) return Promise.resolve();
         this.showRetry(false);
         return Promise.resolve(this.store.sendAgain()).then((outcome) => {
             if (outcome && !outcome.ok) {
@@ -8205,6 +8232,7 @@
     Shell.prototype.render = function (view) {
         if (!this.nodes.root) return;
         const nodes = this.nodes;
+        this.paintRamDisk(view);
         nodes.unread.hidden = !view.unreadTotal;
         nodes.unread.textContent = String(view.unreadTotal || "");
 
@@ -9732,6 +9760,7 @@
             this.sendToPrompt(row);
             return;
         }
+        if (RAM_DISK_ACTIONS.indexOf(action) >= 0 && ramDiskHolds()) return;
         const envelope = this.store.envelope(action, {
             target: {index: row.index, version: row.active},
             expected_revision: revision === undefined || revision === null ? null

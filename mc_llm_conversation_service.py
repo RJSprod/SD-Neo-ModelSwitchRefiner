@@ -202,6 +202,9 @@ SERVER_RESTARTED = "SERVER_RESTARTED"
 SAVE_FAILED = "SAVE_FAILED"
 STORAGE_EXTERNALLY_CHANGED = "STORAGE_EXTERNALLY_CHANGED"
 SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
+RAM_DISK_OFF = "RAM_DISK_OFF"
+"""Conversation caches are on, the RAM disk does not answer, and that has not been
+acknowledged yet (mc_ram_disk_check, docs/07 §88)."""
 
 STATUS = {
     INVALID_INPUT: 400,
@@ -219,6 +222,7 @@ STATUS = {
     STORAGE_EXTERNALLY_CHANGED: 422,
     SAVE_FAILED: 500,
     SERVICE_UNAVAILABLE: 503,
+    RAM_DISK_OFF: 409,
 }
 """Code to HTTP status. 413 is applied by the size check itself, which is the
 one refusal that has to happen before the body is parsed."""
@@ -2002,8 +2006,17 @@ def capabilities() -> dict:
         video = mc_llm_video.capability()
     except Exception:
         logger.debug("Model Chain: could not ask whether the model reads video", exc_info=True)
+    # The RAM disk check's last reading (mc_ram_disk_check, docs/07 §88): every view
+    # that reads these locks Send while a failure is not acknowledged.
+    ram_disk = {}
+    try:
+        import mc_ram_disk_check
+
+        ram_disk = mc_ram_disk_check.summary()
+    except Exception:
+        logger.debug("Model Chain: could not read the RAM disk check", exc_info=True)
     return {"actions": list(ACTIONS), "vision": vision, "upload": True,
-            "voice": voice, "streaming": True, "video": video,
+            "voice": voice, "streaming": True, "video": video, "ram_disk": ram_disk,
             "protocol_version": PROTOCOL_VERSION, "max_text_bytes": MAX_TEXT_BYTES}
 
 

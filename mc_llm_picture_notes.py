@@ -579,14 +579,17 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
             if not records:
                 continue
             lines = []
+            about = []
             for record in records:
                 try:
                     word = f"@image.{mc_llm_media.number_of(key, record, False)}"
                 except Exception:
                     word = ""
                 lines.append(note_line(word, find(record, character)))
+                about.append(("note", word, lines[-1]))
             shown[index] = _copy_with(message, _joined_words(str(message.text or ""), lines),
                                       keep_pictures=False)
+            mc_llm_media.noted(shown[index], message, about)
     try:
         import mc_plus
     except Exception:
@@ -612,6 +615,8 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
         asked = shown[before]
         made = _copy_with(asked, str(asked.text or "") + "\n" + "\n".join(
             finding_line(finding) for finding in found), keep_pictures=True)
+        mc_llm_media.noted(made, asked, [("finding", finding["word"], finding_line(finding))
+                                         for finding in found])
         made.findings_shown = True
         shown[before] = made
     return shown

@@ -1349,3 +1349,39 @@ class TestAPanelThatGrowsStaysOnTheWindow:
         assert "new ResizeObserver(() => this.resized())" in wire
         assert "watched.observe(nodes.panel);" in wire
         assert "watched.disconnect()" in wire
+
+
+class TestTheRamDiskHoldsSend:
+    """docs/07 §88: the panel's Send sends nothing, with the RAM disk notice opened,
+    while the RAM disk is off and that is not acknowledged (javascript/mc_ram_disk.js)."""
+
+    NOTICE = """
+        const ramNotice = {blocked: true, holds: 0};
+        globalThis.mcRamDisk = {holds() { if (!ramNotice.blocked) return false;
+                                          ramNotice.holds += 1; return true; }};
+    """
+
+    def test_send_is_held_while_it_blocks(self):
+        found = run_auto(AUTO + self.NOTICE + """
+            const shell = autoShell({on: false});
+            shell.send();
+            settle().then(settle).then(() => {
+                console.log(JSON.stringify({submitted: shell.store.submitted,
+                                            holds: ramNotice.holds}));
+            });
+        """)
+
+        assert found == {"submitted": [], "holds": 1}
+
+    def test_send_goes_once_it_does_not(self):
+        found = run_auto(AUTO + self.NOTICE + """
+            ramNotice.blocked = false;
+            const shell = autoShell({on: false});
+            shell.send();
+            settle().then(settle).then(() => {
+                console.log(JSON.stringify({submitted: shell.store.submitted.length,
+                                            holds: ramNotice.holds}));
+            });
+        """)
+
+        assert found == {"submitted": 1, "holds": 0}

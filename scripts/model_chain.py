@@ -42,6 +42,7 @@ import mc_literal_report
 import mc_llm_conversation_api
 import mc_llm_instructions_api
 import mc_llm_media_api
+import mc_ram_disk_api
 import mc_spatial_api
 import mc_llm_video_api
 import mc_plus_api
@@ -4717,6 +4718,9 @@ try:
     # The thread's pictures and videos for @media, and the video description
     # library (mc_llm_media_api).
     script_callbacks.on_app_started(mc_llm_media_api.install)
+    # The RAM disk check: asked once as Forge finishes starting, in the background,
+    # and by every conversation view as it opens (mc_ram_disk_check, docs/07 §88).
+    script_callbacks.on_app_started(mc_ram_disk_api.install)
     # Enhanced deep vision's switch in Conversation+'s Settings, and the Spatial view
     # of a picture note in the library (mc_spatial_api, docs/30-spatial.md).
     script_callbacks.on_app_started(mc_spatial_api.install)
