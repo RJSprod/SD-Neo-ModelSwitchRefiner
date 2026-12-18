@@ -31,7 +31,7 @@ import mc_llm_sessions as sessions
 import mc_llm_slot_cache as cache
 from test_character_emotion import Client, Warm, real_update, request_for  # noqa: F401
 from conftest import keep_caches_on_ram_disk
-from test_llm_slot_cache import FakeLlamaServer, FakeResponse, a_server, rendered
+from test_llm_slot_cache import FakeLlamaServer, FakeResponse, a_server, rendered, wait_for
 
 GB = 1024 ** 3
 MB = 1024 ** 2
@@ -114,10 +114,17 @@ def fresh():
     backup.reset()
 
 
-def talk(client, conversation, text, cache_kind=None, cancel=None):
-    """One request of ``conversation``'s, as the session sends it."""
+def talk(client, conversation, text, cache_kind=None, cancel=None, saved=False):
+    """One request of ``conversation``'s, as the session sends it.
+
+    ``saved``: a reply that saves its slot, as a reply does with conversation caches
+    on. Off unless asked, so a re-roll's backup is a file of its own: a saved cache
+    of the same turn is the backup (2026-12-18), which :class:`TestTheSavedCacheIsTheBackup`
+    holds."""
     # A request beside the conversation keeps no file of its slot, as the session asks.
     extra = {"cache": cache_kind, "save": False} if cache_kind else {}
+    if not cache_kind and not saved:
+        extra["save"] = False
     return client.stream_conversation(conversation, [{"role": "user", "content": text}], 64, 7,
                                       lambda _text: None, cancel, **extra)
 
@@ -626,3 +633,130 @@ class TestTheCacheUpdateGivesItBack:
         ops.rewarm("key")
 
         assert asked == [(cache_update.RESTORE, True), ("", False)]
+
+
+# --------------------------------------------------------------------------- #
+# One write at a time, never the same bytes twice (2026-12-18)
+# --------------------------------------------------------------------------- #
+
+
+def saved_once(client, folder, conversation=ADA):
+    """The reply's save, made on a thread of its own, written and recorded."""
+    server = client.saved_caches
+    saved = folder / server.file_name(conversation)
+    assert wait_for(saved.is_file)
+    with server._saving:
+        pass
+    return saved
+
+
+class TestTheSavedCacheIsTheBackup:
+    """From the user's logs: a re-roll pass that had waited for the cache update began as
+    it ended, and the update's save and the re-roll's backup -- the same two gigabytes --
+    were asked of llama-server at once. It never answered again."""
+
+    def test_a_saved_cache_of_the_same_turn_is_the_backup_and_nothing_more_is_written(
+            self, client, llama, folder):
+        talk(client, ADA, "the conversation", saved=True)
+        held = llama.state[3]
+        saved = saved_once(client, folder)
+        posted_before = len(llama.posted("save"))
+
+        talk(client, ADA, "the re-roll", cache.ASIDE)
+
+        assert len(llama.posted("save")) == posted_before, "no second write"
+        assert reroll_files(folder) == []
+        assert llama.chats()[-1]["id_slot"] == 3
+        assert backup.held()["conversations"] == 1
+        assert backup.held_bytes() == 0, "the saved cache is the saves' room, not a backup's"
+
+        assert backup.put_back(client.saved_caches, ADA) is True
+        assert llama.state[3] == held
+        assert llama.posted("restore")[-1][1]["filename"] == saved.name
+
+    def test_letting_the_backup_go_leaves_the_saved_cache(self, client, llama, folder):
+        talk(client, ADA, "the conversation", saved=True)
+        saved = saved_once(client, folder)
+        talk(client, ADA, "the re-roll", cache.ASIDE)
+
+        backup.forget(ADA)
+
+        assert saved.is_file()
+
+    def test_a_save_still_settling_is_made_at_once_and_only_once(
+            self, client, llama, folder, monkeypatch):
+        monkeypatch.setattr(cache, "SAVE_SETTLE_SECONDS", 0.4)
+        talk(client, ADA, "the conversation", saved=True)
+        assert llama.posted("save") == [], "still settling"
+
+        talk(client, ADA, "the re-roll", cache.ASIDE)
+
+        made = llama.posted("save")
+        assert [body["filename"] for _url, body in made] == [
+            client.saved_caches.file_name(ADA)]
+        time.sleep(0.8)
+        assert len(llama.posted("save")) == 1, "the settled save was taken, not made twice"
+        assert reroll_files(folder) == []
+
+    def test_a_reply_after_the_save_makes_the_next_reroll_write_its_own(
+            self, client, llama, folder):
+        talk(client, ADA, "the conversation", saved=True)
+        saved_once(client, folder)
+        talk(client, ADA, "the re-roll", cache.ASIDE)
+        backup.put_back(client.saved_caches, ADA)
+        talk(client, ADA, "a message further")
+
+        talk(client, ADA, "the re-roll again", cache.ASIDE)
+
+        assert len(saves(llama)) == 1, "the saved cache is a turn behind: a file of its own"
+
+    def test_a_backup_waits_for_a_save_being_made(self, client, llama, folder):
+        talk(client, ADA, "the conversation")
+        server = client.saved_caches
+        done = []
+
+        def reroll():
+            talk(client, ADA, "the re-roll", cache.ASIDE)
+            done.append(True)
+
+        with server._saving:
+            worker = threading.Thread(target=reroll, daemon=True)
+            worker.start()
+            time.sleep(0.3)
+            assert saves(llama) == [] and not done, "nothing is written beside a save"
+        worker.join(5)
+        assert done and len(saves(llama)) == 1
+
+
+class TestNothingIsAskedOfAServerOrDriveThatDoesNotAnswer:
+    def test_a_server_that_does_not_answer_gets_no_backup(self, client, llama, folder,
+                                                          monkeypatch, caplog):
+        talk(client, ADA, "the conversation")
+        real = llama.handle
+
+        def silent(method, url, body, headers):
+            if method == "GET" and url.endswith("/slots"):
+                raise httpx.ReadTimeout("timed out")
+            return real(method, url, body, headers)
+
+        monkeypatch.setattr(llama, "handle", silent)
+        with caplog.at_level("INFO", logger="model_chain"):
+            talk(client, ADA, "the re-roll", cache.ASIDE)
+
+        assert saves(llama) == []
+        assert backup.held()["conversations"] == 0
+        assert "did not answer" in caplog.text
+
+    def test_a_drive_that_does_not_answer_gets_no_backup(self, client, llama, folder,
+                                                         monkeypatch, caplog):
+        talk(client, ADA, "the conversation")
+
+        def stalled(where, timeout=None):
+            raise cache.DriveStalled("the drive did not answer in 5 s")
+
+        monkeypatch.setattr(cache, "free_bytes", stalled)
+        with caplog.at_level("INFO", logger="model_chain"):
+            talk(client, ADA, "the re-roll", cache.ASIDE)
+
+        assert saves(llama) == []
+        assert "did not say how much room" in caplog.text

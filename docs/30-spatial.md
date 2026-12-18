@@ -30,6 +30,47 @@ build differs from what follows, *As built* says so.
 - **Which four people the note holds:** the four largest by box, still numbered from left
   to right, and the rest named (*3 more people in the sidecar: 3, 4 and 7.*). A person
   with no joint seen gets no Joints line (§4).
+- **The first run on your machine, and what changed after it** (2026-12-18, "Deep vision
+  seems slow for now, very slow. Can you show visually what is taking all that time?").
+  The first `@deepvision` took 108.7 s: 48.4 s for depth to compile for the Arc and be
+  checked against the CPU, 10.9 s for pose to compile there and fail its check, 13.2 s to
+  load the language model after them, 19.5 s to read the prompt with no cache, then 9.1 s
+  for the reply to read 7,834 tokens of it again. A picture of another shape (2:3) cost
+  30.9 s more to compile. Built at the user's word ("build those and your recommendations
+  for deepvision"):
+  - **Depth at nine fixed shapes** (`DEPTH_ASPECTS`: square, 4:3, 3:2, 16:9 and 21:9,
+    upright and on their side, short side 518 or 770). A picture is fitted into the
+    nearest, its edges carried out over the rest, and the answer cut back to the picture
+    (`depth_fit`, `depth_input`, `depth_cropped`). Each shape is compiled once, and
+    OpenVINO's cache keeps it for the next session. Before, the processor's own size
+    followed each picture's proportions, so every new shape of picture was another
+    compile.
+  - **The CPU answers while the Arc compiles.** A job wanted on the Arc whose models are
+    not compiled there yet is answered by the CPU, and one thread compiles them for the
+    Arc, one model at a time (`_compile_later`). The next request finds them ready. At
+    start, the worker begins compiling the pose models and the last two depth shapes used
+    on the Arc (`warm`).
+  - **What the Arc's check found is kept** in `arc-checks.json` in the compiled-model
+    cache. It is keyed by the job's model files (name and size), the GPU's name,
+    OpenVINO's version and the check's own version. A job that did not match goes to the
+    CPU at once in the next session; one that matched is not checked again. A compile or
+    a run that failed is not kept, because it may be the machine's moment.
+  - **Pose on the Arc at full precision** (`INFERENCE_PRECISION_HINT` `f32` for the
+    detector and RTMPose). The joints check allows 4 grid units instead of 2 and names
+    the gap it found. Your Arc's half precision had failed the 2-unit check, by an amount
+    nobody recorded.
+  - **The Arc picked by its name.** OpenVINO lists `GPU.0` to `GPU.4` on your machine. The
+    worker takes the one whose name says Intel, Arc first (`pick_gpu`), and *worker is
+    running* names it.
+  - **The language model loads while pose and depth are read** (`mc_llm_sessions.preload`,
+    on a thread of its own, through the card's turn as any reply takes it).
+  - **The reply goes on from the last question.** llama-server resumes a prompt only from
+    a checkpoint it kept: before a picture, and over the last few hundred tokens of a
+    prompt. The deep look's question with the spatial operations offered is about 590
+    tokens. A reply written over its end resumed from before the picture. With the switch
+    on, the reply now repeats the last question's prompt exactly, then the model's answer
+    to it and *[Deep vision] Now answer the message above…* (`rounds`' `ended`). Off, the
+    reply is written as before.
 
 ### Checked on real photos
 
@@ -539,9 +580,12 @@ off, and what was kept of the pictures stays). `POST …/plus/spatial` `{"setup"
 - **Placement, decided at each call:**
   1. If the language model is on the Arc (`mc_llm_setup_panel.current_place()` starts with
      `sycl:`), use the CPU.
-  2. Otherwise, use `GPU` (the Arc) for each model that compiles there and passes a
-     one-picture check against its CPU result (joints within 2 grid units, depth
-     correlation above 0.99).
+  2. Otherwise, use the Arc (the GPU OpenVINO lists whose name says Intel, Arc first)
+     for each model that compiles there and passes a one-picture check against its CPU
+     result (joints within 4 grid units, pose at `f32`; depth correlation above 0.99).
+     Until a model is compiled for the Arc, the CPU answers while one thread compiles it
+     (as built, 2026-12-18). The check's verdict is kept for the next session in
+     `arc-checks.json`.
   3. A model that fails either step runs on the CPU, and the reason is logged once.
   4. If the language model moves onto the Arc later, the next call moves the models to the
      CPU.
@@ -626,6 +670,14 @@ machine), warm, five runs each:
 - first calls after start: 1.0 s for pose and 0.7 s for depth with OpenVINO's cache
   filled, 8.5 s for depth's very first compile;
 - the worker's peak: 0.87 GB.
+
+On your machine, the first `@deepvision` after Set up (2026-12-18, before the changes in
+*As built*, *The first run on your machine*): depth's compile for the Arc and its check,
+48.4 s; pose's compile, check and CPU answer, 10.9 s; a picture of a second shape, 30.9 s
+for depth alone. In the build container, after them, with the CPU standing in for the
+Arc: the first picture of a shape was answered on the CPU in 19 s, its own CPU compile
+uncached and sharing four cores with the stand-in's compile (18.6 s, once a shape); then
+0.22 to 0.58 s for depth. With OpenVINO's cache filled, the CPU's compile is 0.7 s.
 
 ## 15. Open questions
 

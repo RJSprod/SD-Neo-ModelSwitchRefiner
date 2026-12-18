@@ -142,7 +142,7 @@ class Cancellation:
 _SENTINEL = object()
 
 
-def _streamed(work, when_done=None):
+def _streamed(work, when_done=None, watch=None):
     """Run ``work(on_text)`` on a thread and yield the text it produces.
 
     ``work`` is handed the callback llama.cpp's client expects and must return
@@ -168,16 +168,28 @@ def _streamed(work, when_done=None):
     or is not reading, and the moment ``work`` returns the model is done with
     the card -- what is left is text cleanup and events, which need no GPU. So
     the release hangs on the one thing that always happens.
+
+    ``watch``: a :class:`mc_llm_watchdog.Watch` on the server, hearing every piece
+    ``work`` hands on. A server it ended (2026-12-18: one that stopped answering)
+    fails the run with :class:`mc_llm_watchdog.Stuck`, in its sentence, whatever
+    ``work`` made of the connection closing under it.
     """
     pipe: queue.Queue = queue.Queue()
     outcome: dict = {}
+    put = pipe.put
+    if watch is not None:
+        def put(piece, _put=pipe.put):
+            watch.heard()
+            _put(piece)
 
     def run():
         try:
-            outcome["result"] = work(pipe.put)
+            outcome["result"] = work(put)
         except BaseException as exc:  # re-raised on the consumer's thread
             outcome["error"] = exc
         finally:
+            if watch is not None:
+                watch.stop()
             if when_done is not None:
                 # Guarded, because a failure here must not lose the sentinel
                 # and hang the reader on a queue nothing will ever fill.
@@ -189,6 +201,8 @@ def _streamed(work, when_done=None):
             pipe.put(_SENTINEL)
 
     worker = threading.Thread(target=run, name="model-chain-llm", daemon=True)
+    if watch is not None:
+        watch.start()
     worker.start()
 
     while True:
@@ -199,9 +213,24 @@ def _streamed(work, when_done=None):
 
     worker.join()
     error = outcome.get("error")
+    if watch is not None and watch.stuck:
+        import mc_llm_watchdog
+
+        raise mc_llm_watchdog.Stuck(watch.stuck) from error
     if error is not None:
         raise error
     yield None, outcome.get("result", "")
+
+
+def _watch_for(client):
+    """A watch on the conversation's server (:mod:`mc_llm_watchdog`), or None."""
+    try:
+        import mc_llm_watchdog
+
+        return mc_llm_watchdog.for_reply(_runtime_for("").runtime, client)
+    except Exception:
+        logger.debug("Model Chain: could not watch llama-server", exc_info=True)
+        return None
 
 
 class _Gpu:
@@ -1167,7 +1196,10 @@ def _conversation(request: ChatRequest, cancel: Cancellation, retried: bool = Fa
         # read -- minutes for a conversation read again whole on a slow card.
         shown = _Shown()
         read = None
-        for chunk, result in _streamed(work, when_done=gpu.release):
+        # A server that stops answering is ended, and the card given back (2026-12-18).
+        watch = _watch_for(client)
+        for chunk, result in _streamed(work, when_done=gpu.release,
+                                       **({"watch": watch} if watch is not None else {})):
             if chunk is None:
                 text = result or ""
             elif isinstance(chunk, _Reading):
@@ -1861,6 +1893,58 @@ def _traced(label: str, events):
 def prompt_studio(request, cancel: Cancellation):
     """One LTX prompt generation. See :func:`_prompt_studio`."""
     yield from _traced("a prompt generation", _prompt_studio(request, cancel))
+
+
+PRELOAD_LABEL = "loading the language model"
+"""The preload's turn on the card, as a request waiting behind it names it."""
+
+
+def preload(needs_vision: bool = False, needs_video: bool = False) -> bool:
+    """Start the conversation's server now, for a request about to be sent, and give the
+    card back: whether it is up. Never raises.
+
+    For ``@deepvision`` with Enhanced deep vision on (2026-12-18, "Can you show visually
+    what is taking all that time?"): the model was loaded only once pose and depth had
+    been read, each waiting for the other. Called on a thread of its own while they are
+    read, it takes the card's turn as a reply does (:class:`_Gpu`), starts the server the
+    request's first question would start (:func:`_client`), and lets go -- the question
+    then finds it up, or waits for the turn as any request waits for one. A server
+    already up for it is left alone, with no turn taken."""
+    try:
+        runtime = _runtime_for("").runtime
+        warm = getattr(runtime, "warm_client", None)
+        if callable(warm):
+            seeing = needs_vision or needs_video
+            up = warm(seeing, True) if needs_video else warm(seeing)
+            if up is not None:
+                return True
+    except Exception:
+        logger.debug("Model Chain: could not ask whether the language model is up",
+                     exc_info=True)
+    cancel = Cancellation()
+    gpu = _Gpu(PRELOAD_LABEL, cancel)
+    try:
+        steps = gpu.acquire()
+        acquired = False
+        try:
+            while True:
+                next(steps)
+        except StopIteration as done:
+            acquired = bool(done.value)
+        if not acquired:
+            return False
+        began = time.monotonic()
+        _client(needs_vision or needs_video, cancel=cancel.event,
+                **({"needs_video": True} if needs_video else {}))
+        logger.info("Model Chain: the language model was loaded while pose and depth were "
+                    "read (%.1f s)", time.monotonic() - began)
+        return True
+    except Exception:
+        logger.info("Model Chain: the language model could not be loaded ahead; the first "
+                    "question loads it", exc_info=True)
+        return False
+    finally:
+        gpu.release()
 
 
 def conversation(request: ChatRequest, cancel: Cancellation):

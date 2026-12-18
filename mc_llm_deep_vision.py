@@ -807,6 +807,10 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
         tools = tools if recipe and left > 0 else _offered(tools, left, spatial)
     previous = None
     first = True
+    ended = None
+    """``(messages, answer)``: the last question asked and the model's answer to it, when
+    that answer ended the looks -- with Enhanced deep vision on, the reply goes on from
+    there (2026-12-18)."""
     while (left > 0 if spatial is None else bool(tools)) and not stopped():
         if spatial is None:
             question = plan_question(choices, tools, left, recipe, first=first)
@@ -831,6 +835,7 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
             record.findings.append(previous + (plan["saw"],))
         if plan["next"] == ANSWER:
             previous = None
+            ended = (trial, answer)
             break
         if plan["next"] == SPATIAL:
             import mc_spatial_tools
@@ -880,6 +885,7 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
             plan = read_plan(answer, choices, ())
             if plan["saw"]:
                 record.findings.append(previous + (plan["saw"],))
+            ended = (trial, answer)
     moved = record.looks or record.operations
     if recipe == LAYOUT and not macro and macros and not stopped():
         # No macro named: whether the message asks for a picture to be made, and with
@@ -925,6 +931,17 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
         place = len(messages) - 1 if moved else last
         messages[place] = dict(messages[place], content=_with_question(
             messages[place].get("content"), answer_words(recipe, macro)))
+    elif recipe != LAYOUT and spatial is not None and ended is not None:
+        # The reply goes on from the last question rather than writing over its end:
+        # llama-server resumes a prompt only from a checkpoint it kept, and it keeps them
+        # before a picture and over the last few hundred tokens of a prompt. A question
+        # longer than that, ended differently, had the reply read again from before the
+        # picture -- the pictures' pose and depth and the message, 7,834 tokens on the
+        # user's machine, 9 s.
+        trial, answer = ended
+        messages = list(trial) + [
+            {"role": "assistant", "content": str(answer or "")},
+            {"role": "user", "content": answer_words(spatial_recipe or recipe, macro)}]
     elif recipe != LAYOUT and (moved or spatial_recipe):
         place = len(messages) - 1 if moved else last
         messages[place] = dict(messages[place], content=_with_question(

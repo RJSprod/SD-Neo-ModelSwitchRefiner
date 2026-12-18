@@ -790,6 +790,112 @@ class TestSaving:
         assert not old.exists() and not newer.exists()
 
 
+class TestNothingIsAskedOfAServerThatDoesNotAnswer:
+    """2026-12-18, from the user's logs: a save and a re-roll's backup were asked of
+    llama-server at once, its work loop stopped, and the save waited its two minutes
+    while every reply after it waited for the card."""
+
+    def test_a_save_is_not_sent_when_the_slots_question_times_out(self, server, folder,
+                                                                 monkeypatch, caplog):
+        real = server.handle
+
+        def silent(method, url, body, headers):
+            if method == "GET" and url.endswith("/slots"):
+                raise httpx.ReadTimeout("timed out")
+            return real(method, url, body, headers)
+
+        monkeypatch.setattr(server, "handle", silent)
+        running = a_server(folder)
+
+        with caplog.at_level("INFO", logger="model_chain"):
+            assert running.save("Ada/thread-1", 3) is False
+        assert server.posted("save") == []
+        assert "did not answer" in caplog.text
+
+    def test_a_slots_question_that_fails_otherwise_still_lets_the_save_go(
+            self, server, folder, monkeypatch):
+        real = server.handle
+
+        def refused(method, url, body, headers):
+            if method == "GET" and url.endswith("/slots"):
+                return FakeResponse(501, {"error": {"message": "slots endpoint disabled"}})
+            return real(method, url, body, headers)
+
+        monkeypatch.setattr(server, "handle", refused)
+        running = a_server(folder)
+
+        assert running.save("Ada/thread-1", 3) is True
+        assert len(server.posted("save")) == 1
+
+    def test_a_drive_that_does_not_answer_is_said_and_not_waited_on(self, monkeypatch,
+                                                                    tmp_path):
+        import shutil
+
+        gate = threading.Event()
+        monkeypatch.setattr(shutil, "disk_usage",
+                            lambda where: gate.wait(5) and types.SimpleNamespace(free=1))
+        began = time.monotonic()
+        try:
+            with pytest.raises(cache.DriveStalled):
+                cache.free_bytes(tmp_path, timeout=0.2)
+        finally:
+            gate.set()
+        assert time.monotonic() - began < 2
+
+    def test_a_drive_that_answers_says_its_room(self, tmp_path):
+        assert cache.free_bytes(tmp_path) > 0
+
+    def test_a_save_on_a_drive_that_does_not_answer_is_not_made(self, server, folder,
+                                                                monkeypatch, caplog):
+        def stalled(where, timeout=None):
+            raise cache.DriveStalled("the drive did not answer in 5 s")
+
+        monkeypatch.setattr(cache, "free_bytes", stalled)
+        running = a_server(folder)
+
+        with caplog.at_level("INFO", logger="model_chain"):
+            assert running.save("Ada/thread-1", 3) is False
+        assert server.posted("save") == []
+
+
+class TestASaveKnowsWhatItHolds:
+    def test_a_save_made_after_a_reply_holds_that_turn(self, server, folder):
+        running = a_server(folder)
+        running.note("Ada/thread-1", 3)
+        turn = running.kept_turn("Ada/thread-1")
+        (folder / running.file_name("Ada/thread-1")).write_bytes(b"slot")
+
+        assert running.save("Ada/thread-1", 3) is True
+
+        assert running.saved_file("Ada/thread-1", 3, turn) == \
+            folder / running.file_name("Ada/thread-1")
+        running.note("Ada/thread-1", 3)
+        assert running.saved_file("Ada/thread-1", 3, running.kept_turn("Ada/thread-1")) is None
+
+    def test_a_save_still_settling_can_be_taken_once(self, server, folder, monkeypatch):
+        monkeypatch.setattr(cache, "SAVE_SETTLE_SECONDS", 0.3)
+        running = a_server(folder)
+        running.note("Ada/thread-1", 3)
+        turn = running.kept_turn("Ada/thread-1")
+        running.save_later("Ada/thread-1", 3)
+
+        assert running.take_waiting("Ada/thread-1", 3, turn) is True
+        assert running.take_waiting("Ada/thread-1", 3, turn) is False
+        time.sleep(0.6)
+        assert server.posted("save") == [], "the taken save is the taker's to make"
+
+    def test_a_waiting_save_of_another_turn_is_left_where_it_is(self, server, folder,
+                                                                monkeypatch):
+        monkeypatch.setattr(cache, "SAVE_SETTLE_SECONDS", 0.3)
+        running = a_server(folder)
+        running.note("Ada/thread-1", 3)
+        turn = running.kept_turn("Ada/thread-1")
+        running.save_later("Ada/thread-1", 3)
+
+        assert running.take_waiting("Ada/thread-1", 3, turn - 1) is False
+        assert wait_for(lambda: server.posted("save"))
+
+
 class TestTheFolderBudget:
     def test_the_newest_are_kept_within_the_budget(self, folder):
         running = a_server(folder)

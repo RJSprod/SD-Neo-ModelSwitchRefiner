@@ -655,14 +655,43 @@ def expected_bytes(tokens: int, per_token: float, fixed: int = 0) -> int:
                + max(int(fixed or 0), 0) * (1 + checkpoints) + _MB)
 
 
-def free_bytes(folder: Path) -> int | None:
-    """Free space on ``folder``'s drive, or None when it cannot be read."""
+DRIVE_TIMEOUT = 5.0
+"""Seconds a drive has to say how much room it has (:func:`free_bytes`).
+
+2026-12-18, from the user's logs: llama-server stopped answering in the middle of a
+save to the RAM disk, and the re-roll's backup, which asks the drive for its room
+next, never said another word -- most likely waiting on the drive. A question to
+the drive that takes longer than this is a drive not answering, and nothing is
+written to it."""
+
+
+class DriveStalled(OSError):
+    """A drive did not say how much room it has in :data:`DRIVE_TIMEOUT`."""
+
+
+def free_bytes(folder: Path, timeout: float | None = None) -> int | None:
+    """Free space on ``folder``'s drive, or None when it cannot be read.
+
+    Asked on a thread of its own: a drive that does not answer in ``timeout``
+    (:data:`DRIVE_TIMEOUT`) raises :class:`DriveStalled` rather than holding its
+    caller, which is a reply waiting for its turn on the card."""
     import shutil
 
-    try:
-        return int(shutil.disk_usage(str(folder)).free)
-    except (OSError, ValueError):
-        return None
+    found: dict = {}
+
+    def ask():
+        try:
+            found["free"] = int(shutil.disk_usage(str(folder)).free)
+        except (OSError, ValueError):
+            found["free"] = None
+
+    asker = threading.Thread(target=ask, name="model-chain-drive-room", daemon=True)
+    asker.start()
+    limit = DRIVE_TIMEOUT if timeout is None else max(float(timeout), 0.0)
+    asker.join(limit)
+    if asker.is_alive():
+        raise DriveStalled(f"the drive did not answer in {limit:g} s")
+    return found.get("free")
 
 
 def _conversation_id(conversation) -> str:
@@ -672,6 +701,11 @@ def _conversation_id(conversation) -> str:
 # --------------------------------------------------------------------------- #
 # One running server
 # --------------------------------------------------------------------------- #
+
+
+class NotAnswering(RuntimeError):
+    """llama-server did not answer a question about its slots in time: its work loop
+    is busy past :data:`SLOTS_TIMEOUT` or has stopped. Nothing is written to it."""
 
 
 class Refused(RuntimeError):
@@ -721,6 +755,10 @@ class Server:
         self._waiting: dict[str, tuple] = {}
         """Saves after a reply not made yet (:meth:`save_later`): a conversation's
         ``(slot, turn, conversation)``."""
+        self._saved: dict[str, tuple[int, int]] = {}
+        """A conversation's ``(slot, turn)`` its file holds, as this process last saved
+        it: a re-roll's backup is that file when it is still the slot as it stands
+        (:meth:`saved_file`), and nothing is written twice."""
 
     # -- whose each slot is ------------------------------------------------ #
 
@@ -949,6 +987,37 @@ class Server:
                 return False
             return True
 
+    def take_waiting(self, conversation, slot: int, turn: int) -> bool:
+        """The save waiting for ``conversation`` at ``(slot, turn)`` taken off the waiting
+        saves, True when there was one: the caller makes it at once
+        (:mod:`mc_llm_reroll_backup`, which keeps the file as its backup)."""
+        key = _conversation_id(conversation)
+        with self._lock:
+            waiting = self._waiting.get(key)
+            if waiting is None or waiting[:2] != (slot, turn):
+                return False
+            del self._waiting[key]
+            return True
+
+    def saved_file(self, conversation, slot: int, turn: int) -> Path | None:
+        """This conversation's saved file when it holds ``slot`` as it stood at ``turn``
+        -- saved by this process at that turn and still on the drive -- or None."""
+        key = _conversation_id(conversation)
+        with self._lock:
+            if self._saved.get(key) != (int(slot), int(turn)):
+                return None
+        path = self.folder / self.file_name(conversation)
+        return path if path.is_file() else None
+
+    def drop_waiting(self) -> int:
+        """Forget every save still waiting to settle, and say how many: the server
+        stopped answering and is being ended (:meth:`mc_llm_runtime.Runtime.end_stuck`),
+        so nothing is sent to it -- nor to whatever starts next on its port."""
+        with self._lock:
+            dropped = len(self._waiting)
+            self._waiting.clear()
+        return dropped
+
     def save_waiting(self) -> int:
         """Make every save still waiting to settle, now: the server is about to
         stop, and a save not made is a conversation read again in full at its next
@@ -982,10 +1051,19 @@ class Server:
         nothing.
         """
         name = self.file_name(conversation)
+        key = _conversation_id(conversation)
         with self._saving:
             if not active():
                 return False
-            expected = self._expected(slot)
+            try:
+                expected = self._expected(slot, strict=True)
+            except NotAnswering:
+                logger.info("Model Chain: this conversation's prompt cache was not saved: "
+                            "llama-server did not answer in %.0f s, so nothing was asked of "
+                            "it", SLOTS_TIMEOUT)
+                return False
+            with self._lock:
+                turn = self._touched.get(slot)
             budget = budget_bytes()
             reserved = _held_by_rerolls()
             doomed = (beyond_budget(self.folder, keep=name, budget=budget, incoming=expected,
@@ -1004,22 +1082,31 @@ class Server:
                 return False
             tokens = _number(answer, "n_saved")
             written = _number(answer, "n_written")
+            with self._lock:
+                if turn is not None and self._touched.get(slot) == turn:
+                    self._saved[key] = (int(slot), int(turn))
+                else:
+                    self._saved.pop(key, None)
             logger.info("Model Chain: saved this conversation's prompt cache — %s tokens, "
                         "%.0f MB in %.1fs", f"{tokens:,}", written / _MB,
                         time.monotonic() - began)
             prune(self.folder, keep=name, reserved=_held_by_rerolls())
             return True
 
-    def _expected(self, slot: int) -> int:
+    def _expected(self, slot: int, strict: bool = False) -> int:
         """What saving ``slot`` is expected to write, or 0 when it cannot be told.
 
         Its token count is llama-server's own (``n_prompt_tokens`` in ``/slots``,
         b13007); a build that does not say is taken at the slot's whole context,
-        the most it can hold.
+        the most it can hold. ``strict``: a server that does not answer in
+        :data:`SLOTS_TIMEOUT` raises :class:`NotAnswering` -- a save sent to it would
+        only wait two minutes more on a work loop that is not turning (2026-12-18).
         """
         try:
             answer = self._get("/slots", SLOTS_TIMEOUT)
-        except Exception:
+        except Exception as exc:
+            if strict and _timed_out(exc):
+                raise NotAnswering(_reason(exc)) from exc
             logger.debug("Model Chain: could not ask llama-server how long a slot is",
                          exc_info=True)
             return 0
@@ -1034,7 +1121,13 @@ class Server:
     def _room_for(self, name: str, expected: int, freed: int = 0) -> bool:
         """Whether writing ``expected`` bytes as ``name`` leaves the drive its room,
         once ``freed`` bytes of other caches are gone."""
-        free = free_bytes(self.folder)
+        try:
+            free = free_bytes(self.folder)
+        except DriveStalled:
+            logger.info("Model Chain: this conversation's prompt cache was not saved: the "
+                        "drive it is kept on did not say how much room it has in %.0f s",
+                        DRIVE_TIMEOUT)
+            return False
         if free is None:
             return True
         try:
@@ -1156,6 +1249,16 @@ def _number(answer, key: str) -> int:
 def _reason(exc: BaseException) -> str:
     text = str(exc).strip()
     return text or type(exc).__name__
+
+
+def _timed_out(exc: BaseException) -> bool:
+    """Whether ``exc`` is a request that got no answer in its time (httpx's timeouts,
+    or the standard library's), rather than one refused or failed."""
+    if isinstance(exc, TimeoutError):
+        return True
+    names = {cls.__name__ for cls in type(exc).__mro__}
+    return bool(names & {"TimeoutException", "ReadTimeout", "WriteTimeout", "PoolTimeout",
+                         "ConnectTimeout", "timeout"})
 
 
 def _touch(path: Path) -> None:
@@ -1474,7 +1577,8 @@ def _define_client():
 
 
 __all__ = ["ASIDE", "DEFAULT_BUDGET_GB", "FREE_LEFT_BYTES", "KEPT", "STIRRED", "MODELS_DIRNAME", "OPT_BUDGET_GB",
-           "OPT_SAVE", "SLOT_SAVE_FLAG", "Refused", "Server", "active", "beyond_budget",
+           "OPT_SAVE", "SLOT_SAVE_FLAG", "DRIVE_TIMEOUT", "DriveStalled", "NotAnswering",
+           "Refused", "Server", "active", "beyond_budget",
            "OPT_FOLDER", "RETIRED_SAVE", "budget_bytes", "client", "directory", "drive_kind",
            "enabled", "expected_bytes", "folder_refusal", "folder_setting", "forget_kinds",
            "ssd_places", "why_not",

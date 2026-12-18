@@ -1401,6 +1401,13 @@ def pytest_configure(config):
         "markers",
         "spatial_live: runs Enhanced deep vision's real worker and models; skipped unless "
         "MC_SPATIAL_LIVE names an LLM data folder where they are installed.")
+    config.addinivalue_line(
+        "markers",
+        "save_settles: a reply's prompt cache save waits SAVE_SETTLE_SECONDS, as shipped.")
+    config.addinivalue_line(
+        "markers",
+        "llm_preload: @deepvision loads the language model ahead (mc_llm_sessions.preload), "
+        "as shipped.")
 
 
 @pytest.fixture
@@ -2582,6 +2589,22 @@ def _pictures_as_the_older_tests_knew_them(request, monkeypatch):
         mc_llm_window.EVERY if mc_llm_vision.every_picture() else mc_llm_window.LAST))
     monkeypatch.setattr(mc_llm_vision, "picture_detail",
                         lambda: mc_llm_vision.DETAIL_STANDARD)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _preload_loads_nothing(request, monkeypatch):
+    """``@deepvision`` with Enhanced deep vision on loads the language model on a thread
+    of its own while pose and depth are read (``mc_llm_sessions.preload``, since
+    2026-12-18). Here it loads nothing, so no test's deep look takes the card's turn
+    or starts a server behind its back; ``tests/test_llm_preload.py`` asks for it, by
+    the mark ``llm_preload``."""
+    if request.node.get_closest_marker("llm_preload"):
+        yield
+        return
+    import mc_llm_sessions
+
+    monkeypatch.setattr(mc_llm_sessions, "preload", lambda *args, **kwargs: False)
     yield
 
 

@@ -3886,6 +3886,25 @@ with the next reply in a thread that shows the picture), and retries at other se
 ×5 or ×10, with Cancel. Off, the findings stay in the notes but no prompt carries them, and
 the Spatial view only shows.
 
+How long it takes (2026-12-18, "Deep vision seems slow for now, very slow"). The Intel GPU
+compiles each model the first time it is used, which took 30 to 50 seconds a model on the
+user's machine. Until a model is ready there, the processor answers in its place,
+usually in a second or so, while the GPU compiles in the background; the next look uses
+the GPU. Depth is worked out at nine fixed shapes, so the GPU compiles each shape once
+and keeps it for the next session:
+
+- square;
+- 4:3 and 3:2;
+- 16:9 and 21:9;
+- the same four on their side.
+
+Each picture is fitted into the nearest shape, and the answer is cut back to the
+picture. Whether a model's answers on the GPU match the processor's is checked once and
+remembered. A model that did not match runs on the processor from then on, without
+compiling again. The language model loads while the pose and depth are worked out, and
+the reply carries on from where the deep look left the conversation, so it does not read
+the conversation again ([docs/30](docs/30-spatial.md), *As built*).
+
 A picture that has been sent is **kept**, and kept where you can find it:
 
 ```
@@ -6047,6 +6066,26 @@ when llama-server refuses ([docs/07 §81, §82](docs/07-llm-studio.md)). (The fi
 the same day, kept the bytes in this process and wrote the file into the saved caches'
 folder on the models drive for a moment; the user asked that nothing of it touch the
 SSD.)
+
+Only one write at a time (2026-12-18). The user's re-roll pass froze the room: its backup
+and the reply's save went to llama-server in the same second, and llama-server never
+answered again. Now:
+
+- A backup waits for any save being made.
+- When the conversation's saved cache already holds the conversation as it stands, that
+  file *is* the backup, and nothing more is written; a save still waiting is made at
+  once and used.
+- A llama-server that does not answer its slots question in 10 s gets no save and no
+  backup, and the conversation is read again after the re-roll instead.
+- A RAM disk that does not report its free space in 5 s gets no save and no backup.
+
+**A llama-server that stops answering is stopped.** Every reply is watched. One that
+has brought nothing for 30 seconds has llama-server asked whether it is there, every
+15 seconds. After 2 minutes with no word and no answer, the reply fails with *llama-server
+stopped answering for 2 minutes … It starts again with the next request.*, llama-server
+is stopped, and the card is given back. Until then, a frozen server held the card, and
+every reply and picture waited behind it until you gave up
+([docs/07 §84](docs/07-llm-studio.md)).
 
 **Reroll on the bar, and the card's presses** (2026-12-17: "let's say I have a retry reply set
 to 3 and reroll set to 2. I expect to get 3 replies that have 2 rows in them each for each

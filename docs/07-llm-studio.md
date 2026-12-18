@@ -9092,3 +9092,72 @@ checkpoints (about 70 MB each, 30 in each 3.5 GB file).
 Tests: `tests/test_llm_save_settles.py`; `tests/conftest.py`'s `_saves_made_at_once`,
 under which every other test's save is made at once, as they were written for.
 
+
+## 84. One cache write at a time; a server that stops answering is ended (18 December 2026)
+
+The user, with `model_chain.log` and `llama-server.log`: "I asked the LLM to generate
+images with re-roll on, and i saw the first set of images, but then it looked like two
+reply occurred, and the second set of images for both never loaded. Also, i tried
+deepvision ... second time i ran it go no response". Read from them:
+
+- At 12:49:10.6 the cache update after the reply finished, and its save settled 1.5 s
+  later (§83.2): llama-server answered the save's question about its slots and began
+  writing the file (`/slots/0?action=save`).
+- In the same second the reply's re-roll pass (§81, Count's Reroll) began. Its backup
+  asked about the slots too. The question was never answered: llama-server's log has no
+  line after that moment. It was dropped after 10 s, and the save timed out after its two
+  minutes (*could not save this conversation's prompt cache (timed out)*).
+- The pass held the card's turn throughout. Row 2's four jobs never ran, and the next
+  `@deepvision` waited 275 s behind it until the user stopped it.
+- The "second reply" was the re-roll pass, which is written as a continuation of the reply.
+- The single re-rolls before it had worked: their save and their backup were at least
+  4 s apart.
+
+Space was not the cause. Each file is about 2 GB, the RAM disk is 16 GB, and 2 GB is
+always left free (§54.5). What stopped llama-server's loop -- two writes of one slot's
+2 GB at once, or the RAM disk not answering -- is not in either log. So every wait now
+has an end, and the two writes can no longer meet.
+
+Built at the user's word ("build those"):
+
+### 84.1 One write at a time, never the same bytes twice
+
+- `mc_llm_reroll_backup.keep` takes the saves' own lock (`Server._saving`), so a backup
+  and a save are never asked of llama-server together. A restore after the re-roll
+  (`put_back`) takes the lock too.
+- A save still settling for the same turn is made at once (`Server.take_waiting`), and
+  that saved file *is* the backup. When the conversation's saved cache holds the slot
+  as it stands (`Server.saved_file`: saved by this process at this turn, and still on
+  the drive), nothing more is written. Such a backup is not the backup's own file
+  (`_Backup.owned` False): it is never removed when the backup is let go, and it does
+  not count against the backups' room. A reply after the save makes the next re-roll
+  write a file of its own, as before.
+- A question about the slots that times out means nothing is written. A save is not
+  made, and a backup is not kept (`_expected(strict=True)`, `NotAnswering`). The
+  conversation is read again after the re-roll instead.
+- A drive that does not say how much room it has within 5 s (`free_bytes` on a thread of
+  its own, `DRIVE_TIMEOUT`, `DriveStalled`) gets no save and no backup, rather than
+  holding the reply that asked.
+
+### 84.2 A server that stops answering is ended
+
+`mc_llm_watchdog.Watch` watches every conversation reply (`mc_llm_sessions._conversation`,
+`_streamed(watch=)`). It hears every piece the reply hands on: words, thinking, reading
+progress, *Restoring…*.
+
+- A reply quiet for 30 s has its server asked about its slots every 15 s. llama-server's
+  loop answers that between two batches, so any answer, even an error, is a loop that
+  turns.
+- A reply with no sign of life for 2 minutes, whose last question also went unanswered,
+  is a stopped loop. `Runtime.end_stuck` ends the child process first, without the
+  runtime's lock, because whoever holds the lock may be waiting on that same server. It
+  then drops the saves still settling (`Server.drop_waiting`), so nothing is sent to
+  whatever starts next on that port, and stops the runtime as any stop does.
+- The reply fails in a sentence: *llama-server stopped answering for 2 minutes … so it was
+  stopped to give the card back. It starts again with the next request.* The card is
+  given back, and the next request starts the server again.
+
+Tests: `tests/test_llm_reroll_backup.py` (*TestTheSavedCacheIsTheBackup*,
+*TestNothingIsAskedOfAServerOrDriveThatDoesNotAnswer*), `tests/test_llm_slot_cache.py`
+(*TestNothingIsAskedOfAServerThatDoesNotAnswer*, *TestASaveKnowsWhatItHolds*),
+`tests/test_llm_watchdog.py`.

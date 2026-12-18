@@ -104,6 +104,39 @@ class TestOn:
         assert worker.calls == ["pose"]
 
 
+class TestTheReplyGoesOnFromTheLastQuestion:
+    """2026-12-18, from the user's llama-server log: the reply was written over the end
+    of the deep look's last question, which was longer than the stretch llama-server
+    keeps checkpoints in, so it read again from before the picture -- 7,834 tokens."""
+
+    def test_the_replys_prompt_is_the_last_questions_and_the_models_answer_after_it(
+            self, chats, monkeypatch, worker):
+        monkeypatch.setattr(deep, "budget", lambda place=None: 1)
+        tools.set_enabled(True)
+        conversation = chats.new("Ada")
+        chats.save(plus(conversation))
+        model = Model(monkeypatch, reply="She is waving.")
+        send(conversation, "@deepvision what is she doing?", "g-1", attachment=png())
+
+        asked = plans(model)[-1].messages
+        reply = model.replies()[-1].messages
+        assert reply[:len(asked)] == asked
+        assert reply[len(asked)]["role"] == "assistant"
+        assert '"next": "answer"' in reply[len(asked)]["content"]
+        assert reply[len(asked) + 1] == {"role": "user", "content": deep.answer_words("", "")}
+
+    def test_off_the_reply_is_written_as_before(self, chats, monkeypatch, worker):
+        monkeypatch.setattr(deep, "budget", lambda place=None: 1)
+        tools.set_enabled(False)
+        conversation = chats.new("Ada")
+        chats.save(plus(conversation))
+        model = Model(monkeypatch, reply="She is waving.")
+        send(conversation, "@deepvision what is she doing?", "g-2", attachment=png())
+
+        assert not any(message["role"] == "assistant" and '"next"' in str(message["content"])
+                       for message in model.replies()[-1].messages)
+
+
 class TestOff:
     def test_a_dedicated_tool_typed_anyway_is_a_plain_look_and_says_so(
             self, chats, monkeypatch, worker):
