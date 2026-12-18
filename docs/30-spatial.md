@@ -26,6 +26,18 @@ And of the second round:
   dedicated calls that bring a picture's notes up to date (§7).
 - Where the depth array lives is **open** (§5, §15).
 
+And of the intent's third version (2026-12-18), which redefines depth (§6):
+
+- **Whole-image depth vectorization is required**: every visible region -- people, objects,
+  floor, walls, sky -- in one vector map that covers the frame, with holes, disconnected
+  parts and invalid depth accounted for. Nothing is dropped to save room; detail is reduced
+  instead.
+- **Smooth depth inside a region** is a linear gradient fitted to the depth values, with
+  sharp edges kept at depth discontinuities and regions split where the fit is poor. Flat
+  bands remain the fallback.
+- **The raw depth array is preserved**, so the fit can be checked and refined and Qwen can
+  ask for exact values.
+
 ---
 
 ## 1. What this adds, in one paragraph
@@ -116,8 +128,10 @@ note finding the first time it asks.
 `<LLM data>/spatial/<sha256 of the picture record>/`:
 
 - `spatial.json`: candidates, versions, the active ids, provenance and dependencies.
-- `depth-<id>.npy`: float16 at the model's working size (518 on the short side, about
-  0.7 MB a picture).
+- `depth-<id>.npz`: the raw depth array, **float32**, compressed, at the model's working
+  size (518 on the short side, about 1.4 MB raw, typically under 1 MB compressed). The
+  intent requires it to be kept (§6). Where it is kept is the open question of §15.
+- `map-<id>.json`: the whole-image vector map at full detail (§6), a few tens of KB.
 
 Its records:
 
@@ -125,7 +139,8 @@ Its records:
 |---|---|---|
 | `p1`, `p2`, … | A 2D pose candidate: COCO's 17 body points (nose, eyes and ears included) with scores, plus person boxes | model, model size, detector threshold, input size, flip test, device, time |
 | `d1`, … | A depth candidate and its array file | model, input size, device, time |
-| `r1`, … | Depth regions (§6) made from a depth candidate | source depth id, number of bands, simplification tolerance |
+| `m1`, … | A whole-image vector depth map (§6) made from a depth candidate | source depth id, quality, bands, edge threshold, error tolerance, simplification, measured error |
+| `m1.e1`, … | An edited version of a map (§6, round trip) | parent map, list of changes |
 | `s1`, … | A 3D skeleton lifted from a pose and a depth | source pose and depth ids, method |
 | `v1`, … | An edited version or a camera view (§8) | parent id, list of operations, camera state |
 
@@ -137,38 +152,123 @@ Its records:
   it, and an edited picture is a new record. RAM holds at most 8 depth arrays (LRU); the
   rest are read from disk when needed.
 
-## 6. Depth as compact geometry, and SVG
+## 6. The whole-image depth map, as vectors
 
-**In context**, a depth result reaches Qwen as a short header plus stripped path data:
+### 6.1 What it is
+
+The depth model gives one float per pixel for the **whole picture**. The vectorizer turns
+that array into a set of regions that together **cover the frame**, each with a path and
+either one depth (flat) or a linear depth gradient (smooth). It is an approximation of the
+depth field, stated as one, and its measured error is part of the answer. The array stays
+the truth (§5).
+
+### 6.2 How it is made (deterministic, NumPy, SciPy and OpenCV)
+
+1. **Invalid depth.** Non-finite values, and a margin the model pads in, become an
+   `invalid` mask. It is a region of its own (`depth: null`), never silently filled.
+2. **Edges first.** Depth discontinuities are found from the gradient of the depth
+   (Sobel), relative to the local depth, above an edge threshold. Regions are never allowed
+   to cross these edges, so a person's outline stays sharp against the wall behind them.
+3. **Bands.** The depth is quantized into N bands (by quality, §6.5) at the array's
+   quantiles, and each band is cut further along the edges of step 2. Connected components
+   (`cv2.connectedComponents`) give the regions, so disconnected parts of one band are
+   separate regions.
+4. **Fit.** In each region, a plane `depth = a + b·x + c·y` is fitted by least squares
+   (`numpy.linalg.lstsq`) to the region's actual samples, and its error (RMSE and the
+   largest residual) is measured against the array.
+5. **Refine.** A region whose error is above the tolerance is split -- along the line
+   where its residual changes sign, else in half across its longest side -- and refitted, up
+   to a depth limit. A region whose gradient is tiny is written flat.
+6. **Outlines.** `cv2.findContours` with the two-level hierarchy (`RETR_CCOMP`) gives each
+   region's outer boundary and its holes; `cv2.approxPolyDP` simplifies them at the
+   quality's tolerance. Holes are kept as subpaths of the same path, filled even-odd.
+7. **Coverage.** The map always starts with a **base region covering the whole frame**,
+   at the picture's median far depth. Regions are listed in **paint order, back to front**
+   (by their mean depth), so a renderer painting them in order reproduces the map and no
+   part of the frame is left unpainted, even where simplification opened a gap.
+
+A plane over a region is exactly an SVG linear gradient: the gradient runs along `(b, c)`,
+and depth is constant across it. So a planar fit loses nothing in SVG. Where one direction
+is not enough, the region is split (step 5) rather than given a gradient that cannot
+represent it. The intent's warning stands: an SVG gradient cannot hold an arbitrary 2D
+field, and the map does not pretend to.
+
+### 6.3 In context
 
 ```
-Type: Estimated depth regions. Image: @image.3. Source: d1 → r1.
-Coordinates: 0–1000, origin top-left. Depth: relative inverse, 1 = nearest, this picture only.
-Coverage: 4 bands, largest regions only, 6 of 11 regions shown; ask for more by id.
-{"regions":[
- {"id":"r1.1","band":4,"depth":0.86,"path":"M120 80L520 80L540 980L110 975Z"},
- {"id":"r1.2","band":1,"depth":0.12,"path":"M0 0L1000 0L1000 420L0 450Z"}]}
+Type: Estimated vector depth map. Image: @image.3. Source: d1 → m1 (quality: standard).
+Coordinates: 0–1000 across and down, origin top-left (viewBox 0 0 1000 1000).
+Depth: relative inverse, 0–1, 1 = nearest; this picture only, not metres.
+Coverage: entire image. Paint order: as listed, back to front. Fill rule: even-odd (holes
+are subpaths). Error against the raw map: RMSE 0.021, worst region m1.14 (0.058).
+Regions: 38, from 6 bands. Ask for a region in more detail, or for exact values, by id or box.
+
+m1.0  d=.18 path="M0 0H1000V1000H0Z"
+m1.1  d=.22 g=[0,0,0,700]>[.16,.31] path="M0 0H1000V700L0 740Z"
+m1.2  d=.36 g=[0,700,0,1000]>[.36,.72] path="M0 740L1000 650V1000H0Z"
+m1.7  d=.56 person=1 path="M180 270L310 250L400 650L170 740Z M240 400L260 400L255 430Z"
+m1.9  d=null invalid path="M0 0H1000V12H0Z"
 ```
 
-- **How it is made:** the depth array is split into N bands (default 4, at the array's
-  quantiles); `cv2.findContours` traces each band, `cv2.approxPolyDP` simplifies the
-  contours, regions under 1% of the picture are dropped, and each region's median depth is
-  kept. A region overlapping a detected person carries `"person":1`.
-- **What is left out:** no `<svg>` wrapper, namespace, styles, colours or transforms.
-  Anything those would have meant (stacking order, depth) is a field instead.
-- **Deterministic full SVG at the tool boundary:** `spatial_svg(id)` writes a complete
-  document from the stored regions: `viewBox="0 0 1000 1000"`, one `<path>` per region in
-  far-to-near order, grey fill from depth (black = far, white = near), and `data-depth`
-  and `data-id` on each path. It is used by the inspector's preview and by *Export SVG*.
-  Qwen never writes SVG markup.
-- **Round trip:** Qwen can change regions as compact data (`depth_regions_set`: move a
-  vertex, change a region's depth, delete a region). The tool validates the data (a closed
-  path, inside 0–1000, depth 0–1, no self-intersection), stores a new `r` version, and
-  answers with the compact form again. A full SVG made afterwards reflects the edit.
-- **Why include SVG if nothing else reads it:** the spec asks for it, the compact path form
-  is a good context format, and the serializer is about 60 lines of deterministic code
-  that the inspector needs for previews anyway. What stays out is any step where Qwen
-  rebuilds SVG markup itself.
+- `d` is the region's mean depth. `g=[x1,y1,x2,y2]>[d1,d2]` is a linear gradient: depth
+  `d1` at the first point, `d2` at the second, constant across that line. A region without
+  `g` is flat.
+- `person=N` links a region to a person of the active pose when most of it lies inside
+  that person's outline. `invalid` marks missing depth.
+- Coordinates are the same 0–1000 grid as BBox, `@deepvision`'s boxes and the pose, so a
+  depth region, a person's box and a layout item can be compared directly. (The intent's
+  example uses 0–1; the intent leaves the convention open as long as it is stated, and one
+  grid for every tool is simpler for Qwen.)
+
+### 6.4 The tool boundary: full SVG, and the round trip
+
+- **Full SVG** (`depth_svg`): written from the stored map by a serializer: `<svg
+  viewBox="0 0 1000 1000">`, one `<linearGradient gradientUnits="userSpaceOnUse">` per
+  smooth region with its two stops, one `<path fill-rule="evenodd">` per region in paint
+  order, grey from depth (black far, white near, invalid a hatch pattern), and `data-id`,
+  `data-depth` and `data-gradient` on each path so the depth meaning survives without the
+  colours. Used by the inspector and *Export SVG*. Qwen never writes SVG markup.
+- **Round trip** (`depth_map_set`): Qwen changes regions in the compact form above -- a
+  vertex, a region's depth or gradient, a region removed or added. The tool validates
+  (closed paths, inside the frame, depth 0–1, no self-intersection, the base region kept),
+  stores a new version `m1.e1`, and answers in the compact form again. A full SVG made
+  after the edit reflects the edit, and a partial excerpt is completed from the stored map
+  before any full SVG is written.
+- **Edits are of the map, not of the array.** The raw depth is the model's estimate and is
+  never changed; an edited map says how far it now departs from it.
+
+### 6.5 Quality and context size
+
+| Quality | Bands | Simplification | Error tolerance | Typical size in context |
+|---|---|---|---|---|
+| `compact` | 4 | coarse | loose | about 15 regions, 400 tokens |
+| `standard` (default) | 6 | medium | medium | about 40 regions, 1,000 tokens |
+| `detailed` | 10 | fine | tight | about 120 regions, 3,000 tokens |
+
+- `budget` (tokens) chooses the quality for Qwen: the map is made at the finest quality
+  that fits, by **coarsening**, never by leaving regions out.
+- **Detail is supplementary:** `depth_detail` re-vectorizes one region or box from the raw
+  array at a finer quality and returns it alongside, without replacing the whole map.
+- **Exact values:** `depth_at` reads the raw array -- at points, along a line, or a box's
+  minimum, maximum, mean and median.
+- **Verification:** `depth_check` measures a map (or an edited one) against the raw array
+  and answers its error per region.
+- The full-detail map is always stored (§5); the compact view is made from it on request.
+
+### 6.6 What reaches the note
+
+The whole map does not go in the note: a finding holds 2,000 characters and a standard map
+is several times that. The note gets one line per depth candidate:
+
+```
+Depth d1 (current) of @image.3, estimated: nearest the person (centre-left, .56–.72),
+a floor rising to the back, far wall at .18; 38 regions in map m1.
+```
+
+The map itself reaches Qwen when a message asks for depth (`.depth`, `.spatial`, or a look
+that chooses it), in that request. `@deepvision`'s looks are not saved with the reply
+(docs/07 §79.4), so a later message that needs the map asks for it again -- from the
+sidecar, in milliseconds.
 
 ## 7. The tools Qwen operates
 
@@ -179,9 +279,12 @@ Coverage: 4 bands, largest regions only, 6 of 11 regions shown; ask for more by 
 |---|---|---|
 | `pose` | `picture`, optional `retry` (§11) | §4's block for each person, and the id |
 | `pose_detail` | `id`, `person` | All 17 points of that person with their scores, and the person's box |
-| `depth` | `picture` | Depth at each person's joints, nearest and farthest, and the id |
-| `depth_regions` | `id`, optional `bands`, `region`, `more` | §6's compact regions |
-| `depth_regions_set` | `id`, `changes` | The new compact regions |
+| `depth` | `picture`, optional `quality` or `budget` | The whole-image map in §6.3's form, depth at each person's joints, and the ids |
+| `depth_detail` | `map`, `region` or `box`, optional `quality` | That part re-vectorized finer, beside the whole map |
+| `depth_at` | `depth`, `points`, or `line` with `samples`, or `box` | Exact values from the raw array |
+| `depth_check` | `map` | The map's error against the raw array, per region |
+| `depth_map_set` | `map`, `changes` | The edited map's id, in §6.3's form |
+| `depth_svg` | `map` | Where the full SVG was written, for the inspector and export (never the markup itself) |
 | `lift` | `pose`, `depth` | A 3D skeleton `s`: joint coordinates in the subject frame |
 | `turn` | `of` (`body`, `head`, `torso`), `degrees`, `axis` (default the vertical) | A new version `v`, and its projected joints |
 | `limb` | `limb` (`r_arm`, `l_arm`, `r_leg`, `l_leg`, `head`), `action` (`raise`, `lower`, `bend`, `straighten`, `forward`, `back`, `out`, `in`), `degrees` | Same as `turn` |
@@ -297,7 +400,7 @@ A **Spatial** view in each picture note of the library:
 
 1. The sidecar store, its records and the compact formats (pure Python; tests).
 2. The geometry: lift, turn, limb, presets, camera, perspective, fisheye, limb paths,
-   depth bands and contours, the SVG serializer and validator (NumPy and OpenCV; tests).
+   the whole-image depth vectorizer (invalid mask, edges, bands, plane fits, refinement, holes, coverage), its error measure, the SVG serializer and validator (NumPy and OpenCV; tests).
 3. The worker and its runtime: install, handshake, OpenVINO placement and fallback, pose,
    depth (tests with a fake worker; a live test marked `spatial_live`).
 4. The notes: the pose finding, pending findings, current markers (tests).
@@ -326,13 +429,16 @@ about 10 of your pictures, before steps 4–8 build on them.
 | Geometry operation (turn, camera, project) | under 20 ms |
 | Uncached pose, one person, warm | under 300 ms on the Arc, under 600 ms on the CPU |
 | Uncached depth, warm | under 500 ms on the Arc, under 1.5 s on the CPU |
+| Whole-image vectorization, standard quality | under 150 ms on the CPU |
+| Standard map's error against the raw array | RMSE under 0.03 on the test set |
 | First call after start (cold) | recorded, not targeted |
 | Worker RAM, warm | under 2 GB, measured at peak |
 
 ## 15. Open questions
 
-1. **Where the depth array lives**, and so what the depth tools can do after the first
-   extraction. See the discussion of 2026-12-18; this section is written once it is settled.
+1. **Where the raw depth array is kept.** The intent now requires it to be preserved
+   (§6). On the SSD beside the notes (under 1 MB a picture, kept for good), or on the RAM
+   disk (kept until a reboot, recomputed after one)?
 
 Settled on 2026-12-18: *Galaxy* (the intent's mistake), the inspector (LLM Studio's
 picture-notes library only), the pose model (RTMPose-m, body only), and when pose runs (every
