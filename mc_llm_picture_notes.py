@@ -28,6 +28,16 @@ llama-server's cache of a conversation holds. The library shows them together.
 The library is a folder in LLM Studio's data folder, ``picture-notes``: one JSON file
 a note. Nothing here logs a note's words, a picture's name or a path: a line says a
 note was kept, grew, changed or was deleted, and how many words it has.
+
+**Spatial findings** (docs/30-spatial.md §4, §6.6): Enhanced deep vision's pose and depth
+map are findings too, of the tools ``pose`` and ``depth``, with a larger allowance
+(:data:`MAX_SPATIAL_FINDING`) and a ``spatial`` mark -- the sidecar's id, and the one line
+an older one is shortened to. Only the current one of a picture is carried in full in a
+thread: a newer one shortens the older ones of its kind that thread carries
+(:func:`add_finding`'s ``thread``). One chosen in the library's Spatial view has no reply
+yet: it is *pending* until the next reply saved in a thread that shows the picture
+(:func:`stamp_pending`). While the switch is off they stay kept and are left out of
+prompts (:func:`as_sent`).
 """
 
 from __future__ import annotations
@@ -51,6 +61,13 @@ MAX_NOTE = 6_000
 
 MAX_FINDING = 2_000
 """The longest finding kept."""
+
+MAX_SPATIAL_FINDING = 16_000
+"""The longest spatial finding kept -- a pose, or a whole depth map at the detail asked
+for (docs/30 §6.6). Every other finding keeps :data:`MAX_FINDING`."""
+
+SPATIAL_TOOLS = ("pose", "depth")
+"""The tools of the spatial findings (``mc_spatial_tools.FINDING_TOOLS``)."""
 
 MAX_FINDINGS = 60
 """The most findings one note keeps: the oldest go first."""
@@ -191,28 +208,163 @@ def save_note(picture: str, character: str, text: str, *, name: str = "",
     return public(entry)
 
 
+def finding_limit(tool: str) -> int:
+    """The longest finding of ``tool`` kept."""
+    return MAX_SPATIAL_FINDING if str(tool or "") in SPATIAL_TOOLS else MAX_FINDING
+
+
+def _spatial_mark(spatial) -> dict | None:
+    """A spatial finding's mark as kept: ``{id, short}``, ``view`` when it is a version
+    put in use (``mc_spatial_tools``'s ``use``)."""
+    if not isinstance(spatial, dict) or not str(spatial.get("id") or "").strip():
+        return None
+    mark = {"id": str(spatial["id"]).strip()[:24],
+            "short": clean(str(spatial.get("short") or ""), 400)}
+    if spatial.get("view"):
+        mark["view"] = True
+    return mark
+
+
+def _kind_of(finding: dict) -> tuple | None:
+    """What a spatial finding supersedes: the older ones of the same tool, a version put
+    in use apart from the picture's own pose."""
+    mark = finding.get("spatial")
+    if not isinstance(mark, dict) or finding.get("tool") not in SPATIAL_TOOLS:
+        return None
+    return finding.get("tool"), bool(mark.get("view"))
+
+
+def _supersede(entry: dict, newer: dict, thread) -> int:
+    """Shorten the spatial findings of ``newer``'s kind that ``thread`` -- its replies'
+    digests -- carries to their one line, saying what replaced them (docs/30 §6.6): a
+    thread carries one map and one pose of a picture in full. How many were shortened."""
+    kind = _kind_of(newer)
+    if kind is None or thread is None:
+        return 0
+    thread = set(thread)
+    by = newer["spatial"]["id"]
+    findings = list(entry.get("findings") or ())
+    # Only what came before it: a finding never shortens a newer one.
+    before = next((place for place, finding in enumerate(findings) if finding is newer),
+                  len(findings))
+    count = 0
+    for finding in findings[:before]:
+        if _kind_of(finding) != kind:
+            continue
+        mark = finding["spatial"]
+        if mark.get("superseded"):
+            continue
+        if finding.get("pending"):
+            # Chosen in the library and not yet in any thread: older than this one, so
+            # it never reaches one now.
+            finding.pop("pending", None)
+        elif finding.get("reply") not in thread:
+            continue
+        short = str(mark.get("short") or "").strip().rstrip(".") or "An earlier finding"
+        said = "written again later" if mark.get("id") == by else f"superseded by {by}"
+        finding["text"] = f"{short}; {said}."
+        mark["superseded"] = by
+        count += 1
+    return count
+
+
 def add_finding(picture: str, character: str, text: str, *, word: str = "", tool: str = "",
-                reply: str = "", name: str = "") -> dict | None:
+                reply: str = "", name: str = "", spatial: dict | None = None,
+                pending: bool = False, thread=None) -> dict | None:
     """Add what ``@deepvision`` found to ``character``'s note of ``picture``: ``word``
     (``@image.3``), the ``tool`` it was found with and the ``reply`` -- its digest --
-    that found it. Never raises; ``None`` when nothing was kept."""
-    words = clean(text, MAX_FINDING)
+    that found it. Never raises; ``None`` when nothing was kept.
+
+    ``spatial``: a pose or depth finding's mark, ``{id, short[, view]}``; with
+    ``thread``, the digests of the replies of the thread it is found in, the older ones
+    of its kind there are shortened (:func:`_supersede`). ``pending``: one with no reply
+    yet, stamped by :func:`stamp_pending`."""
+    words = clean(text, finding_limit(tool))
     if not words or not picture:
         return None
+    mark = _spatial_mark(spatial) if str(tool or "") in SPATIAL_TOOLS else None
+    shortened = 0
     try:
         with _lock:
             entry = find(picture, character) or _blank(picture, character, name)
-            entry["findings"].append({"at": time.time(), "word": str(word or "")[:40],
-                                      "tool": str(tool or "")[:40], "reply": str(reply or "")[:40],
-                                      "text": words})
+            finding = {"at": time.time(), "word": str(word or "")[:40],
+                       "tool": str(tool or "")[:40],
+                       "reply": "" if pending else str(reply or "")[:40], "text": words}
+            if mark is not None:
+                finding["spatial"] = mark
+                if pending:
+                    finding["pending"] = True
+                else:
+                    shortened = _supersede(entry, finding,
+                                           None if thread is None
+                                           else set(thread) | {finding["reply"]})
+            entry["findings"].append(finding)
             entry["findings"] = entry["findings"][-MAX_FINDINGS:]
             entry["updated"] = time.time()
             _write(entry)
     except OSError:
         logger.warning("Model Chain: a picture note could not grow")
         return None
-    logger.info("Model Chain: a picture note grew (%d words found)", _words(words))
+    logger.info("Model Chain: a picture note grew (%d words found%s)", _words(words),
+                f", {shortened} older shortened" if shortened else "")
     return public(entry)
+
+
+def has_spatial(picture: str, character: str, tool: str, identifier: str,
+                thread=None) -> bool:
+    """Whether ``character``'s note of ``picture`` carries the spatial finding
+    ``identifier`` of ``tool`` in full: pending, or found in ``thread`` (its replies'
+    digests; any thread when ``None``)."""
+    entry = find(picture, character)
+    if entry is None or not identifier:
+        return False
+    for finding in entry.get("findings") or ():
+        mark = finding.get("spatial")
+        if finding.get("tool") != tool or not isinstance(mark, dict):
+            continue
+        if mark.get("id") != identifier or mark.get("superseded"):
+            continue
+        if finding.get("pending") or thread is None or finding.get("reply") in set(thread):
+            return True
+    return False
+
+
+def stamp_pending(character: str, digest: str, pictures, thread=()) -> int:
+    """Give every pending spatial finding of ``character``'s notes of ``pictures`` the
+    reply ``digest``: the next reply saved in a thread that shows the picture, so a
+    choice made in the library reaches that thread with your next message and nothing
+    earlier in its prompt moves (docs/30 §4). ``thread``: that thread's replies'
+    digests, whose older findings of the same kind are shortened. How many were
+    stamped. Never raises."""
+    if not digest:
+        return 0
+    stamped = 0
+    seen = set(thread or ()) | {digest}
+    for picture in dict.fromkeys(str(record) for record in pictures or () if record):
+        try:
+            with _lock:
+                entry = find(picture, character)
+                if entry is None:
+                    continue
+                waiting = [finding for finding in entry["findings"] if finding.get("pending")]
+                if not waiting:
+                    continue
+                now = time.time()
+                for finding in waiting:
+                    finding.pop("pending", None)
+                    finding["reply"] = str(digest)[:40]
+                    finding["at"] = now
+                    stamped += 1
+                for finding in waiting:
+                    if not finding["spatial"].get("superseded"):
+                        _supersede(entry, finding, seen)
+                entry["updated"] = time.time()
+                _write(entry)
+        except OSError:
+            logger.warning("Model Chain: a picture note's pending finding could not be kept")
+    if stamped:
+        logger.info("Model Chain: %d pending spatial finding(s) reached a reply", stamped)
+    return stamped
 
 
 def edit(identifier: str, text: str) -> dict:
@@ -286,7 +438,7 @@ def prompt_note(entry: dict | None) -> str:
 
 def findings_for_reply(character: str, digest: str) -> list:
     """What a reply -- its text's digest (``mc_plus.digest``) -- found with
-    ``@deepvision``: ``{word, text}`` each, in the order found."""
+    ``@deepvision``: ``{word, tool, text}`` each, in the order found."""
     if not digest:
         return []
     found = []
@@ -294,9 +446,10 @@ def findings_for_reply(character: str, digest: str) -> list:
         if str(entry.get("character") or "") != str(character or "").strip():
             continue
         for finding in entry.get("findings") or ():
-            if finding.get("reply") == digest:
+            if finding.get("reply") == digest and not finding.get("pending"):
                 found.append((float(finding.get("at") or 0.0),
                               {"word": str(finding.get("word") or ""),
+                               "tool": str(finding.get("tool") or ""),
                                "text": str(finding.get("text") or "")}))
     return [item for _, item in sorted(found, key=lambda pair: pair[0])]
 
@@ -309,10 +462,22 @@ def public(entry: dict) -> dict:
             "updated": entry.get("updated"), "edited": bool(entry.get("edited")),
             "note": note, "words": _words(note),
             "preview": note[:PREVIEW_CHARS] + ("…" if len(note) > PREVIEW_CHARS else ""),
-            "findings": [{"at": finding.get("at"), "word": finding.get("word", ""),
-                          "tool": finding.get("tool", ""), "text": finding.get("text", "")}
-                         for finding in entry.get("findings") or ()],
-            "text": combined(entry)}
+            "findings": [_public_finding(finding) for finding in entry.get("findings") or ()],
+            "text": combined(entry),
+            # A picture of the user's own can be posed and mapped; one Conversation+
+            # made has no spatial data of its own (docs/30 §11).
+            "own_picture": not str(entry.get("picture") or "").startswith("plus:")}
+
+
+def _public_finding(finding: dict) -> dict:
+    shown = {"at": finding.get("at"), "word": finding.get("word", ""),
+             "tool": finding.get("tool", ""), "text": finding.get("text", "")}
+    mark = finding.get("spatial")
+    if isinstance(mark, dict):
+        shown["spatial"] = {"id": mark.get("id", ""), "view": bool(mark.get("view")),
+                            "superseded": str(mark.get("superseded") or "")}
+        shown["pending"] = bool(finding.get("pending"))
+    return shown
 
 
 def listing(character: str | None = None) -> list:
@@ -426,10 +591,17 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
         import mc_plus
     except Exception:
         return shown
+    spatial_on = None
     for index, message in enumerate(shown):
         if getattr(message, "role", "") != "assistant" or index == 0:
             continue
         found = findings_for_reply(character, mc_plus.digest(getattr(message, "text", "")))
+        if any(finding["tool"] in SPATIAL_TOOLS for finding in found):
+            if spatial_on is None:
+                spatial_on = _spatial_on()
+            if not spatial_on:
+                # Off is off (docs/30 §9.1): kept, and left out of every prompt.
+                found = [finding for finding in found if finding["tool"] not in SPATIAL_TOOLS]
         if not found:
             continue
         before = index - 1
@@ -443,6 +615,15 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
         made.findings_shown = True
         shown[before] = made
     return shown
+
+
+def _spatial_on() -> bool:
+    try:
+        import mc_spatial_tools
+
+        return mc_spatial_tools.enabled()
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------- the first note --
@@ -494,8 +675,9 @@ def read_notes(text: str, count: int) -> list:
     return [""] * count
 
 
-__all__ = ["DIRNAME", "MAX_FINDINGS", "NOTE_TOKENS", "NoteError", "PROMPT_CHARS", "add_finding",
-           "as_sent", "clean", "combined", "delete", "delete_finding", "edit", "entry_id",
-           "find", "finding_line", "findings_for_reply", "get", "listing", "note_line",
-           "note_question", "note_schema", "picture_of", "prompt_note", "public",
-           "read_notes", "revision", "root", "save_note"]
+__all__ = ["DIRNAME", "MAX_FINDINGS", "MAX_SPATIAL_FINDING", "NOTE_TOKENS", "NoteError",
+           "PROMPT_CHARS", "SPATIAL_TOOLS", "add_finding", "as_sent", "clean", "combined",
+           "delete", "delete_finding", "edit", "entry_id", "find", "finding_limit",
+           "finding_line", "findings_for_reply", "get", "has_spatial", "listing",
+           "note_line", "note_question", "note_schema", "picture_of", "prompt_note",
+           "public", "read_notes", "revision", "root", "save_note", "stamp_pending"]

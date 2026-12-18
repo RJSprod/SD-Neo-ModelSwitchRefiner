@@ -79,7 +79,7 @@ def valid_id(identifier) -> bool:
 def _blank(record: str) -> dict:
     return {"version": VERSION, "record": str(record), "created": time.time(),
             "updated": time.time(), "next": {kind: 1 for kind in KINDS}, "items": {},
-            "active": {"pose": "", "depth": "", "map": ""}, "no_person": False,
+            "active": {"pose": "", "depth": "", "map": "", "view": ""}, "no_person": False,
             "settings": {}}
 
 
@@ -158,6 +158,13 @@ def add(record: str, kind: str, data: dict, *, provenance: dict | None = None,
     return identifier
 
 
+def next_id(record: str, kind: str, parent: str = "") -> str:
+    """The id :func:`add` will give the next item of ``kind`` (an edited map's needs it
+    before it is kept)."""
+    with _lock:
+        return _new_id(json.loads(json.dumps(load(record))), kind, parent)
+
+
 def item(record: str, identifier: str) -> dict | None:
     if not valid_id(identifier):
         return None
@@ -172,7 +179,7 @@ def items(record: str, kind: str = "") -> list:
 
 
 def active(record: str, name: str) -> str:
-    """The active ``pose``, ``depth`` or ``map`` id, or ``""``."""
+    """The active ``pose``, ``depth``, ``map`` or ``view`` id, or ``""``."""
     return str(load(record)["active"].get(name) or "")
 
 
@@ -187,7 +194,7 @@ def _activate(index: dict, identifier: str) -> list:
     if entry is None:
         raise StoreError(f"{identifier} is not kept for this picture.")
     kind = entry["kind"]
-    name = {POSE: "pose", DEPTH: "depth", MAP: "map"}.get(kind)
+    name = {POSE: "pose", DEPTH: "depth", MAP: "map", VIEW: "view"}.get(kind)
     if name is None:
         return []
     before = index["active"].get(name) or ""

@@ -35,6 +35,7 @@ import mc_literal_report
 import mc_llm_conversation_api
 import mc_llm_instructions_api
 import mc_llm_media_api
+import mc_spatial_api
 import mc_llm_video_api
 import mc_plus_api
 import mc_plus_forge
@@ -4666,6 +4667,9 @@ try:
     # The thread's pictures and videos for @media, and the video description
     # library (mc_llm_media_api).
     script_callbacks.on_app_started(mc_llm_media_api.install)
+    # Enhanced deep vision's switch in Conversation+'s Settings, and the Spatial view
+    # of a picture note in the library (mc_spatial_api, docs/30-spatial.md).
+    script_callbacks.on_app_started(mc_spatial_api.install)
     # Conversation+: macros, snapshots, a thread's switches and its jobs, behind
     # the same key, and the jobs' lanes started (mc_plus_api, mc_plus_jobs).
     script_callbacks.on_app_started(mc_plus_api.install)

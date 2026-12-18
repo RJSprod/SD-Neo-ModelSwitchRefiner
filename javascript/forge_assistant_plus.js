@@ -913,13 +913,48 @@
         ["check", "Look for what went wrong in a made picture"],
         ["layout", "Write a layout and a prompt that match the picture"],
     ];
+    // Enhanced deep vision's own (docs/30-spatial.md §9): listed only while its switch
+    // in ⚙ Settings is on, since off they do nothing but say so.
+    const SPATIAL_TOOLS = [
+        ["pose", "Work out each person's pose again and keep it in the picture's notes"],
+        ["depth", "Work out the picture's depth again and keep its map in the notes"],
+        ["spatial", "Pose, depth and each person in 3D, kept in the picture's notes"],
+    ];
+    const SPATIAL_FRESH_MS = 60000;
+    const spatialState = {on: false, at: 0, loading: null, listeners: new Set()};
+
+    /** The switch as the server has it, asked again a minute after. */
+    function loadSpatial(force) {
+        if (spatialState.loading) return spatialState.loading;
+        if (!force && spatialState.at && Date.now() - spatialState.at < SPATIAL_FRESH_MS) {
+            return Promise.resolve(spatialState);
+        }
+        spatialState.loading = api("/spatial").then((found) => {
+            noteSpatial(found);
+            return spatialState;
+        }, () => {
+            // Not asked again on every key: a minute from now.
+            spatialState.at = Date.now();
+            return spatialState;
+        }).finally(() => { spatialState.loading = null; });
+        return spatialState.loading;
+    }
+
+    function noteSpatial(found) {
+        if (!found) return;
+        spatialState.on = !!found.on;
+        spatialState.at = Date.now();
+        spatialState.listeners.forEach((listener) => {
+            try { listener(found); } catch (error) { /* a listener's trouble is its own */ }
+        });
+    }
 
     /** The @ list's rows for @deepvision and its tools, for a query that starts it. */
     function deepMatches(query) {
         const wanted = String(query || "").toLowerCase();
         if (!wanted) return [];
         const rows = [];
-        DEEP_TOOLS.forEach(([tool, detail]) => {
+        DEEP_TOOLS.concat(spatialState.on ? SPATIAL_TOOLS : []).forEach(([tool, detail]) => {
             const name = DEEP_WORD + (tool ? "." + tool : "");
             if (name.indexOf(wanted) === 0) rows.push({name: name, kind: "deep", detail: detail});
         });
@@ -6458,6 +6493,10 @@
             const mine = objecting ? attachments(store && typeof store.draft === "function" ? store.draft(key) : null,
                                                  attachedFiles.key === key ? attachedFiles.rows : []) : [];
             const things = objectMatches(found.query, objectFiles.objects, wildcardNames.names, mine);
+            if (DEEP_WORD.indexOf(found.query.slice(0, DEEP_WORD.length).toLowerCase()) === 0
+                && (!spatialState.at || Date.now() - spatialState.at >= SPATIAL_FRESH_MS)) {
+                loadSpatial(false).then(() => this.updateAt()).catch(() => null);
+            }
             const loraWord = loraMatches(found.query, [], loraFiles.fallback).concat(
                 deepMatches(found.query), tokenMatches(found.query));
             const naming = found.query.indexOf(WILDCARD_WORD + ".") === 0;
@@ -8243,6 +8282,7 @@
         });
         sheet.body.appendChild(writes);
         sheet.body.appendChild(pictures);
+        sheet.body.appendChild(spatialSettings(sheet));
         sheet.body.appendChild(remembered);
         const done = docButton("mc-sheet-done", "Done");
         done.addEventListener("click", () => sheet.close("done"));
@@ -8266,6 +8306,201 @@
             });
         });
         return sheet;
+    }
+
+    // Enhanced deep vision in ⚙ Settings (docs/30-spatial.md §9.1): one switch for every
+    // Conversation+ thread, the depth map's detail, and its one-click Set up --
+    // 2026-12-18: "if we need a setup lets make that, id like a one click setup for these
+    // new tools in settings". Set up, or the switch pressed while nothing is installed,
+    // downloads OpenVINO and the three models once, checks they run, and turns it on.
+    const SPATIAL_POLL_MS = 1200;
+    const SPATIAL_NOTE = "With @deepvision, each person's pose and the picture's depth are "
+        + "worked out on this machine and kept in the picture's notes, for every Conversation+ "
+        + "thread. Off, @deepvision works as it always has.";
+
+    function spatialSettings(sheet) {
+        const part = docMake("section", "mc-plus-settings-part mc-plus-spatial");
+        part.appendChild(docMake("h3", "mc-plus-settings-head", "Enhanced deep vision"));
+        part.appendChild(docMake("p", "mc-plus-note", SPATIAL_NOTE));
+        const switchRow = docMake("div", "mc-plus-spatial-row");
+        const toggle = docButton("mc-sheet-switch mc-plus-spatial-switch", "",
+                                 "Enhanced deep vision for every Conversation+ thread");
+        toggle.setAttribute("role", "switch");
+        toggle.setAttribute("aria-checked", "false");
+        toggle.appendChild(docMake("span", "mc-sheet-switch-track"));
+        switchRow.appendChild(toggle);
+        const switchWords = docMake("span", "mc-plus-spatial-switch-words", "Off");
+        switchRow.appendChild(switchWords);
+        part.appendChild(switchRow);
+        // Set up: what is not installed yet, in one press.
+        const setupBox = docMake("div", "mc-plus-spatial-setup");
+        const setupButton = docButton("mc-plus-spatial-setup-button", "Set up",
+                                      "Download and install what Enhanced deep vision needs, then turn it on");
+        setupBox.appendChild(setupButton);
+        const setupWords = docMake("span", "mc-plus-note mc-plus-spatial-setup-words", "");
+        setupBox.appendChild(setupWords);
+        part.appendChild(setupBox);
+        // How far it is.
+        const progressBox = docMake("div", "mc-plus-spatial-progress");
+        const bar = docMake("progress", "mc-plus-spatial-bar");
+        bar.max = 1;
+        bar.value = 0;
+        bar.setAttribute("aria-label", "Setting up Enhanced deep vision");
+        progressBox.appendChild(bar);
+        const progressWords = docMake("span", "mc-plus-note mc-plus-spatial-progress-words", "");
+        progressWords.setAttribute("aria-live", "polite");
+        progressBox.appendChild(progressWords);
+        part.appendChild(progressBox);
+        // The depth map's detail.
+        const detail = docMake("label", "mc-plus-spatial-detail");
+        detail.appendChild(docMake("span", "mc-plus-settings-label", "Depth map detail"));
+        const quality = docMake("select", "mc-plus-settings-choice mc-plus-spatial-quality");
+        quality.setAttribute("aria-label", "Depth map detail");
+        detail.appendChild(quality);
+        detail.appendChild(docMake("span", "mc-plus-settings-value", ""));
+        part.appendChild(detail);
+        const status = docMake("p", "mc-plus-note mc-plus-spatial-status", "Reading…");
+        part.appendChild(status);
+        const tools = docMake("div", "mc-plus-spatial-tools");
+        const again = docButton("mc-plus-spatial-again", "Install again",
+                                "Download and install the runtime and its models again");
+        const remove = docButton("mc-plus-spatial-remove", "Remove",
+                                 "Remove the runtime and its models; what is kept of your pictures stays");
+        tools.appendChild(again);
+        tools.appendChild(remove);
+        part.appendChild(tools);
+
+        let shown = null;
+        let timer = 0;
+        let busy = false;
+
+        function draw(found) {
+            if (sheet.closed || !found) return;
+            shown = found;
+            noteSpatial(found);
+            const runtime = found.runtime || {};
+            const progress = runtime.progress || {};
+            const supported = runtime.supported !== false;
+            const settingUp = !!found.setting_up;
+            const on = !!found.on;
+            toggle.setAttribute("aria-checked", on ? "true" : "false");
+            toggle.classList.toggle("mc-sheet-switch-on", on);
+            toggle.disabled = busy || !supported;
+            switchWords.textContent = on ? "On for every Conversation+ thread"
+                : settingUp && found.on_when_ready ? "Turns on once it is set up"
+                : found.ready ? "Off" : "Off: set up first";
+            setupBox.hidden = !supported || !!found.ready || settingUp;
+            setupButton.disabled = busy;
+            setupButton.textContent = runtime.message && /again/.test(runtime.message) ? "Set up again" : "Set up";
+            setupWords.textContent = runtime.bytes
+                ? "One press downloads about " + sizeWords(runtime.bytes) + " once (OpenVINO and "
+                  + "three models), checks they run here and turns it on."
+                : "One press installs what it needs and turns it on.";
+            progressBox.hidden = !settingUp && !progress.error;
+            bar.hidden = !settingUp;
+            bar.value = Number(progress.fraction) || 0;
+            progressWords.textContent = progress.error ? "The set-up stopped: " + progress.error
+                : String(progress.text || "Starting…") + (settingUp ? " You can close Settings: it carries on." : "");
+            progressWords.classList.toggle("mc-plus-spatial-error", !!progress.error && !settingUp);
+            while (quality.firstChild) quality.removeChild(quality.firstChild);
+            (found.qualities || []).forEach((choice) => {
+                const option = docMake("option", "", String(choice.label));
+                option.value = String(choice.value);
+                quality.appendChild(option);
+            });
+            quality.value = String(found.quality || "compact");
+            quality.disabled = busy;
+            detail.hidden = !found.ready;
+            status.textContent = !supported ? String(runtime.message || "There is no runtime for this machine.")
+                : found.ready ? String(runtime.message || "Installed") + "."
+                    + (runtime.gpu_name ? " Runs on " + runtime.gpu_name
+                       + ", or on the processor while the language model is there." : "")
+                : settingUp ? "" : String(runtime.message || "");
+            status.hidden = !status.textContent;
+            tools.hidden = !found.ready || settingUp;
+            again.disabled = busy;
+            remove.disabled = busy;
+            window.clearTimeout(timer);
+            timer = 0;
+            if (settingUp) timer = window.setTimeout(read, SPATIAL_POLL_MS);
+        }
+
+        function read() {
+            timer = 0;
+            if (sheet.closed) return;
+            api("/spatial").then(draw, (error) => {
+                if (sheet.closed) return;
+                // Said in its own part: the rest of Settings works without it.
+                status.textContent = failure(error, "Enhanced deep vision's state could not be read.");
+                status.hidden = false;
+                toggle.disabled = true;
+            });
+        }
+
+        function send(body, why) {
+            if (busy) return Promise.resolve(null);
+            busy = true;
+            if (shown) draw(shown);
+            return api("/spatial", {json: body}).then((found) => {
+                busy = false;
+                draw(found);
+                return found;
+            }, (error) => {
+                busy = false;
+                if (shown) draw(shown);
+                if (!sheet.closed) sheet.say(failure(error, why), "warn");
+                return null;
+            });
+        }
+
+        toggle.addEventListener("click", () => {
+            if (toggle.disabled || !shown) return;
+            const wanted = toggle.getAttribute("aria-checked") !== "true" && !shown.on_when_ready;
+            send({on: wanted}, wanted ? "Enhanced deep vision could not be turned on."
+                : "Enhanced deep vision could not be turned off.");
+        });
+        setupButton.addEventListener("click", () => {
+            if (!setupButton.disabled) send({setup: true}, "The set-up could not be started.");
+        });
+        quality.addEventListener("change", () => {
+            send({quality: quality.value}, "The depth map's detail could not be kept.");
+        });
+        again.addEventListener("click", () => {
+            if (!again.disabled) send({install: true}, "The install could not be started.");
+        });
+        remove.addEventListener("click", () => {
+            if (remove.disabled) return;
+            if (remove.getAttribute("data-armed") !== "1") {
+                remove.setAttribute("data-armed", "1");
+                remove.textContent = "Remove? Press again";
+                window.setTimeout(() => {
+                    if (remove.getAttribute("data-armed") !== "1") return;
+                    remove.removeAttribute("data-armed");
+                    remove.textContent = "Remove";
+                }, CONFIRM_CLEAR_MS);
+                return;
+            }
+            remove.removeAttribute("data-armed");
+            remove.textContent = "Remove";
+            send({uninstall: true}, "It could not be removed.").then((found) => {
+                if (found && !sheet.closed) {
+                    sheet.say("Enhanced deep vision is removed and off. What it kept of your pictures stays.");
+                }
+            });
+        });
+        setupBox.hidden = true;
+        progressBox.hidden = true;
+        detail.hidden = true;
+        tools.hidden = true;
+        part.mcSpatialRead = read;
+        read();
+        return part;
+    }
+
+    function sizeWords(bytes) {
+        const value = Number(bytes) || 0;
+        if (value >= 1024 * 1024 * 1024) return (value / 1024 / 1024 / 1024).toFixed(1) + " GB";
+        return Math.max(1, Math.round(value / 1024 / 1024)) + " MB";
     }
 
     /** The character's settings as the server answered: a row each, and Back to the

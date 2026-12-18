@@ -1,7 +1,23 @@
-# 30. Spatial: pose, depth and camera for @deepvision (draft, 2026-12-18)
+# 30. Spatial: pose, depth and camera for @deepvision (2026-12-18)
 
-Status: **draft for review. Nothing here is built.** Built as one PR, in the layer order of
-§12, with tests at each layer.
+Status: **built, steps 1–8 of §12, on `claude/spatial-spec-draft`, as one PR. Not yet run
+on the Arc:** the model files' addresses and checksums are unverified from here (their
+hosts were not reachable from the session that built it), and the live check and the A/B
+of §14 (step 9) are with you. Where the build differs from what follows, *As built* says
+so.
+
+### As built
+
+- **No RTMLib.** The worker runs the YOLOX person detector's and RTMPose-m's ONNX files
+  through OpenVINO with pre- and post-processing of its own (letterbox, SimCC decoding,
+  the flip test), so nothing is installed beyond OpenVINO and NumPy (§10).
+- **No Three.js.** The Spatial view's 3D skeleton is a canvas of its own, turned by a drag
+  or the arrow keys (Home faces it again): 700 KB of library for a stick figure was not
+  worth vendoring (§11).
+- **Retries are of RTMPose-m alone**, the only pose model installed: the flip test, the
+  detector's threshold and the crop's padding, ten combinations; depth at 518 or 770 (§11).
+- **One-click Set up** in ⚙ Settings (§9.1), at the user's word: "if we need a setup lets
+  make that, id like a one click setup for these new tools in settings".
 
 Source: the user's *Spatial Image Understanding and Pose Control* design intent, reviewed
 against this repository at `a614482`, with the user's decisions of 2026-12-18:
@@ -455,6 +471,19 @@ prompts, and the inspector's Spatial view.
 **Changing it** changes what earlier messages carry, so each thread's prompt is read again
 once, the next time it is used, as after a change of emotion.
 
+**Set up, in one press** (2026-12-18: "if we need a setup lets make that, id like a one
+click setup for these new tools in settings"). Under the switch, while nothing is
+installed, **Set up** says what it downloads (OpenVINO, NumPy and the three models, about
+340 MB, once) and, pressed, installs them on a thread of its own -- every file checked
+against its SHA-256, then a model run in the new runtime before anything replaces what
+was there -- with a progress bar and its words; Settings can be closed meanwhile. When it
+succeeds, the switch turns on. The switch pressed while nothing is installed is the same
+one press; pressed again while it installs, it stays off once done. A failure says why and
+offers Set up again. Installed, the section shows the switch, **Depth map detail**, what is
+installed and where it runs, **Install again** and **Remove** (pressed twice; the tools go
+off, and what was kept of the pictures stays). `POST …/plus/spatial` `{"setup": true}`
+(`mc_spatial_api.setup`).
+
 **Tests:** with the switch off, a Conversation+ request is built byte for byte as at
 `a614482` (the same discipline as Spatial Layout's *Off is off*, `mc_spatial.py`).
 
@@ -463,9 +492,10 @@ once, the next time it is used, as after a change of emotion.
 - **Process:** `spatial_worker/worker.py`, started once by `mc_spatial_runtime.py` on its own
   interpreter, using the existing workers' framing (length-prefixed JSON header and
   payload). No network. `CUDA_VISIBLE_DEVICES` is empty in its environment.
-- **Runtime:** OpenVINO alone; no ONNX Runtime-DirectML. RTMLib runs with
-  `backend="openvino"`, and Depth Anything V2 Small runs from its ONNX export through
-  OpenVINO.
+- **Runtime:** OpenVINO alone; no ONNX Runtime-DirectML. The YOLOX person detector and
+  RTMPose-m run from OpenMMLab's ONNX exports, and Depth Anything V2 Small from its ONNX
+  export, all through OpenVINO, with the worker's own pre- and post-processing (as built:
+  RTMLib is not used).
 - **Placement, decided at each call:**
   1. If the language model is on the Arc (`mc_llm_setup_panel.current_place()` starts with
      `sycl:`), use the CPU.
@@ -488,13 +518,16 @@ once, the next time it is used, as after a change of emotion.
 
 A **Spatial** view in each picture note of the library:
 
-- The picture with the active pose drawn over it, a depth view, the full SVG preview of the
-  regions, the raw numbers, and a rotatable 3D view of the lifted skeleton and its versions
-  (Three.js, MIT, vendored in `vendor/three`).
-- **Retry 1, 5 or 10:** each retry changes a real setting rather than repeating the same
-  one: pose model size (RTMPose-s, -m, -l; -m is the default), input size, flip test,
-  detector threshold, crop padding; for depth, input size 518 or 770. Results appear as they arrive, and the
-  queue can be cancelled.
+- The picture with the active pose drawn over it (each person boxed and numbered, the
+  person's left in blue and right in orange), a depth view (nearer is lighter), the full SVG
+  preview of the regions with **Export SVG**, the raw numbers, and a rotatable 3D view of the
+  lifted skeleton and its versions, with **Refresh from the active pose** (as built: a canvas
+  of its own, not Three.js; inferred joints hollow, which way the chest faces dashed).
+- **Retry ×1, ×5 or ×10** for the pose, **×1 or ×2** for the depth: each retry changes a
+  real setting rather than repeating the same one, the next one not yet tried each time:
+  for the pose (RTMPose-m) the flip test, the detector's threshold and the crop's padding,
+  ten combinations; for depth, input size 770 or 518. They are asked for one at a time, each
+  shown as it arrives, and **Cancel** stops after the one being made. None is made active.
 - **Compare** two candidates side by side, then **Make active**: that adds a pending
   finding (§4) and marks dependent results outdated (§5).
 - **Not from a chat:** retries need no message and no prompt.
@@ -519,11 +552,11 @@ about 10 of your pictures, before steps 4–8 build on them.
 
 ## 13. Licences to confirm before shipping
 
-- RTMLib: Apache-2.0. The RTMPose body checkpoints (s, m, l) and RTMLib's YOLOX person
-  detector are Apache-2.0 as published by OpenMMLab. **Confirm each checkpoint used.**
+- The RTMPose-m body checkpoint and the YOLOX-m person detector (Human-Art) are Apache-2.0
+  as published by OpenMMLab. **Confirm each checkpoint used.** (RTMLib is not used.)
 - Depth Anything V2 **Small**: Apache-2.0. Base, Large and Giant are CC BY-NC 4.0 and are
   not offered.
-- OpenVINO: Apache-2.0. OpenCV: Apache-2.0. NumPy: BSD. Three.js: MIT.
+- OpenVINO: Apache-2.0. OpenCV: Apache-2.0. NumPy: BSD. (Three.js is not used.)
 - Not used: CMU OpenPose, MotionBERT, RTMW and RTMW3D (whole body; the body is enough).
 
 ## 14. Targets to measure (goals, not promises)

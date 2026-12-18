@@ -303,23 +303,30 @@ def _say(text: str, fraction: "float | None" = None) -> None:
     logger.info("Model Chain: %s install — %s", LABEL, text)
 
 
-def install_in_background() -> dict:
+def install_in_background(after=None) -> dict:
     """Start an install on a thread of its own and answer at once. A second press
-    while one runs is answered with the one running."""
+    while one runs is answered with the one running. ``after()`` is called once the
+    install has succeeded (Settings' one-click Set up turns the tools on with it)."""
     with _progress_lock:
         if _progress.get("running"):
             return dict(_progress)
         _progress.update(running=True, text="Starting…", fraction=0.0, error="")
-    threading.Thread(target=_install_quietly, name="mc-spatial-install",
+    threading.Thread(target=_install_quietly, args=(after,), name="mc-spatial-install",
                      daemon=True).start()
     return progress()
 
 
-def _install_quietly() -> None:
+def _install_quietly(after=None) -> None:
     try:
         install()
     except Exception:
-        pass
+        return
+    if after is not None:
+        try:
+            after()
+        except Exception:
+            logger.debug("Model Chain: what follows the spatial install failed",
+                         exc_info=True)
 
 
 def install() -> dict:

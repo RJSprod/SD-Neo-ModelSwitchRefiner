@@ -2854,6 +2854,11 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
         return
 
     operation.result_revision = revision
+    # What @deepvision found is in the pictures' notes before any job of this reply
+    # starts its refine pass, which reads them (docs/30-spatial.md §9).
+    found = bool(getattr(operation, "deep_vision", None)) and _keep_findings(
+        operation, whole, plan)
+    _stamp_pending(operation, plan, whole)
     _plus_jobs(operation, plan)
     # A reply that watched a video: the character writes down what it saw, which
     # is what it has of the video from the next message on (mc_llm_media).
@@ -2862,8 +2867,7 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
     # each, which is what it has of them from the next message on.
     if outcome == COMPLETED and _write_picture_notes(operation, plan, whole):
         described = True
-    if getattr(operation, "deep_vision", None):
-        described = _keep_findings(operation, whole) or described
+    described = found or described
     # Before the end is announced, so that a page reading the conversation on
     # it already finds the update running and keeps listening for its end.
     _update_cache_after(operation, plan, whole)
@@ -2921,6 +2925,16 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
         if not choices:
             logger.info("Model Chain: deep vision — there is no picture to look at")
             return
+        # Enhanced deep vision (docs/30-spatial.md): a session while its switch is on;
+        # off, everything below is as it was, and .pose, .depth or .spatial typed
+        # anyway is a plain @deepvision whose status says the switch is off.
+        spatial = _spatial_session(operation, history, choices)
+        off = ""
+        if spatial is None and wanted["tool"] in deep.SPATIAL_RECIPES:
+            import mc_spatial_tools
+
+            off = mc_spatial_tools.OFF_STATUS
+            wanted = {"tool": ""}
         wire = [dict(item) for item in request.messages]
         tail = []
         if wire and wire[-1].get("role") == "assistant":
@@ -2938,23 +2952,80 @@ def _deep_vision(operation: Operation, plan: dict) -> None:
             return answer, failure
 
         def status(words):
-            _advance(operation, WAITING, status=words)
+            _advance(operation, WAITING, status=f"{off} — {words}" if off else words)
 
         named_macro = _layout_macro(operation, plan) if wanted["tool"] == deep.LAYOUT else ""
+        more = {} if spatial is None else {"spatial": spatial}
         messages, record = deep.rounds(wire, choices, wanted["tool"], ask, status=status,
                                        left=deep.budget(), stopped=lambda: _stopping(operation)
                                        or time.monotonic() >= deadline,
                                        macro=named_macro,
                                        macros=() if named_macro or wanted["tool"] != deep.LAYOUT
-                                       else _layout_macros(operation, plan))
+                                       else _layout_macros(operation, plan), **more)
         operation.deep_vision = record
-        if record.looks or wanted["tool"] == deep.LAYOUT:
+        if (record.looks or wanted["tool"] == deep.LAYOUT or record.spatial
+                or record.operations):
             operation.request = dataclasses.replace(request, messages=messages + tail,
                                                     needs_vision=True, saved=False)
-        _advance(operation, WAITING, status=deep.STATUS[deep.ANSWER])
+        status(deep.STATUS[deep.ANSWER])
     except Exception:
         logger.warning("Model Chain: deep vision could not look closer; the reply is written "
                        "without it", exc_info=True)
+
+
+def _spatial_session(operation: Operation, history, choices):
+    """Enhanced deep vision's session for this message's pictures
+    (:class:`mc_spatial_tools.Session`), or ``None`` while its switch is off. Never
+    raises."""
+    try:
+        import mc_spatial_tools
+
+        if not mc_spatial_tools.enabled():
+            return None
+        return mc_spatial_tools.Session(choices, operation.key.character,
+                                        replies=_thread_replies(history))
+    except Exception:
+        logger.warning("Model Chain: Enhanced deep vision could not start for this message",
+                       exc_info=True)
+        return None
+
+
+def _thread_replies(history) -> set:
+    """The digests of a thread's replies (``mc_plus.digest``), where its findings are
+    placed."""
+    import mc_plus
+
+    return {mc_plus.digest(getattr(message, "text", "") or "") for message in history or ()
+            if getattr(message, "role", "") == "assistant"}
+
+
+def _stamp_pending(operation: Operation, plan: dict, whole: str) -> int:
+    """A spatial finding chosen in the library's Spatial view reaches the next reply
+    saved in a Conversation+ thread that shows its picture (docs/30-spatial.md §4),
+    while Enhanced deep vision is on. Never raises."""
+    if not (plan.get("plus") or {}).get("plus"):
+        return 0
+    try:
+        import mc_spatial_tools
+
+        if not mc_spatial_tools.enabled():
+            return 0
+        import mc_llm_media
+        import mc_llm_picture_notes as notes
+        import mc_plus
+
+        history = list(plan.get("history") or [])
+        pictures = [record for message in history if getattr(message, "role", "") == "user"
+                    for record in mc_llm_media.records_in(message)
+                    if not mc_llm_media.record_is_video(record)]
+        if not pictures:
+            return 0
+        return notes.stamp_pending(operation.key.character, mc_plus.digest(whole), pictures,
+                                   thread=_thread_replies(history))
+    except Exception:
+        logger.warning("Model Chain: a pending spatial finding could not reach the reply",
+                       exc_info=True)
+        return 0
 
 
 def _deep_fields(fields) -> tuple:
@@ -3168,15 +3239,16 @@ def _note_request(operation: Operation, whole: str, count: int, schema: bool = T
         fields=notes.note_schema(count) if schema else {})
 
 
-def _keep_findings(operation: Operation, whole: str) -> bool:
+def _keep_findings(operation: Operation, whole: str, plan: dict | None = None) -> bool:
     """Keep what ``@deepvision`` found for this reply in its pictures' notes, under the
     reply's digest, so every later prompt has it where it was found."""
     try:
         import mc_llm_deep_vision
         import mc_plus
 
+        thread = _thread_replies((plan or {}).get("history") or [])
         return mc_llm_deep_vision.keep(operation.deep_vision, operation.key.character,
-                                       mc_plus.digest(whole)) > 0
+                                       mc_plus.digest(whole), thread=thread) > 0
     except Exception:
         logger.warning("Model Chain: what deep vision found could not be kept",
                        exc_info=True)

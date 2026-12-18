@@ -16477,7 +16477,8 @@ div.form > div.mc-lv-launch {
 .mc-sheet-plus .mc-plus-settings.mc-plus-writes {
     align-items: stretch;
 }
-.mc-sheet-plus .mc-plus-settings-row {
+.mc-sheet-plus .mc-plus-settings-row,
+.mc-sheet-plus .mc-plus-spatial-detail {
     display: grid;
     grid-template-columns: minmax(7em, 10em) minmax(0, 1fr) 7ch;
     align-items: center;
@@ -16513,7 +16514,9 @@ div.form > div.mc-lv-launch {
     color: var(--color-accent, inherit);
 }
 .mc-sheet-plus .mc-plus-settings-reset,
-.mc-sheet-plus .mc-plus-settings-clear {
+.mc-sheet-plus .mc-plus-settings-clear,
+.mc-sheet-plus .mc-plus-spatial-again,
+.mc-sheet-plus .mc-plus-spatial-remove {
     align-self: flex-start;
     min-height: 34px;
     padding: 4px 14px;
@@ -16525,15 +16528,57 @@ div.form > div.mc-lv-launch {
     background: var(--button-secondary-background-fill, transparent);
 }
 .mc-sheet-plus .mc-plus-settings-reset:disabled,
-.mc-sheet-plus .mc-plus-settings-clear:disabled {
+.mc-sheet-plus .mc-plus-settings-clear:disabled,
+.mc-sheet-plus .mc-plus-spatial-again:disabled,
+.mc-sheet-plus .mc-plus-spatial-remove:disabled {
     cursor: default;
     opacity: 0.5;
 }
-.mc-sheet-plus .mc-plus-settings-clear[data-armed="1"] {
+.mc-sheet-plus .mc-plus-settings-clear[data-armed="1"],
+.mc-sheet-plus .mc-plus-spatial-remove[data-armed="1"] {
     border-color: var(--error-border-color, currentColor);
 }
+/* Enhanced deep vision: its switch, its one-click Set up and how far that is
+   (docs/30 §9.1). */
+.mc-sheet-plus .mc-plus-spatial-row,
+.mc-sheet-plus .mc-plus-spatial-setup,
+.mc-sheet-plus .mc-plus-spatial-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.mc-sheet-plus .mc-plus-spatial-row { min-height: 40px; }
+.mc-sheet-plus .mc-plus-spatial-switch:disabled { opacity: 0.5; cursor: default; }
+.mc-sheet-plus .mc-plus-spatial-switch-words { font-weight: 600; }
+.mc-sheet-plus .mc-plus-spatial-setup-button {
+    min-height: 36px;
+    padding: 4px 18px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    color: var(--button-primary-text-color, #fff);
+    background: var(--color-accent, #ff7c00);
+}
+.mc-sheet-plus .mc-plus-spatial-setup-button:disabled { opacity: 0.5; cursor: default; }
+.mc-sheet-plus .mc-plus-spatial-setup-words { flex: 1 1 16em; margin: 0; }
+.mc-sheet-plus .mc-plus-spatial-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.mc-sheet-plus .mc-plus-spatial-bar {
+    width: 100%;
+    height: 8px;
+    accent-color: var(--color-accent, currentColor);
+}
+.mc-sheet-plus .mc-plus-spatial-error { color: var(--error-text-color, #f87171); }
+.mc-sheet-plus .mc-plus-spatial [hidden] { display: none; }
 @media (max-width: 480px) {
-    .mc-sheet-plus .mc-plus-settings-row {
+    .mc-sheet-plus .mc-plus-settings-row,
+    .mc-sheet-plus .mc-plus-spatial-detail {
         grid-template-columns: minmax(0, 1fr) 7ch;
     }
     .mc-sheet-plus .mc-plus-settings-label {
