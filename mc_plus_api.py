@@ -556,11 +556,19 @@ def thread_set(body: dict) -> tuple:
         if name in body:
             changes[name] = body.get(name)
     try:
+        before = mc_plus.state(key)
         found = mc_plus.set_state(key, **changes)
     except ValueError as said:
         return _error(str(said))
-    # Its system prompt ends otherwise now: the next message reads it again.
     service.publish(service.CONVERSATION_CHANGED, key)
+    if bool(before.get("bbox")) != bool(found["bbox"]) or bool(before.get("on")) != bool(found["on"]):
+        # Its system prompt ends otherwise now: read it again in the background, so the
+        # next message does not (mc_llm_conversation_ops.system_changed).
+        import mc_llm_conversation_ops as ops
+
+        ops.system_changed(key, (ops.BBOX_ON if found["bbox"] else ops.BBOX_OFF)
+                           if bool(before.get("bbox")) != bool(found["bbox"]) else
+                           "Conversation+ was turned " + ("on" if found["on"] else "off"))
     batch = found["batch_size"] * found["batch_count"] * found["reroll"]
     logger.info("Model Chain: Conversation+ %s for a thread%s%s%s%s",
                 "on" if found["on"] else "off", ", asking first" if found["ask_first"] else "",

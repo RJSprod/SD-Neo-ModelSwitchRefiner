@@ -9304,3 +9304,63 @@ Tests: `tests/test_ram_disk_emptied.py`, among them a real Forge stand-in killed
 Linux whose files are gone within seconds while a file not ours stays;
 `tests/conftest.py`'s `_no_ram_disk_guard_started`, which keeps every other test from
 starting a guard (a test that wants one is marked `ram_disk_guard`).
+
+## 87. A Conversation+ thread read again when its macros or BBox change (18 December 2026)
+
+From the user's logs of 18 December: at 16:24:48 a reply read 25,676 tokens from
+nothing, 28.8 s, after a macro was saved at 16:23:02 and two deleted at 16:24:16 and
+16:24:18; at 16:35:48 one read 36,237, 41.2 s, after BBox was turned on at 16:34:58.
+Both are the front of the prompt changing: a Conversation+ thread's system prompt ends
+with the list of the user's macros and, with BBox on, the layout's rule
+(`mc_plus.plus_note`), and everything after a change is read again. The user: "Fix
+rereads then merge"; then "Also those BBOX changes too". A re-roll's wait for the cache
+update was looked at in the same logs and kept: the re-roll then read 95% of its prompt
+from the cache.
+
+### 87.1 What its cache was read with
+
+`ops._plus_note(key)`, which every request of a thread calls -- a reply's and the cache
+update's (`_windowed`), Learn's measure (`_learn_needed`) and Compact's -- keeps a
+SHA-256 of the note it answered in `_notes_read`, by character and thread, the empty
+note of a plain thread too, and the thread in `_latest_plus` when its note is not empty:
+the Conversation+ thread whose request was built last. Learn's conversation (§76) is not
+kept: it has its own start and its own note. Nothing is written to disk; a thread not
+sent in this process has no cache in llama-server to keep.
+
+### 87.2 A change, and the reading after it settles
+
+`ops.system_changed(key=None, why="")` is told of a change:
+
+- by `mc_plus_macros._write`, after every write of the macros file (`_changed`, with no
+  key: the thread in `_latest_plus`), saved, renamed, deleted or edited. It only starts
+  a timer, so it is safe under the store's lock;
+- by the thread route (`mc_plus_api.thread_set`), with the thread, when its BBox or its
+  Conversation+ switch changed (`BBOX_ON`, `BBOX_OFF`, *Conversation+ was turned on* or
+  *off*). Ask first, the pin, the batch and Reroll are not in the system prompt and tell
+  it nothing.
+
+It answers False for a thread `_notes_read` does not have and when
+`mc_llm_cache_update.warm()` says no server is running. Otherwise it (re)starts a timer
+of `SETTLE_SECONDS`, 4 s, for that thread, cancelling one already waiting: a macro saved
+and two deleted are one reading. When the timer runs out, `_settled` reads the note
+again and, if its digest is not the one kept, calls `rewarm(key)` -- the cache update of
+§40, *Updating cache…*, with its rules: a message sent while it waits takes its place,
+one sent while it reads waits for it. The update builds the thread's request, which
+keeps the new note's digest, so the same note is never read twice. The log line names
+why and no thread: *Conversation+ — the macros changed, so a thread's system prompt
+changed; it is read again in the background so the next message reads only itself*.
+
+A change back before the timer runs out (a macro added and deleted) reads nothing; so
+does a change the list does not show -- a guide, LoRAs, literals (`fingerprint`, §20
+of docs/28). Never raises: a failure is a debug line and the next message reads the
+conversation whole, as before.
+
+### 87.3 What it does not cover
+
+Only the thread last sent is read again after a change of the macros: every other
+Conversation+ thread lists them too and reads its conversation whole at its next message,
+as before: reading every one would hold the card once for each, for threads that may
+not be sent again. `forget_notes()` empties it all, for the tests (`tests/conftest.py`'s
+`_forget_conversation_plus_notes`).
+
+Tests: `tests/test_plus_system_rewarm.py`.

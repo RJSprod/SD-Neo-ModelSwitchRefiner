@@ -8144,6 +8144,20 @@ read again in the background (*Updating cache…*), so the next message reads on
 A job waiting for **Run** under Ask first does not hold it back. A re-roll's giving back
 that is waiting is not replaced; the reading comes after it.
 
+**A Conversation+ thread is read again when its macros or BBox change** (2026-12-18,
+from the user's logs: a macro saved and two deleted cost the next reply 28.8 s reading
+25,676 tokens, and BBox turned on 41.2 s reading 36,237; "Fix rereads then merge",
+"Also those BBOX changes too"). A Conversation+ thread's system prompt ends with the
+list of your macros and, with BBox on, the layout's rule, so a change of either is a
+change at the front of every later prompt. Four seconds after the last such change -- a
+macro saved, renamed or deleted; BBox, or Conversation+ itself, turned on or off -- the
+thread is read again in the background (*Updating cache…*) if what its system prompt
+ends with is not what its cache was read with, so the next message reads only itself.
+A burst of changes is one reading. A change of the macros reads the Conversation+ thread
+that last sent a message, a switch its own thread; a change the list does not show -- a
+guide, LoRAs, literals -- reads nothing, and with no model running there is no cache to
+keep ([docs/07 §87](docs/07-llm-studio.md)).
+
 **Kept on a RAM disk, or nowhere** (2026-12-17: "rebuild our cache handling so that
 it never writes to SSD. There should be a toggle to decide whether or not I want to
 save that cache inside of my RAM folder or not at all"). Setup's **Conversation

@@ -897,6 +897,18 @@ def _forget_external_jobs():
 
 
 @pytest.fixture(autouse=True)
+def _forget_conversation_plus_notes():
+    """No Conversation+ note read in one test, and no reading waiting to follow a change
+    of the macros or BBox (``mc_llm_conversation_ops.system_changed``), outlives it: the
+    reading is a timer thread, which would otherwise fire after the test's data folder
+    is gone. Only where the module is already imported: most tests never load it."""
+    yield
+    ops = sys.modules.get("mc_llm_conversation_ops")
+    if ops is not None and hasattr(ops, "forget_notes"):
+        ops.forget_notes()
+
+
+@pytest.fixture(autouse=True)
 def _forget_runtime_roles():
     """An empty runtime registry, and a shared runtime nobody has claimed.
 

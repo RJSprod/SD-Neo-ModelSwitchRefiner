@@ -1965,6 +1965,9 @@ at a time first where they are about it (`one_at_a_time` in
 **BBox** is the room's third switch, after Ask first: the thread's, kept with its other
 choices in `plus-threads.json` (`mc_plus.state`'s `bbox`, `set_state(bbox=)`, the thread
 route's `bbox`), off until turned on, carried by a branch and forgotten with the thread.
+Turned on or off, the thread is read again in the background four seconds later, so the
+next message does not read the whole conversation under the new system prompt (docs/07
+§87, 2026-12-18); a change of the macros does the same for the thread last sent.
 While it is on, a Krea 2 or MOSS-Image macro that takes a layout is called with one as its
 prompt (`mc_plus_layout.py`).
 
