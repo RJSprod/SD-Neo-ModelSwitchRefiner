@@ -132,8 +132,9 @@ def test_it_stays_within_its_words():
     round 136 added Qwen-Image 2.1 macros, 2026-12-16; 22,000 until round 137 added the
     Count as replies, the swipe between them and their branches, the strip and the two
     lines of the language model's Full and Shared sizes, 2026-12-17; 23,100 until round 143
-    added Reroll's passes beside the Count, the same day.)"""
-    assert len(text().split()) <= 23_300
+    added Reroll's passes beside the Count, the same day; 23,300 until Enhanced deep vision
+    added pose and depth, its one-click Set up and the Spatial view, 2026-12-18.)"""
+    assert len(text().split()) <= 23_800
 
 
 def test_it_names_nothing_of_the_code():
