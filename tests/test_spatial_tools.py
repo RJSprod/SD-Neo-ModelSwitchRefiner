@@ -410,14 +410,21 @@ def texts(reply):
 
 class TestTheNotes:
     def test_a_spatial_finding_may_hold_a_whole_map(self, sidecar):
-        long = "m1.0 d=.18 " * 1500
-        notes.add_finding(RECORD, "Ada", long, tool="depth", reply="r1",
+        """A detailed map, about 3,400 tokens, is kept whole; since 2026-12-19 every
+        finding holds the same 5,000 tokens, a spatial one no more than another."""
+        whole = "m1.0 d=.18 " * 1100
+        notes.add_finding(RECORD, "Ada", whole, tool="depth", reply="r1",
                           spatial={"id": "m1", "short": "Depth d1"})
+        long = "m1.0 d=.18 " * 2000
+        notes.add_finding(RECORD, "Ada", long, tool="depth", reply="r2",
+                          spatial={"id": "m2", "short": "Depth d2"})
         notes.add_finding(RECORD, "Ada", long, tool="zoom", reply="r1")
-        kept = [len(f["text"]) for f in notes.find(RECORD, "Ada")["findings"]]
+        kept = [f["text"] for f in notes.find(RECORD, "Ada")["findings"]]
 
-        assert kept == [min(len(long.strip()), notes.MAX_SPATIAL_FINDING), notes.MAX_FINDING]
-        assert kept[0] > notes.MAX_FINDING
+        assert kept[0] == whole.strip()
+        assert [len(text) for text in kept[1:]] == [notes.MAX_SPATIAL_FINDING,
+                                                    notes.MAX_FINDING]
+        assert notes.MAX_SPATIAL_FINDING == notes.MAX_FINDING == 17_500
 
     def test_a_newer_pose_shortens_the_older_one_in_its_thread(self, sidecar):
         add_pose("p1", "r1", thread={"r1"})

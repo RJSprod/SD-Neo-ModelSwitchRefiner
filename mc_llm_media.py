@@ -146,6 +146,22 @@ def records_of(key, kind: str, number: int) -> list:
     return [record for record, found in numbers.items() if found == number]
 
 
+def copies(key, record: str) -> list:
+    """``record`` and every other record carrying its ``@image.N`` in a thread -- a
+    picture a macro made and the copy kept as a message named it -- oldest first;
+    ``[record]`` when it has no number. Numbers nothing, so a thread that numbers no
+    pictures is left as it is."""
+    record = str(record or "")
+    try:
+        numbers = _state(key).get("pictures") or {}
+    except Exception:
+        return [record]
+    number = numbers.get(record)
+    if number is None:
+        return [record]
+    return [each for each, found in numbers.items() if found == number] or [record]
+
+
 def records_by_number(key, kind: str) -> dict:
     """``{N: [records]}`` for every ``@kind.N`` of a thread, each list oldest first: one
     reading of the thread's numbers for many lookups (:func:`records_of`'s)."""
@@ -1023,7 +1039,7 @@ def _described_view(found: dict | None) -> dict | None:
 
 
 __all__ = ["AGAIN", "DESCRIPTION", "LOOK", "MediaRefused", "Found", "as_sent", "carried",
-           "character_of", "decide", "described", "described_for", "description_for",
+           "character_of", "copies", "decide", "described", "described_for", "description_for",
            "ends_on_reply", "forgotten", "header", "is_video", "keep", "last_user", "let_go",
            "listing", "made_lines",
            "named", "number_history", "number_of", "records_of", "references", "remembered",

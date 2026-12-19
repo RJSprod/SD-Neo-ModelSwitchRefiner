@@ -264,6 +264,74 @@ def read(prompt) -> dict | None:
     return {"caption": caption, "background": background, "items": items, "notes": notes}
 
 
+SHORTENED = ("caption", "background")
+"""What :func:`fitted_words` shortens: the whole's description, its background, and each
+box's description. A box's ``text`` -- words drawn in the picture -- is never shortened."""
+
+
+def _shortened(words, most: int) -> str:
+    """``words`` in at most ``most`` characters, cut after a whole word and marked ``…``."""
+    words = str(words or "")
+    if len(words) <= most:
+        return words
+    if most < 2:
+        return ""
+    cut = words[:most - 1]
+    whole = cut.rsplit(" ", 1)[0] if " " in cut else cut
+    return whole.rstrip(" ,;:") + "…"
+
+
+def _capped(layout: dict, most: int) -> dict:
+    capped = dict(layout)
+    for field in SHORTENED:
+        if isinstance(capped.get(field), str):
+            capped[field] = _shortened(capped[field], most)
+    items = []
+    for item in layout.get("items") or ():
+        item = dict(item) if isinstance(item, dict) else item
+        if isinstance(item, dict) and isinstance(item.get("caption"), str):
+            item["caption"] = _shortened(item["caption"], most)
+        items.append(item)
+    capped["items"] = items
+    return capped
+
+
+def fitted_words(layout: dict, most: int) -> str:
+    """``layout`` as one line of JSON in at most ``most`` characters, still JSON
+    (2026-12-19): when it is longer, every description is held to the longest length
+    that lets it fit -- the longest ones shortened, a word at a time -- and only if it
+    cannot fit with none, the last boxes left out. Before, a note cut a long layout
+    (two people, at 2,000 characters) in the middle of its JSON. ``""`` when not even a
+    layout with no boxes fits."""
+    def words(shape) -> str:
+        return json.dumps(shape, ensure_ascii=False)
+
+    whole = words(layout)
+    if len(whole) <= most:
+        return whole
+    lengths = [len(str(layout.get(field) or "")) for field in SHORTENED]
+    lengths += [len(str(item.get("caption") or "")) for item in layout.get("items") or ()
+                if isinstance(item, dict)]
+    low, high, best = 0, max(lengths or [0]), None
+    while low <= high:
+        middle = (low + high) // 2
+        trial = words(_capped(layout, middle))
+        if len(trial) <= most:
+            best, low = trial, middle + 1
+        else:
+            high = middle - 1
+    if best is not None:
+        return best
+    bare = _capped(layout, 0)
+    items = list(bare.get("items") or ())
+    while items:
+        items.pop()
+        trial = words({**bare, "items": items})
+        if len(trial) <= most:
+            return trial
+    return ""
+
+
 def described(draft: dict, before=(), after=(), literals=None) -> str:
     """A layout's description with the words that must stand in it, each as written:
     the macro's Positive Literal, the lines drawn for ``.before``, the model's own

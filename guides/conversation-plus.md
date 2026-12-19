@@ -325,6 +325,7 @@ Each macro that runs is a card under the reply.
   sending pictures.
 - **Picture notes…** at the foot of the `@image` list shows every note. You can
   read, edit or delete one there.
+- A note, and each thing found in a picture, holds up to 5,000 tokens.
 
 ## Notes of what your macros make
 

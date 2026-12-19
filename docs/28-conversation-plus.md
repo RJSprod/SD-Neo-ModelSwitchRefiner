@@ -5104,7 +5104,8 @@ message being answered (`going`, the last of yours unless `spent`), each once, a
 
 At most `MAX_IN_PLAY` (16), the message's own always among them and the last exchange's
 newest kept. A picture made by a macro and later kept again as yours is one picture: its
-note is looked for under every record of its number (`entry_of`).
+note is looked for under every record of its number (`entry_of`), and since §84 every
+copy's note and findings are read as one.
 
 For each, `lines_for` gives its whole note (`full_note_line`, the note as kept, up to
 `MAX_NOTE`) -- *[What you noted of @image.3: …]* -- and `thread_findings`: what this thread's
@@ -5225,3 +5226,66 @@ Tests: `tests/test_plus_made_notes.py` (the switch and its route, which pictures
 question, the request and the notes kept, the next message carrying them, the retry without
 the schema, giving way, the read-ahead after it) and `tests/test_plus_made_notes_page.py`
 (the switch on the page).
+
+## 84. A note's 5,000 tokens, a layout kept whole, one picture's copies (2026-12-19)
+
+Asked with the summary of what each kind of picture note holds, which found two faults:
+"Let's move the token limit for notes to 5,000. Fix both then PR and merge."
+
+### 84.1 The limit
+
+`mc_llm_picture_notes.NOTE_TOKENS_MOST` (5,000) at `CHARS_PER_TOKEN` (3.5, the depth map's
+count) is `MAX_NOTE`, `MAX_FINDING` and `MAX_SPATIAL_FINDING` alike: 17,500 characters for a
+first note, an edit of one, and every finding of every tool -- 6,000, 2,000 and 16,000
+before. `NOTE_TOKENS`, what the note question (`ops._note_request`) and §83's pass may
+write, is the same 5,000 (2,048 before; still held to the context by `_reply_budget`). Plain
+LLM Studio threads still carry an earlier picture's note cut to `PROMPT_CHARS` (1,600) in its
+place (docs/07 §79.3); a Conversation+ thread carries the whole note while its picture is in
+play (§82.2). Raising a limit takes no memory: a note is as long as what was written.
+
+### 84.2 A layout kept whole
+
+A layout's finding was `"Layout: " + json.dumps(layout)` cut at 2,000 characters: two people
+with their six parts each came to about 2,300, three to about 3,350, so the note held JSON no
+one could read. Now `mc_llm_deep_vision.layout_finding` makes it within the finding's limit
+(`LAYOUT_LEAD`, `layout_words(layout, most)`), and `add_finding` does the same for any
+finding of the `layout` tool that is too long (`finding_text`): `mc_plus_layout.fitted_words`
+holds every description -- the whole's caption, its background and each box's caption,
+never a box's `text` -- to the longest length that fits (a binary search; each cut after a
+whole word and marked `…`, `_shortened`), and only when even empty descriptions do not fit
+leaves out the last boxes; `""`, nothing kept, when not even a layout with no boxes fits. A
+layout that fits is kept as it was written. The layout the reply's wire is given and a macro
+runs (`Record.layout`) is never shortened. A `layout` finding that is not JSON is cut as any
+finding.
+
+### 84.3 One picture's copies
+
+A picture a macro made (`plus:<job>:<n>`) that a message names is kept again as yours
+(`mc_llm_media.keep`, a record of its own, `mc_plus.alias` giving it the same number). With
+§83 on, the made one had a note; `entry_of` read the first record that had one, and the
+lists put the made record first (`records_of`, oldest first), so the prompt carried the made
+note and nothing kept under your copy -- its note, and every `@deepvision` finding, which are
+never kept under a `plus:` record (`deep.keep`). And `ops._pictures_to_note` asked
+`find(record)` of your copy alone, so a second note was written.
+
+- `entry_of(records, character)` reads every copy (`merged`): the note an edited copy's (the
+  last edited), else the first written's (`created`), else the first copy's; the findings
+  every copy's, in the order found. One copy is read as it is. It is what `_with_in_play`,
+  `looked_up` and §83's `to_note` read already.
+- `mc_llm_media.copies(key, record)`: the record and every other record of its number,
+  oldest first, `[record]` with none -- read off the thread's numbers, numbering nothing, so
+  a plain thread is left as it is.
+- `_pictures_to_note` skips a picture when a copy has a note with words
+  (`entry_of(copies(...))`); an entry with no words is no note. That also mends a fault of
+  its own: `_keep_findings` keeps a deep look's findings before the notes are asked for,
+  which made an entry with no note, so a picture attached with `@deepvision` in the same
+  message was never noted.
+- `@deepvision`'s candidates are given the note of any copy (`deep.candidates`).
+
+Notes already written twice stay; they read as one. The picture notes library still lists
+each copy's entry.
+
+Tests: `tests/test_picture_notes_limits.py` (the limit, the note question's budget, a layout
+kept whole and fitted, the copies read as one in play, by a lookup and by a deep look, no
+second note, a first note after a deep look through the service);
+`tests/test_spatial_tools.py`'s whole-map test holds the one limit.

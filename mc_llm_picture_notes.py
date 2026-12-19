@@ -69,15 +69,24 @@ DIRNAME = "picture-notes"
 SUFFIX = ".json"
 VERSION = 1
 
-MAX_NOTE = 6_000
-"""The longest first note kept, in characters: a few hundred words is plenty."""
+NOTE_TOKENS_MOST = 5_000
+"""The most a note, or any one finding of it, may hold, in tokens (2026-12-19: "Let's move
+the token limit for notes to 5,000"): its first note, a deep look's finding, a layout, a
+pose or a whole depth map alike."""
 
-MAX_FINDING = 2_000
-"""The longest finding kept."""
+CHARS_PER_TOKEN = 3.5
+"""Characters to a token, as the depth map's sizes count them (``mc_spatial_depth``)."""
 
-MAX_SPATIAL_FINDING = 16_000
+MAX_NOTE = int(NOTE_TOKENS_MOST * CHARS_PER_TOKEN)
+"""The longest first note kept, in characters: :data:`NOTE_TOKENS_MOST` tokens."""
+
+MAX_FINDING = MAX_NOTE
+"""The longest finding kept: the same 5,000 tokens. A layout is made to fit it whole
+rather than cut (``mc_plus_layout.fitted_words``)."""
+
+MAX_SPATIAL_FINDING = MAX_NOTE
 """The longest spatial finding kept -- a pose, or a whole depth map at the detail asked
-for (docs/30 §6.6). Every other finding keeps :data:`MAX_FINDING`."""
+for (docs/30 §6.6): since 2026-12-19 the same as every other finding's."""
 
 SPATIAL_TOOLS = ("pose", "depth")
 """The tools of the spatial findings (``mc_spatial_tools.FINDING_TOOLS``)."""
@@ -226,6 +235,30 @@ def finding_limit(tool: str) -> int:
     return MAX_SPATIAL_FINDING if str(tool or "") in SPATIAL_TOOLS else MAX_FINDING
 
 
+LAYOUT_TOOL = "layout"
+"""``.layout``'s tool (``mc_llm_deep_vision.LAYOUT``): its finding is JSON after a lead."""
+
+
+def finding_text(text: str, tool: str) -> str:
+    """``text`` as a finding of ``tool`` keeps it: at most :func:`finding_limit`. A layout
+    longer than that is made to fit whole, its descriptions shortened
+    (``mc_plus_layout.fitted_words``), never cut in the middle of its JSON (2026-12-19)."""
+    most = finding_limit(tool)
+    words = str(text or "").strip()
+    if str(tool or "") == LAYOUT_TOOL and len(words) > most and "{" in words:
+        lead, body = words[:words.index("{")], words[words.index("{"):]
+        try:
+            layout = json.loads(body)
+        except ValueError:
+            layout = None
+        if isinstance(layout, dict) and len(lead) < most:
+            import mc_plus_layout
+
+            fitted = mc_plus_layout.fitted_words(layout, most - len(lead))
+            words = lead + fitted if fitted else ""
+    return clean(words, most)
+
+
 def _spatial_mark(spatial) -> dict | None:
     """A spatial finding's mark as kept: ``{id, short}``, ``view`` when it is a version
     put in use (``mc_spatial_tools``'s ``use``)."""
@@ -292,7 +325,7 @@ def add_finding(picture: str, character: str, text: str, *, word: str = "", tool
     ``thread``, the digests of the replies of the thread it is found in, the older ones
     of its kind there are shortened (:func:`_supersede`). ``pending``: one with no reply
     yet, stamped by :func:`stamp_pending`."""
-    words = clean(text, finding_limit(tool))
+    words = finding_text(text, tool)
     if not words or not picture:
         return None
     mark = _spatial_mark(spatial) if str(tool or "") in SPATIAL_TOOLS else None
@@ -700,13 +733,37 @@ def in_play(key, history, going) -> list:
 
 
 def entry_of(records, character: str) -> dict | None:
-    """``character``'s note of the first of ``records`` that has one -- the same picture
-    kept under another record (a macro's output attached later) is one picture."""
-    for record in records or ():
-        found = find(record, character)
-        if found is not None:
-            return found
-    return None
+    """``character``'s note of a picture kept under ``records``: the same picture kept
+    under another record (a macro's output attached later) is one picture, and every
+    copy's note is read as one (2026-12-19, :func:`merged`). ``None`` when none has one."""
+    found = []
+    for record in dict.fromkeys(str(record or "") for record in records or ()):
+        entry = find(record, character)
+        if entry is not None:
+            found.append(entry)
+    if len(found) < 2:
+        return found[0] if found else None
+    return merged(found)
+
+
+def merged(entries: list) -> dict:
+    """Several copies' notes of one picture read as one: the note an edited copy's (the
+    last edited), else the first written's; the findings every copy's, in the order they
+    were found. Before 2026-12-19 the first record's note alone was read, so a picture a
+    macro made and you named later carried the made one's note and none of the findings
+    kept under the copy you named."""
+    written = [entry for entry in entries if str(entry.get("note") or "").strip()]
+    edited = [entry for entry in written if entry.get("edited")]
+    if edited:
+        base = max(edited, key=lambda entry: float(entry.get("updated") or 0))
+    elif written:
+        base = min(written, key=lambda entry: float(entry.get("created") or 0))
+    else:
+        base = entries[0]
+    findings = [finding for entry in entries for finding in entry.get("findings") or ()
+                if isinstance(finding, dict)]
+    findings.sort(key=lambda finding: float(finding.get("at") or 0))
+    return {**base, "findings": findings}
 
 
 def lines_for(word: str, entry: dict | None, replies: set, spatial_on=None) -> list:
@@ -933,7 +990,9 @@ def _spatial_on() -> bool:
 
 # ---------------------------------------------------------- the first note --
 
-NOTE_TOKENS = 2048
+NOTE_TOKENS = NOTE_TOKENS_MOST
+"""What the character may write when asked for its first notes, in tokens: the same
+5,000 a note may hold (2026-12-19; 2,048 before)."""
 NOTE_WORDS = 160
 """About how long a first note is asked to be."""
 
@@ -980,9 +1039,11 @@ def read_notes(text: str, count: int) -> list:
     return [""] * count
 
 
-__all__ = ["DIRNAME", "MAX_FINDINGS", "MAX_SPATIAL_FINDING", "NOTE_TOKENS", "NoteError",
+__all__ = ["CHARS_PER_TOKEN", "DIRNAME", "MAX_FINDING", "MAX_FINDINGS", "MAX_NOTE",
+           "MAX_SPATIAL_FINDING", "NOTE_TOKENS", "NOTE_TOKENS_MOST", "NoteError",
            "PROMPT_CHARS", "SPATIAL_TOOLS", "add_finding", "as_sent", "clean", "combined",
-           "delete", "delete_finding", "edit", "entry_id", "find", "finding_limit",
+           "delete", "delete_finding", "edit", "entry_id", "entry_of", "find", "finding_limit",
+           "finding_text",
            "finding_line", "findings_for_reply", "get", "has_spatial", "listing",
            "note_line", "note_question", "note_schema", "picture_of", "prompt_note",
            "public", "read_notes", "revision", "root", "save_note", "stamp_pending"]
