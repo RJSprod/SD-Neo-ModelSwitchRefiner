@@ -218,6 +218,9 @@ DEFAULTS: dict = {
     # not ask for one (§6.5), compact by default.
     "spatial_enhanced": False,
     "spatial_depth_quality": "compact",
+    # Note what macros make (mc_plus_made_notes, docs/28 §83): one switch for every
+    # Conversation+ thread, off until it is turned on (2026-12-19: "default off").
+    "plus_note_made": False,
 }
 
 

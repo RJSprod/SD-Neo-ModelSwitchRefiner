@@ -560,6 +560,7 @@ def begin(envelope, scope: str) -> dict:
                           request=plan["request"])
     operation.scope = scope
     operation.count_left = _count_left(envelope, plan)
+    _made_notes_give_way()
 
     import mc_llm_sessions as sessions
 
@@ -624,6 +625,18 @@ def begin(envelope, scope: str) -> dict:
             # panel, so every reply sent from it was synthesised for thirty
             # seconds for nobody and dropped -- mc_voice_turn.CLIENT_WAIT).
             "speech_turn_id": operation.speech_turn_id}
+
+
+def _made_notes_give_way() -> None:
+    """A reply is accepted: a note of what a reply's macros made being written stops,
+    so the card is this reply's at once (mc_plus_made_notes). Never raises."""
+    try:
+        import mc_plus_made_notes
+
+        mc_plus_made_notes.give_way()
+    except Exception:
+        logger.debug("Model Chain: could not stop the notes of what macros made",
+                     exc_info=True)
 
 
 def _compacting(key: Key) -> bool:
@@ -2025,7 +2038,9 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
     writes the call's prompt again where it first wrote it. ``None`` when that reply
     is gone. Every one is asked with a seed of its own. ``draws``: the lines the
     message's wildcards are read with instead of those it drew (:func:`_sent`), which
-    a re-rolled prompt draws again."""
+    a re-rolled prompt draws again. ``instruction`` may be a message's parts, pictures
+    and words, instead of words alone: the notes of what a reply's macros made
+    (:mod:`mc_plus_made_notes`)."""
     from prompt_master.chat.characters import DEFAULT_TEMPERATURE, DEFAULT_TOP_P
     from prompt_master.chat.prompt import build, needs_vision
     from prompt_master.core.models import draw_seed
@@ -2064,6 +2079,9 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
         # without thinking first -- it is in the middle of its answer.
         wire.append({"role": "assistant", "content": str(prefill)})
         thinking = {}
+    elif isinstance(instruction, (list, tuple)):
+        # Parts of a message -- pictures and words (mc_plus_made_notes).
+        wire.append({"role": "user", "content": [dict(part) for part in instruction]})
     else:
         wire.append({"role": "user", "content": str(instruction or "")})
     return sessions.ChatRequest(

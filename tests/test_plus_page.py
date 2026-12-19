@@ -187,6 +187,10 @@ window.serve = (method, path, body) => {
                                           runtime: {supported: true, ready: false, bytes: 0,
                                                     message: "Not installed", progress: {}}};
     }
+    // Note what macros make, off as it ships (docs/28 §83).
+    if (path === "/plus/made-notes" && method === "GET") {
+        return window.answers.madeNotes || {ok: true, on: false, most: 8};
+    }
     return new Error("no such route: " + method + " " + path);
 };
 NS.store = () => window.fake;

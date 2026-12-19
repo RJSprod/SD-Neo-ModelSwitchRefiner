@@ -5111,7 +5111,8 @@ For each, `lines_for` gives its whole note (`full_note_line`, the note as kept, 
 replies (every version of each, `_replies_of`) found in it, in the order found, never a
 pending one, never a spatial one a newer one superseded, and no spatial one while the switch
 is off. A picture with neither adds nothing: a picture a macro made has a note only once the
-model has seen it, and the call and its prompt are in its reply already.
+model has seen it, or once §83's pass has looked at it, and the call and its prompt are in
+its reply already.
 
 They go into the message being answered after its number and before its words
 (`_with_in_play`, `_joined_words`), tagged `note` and `finding` for the token bar
@@ -5157,3 +5158,70 @@ prompt diverges at the message this reply answered anyway.
 Tests: `tests/test_plus_notes_in_play.py` (references, what is in play, findings, the
 prompt before the message as the read-ahead left it, the lookup's answers and tag, and
 through the service a reply that looks a picture up, the limit, and a plain thread).
+
+## 83. Note what macros make (2026-12-19)
+
+After §82 a note was written only of a picture the model saw, attached or named
+(`ops._write_picture_notes`), so a picture a macro made went into the next message's
+pictures in play with nothing but its number, and the model knew of it only the call and the
+prompt its reply wrote. Asked what "the note writing for pictures the model makes" would be,
+then: "yes build it behind the switch, default off".
+
+`mc_plus_made_notes.py`. Nothing is replaced: off, nothing here runs and every request is as
+it was.
+
+### 83.1 The switch
+
+`SWITCH` (`plus_note_made`) in LLM Studio's preferences (`mc_llm_state.DEFAULTS`, False), one
+for every Conversation+ thread: `enabled`, `set_enabled` (off stops a pass under way). The
+route `GET`/`POST {PREFIX}/plus/made-notes` (`mc_plus_api.made_notes`, `made_notes_set`,
+`{"on": bool}`) answers `{ok, on, most}`. ⚙ Settings draws it after Enhanced deep vision
+(`madeNotesSettings`): a heading, a sentence of what it does, and a switch, *Off* until
+pressed; a route that cannot be read says so in its own part.
+
+### 83.2 When
+
+`mc_plus_jobs.write_pending` calls `_after_results(key)` where it called `_read_ahead(key)`:
+once the thread's results are all written (`_results_to_come` false). With the switch on,
+`start(key, then=read_ahead)` runs a pass on a thread of its own and reads ahead at its
+end; off, it reads ahead at once, as before. One pass a thread: results that come while it
+runs set `again`, and the same pass looks again before it reads ahead.
+
+It **gives way**: `ops.begin`, once a reply is accepted -- sent, regenerated, continued, a
+Count's next reply -- calls `give_way`, which stops every pass (the card is one card, and
+the reply is what you are waiting for). A pass that gave way does not read ahead: the reply
+reads the thread itself. A pass does nothing while a reply is being written in its thread
+(`ops.for_conversation`), and is ended at `LIMIT_SECONDS` (180), its wait for the card
+included. The stream is always drained, since it holds the card until it ends.
+
+### 83.3 Which pictures
+
+`to_note(key)`: only when the thread ends on a reply. Its calls are
+`mc_plus.reply_jobs(conversation)[digest(reply)]`; for each, `mc_plus_jobs.newest_pictures`
+gives the pictures of its newest finished run in this thread (`call_of`, the latest
+`finished`): an earlier run of Again, Re-roll prompt or a Reroll pass is not looked at, a
+video never (§18: a made video is seen only with `@video.N`), a run of another thread not.
+A picture with a note already (`entry_of` over every record of its number; findings alone
+are no note) or whose file is gone is left out. `in_turn` takes the first of every call,
+then the second, up to `MAX_PICTURES` (8), and sends them in the thread's order.
+
+### 83.4 The question
+
+`request_for`: `ops.plus_request(key, parts, …)` -- the thread as it stands, built as its
+own next prompt is, and one more message whose parts are the pictures and the question
+(`plus_request` takes a message's parts as well as words). Each picture is read from its
+output file at Setup's **Picture detail the model sees** (`picture_url`). Prefilled, so its
+slot is not saved and the question is never part of the thread; the thread's thinking, so
+its prompt's first line is the one in the cache; temperature `NOTE_TEMPERATURE` (0.4), top-p
+`DESCRIBE_TOP_P` (0.9), and `max(NOTE_TOKENS, 400 × pictures)` tokens. `question` names the
+pictures in order, `@image.12`, and asks for what is in each, in the note's words, and where
+it differs from what its prompt asked for; the answer is held to one note a picture by
+`note_schema`, and asked once more without the schema when the server refuses it, as the
+notes of your pictures are. Each note is kept under the output's record
+(`plus:<job>:<n>`, `save_note`), so §82's `entry_of` finds it by its number and the next
+message carries it. The log says counts and seconds, never a picture's number or words.
+
+Tests: `tests/test_plus_made_notes.py` (the switch and its route, which pictures, the
+question, the request and the notes kept, the next message carrying them, the retry without
+the schema, giving way, the read-ahead after it) and `tests/test_plus_made_notes_page.py`
+(the switch on the page).

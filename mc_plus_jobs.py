@@ -315,6 +315,42 @@ def call_of(job: dict) -> str:
     return str(job.get("id") or "")
 
 
+def newest_pictures(key, calls) -> list:
+    """For each of ``calls`` (call ids, :func:`call_of`), in order, the pictures the
+    newest finished run of it in ``key``'s thread made: ``[[(record, number)]]``, each
+    run's in the order made, its videos left out; ``[]`` for a call with no such run
+    (:mod:`mc_plus_made_notes`)."""
+    _load()
+    wanted = [str(call or "") for call in calls or ()]
+    places = set(wanted)
+    newest = {}
+    with _lock:
+        for job in _jobs.values():
+            if (job.get("character") or "", job.get("thread_id") or "") \
+                    != (key.character, key.thread_id):
+                continue
+            if job.get("state") != DONE:
+                continue
+            call = call_of(job)
+            if call not in places:
+                continue
+            made = []
+            for index, output in enumerate(job.get("outputs") or [], start=1):
+                if not isinstance(output, dict) or output.get("kind", "image") != "image":
+                    continue
+                try:
+                    number = int(output.get("number"))
+                except (TypeError, ValueError):
+                    continue
+                made.append((f"{OUTPUT_PREFIX}{job['id']}:{index}", number))
+            if not made:
+                continue
+            stamp = (float(job.get("finished") or 0.0), float(job.get("created") or 0.0))
+            if call not in newest or stamp > newest[call][0]:
+                newest[call] = (stamp, made)
+    return [list(newest[call][1]) if call in newest else [] for call in wanted]
+
+
 def get(job_id: str) -> dict | None:
     _load()
     with _lock:
@@ -3104,8 +3140,24 @@ def write_pending() -> bool:
             written[(key.character, key.thread_id)] = key
     for key in written.values():
         if not _results_to_come(key):
-            _read_ahead(key)
+            _after_results(key)
     return waited
+
+
+def _after_results(key) -> None:
+    """The last of a thread's results is in: with Settings' *Note what macros make* on,
+    the character notes what its last reply made first, in the background
+    (:mod:`mc_plus_made_notes`), and the thread is read ahead after it; off, it is read
+    ahead at once, as before."""
+    try:
+        import mc_plus_made_notes
+
+        if mc_plus_made_notes.start(key, then=lambda: _read_ahead(key)):
+            return
+    except Exception:
+        logger.debug("Model Chain: could not start noting what a reply's macros made",
+                     exc_info=True)
+    _read_ahead(key)
 
 
 def _results_to_come(key) -> bool:
