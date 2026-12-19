@@ -191,23 +191,35 @@ class TestThePromptItWasMadeFrom:
         assert last_message(plus).made_from is None
         assert has_picture(model.requests[-1]) and "was made by" not in model.last_user()
 
-    def test_every_later_prompt_says_the_same_of_it(self, plus, monkeypatch):
+    @pytest.mark.pictures_as_shipped
+    def test_a_later_prompt_has_it_by_its_number_and_in_play_whole(self, plus, monkeypatch):
+        # 2026-12-19: "I don't want every note from the conversation to be in the cache. I
+        # want the reference to the note ... the last attachments that I gave are always
+        # there in full": the message that named it is its number in a later prompt, and
+        # while it is your last attachment its prompt goes with the message being answered.
         model = Model(monkeypatch)
         _, number = made_picture(plus)
+        # The replies' requests: a picture's note is asked after each (its own fields).
+        def replies():
+            return [request for request in model.requests if not request.fields]
+
         send(plus, "first", "op-1", media={"kind": "image", "number": number})
-        first = model.requests[-1].messages
+        first = replies()[-1].messages
         send(plus, "and now?", "op-2")
-        later = model.requests[-1].messages
+        later = replies()[-1].messages
         sent = [item for item in first if item["role"] == "user"][-1]
-        again = [item for item in later if item["role"] == "user"][-2]
+        again, answered = [item for item in later if item["role"] == "user"][-2:]
 
         def words(message):
             content = message["content"]
             return content if isinstance(content, str) else "\n".join(
                 part.get("text", "") for part in content if part.get("type") == "text")
 
-        assert "from this prompt: " + PROMPT in words(again)
-        assert words(again) == words(sent), "the front of the prompt moved, and the cache with it"
+        assert "from this prompt: " + PROMPT in words(sent)
+        assert "from this prompt" not in words(again)
+        assert f"[@image.{number} was shown here]" in words(again)
+        assert "from this prompt: " + PROMPT in words(answered)
+        assert words(answered).endswith("and now?")
 
     def test_the_snapshot_draws_it_on_the_message(self, plus, monkeypatch):
         Model(monkeypatch)

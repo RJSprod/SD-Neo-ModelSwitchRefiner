@@ -293,9 +293,10 @@ class Model:
     """The language model: each reply's pieces in turn; a note asked of it, answered, and
     Conversation+'s check told there is nothing to make."""
 
-    def __init__(self, monkeypatch, *replies):
+    def __init__(self, monkeypatch, *replies, notes=None):
         self.asked = []
         self.replies = list(replies)
+        self.notes = list(notes or ())
         monkeypatch.setattr(sessions, "conversation", self.answer)
 
     def answer(self, request, cancel):
@@ -305,7 +306,8 @@ class Model:
         if name == "picture_notes":
             count = request.fields["response_format"]["json_schema"]["schema"][
                 "properties"]["notes"]["minItems"]
-            text = json.dumps({"notes": ["a red hat"] * count})
+            said = self.notes.pop(0) if self.notes else "a red hat"
+            text = json.dumps({"notes": [said] * count})
             return iter([sessions.Event(sessions.CHUNK, text), sessions.Event(sessions.DONE, text)])
         if request.fields:
             # Conversation+'s check: nothing to make.
@@ -346,14 +348,17 @@ class TestThroughTheService:
         monkeypatch.setattr(ops, "_publish", publish)
         model = Model(monkeypatch, ["I see it."], ["Fine."], ["Fine."],
                       ["Let me check. <no", 'tes of="@image.1"/> and then I made', " this up"],
-                      [" It had a red hat."])
+                      [" It had a red hat."], notes=["a red hat", "a blue boat"])
         send(conversation, "look", "l-1", attachment=png())
-        send(conversation, "nice", "l-2")
-        send(conversation, "and more", "l-3")
+        # Your last attachments are always in play (2026-12-19): another one puts @image.1
+        # out of it.
+        send(conversation, "and this", "l-2", attachment=png((20, 60, 220)))
+        send(conversation, "nice", "l-3")
         send(conversation, "what was in the first one?", "l-4")
 
         first, then = model.written()[-2:]
         assert "a red hat" not in json.dumps(first.messages), "@image.1 is not in play"
+        assert "a blue boat" in json.dumps(first.messages), "your last attachment is"
         assert then.prefilled and then.thinking == {}
         prefill = then.messages[-1]
         assert prefill["role"] == "assistant"

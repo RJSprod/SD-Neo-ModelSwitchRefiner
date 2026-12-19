@@ -5472,3 +5472,95 @@ Tests: `test_plus_forge.py`'s
 `test_at_the_snapshots_size_a_resize_of_another_shape_is_put_in_the_first_passs` and
 `test_at_the_snapshots_size_a_resize_in_its_shape_or_one_side_alone_is_left`; the test
 that held such a pair as it was at the snapshot's size became the first.
+
+## 88. The cache holds references; your last attachments always whole (2026-12-19)
+
+"I don't want every note from the conversation to be in the cache. I want the reference to
+the note, and only bring the note into the cache when I ask to look at a particular image or
+a last message or a last media ... We just have the references so that the LLM can fetch
+them when it needs it. This does not apply to my last message ... the last attachments that
+I gave are always there in full. But messages before that should just be the reference to
+its note."
+
+A sample thread printed as `ops._as_sent` builds it, for a reply and for the prompt the next
+message begins with (`spent`, what the read-ahead leaves in llama-server's cache), showed
+pictures as §82 left them -- a number each -- and three things still in the cache:
+
+1. **An earlier video** went as what the character wrote down about it, in its place, in
+   every later prompt (`mc_llm_media.as_sent`, docs/07 §68): up to `DESCRIBE_TOKENS` (2,048)
+   each, for every video of the thread.
+2. **The prompt a macro made a picture from**, which a message that named the picture keeps
+   (`Message.made_from`, §21), went with that message in every later
+   prompt: up to `MAX_PROMPT` (24,000 characters) each.
+3. **Your last attachments** left play once a message named something else (the default
+   is read only when nothing is named) or after `MAX_TALK` (2) replies that made nothing:
+   *nice, thanks* and one more exchange, and a video's or a picture's notes were gone from
+   the next message.
+
+### 88.1 What changed
+
+In a Conversation+ thread:
+
+- `mc_llm_media.as_sent` puts an earlier video in its place as its number alone,
+  `reference`: `[@video.2 was shown here]`. The video your last message carries is still
+  sent as itself, and one sent as its description (*watched before*) keeps it there.
+- Only the message being answered (`last_user`, none when `spent`) keeps its made prompts
+  in its place; an earlier message is its pictures' numbers.
+- `mc_llm_picture_notes.last_given` is **your last attachments**: the newest message of
+  yours, up to the one being answered, that carried a picture or a video. When it is not
+  the message being answered, its pictures are in play as `"last"` (`_playing`): after the
+  message's own, before what its words name and the last exchange's, within `MAX_IN_PLAY`.
+- `_videos_in_play` is the videos whose description goes with the message being answered:
+  those its words name, your last attachments' video, and the one in the message the last
+  reply answered -- never the message's own. Each goes as `mc_llm_media.video_note`:
+  `[What you saw of @video.2 (20 s, 0:00–0:20):` and the whole description, or *You kept no
+  description of @video.2*.
+- A picture in play brings the prompt a macro made it from (`_made_line`, from its job, or
+  `mc_llm_media.made_kept`, what the message that carried it kept when the job is gone),
+  but for the message's own, which has it in place, and the last reply's results, whose
+  call is in the prompt.
+- `<notes of="@video.N"/>` looks a video up as `@image.N` looks a picture up (`LOOKUP`,
+  `looked_up`), and `mc_plus.LOOKUP_LINE` tells the model so, and that your last
+  attachments, the made prompt and a video's description come while in play.
+
+So the prompt the next message begins with -- the cache -- holds a number for each picture
+and video and no note, description or made prompt; the prompt for a reply is that prompt
+up to the message being answered, which carries what is in play. Under *Every one* or *The
+last one* the pictures themselves still go, as the thread chose (docs/07 §58.1); what is in
+play is the same.
+
+### 88.2 What a copy keeps
+
+A copy as sent that loses its media -- an earlier video's message here, an earlier picture's
+in §82 -- no longer said what it had carried, and both `_playing` and `mc_plus_refer.read`
+are given the copies: a video was never in play past its own message, and *my last video*
+missed it in the reply's prompt (since §85). Such a copy now keeps the records
+(`mc_llm_media.keep_given`, `GIVEN`), and `records_given` -- a message's records, or what
+its copy kept -- is what `_pictures_of`, `last_given`, `_videos_in_play` and the resolver's
+`_words_of` read. `records_in`, what is sent and counted, is unchanged.
+
+### 88.3 A picture named again
+
+The same thread showed *the second to last image* naming `@image.2` when the thread had
+`@image.1` and `@image.2`: `@image.2` was made by a reply and then named in your next
+message, and the resolver counted it twice. `_resolve` now reads each picture once, at its
+newest place (`_once`), so *the last* is the one most lately seen and a picture shown again
+is not one more.
+
+### 88.4 What is left as it was
+
+LLM Studio's own threads: an earlier video is still its description in place, a made
+prompt goes with its message in every prompt, and a picture under *Only with its message*
+its note's first words (docs/07 §79). Changing a Conversation+ thread's system note
+(`LOOKUP_LINE`) and the form of its earlier messages reads each thread again once, at its
+next message.
+
+Tests: `tests/test_plus_last_attachments.py` (the cache holding references, your last
+attachments after any talk and beside named pictures, an earlier video as its number and
+whole when in play, its lookup, a made prompt once, copies keeping their records, a plain
+thread as it was); `test_plus_refer.py`'s
+`test_a_picture_named_again_is_one_picture_at_its_newest_place`; three translated:
+`test_plus_attach.py`'s *every later prompt says the same of it* became
+`test_a_later_prompt_has_it_by_its_number_and_in_play_whole`;
+`test_plus_notes_in_play.py`'s lookup test attaches a second picture, so that `@image.1` is
+out of play; `test_plus_refer.py`'s in-play order puts your last attachments first.

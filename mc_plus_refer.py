@@ -145,7 +145,7 @@ def _words_of(key, message) -> list:
     import mc_llm_media
 
     found = []
-    for record in mc_llm_media.records_in(message):
+    for record in mc_llm_media.records_given(message):
         video = mc_llm_media.record_is_video(record)
         try:
             number = mc_llm_media.number_of(key, record, video)
@@ -316,6 +316,13 @@ def _pick(items: list, positions: list) -> list:
     return picked
 
 
+def _once(words) -> list:
+    """``words`` in order, each once at its newest place: a picture named again in a later
+    message is not one more picture, and *the last* is the one most lately seen."""
+    words = list(words)
+    return [word for index, word in enumerate(words) if word not in words[index + 1:]]
+
+
 def _matching(words: list, kind: str) -> list:
     return [word for word, found in words if kind == MEDIA or found == kind]
 
@@ -334,14 +341,14 @@ def _resolve(thread: _Thread, going: int, positions: list, kind: str, owner: str
     if plural and all(how in ("last", "first") and n == 1 for how, n in positions):
         positions = [("set", 0)]
     if all(how in ("last", "last_n") for how, _ in positions):
-        items = [word for index in indexes for word in _matching(thread.words(index), kind)]
+        items = _once(word for index in indexes for word in _matching(thread.words(index), kind))
         return _pick(items, positions)
     newest = next((index for index in reversed(indexes)
                    if _matching(thread.words(index), kind)), None)
     if newest is None:
         return []
     newest_items = _matching(thread.words(newest), kind)
-    every = [word for index in indexes for word in _matching(thread.words(index), kind)]
+    every = _once(word for index in indexes for word in _matching(thread.words(index), kind))
     picked = []
     for how, n in positions:
         # *last* through the conversation; every other inside the newest message.
