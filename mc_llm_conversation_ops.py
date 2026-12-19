@@ -701,27 +701,33 @@ def context_reading(key: Key) -> dict | None:
     reading = dict(found)
     reading["compacting"] = _compaction_progress(key)
     reading["updating"] = bool(_cache_pending(key))
-    reading["pictures"] = _pictures_view(history, window, every)
+    reading["pictures"] = _pictures_view(history, window, every, key)
     return reading
 
 
-def _pictures_view(history, window, every: bool) -> dict:
+def _pictures_view(history, window, every: bool, key: Key | None = None) -> dict:
     """Which of the thread's pictures its next request carries, as a page shows
     them: ``in_view``, the messages whose pictures go with your next message
-    (the composer's chip); ``choice``, ``last`` or ``every``, and whether the
-    thread ``chosen`` it or follows Setup's ``default``; ``out_of_view``, how
-    many pictures before ``sight`` were put out of view."""
-    import mc_llm_vision
+    (the composer's chip) -- none under *Only with its message*, where no earlier
+    picture goes again; ``choice``, ``message``, ``last`` or ``every``, and whether
+    the thread ``chosen`` it or follows Setup's ``default``; ``out_of_view``, how
+    many pictures before ``sight`` were put out of view; ``plus``, a Conversation+
+    thread, whose choice is always ``message`` (:func:`_picture_mode`) and cannot
+    be changed."""
     import mc_llm_window
 
     sight = min(max(int(window.sight or 0), 0), len(history))
-    return {"choice": mc_llm_window.mode(window),
-            "chosen": window.pictures in mc_llm_window.PICTURE_CHOICES,
+    plus = key is not None and _plus_key(key)
+    choice = mc_llm_window.ONCE if plus else mc_llm_window.mode(window)
+    return {"choice": choice,
+            "chosen": plus or window.pictures in mc_llm_window.PICTURE_CHOICES,
             "default": mc_llm_window.default_mode(),
-            "in_view": mc_llm_window.in_view(history, window, every),
+            "in_view": ([] if choice == mc_llm_window.ONCE
+                        else mc_llm_window.in_view(history, window, every)),
             "out_of_view": sum(1 for message in history[:sight]
                                if mc_llm_window.pictured(message) and not _is_video(message)),
-            "sight": sight}
+            "sight": sight,
+            "plus": plus}
 
 
 def _thinking_memo(key: Key) -> str:
@@ -836,8 +842,7 @@ def prompt_parts(key: Key) -> dict | None:
     answer.update({"used": int(reading["used"]), "limit": int(reading["limit"]),
                    "exact": bool(reading["exact"]), "sent": int(reading["sent"]),
                    "messages": int(reading["messages"]),
-                   "pictures": mc_llm_window.mode(
-                       mc_llm_window.for_thread(key.character, key.thread_id))})
+                   "pictures": _picture_mode(key)})
     return answer
 
 
@@ -1924,6 +1929,9 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
     # A message naming one of your macros, or sent from Conversation+'s room, makes
     # its thread Conversation+ before its system prompt is built (mc_plus.adopt).
     _plus_adopt(envelope, key, history)
+    # Read again now that the thread may be Conversation+: there no earlier
+    # picture goes again, whatever its choice (_picture_mode).
+    every = _every_picture(key)
     # The window the thread keeps (mc_llm_window), counted in the model's own
     # tokens: it starts where it started last time, so the prompt begins the
     # way the cached one did, and moves only when it no longer fits.
@@ -3505,7 +3513,7 @@ def _pictures_to_note(operation: Operation, plan: dict) -> list:
     if request is None or not getattr(request, "needs_vision", False):
         return []
     key = operation.key
-    if not mc_llm_window.sees_once(mc_llm_window.for_thread(key.character, key.thread_id)):
+    if _picture_mode(key) != mc_llm_window.ONCE:
         return []
     history = list(plan.get("history") or [])
     index = mc_llm_media.last_user(history)
@@ -4736,8 +4744,7 @@ def _as_sent(key: Key, history, spent: bool = False, draws=None):
 
         # Under *Only with its message* (2026-12-15) each earlier picture as its note,
         # and in every thread what @deepvision found, where it was found.
-        once = mc_llm_window.sees_once(
-            mc_llm_window.for_thread(key.character, key.thread_id))
+        once = _picture_mode(key) == mc_llm_window.ONCE
         return mc_llm_picture_notes.as_sent(key, history, spent=spent, once=once)
     except Exception:
         logger.debug("Model Chain: could not put a picture's note in its place",
@@ -4763,19 +4770,47 @@ def _is_video(message) -> bool:
 def _every_picture(key=None) -> bool:
     """Whether the thread's requests carry every picture or the newest: its own
     choice, else Setup's *Show the model every picture* -- read at the moment of
-    the reply (mc_llm_window.sees_every)."""
+    the reply (mc_llm_window.sees_every). Never in a Conversation+ thread
+    (:func:`_picture_mode`)."""
     import mc_llm_window
 
     if key is not None and getattr(key, "valid", True):
         try:
-            return mc_llm_window.sees_every(mc_llm_window.for_thread(key.character,
-                                                                     key.thread_id))
+            return _picture_mode(key) == mc_llm_window.EVERY
         except Exception:
             logger.debug("Model Chain: could not read which pictures a thread shows",
                          exc_info=True)
     import mc_llm_vision
 
     return mc_llm_vision.every_picture()
+
+
+def _picture_mode(key: Key, window=None) -> str:
+    """How the thread's requests carry its pictures (mc_llm_window.PICTURE_CHOICES):
+    its own choice, else Setup's default -- and in a Conversation+ thread always
+    *Only with its message*, whatever either says (2026-12-19: "I need to override the
+    everything or last setting"). There an earlier picture or video is its number, and
+    what the model needs of one -- your last attachments, what the last reply answered
+    and made, what your words name, a lookup -- comes as notes in play
+    (mc_llm_picture_notes.as_sent); a raw picture sent again would only fill the cache.
+    ``window``: the thread's, when the caller holds it."""
+    import mc_llm_window
+
+    if _plus_key(key):
+        return mc_llm_window.ONCE
+    if window is None:
+        window = mc_llm_window.for_thread(key.character, key.thread_id)
+    return mc_llm_window.mode(window)
+
+
+def _plus_key(key) -> bool:
+    """Whether ``key`` names a Conversation+ thread (mc_plus.is_plus); never raises."""
+    try:
+        import mc_plus
+
+        return mc_plus.is_plus(key)
+    except Exception:
+        return False
 
 
 def _spoken_tail(whole: str, opening: str) -> str:

@@ -5525,9 +5525,8 @@ In a Conversation+ thread:
 
 So the prompt the next message begins with -- the cache -- holds a number for each picture
 and video and no note, description or made prompt; the prompt for a reply is that prompt
-up to the message being answered, which carries what is in play. Under *Every one* or *The
-last one* the pictures themselves still go, as the thread chose (docs/07 §58.1); what is in
-play is the same.
+up to the message being answered, which carries what is in play. (Under *Every one* or *The
+last one* the pictures themselves still went, as the thread chose; §88.5 ends that.)
 
 ### 88.2 What a copy keeps
 
@@ -5554,6 +5553,53 @@ prompt goes with its message in every prompt, and a picture under *Only with its
 its note's first words (docs/07 §79). Changing a Conversation+ thread's system note
 (`LOOKUP_LINE`) and the form of its earlier messages reads each thread again once, at its
 next message.
+
+### 88.5 No *Every one* or *The last one* in Conversation+
+
+"yes PR and merge. but earlier videos should just be a reference. I need to override the
+everything or last setting. Does that suddenly even make sense anymore? knowing what I
+need..."
+
+It does not. Videos were already references in every way of showing pictures (§88.1;
+docs/07 §68 took them out of the choice). But under *Every one* each earlier picture still
+went again as itself in every prompt, and under *The last one* the newest did, beside its
+number and the notes in play: pictures the model had notes of, in the cache, at a still's
+price each. And under either the notes were never written (`_pictures_to_note` asked only
+under *Only with its message*), so a picture out of play had nothing for a lookup to find.
+
+`mc_llm_conversation_ops._picture_mode(key)` is the one reading of a thread's way of
+showing pictures: `ONCE` for a Conversation+ thread (`mc_plus.is_plus`), else the thread's
+choice or Setup's default (`mc_llm_window.mode`). `_every_picture`, the note writing
+(`_pictures_to_note`), `_as_sent`'s `once`, the token parts' `pictures` and the reading's
+`pictures` (`_pictures_view`) read it; the send reads `every` again after `_plus_adopt`, so
+a message that turns its thread on is sent as Conversation+. `mc_llm_picture_notes.as_sent`
+takes `once` as on in a Conversation+ thread whatever a caller passes. The thread's stored
+choice is kept and read again if Conversation+ is turned off.
+
+On the page: the reading's `pictures` has `plus`, its `choice` is `message` and its
+`in_view` empty -- under *Only with its message* in any thread, since no earlier picture
+goes again, where it had said the newest did. LLM Studio's Conversation pop-up draws the
+choice not interactive with `mc_llm_chat_panel.PLUS_PICTURES` under it; the panel's ⋯ →
+Pictures draws the three choices disabled, the one in force ticked, and the same sentence
+(`PLUS_PICTURES` in `forge_assistant.js`); the composer's line is not drawn. `SET_PICTURES`
+refuses `last` or `every` for a Conversation+ thread in a sentence; `message` and the
+out-of-view `sight` are taken.
+
+LLM Studio's own threads keep the three choices: they have no `<notes of=...>` lookup and
+no notes in play, so *Every one* is still the way a plain thread keeps every picture before
+the model.
+
+Tests: `tests/test_plus_pictures_choice.py` (*Every one*, *The last one* and Setup's switch
+sending no earlier picture in a Conversation+ thread, its notes written, the reading and the
+pop-up's card fixed, the service refusing; a plain thread keeping *Every one*);
+`test_assistant_pictures_js.py`'s
+`test_in_a_conversation_plus_thread_the_choice_is_shown_fixed_and_says_why`. Translated:
+`test_plus_notes_in_play.py`'s *under every picture* test (an earlier picture is its number
+there too); `test_plus_attached.py`'s *the next reply reads a line in its place* (the attached
+picture is its number in the next reply, not sent again); `test_plus_conversation.Model` keeps the note question apart, in `notes`, as it
+keeps the check, so `requests` are still the replies.
+
+### 88.6 Tests of §88.1--88.4
 
 Tests: `tests/test_plus_last_attachments.py` (the cache holding references, your last
 attachments after any talk and beside named pictures, an earlier video as its number and

@@ -398,8 +398,11 @@ class TestInTheConversation:
             part.get("text", "") for part in earlier["content"] if part.get("type") == "text")
         assert "[object photo.png: the picture " in text
         assert "Its prompt as typed" not in text
-        # Its settings are read once; the picture itself is the thread's, as any is.
-        assert pictures_in(model.requests[-1]) == 1
+        # Its settings are read once; the picture itself is its number from then on, as
+        # every earlier picture of a Conversation+ thread is, whatever the thread's choice
+        # (docs/28 §88.5).
+        assert "was shown here]" in text
+        assert pictures_in(model.requests[-1]) == 0
 
     @pytest.mark.parametrize("text, attachment, said", [
         ("@object.info.attach.nowhere.png", b"", 'Nothing named "nowhere.png" is attached in this '

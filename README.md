@@ -3842,7 +3842,9 @@ are kept per picture and character (`<LLM data root>/picture-notes/`), grow with
 `@deepvision` finds, never written over, and are read, edited, cut and deleted from
 **Picture notes…** at the foot of the `@image` list or **Picture notes** in the Conversation
 menu's More. *The last one* and *Every one* are as they were; Setup's *Show the model every
-picture* on still makes Every one the default.
+picture* on still makes Every one the default -- in LLM Studio's own threads: a Conversation+
+thread is always *Only with its message* (below). Under *Only with its message* the
+composer says no earlier picture is included, since none is.
 
 **Notes only while their picture is in play** (2026-12-19: "Notes for every image in my
 thread is not needed! Just the notes for images i attach or reference"; "i want the LLM last
@@ -3874,9 +3876,21 @@ writes `<notes of="@image.7"/>` in its reply where it needs them, `<notes of="@v
 for a video (the thread's system note says how): the reply stops there, the notes are put
 after the tag on its wire (*Reading its notes of @image.7…*), and it goes on from there,
 four times a reply at most. You never see
-the tag or the notes, and the reply is kept without them. In every way of showing pictures
-a finding goes only with its picture in play. LLM Studio's own threads are as they were
-([docs/28 §82](docs/28-conversation-plus.md), §88).
+the tag or the notes, and the reply is kept without them. LLM Studio's own threads are as
+they were ([docs/28 §82](docs/28-conversation-plus.md), §88).
+
+**Conversation+ shows a picture only with its message** (2026-12-19: "earlier videos should
+just be a reference. I need to override the everything or last setting. Does that suddenly
+even make sense anymore?"). *Pictures the model sees* is fixed at *Only with its message* in
+a Conversation+ thread, whatever the thread chose before or Setup's *Show the model every
+picture* says: the reply to your message sees its pictures, the character notes them after
+it, and from then on each picture and video is its number, what is in play coming as notes.
+*The last one* and *Every one* would only send pictures the model already has notes of, and
+fill the cache with them. The Conversation pop-up and the panel's ⋯ → Pictures show the
+choice ticked and fixed, with a sentence saying why; the composer's *Last picture included*
+is not shown, and the service keeps no other choice for such a thread. LLM Studio's own
+threads keep all three choices: they have no lookup, so *Every one* is still how a plain
+thread keeps every picture before the model ([docs/28 §88.5](docs/28-conversation-plus.md)).
 
 **Note what macros make** (2026-12-19: "yes build it behind the switch, default off"). A
 switch in Conversation+'s **⚙** Settings, for every Conversation+ thread, **off** until you

@@ -11798,6 +11798,14 @@
     font-weight: 600;
 }
 
+/* A choice shown and fixed: Pictures › in a Conversation+ thread, which shows a
+   picture only with its message whatever a thread chose. The one in force keeps
+   its tick. */
+.forge-assistant-menu-item:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
 .forge-assistant-pending {
     opacity: 0.6;
 }

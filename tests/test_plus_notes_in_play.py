@@ -211,13 +211,16 @@ class TestFindings:
         assert "pose of one person" not in words(sent)
 
     def test_under_every_picture_they_still_go_only_in_play(self, store):
+        """And the picture is its number there too: a Conversation+ thread shows a
+        picture only with its message, whatever its choice (2026-12-19)."""
         found = key()
         history = thread(found)
         notes.add_finding("Ada/a.jpg", "Ada", "gold band with stars", word="@image.1",
                           reply=mc_plus.digest(history[1].text))
         sent = notes.as_sent(found, history, once=False)
 
-        assert sent[0] is history[0]
+        assert sent[0].text.startswith("[@image.1 was shown here]")
+        assert not sent[0].image_path
         assert "gold band with stars" not in words(sent)
 
 

@@ -950,9 +950,9 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
     (:func:`reference_line`), nothing is put where it was found, and the message being
     answered carries the notes and findings of the pictures in play (:func:`in_play`),
     what was written down about the videos in play and the prompt a macro made each from
-    (:func:`_with_in_play`), in every way of showing pictures. So the prompt the next
-    message begins with -- the cache -- holds a number for each picture and video, and
-    no note."""
+    (:func:`_with_in_play`). It shows a picture only with its message whatever ``once``
+    says (2026-12-19), so no earlier picture goes again. So the prompt the next message
+    begins with -- the cache -- holds a number for each picture and video, and no note."""
     import mc_llm_media
 
     history = list(history or ())
@@ -962,6 +962,9 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
     going = None if spent else mc_llm_media.last_user(history)
     shown = list(history)
     plus = _is_plus(key)
+    # A Conversation+ thread shows a picture only with its message, whatever its choice
+    # (mc_llm_conversation_ops._picture_mode).
+    once = once or plus
     if once:
         for index, message in enumerate(history):
             if index == going or getattr(message, "role", "") != "user":
