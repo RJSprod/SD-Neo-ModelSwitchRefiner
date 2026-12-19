@@ -495,10 +495,36 @@ class TestPrepared:
             assert abs(wide / tall - 1344 / 768) < 0.02
             assert abs(wide * tall - 1248 * 1824) / (1248 * 1824) < 0.03
 
-    def test_hires_is_left_alone_at_the_snapshots_size_by_its_scale_or_off(self, host, monkeypatch):
+    def test_at_the_snapshots_size_a_resize_of_another_shape_is_put_in_the_first_passs(
+            self, host, monkeypatch, caplog):
+        """2026-12-19: a macro of 448x576 with Hires fix to 832x1024 -- 1.86 times across and
+        1.78 down -- stretched every picture 4.5% wider ("only increase the scale of the
+        image proportionally"): the first pass's shape at the same area."""
+        frozen, at = self.hires(monkeypatch, 448, 576, 832, 1024)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 448, "height": 576},
+                                  loras=[])
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (816, 1048)
+        assert ("Hires fix's resize moved from 832x1024 to 816x1048, the shape of the first pass at "
+                "448x576, so Forge does not stretch the picture") in caplog.text
+        assert forge.shape_words("txt2img", args) == "first pass 448x576, Hires fix to 816x1048"
+        # The snapshot's own size, the run given none.
+        args = forge.prepared("txt2img", frozen, prompt="x", size=None, loras=[])
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (816, 1048)
         frozen, at = self.hires(monkeypatch, 832, 1216, 1024, 1024)
         args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 832, "height": 1216}, loras=[])
-        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (1024, 1024)
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (848, 1240)
+
+    def test_at_the_snapshots_size_a_resize_in_its_shape_or_one_side_alone_is_left(self, host,
+                                                                                   monkeypatch):
+        for first, resize in (((832, 1216), (1248, 1824)), ((1024, 1536), (1864, 2792)),
+                              ((448, 576), (832, 0)), ((448, 576), (0, 1024))):
+            frozen, at = self.hires(monkeypatch, *first, *resize)
+            args = forge.prepared("txt2img", frozen, prompt="x", size=dict(zip(("width", "height"), first)),
+                                  loras=[])
+            assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == resize
+
+    def test_hires_is_left_alone_by_its_scale_or_off(self, host, monkeypatch):
         frozen, at = self.hires(monkeypatch, 832, 1216, 0, 0)
         args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
         assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (0, 0)
@@ -727,6 +753,33 @@ class TestTheLiterals:
                               loras=[{"name": "Fur", "weight": 0.75}],
                               literals={"positive": "ohwx woman", "negative": "__outfits__"})
         assert args[place(TXT2IMG_NAMES, "prompt")] == "ohwx woman a grey cat __outfits__\n<lora:Fur:0.75>"
+
+    def test_capital_and_and_or_go_to_forge_in_lower_case_in_the_prompt_and_both_boxes(
+            self, host, monkeypatch, caplog):
+        """Forge reads a capital AND as one prompt ending and another starting
+        (mc_prompt_capitals): a run's words and both Literal boxes reach it in lower case,
+        an extra network's tag as written, and the log says how many, never the words."""
+        caplog.set_level(logging.INFO, logger="model_chain")
+        frozen = creative_frozen(monkeypatch, "the page's own", "the page's after")
+        args = forge.prepared("txt2img", frozen, prompt='{"description": "a cat AND a dog OR two"}',
+                              size=None, loras=[{"name": "AND", "weight": 1}],
+                              literals={"positive": "ohwx AND", "negative": "film OR grain"})
+        positive, negative = self.boxes()
+        assert args[place(TXT2IMG_NAMES, "prompt")] == '{"description": "a cat and a dog or two"}\n<lora:AND:1>'
+        assert (args[positive], args[negative]) == ("ohwx and", "film or grain")
+        said = [record.getMessage() for record in caplog.records if "capital AND" in record.getMessage()]
+        assert len(said) == 1 and said[0].endswith(
+            "Conversation+: 4 capital AND or OR in a run's prompt were written in lower case, so Forge "
+            "reads it as one prompt")
+        assert "cat" not in said[0] and "ohwx" not in said[0]
+        # What the boxes held at the snapshot, for a macro without literals of its own.
+        frozen = creative_frozen(monkeypatch, "kept AND", "after OR")
+        args = forge.prepared("txt2img", frozen, prompt="x", size=None, loras=[])
+        assert (args[positive], args[negative]) == ("kept and", "after or")
+        # Without the boxes, round the prompt.
+        args = forge.prepared("txt2img", creative_frozen(monkeypatch, literals=False), prompt="a AND b",
+                              size=None, loras=[], literals={"positive": "OR", "negative": ""})
+        assert args[place(TXT2IMG_NAMES, "prompt")] == "or a and b"
 
     def test_on_img2img_round_the_prompt(self, host, monkeypatch):
         frozen = TestPrepared().frozen(monkeypatch, "img2img")

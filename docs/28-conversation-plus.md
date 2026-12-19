@@ -5413,3 +5413,62 @@ none in the read-ahead or a plain thread; the calls one each; the jobs' fallback
 `_your_pictures`; `decide`; the log). `tests/test_plus_notes_in_play.py` and
 `tests/test_plus_made_notes.py` now read the offered line before the notes of a message that
 names nothing.
+
+## 86. A capital AND or OR, in lower case before the generator reads it (2026-12-19)
+
+"the word AND appears ... we need to explicitly ensure that the model does not use
+capital AND or capital OR, because they mean different things that will break the image.
+And that's for every image and media we create"; "I think this can be done
+deterministically, not by the LLM. like a simple filter on the prompt before it gets sent
+to the generator."
+
+Four runs of one layout macro, the same Hires fix (448x576 to 832x1024) on every one: the
+two that came out off colour and burnt, at 32 and 52 s against 17, were the two whose
+prompt Forge read as several -- 72 and 1,532 tokens, then five of 35 to 705 -- at a batch
+of one. Forge splits a positive prompt on a capital `AND` (`prompt_parser.re_AND`),
+encodes each piece as a prompt and blends their predictions; the batch padding
+(`mc_prompt_padding`) filled each short piece with copies of its last token. The
+padding is not changed, at the user's word: with no `AND`, a batch of one has one prompt.
+
+`mc_prompt_capitals.lowered_count(text)` writes `AND` and `OR` in lower case where each is
+a word of its own in capitals, as `re_AND` finds `AND` (`WORDS`), leaving what is inside
+`<...>` and a `__wildcard__`'s name as written (`KEPT`), and counts them. It runs where a
+prompt is handed to a generator, on all of it: `mc_plus_forge.prepared` (the words, both
+Literal boxes, or the literals round the words where there are no boxes, and the boxes as
+the snapshot held them), `mc_plus_jobs._run_wangp` (the words and the roll's lines), and
+Creative Mode's written prompt (`_lowered` in `scripts/model_chain_krea_creative.py`: the
+first batch's, what Stage 2 inherits, and each later batch's, matched against the first
+in its lowered form). The log says the count alone. A prompt typed in Forge and generated
+there is not touched. The model is told nothing: the filter is the rule.
+
+Tests: `tests/test_prompt_capitals.py`; `test_plus_forge.py`'s
+`test_capital_and_and_or_go_to_forge_in_lower_case_in_the_prompt_and_both_boxes`,
+`test_plus_jobs.py`'s `test_wangp_is_handed_capital_and_and_or_in_lower_case`,
+`test_krea_creative.py`'s `test_the_expansions_capital_and_and_or_reach_forge_in_lower_case`.
+
+## 87. Hires fix in the first pass's shape at the macro's own size (2026-12-19)
+
+The same four runs (§86): every run of that layout macro, good or burnt, made a first pass
+at 448x576 and Hires fix to 832x1024 -- *another shape, which Forge squeezes the picture
+into*, the log said 34 times. Hires fix's *Resize width to* and *height to*, both set, are
+Forge Neo's exact hires size, with no crop (CLAUDE.md, *Forge Neo upscales to both Resize
+sides with no crop*), and 832x1024 is 1.86 times 448 across and 1.78 times 576 down: every
+picture was drawn at 448x576's shape and made 4.5% wider. "only increase the scale of the
+image proportionally".
+
+`mc_plus_forge.hires_for` carried a set pair to the run's shape only at another size
+(§49, round 126). Now also at the snapshot's own size -- `prepared` asks with the run's
+size, or the snapshot's when the run is given none -- a pair of another shape is moved to
+the first pass's shape at the area it reached: 816x1048 for that macro, on the grid of 8
+the other carry uses. Left as they are: one side set alone (Forge follows it in the first
+pass's shape), a pair already in that shape as near as the grid lets it be, Hires fix by
+its scale, and Hires fix off. The log says it: *Hires fix's resize moved from 832x1024 to
+816x1048, the shape of the first pass at 448x576, so Forge does not stretch the picture*,
+and the run's line then says *first pass 448x576, Hires fix to 816x1048*. The macro's
+snapshot is not changed: the move is made for every run. Hires fix's CFG is the snapshot's
+*Hires CFG Scale*, as before; this changes only its size.
+
+Tests: `test_plus_forge.py`'s
+`test_at_the_snapshots_size_a_resize_of_another_shape_is_put_in_the_first_passs` and
+`test_at_the_snapshots_size_a_resize_in_its_shape_or_one_side_alone_is_left`; the test
+that held such a pair as it was at the snapshot's size became the first.

@@ -856,6 +856,16 @@ class TestAWanGPJob:
                                     "type": "mp4", "seed": done["seed"]}]
         assert mc_plus.state(key)["videos"] == {"plus:" + found["id"] + ":1": 1}
 
+    def test_wangp_is_handed_capital_and_and_or_in_lower_case(self, key, monkeypatch):
+        """mc_prompt_capitals, for a video as for a picture: "that's for every image and
+        media we create" (2026-12-19)."""
+        mini = Mini(monkeypatch, ["done"], [])
+        macro("ltx.cat", target="wangp", family="ltx23", kind="video")
+        made(key, [call("ltx.cat", "a cat walks AND runs OR jumps")], named=["ltx.cat"])
+        jobs._work(jobs._next("wangp"))
+        (sent,) = mini.submitted
+        assert sent["prompt"] == "a cat walks and runs or jumps"
+
     def test_a_picture_wangp_made_is_kept_as_a_picture_of_the_conversation(self, key, monkeypatch,
                                                                          tmp_path):
         frame = picture(tmp_path, "frame.png", (40, 30))
