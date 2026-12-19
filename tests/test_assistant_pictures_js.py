@@ -190,6 +190,28 @@ class TestTheSubmenu:
         assert not any(label.startswith("Stop showing") for label in found)
         assert not any(label.startswith("Show again") for label in found)
 
+    def test_in_a_conversation_plus_thread_the_choice_is_shown_fixed_and_says_why(self):
+        """2026-12-19: Conversation+ shows a picture only with its message, whatever a
+        thread chose; the choice is there, ticked, and nothing is sent on a press."""
+        found = scene("""
+            shell.showMenu("pictures");
+            const rows = menu.querySelectorAll();
+            press(rows[2]);
+            await settle();
+            console.log(JSON.stringify({listed: labels(), sent,
+                checked: rows.map((row) => [row.textContent, row.getAttribute("aria-checked"),
+                                            row.disabled === true,
+                                            row.getAttribute("aria-disabled")])}));
+        """, pictures=dict(LAST, choice="message", chosen=True, in_view=[], plus=True))
+
+        assert found["checked"] == [["Only with its message", "true", True, "true"],
+                                    ["The last one", "false", True, "true"],
+                                    ["Every one", "false", True, "true"]]
+        assert found["sent"] == []
+        assert any(label.startswith("Conversation+ shows the model a picture only with its "
+                                    "message") for label in found["listed"])
+        assert not any("default" in label for label in found["listed"])
+
     def test_a_refusal_is_said(self):
         found = scene("""
             answer = {ok: false, error: {message: "pictures must be last or every."}};

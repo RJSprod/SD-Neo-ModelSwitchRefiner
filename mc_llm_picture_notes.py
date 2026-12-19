@@ -556,10 +556,13 @@ def _copy_with(message, text: str, keep_pictures: bool):
     """A copy of ``message`` with ``text``, and without its pictures unless kept."""
     import copy
 
+    import mc_llm_media
+
     made = copy.copy(message)
     made.versions = list(getattr(message, "versions", None) or [""])
     made.text = text
     if not keep_pictures:
+        mc_llm_media.keep_given(made, message)
         made.image_path = ""
         made.image = ""
         made.image_name = ""
@@ -643,8 +646,9 @@ def thread_findings(entry: dict | None, replies: set, spatial_on=None) -> list:
 
 
 MAX_IN_PLAY = 16
-"""The most pictures whose notes go with one message: the message's own always, then
-the last exchange's, newest last. Any other is a lookup away (:data:`LOOKUP`)."""
+"""The most pictures whose notes go with one message: the message's own always, then your
+last attachments, then those its words name, then the last exchange's. Any other is a
+lookup away (:data:`LOOKUP`)."""
 
 MAX_MADE_READ = 48
 """The most numbers of a reply's result lines read for the pictures it made: a batch of a
@@ -678,7 +682,7 @@ def _pictures_of(key, message) -> list:
     import mc_llm_media
 
     found = []
-    for record in mc_llm_media.records_in(message):
+    for record in mc_llm_media.records_given(message):
         if mc_llm_media.record_is_video(record):
             continue
         try:
@@ -706,11 +710,13 @@ def _made_by(key, message) -> list:
 def in_play(key, history, going) -> list:
     """``[(word, records)]``: the pictures whose notes go with the message at ``going``
     (2026-12-19: "I want the LLM last reply and its image notes to be in cache, but no
-    earlier"): the last exchange's -- those of the message the last reply answered, then
-    those the reply made -- then those the message's words name (:mod:`mc_plus_refer`:
-    *my last image*, *2 messages ago*, and when it names none what it may work from),
-    then the message's own, each once; at most :data:`MAX_IN_PLAY`, the message's own
-    always among them, and those its words name before the last exchange's."""
+    earlier"; then "the last attachments that I gave are always there in full"): your last
+    attachments when the message carries none (:func:`last_given`), the last exchange's --
+    those of the message the last reply answered, then those the reply made -- then those
+    the message's words name (:mod:`mc_plus_refer`: *my last image*, *2 messages ago*, and
+    when it names none what it may work from), then the message's own, each once; at most
+    :data:`MAX_IN_PLAY`, the message's own always among them, then your last attachments,
+    and those its words name before the last exchange's."""
     return [(word, records) for word, records, _ in _playing(key, history, going)]
 
 
@@ -727,16 +733,39 @@ def _referred(key, history, going) -> dict:
         return {}
 
 
+def last_given(history, going) -> int | None:
+    """The message of your last attachments: the newest message of yours, up to and
+    including the one at ``going``, that carried a picture or a video -- or ``None``
+    (2026-12-19: "the last attachments that I gave are always there in full. But messages
+    before that should just be the reference to its note")."""
+    import mc_llm_media
+
+    history = list(history or ())
+    if going is None or not 0 <= going < len(history):
+        return None
+    for index in range(going, -1, -1):
+        if getattr(history[index], "role", "") == "user" and mc_llm_media.records_given(history[index]):
+            return index
+    return None
+
+
 def _playing(key, history, going, referred=None) -> list:
     """``[(word, records, source)]`` for :func:`in_play`: ``source`` is ``"own"``,
-    ``"named"`` (by the message's words), ``"asked"`` (the message the last reply answered)
-    or ``"made"`` (by the last reply)."""
+    ``"last"`` (your last attachments, when the message carries none: :func:`last_given`),
+    ``"named"`` (by the message's words), ``"asked"`` (the message the last reply
+    answered) or ``"made"`` (by the last reply). The message's own always, then your last
+    attachments, then what its words name, then the last exchange's, as room allows."""
     import mc_llm_media
 
     history = list(history or ())
     if going is None or not 0 <= going < len(history):
         return []
     own = [(word, records, "own") for word, records in _pictures_of(key, history[going])]
+    given = last_given(history, going)
+    last = []
+    if given is not None and given != going:
+        last = [(word, records, "last") for word, records in _pictures_of(key, history[given])
+                if word not in {each for each, _, _ in own}]
     reply = next((index for index in range(going - 1, -1, -1)
                   if getattr(history[index], "role", "") == "assistant"), None)
     before = []
@@ -748,7 +777,9 @@ def _playing(key, history, going, referred=None) -> list:
         before += [(word, records, "made") for word, records in _made_by(key, history[reply])]
     if referred is None:
         referred = _referred(key, history, going)
-    taken = {word for word, _, _ in own}
+    room = max(MAX_IN_PLAY - len(own), 0)
+    last = last[:room]
+    taken = {word for word, _, _ in own + last}
     named = []
     try:
         import mc_plus_refer
@@ -775,10 +806,10 @@ def _playing(key, history, going, referred=None) -> list:
         if word not in taken:
             taken.add(word)
             earlier.append((word, records, source))
-    room = max(MAX_IN_PLAY - len(own), 0)
+    room -= len(last)
     named = named[:room]
     room -= len(named)
-    return (earlier[-room:] if room else []) + named + own
+    return last + (earlier[-room:] if room else []) + named + own
 
 
 def entry_of(records, character: str) -> dict | None:
@@ -826,9 +857,10 @@ def lines_for(word: str, entry: dict | None, replies: set, spatial_on=None) -> l
     return lines
 
 
-LOOKUP = re.compile(r"<notes[ \t]{1,3}of[ \t]{0,3}=[ \t]{0,3}[\"'‘’“”]?[ \t]{0,3}(@image\.(\d{1,5}))"
+LOOKUP = re.compile(r"<notes[ \t]{1,3}of[ \t]{0,3}=[ \t]{0,3}[\"'‘’“”]?[ \t]{0,3}(@(?:image|video)\.(\d{1,5}))"
                     r"[ \t]{0,3}[\"'‘’“”]?[ \t]{0,3}/?[ \t]{0,3}>", re.IGNORECASE)
-"""A reply's lookup of a picture's notes: ``<notes of="@image.7"/>``. On one line, and
+"""A reply's lookup of a picture's notes, ``<notes of="@image.7"/>``, or of what was
+written down about a video, ``<notes of="@video.2"/>`` (2026-12-19). On one line, and
 short: what is held back while it may still become one (:data:`LOOKUP_STARTED`) always
 covers it, so the text a page is given only ever grows."""
 
@@ -847,9 +879,18 @@ back from the page until it is one or is not."""
 
 def looked_up(key, history, word: str, character: str) -> str:
     """What a reply's lookup of ``word`` (``@image.7``) puts after its tag: the picture's
-    whole note and what this thread found in it, or a line saying there is none."""
+    whole note and what this thread found in it, or a line saying there is none; for a
+    video (``@video.2``) what was written down about it."""
     import mc_llm_media
 
+    video = re.fullmatch(r"@video\.(\d{1,5})", str(word or "").strip(), re.IGNORECASE)
+    if video:
+        word = f"@video.{int(video.group(1))}"
+        try:
+            found = mc_llm_media.video_note(key, word, character)
+        except Exception:
+            found = ""
+        return found or f"[There is no {word} in this conversation.]"
     match = re.fullmatch(r"@image\.(\d{1,5})", str(word or "").strip(), re.IGNORECASE)
     if not match:
         return f"[{word} is not a picture of this conversation.]"
@@ -908,7 +949,10 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
     In a Conversation+ thread (2026-12-19) an earlier picture is one line instead
     (:func:`reference_line`), nothing is put where it was found, and the message being
     answered carries the notes and findings of the pictures in play (:func:`in_play`),
-    in every way of showing pictures."""
+    what was written down about the videos in play and the prompt a macro made each from
+    (:func:`_with_in_play`). It shows a picture only with its message whatever ``once``
+    says (2026-12-19), so no earlier picture goes again. So the prompt the next message
+    begins with -- the cache -- holds a number for each picture and video, and no note."""
     import mc_llm_media
 
     history = list(history or ())
@@ -918,6 +962,9 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
     going = None if spent else mc_llm_media.last_user(history)
     shown = list(history)
     plus = _is_plus(key)
+    # A Conversation+ thread shows a picture only with its message, whatever its choice
+    # (mc_llm_conversation_ops._picture_mode).
+    once = once or plus
     if once:
         for index, message in enumerate(history):
             if index == going or getattr(message, "role", "") != "user":
@@ -988,9 +1035,11 @@ def _with_in_play(key, shown: list, history: list, going, character: str) -> lis
     """``shown`` with the message at ``going`` carrying, after its number and before its
     words, what its words name (:func:`mc_plus_refer.lines`) and the notes and findings
     of the pictures in play (:func:`in_play`, read off ``history``, whose earlier messages
-    still hold their pictures) -- a picture or video a macro made, named in words, with
-    the prompt it was made from (:func:`mc_llm_media.made_line`): the end of the prompt,
-    so the prompt before it stays as the last one had it. The pictures themselves are
+    still hold their pictures, or say what they held: ``mc_llm_media.records_given``),
+    what was written down about the videos in play (:func:`_videos_in_play`), and for each
+    but the message's own and the last reply's results the prompt a macro made it from
+    (:func:`mc_llm_media.made_line`, or what the message that carried it kept): the end of
+    the prompt, so the prompt before it stays as the last one had it. The pictures themselves are
     never sent again: their notes are (2026-12-19: "We should not be attaching back the
     raw images ... the prompt should be in the notes for media the model generated")."""
     import mc_llm_media
@@ -1014,6 +1063,10 @@ def _with_in_play(key, shown: list, history: list, going, character: str) -> lis
             asked["on"] = _spatial_on()
         return asked["on"]
 
+    try:
+        kept = mc_llm_media.made_kept(history)
+    except Exception:
+        kept = {}
     lines, about = [], []
     try:
         import mc_plus_refer
@@ -1024,17 +1077,19 @@ def _with_in_play(key, shown: list, history: list, going, character: str) -> lis
     except Exception:
         logger.debug("Model Chain: could not say which pictures a message names", exc_info=True)
     for word, records, source in pictures:
-        if source == "named":
-            line = _made_line(key, word)
+        # The prompt a macro made it from: the message's own carries it in its place, and
+        # the last reply's call is in the prompt already.
+        if source not in ("own", "made"):
+            line = _made_line(key, word) or kept.get(word, "")
             if line:
                 lines.append(line)
                 about.append(("note", word, line))
         for kind, line in lines_for(word, entry_of(records, character), replies, spatial_on):
             lines.append(line)
             about.append((kind, word, line))
-    for word in (referred or {}).get("media") or ():
-        if word.startswith("@video."):
-            line = _made_line(key, word)
+    for word in _videos_in_play(key, history, going, referred):
+        for line in (_made_line(key, word) or kept.get(word, ""),
+                     _video_line(key, word, character)):
             if line:
                 lines.append(line)
                 about.append(("video", word, line))
@@ -1048,6 +1103,58 @@ def _with_in_play(key, shown: list, history: list, going, character: str) -> lis
     shown = list(shown)
     shown[going] = made
     return shown
+
+
+def _videos_in_play(key, history: list, going: int, referred) -> list:
+    """The videos whose descriptions go with the message at ``going`` in a Conversation+
+    thread, each once: those its words name, your last attachments' when they were a
+    video, and the one the message the last reply answered carried. The message's own is
+    sent as itself (``mc_llm_media.carried``), never here."""
+    import mc_llm_media
+
+    words = [word for word in (referred or {}).get("media") or () if word.startswith("@video.")]
+    indexes = []
+    given = last_given(history, going)
+    if given is not None and given != going:
+        indexes.append(given)
+    reply = next((index for index in range(going - 1, -1, -1)
+                  if getattr(history[index], "role", "") == "assistant"), None)
+    if reply is not None:
+        asked = next((index for index in range(reply - 1, -1, -1)
+                      if getattr(history[index], "role", "") == "user"), None)
+        if asked is not None:
+            indexes.append(asked)
+    for index in indexes:
+        for record in mc_llm_media.records_given(history[index]):
+            if not mc_llm_media.record_is_video(record):
+                continue
+            try:
+                word = f"@video.{mc_llm_media.number_of(key, record, True)}"
+            except Exception:
+                continue
+            if word not in words:
+                words.append(word)
+    own = set()
+    for record in mc_llm_media.records_given(history[going]):
+        if mc_llm_media.record_is_video(record):
+            try:
+                own.add(f"@video.{mc_llm_media.number_of(key, record, True)}")
+            except Exception:
+                pass
+    return [word for word in words if word not in own]
+
+
+def _video_line(key, word: str, character: str) -> str:
+    """What ``character`` wrote down about ``word`` (``@video.N``), whole
+    (:func:`mc_llm_media.video_note`), or ``""``."""
+    import mc_llm_media
+
+    try:
+        return mc_llm_media.video_note(key, word, character)
+    except Exception:
+        logger.debug("Model Chain: could not read what was written down about a video",
+                     exc_info=True)
+        return ""
 
 
 def _made_line(key, word: str) -> str:

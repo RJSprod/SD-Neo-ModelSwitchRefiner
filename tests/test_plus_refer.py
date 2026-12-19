@@ -112,6 +112,13 @@ class TestTheWords:
         history.append(reply("Nice."))
         assert named(key, history, "the last image") == {"the last image": ["@image.8"]}
 
+    def test_a_picture_named_again_is_one_picture_at_its_newest_place(self, key):
+        # @image.7, made by the last reply, then named in your next message: not two pictures.
+        history = thread(key) + [yours("this one again", "plus:j00000000000000a2:1"), reply("Sure.")]
+        assert named(key, history, "the second to last image") == {
+            "the second to last image": ["@image.6"]}
+        assert named(key, history, "the last 2 images") == {"the last 2 images": ["@image.6", "@image.7"]}
+
     def test_my_is_what_you_gave(self, key):
         history = thread(key)
         for words in ("my last image", "my last attachment", "my last media", "my previous photo"):
@@ -337,9 +344,11 @@ class TestWhatTheModelReads:
     def test_in_play_puts_named_pictures_before_the_last_exchange_s(self, key, monkeypatch):
         monkeypatch.setattr(notes, "MAX_IN_PLAY", 2)
         history = thread(key)
-        words = [word for word, _ in notes.in_play(key, history + [yours("my first image")], 4)]
-        assert words == ["@image.7", "@image.6"] or words[-1] == "@image.6"
-        assert "@image.6" in words
+        words = [word for word, _ in notes.in_play(
+            key, history + [yours("my second to last image")], 4)]
+        # Your last attachments first (2026-12-19), then what the words name; the last
+        # exchange's @image.7 has no room left.
+        assert words == ["@image.6", "@image.3"]
 
 
 class TestTheCalls:

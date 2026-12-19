@@ -6527,6 +6527,11 @@
     // chip says which of the thread's pictures the model still sees with
     // every message, and another what Auto Attach takes on Send.
 
+    /** Under the choice in a Conversation+ thread, where it cannot be changed: as
+     *  LLM Studio's pop-up says it (mc_llm_chat_panel.PLUS_PICTURES). */
+    const PLUS_PICTURES = "Conversation+ shows the model a picture only with its message, "
+        + "whatever this says. After that each picture and video is its number: the model "
+        + "is given the notes of the ones in play and looks up any other.";
     const PICTURE_CHOICES = [["message", "Only with its message"], ["last", "The last one"],
         ["every", "Every one"]];
 
@@ -6756,9 +6761,21 @@
             row.setAttribute("role", "menuitemradio");
             row.setAttribute("aria-checked", String(pictures.choice === choice));
             row.dataset.pictures = choice;
-            row.addEventListener("click", () => this.choosePictures({pictures: choice}));
+            if (pictures.plus) {
+                // Conversation+ shows a picture only with its message, whatever a
+                // thread chose (2026-12-19; ops._picture_mode): the choice is shown,
+                // and fixed.
+                row.disabled = true;
+                row.setAttribute("aria-disabled", "true");
+            } else {
+                row.addEventListener("click", () => this.choosePictures({pictures: choice}));
+            }
             items.push(row);
         });
+        if (pictures.plus) {
+            items.push(element("p", "forge-assistant-context-note", PLUS_PICTURES));
+            return items;
+        }
         if (!pictures.chosen) {
             items.push(element("p", "forge-assistant-context-note",
                                "Setup\u2019s default, until this conversation chooses."));

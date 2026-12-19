@@ -3842,7 +3842,9 @@ are kept per picture and character (`<LLM data root>/picture-notes/`), grow with
 `@deepvision` finds, never written over, and are read, edited, cut and deleted from
 **Picture notes…** at the foot of the `@image` list or **Picture notes** in the Conversation
 menu's More. *The last one* and *Every one* are as they were; Setup's *Show the model every
-picture* on still makes Every one the default.
+picture* on still makes Every one the default -- in LLM Studio's own threads: a Conversation+
+thread is always *Only with its message* (below). Under *Only with its message* the
+composer says no earlier picture is included, since none is.
 
 **Notes only while their picture is in play** (2026-12-19: "Notes for every image in my
 thread is not needed! Just the notes for images i attach or reference"; "i want the LLM last
@@ -3851,19 +3853,44 @@ pulled in by reference"). In a Conversation+ thread an earlier picture is one li
 place, *[@image.7 was shown here]*, whatever was noted of it. A picture's whole note, and
 what `@deepvision` found in it in this thread, go with your message only while the picture
 is **in play**: it is in your message -- attached, or named with `@image.N`, which attaches
-it -- or in the last exchange, the message the last reply answered and every picture that
-reply made. They go at the end of the prompt, with your message, so the prompt before it is
-the one the last reply left and llama-server reads only your message and them; a re-roll of
-the reply has them too, and the next message has the next exchange's instead. A picture a
+it -- or named in its words (*Words for the pictures*, below), or among **your last
+attachments**, or in the last exchange, the message the last reply answered and every
+picture that reply made. Your last attachments are those of the newest message of yours
+that carried any, however much was said since and whatever your message names ("the last
+attachments that I gave are always there in full. But messages before that should just be
+the reference to its note"). They go at the end of the prompt, with your message, so the
+prompt before it is the one the last reply left and llama-server reads only your message
+and them; a re-roll of the reply has them too, and the next message has its own instead.
+A video is the same (2026-12-19: "I don't want every note from the conversation to be in
+the cache"): an earlier one is *[@video.2 was shown here]*, and what the character saw in
+it goes with your message only while it is in play -- your last attachment, named in your
+words, or in the message the last reply answered; the one your message carries is sent as
+itself. So is the prompt a macro made a picture from, which your message brings when it
+names that picture: in a later prompt the message is the picture's number, and the prompt
+goes with the picture while it is in play. What the thread's cache holds -- the prompt the
+next message begins with -- is a number for each picture and video and no note. A picture a
 macro made has a note only once the model has seen it (attached or named), or once **Note
 what macros make** has looked at it (below); until then what it has of it is the call and
 the prompt its reply wrote. For any other picture the model
-writes `<notes of="@image.7"/>` in its reply where it needs them (the thread's system note
-says how): the reply stops there, the notes are put after the tag on its wire (*Reading its
-notes of @image.7…*), and it goes on from there, four times a reply at most. You never see
-the tag or the notes, and the reply is kept without them. In every way of showing pictures
-a finding goes only with its picture in play. LLM Studio's own threads are as they were
-([docs/28 §82](docs/28-conversation-plus.md)).
+writes `<notes of="@image.7"/>` in its reply where it needs them, `<notes of="@video.2"/>`
+for a video (the thread's system note says how): the reply stops there, the notes are put
+after the tag on its wire (*Reading its notes of @image.7…*), and it goes on from there,
+four times a reply at most. You never see
+the tag or the notes, and the reply is kept without them. LLM Studio's own threads are as
+they were ([docs/28 §82](docs/28-conversation-plus.md), §88).
+
+**Conversation+ shows a picture only with its message** (2026-12-19: "earlier videos should
+just be a reference. I need to override the everything or last setting. Does that suddenly
+even make sense anymore?"). *Pictures the model sees* is fixed at *Only with its message* in
+a Conversation+ thread, whatever the thread chose before or Setup's *Show the model every
+picture* says: the reply to your message sees its pictures, the character notes them after
+it, and from then on each picture and video is its number, what is in play coming as notes.
+*The last one* and *Every one* would only send pictures the model already has notes of, and
+fill the cache with them. The Conversation pop-up and the panel's ⋯ → Pictures show the
+choice ticked and fixed, with a sentence saying why; the composer's *Last picture included*
+is not shown, and the service keeps no other choice for such a thread. LLM Studio's own
+threads keep all three choices: they have no lookup, so *Every one* is still how a plain
+thread keeps every picture before the model ([docs/28 §88.5](docs/28-conversation-plus.md)).
 
 **Note what macros make** (2026-12-19: "yes build it behind the switch, default off"). A
 switch in Conversation+'s **⚙** Settings, for every Conversation+ thread, **off** until you
@@ -3990,8 +4017,8 @@ segment is nearer (*hand end nearer*), and the nearest and farthest of them -- w
 for the note each time it is written and never kept in the sidecar)
 and the picture's depth as a map of regions covering the whole frame, on the Intel GPU, or
 on the processor while the language model is on the Intel GPU or a model will not run
-there; both are kept in the picture's note as findings, so every later normal or BBox
-prompt has them, and `.layout`'s character boxes come from the people found -- each
+there; both are kept in the picture's note as findings, so a later normal or BBox
+prompt has them while the picture is in play, and `.layout`'s character boxes come from the people found -- each
 person's box, and the boxes of their head, body, arms and legs measured from their pose
 (the head round the face, the body from the shoulders to the hips, each arm and leg along
 its joints and on past the wrist for the hand and the ankle for the foot), the model writing
@@ -6105,8 +6132,11 @@ named one, and nothing is typed into your message.
 **Its prompt goes with it** (2026-12-10). A picture or video a macro made, held or
 named in your message, carries the prompt the model wrote for it -- never the
 macro's literals, which are not the model's. It is kept with your message and goes
-with it in every prompt the thread builds, after your words: *[@image.3 was made by
-@krea.cat from this prompt: A grey cat asleep on a windowsill]*. Every view shows it
+with it, after your words: *[@image.3 was made by
+@krea.cat from this prompt: A grey cat asleep on a windowsill]*. In a later prompt the
+message is the picture's number, and the prompt goes with the message being answered
+while the picture is in play (since 2026-12-19, *Notes only while their picture is in
+play*). Every view shows it
 folded under your picture (*Made by @krea.cat*) and the composer shows it before you
 send. An edit that takes the picture off, or puts another on, takes the prompt with
 it; a branch keeps it. A picture of yours, and one whose job is no longer kept, has

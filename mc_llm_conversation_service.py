@@ -1403,6 +1403,9 @@ def _set_pictures(envelope: Envelope) -> dict:
     Taken while a reply is being written: that reply was built already, and the
     change is the next one's -- a picture put out of view as the next message
     is typed should not have to wait for the reply above it.
+
+    A Conversation+ thread takes no choice but *Only with its message*, which is
+    always its own (ops._picture_mode).
     """
     import mc_llm_conversation_ops as ops
     import mc_llm_window
@@ -1417,6 +1420,11 @@ def _set_pictures(envelope: Envelope) -> dict:
         raise Refused(INVALID_INPUT, "Say which pictures the model sees.")
     if choice is not None and choice not in mc_llm_window.PICTURE_CHOICES:
         raise Refused(INVALID_INPUT, "pictures must be message, last or every.")
+    if choice is not None and choice != mc_llm_window.ONCE and ops._plus_key(key):
+        # Conversation+ shows a picture only with its message, whatever a thread chose
+        # (ops._picture_mode): a choice that would do nothing is not kept.
+        raise Refused(INVALID_INPUT, "A Conversation+ thread shows the model a picture "
+                                     "only with its message; this cannot be changed.")
     if sight is not None and sight not in PICTURES_SIGHT:
         raise Refused(INVALID_INPUT, "sight must be now or all.")
     before = mc_llm_window.for_thread(key.character, key.thread_id)

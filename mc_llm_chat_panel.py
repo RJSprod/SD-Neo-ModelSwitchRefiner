@@ -4181,6 +4181,13 @@ PICTURE_CHOICES = (("Only with its message", "message"), ("The last one", "last"
                    ("Every one", "every"))
 """The pictures a thread's model sees, as the pop-up offers them."""
 
+PLUS_PICTURES = ("Conversation+ shows the model a picture only with its message, whatever "
+                 "this says. After that each picture and video is its number: the model is "
+                 "given the notes of the ones in play and looks up any other.")
+"""Under the choice in a Conversation+ thread, where it cannot be changed (2026-12-19:
+"I need to override the everything or last setting";
+mc_llm_conversation_ops._picture_mode). The panel says the same (forge_assistant.js)."""
+
 PICTURES_UNSEE = ui.ident("chat", "pictures-unsee")
 PICTURES_ALL = ui.ident("chat", "pictures-all")
 
@@ -4227,6 +4234,9 @@ def _pictures_note(reading) -> str:
     if not pictures:
         return ""
     prefix = ui.PREFIX
+    if pictures.get("plus"):
+        return (f'<div class="{prefix}-pictures-note"><span>{ui.escape(PLUS_PICTURES)}'
+                f'</span></div>')
     lines = []
     if not pictures.get("chosen"):
         lines.append(f'<span>{ui.escape("Setup’s default, until this thread chooses.")}'
@@ -4255,10 +4265,11 @@ def _pictures_note(reading) -> str:
 
 
 def _pictures_card(reading) -> list:
-    """The choice in force and its note, in ``cards``' order."""
+    """The choice in force and its note, in ``cards``' order. Fixed at *Only with its
+    message* in a Conversation+ thread (:data:`PLUS_PICTURES`)."""
     pictures = _pictures_of(reading)
     return [gr.update(value=pictures.get("choice") or "message",
-                      interactive=bool(pictures)),
+                      interactive=bool(pictures) and not pictures.get("plus")),
             _pictures_note(reading)]
 
 

@@ -1465,12 +1465,13 @@ def kind_line(kind: str, records: list, layouts: bool = False) -> str:
 
 
 LOOKUP_LINE = (
-    "What you noted of a picture you saw, and what you found looking closer, come with the "
-    "user's message while the picture is in play: the pictures their message carries or "
-    "names, and those of the last exchange -- the message your last reply answered and the "
-    "pictures that reply made. Any other picture is only its number. To read your notes of "
-    'one, write <notes of="@image.N"/> in your reply where you need them: they follow it, '
-    "and you go on from there. Look one up only when you need it.")
+    "What you noted of a picture you saw, what you found looking closer, what you saw in a "
+    "video and the prompt a macro made one from come with the user's message while it is "
+    "in play: what their message carries or names, the user's last attachments, and the "
+    "last exchange -- the message your last reply answered and the pictures that reply "
+    "made. Any other picture or video is only its number. To read your notes of one, write "
+    '<notes of="@image.N"/> or <notes of="@video.N"/> in your reply where you need them: '
+    "they follow it, and you go on from there. Look one up only when you need it.")
 """How a Conversation+ thread's model reads a picture's notes that are not in play
 (:func:`mc_llm_picture_notes.in_play`, ``mc_llm_conversation_ops._with_lookups``)."""
 

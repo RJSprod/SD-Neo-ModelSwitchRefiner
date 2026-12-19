@@ -81,14 +81,29 @@ def macro(name, target="txt2img", family="krea2", kind="image", **fields):
                          settings=dict(SETTINGS, tab=target), **fields)
 
 
+NOTE_ASKED = "Write down what you saw in "
+
+
+def _text_of(message) -> str:
+    content = message.get("content") if isinstance(message, dict) else ""
+    if isinstance(content, list):
+        return "\n".join(part.get("text", "") for part in content
+                         if isinstance(part, dict) and part.get("type") == "text")
+    return str(content or "")
+
+
 class Model:
     """The model: what it is asked, and the reply it gives. The check Conversation+
     asks after a reply that called nothing (``mc_plus.check_question``) is answered
-    with ``check`` and kept apart, in ``checks``: ``requests`` are the replies."""
+    with ``check`` and kept apart, in ``checks``; the note question asked after a reply
+    to a message with pictures (``mc_llm_picture_notes.note_question``, every
+    Conversation+ thread since 2026-12-19) is answered with the reply and kept apart,
+    in ``notes``: ``requests`` are the replies."""
 
     def __init__(self, monkeypatch, reply="A reply.", check='{"make": false}'):
         self.requests = []
         self.checks = []
+        self.notes = []
         self.reply = reply
         self.check = check
         monkeypatch.setattr(sessions, "conversation", self.conversation)
@@ -97,7 +112,9 @@ class Model:
         last = request.messages[-1] if request.messages else {}
         asked = last.get("role") == "user" and str(last.get("content") or "").startswith(
             mc_plus.CHECK_MARK)
-        (self.checks if asked else self.requests).append(request)
+        noted = (not asked and last.get("role") == "user"
+                 and _text_of(last).startswith(NOTE_ASKED))
+        (self.checks if asked else self.notes if noted else self.requests).append(request)
         if asked and callable(self.check):
             # A check that fails, stalls or waits: the test's own events.
             yield from self.check(request, cancel)

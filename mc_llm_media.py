@@ -209,6 +209,28 @@ def records_in(message) -> list:
     return _records(message)
 
 
+GIVEN = "given_media"
+"""What a copy as sent that no longer carries its message's pictures or video keeps of
+them (:func:`records_given`)."""
+
+
+def records_given(message) -> list:
+    """Every picture or video a message of yours came with, first to last -- also on a
+    copy as sent that carries it no longer (an earlier video as a line, an earlier
+    picture as its number): what its words and the notes in play are read by."""
+    found = _records(message)
+    if found or getattr(message, "role", "") != "user":
+        return found
+    return [str(record) for record in getattr(message, GIVEN, None) or () if record]
+
+
+def keep_given(made, message) -> None:
+    """Keep on ``made``, a copy of ``message`` about to lose its pictures, what they were."""
+    given = records_given(message)
+    if given:
+        setattr(made, GIVEN, given)
+
+
 def record_is_video(record: str) -> bool:
     """Whether a picture a message carries (:func:`records_in`) is a video's sheet."""
     return _meta(record) is not None
@@ -327,6 +349,49 @@ def forgotten(meta: dict) -> str:
     return f"[A video was shown here{_where(meta)}. You kept no description of it.]"
 
 
+def reference(word: str) -> str:
+    """An earlier video in a Conversation+ thread: one line in its place, whatever was
+    written down about it (as ``mc_llm_picture_notes.reference_line`` is a picture's)."""
+    return f"[{word} was shown here]" if word else "[A video was shown here]"
+
+
+def video_note(key, word: str, character: str) -> str:
+    """What ``character`` wrote down about ``word`` (``@video.N``) of ``key``'s thread,
+    whole, for while it is in play or looked up; a line saying nothing was, or ``""`` for
+    a video the thread does not have."""
+    match = re.fullmatch(r"@video\.(\d{1,5})", str(word or "").strip(), re.IGNORECASE)
+    if not match:
+        return ""
+    word = f"@video.{int(match.group(1))}"
+    for record in records_of(key, VIDEO, int(match.group(1))):
+        meta = _meta(record)
+        if meta is None:
+            continue
+        try:
+            import mc_llm_video
+            import mc_llm_video_descriptions as library
+
+            found = library.find(mc_llm_video.identity(record, meta), character)
+        except Exception:
+            logger.debug("Model Chain: could not read the video description library",
+                         exc_info=True)
+            found = None
+        text = str((found or {}).get("text") or "").strip()
+        if text:
+            return f"[What you saw of {word}{_where(meta)}:\n{text}]"
+        return f"[You kept no description of {word}{_where(meta)}.]"
+    return ""
+
+
+def _is_plus(key) -> bool:
+    try:
+        import mc_plus
+
+        return mc_plus.is_plus(key)
+    except Exception:
+        return False
+
+
 # ------------------------------------------------------ what a macro made --
 
 OUTPUT_RECORD = re.compile(r"^plus:(j[0-9a-f]{16}):(\d{1,3})$")
@@ -358,7 +423,9 @@ def made_by(key, kind: str, number: int) -> dict | None:
 
 def made_line(made) -> str:
     """The line a message's picture or video brings with it when a macro made it, in
-    every prompt the thread builds (:func:`as_sent`); ``""`` for anything else."""
+    every prompt the thread builds (:func:`as_sent`) -- in a Conversation+ thread with
+    your last message, and with a later one while it is in play (2026-12-19); ``""`` for
+    anything else."""
     if not isinstance(made, dict):
         return ""
     prompt = str(made.get("prompt") or "").strip()
@@ -413,6 +480,20 @@ def _made_parts(message) -> list:
     return [(word, line) for word, line in found if line]
 
 
+def made_kept(history) -> dict:
+    """``{word: line}`` for each picture or video a macro made that a message of yours in
+    ``history`` carried, from what the message kept (``Message.made_from``): the prompt
+    still there when its job is no longer kept (:func:`made_by`)."""
+    found = {}
+    for message in history or ():
+        if getattr(message, "role", "") != "user":
+            continue
+        for word, line in _made_parts(message):
+            if word and word not in found:
+                found[word] = line
+    return found
+
+
 def _video_word(message) -> str:
     """The number a Conversation+ thread gave a message's video, as ``@video.N``, or ``""``."""
     found = VIDEO_WORD.search(str(getattr(message, "text", "") or ""))
@@ -433,6 +514,7 @@ def _with_words(message, prefix: str, keep_media: bool):
         words = prefix + (f"\n{text}" if text.strip() else "")
     made.text = words
     if not keep_media:
+        keep_given(made, message)
         made.image_path = ""
         made.image = ""
         made.image_name = ""
@@ -447,7 +529,9 @@ def as_sent(key, history, spent: bool = False) -> list:
     carries, with a line saying where it is in its video; every other video as what
     the character wrote down about it, or a line saying one was there; and a picture
     or video a macro made, with the prompt it was made from (:func:`made_line`).
-    Copies: the thread's own messages are never changed.
+    Copies: the thread's own messages are never changed. In a Conversation+ thread
+    (2026-12-19) every other video is its number alone (:func:`reference`) and only your
+    last message keeps a made prompt: the rest go with a message while in play.
 
     ``spent`` treats the last message's video as a later message's: the prompt the
     thread's next message will begin with, read ahead after a description is written
@@ -458,12 +542,20 @@ def as_sent(key, history, spent: bool = False) -> list:
         return history
     character = str(getattr(key, "character", "") or "")
     going = None if spent else carried(history)
+    # In a Conversation+ thread (2026-12-19: "I don't want every note from the conversation
+    # to be in the cache. I want the reference to the note") only the message being
+    # answered keeps the prompt its pictures were made from, and an earlier video is its
+    # number alone: what was written down about it goes with a message while it is in
+    # play (``mc_llm_picture_notes._with_in_play``), or when the model looks it up.
+    plus = _is_plus(key)
+    answered = None if spent else last_user(history)
     shown = []
     for index, message in enumerate(history):
         if getattr(message, "media_shown", False):
             shown.append(message)
             continue
-        lines = _made_parts(message) if _record(message) else []
+        lines = (_made_parts(message) if _record(message) and not (plus and index != answered)
+                 else [])
         made = _joined(*(line for _, line in lines))
         # Each line kept with what it is about, for the token bar (noted).
         about = [("note", word, line) for word, line in lines]
@@ -481,10 +573,13 @@ def as_sent(key, history, spent: bool = False) -> list:
             noted(copied, message, about + [("video", _video_word(message), header(meta))])
             shown.append(copied)
             continue
-        found = description_for(character, message)
-        words = (remembered(meta, found["text"],
-                            again=getattr(message, "shown_as", "") == DESCRIPTION)
-                 if found else forgotten(meta))
+        if plus and index != answered:
+            words = reference(_video_word(message))
+        else:
+            found = description_for(character, message)
+            words = (remembered(meta, found["text"],
+                                again=getattr(message, "shown_as", "") == DESCRIPTION)
+                     if found else forgotten(meta))
         copied = _with_words(message, _joined(made, words), keep_media=False)
         noted(copied, message, about + [("video", _video_word(message), words)])
         shown.append(copied)
