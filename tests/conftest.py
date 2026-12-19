@@ -909,6 +909,22 @@ def _forget_conversation_plus_notes():
 
 
 @pytest.fixture(autouse=True)
+def _ram_disk_check_asked_only_by_its_own_tests(monkeypatch):
+    """The RAM disk check's reading is one for the process, and a failure it reads locks
+    every reply until acknowledged (``mc_ram_disk_check``, docs/07 §88). A test that
+    starts a model or saves a cache would ask it in the background and leave a reading
+    -- or a thread still asking -- for the tests after it. So it is asked by nothing but
+    a test that asks it itself (``tests/test_ram_disk_check*.py`` put ``check_later``
+    back), and every test starts and ends with it as at Forge's start."""
+    import mc_ram_disk_check
+
+    mc_ram_disk_check.forget()
+    monkeypatch.setattr(mc_ram_disk_check, "check_later", lambda why="": None)
+    yield
+    mc_ram_disk_check.forget()
+
+
+@pytest.fixture(autouse=True)
 def _forget_runtime_roles():
     """An empty runtime registry, and a shared runtime nobody has claimed.
 

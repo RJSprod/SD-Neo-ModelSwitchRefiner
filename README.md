@@ -3820,6 +3820,26 @@ are kept per picture and character (`<LLM data root>/picture-notes/`), grow with
 menu's More. *The last one* and *Every one* are as they were; Setup's *Show the model every
 picture* on still makes Every one the default.
 
+**Notes only while their picture is in play** (2026-12-19: "Notes for every image in my
+thread is not needed! Just the notes for images i attach or reference"; "i want the LLM last
+reply and its image notes to be in cache, but no earlier ... notes before that need to be
+pulled in by reference"). In a Conversation+ thread an earlier picture is one line in its
+place, *[@image.7 was shown here]*, whatever was noted of it. A picture's whole note, and
+what `@deepvision` found in it in this thread, go with your message only while the picture
+is **in play**: it is in your message -- attached, or named with `@image.N`, which attaches
+it -- or in the last exchange, the message the last reply answered and every picture that
+reply made. They go at the end of the prompt, with your message, so the prompt before it is
+the one the last reply left and llama-server reads only your message and them; a re-roll of
+the reply has them too, and the next message has the next exchange's instead. A picture a
+macro made has a note only once the model has seen it (attached or named); until then what
+it has of it is the call and the prompt its reply wrote. For any other picture the model
+writes `<notes of="@image.7"/>` in its reply where it needs them (the thread's system note
+says how): the reply stops there, the notes are put after the tag on its wire (*Reading its
+notes of @image.7…*), and it goes on from there, four times a reply at most. You never see
+the tag or the notes, and the reply is kept without them. In every way of showing pictures
+a finding goes only with its picture in play. LLM Studio's own threads are as they were
+([docs/28 §82](docs/28-conversation-plus.md)).
+
 **@token** (2026-12-17: "Please introduce a tool that does token count @token ... I would
 also like the LLM to be capable of using this tool without me telling it directly"). In a
 Conversation+ thread -- elsewhere it is a word -- `@token` hands the model, with that message
@@ -3853,8 +3873,9 @@ is first asked, in a fixed JSON form, whether your message asks for a picture to
 with which of your macros that take a layout (*Deep vision: choosing a macro…*; "When I use
 layout, I'm often intending to make an image right away"), and may choose none. With BBox off
 nothing is made from it. You never see the looks, and the
-reply's slot is not saved with them; what it saw is kept in the picture's note, and every
-later prompt has it in the message that asked. The status line says *Deep vision: zooming
+reply's slot is not saved with them; what it saw is kept in the picture's note, and a later
+prompt has it with your message while that picture is in play (*Notes only while their
+picture is in play*, above), or when the model looks its notes up. The status line says *Deep vision: zooming
 in…* and the like.
 
 **Enhanced deep vision** (2026-12-18: "I want to give the LLM more context for images, that
@@ -6254,6 +6275,25 @@ ones you changed. They are kept in `plus-generation.json` in the LLM data folder
 character. **In view** under **Pictures** is the row of runs' own (below)
 ([docs/28 §44](docs/28-conversation-plus.md)).
 
+**This conversation's prompt** (2026-12-18: "a token visualizer that i can access in
+conversation+ settings. I just want a bar that shows how much of the conversation is taken
+up in text, or media ... Each media should be represented uniquely on the bar"). The top of
+⚙ Settings, while a thread is open, counts the prompt your next message is added to -- the
+thread as the model will be sent it, in the window it is in now -- and says how many tokens
+that is, of how many the model reads, how much of it is media, and the thread's choice of
+**Pictures the model sees**; *about* when the count is an estimate (the model is not
+running). The bar under it is that prompt, in one order: **Instructions** (the system
+prompt, the macros' note and the rest of what goes before the conversation), **Messages**
+(the words of the messages), **Pictures it sees** (a picture sent as a picture),
+**Picture notes** (an earlier picture's line, the notes of a picture in play, and the
+prompt line of a picture a macro made), **Deep vision findings** and **Videos** (a video seen, or what was written
+of it). In the four media kinds every picture and video is a piece of its own, told from
+the next by a shade; pointing at a piece, or tapping it, says what it is -- *@image.12:
+its note, 412 tokens (3%)* -- and lights every piece of that picture. The legend gives each
+kind's tokens and share, and **Each picture and video** lists them all, largest first, each
+by what it takes. Settings counts once, as it opens
+([docs/28 §81](docs/28-conversation-plus.md)).
+
 **A picture's size** (2026-12-12: "I want that size to be in sync with the size of media
 that appears in the gallery view. Height-wise, with fixed aspect ratio"). A card's lone
 picture or video, and Forge's live preview in its place, is as tall as a picture of its row
@@ -8208,6 +8248,35 @@ whether caches are on or off; nothing else in the folder, and nothing in a folde
 machine reports as a real drive, is ever touched. A RAM disk that does not answer is not
 waited on: its files go at the next start. So the first reply of a conversation after
 Forge starts again reads it whole, as after a reboot of the computer.
+
+**When the RAM disk is off** (2026-12-18: a very large error when the RAM disk is off
+but believed on, to be acknowledged before going on; "Yes, lets build this"). While
+**Conversation caches** is *RAM disk*, the extension writes a few kilobytes into the RAM
+disk folder, reads them back and removes them -- 5 s at most, after the 10 s question
+whether the drive is there -- when Forge has started, when a model is started with the
+folder, when a conversation view opens, and whenever a cache save does not finish. When
+that fails, LLM Studio's Conversation, Conversation+, the Forge Assistant's panel and the
+WanGP studio open a large notice: *Your RAM disk is off. Conversation caches are not
+being kept.* It says what that means -- everything still works and nothing goes to your
+SSD instead, but a reply after the model reloads, and every re-roll, reads the whole
+conversation again -- and why, in plain words: *R: is not there*, *R: stopped
+answering*, *it is full*, and *Windows has only 1.1 GB of memory free* when that is
+so. **Send is locked** -- and Enter, Retry, Regenerate, Continue, Send again and an
+edit's send -- in every conversation view until you press **I understand, continue
+without caches**; the server refuses a reply until then too, so a view that had not
+heard yet says so on its status line. **Check again** asks the RAM disk again. After
+you have chosen, a red **RAM disk off** chip stays in the view's header (in
+Conversation+, in its top bar) and opens the notice; your choice lasts until Forge
+restarts, or until the RAM disk answers again and then stops again. Nothing is said
+while Conversation caches is *Off*.
+
+AIM is only watched, never driven, and nothing asks for an administrator: the notice
+says whether AIM's RAM disk program (`RamDyn.exe`) is running and how much memory
+Windows has free, and offers **Open AIM's RAM disk settings** where its settings program
+(`RamDiskUI.exe`) is found -- beside the running RAM disk program, or in Program
+Files' *AIM Toolkit* or *ImDisk* folder. It opens on the computer Forge runs on, and
+Windows asks first. The extension never makes, starts or stops a RAM disk
+([docs/07 §88](docs/07-llm-studio.md)).
 
 **When Forge does not finish starting.** From the moment this extension loads until
 Forge has started, a start that takes more than **2 minutes** writes, on the console,

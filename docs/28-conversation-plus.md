@@ -5004,3 +5004,156 @@ a message adds every `@forge.lora` it names: `mc_plus_macros.MAX_LORAS`,
 `mc_plus_loras.MAX_PER_MESSAGE` and a turn's `prompt_master.chat.history.MAX_LORAS` are
 gone, with their refusals. Each LoRA is still checked: a name, a strength from -10 to 10,
 a schedule WanGP reads. Tests: `tests/test_plus_lora_limit.py`.
+
+## 81. The token bar in ⚙ Settings (2026-12-18)
+
+"i want you to build a token visuallizer that i can access in conversation+ settings. I
+just want a bar that shows how much of the conversation is taken up in text, or media.
+Right now, i have a long conversation with lots of images. Each media should be
+represented uniquely on the bar."
+
+### 81.1 What is counted
+
+The prompt the next message is added to: the thread built as a reply's request builds it
+(`ops.prompt_parts`) -- the window's front (`context_reading`), the messages after it read
+by `_as_sent` with the thread's picture mode, the pictures `stills` would carry -- and the
+whole of it is the context meter's `used`, so the bar and the meter agree. 100% of the bar
+is that prompt; the lead line also says it against the model's context.
+
+`as_sent` tags what it puts into a message it copies: `mc_llm_picture_notes.as_sent` a
+note line (`("note", "@image.N", line)`) and each finding (`("finding", word, line)`),
+`mc_llm_media.as_sent` a macro-made picture's line (`note`) and a video's description,
+header or forgotten line (`video`), as `prompt_parts` on the copy (`mc_llm_media.noted`; a
+copy of a copy keeps the parts before it). Nothing reads the attribute but the count, and
+the request is built from the text as before.
+
+`mc_llm_prompt_parts.breakdown` counts each message as the counter counts it for the
+window, without pictures, takes each tagged line out of it at its own count, and calls
+the rest the message's words (`text`); a picture the message carries is `picture` at the
+detail's tokens (`still_tokens`), a video `video` at the counter's tokens for it, each with
+its `@image.N` or `@video.N`. **Instructions** is what is left of `used` once every
+message is counted: the system prompt, the macros' note, the template's own tokens.
+`summary` gives each kind's tokens and share and each picture or video by kind, an
+unnamed one *a picture in message N*.
+
+### 81.2 The route
+
+`GET /model-chain/conversation/v2/plus/tokens?character=&thread=` (`mc_plus_api.tokens`):
+`ok`, `used`, `limit`, `exact`, `sent`, `messages`, `pictures` (the thread's mode), `total`,
+`media`, `kinds` (`kind`, `label`, `tokens`, `share`, in the order above) and `items`
+(`word`, `at`, `tokens`, `by_kind`). 400 without a thread, 404 for one with nothing to
+count. A reading is kept for the thread while its messages, window, store, count and
+picture detail are what they were (`_parts_readings`).
+
+### 81.3 The bar
+
+The first section of Settings while a thread is open (`tokenSettings`), counted once as
+Settings opens. A segment a kind, 2 px of the surface between kinds, the order fixed
+whatever is there; inside **Pictures it sees**, **Picture notes**, **Deep vision
+findings** and **Videos** a piece for each picture or video in the conversation's order,
+every other one shaded, no gap. Colours are the reference palette's slots, gray for
+Instructions, then blue, orange, aqua, yellow and magenta, each with its dark mode's own
+step (`.dark` on the body), each behind a theme hook -- `--mc-chart-neutral` and
+`--mc-chart-1` to `5` -- as every colour of this stylesheet is one a theme can set; the
+validator passes them on the dark surface and warns on contrast on the light one, which
+the legend's numbers and the list answer. Text stays in
+the text colours.
+
+Pointing at a piece (a tap is a pointer too) says *@image.2: its note, 800 tokens (4%)* on
+the line under the bar and lights every piece with that picture's word, fading the rest;
+leaving the bar lets go. The legend is a swatch, the kind's name, its tokens and share.
+**Each picture and video (N)**, folded, is the table view: every item largest first, what
+it takes by kind, and its tokens and share; pointing at a row lights its pieces.
+
+Tests: `tests/test_plus_token_bar.py` (the parts, the count through the service, the
+route), `tests/test_plus_token_bar_page.py` (the section on the page, both modes).
+
+
+## 82. Notes only while their picture is in play, and the lookup (2026-12-19)
+
+"Notes for every image in my thread is not needed! Just the notes for images i attach or
+reference. Like if i attach an image that has notes, or if i say "that last result was
+missing something, please try to recreate my image again" which should make the LLM look
+at the image notes im referring to." Then: "i want the LLM last reply and its image notes
+to be in cache, but no earlier. that way, i should be able to talk to the LLM about the
+images it created, with those full notes in memory, but notes before that need to be
+pulled in by reference."
+
+This replaces, in Conversation+ threads, docs/07 §79's "every later prompt" for a note and
+for a finding: until now each earlier picture went as its note's first words in its place
+(`note_line`, up to `PROMPT_CHARS`), and each finding went into the message that asked for
+it in every later prompt (`findings_for_reply`). LLM Studio's own threads keep both.
+
+### 82.1 An earlier picture
+
+Under *Only with its message* an earlier picture of yours is one line in its place,
+`reference_line`: `[@image.7 was shown here]` -- about ten tokens, whatever was noted of it.
+The thread's number at the front of the message (`mc_plus.labelled`) is unchanged.
+
+### 82.2 In play
+
+`mc_llm_picture_notes.in_play(key, history, going)` is the pictures whose notes go with the
+message being answered (`going`, the last of yours unless `spent`), each once, as
+`(word, records)`:
+
+1. the last exchange: the pictures of the message the last reply answered, then every
+   picture that reply says it made -- its result lines, `[@image.5 made by @NAME]`, a range
+   `@image.5 to @image.9` read as one (`_made_numbers`, the newest 48 at most);
+2. the message's own pictures: attached, or named with `@image.N`, which attaches them
+   (`_named_all`).
+
+At most `MAX_IN_PLAY` (16), the message's own always among them and the last exchange's
+newest kept. A picture made by a macro and later kept again as yours is one picture: its
+note is looked for under every record of its number (`entry_of`).
+
+For each, `lines_for` gives its whole note (`full_note_line`, the note as kept, up to
+`MAX_NOTE`) -- *[What you noted of @image.3: …]* -- and `thread_findings`: what this thread's
+replies (every version of each, `_replies_of`) found in it, in the order found, never a
+pending one, never a spatial one a newer one superseded, and no spatial one while the switch
+is off. A picture with neither adds nothing: a picture a macro made has a note only once the
+model has seen it, and the call and its prompt are in its reply already.
+
+They go into the message being answered after its number and before its words
+(`_with_in_play`, `_joined_words`), tagged `note` and `finding` for the token bar
+(`mc_llm_media.noted`), on a copy marked `in_play_shown`. Nothing else in the history
+carries a note's words or a finding, in every way of showing pictures (`as_sent` returns
+before `findings_for_reply` in a Conversation+ thread), so the prompt before the message is
+the prompt the last reply was read ahead as (`spent`), and llama-server reads only the
+message and its notes. The next message drops them from this one -- the prompt diverges
+there, where it diverged already as the message's pictures went -- and carries the next
+exchange's. A re-roll of the reply, a regenerate or a continue answers the same message and
+has the same notes.
+
+### 82.3 The lookup
+
+The Conversation+ system note says how (`mc_plus.LOOKUP_LINE`): a picture not in play is
+only its number; to read its notes the model writes `<notes of="@image.N"/>` where it needs
+them. `mc_llm_conversation_ops._reply_events` hands a Conversation+ reply (not Learn's, which
+asks a context of its own) to `_with_lookups`:
+
+- every piece of the reply is added to the part being written; the page is given
+  `shown_so_far` of all of it -- the reply without its lookups (`LOOKUP`, and a stray
+  `</notes>`), less the start of one it may still be writing (`LOOKUP_STARTED`), so the text
+  the page is given only grows and never shows a tag; speech and checkpoints read the same;
+- at a complete tag the part is cut after it, its stop is set (`_Linked`: a stop of the
+  reply's own that the user's Stop also sets) and the stream read to its end, since it holds
+  the card until it ends; the status says *Reading its notes of @image.7…*;
+- `looked_up` answers the picture's whole note and this thread's findings, *[You kept no
+  note of @image.7.]*, or *[There is no @image.40 in this conversation.]*;
+- the next part is the reply's request ending on the reply so far with the notes after each
+  tag (`_continued`: prefilled, the request's own prefill kept at its front, thinking off --
+  it is in the middle of its answer -- a seed of its own and the budget less what was
+  written); its first piece puts the status back;
+- at most `MAX_LOOKUPS` (4) a reply; a tag after that is taken out and answered by nothing;
+- a reply that looked something up ends with the text the page was given (its `DONE`
+  carries none), so the thread keeps it without tags or notes; one that did not, as before,
+  less any tag. A WanGP restart in a part writes that part again and gives the page what
+  came before it again.
+
+A part after a lookup is a prefilled request: its slot is not saved and is marked as
+stirred (`mc_llm_sessions._leaves`), as every prefilled request's is. The next message's
+prompt diverges at the message this reply answered anyway.
+
+Tests: `tests/test_plus_notes_in_play.py` (references, what is in play, findings, the
+prompt before the message as the read-ahead left it, the lookup's answers and tag, and
+through the service a reply that looks a picture up, the limit, and a plain thread).

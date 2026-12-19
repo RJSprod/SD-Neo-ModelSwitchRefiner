@@ -1407,6 +1407,17 @@ def kind_line(kind: str, records: list, layouts: bool = False) -> str:
     return f"- {label}: " + ", ".join(shown)
 
 
+LOOKUP_LINE = (
+    "What you noted of a picture you saw, and what you found looking closer, come with the "
+    "user's message while the picture is in play: the pictures their message carries or "
+    "names, and those of the last exchange -- the message your last reply answered and the "
+    "pictures that reply made. Any other picture is only its number. To read your notes of "
+    'one, write <notes of="@image.N"/> in your reply where you need them: they follow it, '
+    "and you go on from there. Look one up only when you need it.")
+"""How a Conversation+ thread's model reads a picture's notes that are not in play
+(:func:`mc_llm_picture_notes.in_play`, ``mc_llm_conversation_ops._with_lookups``)."""
+
+
 def plus_note(key) -> str:
     """What a Conversation+ thread's system prompt ends with, or ``""`` for any other.
 
@@ -1483,6 +1494,8 @@ def plus_note(key) -> str:
         "none too; a video starts from first=\"@image.N\" (and may end at "
         'last="@image.N"). Several calls in one reply run in order, and a later call can '
         'use an earlier one\'s picture as picture="@step.1".',
+        # 2026-12-19: "notes before that need to be pulled in by reference".
+        LOOKUP_LINE,
         "The four kinds of request, and the macros for each:",
     ]
     for kind in mc_plus_macros.KINDS:

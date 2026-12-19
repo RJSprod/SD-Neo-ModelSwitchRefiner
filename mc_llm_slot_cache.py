@@ -674,6 +674,8 @@ def launch_flags(configuration, full_cache: bool = False,
     starts with no folder and writes no slot file anywhere.
     """
     sweep(None)
+    if enabled():
+        _recheck("model")
     if not active():
         reason = why_not()
         if reason and enabled():
@@ -779,6 +781,17 @@ def _remove_ours(folder: Path) -> tuple[int, int]:
 
 
 _said: set = set()
+
+
+def _recheck(why: str) -> None:
+    """Ask the RAM disk again in the background (mc_ram_disk_check, docs/07 §88): a model
+    is starting with the folder, or a save did not finish."""
+    try:
+        import mc_ram_disk_check
+
+        mc_ram_disk_check.check_later(why)
+    except Exception:
+        logger.debug("Model Chain: could not ask the RAM disk again", exc_info=True)
 
 
 def _say_once(reason: str) -> None:
@@ -1276,6 +1289,8 @@ class Server:
         key = _conversation_id(conversation)
         with self._saving:
             if not active():
+                if enabled():
+                    _recheck("save")
                 return False
             try:
                 expected = self._expected(slot, strict=True)
@@ -1292,6 +1307,7 @@ class Server:
                                     reserved=reserved)
                       if expected else [])
             if not self._room_for(name, expected, freed=sum(size for _path, size in doomed)):
+                _recheck("save")
                 return False
             _remove(doomed, budget)
             began = time.monotonic()
@@ -1301,6 +1317,7 @@ class Server:
             except Exception as exc:
                 logger.info("Model Chain: could not save this conversation's prompt cache "
                             "(%s)", _reason(exc))
+                _recheck("save")
                 return False
             tokens = _number(answer, "n_saved")
             written = _number(answer, "n_written")

@@ -146,6 +146,16 @@ def records_of(key, kind: str, number: int) -> list:
     return [record for record, found in numbers.items() if found == number]
 
 
+def records_by_number(key, kind: str) -> dict:
+    """``{N: [records]}`` for every ``@kind.N`` of a thread, each list oldest first: one
+    reading of the thread's numbers for many lookups (:func:`records_of`'s)."""
+    found = {}
+    numbers = _state(key).get("videos" if kind == VIDEO else "pictures") or {}
+    for record, number in numbers.items():
+        found.setdefault(number, []).append(record)
+    return found
+
+
 def number_history(key, messages) -> None:
     """Number every picture and video of yours in a thread, in the order they came:
     what a thread written before this numbering gets the first time it is listed."""
@@ -358,6 +368,41 @@ def _joined(*lines) -> str:
     return "\n".join(line for line in lines if line)
 
 
+PARTS = "prompt_parts"
+"""What a copy as sent keeps of the lines put into its words, for the token bar."""
+
+VIDEO_WORD = re.compile(r"\[@video\.(\d{1,4})\]")
+
+
+def noted(made, original, parts) -> None:
+    """Keep on ``made``, a copy as sent, each line put into its words and the picture or
+    video it is about: ``{kind, word, text}``, ``kind`` one of ``note``, ``finding`` and
+    ``video`` -- what Conversation+'s token bar counts apart from the words
+    (:mod:`mc_llm_prompt_parts`). The original's own come first, in a list of its own."""
+    kept = list(getattr(original, PARTS, None) or ())
+    kept.extend({"kind": kind, "word": str(word or ""), "text": text}
+                for kind, word, text in parts if text)
+    setattr(made, PARTS, kept)
+
+
+def _made_parts(message) -> list:
+    """``(word, line)`` for each of a message's pictures a macro made (:func:`made_line`)."""
+    found = [((getattr(message, "made_from", None) or {}).get("word", "")
+              if isinstance(getattr(message, "made_from", None), dict) else "",
+              made_line(getattr(message, "made_from", None)))]
+    for entry in getattr(message, "more_images", None) or ():
+        if isinstance(entry, dict):
+            made = entry.get("made_from")
+            found.append((made.get("word", "") if isinstance(made, dict) else "", made_line(made)))
+    return [(word, line) for word, line in found if line]
+
+
+def _video_word(message) -> str:
+    """The number a Conversation+ thread gave a message's video, as ``@video.N``, or ``""``."""
+    found = VIDEO_WORD.search(str(getattr(message, "text", "") or ""))
+    return f"@video.{found.group(1)}" if found else ""
+
+
 def _with_words(message, prefix: str, keep_media: bool):
     """A copy of ``message`` with ``prefix`` before its words -- after the number a
     Conversation+ thread puts first -- and, unless ``keep_media``, no picture."""
@@ -402,19 +447,31 @@ def as_sent(key, history, spent: bool = False) -> list:
         if getattr(message, "media_shown", False):
             shown.append(message)
             continue
-        made = _joined(*made_lines(message)) if _record(message) else ""
+        lines = _made_parts(message) if _record(message) else []
+        made = _joined(*(line for _, line in lines))
+        # Each line kept with what it is about, for the token bar (noted).
+        about = [("note", word, line) for word, line in lines]
         meta = video_meta(message)
         if meta is None:
-            shown.append(_with_words(message, made, keep_media=True) if made else message)
+            if made:
+                copied = _with_words(message, made, keep_media=True)
+                noted(copied, message, about)
+                shown.append(copied)
+            else:
+                shown.append(message)
             continue
         if index == going:
-            shown.append(_with_words(message, _joined(made, header(meta)), keep_media=True))
+            copied = _with_words(message, _joined(made, header(meta)), keep_media=True)
+            noted(copied, message, about + [("video", _video_word(message), header(meta))])
+            shown.append(copied)
             continue
         found = description_for(character, message)
         words = (remembered(meta, found["text"],
                             again=getattr(message, "shown_as", "") == DESCRIPTION)
                  if found else forgotten(meta))
-        shown.append(_with_words(message, _joined(made, words), keep_media=False))
+        copied = _with_words(message, _joined(made, words), keep_media=False)
+        noted(copied, message, about + [("video", _video_word(message), words)])
+        shown.append(copied)
     return shown
 
 

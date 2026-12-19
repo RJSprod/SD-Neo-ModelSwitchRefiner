@@ -79,6 +79,10 @@ wrote into it), each a request and its answer -- nothing is held open
     POST   {PREFIX}/settings                ``{character, key, value}`` keeps one (a
                                             ``null`` value forgets it), ``{character,
                                             reset: true}`` forgets them all; the same answer
+    GET    {PREFIX}/tokens?character&thread what the thread's next prompt is made of, for
+                                            Settings' token bar: ``{ok, used, limit, exact,
+                                            total, media, kinds, items}``
+                                            (``mc_llm_conversation_ops.prompt_parts``)
     POST   {PREFIX}/lanes/{lane}/stop       ``image``'s or ``video``'s queue stopped: every
                                             Conversation+ job in it waiting or running,
                                             from every thread (``mc_plus_jobs.stop_lane``)
@@ -134,11 +138,12 @@ SETTINGS_ROUTE = f"{PREFIX}/settings"
 LANE_ROUTE = f"{PREFIX}/lanes/{{lane}}/stop"
 GUIDE_DEFAULTS_ROUTE = f"{PREFIX}/guide-defaults"
 HISTORY_ROUTE = f"{PREFIX}/history"
+TOKENS_ROUTE = f"{PREFIX}/tokens"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
           SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
-          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE)
+          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -1126,6 +1131,26 @@ def settings_set(body: dict) -> tuple:
         return _error("The setting could not be kept; the log says why.", 500, "failed")
 
 
+def tokens(query: dict) -> tuple:
+    """What a thread's next prompt is made of, for the token bar in Settings:
+    ``(status, body)``. Counts and the numbers of pictures and videos alone."""
+    try:
+        key = _key(str(query.get("character") or "").strip(), str(query.get("thread") or "").strip())
+    except Refused as said:
+        return _error(str(said))
+    try:
+        import mc_llm_conversation_ops as ops
+
+        found = ops.prompt_parts(key)
+    except Exception:
+        logger.warning("Model Chain: Conversation+ — the prompt's parts could not be counted",
+                       exc_info=True)
+        return _error("The prompt could not be counted; the log says why.", 500, "failed")
+    if not found:
+        return _error("This conversation has nothing to count yet.", 404, "missing")
+    return 200, dict(found, ok=True)
+
+
 def lane_stop(lane: str) -> tuple:
     """Stop Conversation+'s image or video queue: ``(status, body)``."""
     import mc_plus_jobs
@@ -1421,6 +1446,12 @@ def install(_demo=None, app=None) -> bool:
             return answered(await _offload(history_clear, body))
         return answered(await _offload(history, dict(request.query_params)))
 
+    async def tokens_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        return answered(await _offload(tokens, dict(request.query_params)))
+
     async def lane_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1453,7 +1484,8 @@ def install(_demo=None, app=None) -> bool:
                                        (SETTINGS_ROUTE, settings_route, ["GET", "POST"]),
                                        (LANE_ROUTE, lane_route, ["POST"]),
                                        (GUIDE_DEFAULTS_ROUTE, guide_defaults_route, ["POST"]),
-                                       (HISTORY_ROUTE, history_route, ["GET", "POST"])):
+                                       (HISTORY_ROUTE, history_route, ["GET", "POST"]),
+                                       (TOKENS_ROUTE, tokens_route, ["GET"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:

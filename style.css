@@ -15735,6 +15735,41 @@ div.form > div.mc-lv-launch {
    are dragged (the track takes the pointer, `touch-action: none`), the
    handles also by their keys. Every colour is the host's. */
 .mc-sheet-video .mc-sheet-body { overflow: hidden; }
+
+/* -- the RAM disk notice (javascript/mc_ram_disk.js, docs/07 §88): what it means in a
+   large first line, why, AIM's program and the free memory, and what Send does now. -- */
+.mc-sheet-ram-disk .mc-ram-disk-notice {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 46em;
+    margin: 0 auto;
+    padding: 8px 4px 16px;
+    line-height: 1.5;
+}
+.mc-sheet-ram-disk .mc-ram-disk-notice p { margin: 0; }
+.mc-sheet-ram-disk .mc-ram-disk-lead {
+    font-size: 1.45em;
+    font-weight: 700;
+    line-height: 1.3;
+}
+.mc-sheet-ram-disk .mc-ram-disk-notice[data-state="failed"] .mc-ram-disk-lead {
+    color: var(--error-text-color, #dc2626);
+}
+.mc-sheet-ram-disk .mc-ram-disk-why {
+    font-weight: 600;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--error-border-color, rgba(220, 38, 38, 0.5));
+}
+.mc-sheet-ram-disk .mc-ram-disk-facts {
+    margin: 0;
+    padding-left: 1.2em;
+    color: var(--body-text-color-subdued, inherit);
+}
+.mc-sheet-ram-disk .mc-ram-disk-lock {
+    color: var(--body-text-color-subdued, inherit);
+}
 .mc-video {
     display: flex;
     flex-direction: column;
@@ -16537,6 +16572,134 @@ div.form > div.mc-lv-launch {
 .mc-sheet-plus .mc-plus-settings-clear[data-armed="1"],
 .mc-sheet-plus .mc-plus-spatial-remove[data-armed="1"] {
     border-color: var(--error-border-color, currentColor);
+}
+
+/* -- the token bar: what the prompt the next message is added to is made of, a kind a
+   colour in one order (the reference palette's slots, checked by its validator against
+   both surfaces: light passes with contrast warnings, which the legend's numbers and the
+   list answer; dark passes), each picture or video a piece of its kind's segment, told
+   from its neighbour by a shade, the kinds parted by 2 px of the surface ----------- */
+
+/* Each colour a theme hook (--mc-chart-neutral, --mc-chart-1 to 5) over the validated
+   step, as every colour in this stylesheet is one a theme can set. */
+.mc-sheet-plus .mc-plus-tokens {
+    --mc-tokens-instructions: var(--mc-chart-neutral, #8c8c8c);
+    --mc-tokens-text: var(--mc-chart-1, #257de0);
+    --mc-tokens-picture: var(--mc-chart-2, #f47230);
+    --mc-tokens-note: var(--mc-chart-3, #00b894);
+    --mc-tokens-finding: var(--mc-chart-4, #f2a600);
+    --mc-tokens-video: var(--mc-chart-5, #ee7fac);
+}
+.dark .mc-sheet-plus .mc-plus-tokens {
+    --mc-tokens-instructions: var(--mc-chart-neutral, #7d828c);
+    --mc-tokens-text: var(--mc-chart-1, #338ced);
+    --mc-tokens-picture: var(--mc-chart-2, #e76624);
+    --mc-tokens-note: var(--mc-chart-3, #00a888);
+    --mc-tokens-finding: var(--mc-chart-4, #d28e05);
+    --mc-tokens-video: var(--mc-chart-5, #e24d8b);
+}
+.mc-sheet-plus .mc-plus-tokens [data-kind="instructions"] { --mc-tokens-kind: var(--mc-tokens-instructions); }
+.mc-sheet-plus .mc-plus-tokens [data-kind="text"] { --mc-tokens-kind: var(--mc-tokens-text); }
+.mc-sheet-plus .mc-plus-tokens [data-kind="picture"] { --mc-tokens-kind: var(--mc-tokens-picture); }
+.mc-sheet-plus .mc-plus-tokens [data-kind="note"] { --mc-tokens-kind: var(--mc-tokens-note); }
+.mc-sheet-plus .mc-plus-tokens [data-kind="finding"] { --mc-tokens-kind: var(--mc-tokens-finding); }
+.mc-sheet-plus .mc-plus-tokens [data-kind="video"] { --mc-tokens-kind: var(--mc-tokens-video); }
+.mc-sheet-plus .mc-plus-tokens-bar {
+    display: flex;
+    gap: 2px;
+    height: 16px;
+    border-radius: 4px;
+    overflow: hidden;
+}
+.mc-sheet-plus .mc-plus-tokens-bar[hidden] { display: none; }
+/* The segment paints nothing of its own: its pieces fill it, and a piece faded while
+   another picture is pointed at must show the surface through it, not its colour. */
+.mc-sheet-plus .mc-plus-tokens-kind {
+    display: flex;
+    flex-basis: 0;
+    min-width: 3px;
+}
+.mc-sheet-plus .mc-plus-tokens-piece {
+    flex: 1 1 0;
+    min-width: 1px;
+    background: var(--mc-tokens-kind);
+    transition: opacity 120ms ease;
+}
+.mc-sheet-plus .mc-plus-tokens-piece.shade {
+    filter: brightness(0.84);
+}
+.mc-sheet-plus .mc-plus-tokens-bar.lighting .mc-plus-tokens-piece:not(.lit) {
+    opacity: 0.3;
+}
+.mc-sheet-plus .mc-plus-tokens-readout {
+    margin: 0;
+    min-height: 1.5em;
+    font-variant-numeric: tabular-nums;
+}
+.mc-sheet-plus .mc-plus-tokens-legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17em, 1fr));
+    gap: 4px 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.mc-sheet-plus .mc-plus-tokens-key {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.mc-sheet-plus .mc-plus-tokens-swatch {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--mc-tokens-kind);
+}
+.mc-sheet-plus .mc-plus-tokens-key-label {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.mc-sheet-plus .mc-plus-tokens-key-value,
+.mc-sheet-plus .mc-plus-tokens-count {
+    font-variant-numeric: tabular-nums;
+    color: var(--body-text-color-subdued, inherit);
+    white-space: nowrap;
+}
+.mc-sheet-plus .mc-plus-tokens-list[hidden] { display: none; }
+.mc-sheet-plus .mc-plus-tokens-list-head {
+    min-height: 34px;
+    display: list-item;
+    cursor: pointer;
+    line-height: 34px;
+}
+.mc-sheet-plus .mc-plus-tokens-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.mc-sheet-plus .mc-plus-tokens-table th {
+    text-align: left;
+    font-weight: 600;
+    padding: 4px 8px 4px 0;
+    border-bottom: 1px solid var(--border-color-primary, currentColor);
+}
+.mc-sheet-plus .mc-plus-tokens-table td {
+    padding: 4px 8px 4px 0;
+    vertical-align: top;
+    border-bottom: 1px solid var(--border-color-primary, transparent);
+}
+.mc-sheet-plus .mc-plus-tokens-table th:last-child,
+.mc-sheet-plus .mc-plus-tokens-count {
+    text-align: right;
+    padding-right: 0;
+}
+.mc-sheet-plus .mc-plus-tokens-word {
+    white-space: nowrap;
+    font-weight: 600;
+}
+.mc-sheet-plus .mc-plus-tokens-row:hover {
+    background: var(--background-fill-secondary, transparent);
 }
 /* Enhanced deep vision: its switch, its one-click Set up and how far that is
    (docs/30 §9.1). */

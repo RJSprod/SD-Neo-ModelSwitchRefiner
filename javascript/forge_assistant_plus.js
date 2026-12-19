@@ -4488,6 +4488,16 @@
 
     /** The WanGP studio's class, with what Conversation+ adds. Made when first
      *  wanted: this file is loaded before forge_assistant_studio.js. */
+    // The RAM disk notice (javascript/mc_ram_disk.js, docs/07 §88): a send, Retry and
+    // Continue hold, with the notice open, while the RAM disk is off and that is not
+    // acknowledged. The server refuses them then too (RAM_DISK_OFF).
+    const RAM_DISK_ACTIONS = ["regenerate", "continue", "resend_from_user"];
+
+    function ramDiskHolds() {
+        const notice = window.mcRamDisk;
+        return !!(notice && typeof notice.holds === "function" && notice.holds());
+    }
+
     function plusClass() {
         if (PlusClass) return PlusClass;
         const Base = NS.studio && NS.studio.Studio;
@@ -4548,6 +4558,8 @@
             this.room = room;
             this.doc = room.ownerDocument;
             this.root = root;
+            // The RAM disk asked after as the room comes on screen (docs/07 §88).
+            if (window.mcRamDisk) window.mcRamDisk.opened();
             this.shownEpoch = "";
             this.lastRendered = "";
             this.headKey = "";
@@ -4831,6 +4843,9 @@
         /** A message from Learn's conversation is words: `@name.update` is a question
          *  about it there, never a save of the macro (`NS.onlyUpdates`). */
         Plus.prototype.send = function (view) {
+            // Learn's conversation too: every conversation holds while the RAM disk is off
+            // and that is not acknowledged (javascript/mc_ram_disk.js, docs/07 §88).
+            if (ramDiskHolds()) return Promise.resolve(false);
             if (this.inLearn(view)) return this.sendWords(view);
             // What it uses is the @ history's next answer.
             atHistory.at = 0;
@@ -5826,6 +5841,7 @@
          *  was drawn from. A branch -- asked for, an earlier reply carried on or
          *  written again -- is a thread of the room's own, and the room goes to it. */
         Plus.prototype.command = function (action, row, payload, moves, version) {
+            if (RAM_DISK_ACTIONS.indexOf(action) >= 0 && ramDiskHolds()) return Promise.resolve(false);
             const store = this.store();
             const view = this.view;
             const envelope = this.envelopeFor(action, row, payload, version);
@@ -5928,6 +5944,9 @@
          *  longer the one on screen; else sent -- and, for a branch, the room goes to
          *  it once it is made. */
         Plus.prototype.sendEdit = function (row, text, before, character, thread, here) {
+            if (ramDiskHolds()) {
+                return {ok: false, message: "Your RAM disk is off: the notice says what to do, then send again."};
+            }
             const words = String(text || "").trim();
             if (!words && !row.attachment) return {ok: false, message: "Your message needs words or a picture."};
             if (words === before.trim()) {
@@ -8280,6 +8299,8 @@
                 sheet.say(failure(error, "The @ history could not be cleared."), "warn");
             });
         });
+        const thread = String((view.selection && view.selection.thread) || "");
+        if (thread) sheet.body.appendChild(tokenSettings(sheet, character, thread));
         sheet.body.appendChild(writes);
         sheet.body.appendChild(pictures);
         sheet.body.appendChild(spatialSettings(sheet));
@@ -8306,6 +8327,160 @@
             });
         });
         return sheet;
+    }
+
+    // The token bar (2026-12-18: "a bar that shows how much of the conversation is taken
+    // up in text, or media. Each media should be represented uniquely on the bar"): the
+    // prompt this thread's next message is added to, as the server counts it
+    // (mc_llm_prompt_parts) -- a segment a kind in one order, each picture or video its
+    // own piece of its kind's, the pieces told apart by two shades -- with the legend's
+    // numbers and the list of every picture and video, largest first, as its table.
+    const TOKEN_KINDS = ["instructions", "text", "picture", "note", "finding", "video"];
+    const TOKEN_MEDIA = ["picture", "note", "finding", "video"];
+    const TOKEN_HOW = {picture: "seen as a picture", note: "its note", finding: "deep vision findings",
+                       video: "the video or what was written of it"};
+    const TOKEN_POINT = "Point at the bar, or a row below, to see what each part is.";
+    const PICTURE_MODES = {message: "Only with its message", last: "The last one", every: "Every one"};
+
+    function tokenWords(count) {
+        return Number(count || 0).toLocaleString("en-US");
+    }
+
+    function tokenShare(part, whole) {
+        if (!whole) return "0%";
+        const share = 100 * part / whole;
+        return (share > 0 && share < 1 ? "<1" : String(Math.round(share))) + "%";
+    }
+
+    /** What one picture or video takes, said as its parts. */
+    function tokenItemWords(item) {
+        return TOKEN_MEDIA.filter((kind) => item.by_kind && item.by_kind[kind])
+            .map((kind) => TOKEN_HOW[kind] + " " + tokenWords(item.by_kind[kind]))
+            .join(", ");
+    }
+
+    function tokenSettings(sheet, character, thread) {
+        const part = docMake("section", "mc-plus-settings-part mc-plus-tokens");
+        part.appendChild(docMake("h3", "mc-plus-settings-head", "This conversation's prompt"));
+        const lead = docMake("p", "mc-plus-note mc-plus-tokens-lead", "Counting…");
+        part.appendChild(lead);
+        const bar = docMake("div", "mc-plus-tokens-bar");
+        bar.setAttribute("role", "img");
+        bar.hidden = true;
+        part.appendChild(bar);
+        const readout = docMake("p", "mc-plus-note mc-plus-tokens-readout", TOKEN_POINT);
+        readout.setAttribute("aria-live", "polite");
+        readout.hidden = true;
+        part.appendChild(readout);
+        const legend = docMake("ul", "mc-plus-tokens-legend");
+        part.appendChild(legend);
+        const list = docMake("details", "mc-plus-tokens-list");
+        list.hidden = true;
+        part.appendChild(list);
+
+        function light(word, words) {
+            bar.querySelectorAll(".mc-plus-tokens-piece").forEach((piece) => {
+                piece.classList.toggle("lit", !!word && piece.getAttribute("data-word") === word);
+            });
+            bar.classList.toggle("lighting", !!word);
+            readout.textContent = words || TOKEN_POINT;
+        }
+
+        function draw(found) {
+            if (sheet.closed || !found) return;
+            const total = Number(found.total) || 0;
+            const limit = Number(found.limit) || 0;
+            const about = found.exact ? "" : "about ";
+            lead.textContent = total
+                ? about + tokenWords(total) + " tokens in the prompt your next message is added to"
+                  + (limit ? ", of " + tokenWords(limit) + " the model reads (" + tokenShare(total, limit) + ")" : "")
+                  + ". Media takes " + tokenShare(found.media, total) + " of it. Pictures: "
+                  + (PICTURE_MODES[found.pictures] || "") + "."
+                : "Nothing to count yet.";
+            while (bar.firstChild) bar.removeChild(bar.firstChild);
+            while (legend.firstChild) legend.removeChild(legend.firstChild);
+            while (list.firstChild) list.removeChild(list.firstChild);
+            const kinds = {};
+            (found.kinds || []).forEach((kind) => { kinds[kind.kind] = kind; });
+            const items = found.items || [];
+            TOKEN_KINDS.forEach((name) => {
+                const kind = kinds[name];
+                const tokens = kind ? Number(kind.tokens) || 0 : 0;
+                if (tokens > 0) {
+                    const segment = docMake("div", "mc-plus-tokens-kind");
+                    segment.setAttribute("data-kind", name);
+                    segment.style.flexGrow = String(tokens);
+                    if (TOKEN_MEDIA.indexOf(name) >= 0) {
+                        let shade = false;
+                        items.forEach((item) => {
+                            const own = Number(item.by_kind && item.by_kind[name]) || 0;
+                            if (!own) return;
+                            const piece = docMake("span", "mc-plus-tokens-piece" + (shade ? " shade" : ""));
+                            shade = !shade;
+                            piece.style.flexGrow = String(own);
+                            piece.setAttribute("data-word", String(item.word));
+                            const words = item.word + ": " + TOKEN_HOW[name] + ", " + tokenWords(own)
+                                + " tokens (" + tokenShare(own, total) + ")";
+                            piece.title = words;
+                            piece.addEventListener("pointerenter", () => light(String(item.word), words));
+                            segment.appendChild(piece);
+                        });
+                    } else {
+                        const piece = docMake("span", "mc-plus-tokens-piece");
+                        piece.style.flexGrow = "1";
+                        const words = kind.label + ": " + tokenWords(tokens) + " tokens ("
+                            + tokenShare(tokens, total) + ")";
+                        piece.title = words;
+                        piece.addEventListener("pointerenter", () => light("", words));
+                        segment.appendChild(piece);
+                    }
+                    bar.appendChild(segment);
+                }
+                if (!kind) return;
+                const row = docMake("li", "mc-plus-tokens-key");
+                row.setAttribute("data-kind", name);
+                const swatch = docMake("span", "mc-plus-tokens-swatch");
+                swatch.setAttribute("aria-hidden", "true");
+                row.appendChild(swatch);
+                row.appendChild(docMake("span", "mc-plus-tokens-key-label", String(kind.label)));
+                row.appendChild(docMake("span", "mc-plus-tokens-key-value",
+                                        tokenWords(tokens) + " · " + tokenShare(tokens, total)));
+                legend.appendChild(row);
+            });
+            bar.hidden = !total;
+            readout.hidden = !total;
+            bar.setAttribute("aria-label", (found.kinds || []).filter((kind) => kind.tokens > 0)
+                .map((kind) => kind.label + " " + tokenShare(kind.tokens, total)).join(", "));
+            bar.addEventListener("pointerleave", () => light("", ""));
+            // The table: every picture and video, largest first.
+            list.hidden = !items.length;
+            if (!items.length) return;
+            list.appendChild(docMake("summary", "mc-plus-tokens-list-head",
+                                     "Each picture and video (" + items.length + ")"));
+            const table = docMake("table", "mc-plus-tokens-table");
+            const head = docMake("tr", "");
+            ["", "What it takes", "Tokens"].forEach((words) => head.appendChild(docMake("th", "", words)));
+            table.appendChild(head);
+            items.slice().sort((one, other) => (other.tokens || 0) - (one.tokens || 0)).forEach((item) => {
+                const row = docMake("tr", "mc-plus-tokens-row");
+                row.appendChild(docMake("td", "mc-plus-tokens-word", String(item.word)));
+                row.appendChild(docMake("td", "", tokenItemWords(item)));
+                row.appendChild(docMake("td", "mc-plus-tokens-count",
+                                        tokenWords(item.tokens) + " · " + tokenShare(item.tokens, total)));
+                const words = item.word + ": " + tokenItemWords(item) + " (" + tokenShare(item.tokens, total) + ")";
+                row.addEventListener("pointerenter", () => light(String(item.word), words));
+                row.addEventListener("pointerleave", () => light("", ""));
+                table.appendChild(row);
+            });
+            list.appendChild(table);
+        }
+
+        api("/tokens?character=" + encodeURIComponent(character) + "&thread=" + encodeURIComponent(thread))
+            .then(draw, (error) => {
+                if (sheet.closed) return;
+                lead.textContent = failure(error, "The prompt could not be counted.");
+            });
+        return part;
     }
 
     // Enhanced deep vision in ⚙ Settings (docs/30-spatial.md §9.1): one switch for every

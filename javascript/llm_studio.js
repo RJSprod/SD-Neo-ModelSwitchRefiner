@@ -1174,6 +1174,7 @@
     // message that is, whether the action applies to it, and whether doing it
     // branches the thread are all answered on the other side of the button.
     function nominate(holder, bubble, role, action) {
+        if (RAM_DISK_ACTIONS.indexOf(action) >= 0 && ramDiskHolds()) return true;
         const ordinal = ordinalOf(holder, bubble, role);
         if (ordinal < 0) return false;
         const box = byId(ACTION_AT);
@@ -2629,9 +2630,36 @@
         return !!holding[hold.send] || uploading(byId(hold.chip));
     }
 
+    // The RAM disk notice (javascript/mc_ram_disk.js, docs/07 §88): Send, Enter in the
+    // send box, Regenerate, Continue and Send again from here hold, with the notice
+    // open, while the RAM disk is off and that is not acknowledged. The server refuses
+    // them then too (RAM_DISK_OFF), so a page that had not heard yet says so on its
+    // status line and holds from the next press.
+    const RAM_DISK_SEND = "mc-llm-chat-send";
+    const RAM_DISK_ACTIONS = ["regenerate", "continue", "resend"];
+
+    function ramDiskHolds() {
+        const notice = window.mcRamDisk;
+        return !!(notice && typeof notice.holds === "function" && notice.holds());
+    }
+
+    function ramDiskAsk() {
+        const notice = window.mcRamDisk;
+        if (notice && typeof notice.refresh === "function") notice.refresh(false);
+    }
+
     function onSendPress(event) {
         const hold = holdOfButton(event.target);
-        if (!hold || !waitsForPicture(hold)) return;
+        if (!hold) return;
+        if (hold.send === RAM_DISK_SEND) {
+            if (ramDiskHolds()) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
+            ramDiskAsk();
+        }
+        if (!waitsForPicture(hold)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         holdUntilUploaded(hold);
@@ -2647,7 +2675,14 @@
         if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
         if (!oneLine(event.target)) return;
         const hold = holdOfBox(event.target);
-        if (!hold || !waitsForPicture(hold)) return;
+        if (!hold) return;
+        if (hold.send === RAM_DISK_SEND && window.mcRamDisk && window.mcRamDisk.blocks()) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (event.type === "keydown") ramDiskHolds();
+            return;
+        }
+        if (!waitsForPicture(hold)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.type === "keydown") holdUntilUploaded(hold);
@@ -2724,6 +2759,30 @@
         waiting.observer = new MutationObserver(look);
         waiting.observer.observe(chip, {childList: true, subtree: true});
         waiting.timer = window.setTimeout(function () { end("late"); }, UPLOAD_WAIT_MS);
+    }
+
+    // The red "RAM disk off" chip after the Conversation chip in the header, and the RAM
+    // disk asked after whenever the header comes into view: the Conversation's moment
+    // of opening (docs/07 §88).
+    let ramDiskSeen = null;
+
+    function wireRamDisk() {
+        const notice = window.mcRamDisk;
+        const anchor = byId(CONV_CHIP);
+        if (!notice || !anchor || !anchor.parentNode) return;
+        const header = anchor.parentNode;
+        if (!header.querySelector(".mc-ram-disk-chip")) {
+            const chip = notice.chip(document);
+            header.insertBefore(chip, anchor.nextSibling);
+        }
+        if (typeof IntersectionObserver !== "function") return;
+        if (ramDiskSeen && ramDiskSeen.header === header) return;
+        if (ramDiskSeen) ramDiskSeen.observer.disconnect();
+        const observer = new IntersectionObserver(function (entries) {
+            if (entries.some(function (entry) { return entry.isIntersecting; })) notice.opened();
+        });
+        observer.observe(header);
+        ramDiskSeen = {header: header, observer: observer};
     }
 
     function wireHolds() {
@@ -3639,6 +3698,7 @@
         attempt("wire the attachment pickers", function () { PICKERS.forEach(wirePicker); });
         attempt("offer a video from the paperclip", wireVideo);
         attempt("hold a Send while its picture uploads", wireHolds);
+        attempt("show the RAM disk notice's chip", wireRamDisk);
         attempt("wire the composers", function () { PANELS.forEach(wireComposer); });
         attempt("give the edit row and Start reply with their keys", function () {
             CONVERSATION_ACTIONS.forEach(wireComposer);

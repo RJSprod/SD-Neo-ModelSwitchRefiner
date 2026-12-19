@@ -38,6 +38,18 @@ thread: a newer one shortens the older ones of its kind that thread carries
 yet: it is *pending* until the next reply saved in a thread that shows the picture
 (:func:`stamp_pending`). While the switch is off they stay kept and are left out of
 prompts (:func:`as_sent`).
+
+**Notes in play** (2026-12-19, Conversation+ threads): "notes before that need to be
+pulled in by reference". There an earlier picture is one line, ``[@image.7 was shown
+here]`` (:func:`reference_line`), and a picture's note and the findings this thread made
+of it go into a prompt only while the picture is *in play* (:func:`in_play`): it is in
+the message being answered (attached, or named, which attaches it), or in the last
+exchange -- the message the last reply answered, and what that reply made. They go with
+the message being answered, at the prompt's end, so only its tail changes from one prompt
+to the next. Any other picture's notes the model asks for in its reply, with
+``<notes of="@image.7"/>`` (:data:`LOOKUP`, :func:`looked_up`): the reply pauses there,
+the notes are put after the tag on its wire, and it goes on
+(``mc_llm_conversation_ops._with_lookups``).
 """
 
 from __future__ import annotations
@@ -45,6 +57,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 from pathlib import Path
@@ -538,6 +551,231 @@ def finding_line(finding: dict) -> str:
     return f"[Looking closer at {word}, you found:\n{str(finding.get('text') or '').strip()}]"
 
 
+# ------------------------------------------------------------- in play --
+
+def reference_line(word: str) -> str:
+    """An earlier picture in a Conversation+ thread: one line in its place, whatever was
+    noted of it (2026-12-19: "notes before that need to be pulled in by reference")."""
+    return f"[{word} was shown here]" if word else "[A picture was shown here]"
+
+
+def full_note_line(word: str, entry: dict | None) -> str:
+    """A picture's whole note while it is in play (:func:`in_play`), or ``""``."""
+    words = clean(str((entry or {}).get("note") or ""))
+    if not words:
+        return ""
+    return f"[What you noted of {word or 'this picture'}:\n{words}]"
+
+
+def _replies_of(history) -> set:
+    """The digests of every version of every reply in ``history`` (``mc_plus.digest``):
+    the replies of the thread a finding has to come from to be carried in it."""
+    import mc_plus
+
+    found = set()
+    for message in history or ():
+        if getattr(message, "role", "") != "assistant":
+            continue
+        versions = list(getattr(message, "versions", None) or ())
+        for text in versions or [getattr(message, "text", "") or ""]:
+            found.add(mc_plus.digest(text or ""))
+    found.discard("")
+    return found
+
+
+def thread_findings(entry: dict | None, replies: set, spatial_on=None) -> list:
+    """What ``@deepvision`` found in a picture in this thread -- its ``replies``
+    (:func:`_replies_of`) -- in the order found: never one still pending, a spatial one
+    a newer one replaced, nor a spatial one while the switch is off (``spatial_on``, a
+    function asked once)."""
+    asked = {}
+
+    def on() -> bool:
+        if "on" not in asked:
+            asked["on"] = bool(spatial_on()) if callable(spatial_on) else _spatial_on()
+        return asked["on"]
+
+    found = []
+    for finding in (entry or {}).get("findings") or ():
+        if finding.get("pending") or str(finding.get("reply") or "") not in replies:
+            continue
+        if finding.get("tool") in SPATIAL_TOOLS:
+            mark = finding.get("spatial")
+            if isinstance(mark, dict) and mark.get("superseded"):
+                continue
+            if not on():
+                continue
+        found.append(finding)
+    return sorted(found, key=lambda finding: float(finding.get("at") or 0.0))
+
+
+MAX_IN_PLAY = 16
+"""The most pictures whose notes go with one message: the message's own always, then
+the last exchange's, newest last. Any other is a lookup away (:data:`LOOKUP`)."""
+
+MAX_MADE_READ = 48
+"""The most numbers of a reply's result lines read for the pictures it made: a batch of a
+hundred has its newest read."""
+
+MADE_NUMBERS = re.compile(r"@image\.(\d{1,5})(?:\s+to\s+@image\.(\d{1,5}))?")
+
+
+def _made_numbers(text: str) -> list:
+    """The numbers of the pictures a reply's result lines say it made, in order, each
+    once (``mc_plus.result_line``; a range of three or more as one)."""
+    import mc_plus
+
+    numbers = []
+    for line in mc_plus.RESULT.finditer(str(text or "")):
+        said = line.group(0)
+        if " made by @" not in said:
+            continue
+        made = said.split(" made by @", 1)[0]
+        for match in MADE_NUMBERS.finditer(made):
+            first = int(match.group(1))
+            last = int(match.group(2) or first)
+            if last < first or last - first > 10_000:
+                last = first
+            numbers.extend(range(max(first, last - MAX_MADE_READ + 1), last + 1))
+    return list(dict.fromkeys(numbers))[-MAX_MADE_READ:]
+
+
+def _pictures_of(key, message) -> list:
+    """``[(word, records)]`` for each picture of a message of yours, first to last."""
+    import mc_llm_media
+
+    found = []
+    for record in mc_llm_media.records_in(message):
+        if mc_llm_media.record_is_video(record):
+            continue
+        try:
+            number = mc_llm_media.number_of(key, record, False)
+        except Exception:
+            continue
+        others = [each for each in mc_llm_media.records_of(key, mc_llm_media.IMAGE, number)
+                  if each != record]
+        found.append((f"@image.{number}", [record] + others))
+    return found
+
+
+def _made_by(key, message) -> list:
+    """``[(word, records)]`` for each picture a reply says it made."""
+    import mc_llm_media
+
+    numbers = _made_numbers(getattr(message, "text", "") or "")
+    if not numbers:
+        return []
+    by_number = mc_llm_media.records_by_number(key, mc_llm_media.IMAGE)
+    return [(f"@image.{number}", by_number[number]) for number in numbers
+            if by_number.get(number)]
+
+
+def in_play(key, history, going) -> list:
+    """``[(word, records)]``: the pictures whose notes go with the message at ``going``
+    (2026-12-19: "I want the LLM last reply and its image notes to be in cache, but no
+    earlier"): the last exchange's -- those of the message the last reply answered, then
+    those the reply made -- then the message's own, each once; at most
+    :data:`MAX_IN_PLAY`, the message's own always among them."""
+    history = list(history or ())
+    if going is None or not 0 <= going < len(history):
+        return []
+    own = _pictures_of(key, history[going])
+    reply = next((index for index in range(going - 1, -1, -1)
+                  if getattr(history[index], "role", "") == "assistant"), None)
+    before = []
+    if reply is not None:
+        asked = next((index for index in range(reply - 1, -1, -1)
+                      if getattr(history[index], "role", "") == "user"), None)
+        if asked is not None:
+            before += _pictures_of(key, history[asked])
+        before += _made_by(key, history[reply])
+    taken = {word for word, _ in own}
+    earlier = []
+    for word, records in before:
+        if word not in taken:
+            taken.add(word)
+            earlier.append((word, records))
+    room = max(MAX_IN_PLAY - len(own), 0)
+    return (earlier[-room:] if room else []) + own
+
+
+def entry_of(records, character: str) -> dict | None:
+    """``character``'s note of the first of ``records`` that has one -- the same picture
+    kept under another record (a macro's output attached later) is one picture."""
+    for record in records or ():
+        found = find(record, character)
+        if found is not None:
+            return found
+    return None
+
+
+def lines_for(word: str, entry: dict | None, replies: set, spatial_on=None) -> list:
+    """``[(kind, line)]``: a picture's whole note and what this thread found in it."""
+    lines = []
+    note = full_note_line(word, entry)
+    if note:
+        lines.append(("note", note))
+    for finding in thread_findings(entry, replies, spatial_on):
+        lines.append(("finding", finding_line({**finding, "word": word or finding.get("word")})))
+    return lines
+
+
+LOOKUP = re.compile(r"<notes[ \t]{1,3}of[ \t]{0,3}=[ \t]{0,3}[\"'‘’“”]?[ \t]{0,3}(@image\.(\d{1,5}))"
+                    r"[ \t]{0,3}[\"'‘’“”]?[ \t]{0,3}/?[ \t]{0,3}>", re.IGNORECASE)
+"""A reply's lookup of a picture's notes: ``<notes of="@image.7"/>``. On one line, and
+short: what is held back while it may still become one (:data:`LOOKUP_STARTED`) always
+covers it, so the text a page is given only ever grows."""
+
+LOOKUP_CLOSE = re.compile(r"</notes[ \t]{0,3}>", re.IGNORECASE)
+"""A closing tag a model may write after its lookup, shown to no one."""
+
+_SPACED_LOOKUP = re.compile(r"(?<=\s)(?:" + LOOKUP.pattern + r")(?:[ \t]{0,3}"
+                            + LOOKUP_CLOSE.pattern + r")?[ \t]?", re.IGNORECASE)
+"""A lookup after a space, with one space after it: taken out, it leaves one."""
+
+LOOKUP_STARTED = re.compile(r"</?(?:n(?:o(?:t(?:e(?:s(?:[ \t][^<>\n]{0,60})?[ \t]{0,3})?)?)?)?)?$",
+                            re.IGNORECASE)
+"""The start of what may still become a lookup, at the end of a reply being written: held
+back from the page until it is one or is not."""
+
+
+def looked_up(key, history, word: str, character: str) -> str:
+    """What a reply's lookup of ``word`` (``@image.7``) puts after its tag: the picture's
+    whole note and what this thread found in it, or a line saying there is none."""
+    import mc_llm_media
+
+    match = re.fullmatch(r"@image\.(\d{1,5})", str(word or "").strip(), re.IGNORECASE)
+    if not match:
+        return f"[{word} is not a picture of this conversation.]"
+    number = int(match.group(1))
+    try:
+        records = mc_llm_media.records_of(key, mc_llm_media.IMAGE, number)
+    except Exception:
+        records = []
+    word = f"@image.{number}"
+    if not records:
+        return f"[There is no {word} in this conversation.]"
+    lines = [line for _, line in lines_for(word, entry_of(records, character),
+                                           _replies_of(history))]
+    if not lines:
+        return f"[You kept no note of {word}.]"
+    return "\n".join(lines)
+
+
+def without_lookups(text: str) -> str:
+    """``text`` with every lookup taken out: what a reply shows and keeps."""
+    text = _SPACED_LOOKUP.sub("", str(text or ""))
+    return LOOKUP_CLOSE.sub("", LOOKUP.sub("", text))
+
+
+def shown_so_far(text: str) -> str:
+    """A reply being written as the page is shown it: without its lookups, and without
+    the start of one it may be writing (:data:`LOOKUP_STARTED`)."""
+    text = without_lookups(text)
+    started = LOOKUP_STARTED.search(text)
+    return text[:started.start()] if started else text
+
+
 def _joined_words(text: str, lines: list) -> str:
     """``lines`` after a message's words -- after the number a Conversation+ thread
     puts first, as the media lines go."""
@@ -559,7 +797,12 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
     -- the last of yours, unless ``spent`` (the prompt the next message will begin) --
     as its note (:func:`note_line`); in every thread, what ``@deepvision`` found in the
     message that asked for it (:func:`findings_for_reply`). Copies; never raises on a
-    picture it cannot read."""
+    picture it cannot read.
+
+    In a Conversation+ thread (2026-12-19) an earlier picture is one line instead
+    (:func:`reference_line`), nothing is put where it was found, and the message being
+    answered carries the notes and findings of the pictures in play (:func:`in_play`),
+    in every way of showing pictures."""
     import mc_llm_media
 
     history = list(history or ())
@@ -568,6 +811,7 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
     character = str(getattr(key, "character", "") or "")
     going = None if spent else mc_llm_media.last_user(history)
     shown = list(history)
+    plus = _is_plus(key)
     if once:
         for index, message in enumerate(history):
             if index == going or getattr(message, "role", "") != "user":
@@ -579,14 +823,20 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
             if not records:
                 continue
             lines = []
+            about = []
             for record in records:
                 try:
                     word = f"@image.{mc_llm_media.number_of(key, record, False)}"
                 except Exception:
                     word = ""
-                lines.append(note_line(word, find(record, character)))
+                lines.append(reference_line(word) if plus
+                             else note_line(word, find(record, character)))
+                about.append(("note", word, lines[-1]))
             shown[index] = _copy_with(message, _joined_words(str(message.text or ""), lines),
                                       keep_pictures=False)
+            mc_llm_media.noted(shown[index], message, about)
+    if plus:
+        return _with_in_play(key, shown, history, going, character)
     try:
         import mc_plus
     except Exception:
@@ -612,8 +862,63 @@ def as_sent(key, history, spent: bool = False, once: bool = True) -> list:
         asked = shown[before]
         made = _copy_with(asked, str(asked.text or "") + "\n" + "\n".join(
             finding_line(finding) for finding in found), keep_pictures=True)
+        mc_llm_media.noted(made, asked, [("finding", finding["word"], finding_line(finding))
+                                         for finding in found])
         made.findings_shown = True
         shown[before] = made
+    return shown
+
+
+def _is_plus(key) -> bool:
+    try:
+        import mc_plus
+
+        return mc_plus.is_plus(key)
+    except Exception:
+        return False
+
+
+def _with_in_play(key, shown: list, history: list, going, character: str) -> list:
+    """``shown`` with the message at ``going`` carrying the notes and findings of the
+    pictures in play (:func:`in_play`, read off ``history``, whose earlier messages still
+    hold their pictures), after its number and before its words: the end of the prompt,
+    so the prompt before it stays as the last one had it."""
+    import mc_llm_media
+
+    if going is None or not 0 <= going < len(shown):
+        return shown
+    message = shown[going]
+    if getattr(message, "in_play_shown", False):
+        return shown
+    try:
+        pictures = in_play(key, history, going)
+    except Exception:
+        logger.debug("Model Chain: could not read which pictures are in play", exc_info=True)
+        return shown
+    if not pictures:
+        return shown
+    replies = _replies_of(history)
+    asked = {}
+
+    def spatial_on() -> bool:
+        if "on" not in asked:
+            asked["on"] = _spatial_on()
+        return asked["on"]
+
+    lines, about = [], []
+    for word, records in pictures:
+        for kind, line in lines_for(word, entry_of(records, character), replies, spatial_on):
+            lines.append(line)
+            about.append((kind, word, line))
+    if not lines:
+        return shown
+    made = _copy_with(message, _joined_words(str(message.text or ""), lines),
+                      keep_pictures=True)
+    made.notes_shown = getattr(message, "notes_shown", False)
+    made.in_play_shown = True
+    mc_llm_media.noted(made, message, about)
+    shown = list(shown)
+    shown[going] = made
     return shown
 
 

@@ -8812,6 +8812,11 @@ finding into the message whose reply found it, by the reply's digest (`findings_
 The tests before this round run under the old defaults (`conftest`'s
 `_pictures_as_the_older_tests_knew_them`; `pictures_as_shipped` marks the new ones).
 
+In a Conversation+ thread, since 2026-12-19, neither: an earlier picture is one line, and a
+note and its findings go with the message being answered only while the picture is in play,
+the model looking any other up with `<notes of="@image.N"/>` (docs/28 §82). The rule above
+stays for LLM Studio's own threads.
+
 ### 79.3 The notes
 
 `ops._write_picture_notes`, after `_describe` and before the cache update: in a ONCE thread,
@@ -9364,3 +9369,98 @@ not be sent again. `forget_notes()` empties it all, for the tests (`tests/confte
 `_forget_conversation_plus_notes`).
 
 Tests: `tests/test_plus_system_rewarm.py`.
+
+## 88. The RAM disk notice, and Send locked until it is acknowledged (18 December 2026)
+
+The user, after a RAM disk that was off while Forge believed it on: a very large error,
+dismissible only by acknowledging it before going on, and whether the extension can talk
+to AIM or start it. Of the proposal: "Yes, lets build this."
+
+### 88.1 The check
+
+`mc_ram_disk_check`. While caches are on (`OPT_SAVE`, with room given), `_ask`:
+
+1. `mc_llm_slot_cache.folder_refusal` -- the drive is there and is not a real drive,
+   10 s at most (§85);
+2. `_try_folder` -- the folder made if it is not, `CHECK_BYTES` (4 KiB) of random bytes
+   written to `.model-chain-check-<pid>`, flushed, read back, compared and removed, on a
+   thread of its own, `WRITE_SECONDS` (5 s) at most (`_within`). The name ends in neither
+   `.slot` nor `.reroll`, so the emptying (§86) never counts it.
+
+The reading: `off` (caches off, or no room given: nothing is said), `ok`, or `failed`
+with `reason` in plain words and `cause` (`missing`, `stalled`, `unset`, `refused`,
+`write`). The drive is named in the reason (*R: is not there*), never in a log line;
+under `LOW_MEMORY_BYTES` (2 GB) free the reason ends *Windows has only 1.1 GB of memory
+free*, because a RAM disk that grows as it is written cannot grow without it.
+
+When: `mc_ram_disk_api.install` at `app_started` (`check_later("start")`); every
+`launch_flags` with caches on (`"model"`); a `Server.save` refused for its folder, short
+of room, or whose `/slots` save failed (`"save"`; not when llama-server did not answer,
+which is not the drive's); and a view's GET (`check_if_old`: a reading under
+`FRESH_SECONDS`, 3 s, answers without asking). `check_later` runs one check however
+often it is asked while one waits or runs; `check` waits for one already running
+instead of asking twice.
+
+### 88.2 The lock
+
+`_State.episode` counts the times the reading went from anything else to `failed`;
+`acknowledge(episode)` keeps the episode on the user's screen, and an older one is
+ignored. `blocks` is `failed` and not acknowledged. So the acknowledgement lasts while it
+keeps failing, and ends when the RAM disk answers again and then fails again, or when
+Forge restarts (the state is the process's).
+
+Every view holds its sends (§88.3); the server holds too:
+`mc_llm_conversation_ops.begin` raises `Refused(RAM_DISK_OFF, REFUSAL, ram_disk=...)`
+(409) after its other refusals and before the plan, so every generating command --
+send, regenerate, continue, resend_from_user -- from any view, LLM Studio's Gradio Send
+included, is refused with *Your RAM disk is off, so conversation caches are not being
+kept. Open the RAM disk notice and choose “I understand, continue without caches”, or
+“Check again” once it is back.* Follow-ups that do not pass `begin` (a Count's next
+reply, `rewarm`, Conversation+'s card runs) are not held: they come from a send the user
+already made.
+
+### 88.3 The views
+
+`service.capabilities()` carries `ram_disk` (`summary()`: state, reason, drive, episode,
+acknowledged, blocks), so the panel, the studio and the room hear it with every bootstrap
+and idle look. `GET/POST /model-chain/llm/ram-disk` (`mc_ram_disk_api`, behind the
+conversation key): the full reading with `memory_free` and `aim`; `check`,
+`acknowledge`, `open_settings`.
+
+`javascript/mc_ram_disk.js` (`window.mcRamDisk`) keeps the page's reading and draws the
+notice, an `mcSheet` of kind `ram-disk`: the lead, what it means, *Why: …*, AIM's
+program and the free memory, what Send does now, and **Open AIM's RAM disk settings**
+(where found), **Check again**, **I understand, continue without caches** (or **Close**
+once chosen). `take(reading, visible)` opens it for an episode this page has not shown
+while a view is on screen; `opened()` asks the route as a view comes on screen;
+`holds()` at a send opens it and answers true while it blocks; `chip(doc)` is a red
+*RAM disk off* button with its own inline look (so a shadow root needs no style), shown
+while the reading is `failed`, opening the notice. Each view:
+
+- **The panel** (`forge_assistant.js`): `Shell.send`, `sendAgain` and `act`'s
+  regenerate, continue and resend_from_user hold; the chip before the grip
+  (`paintRamDisk`, from `render`); `open` asks.
+- **The studio** (`forge_assistant_studio.js`): `send`, `sendAgain`; the chip at the end
+  of the head; `open` asks.
+- **Conversation+** (`forge_assistant_plus.js`): `Plus.send` (Learn's too), `command`'s
+  regenerate, continue and resend_from_user, and an edit's `sendEdit`; the chip in the
+  head, inside the top bar; `Plus.open` asks.
+- **LLM Studio** (`llm_studio.js`): the upload hold's capture-phase listeners hold Send
+  and Enter in the send box (the edit row's Save is not a send); `nominate` holds
+  regenerate, continue and resend; a press that goes asks the route for the next one; the
+  chip after the Conversation chip (`wireRamDisk`), and the header coming into view asks.
+
+### 88.4 AIM, watched
+
+`aim_status`: on Windows, whether `RamDyn.exe` is running (psutil's process list by name;
+None when it cannot be read) and whether `RamDiskUI.exe` is found -- in the running
+program's folder, else Program Files' `AIM Toolkit` or `ImDisk`. `open_settings` opens it
+with `os.startfile`, so Windows asks for an administrator's leave as when it is opened
+by hand. Nothing here makes, starts or stops a RAM disk, nor needs an administrator.
+
+Tests: `tests/test_ram_disk_check.py` (the check, the lock, the refusal, the route),
+`tests/test_ram_disk_notice_page.py` (the notice through Conversation+),
+`tests/test_llm_studio_ram_disk_js.py` (LLM Studio's holds) and
+`TestTheRamDiskHoldsSend` in `tests/test_assistant_v2_js.py` (the panel's). Every other
+test runs with `check_later` a no-op and the state forgotten (`conftest`).
+
