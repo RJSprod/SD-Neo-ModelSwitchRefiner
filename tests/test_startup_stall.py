@@ -12,9 +12,6 @@ These tests hold that:
   a wait -- for the folder's refusal, the Setup's line, the folder listing and a
   model's start -- and a drive that holds one question is not asked again until it
   lets go (``TestADriveThatDoesNotAnswer``);
-* PowerShell is given no input, is ended with its children when it overruns, its
-  output is not waited for after that, and an overrun is not remembered as the
-  drive's kind (``TestPowerShell``);
 * the start's recovery is waited for ``RECOVER_WAIT_SECONDS`` at most
   (``TestTheStartDoesNotWait``);
 * the start's stall report is set when the script loads and cancelled when Forge
@@ -24,7 +21,6 @@ These tests hold that:
 from __future__ import annotations
 
 import logging
-import subprocess
 import sys
 import threading
 import time
@@ -39,8 +35,6 @@ import mc_startup_watch
 from conftest import keep_caches_on_ram_disk
 
 QUICK = 0.2
-
-REAL_END_TREE = cache._end_tree
 
 
 @pytest.fixture(autouse=True)
@@ -114,16 +108,6 @@ class TestADriveThatDoesNotAnswer:
 
         assert cache.folder_refusal(str(ram_disk)) is None
 
-    def test_a_kind_it_could_not_learn_is_said_and_not_remembered(self, ram_disk,
-                                                                  monkeypatch):
-        def stalls(path):
-            raise cache.DriveStalled("Windows did not say what the drive is")
-
-        monkeypatch.setattr(cache, "drive_kind", stalls)
-        assert cache.folder_refusal(str(ram_disk)) == cache.STALLED
-        monkeypatch.setattr(cache, "drive_kind", lambda path: "ram")
-        assert cache.folder_refusal(str(ram_disk)) is None
-
     def test_nothing_is_kept_and_the_setup_line_says_why_at_once(
             self, ram_disk, monkeypatch, held):
         import mc_llm_setup_panel
@@ -184,72 +168,6 @@ class TestADriveThatDoesNotAnswer:
 
         assert cache.folder_setting() == str(tmp_path / "slots")
         assert "did not answer" in said and "Not saved" not in said
-
-
-class Child:
-    """A stand-in PowerShell that never answers."""
-
-    def __init__(self, args, **kwargs):
-        self.args, self.kwargs, self.pid = args, kwargs, 4242
-        self.waited, self.killed = [], False
-        Child.made.append(self)
-
-    def communicate(self, timeout=None):
-        self.waited.append(timeout)
-        raise subprocess.TimeoutExpired(self.args, timeout)
-
-    def kill(self):
-        self.killed = True
-
-
-class TestPowerShell:
-    @pytest.fixture(autouse=True)
-    def stand_in(self, monkeypatch):
-        Child.made = []
-        monkeypatch.setattr(subprocess, "Popen", Child)
-        ended = []
-        monkeypatch.setattr(cache, "_end_tree", ended.append)
-        return ended
-
-    def test_it_is_given_no_input_and_ended_when_it_overruns(self, stand_in):
-        with pytest.raises(cache.DriveStalled):
-            cache._powershell("Get-Partition")
-
-        child = Child.made[0]
-        assert child.kwargs["stdin"] is subprocess.DEVNULL
-        assert child.waited == [cache.POWERSHELL_SECONDS], "its output not waited for again"
-        assert stand_in == [child]
-
-    def test_an_overrun_is_not_taken_as_a_drive_nothing_is_known_of(self, monkeypatch):
-        monkeypatch.setenv("SystemDrive", "C:")
-        asked = []
-
-        def overruns(script):
-            asked.append(script)
-            raise cache.DriveStalled("Windows did not say what the drive is")
-
-        monkeypatch.setattr(cache, "_powershell", overruns)
-        monkeypatch.setattr(cache.os, "name", "nt")
-        from pathlib import PureWindowsPath
-
-        for _ in range(2):
-            with pytest.raises(cache.DriveStalled):
-                cache.drive_kind(PureWindowsPath("R:\\llm-slots"))
-        assert len(asked) == 2, "asked again, not remembered"
-
-    def test_the_tree_is_ended_with_taskkill_on_windows(self, monkeypatch):
-        ran = []
-        monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: ran.append((args, kwargs)))
-        monkeypatch.setattr(cache, "os", types.SimpleNamespace(name="nt"))
-        child = types.SimpleNamespace(pid=4242, killed=False)
-        child.kill = lambda: setattr(child, "killed", True)
-
-        REAL_END_TREE(child)
-
-        args, kwargs = ran[0]
-        assert args[:4] == ["taskkill", "/T", "/F", "/PID"] and args[4] == "4242"
-        assert kwargs["stdin"] is subprocess.DEVNULL and kwargs["timeout"] > 0
-        assert child.killed
 
 
 class TestTheStartDoesNotWait:

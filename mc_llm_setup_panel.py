@@ -2198,11 +2198,11 @@ def save_ram_disk_budget(value):
 
 
 def use_ram_disk_folder(path):
-    """RAM disk folder: written, unless the folder is on a drive this machine says
-    is a real one -- that one is refused and not saved, so a cache can never be
-    pointed at the SSD. One on a RAM disk that is not there, or did not answer,
-    is saved and said: every model load asks its drive again before anything is
-    written to it."""
+    """RAM disk folder: written, unless it is no whole path, a network folder or a
+    folder on the drive this machine starts from -- those are refused and not
+    saved. Any other drive is taken as the RAM disk you made. One on a RAM disk
+    that is not there, or did not answer, is saved and said: every model load
+    asks its drive again before anything is written to it."""
     import mc_llm_slot_cache as cache
 
     text = str(path or "").strip().strip('"')

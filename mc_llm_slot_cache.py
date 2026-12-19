@@ -65,26 +65,26 @@ A model without a window -- pure attention, or a hybrid whose recurrent state
 llama.cpp either resumes exactly or re-reads -- is saved and restored with no
 check, and resumes exactly where a reply in a running server would have.
 
-**Kept on a RAM disk, or nowhere.** Since 2026-12-17, at the user's word ("I
-don't want this to touch my SSD ... There should be a toggle to decide whether or
-not I want to save that cache inside of my RAM folder or not at all"), slot files
-are written only into a folder on a RAM disk the user chose (:data:`OPT_FOLDER`,
+**Kept on a RAM disk, or nowhere.** Since 2026-12-17, at the user's word ("I don't
+want this to touch my SSD ... There should be a toggle to decide whether or not I
+want to save that cache inside of my RAM folder or not at all"), slot files are
+written only into a folder on a RAM disk the user chose (:data:`OPT_FOLDER`,
 :func:`directory`), and only while the switch is on (:data:`OPT_SAVE`, off by
 default). llama-server hands a slot over only as a file in the folder it was
 started with, so with no RAM disk folder it is started with none and writes no
 slot file anywhere: the saved caches and a re-roll's backup
-(:mod:`mc_llm_reroll_backup`) both stand down. A folder on the drive Windows runs
-from, or on a drive Windows reports as an SSD, a hard drive, a USB drive or a
-file-backed virtual disk, is refused (:func:`folder_refusal`), and a RAM disk that
-is not there when a server starts leaves that server saving nothing -- never
-falling back to a drive. Every start removes the slot files earlier builds kept
-on the SSD (:func:`sweep`). A file is the conversation's whole cache: tens of
-megabytes for a short conversation, about 15 GB for Qwen4 at a million tokens. A
-save is weighed before it is made -- llama-server's own count of the slot's
-tokens times the model's cache per token (:func:`expected_bytes`) -- and made only
-when it leaves the RAM disk :data:`FREE_LEFT_BYTES` (:meth:`Server.save`), within
-the space the user gave them (:data:`OPT_BUDGET_GB`), which a re-roll's backups
-count against too.
+(:mod:`mc_llm_reroll_backup`) both stand down. A folder on the drive the machine
+starts from is refused (:func:`folder_refusal`); any other is taken as the RAM
+disk the user says it is (since 2026-12-19: Windows listed AIM Toolkit's RAM disk
+on a bus a real drive uses), and a RAM disk that is not there when a server starts
+leaves that server saving nothing -- never falling back to a drive. Every start
+removes the slot files earlier builds kept on the SSD (:func:`sweep`). A file is
+the conversation's whole cache: tens of megabytes for a short conversation, about
+15 GB for Qwen4 at a million tokens. A save is weighed before it is made --
+llama-server's own count of the slot's tokens times the model's cache per token
+(:func:`expected_bytes`) -- and made only when it leaves the RAM disk
+:data:`FREE_LEFT_BYTES` (:meth:`Server.save`), within the space the user gave them
+(:data:`OPT_BUDGET_GB`), which a re-roll's backups count against too.
 
 Nothing here is content. The files hold what llama-server wrote; the names are
 hashes; the console lines give token counts, sizes and times, never text, and
@@ -274,15 +274,6 @@ def why_not() -> str | None:
 # The RAM disk folder
 # --------------------------------------------------------------------------- #
 
-PHYSICAL_MEDIA = ("SSD", "HDD", "SCM")
-"""``MSFT_PhysicalDisk.MediaType`` names of a real drive."""
-
-PHYSICAL_BUSES = ("ATA", "ATAPI", "SATA", "NVMe", "SAS", "USB", "SD", "MMC", "RAID",
-                  "iSCSI", "Fibre Channel", "1394", "SSA", "Spaces", "File Backed Virtual")
-"""``MSFT_Disk.BusType`` names of a drive or of something kept on one: a disk on
-these is not a RAM disk. A RAM disk's driver reports a virtual or SCSI bus, or no
-disk at all."""
-
 _kinds: dict = {}
 _kinds_guard = threading.Lock()
 
@@ -292,11 +283,16 @@ NOT_THERE = ("The RAM disk is not there, so nothing is kept. Start the RAM disk,
 STALLED = ("The RAM disk did not answer, so nothing is kept for now. It is asked again "
            "the next time the model loads.")
 """:func:`folder_refusal` when the drive did not say in :data:`DRIVE_CHECK_SECONDS`
-whether it is there and what it is."""
+whether it is there."""
+
+SYSTEM_DRIVE = ("That folder is on the drive this machine starts from, which is not a "
+                "RAM disk, so nothing is kept.")
+""":func:`folder_refusal` for a folder on the system drive: Windows' ``SystemDrive``,
+or the filesystem mounted at ``/``."""
 
 DRIVE_CHECK_SECONDS = 10.0
-"""Seconds the RAM disk has to say it is there and what it is, and to list its
-folder (:func:`drive_answer`, :func:`usage`).
+"""Seconds the RAM disk has to say it is there, and to list its folder
+(:func:`drive_answer`, :func:`usage`).
 
 2026-12-18, from the user ("after i installed extension and rebooted, forge wont
 start!"): the console stopped while the page was being made, where the Setup
@@ -306,9 +302,6 @@ process held in a disk driver cannot be ended until the driver lets go. So the
 question is asked on a thread of its own and its caller waits this long at
 most: no cache is kept that time, and Forge goes on starting."""
 
-POWERSHELL_SECONDS = 15.0
-"""Seconds Windows has to say what a drive is (:func:`_powershell`)."""
-
 _asking: dict = {}
 """The question to each folder's drive still being asked (:class:`_Asking`)."""
 
@@ -317,10 +310,14 @@ def folder_refusal(raw) -> str | None:
     """Why ``raw`` is no folder for caches, in a sentence with no path in it; None
     when it is one.
 
-    It has to be a whole path on a drive that is there, and not on a drive this
-    machine says is a real one. Windows can report a drive as an SSD or a hard
-    drive; it cannot always say a drive is RAM, so a drive it says nothing about
-    is taken at the user's word.
+    It has to be a whole path, not a network folder, on a drive that is there and
+    is not the one this machine starts from. What the drive is otherwise is taken
+    at the user's word: they made the RAM disk and chose the folder.
+
+    2026-12-19, from the user, of AIM Toolkit's RAM disk refused as "a drive":
+    "i setup the drive, i know its a ram disk"; "yes remove the check". AIM's
+    disk is a virtual SCSI disk that Windows can list on a bus a real drive uses,
+    so Windows is no longer asked what a drive is.
     """
     text = str(raw or "").strip()
     if not text:
@@ -337,18 +334,13 @@ def folder_refusal(raw) -> str | None:
     if not there:
         return NOT_THERE
     if kind == "system":
-        return ("That folder is on the drive Windows runs from, which is not a RAM disk, "
-                "so nothing is kept.")
-    if kind in ("ssd", "hdd", "disk"):
-        named = {"ssd": "an SSD", "hdd": "a hard drive"}.get(kind, "a drive")
-        return (f"This machine reports that folder's drive as {named}, not a RAM disk, "
-                "so nothing is kept.")
+        return SYSTEM_DRIVE
     return None
 
 
 class _Asking:
-    """One question to a folder's drive -- is it there, and what is it -- on a
-    thread of its own, to be answered by :attr:`deadline`."""
+    """One question to a folder's drive -- is it there, and is it the system
+    drive -- on a thread of its own, to be answered by :attr:`deadline`."""
 
     def __init__(self, path: Path, deadline: float):
         self.deadline = deadline
@@ -366,7 +358,8 @@ class _Asking:
 
 def drive_answer(path: Path, seconds: float | None = None) -> tuple[bool, str | None]:
     """``(there, kind)`` for ``path``'s drive: whether it is there
-    (:func:`_drive_there`) and, if it is, what it is (:func:`drive_kind`).
+    (:func:`_drive_there`) and, if it is, whether it is the system drive
+    (:func:`drive_kind`).
 
     Asked on a thread of its own. A drive that has not answered in ``seconds``
     (:data:`DRIVE_CHECK_SECONDS`) raises :class:`DriveStalled`; its question is
@@ -425,8 +418,9 @@ def _drive_there(path: Path) -> bool:
 
 
 def drive_kind(path: Path) -> str | None:
-    """What ``path``'s drive is: ``"ram"``, ``"system"``, ``"ssd"``, ``"hdd"``,
-    ``"disk"``, or None when this machine does not say. Asked once a drive."""
+    """``"system"`` when ``path`` is on the drive this machine starts from, which
+    is never a RAM disk; None for any other drive, which is taken as the RAM disk
+    the user says it is. Asked once a drive."""
     key = (os.name, (path.drive or path.anchor).casefold() if os.name == "nt"
            else str(_mount_of(path)))
     with _kinds_guard:
@@ -449,85 +443,7 @@ def _windows_kind(path: Path) -> str | None:
     system = os.environ.get("SystemDrive", "C:")
     if drive and drive.casefold() == system.casefold():
         return "system"
-    letter = drive[:1]
-    if not letter.isalpha():
-        return None
-    script = (f"$p = Get-Partition -DriveLetter {letter} -ErrorAction SilentlyContinue; "
-              "if ($p) { $d = $p | Get-Disk; "
-              "$m = (Get-PhysicalDisk | Where-Object DeviceId -eq $d.Number).MediaType; "
-              "\"$m|$($d.BusType)\" }")
-    answer = _powershell(script)
-    if not answer:
-        return None
-    media, _, bus = answer.strip().partition("|")
-    media, bus = media.strip(), bus.strip()
-    if media in PHYSICAL_MEDIA:
-        kind = "hdd" if media == "HDD" else "ssd"
-    elif bus in PHYSICAL_BUSES:
-        kind = "disk"
-    else:
-        kind = "ram"
-    logger.info("Model Chain: the conversation caches' drive reports media %s on bus %s; "
-                "taken as %s", media or "none", bus or "none",
-                "a RAM disk" if kind == "ram" else "a real drive")
-    return kind
-
-
-def _powershell(script: str) -> str:
-    """What PowerShell writes for ``script``; "" when it cannot be asked.
-
-    Given no input (``stdin`` is nothing), so it never waits on Forge's console.
-    One that has not answered in :data:`POWERSHELL_SECONDS` is ended with every
-    process it started (:func:`_end_tree`) and raises :class:`DriveStalled`, so
-    the drive is not taken as one nothing is known of: it is asked again the
-    next time. Its output is never waited for after that -- a process held in a
-    disk driver keeps its pipe open after it is told to end, which is what
-    ``subprocess.run`` would wait for.
-    """
-    import subprocess
-
-    try:
-        child = subprocess.Popen(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except Exception:
-        logger.debug("Model Chain: could not ask Windows what a drive is", exc_info=True)
-        return ""
-    try:
-        out, _err = child.communicate(timeout=POWERSHELL_SECONDS)
-    except subprocess.TimeoutExpired:
-        _end_tree(child)
-        logger.info("Model Chain: Windows did not say what the conversation caches' drive "
-                    "is in %g s; it is asked again the next time the model loads",
-                    POWERSHELL_SECONDS)
-        raise DriveStalled("Windows did not say what the drive is") from None
-    except Exception:
-        _end_tree(child)
-        logger.debug("Model Chain: could not ask Windows what a drive is", exc_info=True)
-        return ""
-    return out or ""
-
-
-def _end_tree(child) -> None:
-    """End ``child`` and every process it started; never waits on its output."""
-    import subprocess
-
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=5,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except Exception:
-            logger.debug("Model Chain: taskkill could not end PowerShell", exc_info=True)
-    try:
-        child.kill()
-    except Exception:
-        pass
-
-
-RAM_FILESYSTEMS = ("tmpfs", "ramfs")
+    return None
 
 
 def _mounts() -> list[tuple[str, str]]:
@@ -553,12 +469,7 @@ def _mount_of(path: Path) -> str:
 
 
 def _posix_kind(path: Path) -> str | None:
-    mounts = _mounts()
-    if not mounts:
-        return None
-    point = _mount_of(path)
-    filesystem = next((kind for found, kind in mounts if found == point), "")
-    return "ram" if filesystem in RAM_FILESYSTEMS else "disk"
+    return "system" if _mount_of(path) == "/" else None
 
 
 def ssd_places() -> list[Path]:

@@ -8,7 +8,7 @@ proposal: "Yes, lets build this."
 While **Conversation caches** are on (``mc_llm_slot_cache.OPT_SAVE``), the folder they are
 kept in is asked, at most a few seconds at a time:
 
-- whether its drive is there and is not a real drive (``mc_llm_slot_cache.folder_refusal``,
+- whether its drive is there and is not the system drive (``mc_llm_slot_cache.folder_refusal``,
   already bounded), then
 - a write of a few kilobytes into the folder, read back and removed (:func:`_try_folder`),
   on a thread of its own, :data:`WRITE_SECONDS` at most.

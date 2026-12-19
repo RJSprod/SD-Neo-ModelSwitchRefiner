@@ -216,11 +216,11 @@ class TestWhy:
         assert found["state"] == check.FAILED and found["cause"] == "unset"
         assert found["reason"] == "no RAM disk folder is chosen in LLM Studio → Setup"
 
-    def test_a_real_drive_is_said_as_the_cache_module_says_it(self, folder, monkeypatch):
-        monkeypatch.setattr(cache, "drive_kind", lambda path: "ssd")
+    def test_the_system_drive_is_said_as_the_cache_module_says_it(self, folder, monkeypatch):
+        monkeypatch.setattr(cache, "drive_kind", lambda path: "system")
         found = check.check("start")
-        assert found["reason"] == ("This machine reports that folder's drive as an SSD, not a "
-                                   "RAM disk, so nothing is kept")
+        assert found["reason"] == ("That folder is on the drive this machine starts from, "
+                                   "which is not a RAM disk, so nothing is kept")
         assert found["cause"] == "refused"
 
 

@@ -2768,7 +2768,7 @@ def keep_caches_on_ram_disk(host, monkeypatch, folder):
     host.shared.opts.set(mc_llm_slot_cache.OPT_SAVE, True)
     host.shared.opts.set(mc_llm_slot_cache.OPT_FOLDER, str(folder))
     mc_llm_slot_cache.forget_kinds()
-    monkeypatch.setattr(mc_llm_slot_cache, "drive_kind", lambda path: "ram")
+    monkeypatch.setattr(mc_llm_slot_cache, "drive_kind", lambda path: None)
     return folder
 
 

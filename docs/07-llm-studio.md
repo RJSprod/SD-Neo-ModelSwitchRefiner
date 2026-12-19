@@ -9018,22 +9018,16 @@ that does not answer in 10 s.
 
 ### 82.2 What counts as a RAM disk
 
-`folder_refusal`: a whole path, not a network folder, its drive there, and not a drive
-this machine says is real (`drive_kind`, asked once a drive until `forget_kinds`). On
-Windows: the drive Windows runs from (`SystemDrive`) is refused; otherwise PowerShell's
-`Get-Partition -DriveLetter X | Get-Disk` and the matching `Get-PhysicalDisk` give
-`MediaType|BusType`, and SSD, HDD or SCM media, or a bus in `PHYSICAL_BUSES` (SATA,
-NVMe, USB, File Backed Virtual, Spaces …), is a real drive. A RAM disk's driver lists
-no partition, or a virtual or SCSI bus with unspecified media, and is taken; so is a
-drive PowerShell says nothing of, since Windows cannot always say a drive is RAM. The
-log says what the drive reported, never the folder. On Linux only tmpfs or ramfs is
-taken. The Setup never saves a folder refused as a real drive; one whose RAM disk is
-not made yet is saved and said.
+`folder_refusal`: a whole path, not a network folder, its drive there, and not the
+drive the machine starts from (`drive_kind`, asked once a drive until `forget_kinds`):
+on Windows the drive in `SystemDrive`, on Linux the filesystem mounted at `/`. Any other
+drive is taken as the RAM disk the user says it is. The Setup never saves a folder
+refused there; one whose RAM disk is not made yet is saved and said.
 
-Not checked against a real AIM Toolkit RAM disk: the bus it reports is read from the
-driver's kind (a Storport miniport) and not seen. If Setup refuses a RAM disk, the
-console's line *the conversation caches' drive reports media … on bus …* says what
-Windows reported.
+As built on 17 December, a drive was also refused when PowerShell said it was real
+(`Get-Partition | Get-Disk`, `Get-PhysicalDisk`: SSD, HDD or SCM media, or a bus in
+`PHYSICAL_BUSES`). That refused the user's AIM Toolkit RAM disk, and was removed on
+19 December (§89).
 
 ### 82.3 The backup's file stays on the RAM disk
 
@@ -9206,10 +9200,9 @@ That is the likeliest hold. It was not seen happen: nothing was logged.
 - `usage()` lists the folder (`_count`) through `_within`, at the same limit, and
   counts nothing past it. `launch_flags` makes the folder the same way and keeps
   nothing past it, said once.
-- `_powershell` is a `Popen` with `stdin` `DEVNULL` and `communicate(timeout=15)`.
-  Past that, `_end_tree` (`taskkill /T /F`, then `kill`), never a second
-  `communicate`, and `DriveStalled`. `drive_kind` does not keep a kind it could not
-  learn, so the drive is asked again rather than taken at the user's word.
+- `_powershell` was a `Popen` with `stdin` `DEVNULL` and `communicate(timeout=15)`,
+  then `_end_tree` and `DriveStalled`. It went with the drive-type check on
+  19 December (§89): nothing here starts a process now.
 - The Setup saves a folder whose RAM disk did not answer, as it saves one whose RAM disk
   is not there: every model load asks its drive again before anything is written.
 
@@ -9384,8 +9377,8 @@ to AIM or start it. Of the proposal: "Yes, lets build this."
 
 `mc_ram_disk_check`. While caches are on (`OPT_SAVE`, with room given), `_ask`:
 
-1. `mc_llm_slot_cache.folder_refusal` -- the drive is there and is not a real drive,
-   10 s at most (§85);
+1. `mc_llm_slot_cache.folder_refusal` -- the drive is there and is not the system
+   drive, 10 s at most (§85, §89);
 2. `_try_folder` -- the folder made if it is not, `CHECK_BYTES` (4 KiB) of random bytes
    written to `.model-chain-check-<pid>`, flushed, read back, compared and removed, on a
    thread of its own, `WRITE_SECONDS` (5 s) at most (`_within`). The name ends in neither
@@ -9468,3 +9461,42 @@ Tests: `tests/test_ram_disk_check.py` (the check, the lock, the refusal, the rou
 `TestTheRamDiskHoldsSend` in `tests/test_assistant_v2_js.py` (the panel's). Every other
 test runs with `check_later` a no-op and the state forgotten (`conftest`).
 
+## 89. The RAM disk folder taken at your word (19 December 2026)
+
+The user, with the notice of §88 open -- *Why: This machine reports that folder's drive
+as a drive, not a RAM disk, so nothing is kept* -- and AIM Toolkit's own settings: a
+16 GB RAM disk on R:, dynamic allocation, NTFS, virtual memory, made at Windows'
+start, with `RamDyn.exe` running. "im getting this error. see also my setup"; "do we
+need to care about how its reported?"; "i setup the drive, i know its a ram disk";
+"yes remove the check, PR and merge".
+
+### 89.1 Why it was refused
+
+AIM's RAM disk is a disk presented by its own StorPort miniport (`phdskmnt`), as a
+SCSI disk. Windows lists such a disk with a bus type of its choosing -- SCSI, RAID or
+another -- and §82.2's check took RAID, and every bus in `PHYSICAL_BUSES`, as a real
+drive. *A drive*, in the sentence, was the bus, not the media. Which bus the user's
+Windows gave was not seen: the user's machine was not reachable from here.
+
+### 89.2 What is checked now
+
+`folder_refusal` refuses an empty folder, a relative path, a network folder, a drive
+that is not there (`NOT_THERE`), a drive that did not answer in 10 s (`STALLED`), and a
+folder on the system drive (`SYSTEM_DRIVE`: *That folder is on the drive this machine
+starts from, which is not a RAM disk, so nothing is kept.*). `drive_kind` answers
+`"system"` or None: `_windows_kind` compares the drive with `SystemDrive`, `_posix_kind`
+asks whether the folder's mount is `/`. PowerShell is not started, so nothing about a
+drive is logged and nothing can hold a start for 15 s. `PHYSICAL_MEDIA`,
+`PHYSICAL_BUSES`, `RAM_FILESYSTEMS`, `_powershell`, `_end_tree` and
+`POWERSHELL_SECONDS` are gone.
+
+§88's write test still runs: a folder that cannot be written and read back is still
+*RAM disk off*. What it cannot tell is a folder on an SSD that the user chose as a RAM
+disk; that is taken at the user's word, and a slot file would then be written to the
+SSD. The README and Learn's reference say to choose a folder on the RAM disk.
+
+Tests: `TestTheFolder`, `TestWhatWindowsSays` and `TestOnLinux` in
+`tests/test_llm_ram_disk_caches.py` (`test_an_aim_ram_disk_folder_is_taken` with
+`subprocess` stood in to hold that nothing is started), the system drive in
+`tests/test_ram_disk_check.py` and `tests/test_ram_disk_emptied.py`; `TestPowerShell`
+in `tests/test_startup_stall.py` went with what it tested.
