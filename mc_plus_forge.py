@@ -1546,14 +1546,28 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
         if at is not None and 0 <= at < len(args):
             args[at] = value
 
-    words = str(prompt or "").strip()
+    # Every capital AND and OR in lower case, in the words and both Literal boxes, so Forge
+    # reads one prompt where it would read several (mc_prompt_capitals).
+    import mc_prompt_capitals
+
+    words, lowered = mc_prompt_capitals.lowered_count(str(prompt or "").strip())
     if isinstance(literals, dict):
         boxes = literal_places(descriptors)
         if boxes:
             for side, at in boxes.items():
-                args[at] = str(literals.get(side) or "").strip()
+                args[at], found = mc_prompt_capitals.lowered_count(str(literals.get(side) or "").strip())
+                lowered += found
         else:
-            words = around(words, literals)
+            words, found = mc_prompt_capitals.lowered_count(around(words, literals))
+            lowered += found
+    elif literals is None:
+        for at in literal_places(descriptors).values():
+            if 0 <= at < len(args) and isinstance(args[at], str):
+                args[at], found = mc_prompt_capitals.lowered_count(args[at])
+                lowered += found
+    if lowered:
+        logger.info("Model Chain: Conversation+: %d capital AND or OR in a run's prompt were written "
+                    "in lower case, so Forge reads it as one prompt", lowered)
     tags = lora_tags(loras)
     put("prompt", words + ("\n" + tags if tags else ""))
     batch = batch if isinstance(batch, dict) else {}

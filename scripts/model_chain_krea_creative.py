@@ -2026,6 +2026,18 @@ def _unsay_on_bar(text: str, before) -> None:
         pass
 
 
+def _lowered(prompt):
+    """``prompt`` with every capital AND and OR in lower case (``mc_prompt_capitals``):
+    a prompt the writer made, before Forge reads it. Said in the log by count alone."""
+    import mc_prompt_capitals
+
+    text, count = mc_prompt_capitals.lowered_count(prompt)
+    if count:
+        logger.info("Model Chain: %d capital AND or OR in the written prompt were written in "
+                    "lower case, so Forge reads it as one prompt", count)
+    return text
+
+
 def _batch_count(p) -> int:
     try:
         return int(getattr(p, "n_iter", 1) or 1)
@@ -3169,12 +3181,16 @@ class ScriptKreaCreative(scripts.Script):
         if written is None:
             return
 
-        p.prompt = written.generation
+        # The written prompt with every capital AND and OR in lower case, so Forge
+        # reads it as one prompt (mc_prompt_capitals); the same for what Stage 2
+        # inherits, and every later batch's re-roll is matched against this one.
+        generation = _lowered(written.generation)
+        p.prompt = generation
         # What Stage 2 may inherit, if there is a Stage 2. Recorded whether or
         # not this generation had literals in it: the two prompts are the same
         # string when it did not, and a Stage 2 that reads one attribute on
         # every chain is simpler than one that has to know when to.
-        mc_lora.remember_inheritable(p, written.inheritable,
+        mc_lora.remember_inheritable(p, _lowered(written.inheritable),
                                      self._inheritable_negative)
         try:
             p.extra_generation_params.update(written.metadata)
@@ -3195,7 +3211,7 @@ class ScriptKreaCreative(scripts.Script):
             # would be no more varied for it. The Neutralizer is not asked
             # twice -- its answer is a subtraction of the same source.
             self._reroll = _Reroll(request=request, settings=dict(settings),
-                                   layout=layout, first=written.generation,
+                                   layout=layout, first=generation,
                                    first_metadata=dict(written.metadata),
                                    neutralized=neutralized[0] if neutralized else None)
             if _prompts_beside_images(layout):
@@ -3337,7 +3353,7 @@ class ScriptKreaCreative(scripts.Script):
                 "the first batch's prompt.")
             return
 
-        replaced = _swap_prompt(p, indices, plan.first, written.generation)
+        replaced = _swap_prompt(p, indices, plan.first, _lowered(written.generation))
         if not replaced:
             logger.warning("Model Chain: Creative Mode re-rolled %s, but something else "
                            "rewrote the same words of its prompts; they were left on the "

@@ -2801,11 +2801,18 @@ def _run_wangp(job: dict, record: dict, prompt: str, pictures: dict, size, stop,
     if pictures.get("last") is not None:
         images["end"] = pictures["last"]
     before, after = _placed(job)
+    # Every capital AND and OR in lower case before WanGP reads it (mc_prompt_capitals).
+    import mc_prompt_capitals
+
+    words, lowered = mc_prompt_capitals.lowered_count(_joined(before, prompt, after))
+    if lowered:
+        logger.info("Model Chain: Conversation+: %d capital AND or OR in a run's prompt were written "
+                    "in lower case before WanGP read it", lowered)
     answer = mini.submit({"snapshot": changed_snapshot(settings.get("snapshot"), record,
                                                        changes if changes is not None else job.get("changes"),
                                                        seed=seed),
                           "target": settings.get("target"), "model": settings.get("model")},
-                         _joined(before, prompt, after), images=images or None,
+                         words, images=images or None,
                          size=_sides(size),
                          # None while they are the snapshot's own: WanGP then runs its
                          # recorded multipliers, a schedule per phase or step included.

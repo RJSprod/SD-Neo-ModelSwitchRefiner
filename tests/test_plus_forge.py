@@ -728,6 +728,33 @@ class TestTheLiterals:
                               literals={"positive": "ohwx woman", "negative": "__outfits__"})
         assert args[place(TXT2IMG_NAMES, "prompt")] == "ohwx woman a grey cat __outfits__\n<lora:Fur:0.75>"
 
+    def test_capital_and_and_or_go_to_forge_in_lower_case_in_the_prompt_and_both_boxes(
+            self, host, monkeypatch, caplog):
+        """Forge reads a capital AND as one prompt ending and another starting
+        (mc_prompt_capitals): a run's words and both Literal boxes reach it in lower case,
+        an extra network's tag as written, and the log says how many, never the words."""
+        caplog.set_level(logging.INFO, logger="model_chain")
+        frozen = creative_frozen(monkeypatch, "the page's own", "the page's after")
+        args = forge.prepared("txt2img", frozen, prompt='{"description": "a cat AND a dog OR two"}',
+                              size=None, loras=[{"name": "AND", "weight": 1}],
+                              literals={"positive": "ohwx AND", "negative": "film OR grain"})
+        positive, negative = self.boxes()
+        assert args[place(TXT2IMG_NAMES, "prompt")] == '{"description": "a cat and a dog or two"}\n<lora:AND:1>'
+        assert (args[positive], args[negative]) == ("ohwx and", "film or grain")
+        said = [record.getMessage() for record in caplog.records if "capital AND" in record.getMessage()]
+        assert len(said) == 1 and said[0].endswith(
+            "Conversation+: 4 capital AND or OR in a run's prompt were written in lower case, so Forge "
+            "reads it as one prompt")
+        assert "cat" not in said[0] and "ohwx" not in said[0]
+        # What the boxes held at the snapshot, for a macro without literals of its own.
+        frozen = creative_frozen(monkeypatch, "kept AND", "after OR")
+        args = forge.prepared("txt2img", frozen, prompt="x", size=None, loras=[])
+        assert (args[positive], args[negative]) == ("kept and", "after or")
+        # Without the boxes, round the prompt.
+        args = forge.prepared("txt2img", creative_frozen(monkeypatch, literals=False), prompt="a AND b",
+                              size=None, loras=[], literals={"positive": "OR", "negative": ""})
+        assert args[place(TXT2IMG_NAMES, "prompt")] == "or a and b"
+
     def test_on_img2img_round_the_prompt(self, host, monkeypatch):
         frozen = TestPrepared().frozen(monkeypatch, "img2img")
         args = forge.prepared("img2img", frozen, prompt="night", size=None, loras=[],

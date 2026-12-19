@@ -1002,6 +1002,14 @@ class TestTheProcessingHook:
 
         assert p.prompt == "A low-angle impasto painting of a car."
 
+    def test_the_expansions_capital_and_and_or_reach_forge_in_lower_case(self, script, client):
+        """Forge reads a capital AND as a prompt ending and another starting
+        (mc_prompt_capitals): the writer's words go to it in lower case. A prompt typed and
+        generated with Creative Mode off is Forge's to read as typed."""
+        client.answers = ["A cat AND a dog, red OR blue."]
+        assert generate(script, "car").prompt == "A cat and a dog, red or blue."
+        assert generate(script, "cat AND dog", enabled=False).prompt == "cat AND dog"
+
     def test_the_hook_asks_for_the_expansion_itself(self, script, client):
         """The whole of the change this file was rewritten for.
 

@@ -1719,6 +1719,30 @@ The second line is said once a session for each set of lengths. On the
 2026-10-30 build the first line says Forge *repeats* the prompts and the second
 gives the size the repeat would have built.
 
+##### A capital AND or OR in a prompt a model wrote
+
+Forge reads **AND** in capitals, a word of its own, as the end of one prompt and
+the start of another: each piece is a prompt of its own and every step blends
+what each one makes (its composable prompts). A model writing a prompt does not
+mean that. On 2026-12-19 a Conversation+ layout with an AND in it was read as two
+prompts, and another as five, of very different lengths: the pictures came out
+with wrong colours and burnt, and twice as slow, every piece run at the longest
+one's length -- the padding above fills a short piece with copies of its last
+token, a 72-token piece with 1,460 of them (`model_chain.log`'s *a batch's
+prompts were 72 and 1,532 tokens long* at a batch of one is this; a batch of one
+has nothing else to pad).
+
+So every prompt this extension makes a picture or a video from has each capital
+**AND** and **OR** written in lower case where it is handed to the generator
+(2026-12-19: "a simple filter on the prompt before it gets sent to the
+generator"; "that's for every image and media we create"): a Conversation+ run's
+words and both Literal boxes on their way to Forge, its prompt on its way to
+WanGP, and Creative Mode's written prompt, each later batch's and what Stage 2
+inherits. Only a word in capitals alone: *ANDROID*, *ORANGE* and *And* stay, as
+do a LoRA's tag and a `__wildcard__`'s name. The log says how many, never the
+words. A prompt you type into Forge and generate yourself is never touched: there
+AND is Forge's to read as you meant it.
+
 ##### What the pass really used
 
 Whether Forge's allowance is a good bet is a question only a measurement
