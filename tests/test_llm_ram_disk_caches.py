@@ -10,12 +10,16 @@ These tests hold that:
 * with the switch off -- the default -- or no RAM disk folder, nothing is given
   to llama-server to write into, and nothing is made on any drive
   (``TestOffMeansNowhere``);
-* a folder on the drive Windows runs from, on one Windows reports as an SSD, a
-  hard drive, a USB drive or a file-backed disk, a relative path or a network
-  folder is refused, and a RAM disk that is not there leaves that start saving
-  nothing (``TestTheFolder``, ``TestWhatWindowsSays``, ``TestOnLinux``);
-* the Setup never saves a folder on a real drive, and says where caches are
-  kept or why nowhere (``TestTheSetup``);
+* a folder on the drive the machine starts from, a relative path or a network
+  folder is refused, any other drive is taken at the user's word whatever
+  Windows would report of it, and a RAM disk that is not there leaves that start
+  saving nothing (``TestTheFolder``, ``TestWhatWindowsSays``, ``TestOnLinux``);
+* the Setup never saves a folder on the system drive, and says where caches are
+  kept or why nowhere (``TestTheSetup``).
+
+2026-12-19, from the user, of AIM Toolkit's RAM disk refused as "a drive": "i
+setup the drive, i know its a ram disk"; "yes remove the check". Windows is no
+longer asked what a drive is.
 * no log line names the folder (``privacy`` in each).
 """
 
@@ -125,21 +129,17 @@ class TestTheFolder:
         assert "whole path" in cache.folder_refusal("llm-slots")
         assert cache.folder_refusal("\\\\server\\share\\slots") is not None
 
-    @pytest.mark.parametrize("kind, words", [
-        ("system", "drive Windows runs from"), ("ssd", "an SSD"), ("hdd", "a hard drive"),
-        ("disk", "a drive")])
-    def test_a_real_drive_is_refused(self, kind, words, tmp_path, monkeypatch):
-        monkeypatch.setattr(cache, "drive_kind", lambda path: kind)
+    def test_a_folder_on_the_system_drive_is_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cache, "drive_kind", lambda path: "system")
 
         refusal = cache.folder_refusal(str(tmp_path / "slots"))
 
-        assert refusal is not None and words in refusal
+        assert refusal == cache.SYSTEM_DRIVE
+        assert "drive this machine starts from" in refusal
         assert str(tmp_path) not in refusal
 
-    @pytest.mark.parametrize("kind", ["ram", None])
-    def test_a_ram_disk_or_a_drive_nothing_says_anything_of_is_taken(self, kind, tmp_path,
-                                                                     monkeypatch):
-        monkeypatch.setattr(cache, "drive_kind", lambda path: kind)
+    def test_any_other_drive_is_taken_at_your_word(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cache, "drive_kind", lambda path: None)
 
         assert cache.folder_refusal(str(tmp_path / "slots")) is None
 
@@ -161,33 +161,39 @@ class TestWhatWindowsSays:
     def system_drive(self, monkeypatch):
         monkeypatch.setenv("SystemDrive", "C:")
 
-    def kind(self, monkeypatch, answer, where="R:\\llm-slots"):
-        monkeypatch.setattr(cache, "_powershell", lambda script: answer)
-        return cache._windows_kind(PureWindowsPath(where))
+    @pytest.fixture
+    def no_process(self, monkeypatch):
+        import subprocess
 
-    def test_the_drive_windows_runs_from(self, monkeypatch):
-        assert self.kind(monkeypatch, "Unspecified|SCSI", "c:\\slots") == "system"
+        started = []
+        monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: started.append(a))
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: started.append(a))
+        return started
 
-    @pytest.mark.parametrize("answer, kind", [
-        ("SSD|NVMe", "ssd"), ("HDD|SATA", "hdd"), ("SCM|NVMe", "ssd"),
-        ("Unspecified|USB", "disk"), ("Unspecified|File Backed Virtual", "disk"),
-        ("Unspecified|Spaces", "disk"), ("Unspecified|SATA", "disk"),
-        ("Unspecified|SCSI", "ram"), ("Unspecified|Virtual", "ram"), ("|Unknown", "ram")])
-    def test_what_it_reports(self, monkeypatch, answer, kind, caplog):
-        with caplog.at_level(logging.INFO, logger="model_chain"):
-            assert self.kind(monkeypatch, answer + "\r\n") == kind
-        privacy(caplog.records, "llm-slots", "R:")
+    def test_the_drive_windows_runs_from(self):
+        assert cache._windows_kind(PureWindowsPath("c:\\slots")) == "system"
+        assert cache._windows_kind(PureWindowsPath("C:\\")) == "system"
 
-    def test_a_drive_it_lists_no_disk_for_is_not_known(self, monkeypatch):
-        assert self.kind(monkeypatch, "") is None
+    @pytest.mark.parametrize("where", ["R:\\llm-slots", "D:\\llm-slots", "r:\\"])
+    def test_any_other_drive_is_taken_and_windows_is_not_asked(self, where, no_process):
+        assert cache._windows_kind(PureWindowsPath(where)) is None
+        assert no_process == [], "no PowerShell, nothing asked of the drive"
 
-    def test_it_asks_for_that_drive_letter(self, monkeypatch):
-        asked = []
-        monkeypatch.setattr(cache, "_powershell", lambda script: asked.append(script) or "")
+    def test_windows_on_another_drive(self, monkeypatch):
+        monkeypatch.setenv("SystemDrive", "D:")
+        assert cache._windows_kind(PureWindowsPath("D:\\slots")) == "system"
+        assert cache._windows_kind(PureWindowsPath("C:\\slots")) is None
 
-        cache._windows_kind(PureWindowsPath("R:\\llm-slots"))
+    def test_an_aim_ram_disk_folder_is_taken(self, monkeypatch, no_process):
+        """The user's own: AIM Toolkit's RAM disk on R:, which Windows listed on a
+        bus a real drive uses."""
+        monkeypatch.setattr(cache.os, "name", "nt")
+        monkeypatch.setattr(cache, "Path", PureWindowsPath)
+        monkeypatch.setattr(cache, "_drive_there", lambda path: True)
 
-        assert "-DriveLetter R " in asked[0]
+        assert cache.folder_refusal("R:\\llm-slots") is None
+        assert cache.folder_refusal("C:\\llm-slots") == cache.SYSTEM_DRIVE
+        assert no_process == [], "nothing asked of Windows"
 
 
 class TestOnLinux:
@@ -195,14 +201,14 @@ class TestOnLinux:
         monkeypatch.setattr(cache, "_mounts", lambda: mounts)
         return cache._posix_kind(Path(where))
 
-    def test_a_tmpfs_is_a_ram_disk(self, monkeypatch):
+    def test_the_root_filesystem_is_the_system_drive(self, monkeypatch):
         mounts = [("/", "ext4"), ("/mnt/ram", "tmpfs")]
-        assert self.kind(monkeypatch, mounts, "/mnt/ram/llm-slots") == "ram"
+        assert self.kind(monkeypatch, mounts, "/home/user/llm-slots") == "system"
 
-    def test_anything_else_is_a_drive(self, monkeypatch):
-        mounts = [("/", "ext4"), ("/mnt/ram", "tmpfs")]
-        assert self.kind(monkeypatch, mounts, "/home/user/llm-slots") == "disk"
-        assert self.kind(monkeypatch, mounts, "/mnt/ramdisk/x") == "disk"
+    def test_any_other_mount_is_taken(self, monkeypatch):
+        mounts = [("/", "ext4"), ("/mnt/ram", "tmpfs"), ("/mnt/data", "ext4")]
+        assert self.kind(monkeypatch, mounts, "/mnt/ram/llm-slots") is None
+        assert self.kind(monkeypatch, mounts, "/mnt/data/llm-slots") is None
 
     def test_no_mount_table_is_not_known(self, monkeypatch):
         assert self.kind(monkeypatch, [], "/anything") is None
@@ -219,20 +225,20 @@ class TestTheSetup:
     def writes(self, host, monkeypatch, setup):
         monkeypatch.setattr(host.shared.opts, "save", lambda *a, **k: None, raising=False)
 
-    def test_a_folder_on_a_real_drive_is_never_saved(self, setup, host, tmp_path, monkeypatch,
-                                                     caplog):
-        monkeypatch.setattr(cache, "drive_kind", lambda path: "ssd")
+    def test_a_folder_on_the_system_drive_is_never_saved(self, setup, host, tmp_path,
+                                                         monkeypatch, caplog):
+        monkeypatch.setattr(cache, "drive_kind", lambda path: "system")
 
         with caplog.at_level(logging.INFO, logger="model_chain"):
             said, line = setup.use_ram_disk_folder(str(tmp_path / "slots"))
 
-        assert "Not saved" in said and "an SSD" in said
+        assert "Not saved" in said and "starts from" in said
         assert cache.folder_setting() == ""
         privacy(caplog.records, tmp_path)
 
     def test_a_ram_disk_folder_is_saved_and_the_line_says_where(self, setup, host, tmp_path,
                                                                  monkeypatch, caplog):
-        monkeypatch.setattr(cache, "drive_kind", lambda path: "ram")
+        monkeypatch.setattr(cache, "drive_kind", lambda path: None)
         host.shared.opts.set(cache.OPT_SAVE, True)
         folder = tmp_path / "slots"
 
@@ -256,7 +262,7 @@ class TestTheSetup:
 
     def test_a_folder_with_caches_off_says_to_turn_them_on(self, setup, host, tmp_path,
                                                            monkeypatch):
-        monkeypatch.setattr(cache, "drive_kind", lambda path: "ram")
+        monkeypatch.setattr(cache, "drive_kind", lambda path: None)
 
         said, line = setup.use_ram_disk_folder(str(tmp_path / "slots"))
 

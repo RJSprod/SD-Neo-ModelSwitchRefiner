@@ -339,9 +339,9 @@ class TestTheStartAndTheReload:
         assert cache.empty_ram_disk()[0] == 3
         assert not any(path.exists() for path in made["ours"])
 
-    def test_a_folder_on_a_real_drive_is_never_touched(self, ram_disk, monkeypatch):
+    def test_a_folder_on_the_system_drive_is_never_touched(self, ram_disk, monkeypatch):
         made = fill(ram_disk)
-        monkeypatch.setattr(cache, "drive_kind", lambda path: "ssd")
+        monkeypatch.setattr(cache, "drive_kind", lambda path: "system")
 
         assert cache.empty_ram_disk() == (0, 0)
         assert all(path.exists() for path in made["ours"])

@@ -1687,7 +1687,7 @@ On a card, the lines are "Writing its prompt…", "Re-rolling its prompt: settin
 - The copies share the space Setup gives the conversation caches, and the conversation used least recently goes first.
 - A message or reply after the copy was made makes it stale; the next re-roll copies afresh.
 - The copy needs **Conversation caches** set to *RAM disk* in LLM Studio's Setup, with a **RAM disk folder**. They are off by default, and then nothing is written to any drive. Without them, or without room, the conversation is read again after the re-roll as before.
-- A folder on an SSD, a hard drive or the drive Windows runs from is refused: the chat's memory never goes on a drive.
+- A folder on the drive Windows runs from is refused. Any other is taken as your RAM disk: never choose one on an SSD.
 
 ### Pictures, videos and objects
 

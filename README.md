@@ -8229,31 +8229,32 @@ that last sent a message, a switch its own thread; a change the list does not sh
 guide, LoRAs, literals -- reads nothing, and with no model running there is no cache to
 keep ([docs/07 §87](docs/07-llm-studio.md)).
 
-**Kept on a RAM disk, or nowhere** (2026-12-17: "rebuild our cache handling so that
-it never writes to SSD. There should be a toggle to decide whether or not I want to
-save that cache inside of my RAM folder or not at all"). Setup's **Conversation
-caches** is *Off* by default: llama-server is then started with no folder for slot
-files and writes none, on any drive. *RAM disk* keeps them in **RAM disk folder**, a
-folder on a RAM disk you made (AIM Toolkit's, say). A folder on the drive Windows
-runs from, or on a drive Windows reports as an SSD, a hard drive, a USB drive or a
-file-backed virtual disk, is refused and not saved; a network folder or a relative
-path is too. Windows cannot always say that a drive is RAM, so a drive it says
-nothing about is taken at your word. A RAM disk that is not there when the model
-loads -- not made yet after a reboot -- leaves that start keeping nothing, and never
-falls back to a drive. Nor does one that does not answer: the question whether the
-RAM disk is there and what it is, the listing of its folder and the making of it each
-wait **10 s** at most, and PowerShell, which says what the drive is, 15 s, after which
-it is ended with every process it started. The line under the setting then says *The
-RAM disk did not answer, so nothing is kept for now*; that start keeps nothing, and the
-next model load asks again. A drive that holds one question is not asked another until
-it lets go (2026-12-18: "after i installed extension and rebooted, forge wont start!"
--- the console stopped while the page was being made, where the Setup asks the RAM
-disk about itself). Every start, and the first start of the page, removes the
-cache files earlier builds kept on a drive -- `.prompt-caches` in each models folder
-and `prompt_caches` in the LLM data folder; the page waits 20 s at most for that
-and for what an interrupted download or move left behind, and builds itself while
-the rest goes on. The line under the setting says where
-caches are kept and how much they take, or why nowhere.
+**Kept on a RAM disk, or nowhere** (2026-12-17: "rebuild our cache handling so that it
+never writes to SSD. There should be a toggle to decide whether or not I want to save
+that cache inside of my RAM folder or not at all"). Setup's **Conversation caches** is
+*Off* by default: llama-server is then started with no folder for slot files and
+writes none, on any drive. *RAM disk* keeps them in **RAM disk folder**, a folder on a
+RAM disk you made (AIM Toolkit's, say). A folder on the drive Windows runs from is
+refused and not saved; a network folder or a relative path is too. Any other drive is
+taken as the RAM disk you say it is, and Windows is not asked what it is (2026-12-19,
+of AIM Toolkit's 16 GB RAM disk on R: refused as *a drive*: "i setup the drive, i know
+its a ram disk"; "yes remove the check"): AIM's disk is a virtual SCSI disk, which
+Windows can list on a bus a real drive uses, so what Windows reported could refuse a
+real RAM disk. Choose the folder on your RAM disk, then; one on an SSD would be
+written to. A RAM disk that is not there when the model loads -- not made yet after a
+reboot -- leaves that start keeping nothing, and never falls back to a drive. Nor does
+one that does not answer: the question whether the RAM disk is there, the listing of
+its folder and the making of it each wait **10 s** at most. The line under the setting
+then says *The RAM disk did not answer, so nothing is kept for now*; that start keeps
+nothing, and the next model load asks again. A drive that holds one question is not
+asked another until it lets go (2026-12-18: "after i installed extension and rebooted,
+forge wont start!" -- the console stopped while the page was being made, where the
+Setup asks the RAM disk about itself). Every start, and the first start of the page,
+removes the cache files earlier builds kept on a drive -- `.prompt-caches` in each
+models folder and `prompt_caches` in the LLM data folder; the page waits 20 s at most
+for that and for what an interrupted download or move left behind, and builds itself
+while the rest goes on. The line under the setting says where caches are kept and how
+much they take, or why nowhere.
 
 **Emptied whenever Forge ends, starts or reloads** (2026-12-18: "Can we ensure that
 we empty our memory from RAM disk when [Forge is] restarted or killed? I don't want it
@@ -8275,8 +8276,8 @@ backups (`.reroll`) -- are removed:
 - **At Reload UI**, once the language model has stopped.
 
 Only files directly in that folder whose names end in `.slot` or `.reroll` are removed,
-whether caches are on or off; nothing else in the folder, and nothing in a folder this
-machine reports as a real drive, is ever touched. A RAM disk that does not answer is not
+whether caches are on or off; nothing else in the folder, and nothing in a folder on
+the drive Windows runs from, is ever touched. A RAM disk that does not answer is not
 waited on: its files go at the next start. So the first reply of a conversation after
 Forge starts again reads it whole, as after a reboot of the computer.
 
