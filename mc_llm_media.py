@@ -146,6 +146,16 @@ def records_of(key, kind: str, number: int) -> list:
     return [record for record, found in numbers.items() if found == number]
 
 
+def records_by_number(key, kind: str) -> dict:
+    """``{N: [records]}`` for every ``@kind.N`` of a thread, each list oldest first: one
+    reading of the thread's numbers for many lookups (:func:`records_of`'s)."""
+    found = {}
+    numbers = _state(key).get("videos" if kind == VIDEO else "pictures") or {}
+    for record, number in numbers.items():
+        found.setdefault(number, []).append(record)
+    return found
+
+
 def number_history(key, messages) -> None:
     """Number every picture and video of yours in a thread, in the order they came:
     what a thread written before this numbering gets the first time it is listed."""

@@ -2766,7 +2766,7 @@ def _execute(operation: Operation, plan: dict) -> None:
     _deep_vision(operation, plan)
     opening_text, opening_join = streamed, join_space
     try:
-        for event in sessions.conversation(operation.request, operation.cancel):
+        for event in _reply_events(operation, plan):
             if event.kind == sessions.RESTART:
                 # WanGP took the card in the middle of the reply: the language model
                 # moved to Shared and writes the reply again from its start, the same
@@ -2842,6 +2842,173 @@ def _execute(operation: Operation, plan: dict) -> None:
     # The event stream ended without a terminal event, which is the other way a
     # reply finishes whole: everything that arrived, arrived.
     _finish(operation, plan, streamed, COMPLETED)
+
+
+MAX_LOOKUPS = 4
+"""The most lookups of a picture's notes one reply makes (:func:`_with_lookups`); a tag
+after that is taken out of the reply and answered by nothing."""
+
+LOOKING_UP_TEXT = "Reading its notes of {word}…"
+"""The status while a reply's lookup of a picture's notes is put on its wire."""
+
+
+def _reply_events(operation: Operation, plan: dict):
+    """The reply's events: ``mc_llm_sessions.conversation``'s, and in a Conversation+
+    thread with its lookups of pictures' notes answered (:func:`_with_lookups`)."""
+    import mc_llm_sessions as sessions
+
+    request = operation.request
+    if not (plan.get("plus") or {}).get("plus") or getattr(request, "context", 0):
+        yield from sessions.conversation(request, operation.cancel)
+        return
+    yield from _with_lookups(operation, plan)
+
+
+class _Linked:
+    """A stop of a reply's own, which the user's Stop also sets: what ends one part of a
+    reply at a lookup without stopping the reply."""
+
+    def __init__(self, parent):
+        import mc_llm_sessions as sessions
+
+        self.token = sessions.Cancellation()
+        self._over = threading.Event()
+        self._parent = parent
+        threading.Thread(target=self._follow, name="model-chain-llm-lookup-stop",
+                         daemon=True).start()
+
+    def _follow(self) -> None:
+        while not self._over.is_set():
+            if self._parent.event.wait(0.2):
+                self.token.cancel()
+                return
+
+    def close(self) -> None:
+        self._over.set()
+
+
+def _continued(base, text: str, written: int):
+    """``base``, the reply's request, ending on the reply so far -- ``text``, its
+    lookups and the notes after each -- for the model to go on from, without thinking
+    first: it is in the middle of its answer."""
+    import dataclasses
+
+    from prompt_master.core.models import draw_seed
+
+    wire = [dict(message) for message in base.messages]
+    head = ""
+    if base.prefilled and wire and wire[-1].get("role") == "assistant":
+        head = str(wire.pop().get("content") or "")
+    wire.append({"role": "assistant", "content": head + text})
+    return dataclasses.replace(base, messages=wire, prefilled=True, start_with="",
+                               thinking={}, seed=draw_seed(),
+                               max_tokens=max(512, int(base.max_tokens) - written // 3))
+
+
+def _with_lookups(operation: Operation, plan: dict):
+    """A Conversation+ reply's events, with each ``<notes of="@image.N"/>`` it writes
+    answered (2026-12-19: "notes before that need to be pulled in by reference"): the
+    reply is stopped at the tag, the picture's notes are put after it on its wire
+    (:func:`mc_llm_picture_notes.looked_up`), and the model goes on from there, at most
+    :data:`MAX_LOOKUPS` times. The page is given the reply without its lookups, the start
+    of one held back until it is one or is not (:func:`mc_llm_picture_notes.shown_so_far`),
+    so what the reply shows, speaks and keeps never has them; the notes are on the wire
+    alone. Every other event goes on as it came."""
+    import mc_llm_picture_notes as notes
+    import mc_llm_sessions as sessions
+
+    base = operation.request
+    history = list(plan.get("history") or [])
+    character = operation.key.character
+    request = base
+    done_raw = ""
+    """What the model wrote before this part, its lookups included."""
+    done_wire = ""
+    """The same with the notes each lookup put after it: the next part's prefill."""
+    shown = ""
+    looked = 0
+    resumed = False
+    while True:
+        link = _Linked(operation.cancel)
+        part = ""
+        found = None
+        ended = None
+        # Read to its end, never left: the stream holds the card until it ends
+        # (``mc_llm_sessions._Gpu``), and the next part asks for it.
+        stream = sessions.conversation(request, link.token)
+        try:
+            for event in stream:
+                if ended is not None or event.kind == sessions.THINKING and found is not None:
+                    continue
+                if event.kind == sessions.RESTART:
+                    # The part is written again from its start, and the page's text from
+                    # the reply's opening (_execute): what came before it is given again.
+                    part, found = "", None
+                    yield event
+                    shown = notes.shown_so_far(done_raw)
+                    if shown:
+                        yield sessions.Event(sessions.CHUNK, shown)
+                    continue
+                if event.kind == sessions.CHUNK:
+                    if found is not None:
+                        continue
+                    if resumed:
+                        # The part after a lookup: its status was the lookup's.
+                        resumed = False
+                        _advance(operation, GENERATING)
+                    part += event.text
+                    match = notes.LOOKUP.search(part) if looked < MAX_LOOKUPS else None
+                    if match is not None:
+                        # What came after the tag was written without its notes.
+                        part = part[:match.end()]
+                        found = match.group(1)
+                        link.token.cancel()
+                    now = notes.shown_so_far(done_raw + part)
+                    if now.startswith(shown) and len(now) > len(shown):
+                        yield sessions.Event(sessions.CHUNK, now[len(shown):])
+                        shown = now
+                    continue
+                if event.kind in (sessions.DONE, sessions.CANCELLED, sessions.FAILED):
+                    ended = event
+                    continue
+                if found is None:
+                    yield event
+        finally:
+            close = getattr(stream, "close", None)
+            if callable(close):
+                close()
+            link.close()
+        if found is not None and not operation.cancel.is_set() \
+                and (ended is None or ended.kind != sessions.FAILED):
+            looked += 1
+            _advance(operation, GENERATING, status=LOOKING_UP_TEXT.format(word=found))
+            try:
+                answer = notes.looked_up(operation.key, history, found, character)
+            except Exception:
+                logger.warning("Model Chain: a reply's lookup of a picture's notes could not "
+                               "be read", exc_info=True)
+                answer = f"[Your notes of {found} could not be read.]"
+            logger.info("Model Chain: LLM conversation — the reply looked up a picture's "
+                        "notes (%d of at most %d)", looked, MAX_LOOKUPS)
+            done_raw += part
+            done_wire += part + "\n" + answer + "\n"
+            request = _continued(base, done_wire, len(done_raw))
+            resumed = True
+            continue
+        whole = notes.without_lookups(done_raw + part)
+        if whole.startswith(shown) and len(whole) > len(shown):
+            yield sessions.Event(sessions.CHUNK, whole[len(shown):])
+            shown = whole
+        if ended is None:
+            return
+        if ended.kind == sessions.DONE:
+            # After a lookup the reply is the parts the page was given, not the last
+            # part's own text (_execute reads ``streamed`` for an empty one).
+            text = "" if looked else notes.without_lookups(ended.text)
+            yield sessions.Event(sessions.DONE, text, data=ended.data)
+            return
+        yield ended
+        return
 
 
 _counting = [0]

@@ -8812,6 +8812,11 @@ finding into the message whose reply found it, by the reply's digest (`findings_
 The tests before this round run under the old defaults (`conftest`'s
 `_pictures_as_the_older_tests_knew_them`; `pictures_as_shipped` marks the new ones).
 
+In a Conversation+ thread, since 2026-12-19, neither: an earlier picture is one line, and a
+note and its findings go with the message being answered only while the picture is in play,
+the model looking any other up with `<notes of="@image.N"/>` (docs/28 §82). The rule above
+stays for LLM Studio's own threads.
+
 ### 79.3 The notes
 
 `ops._write_picture_notes`, after `_describe` and before the cache update: in a ONCE thread,
