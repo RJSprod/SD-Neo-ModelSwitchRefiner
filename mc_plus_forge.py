@@ -1573,19 +1573,26 @@ def prepared(tab: str, frozen: dict, *, prompt: str, size: dict | None, loras: l
     batch = batch if isinstance(batch, dict) else {}
     put("n_iter", int(batch.get("count") or 1))
     put("batch_size", int(batch.get("size") or 1))
+    was = (_held(args, place, "width"), _held(args, place, "height"))
     if size:
-        was = (_held(args, place, "width"), _held(args, place, "height"))
         put("width", int(size["width"]))
         put("height", int(size["height"]))
-        hires = hires_for(args, place, was, (int(size["width"]), int(size["height"])))
-        if hires:
-            before = (_held(args, place, "hr_resize_x"), _held(args, place, "hr_resize_y"))
-            put("hr_resize_x", hires[0])
-            put("hr_resize_y", hires[1])
+        now = (int(size["width"]), int(size["height"]))
+    else:
+        now = (int(_number(was[0])), int(_number(was[1])))
+    hires = hires_for(args, place, was, now)
+    if hires:
+        before = (_held(args, place, "hr_resize_x"), _held(args, place, "hr_resize_y"))
+        put("hr_resize_x", hires[0])
+        put("hr_resize_y", hires[1])
+        if (int(_number(was[0])), int(_number(was[1]))) == now:
+            logger.info("Model Chain: Conversation+: Hires fix's resize moved from %sx%s to %dx%d, "
+                        "the shape of the first pass at %dx%d, so Forge does not stretch the picture",
+                        before[0], before[1], hires[0], hires[1], now[0], now[1])
+        else:
             logger.info("Model Chain: Conversation+: Hires fix's resize moved from %sx%s to %dx%d, "
                         "the shape of a run at %dx%d where the macro's is %sx%s",
-                        before[0], before[1], hires[0], hires[1], int(size["width"]),
-                        int(size["height"]), was[0], was[1])
+                        before[0], before[1], hires[0], hires[1], now[0], now[1], was[0], was[1])
     at = place.get("override_settings_texts")
     boxed = args[at] if at is not None and 0 <= at < len(args) else []
     settled = {name: value for name, value in (options or {}).items()}
@@ -1687,7 +1694,11 @@ def hires_for(args: list, place: dict, was: tuple, now: tuple) -> tuple | None:
     was a widescreen image crammed into a portrait"). One of the two set alone is followed
     by the other in the first pass's shape, which stretches nothing, but fixes that side.
     So, at a run of another size, both are the new shape at the area the snapshot's own
-    hires pass reached. Hires off, or by its scale alone: nothing to change."""
+    hires pass reached. And at the snapshot's own size, two sides of another shape than its
+    first pass are moved into the first pass's shape at the same area (2026-12-19: a macro
+    of 448x576 with Hires fix to 832x1024 stretched every picture 4.5% wider: "only
+    increase the scale of the image proportionally"); a side set alone, or two already in
+    that shape, are left for Forge. Hires off, or by its scale alone: nothing to change."""
     if not bool(_held(args, place, "enable_hr")):
         return None
     resize_x, resize_y = _number(_held(args, place, "hr_resize_x")), _number(_held(args, place, "hr_resize_y"))
@@ -1695,7 +1706,10 @@ def hires_for(args: list, place: dict, was: tuple, now: tuple) -> tuple | None:
         return None
     old_w, old_h = _number(was[0]), _number(was[1])
     new_w, new_h = int(now[0]), int(now[1])
-    if old_w <= 0 or old_h <= 0 or new_w <= 0 or new_h <= 0 or (int(old_w), int(old_h)) == (new_w, new_h):
+    if old_w <= 0 or old_h <= 0 or new_w <= 0 or new_h <= 0:
+        return None
+    same = (int(old_w), int(old_h)) == (new_w, new_h)
+    if same and (resize_x <= 0 or resize_y <= 0):
         return None
     if resize_y <= 0:
         resize_y = resize_x * old_h / old_w
@@ -1703,8 +1717,15 @@ def hires_for(args: list, place: dict, was: tuple, now: tuple) -> tuple | None:
         resize_x = resize_y * old_w / old_h
     scale = math.sqrt((resize_x * resize_y) / (old_w * old_h))
     step = 8
-    return (max(step, int(round(new_w * scale / step)) * step),
-            max(step, int(round(new_h * scale / step)) * step))
+    moved = (max(step, int(round(new_w * scale / step)) * step),
+             max(step, int(round(new_h * scale / step)) * step))
+    if same:
+        # Already the first pass's shape, as near as the grid lets it be: Forge's own.
+        if abs(resize_x / resize_y - new_w / new_h) <= abs(moved[0] / moved[1] - new_w / new_h):
+            return None
+        if moved == (int(resize_x), int(resize_y)):
+            return None
+    return moved
 
 
 def run_size(tab: str, frozen: dict) -> dict | None:

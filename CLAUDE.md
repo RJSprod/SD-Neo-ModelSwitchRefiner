@@ -495,7 +495,7 @@ A llama-server placed off the card -- moved to system RAM (`_restart_in_system_r
 
 ### Forge Neo upscales to both Resize sides with no crop -- a trap
 
-Forge Neo's `StableDiffusionProcessingTxt2Img.calculate_target_resolution` takes Hires fix's *Resize width to* and *height to*, both set, as the hires pass's exact size, whatever shape the first pass is; A1111 crops to keep the shape, Forge Neo does not. A Conversation+ macro freezes those two with its snapshot, so a run at another size made its first pass at the new shape and Forge squeezed it into the snapshot's (round 126). Anything that hands Generate a size of its own carries a set resize pair to that size (`mc_plus_forge.hires_for`); one side set alone Forge follows in the first pass's shape.
+Forge Neo's `StableDiffusionProcessingTxt2Img.calculate_target_resolution` takes Hires fix's *Resize width to* and *height to*, both set, as the hires pass's exact size, whatever shape the first pass is; A1111 crops to keep the shape, Forge Neo does not. A Conversation+ macro freezes those two with its snapshot, so a run at another size made its first pass at the new shape and Forge squeezed it into the snapshot's (round 126). Anything that hands Generate a size of its own carries a set resize pair to that size (`mc_plus_forge.hires_for`); one side set alone Forge follows in the first pass's shape. Since 2026-12-19 a pair of another shape than the first pass is put in its shape at the macro's own size too (a 448x576 macro with 832x1024 stretched every picture 4.5% wider; it runs to 816x1048, the same area): "only increase the scale of the image proportionally".
 
 ## Chronological index
 

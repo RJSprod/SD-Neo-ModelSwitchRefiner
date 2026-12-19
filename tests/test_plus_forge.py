@@ -495,10 +495,36 @@ class TestPrepared:
             assert abs(wide / tall - 1344 / 768) < 0.02
             assert abs(wide * tall - 1248 * 1824) / (1248 * 1824) < 0.03
 
-    def test_hires_is_left_alone_at_the_snapshots_size_by_its_scale_or_off(self, host, monkeypatch):
+    def test_at_the_snapshots_size_a_resize_of_another_shape_is_put_in_the_first_passs(
+            self, host, monkeypatch, caplog):
+        """2026-12-19: a macro of 448x576 with Hires fix to 832x1024 -- 1.86 times across and
+        1.78 down -- stretched every picture 4.5% wider ("only increase the scale of the
+        image proportionally"): the first pass's shape at the same area."""
+        frozen, at = self.hires(monkeypatch, 448, 576, 832, 1024)
+        with caplog.at_level(logging.INFO, logger="model_chain"):
+            args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 448, "height": 576},
+                                  loras=[])
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (816, 1048)
+        assert ("Hires fix's resize moved from 832x1024 to 816x1048, the shape of the first pass at "
+                "448x576, so Forge does not stretch the picture") in caplog.text
+        assert forge.shape_words("txt2img", args) == "first pass 448x576, Hires fix to 816x1048"
+        # The snapshot's own size, the run given none.
+        args = forge.prepared("txt2img", frozen, prompt="x", size=None, loras=[])
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (816, 1048)
         frozen, at = self.hires(monkeypatch, 832, 1216, 1024, 1024)
         args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 832, "height": 1216}, loras=[])
-        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (1024, 1024)
+        assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (848, 1240)
+
+    def test_at_the_snapshots_size_a_resize_in_its_shape_or_one_side_alone_is_left(self, host,
+                                                                                   monkeypatch):
+        for first, resize in (((832, 1216), (1248, 1824)), ((1024, 1536), (1864, 2792)),
+                              ((448, 576), (832, 0)), ((448, 576), (0, 1024))):
+            frozen, at = self.hires(monkeypatch, *first, *resize)
+            args = forge.prepared("txt2img", frozen, prompt="x", size=dict(zip(("width", "height"), first)),
+                                  loras=[])
+            assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == resize
+
+    def test_hires_is_left_alone_by_its_scale_or_off(self, host, monkeypatch):
         frozen, at = self.hires(monkeypatch, 832, 1216, 0, 0)
         args = forge.prepared("txt2img", frozen, prompt="x", size={"width": 1344, "height": 768}, loras=[])
         assert (args[at("hr_resize_x")], args[at("hr_resize_y")]) == (0, 0)

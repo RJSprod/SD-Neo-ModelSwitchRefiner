@@ -5445,3 +5445,30 @@ Tests: `tests/test_prompt_capitals.py`; `test_plus_forge.py`'s
 `test_capital_and_and_or_go_to_forge_in_lower_case_in_the_prompt_and_both_boxes`,
 `test_plus_jobs.py`'s `test_wangp_is_handed_capital_and_and_or_in_lower_case`,
 `test_krea_creative.py`'s `test_the_expansions_capital_and_and_or_reach_forge_in_lower_case`.
+
+## 87. Hires fix in the first pass's shape at the macro's own size (2026-12-19)
+
+The same four runs (§86): every run of that layout macro, good or burnt, made a first pass
+at 448x576 and Hires fix to 832x1024 -- *another shape, which Forge squeezes the picture
+into*, the log said 34 times. Hires fix's *Resize width to* and *height to*, both set, are
+Forge Neo's exact hires size, with no crop (CLAUDE.md, *Forge Neo upscales to both Resize
+sides with no crop*), and 832x1024 is 1.86 times 448 across and 1.78 times 576 down: every
+picture was drawn at 448x576's shape and made 4.5% wider. "only increase the scale of the
+image proportionally".
+
+`mc_plus_forge.hires_for` carried a set pair to the run's shape only at another size
+(§49, round 126). Now also at the snapshot's own size -- `prepared` asks with the run's
+size, or the snapshot's when the run is given none -- a pair of another shape is moved to
+the first pass's shape at the area it reached: 816x1048 for that macro, on the grid of 8
+the other carry uses. Left as they are: one side set alone (Forge follows it in the first
+pass's shape), a pair already in that shape as near as the grid lets it be, Hires fix by
+its scale, and Hires fix off. The log says it: *Hires fix's resize moved from 832x1024 to
+816x1048, the shape of the first pass at 448x576, so Forge does not stretch the picture*,
+and the run's line then says *first pass 448x576, Hires fix to 816x1048*. The macro's
+snapshot is not changed: the move is made for every run. Hires fix's CFG is the snapshot's
+*Hires CFG Scale*, as before; this changes only its size.
+
+Tests: `test_plus_forge.py`'s
+`test_at_the_snapshots_size_a_resize_of_another_shape_is_put_in_the_first_passs` and
+`test_at_the_snapshots_size_a_resize_in_its_shape_or_one_side_alone_is_left`; the test
+that held such a pair as it was at the snapshot's size became the first.
