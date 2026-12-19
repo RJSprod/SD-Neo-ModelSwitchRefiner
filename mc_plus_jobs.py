@@ -510,7 +510,7 @@ def _in_count(job: dict, state_in) -> list:
 
 def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
            given: str = "", runs=None, wildcards=None, bbox: bool = False,
-           loras=None, pictures=()) -> list:
+           loras=None, pictures=(), offered=None) -> list:
     """Jobs for the calls a saved reply makes; ``ids`` are the ones kept with it, and
     ``runs`` (:func:`count_runs`) the runs of a call's count after its first.
 
@@ -530,7 +530,12 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     Forge job keeps its macro's, which every run of it uses over the macro's own.
     ``pictures``: the pictures the message the reply answers carried, ``@image.N`` each,
     first to last: an edit is given one of these, whatever else its call names
-    (:func:`_only_your_pictures`)."""
+    (:func:`_only_your_pictures`) -- and since 2026-12-19 those its words name (*my last
+    image*, :mod:`mc_plus_refer`) after them.
+    ``offered``: when the message carried and named nothing, what the model was offered
+    to work from (:func:`mc_plus_refer.read`'s ``default``, ``{results, base}``): an edit
+    whose call names no picture is given ``base`` -- what the last request worked from --
+    and its card says which of the two it worked from (:func:`_from_offered`)."""
     import mc_plus
     import mc_plus_macros as macros
 
@@ -662,6 +667,7 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
             if job["fixed"] and _thread_reroll(key) > 1:
                 job["note"] = " ".join(part for part in (job["note"], FIXED_ONCE) if part)
             _only_your_pictures(job, record, pictures)
+            _from_offered(job, record, offered)
             if ask_first and chosen:
                 # The model chose it: under Ask first nothing it chose runs until you
                 # press Run, a fixed prompt included.
@@ -953,7 +959,9 @@ def again(job_id: str, reroll: bool = False, thread: str = "") -> dict:
     # prompt keeps the seed the call asked for, so its new prompt is seen on it.
     fresh["seed_new"] = not reroll
     fresh.update({"id": new_id(), "state": QUEUED, "status": "", "error": "",
-                  "note": mc_plus.batch_note(_key(old), record) if record else "",
+                  "note": " ".join(part for part in (old.get("worked_from") or "",
+                                                     mc_plus.batch_note(_key(old), record) if record else "")
+                                   if part),
                   "created": time.time(), "started": 0.0, "finished": 0.0, "task": "",
                   "wangp_job": "", "outputs": [], "size": None, "written": False, "seq": 1,
                   "progress": None, "reroll": None, "wrote": wrote(old)})
@@ -1205,6 +1213,43 @@ def _only_your_pictures(job: dict, record: dict, pictures: list) -> None:
     if named:
         logger.info("Model Chain: Conversation+ job for @%s edits %s, the pictures your message "
                     "carried, where its call named %s", _logged(job["macro"]), inputs["picture"], raw)
+
+
+def _from_offered(job: dict, record: dict, offered) -> None:
+    """An edit of a reply to a message that carried and named nothing: given what the last
+    request worked from when its call names none, and its card saying what it worked from
+    -- the last result, or the pictures worked from again (2026-12-19: "If I'm satisfied,
+    that means all the media in the last row ... if I'm not satisfied, it means all the
+    media that I had attached to the last message that I provided with attachments")."""
+    import mc_plus
+    import mc_plus_macros as macros
+
+    if not isinstance(offered, dict) or job.get("state") == FAILED:
+        return
+    if not macros.takes_pictures(record):
+        return
+    results = [str(word) for word in offered.get("results") or ()]
+    base = [str(word) for word in offered.get("base") or ()]
+    inputs = dict(job.get("inputs") or {})
+    named = mc_plus.picture_refs(inputs.get("picture") or inputs.get("first") or "")
+    if not named:
+        if not base or record.get("optional_picture"):
+            return
+        inputs = {slot: ref for slot, ref in inputs.items() if slot not in ("picture", "first")}
+        inputs["picture"] = " ".join(base)
+        job["inputs"] = inputs
+        named = list(base)
+        said = f"Its call named no picture, so it worked again from {' '.join(base)}."
+    else:
+        lower = [ref.lower() for ref in named]
+        if results and all(ref in [word.lower() for word in results] for ref in lower):
+            said = f"It worked from your last result: {' '.join(named)}."
+        elif base and all(ref in [word.lower() for word in base] for ref in lower):
+            said = f"It worked again from {' '.join(named)}."
+        else:
+            return
+    job["worked_from"] = said
+    job["note"] = " ".join(part for part in (job.get("note") or "", said) if part)
 
 
 def _blocked_by(job: dict) -> str:

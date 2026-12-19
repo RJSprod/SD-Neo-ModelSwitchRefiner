@@ -254,8 +254,9 @@ class TestWhatTheGuideSays:
         # And for the @ list's history, and a layout made into a picture (round 135).
         # And for the Count as replies, the swipe between them and the strip (round 137).
         # And for Enhanced deep vision's pose and depth, and its one-click Set up
-        # (2026-12-18). And for the notes of what macros make (2026-12-19).
-        assert len(GUIDE.split()) < 6200
+        # (2026-12-18). And for the notes of what macros make (2026-12-19). And for
+        # pictures named in words, and what a message that names none works from (the same day).
+        assert len(GUIDE.split()) < 6400
 
     def test_its_sentences_are_short(self):
         """Plain words, the user's: a sentence of more than 25 words is two sentences."""

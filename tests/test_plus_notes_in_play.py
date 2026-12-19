@@ -60,6 +60,11 @@ def thread(found):
             Message(role=USER, versions=["what do you think?"])]
 
 
+OFFERED = ("[No picture is named. If the user is pleased with your last result, work from "
+           "what it made: @image.4, naming it in your call. If not, work again from @image.3, "
+           "as the last request did. A call that names no picture is given @image.3.]")
+
+
 def note_all():
     notes.save_note("Ada/a.jpg", "Ada", "a man in a red hat")
     notes.save_note(EARLIER_MADE, "Ada", "a fox in snow")
@@ -98,7 +103,10 @@ class TestInPlay:
         sent = notes.as_sent(found, thread(found))
 
         assert sent[2].text == "[@image.3 was shown here]\nand this one"
-        assert sent[4].text == ("[What you noted of @image.3:\na blue boat]\n"
+        # It names no picture, so it is offered what the last reply made and what the last
+        # request worked from (mc_plus_refer, 2026-12-19), before the notes.
+        assert sent[4].text == (OFFERED + "\n"
+                                "[What you noted of @image.3:\na blue boat]\n"
                                 "[What you noted of @image.4:\na grey cat on a wall]\n"
                                 "what do you think?")
 
@@ -136,7 +144,7 @@ class TestInPlay:
         history = thread(found)
         sent = notes.as_sent(found, history)
 
-        assert sent[4] is history[4]
+        assert sent[4].text == OFFERED + "\nwhat do you think?"
 
     def test_a_batch_s_range_is_read(self, store):
         found = key()

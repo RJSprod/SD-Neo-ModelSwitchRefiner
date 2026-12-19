@@ -236,7 +236,9 @@ class TestThePass:
         made.note(key_of(plus), sessions.Cancellation())
         found.append(USER, "is it ginger?")
         sent = notes.as_sent(key_of(plus), list(found.messages))
-        assert sent[-1].text.startswith(f"[What you noted of @image.{numbers[0]}:\nnote 1]")
+        # After the line offering what the last reply made (mc_plus_refer): it names none.
+        assert sent[-1].text.startswith("[No picture is named.")
+        assert f"]\n[What you noted of @image.{numbers[0]}:\nnote 1]\nis it ginger?" in sent[-1].text
 
     def test_asked_again_without_the_schema_when_the_server_refuses_it(
             self, plus, chats, monkeypatch):

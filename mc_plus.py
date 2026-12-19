@@ -1224,7 +1224,7 @@ def _settings_kept(record, settings) -> tuple:
 
 def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: str = "",
            said: list | None = None, extra=(), cut: bool = False,
-           drafted: str = "", chosen: str = "") -> tuple:
+           drafted: str = "", chosen: str = "", each=()) -> tuple:
     """A Conversation+ reply as it is saved: ``(text, calls, notes)``.
 
     Added on 2026-12-09, when a reply to a message naming a macro called nothing the
@@ -1252,6 +1252,11 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
     ``chosen``: a macro ``@deepvision.layout`` chose to make its layout into, from a
     message that named none, called as a named one is with ``drafted``.
 
+    ``each``: ``(pictures, unnamed)`` (:func:`mc_plus_refer.each_of`) -- a call of a
+    macro that takes pictures naming two or more of ``pictures``, and none of anything
+    else, is written as one call a picture, and a call naming none as one call for each
+    of ``unnamed``: your *each*, and results, which are alternatives (2026-12-19).
+
     ``calls``: as :func:`calls` reads the settled text, those added last marked
     ``added``, those that set what their macro does not let them ``refused``, and one
     the limit cut off ``cut``.
@@ -1275,6 +1280,8 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         notes.append(f"a tool call of @{logged(call['name'])} was written as a macro call")
     for (start, end), piece in reversed(pieces):
         text = text[:start] + piece + text[end:]
+    if each:
+        text = _one_each(text, each, every, notes)
     refused = {}
     read = calls(text)
     cut_at = len(read) - 1 if cut and read and read[-1]["form"] == "open" else None
@@ -1339,10 +1346,12 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
         # (2026-12-15: a layout of one picture with the character of another ran from
         # the words of the message instead).
         own = drafted if drafted and not fixed else ""
-        text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else (own or words),
-                                                inputs, fixed)
+        apart = _apart(each, refs) if mc_plus_macros.takes_pictures(record) else []
+        for piece in ([{**inputs, "picture": ref} for ref in apart] or [inputs]):
+            text = text.rstrip() + "\n\n" + written(record["name"], "" if fixed else (own or words),
+                                                    piece, fixed)
+            added += 1
         called.add(record["name"])
-        added += 1
         if own:
             drafted_names.add(record["name"])
         notes.append(f"the reply did not call @{logged(record['name'])}, which {why}; "
@@ -1364,6 +1373,54 @@ def settle(text, *, mentioned=(), pinned: str = "", words: str = "", picture: st
            for at in re.finditer(r"<\s*macro\b", text, re.IGNORECASE)):
         notes.append("the reply wrote a call that could not be read")
     return text, found, notes
+
+
+def _apart(each, refs) -> list:
+    """The pictures a call :func:`settle` adds is written as one call each for: ``each``'s
+    ``unnamed`` when the call names none, or names only ``each``'s pictures."""
+    try:
+        pictures, unnamed = each
+    except (TypeError, ValueError):
+        return []
+    unnamed = [str(word) for word in unnamed or () if str(word).strip()]
+    wanted = {str(word).lower() for word in pictures or ()}
+    if len(unnamed) < 2 or any(ref.lower() not in wanted for ref in refs or ()):
+        return []
+    return unnamed
+
+
+def _one_each(text: str, each, every, notes: list) -> str:
+    """``text`` with each call that should be one a picture written as several
+    (:func:`settle`'s ``each``)."""
+    import mc_plus_macros
+
+    try:
+        pictures, unnamed = each
+    except (TypeError, ValueError):
+        return text
+    wanted = {str(word).lower() for word in pictures or ()}
+    unnamed = [str(word) for word in unnamed or () if str(word).strip()]
+    for call in reversed(calls(text)):
+        if call["form"] == "open":
+            continue
+        record = resolve(call["name"], every)
+        if record is None or not mc_plus_macros.takes_pictures(record):
+            continue
+        inputs = dict(call.get("inputs") or {})
+        named = picture_refs(inputs.get("picture") or "")
+        if len(named) >= 2 and all(ref.lower() in wanted for ref in named):
+            parts = named
+        elif not named and not inputs.get("first") and len(unnamed) >= 2:
+            parts = unnamed
+        else:
+            continue
+        start, end = call["span"]
+        pieces = [written(call["name"], call["prompt"], {**inputs, "picture": ref}, call["fixed"],
+                          call.get("settings")) for ref in parts]
+        text = text[:start] + "\n\n".join(pieces) + text[end:]
+        notes.append(f"a call of @{logged(record['name'])} for {len(parts)} pictures to work from "
+                     f"one by one was written as {len(parts)} calls")
+    return text
 
 
 def settable_keys(record: dict) -> list:
@@ -2165,7 +2222,7 @@ def decide(key, history, target_kind: str) -> dict:
 
     found = {"plus": False, "named": [], "guides": "", "canned": None, "refine": False,
              "propose": False, "mentioned": [], "pinned": "", "words": "", "picture": "",
-             "check": False, "wildcards": [], "bbox": False}
+             "check": False, "wildcards": [], "bbox": False, "refer": {}}
     if not is_plus(key):
         return found
     settings = state(key)
@@ -2183,6 +2240,13 @@ def decide(key, history, target_kind: str) -> dict:
         records = [record for record in _records_of(last) if not _is_video_record(record)]
         numbers = number_pictures(key, records)
         picture = " ".join("@image.%d" % numbers[record] for record in records if record in numbers)
+    # The pictures its words name -- *my last image*, *2 messages ago* -- after its own,
+    # and when it names none what it may work from (mc_plus_refer, 2026-12-19).
+    found["refer"] = _referred(key, history)
+    named_pictures = found["refer"].get("pictures") or []
+    if named_pictures:
+        own = picture_refs(picture)
+        picture = " ".join(own + [word for word in named_pictures if word not in own])
     drawn = message_wildcards(last)
     found.update(mentioned=list(named), words=your_words(spoken(last.text, drawn)),
                  picture=picture, wildcards=drawn)
@@ -2241,6 +2305,21 @@ def decide(key, history, target_kind: str) -> dict:
     if "tokens" in asked:
         blocks.append(tokens_line(key, media=media, records=guided))
     found["guides"] = "\n\n".join(block for block in blocks if block)
+    return found
+
+
+def _referred(key, history) -> dict:
+    """What the last message of ``history`` names in words (:func:`mc_plus_refer.read`),
+    said in the log in counts. Never raises."""
+    try:
+        import mc_plus_refer
+
+        found = mc_plus_refer.read(key, history)
+    except Exception:
+        logger.debug("Model Chain: could not read which pictures a message names", exc_info=True)
+        return {}
+    if found.get("named") or found.get("default"):
+        logger.info("Model Chain: Conversation+: the message's words: %s", mc_plus_refer.counts(found))
     return found
 
 

@@ -1030,6 +1030,34 @@ One switch in **⚙** Settings, **Enhanced deep vision**, for every Conversation
 
 When a picture or video a macro made goes with your message (named, held or attached), the prompt the model wrote for it goes too: "[@image.3 was made by @krea.cat from this prompt: …]". It never includes the macro's literals. An edit that changes the picture takes that prompt with it, and a branch keeps it. Under your picture, a fold "Made by @krea.cat" holds that prompt.
 
+### Pictures named in words
+
+Your words name a thread's pictures and videos as `@image.N` does, in a Conversation+ thread:
+
+- Whose: *my*, *mine*, *attachment*, *that I sent*, *of mine* -- what your messages carried (a made picture you attached is yours in that message). *Your*, *result*, *output*, *that you made*, *of yours* -- what the macros made. Neither: both, in the conversation's order.
+- What: *image*, *picture*, *photo* are pictures; *video*, *clip* are videos; *media* is either.
+- Which: *last* (*latest*, *newest*, *previous*), *second to last* and *last 3* count back through the conversation. *First*, *second* and a plural with no number (*my last images*) read inside the newest message that has them. They join: *the first and the last image*.
+- By message: *2 messages ago* (yours and the replies both count: *1 message ago* is the last reply), *my last message*, *your last reply*, *the previous message*. The words beside it read inside that message; *the images from my last message* is every one there.
+- Each: *each of them*, *each image*, *one by one*, *separately* -- one call for each picture.
+
+What the message carries is its own: *last* never means it. The model is told what your words named, before the notes -- each phrase in quotation marks and the pictures it names, or that it names nothing in this conversation:
+
+> [In this message <WHAT EACH PHRASE NAMES>.]
+
+It gets each named picture's whole note and findings, and the prompt a macro made it from. The picture itself is not sent again and no note is written again. An edit is handed your message's pictures, then the named ones.
+
+A message that names nothing -- no attachment, no `@image.N`, no such words -- is offered two sets: what the last reply made, if you are pleased with it, and what the last request worked from, if not:
+
+> [No picture is named. If the user is pleased with your last result, work from what it made: <REFERENCE>, <HOW>. If not, work again from <REFERENCE>, <HOW>. A call that names no picture is <GIVEN>.]
+
+The model judges which from your words and names its choice in its call. A call that names no picture is given the second set. What the last request worked from is your last attachments, however many tries since, until a result is taken further; then *try again* goes back to that result. Results are each a call of their own; your attachments go together, up to what the macro reads. After two replies that made nothing, a message offers nothing. The card says which set it used:
+
+> It worked from your last result: <REFERENCE>.
+
+> It worked again from <REFERENCE>.
+
+> Its call named no picture, so it worked again from <REFERENCE>.
+
 ### When an attachment is refused
 
 > A message carries at most 8 pictures.

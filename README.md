@@ -3871,6 +3871,45 @@ lookup, by `@deepvision` -- and no second note is written for it. A picture you 
 with `@deepvision` in the same message now gets its first note as well; what the look
 found had been read as one ([docs/28 §84](docs/28-conversation-plus.md)).
 
+**Words for the pictures** (2026-12-19: "when I refer to something as the last image, I am
+talking about the chronological order of the last thing added to the conversation ... if
+I say my last image, that means my last attached image ... If I say your, that is
+definitely the LLM's work"; "If I don't specify anything at all, I would like my last
+attachments to be automatically the reference"; "Satisfaction means use what the model
+returned. Or try again means my attachments"). In a Conversation+ thread your words name
+pictures and videos as well as `@image.N` does:
+
+- **Whose.** *my*, *mine*, *attachment*, *I sent* are what your messages carried -- a
+  picture a macro made that you attached is yours in that message; *your*, *result*, *you
+  made* are what the model's macros made; neither is the whole conversation, in order.
+- **What.** *image*, *picture*, *photo* are pictures; *video*, *clip* videos; *media* either.
+- **Which.** *last* (*latest*, *newest*, *previous*), *second to last* and *last 3* count
+  back through the conversation; *first*, *second* and a plural with no number (*my last
+  images*) read inside the newest message that has them; several join: *the first and the
+  last image*.
+- **Where.** *2 messages ago* (yours and the replies both counted: *1 message ago* is the
+  last reply), *my last message*, *your last reply*: the words beside it read inside that
+  message, and *the images from my last message* is every one there.
+- **Each.** *each of them*, *each image*, *one by one*, *separately*: one call a picture.
+
+The message you are sending is never *last*: what it carries is *this*, its own. The model
+is told what your words named, on a line with your message -- *[In this message “my last
+image” is @image.9.]*, or that they name nothing -- and gets the whole note and findings of
+each picture named, and the prompt a macro made one from. The pictures themselves are not
+sent again. An edit is given the pictures your message carried, then those your words named.
+
+**A message that names nothing** -- no attachment, no `@image.N`, none of those words -- is
+offered two sets: what the last reply made, if you are pleased with it (*that's perfect,
+now add snow*), and what the last request worked from, if not (*try that again*). The
+model judges which from your words, names its choice in its call, and the card says which
+it used: *It worked from your last result: @image.14*, or *It worked again from …*. A call
+that names no picture is given the second set. The last request worked from your
+attachments, however many tries since, until a result is taken further: then *try again*
+goes back to that result. Results are alternatives, each its own call (a call of several
+is written as one each); your attachments go together, up to what the macro reads. Two
+replies that made nothing end it: the conversation has moved on, and a message then
+offers nothing ([docs/28 §85](docs/28-conversation-plus.md)).
+
 **@token** (2026-12-17: "Please introduce a tool that does token count @token ... I would
 also like the LLM to be capable of using this tool without me telling it directly"). In a
 Conversation+ thread -- elsewhere it is a word -- `@token` hands the model, with that message
