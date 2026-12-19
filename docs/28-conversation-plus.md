@@ -5289,3 +5289,127 @@ Tests: `tests/test_picture_notes_limits.py` (the limit, the note question's budg
 kept whole and fitted, the copies read as one in play, by a lookup and by a deep look, no
 second note, a first note after a deep look through the service);
 `tests/test_spatial_tools.py`'s whole-map test holds the one limit.
+
+## 85. Words for the pictures, and what a message that names none works from (2026-12-19)
+
+"when I refer to something as the last image, I am talking about the chronological order
+of the last thing added to the conversation, whether it was generated or if it was added
+by me as an attachment. Now, if I use the word my, I might be referring to something I
+attach specifically ... If I say your, that is definitely the LLM's work from generating."
+Then "I would like it to be by a message as well. So I can say 2 messages ago, my last
+image. Or I should be able to say the first and the last"; "If I don't specify anything at
+all, I would like my last attachments to be automatically the reference"; "Satisfaction
+means use what the model returned. Or try again means my attachments"; "If I'm satisfied,
+that means all the media in the last row that the reply came from. And if I'm not
+satisfied, it means all the media that I had attached to the last message that I provided
+with attachments"; "redo from the accepted message"; and "this is about the image or media
+notes. We should not be attaching back the raw images ... the prompt should be in the notes
+for media the model generated".
+
+`mc_plus_refer` reads a message's words; Conversation+ threads only (§71.3).
+
+### 85.1 The words
+
+`read(key, history, going)` reads the message at `going` (the last of yours). The media of a
+message are `_words_of`: a message of yours its pictures and video, by the thread's numbers
+(`mc_llm_media.number_of`); a reply what its result lines say its macros made
+(`made_media`, a range read as one, its newest 48). A message of yours is *mine*, a reply
+*yours* -- so a made picture you attach is yours in that message, and *your last image*
+still finds the reply that made it.
+
+- `PHRASE`: an owner (*my*, *your*, *the*), positions and a kind, and after it *I sent*,
+  *you made*, *of mine*, *of yours*. Kinds: `image|picture|photo|pic` pictures,
+  `video|clip` videos, `media` either; `attachment|upload` yours, `result|output|
+  generation|render` the model's. Positions (`_positions`): *last*, *latest*, *newest*,
+  *most recent*, *previous* (`("last", 1)`), *second to last* (`("last", 2)`), *last 3*
+  (`("last_n", 3)`), *first* and the ordinals (`("first", k)`), *first 2*, joined by *and*,
+  `,`, *or*.
+- `_resolve`: *last* and *last N* count back through every message before this one of the
+  owner; *first*, an ordinal and a plural with no number (`("set", 0)`) read inside the
+  newest message that has that kind. *The first and the last image* is the newest such
+  message's first and the conversation's last, which are its first and last.
+- `SCOPE`: *2 messages ago* (`_scope_index` counts yours and the replies: 1 is the last
+  reply), *my last message*, *your last reply*, *the previous message*, *my first message*.
+  A phrase within `SCOPE_GAP` (40) characters of one, in the same sentence, reads inside
+  that message, and its owner must be that message's; `BARE` (*the images*, *both
+  pictures*, *your last reply's images*) reads every one of its kind there, only beside a
+  scope.
+- `EACH`: *each of them*, *each image*, *each of my last 3 images*, *one by one*,
+  *separately*, *individually* -- not *each other* nor *each person*.
+
+`read` answers `named` (`[{said, words}]`), `pictures` and `media` (what they name, each
+once, at most 48), `own` (the message's pictures), `each` and `default` (§85.3). Never raises;
+the log says counts alone (`counts`, from `mc_plus._referred` in `decide`).
+
+### 85.2 What the model reads, and what a macro is given
+
+`lines(found)` is said with the message being answered, before the notes: *[In this message
+“my last image” is @image.9; “your last 2 images” are @image.14 and @image.15.]*, *“your
+last video” names nothing in this conversation*, and with *each* *[One call for each of
+@image.3 and @image.6, each naming its picture.]* `_with_in_play` puts them first, tagged
+`note` for the token bar, on the copy that carries the in-play notes -- the end of the
+prompt, as §82.2: the prompt the next message begins with (`spent`) has none of it.
+
+`in_play` (§82.2) is now `_playing`: the message's own, then the pictures its words name
+(`mc_plus_refer.in_play`: `pictures`, then §85.3's two sets), then the last exchange's,
+each once and at most `MAX_IN_PLAY`; a named picture of the last exchange keeps that
+source. A named picture that is not the last reply's (whose call and prompt are in the
+prompt already) and not the message's own (whose `made_from` line is in place) brings the
+prompt a macro made it from (`_made_line`, `mc_llm_media.made_line`), and a named video
+its made line too. Nothing re-attaches a picture: its note goes, never its pixels, so no
+note is written again. `@image.N` is unchanged: naming one attaches it.
+
+`mc_plus.decide` keeps `refer` and adds the named pictures after the message's own to
+`picture`, which a named macro the reply did not call is called with (`settle`) and a
+fixed prompt's canned call names. `ops._your_pictures` -- what every edit of the reply is
+handed (`_only_your_pictures`), Again's too (`_pictures_before`) -- is the message's
+pictures then those its words name (`_words_name`).
+
+### 85.3 A message that names nothing
+
+When the message carries nothing, names no `@image.N` or `@video.N` and no phrase,
+`read` offers `default`: `{results, base, apart}`.
+
+- `results`: the pictures the reply just before it made -- every result line of it, every
+  card and run: "all the media in the last row".
+- `base`: what the last request worked from (`_base`), walking back: a message of yours
+  that carried or named pictures (`_forced`: its own, then its words'); for a reply, the
+  message it answered, if that carried or named any -- every edit of the reply was handed
+  those -- else what its calls named (`_worked_from`: `@image.N` of a macro that takes
+  pictures); a reply that called only macros that take none ends it with none; a reply
+  whose picture calls named nothing was given what the request before it worked from, so
+  the walk goes on. So *try again* three times goes back to your attachments; *that's
+  perfect, now add snow* has the reply name the results, and the next *try again* goes
+  back to them -- "redo from the accepted message". `MAX_TALK` (2): the second reply that
+  called nothing ends the walk with none, since the conversation has moved on.
+- `apart`: `base` is two or more pictures the model's macros made -- results taken
+  further, alternatives still.
+
+The line: *[No picture is named. If the user is pleased with your last result, work from
+what it made: @image.14 and @image.15, one call for each, naming it. If not, work again from
+@image.4, @image.5 and @image.6, together, as the last request did. A call that names no
+picture is given @image.4, @image.5 and @image.6.]* -- or only the half there is. Both sets'
+notes are in play. The model judges whether you were pleased, in its reply, and names the
+pictures in its call; the job says which it used (`mc_plus_jobs._from_offered`: *It worked
+from your last result: @image.14.*, *It worked again from @image.4.*, and Again keeps it,
+`worked_from`), and an edit whose call names none is given `base` (*Its call named no
+picture, so it worked again from …*). A macro of an object's settings called with none
+still makes one of words.
+
+### 85.4 One call a picture
+
+`each_of(found)`: with *each*, the pictures every edit is handed (`forced`), when two or
+more; else the offered results and, when `apart`, the base. `mc_plus.settle(each=)` writes
+a call of a macro that takes pictures naming two or more of them, and nothing else, as one
+call a picture (`_one_each`), before the settings are kept; a call naming none as one call
+for each of `unnamed` (the base when `apart`, your *each*'s pictures); and a named macro the
+reply did not call as one call each (`_apart`). The calls are in the reply's text, so each
+is a card, a step and a job of its own. Your attachments are not split: they go together,
+up to the macro's limit (§67).
+
+Tests: `tests/test_plus_refer.py` (the words, by message, each; the two sets, tries,
+acceptance, a new picture's reply, talk; the line and the notes and a made picture's prompt,
+none in the read-ahead or a plain thread; the calls one each; the jobs' fallback and card;
+`_your_pictures`; `decide`; the log). `tests/test_plus_notes_in_play.py` and
+`tests/test_plus_made_notes.py` now read the offered line before the notes of a message that
+names nothing.

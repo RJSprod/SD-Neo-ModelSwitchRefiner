@@ -707,12 +707,36 @@ def in_play(key, history, going) -> list:
     """``[(word, records)]``: the pictures whose notes go with the message at ``going``
     (2026-12-19: "I want the LLM last reply and its image notes to be in cache, but no
     earlier"): the last exchange's -- those of the message the last reply answered, then
-    those the reply made -- then the message's own, each once; at most
-    :data:`MAX_IN_PLAY`, the message's own always among them."""
+    those the reply made -- then those the message's words name (:mod:`mc_plus_refer`:
+    *my last image*, *2 messages ago*, and when it names none what it may work from),
+    then the message's own, each once; at most :data:`MAX_IN_PLAY`, the message's own
+    always among them, and those its words name before the last exchange's."""
+    return [(word, records) for word, records, _ in _playing(key, history, going)]
+
+
+def _referred(key, history, going) -> dict:
+    """What the message at ``going`` names in words (:func:`mc_plus_refer.read`), or
+    nothing. Never raises."""
+    try:
+        import mc_plus_refer
+
+        return mc_plus_refer.read(key, history, going)
+    except Exception:
+        logger.debug("Model Chain: could not read which pictures a message names in words",
+                     exc_info=True)
+        return {}
+
+
+def _playing(key, history, going, referred=None) -> list:
+    """``[(word, records, source)]`` for :func:`in_play`: ``source`` is ``"own"``,
+    ``"named"`` (by the message's words), ``"asked"`` (the message the last reply answered)
+    or ``"made"`` (by the last reply)."""
+    import mc_llm_media
+
     history = list(history or ())
     if going is None or not 0 <= going < len(history):
         return []
-    own = _pictures_of(key, history[going])
+    own = [(word, records, "own") for word, records in _pictures_of(key, history[going])]
     reply = next((index for index in range(going - 1, -1, -1)
                   if getattr(history[index], "role", "") == "assistant"), None)
     before = []
@@ -720,16 +744,41 @@ def in_play(key, history, going) -> list:
         asked = next((index for index in range(reply - 1, -1, -1)
                       if getattr(history[index], "role", "") == "user"), None)
         if asked is not None:
-            before += _pictures_of(key, history[asked])
-        before += _made_by(key, history[reply])
-    taken = {word for word, _ in own}
+            before += [(word, records, "asked") for word, records in _pictures_of(key, history[asked])]
+        before += [(word, records, "made") for word, records in _made_by(key, history[reply])]
+    if referred is None:
+        referred = _referred(key, history, going)
+    taken = {word for word, _, _ in own}
+    named = []
+    try:
+        import mc_plus_refer
+
+        wanted = mc_plus_refer.in_play(referred or {})
+    except Exception:
+        wanted = []
+    if wanted:
+        # A picture of the last exchange keeps its source: the last reply's call, with its
+        # prompt, is in the prompt already.
+        sources = {word: source for word, _, source in before}
+        by_number = mc_llm_media.records_by_number(key, mc_llm_media.IMAGE)
+        for word in wanted:
+            try:
+                number = int(word.split(".", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            if word in taken or not by_number.get(number):
+                continue
+            taken.add(word)
+            named.append((word, by_number[number], sources.get(word, "named")))
     earlier = []
-    for word, records in before:
+    for word, records, source in before:
         if word not in taken:
             taken.add(word)
-            earlier.append((word, records))
+            earlier.append((word, records, source))
     room = max(MAX_IN_PLAY - len(own), 0)
-    return (earlier[-room:] if room else []) + own
+    named = named[:room]
+    room -= len(named)
+    return (earlier[-room:] if room else []) + named + own
 
 
 def entry_of(records, character: str) -> dict | None:
@@ -936,10 +985,14 @@ def _is_plus(key) -> bool:
 
 
 def _with_in_play(key, shown: list, history: list, going, character: str) -> list:
-    """``shown`` with the message at ``going`` carrying the notes and findings of the
-    pictures in play (:func:`in_play`, read off ``history``, whose earlier messages still
-    hold their pictures), after its number and before its words: the end of the prompt,
-    so the prompt before it stays as the last one had it."""
+    """``shown`` with the message at ``going`` carrying, after its number and before its
+    words, what its words name (:func:`mc_plus_refer.lines`) and the notes and findings
+    of the pictures in play (:func:`in_play`, read off ``history``, whose earlier messages
+    still hold their pictures) -- a picture or video a macro made, named in words, with
+    the prompt it was made from (:func:`mc_llm_media.made_line`): the end of the prompt,
+    so the prompt before it stays as the last one had it. The pictures themselves are
+    never sent again: their notes are (2026-12-19: "We should not be attaching back the
+    raw images ... the prompt should be in the notes for media the model generated")."""
     import mc_llm_media
 
     if going is None or not 0 <= going < len(shown):
@@ -947,13 +1000,12 @@ def _with_in_play(key, shown: list, history: list, going, character: str) -> lis
     message = shown[going]
     if getattr(message, "in_play_shown", False):
         return shown
+    referred = _referred(key, history, going)
     try:
-        pictures = in_play(key, history, going)
+        pictures = _playing(key, history, going, referred)
     except Exception:
         logger.debug("Model Chain: could not read which pictures are in play", exc_info=True)
-        return shown
-    if not pictures:
-        return shown
+        pictures = []
     replies = _replies_of(history)
     asked = {}
 
@@ -963,10 +1015,29 @@ def _with_in_play(key, shown: list, history: list, going, character: str) -> lis
         return asked["on"]
 
     lines, about = [], []
-    for word, records in pictures:
+    try:
+        import mc_plus_refer
+
+        for line in mc_plus_refer.lines(referred or {}):
+            lines.append(line)
+            about.append(("note", "", line))
+    except Exception:
+        logger.debug("Model Chain: could not say which pictures a message names", exc_info=True)
+    for word, records, source in pictures:
+        if source == "named":
+            line = _made_line(key, word)
+            if line:
+                lines.append(line)
+                about.append(("note", word, line))
         for kind, line in lines_for(word, entry_of(records, character), replies, spatial_on):
             lines.append(line)
             about.append((kind, word, line))
+    for word in (referred or {}).get("media") or ():
+        if word.startswith("@video."):
+            line = _made_line(key, word)
+            if line:
+                lines.append(line)
+                about.append(("video", word, line))
     if not lines:
         return shown
     made = _copy_with(message, _joined_words(str(message.text or ""), lines),
@@ -977,6 +1048,17 @@ def _with_in_play(key, shown: list, history: list, going, character: str) -> lis
     shown = list(shown)
     shown[going] = made
     return shown
+
+
+def _made_line(key, word: str) -> str:
+    """The prompt a macro made ``word`` from (:func:`mc_llm_media.made_line`), or ``""``."""
+    import mc_llm_media
+
+    try:
+        kind, number = word.lstrip("@").split(".", 1)
+        return mc_llm_media.made_line(mc_llm_media.made_by(key, kind, int(number)))
+    except Exception:
+        return ""
 
 
 def _spatial_on() -> bool:

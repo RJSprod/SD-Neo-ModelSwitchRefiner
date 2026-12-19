@@ -313,6 +313,19 @@ Each macro that runs is a card under the reply.
 - **Standard (640)** is 640 pixels on the longer side. **High (1 MP)** is up to a
   megapixel, same shape. **Automatic** is High on an NVIDIA card.
 
+## Naming pictures in words
+
+- Say *my last image*, *your last 2 images*, *the first and the last picture* or
+  *my last video*. The model is told which pictures you mean.
+- *My* is what you attached. *Your* is what the macros made. With neither, *last*
+  is the newest of either.
+- *2 messages ago*, *my last message* and *your last reply* point inside that message.
+- *Each of them* or *one by one* makes one call for each picture.
+- The model gets their notes and how they were made. The pictures are not sent again.
+- Name nothing, and the model judges. Pleased with the last result? It works from
+  what that made, one call each. *Try again*? It works again from your last attachments.
+- The card says which it used.
+
 ## Pictures only with their message
 
 - By default the model sees your pictures with the message you attach them to.

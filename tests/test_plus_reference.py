@@ -133,8 +133,10 @@ def test_it_stays_within_its_words():
     Count as replies, the swipe between them and their branches, the strip and the two
     lines of the language model's Full and Shared sizes, 2026-12-17; 23,100 until round 143
     added Reroll's passes beside the Count, the same day; 23,300 until Enhanced deep vision
-    added pose and depth, its one-click Set up and the Spatial view, 2026-12-18.)"""
-    assert len(text().split()) <= 23_800
+    added pose and depth, its one-click Set up and the Spatial view, 2026-12-18; 23,800
+    until pictures named in words, and what a message that names none works from,
+    2026-12-19.)"""
+    assert len(text().split()) <= 24_300
 
 
 def test_it_names_nothing_of_the_code():

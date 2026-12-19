@@ -3823,7 +3823,8 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                                                said=said, extra=_object_macros(operation.key),
                                                cut=cut,
                                                drafted=_reply_layout(operation, plan, whole),
-                                               chosen=_layout_chosen(operation, plan))
+                                               chosen=_layout_chosen(operation, plan),
+                                               each=_one_each(plus))
         for note in notes:
             logger.info("Model Chain: Conversation+: %s", note)
         if not found:
@@ -3843,6 +3844,18 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
         logger.warning("Model Chain: a Conversation+ reply's calls could not be read",
                        exc_info=True)
         return whole
+
+
+def _one_each(plus: dict) -> tuple:
+    """What a reply's calls are written as one call a picture for (:func:`mc_plus_refer.each_of`),
+    or nothing."""
+    try:
+        import mc_plus_refer
+
+        return mc_plus_refer.each_of(plus.get("refer") or {})
+    except Exception:
+        logger.debug("Model Chain: could not read which pictures go one call each", exc_info=True)
+        return ()
 
 
 def sessions_length() -> str:
@@ -4005,12 +4018,15 @@ def _object_macros(key: Key) -> list:
 
 def _your_pictures(key: Key, history) -> list:
     """``@image.N`` for each picture the message a reply answers carried -- its first
-    and every later one (``Message.more_images``), videos left out -- first to last; empty
-    when that message carried none. Never raises."""
+    and every later one (``Message.more_images``), videos left out -- first to last, then
+    each its words name (*my last image*, :func:`mc_plus_refer.read`); empty when it
+    carried and named none. Never raises."""
     try:
         import mc_plus
 
-        for message in reversed(list(history or [])):
+        history = list(history or [])
+        for at in range(len(history) - 1, -1, -1):
+            message = history[at]
             if getattr(message, "role", "") != "user":
                 continue
             records = [str(getattr(message, "image_path", "") or "")]
@@ -4019,13 +4035,25 @@ def _your_pictures(key: Key, history) -> list:
                         if isinstance(entry, dict)]
             records = [record for record in records
                        if record and not mc_plus._is_video_record(record)]
-            if not records:
-                return []
-            numbers = mc_plus.number_pictures(key, records)
-            return ["@image.%d" % numbers[record] for record in records if record in numbers]
+            own = []
+            if records:
+                numbers = mc_plus.number_pictures(key, records)
+                own = ["@image.%d" % numbers[record] for record in records if record in numbers]
+            return own + [word for word in _words_name(key, history, at) if word not in own]
         return []
     except Exception:
         logger.debug("Model Chain: could not read the pictures a message carried", exc_info=True)
+        return []
+
+
+def _words_name(key: Key, history, at: int) -> list:
+    """The pictures message ``at``'s words name (:func:`mc_plus_refer.read`), or none."""
+    try:
+        import mc_plus_refer
+
+        return list(mc_plus_refer.read(key, history, at, default=False).get("pictures") or [])
+    except Exception:
+        logger.debug("Model Chain: could not read the pictures a message names", exc_info=True)
         return []
 
 
@@ -4051,6 +4079,7 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
                             named=(plan.get("plus") or {}).get("named") or (),
                             ask_first=settings["ask_first"], given=given,
                             pictures=yours,
+                            offered=((plan.get("plus") or {}).get("refer") or {}).get("default"),
                             runs=plan.get("plus_runs") or {},
                             wildcards=(plan.get("plus") or {}).get("wildcards") or [],
                             bbox=bool((plan.get("plus") or {}).get("bbox")),
