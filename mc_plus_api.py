@@ -139,11 +139,13 @@ LANE_ROUTE = f"{PREFIX}/lanes/{{lane}}/stop"
 GUIDE_DEFAULTS_ROUTE = f"{PREFIX}/guide-defaults"
 HISTORY_ROUTE = f"{PREFIX}/history"
 TOKENS_ROUTE = f"{PREFIX}/tokens"
+MADE_NOTES_ROUTE = f"{PREFIX}/made-notes"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
           SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
-          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE)
+          LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE,
+          MADE_NOTES_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -1151,6 +1153,24 @@ def tokens(query: dict) -> tuple:
     return 200, dict(found, ok=True)
 
 
+def made_notes() -> tuple:
+    """Settings' *Note what macros make* (:mod:`mc_plus_made_notes`): ``{on}``."""
+    import mc_plus_made_notes
+
+    return 200, {"ok": True, "on": mc_plus_made_notes.enabled(),
+                 "most": mc_plus_made_notes.MAX_PICTURES}
+
+
+def made_notes_set(body: dict) -> tuple:
+    """Turn *Note what macros make* on or off: ``{"on": true}``."""
+    import mc_plus_made_notes
+
+    if not (isinstance(body, dict) and isinstance(body.get("on"), bool)):
+        return _error("Say whether to note what macros make.")
+    mc_plus_made_notes.set_enabled(body["on"])
+    return made_notes()
+
+
 def lane_stop(lane: str) -> tuple:
     """Stop Conversation+'s image or video queue: ``(status, body)``."""
     import mc_plus_jobs
@@ -1452,6 +1472,15 @@ def install(_demo=None, app=None) -> bool:
             return refused
         return answered(await _offload(tokens, dict(request.query_params)))
 
+    async def made_notes_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        if request.method == "POST":
+            body = await _json_body(request)
+            return answered(await _offload(made_notes_set, body))
+        return answered(await _offload(made_notes))
+
     async def lane_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1485,7 +1514,8 @@ def install(_demo=None, app=None) -> bool:
                                        (LANE_ROUTE, lane_route, ["POST"]),
                                        (GUIDE_DEFAULTS_ROUTE, guide_defaults_route, ["POST"]),
                                        (HISTORY_ROUTE, history_route, ["GET", "POST"]),
-                                       (TOKENS_ROUTE, tokens_route, ["GET"])):
+                                       (TOKENS_ROUTE, tokens_route, ["GET"]),
+                                       (MADE_NOTES_ROUTE, made_notes_route, ["GET", "POST"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -1497,12 +1527,12 @@ def install(_demo=None, app=None) -> bool:
 __all__ = ["ATTACHED_ROUTE", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE", "GUIDE_FILE", "GUIDE_ROUTE", "JOBS_ROUTE", "JOB_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_PICTURE_ROUTE",
-           "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE",
+           "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "MADE_NOTES_ROUTE",
            "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
            "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
            "THREAD_ROUTE", "attached", "guide", "guide_default_set", "history", "history_clear", "install", "lane_stop", "learn", "learn_close",
-           "lora_save",
+           "lora_save", "made_notes", "made_notes_set",
            "loras", "save_message", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
            "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",

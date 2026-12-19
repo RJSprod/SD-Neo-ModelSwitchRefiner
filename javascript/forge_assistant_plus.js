@@ -8304,6 +8304,7 @@
         sheet.body.appendChild(writes);
         sheet.body.appendChild(pictures);
         sheet.body.appendChild(spatialSettings(sheet));
+        sheet.body.appendChild(madeNotesSettings(sheet));
         sheet.body.appendChild(remembered);
         const done = docButton("mc-sheet-done", "Done");
         done.addEventListener("click", () => sheet.close("done"));
@@ -8489,6 +8490,65 @@
     // new tools in settings". Set up, or the switch pressed while nothing is installed,
     // downloads OpenVINO and the three models once, checks they run, and turns it on.
     const SPATIAL_POLL_MS = 1200;
+    // Note what macros make (mc_plus_made_notes, docs/28 §83; 2026-12-19: "yes build it
+    // behind the switch, default off"): after a reply's results are in, the character
+    // writes a note of each picture its macros made. Off until turned on.
+    const MADE_NOTES_NOTE = "After a reply's pictures are made, the character looks at the newest "
+        + "of each call, up to 8, and writes a note of each: what is in it, and where it differs "
+        + "from what its prompt asked for. Your next message carries those notes. It runs while "
+        + "you read and stops when you send. Videos are not looked at.";
+
+    function madeNotesSettings(sheet) {
+        const part = docMake("section", "mc-plus-settings-part mc-plus-made-notes");
+        part.appendChild(docMake("h3", "mc-plus-settings-head", "Note what macros make"));
+        part.appendChild(docMake("p", "mc-plus-note", MADE_NOTES_NOTE));
+        const row = docMake("div", "mc-plus-made-notes-row");
+        const toggle = docButton("mc-sheet-switch mc-plus-made-notes-switch", "",
+                                 "Note what macros make, in every Conversation+ thread");
+        toggle.setAttribute("role", "switch");
+        toggle.setAttribute("aria-checked", "false");
+        toggle.disabled = true;
+        toggle.appendChild(docMake("span", "mc-sheet-switch-track"));
+        row.appendChild(toggle);
+        const words = docMake("span", "mc-plus-made-notes-words", "Reading…");
+        row.appendChild(words);
+        part.appendChild(row);
+        let busy = false;
+        let shown = null;
+
+        function draw(found) {
+            if (sheet.closed || !found) return;
+            shown = found;
+            const on = !!found.on;
+            toggle.setAttribute("aria-checked", on ? "true" : "false");
+            toggle.classList.toggle("mc-sheet-switch-on", on);
+            toggle.disabled = busy;
+            words.textContent = on ? "On for every Conversation+ thread" : "Off";
+        }
+
+        api("/made-notes").then(draw, (error) => {
+            if (sheet.closed) return;
+            // Said in its own part: the rest of Settings works without it.
+            words.textContent = failure(error, "Whether macros' pictures are noted could not be read.");
+        });
+        toggle.addEventListener("click", () => {
+            if (toggle.disabled || busy || !shown) return;
+            const wanted = !shown.on;
+            busy = true;
+            toggle.disabled = true;
+            api("/made-notes", {json: {on: wanted}}).then((found) => {
+                busy = false;
+                draw(found);
+            }, (error) => {
+                busy = false;
+                draw(shown);
+                if (!sheet.closed) sheet.say(failure(error, wanted ? "Noting what macros make could not be turned on."
+                    : "Noting what macros make could not be turned off."), "warn");
+            });
+        });
+        return part;
+    }
+
     const SPATIAL_NOTE = "With @deepvision, each person's pose and the picture's depth are "
         + "worked out on this machine and kept in the picture's notes, for every Conversation+ "
         + "thread. Off, @deepvision works as it always has.";

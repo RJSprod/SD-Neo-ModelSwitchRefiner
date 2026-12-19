@@ -16712,6 +16712,16 @@ div.form > div.mc-lv-launch {
     flex-wrap: wrap;
 }
 .mc-sheet-plus .mc-plus-spatial-row { min-height: 40px; }
+/* Note what macros make: one switch (docs/28 §83). */
+.mc-sheet-plus .mc-plus-made-notes-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    min-height: 40px;
+}
+.mc-sheet-plus .mc-plus-made-notes-switch:disabled { opacity: 0.5; cursor: default; }
+.mc-sheet-plus .mc-plus-made-notes-words { font-weight: 600; }
 .mc-sheet-plus .mc-plus-spatial-switch:disabled { opacity: 0.5; cursor: default; }
 .mc-sheet-plus .mc-plus-spatial-switch-words { font-weight: 600; }
 .mc-sheet-plus .mc-plus-spatial-setup-button {

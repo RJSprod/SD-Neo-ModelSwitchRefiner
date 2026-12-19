@@ -3831,14 +3831,30 @@ it -- or in the last exchange, the message the last reply answered and every pic
 reply made. They go at the end of the prompt, with your message, so the prompt before it is
 the one the last reply left and llama-server reads only your message and them; a re-roll of
 the reply has them too, and the next message has the next exchange's instead. A picture a
-macro made has a note only once the model has seen it (attached or named); until then what
-it has of it is the call and the prompt its reply wrote. For any other picture the model
+macro made has a note only once the model has seen it (attached or named), or once **Note
+what macros make** has looked at it (below); until then what it has of it is the call and
+the prompt its reply wrote. For any other picture the model
 writes `<notes of="@image.7"/>` in its reply where it needs them (the thread's system note
 says how): the reply stops there, the notes are put after the tag on its wire (*Reading its
 notes of @image.7…*), and it goes on from there, four times a reply at most. You never see
 the tag or the notes, and the reply is kept without them. In every way of showing pictures
 a finding goes only with its picture in play. LLM Studio's own threads are as they were
 ([docs/28 §82](docs/28-conversation-plus.md)).
+
+**Note what macros make** (2026-12-19: "yes build it behind the switch, default off"). A
+switch in Conversation+'s **⚙** Settings, for every Conversation+ thread, **off** until you
+turn it on. On, once the last of a reply's results is in, the character looks at what its
+macros made and writes a note of each picture, as it does of yours: what is in it and where,
+and where it differs from what its prompt asked for. It looks at the newest run of each of
+the reply's calls -- an earlier run of Again or Reroll is not looked at -- one picture of
+each call in turn, **8 at most**; never a video, which is seen only with `@video.N`, and
+never a picture it has a note of already. It is asked as the thread's own next prompt with
+one message of the pictures, so llama-server reads only them, at Setup's **Picture detail
+the model sees**, and the question is never part of the thread. The notes go with your next message, since
+what the last reply made is in play, and a later message looks them up. It runs while you
+read, after the results are in and before the conversation is read ahead; a reply that
+begins, in any thread, stops it, and a picture it had not got to keeps no note. Off, nothing
+of it runs ([docs/28 §83](docs/28-conversation-plus.md)).
 
 **@token** (2026-12-17: "Please introduce a tool that does token count @token ... I would
 also like the LLM to be capable of using this tool without me telling it directly"). In a

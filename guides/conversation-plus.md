@@ -326,6 +326,15 @@ Each macro that runs is a card under the reply.
 - **Picture notes…** at the foot of the `@image` list shows every note. You can
   read, edit or delete one there.
 
+## Notes of what your macros make
+
+- The model sees a picture a macro made only if you attach it or name it.
+- Turn on **Note what macros make** in **⚙** Settings to have it look anyway. It is off until you do.
+- On, once a reply's pictures are all made, the model writes a note of each.
+- A note says what is in the picture, and where it differs from what was asked.
+- It looks at the newest run of each macro the reply called, up to 8 pictures. Videos are left out.
+- Your next message carries those notes. It runs while you read, and stops when you send.
+
 ## Looking closer: @deepvision
 
 - Write `@deepvision` anywhere in your message. Before it answers, the model looks
