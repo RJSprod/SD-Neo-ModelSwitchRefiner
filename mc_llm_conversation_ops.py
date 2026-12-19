@@ -3494,8 +3494,9 @@ NOTE_TEMPERATURE = 0.4
 
 
 def _pictures_to_note(operation: Operation, plan: dict) -> list:
-    """The pictures of the message a reply answered that its character has no note of,
-    in a thread whose pictures go only with their message: ``[(record, name)]``."""
+    """The pictures of the message a reply answered that its character has no note of
+    under any of their copies (:func:`mc_llm_media.copies`), in a thread whose pictures
+    go only with their message: ``[(record, name)]``."""
     import mc_llm_media
     import mc_llm_picture_notes as notes
     import mc_llm_window
@@ -3518,7 +3519,11 @@ def _pictures_to_note(operation: Operation, plan: dict) -> list:
     for position, record in enumerate(mc_llm_media.records_in(message)):
         if mc_llm_media.record_is_video(record):
             continue
-        if notes.find(record, key.character) is not None:
+        # Any copy of the picture with a note is a note of it (2026-12-19): a picture a
+        # macro made and was noted, named later, is not noted again. A note with no
+        # words -- only a deep look's findings, kept before this runs -- is no note.
+        kept = notes.entry_of(mc_llm_media.copies(key, record), key.character)
+        if kept is not None and str(kept.get("note") or "").strip():
             continue
         found.append((record, names[position] if position < len(names) else ""))
     return found

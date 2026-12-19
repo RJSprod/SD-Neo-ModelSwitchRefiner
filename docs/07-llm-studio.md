@@ -8826,6 +8826,10 @@ on the reply's wire, prefilled (`_note_request`, `note_question`), held to `note
 at most, Stop ends it. Read by `read_notes`. Kept with `save_note`; a note's later growth is
 `add_finding`, dated, with the tool and the reply's digest, never written over; at most 60
 findings. A prompt carries a note's first words cut to 1,600 characters. A read ahead follows.
+Since 2026-12-19 a note and every finding hold 5,000 tokens (17,500 characters; 6,000 and
+2,000 before), the question may write 5,000 (2,048 before), a picture is noted only when no
+copy of it has a note with words -- a deep look's findings alone are none -- and a layout's
+finding is kept whole (docs/28 §84).
 Routes `{PREFIX}/picture-notes` (`mc_llm_media_api`), the page's `mcMedia.notesLibrary`.
 
 ### 79.4 @deepvision

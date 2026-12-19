@@ -439,6 +439,9 @@ standard one about 4,000 and a detailed one about 12,000, so:
   (`MAX_SPATIAL_FINDING`); every other finding keeps 2,000;
 - the 60-finding cap counts spatial findings as it counts any other.
 
+**Since 2026-12-19** every finding, spatial or not, holds 5,000 tokens, 17,500 characters
+(`MAX_SPATIAL_FINDING` is `MAX_FINDING`; docs/28 §84): a detailed map still fits whole.
+
 **What it costs.** A finding goes into every later prompt of the thread from the reply that
 found it, as findings do today, so a compact map adds about 400 tokens to every later prompt
 of a thread that showed that picture, and a detailed one about 3,000. That is why compact is

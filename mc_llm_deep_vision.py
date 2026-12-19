@@ -187,7 +187,8 @@ def candidates(key, history, message) -> list:
                 break
     found = []
     for record, video in records[:MAX_CANDIDATES]:
-        note = "" if video else notes.prompt_note(notes.find(record, character))
+        note = "" if video else notes.prompt_note(
+            notes.entry_of(mc_llm_media.copies(key, record), character))
         candidate = Candidate(record=record, word=_word(key, record, video), note=note,
                               video=video)
         if candidate.file() is not None:
@@ -700,10 +701,27 @@ def read_layout(text) -> dict | None:
     return kept
 
 
-def layout_words(layout: dict) -> str:
+LAYOUT_LEAD = "Layout: "
+"""What a layout's finding starts with, before its JSON."""
+
+
+def layout_words(layout: dict, most: int | None = None) -> str:
     """A layout as a note keeps it: one line of JSON, which a later prompt can read and
-    a macro can be given."""
-    return json.dumps(layout, ensure_ascii=False)
+    a macro can be given. ``most``: the characters it may take, its descriptions
+    shortened to fit rather than the JSON cut (``mc_plus_layout.fitted_words``)."""
+    if most is None:
+        return json.dumps(layout, ensure_ascii=False)
+    import mc_plus_layout
+
+    return mc_plus_layout.fitted_words(layout, most)
+
+
+def layout_finding(layout: dict) -> str:
+    """A layout as its finding keeps it: :data:`LAYOUT_LEAD` and the layout, whole and
+    within a finding's limit (2026-12-19)."""
+    import mc_llm_picture_notes as notes
+
+    return LAYOUT_LEAD + layout_words(layout, notes.finding_limit(LAYOUT) - len(LAYOUT_LEAD))
 
 
 def answer_words(recipe: str, macro: str = "", layout: bool = False) -> str:
@@ -950,7 +968,7 @@ def rounds(wire: list, choices: list, forced: str, ask, status=None, left: int =
         if record.layout is not None:
             first_choice = choices[0]
             record.findings.append((first_choice.record, first_choice.word, LAYOUT,
-                                    "Layout: " + layout_words(record.layout)))
+                                    layout_finding(record.layout)))
             messages = trial + [{"role": "assistant",
                                  "content": layout_words(record.layout)},
                                 {"role": "user", "content": answer_words(
@@ -1013,6 +1031,6 @@ __all__ = ["ANSWER", "ASK", "CHECK", "CHOOSING_STATUS", "COLORS", "COMPARE", "Ca
            "SPATIAL_RECIPES", "TOOLS", "ZOOM", "answer_words", "spatial_turn",
            "asked", "box_of", "budget", "candidates", "choice_format", "choice_question", "colour_name", "colours", "compare",
            "crop_box", "frame", "keep", "layout_format", "layout_question", "layout_schema",
-           "layout_words", "look_turn", "plan_format", "plan_question",
+           "LAYOUT_LEAD", "layout_finding", "layout_words", "look_turn", "plan_format", "plan_question",
            "plan_schema", "read_choice", "read_layout", "read_plan", "rounds", "run_tool", "scan", "scan_grid",
            "tools_for", "without", "zoom"]

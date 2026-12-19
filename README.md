@@ -3856,6 +3856,21 @@ read, after the results are in and before the conversation is read ahead; a repl
 begins, in any thread, stops it, and a picture it had not got to keeps no note. Off, nothing
 of it runs ([docs/28 §83](docs/28-conversation-plus.md)).
 
+**A note's size, and one picture's copies** (2026-12-19: "Let's move the token limit for
+notes to 5,000. Fix both then PR and merge"). A picture's note, and each thing a deep look
+finds in it -- a zoom's finding, a layout, a pose, a depth map -- holds up to **5,000
+tokens** (17,500 characters; before, a note 6,000 characters, a finding 2,000 and a pose or
+depth map 16,000), and the character may write its first notes in 5,000 tokens (2,048
+before). A layout is kept whole: one too long for its note keeps every box, its
+descriptions shortened a word at a time, and is never cut in the middle of its JSON, as a
+layout of two people or more was at 2,000 characters. A picture a macro made that you name
+later is kept again as yours, with the same `@image.N`; it is still one picture with one
+note: the note is the one you edited, else the first written, and what every deep look
+found in it is read from both, wherever a note is read -- with your message, by a
+lookup, by `@deepvision` -- and no second note is written for it. A picture you attach
+with `@deepvision` in the same message now gets its first note as well; what the look
+found had been read as one ([docs/28 §84](docs/28-conversation-plus.md)).
+
 **@token** (2026-12-17: "Please introduce a tool that does token count @token ... I would
 also like the LLM to be capable of using this tool without me telling it directly"). In a
 Conversation+ thread -- elsewhere it is a word -- `@token` hands the model, with that message
