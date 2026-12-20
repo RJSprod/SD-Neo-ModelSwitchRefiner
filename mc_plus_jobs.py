@@ -2242,6 +2242,10 @@ def _conversation_busy(key) -> bool:
 
         if ops.for_conversation(key) is not None:
             return True
+        # What follows the reply -- its notes -- reads from the same cache point, and
+        # went before the rerolls when it was part of the reply (2026-12-19).
+        if ops.getting_ready(key):
+            return True
         return bool(getattr(ops, "_counting", [0])[0])
     except Exception:
         return False

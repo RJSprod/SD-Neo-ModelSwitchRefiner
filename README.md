@@ -3434,6 +3434,21 @@ saved there before carries over. Top to bottom, with two columns beside them:
   stops nothing, says which, and offers only what fits it: **Switch when WanGP
   is idle** (recorded, not started: the next message waits for WanGP), **Start
   once at N tokens** (that start only, never done for you) and **Try again**.
+  **Full speed** (2026-12-20: "tell me what context window I need to set in
+  order to ensure that I get full 5090 speed ... give me a recommendation as
+  well if it's not on the card"): under a card's price, and under *Running on …
+  now*, the longest of the model's context lengths that runs with every block
+  and every expert on the card, MTP on where the start decodes with it and the
+  writers' room beside a long context -- *Full speed: every expert and MTP on
+  the card up to 131,072 tokens* -- and, when the required context is longer,
+  that experts move to system RAM or MTP is left off there and replies are
+  slower, what the file's weights would have to come under for that length, and
+  the smaller files of the model that run longer at full speed (the largest that
+  runs any longer, and the largest that runs the required length when that is
+  another). **Use N tokens: full speed** makes that the model's required context
+  from its next start; it is offered, never done for you. A start that moved
+  experts or left MTP off says so once in the log, in counts and gigabytes
+  ([What the log says about waiting](#what-the-log-says-about-waiting)).
 - **Model** -- one entry a model, and **A file of your own…**, which keeps the
   GGUF and projector paths with *Use this model* and *Find the projector beside
   it*. Under it a table: each device, the file it runs, its size and where it
@@ -5367,6 +5382,31 @@ word (*Generating…* until now). The writers', Prompt
 Studio's and Krea's *Starting llama-server…*, and the waits for image generation,
 keep their words, which Krea's progress reads ([docs/07 §72](docs/07-llm-studio.md)).
 
+**Always ready** (2026-12-20: "It should always be ready for me to hit the button
+... I would be okay with that going into some sort of queue"; "we definitely need
+more statuses as well ... it's not clear what is happening"). A reply is let go --
+shown, its views told it is done, Send free -- as soon as its last word is written.
+What follows it is done in the background, each step named on the status line:
+the notes of the pictures it made or was given (*Noting @image.7 and @image.8 for
+later…*), what the character saw of a video (*Describing the video…*) and the
+check of whether to make something (*Checking whether to make something…*). A
+message sent meanwhile is not refused: it waits in line -- *In line: Noting
+@image.7 for later… Your message goes next.* -- and when the notes are written its
+prompt is built again with them, so nothing it should carry is missed; Stop takes it
+out of the line. In a Conversation+ thread the next message's start is then read
+ahead: the in-play notes your next message carries are put before its words, so
+once the reply is out llama-server reads the conversation up to where your words
+will go (*Reading ahead, so your next message starts at once…*, then *Reading ahead
+the notes your next message carries…* with how far), and the idle status says
+**Ready: your next message starts at once.** -- in LLM Studio, the room, the panel
+and the WanGP studio. A message sent while it still reads waits for it (*Finishing
+the read-ahead of the notes this message carries…*) rather than reading the same
+tokens again. Opening a Conversation+ thread gets it ready the same way: the model
+is loaded if it is not up (*Getting this conversation ready: loading the model…*)
+and the thread is read ahead (*Getting this conversation ready…*), once in 20 s a
+thread, and never while a reply is written ([docs/07 §90](docs/07-llm-studio.md),
+[docs/28 §89](docs/28-conversation-plus.md)).
+
 ### Conversation+
 
 Conversation+ (2026-12-09) is a conversation in which the model makes pictures
@@ -6308,6 +6348,22 @@ Away from the end, only your own scroll moves the room: a message drawn again, a
 picture arriving above you, a window grown under you or a message you send leave it
 where it is, and the browser putting you at the end does not dock you -- your own
 scroll there, or **Jump to latest**, does. Docked, it stays at the end.
+
+**Room kept under you** (2026-12-20: "the card redraw a lot and I get scrolled to
+different locations when am waiting on reply to finish, or media, or requesting re
+roll or again ... reduce unwanted jumping while also respecting our sticky to bottom
+rules"). When what is under you gets shorter while you are away from the end -- a
+reply cleared for Again or a re-roll, a card that loses a line -- the browser would
+have to pull the conversation up to its new end, and you with it. The room keeps
+empty space under the conversation instead, as much as your place needs, so what
+you were reading stays where it was on the screen; the space goes as you scroll
+back up through it or the conversation grows into it. The pull the browser makes
+when something shrinks is the layout's, never yours: it neither moves your place nor
+docks you, even while your finger is on the screen. At the end of that space a wheel
+turned down, a finger moved up, or ↓, Page Down, End or Space docks you, as reaching
+the end does; Jump to latest takes the space away and docks you. Docked, nothing
+changes: the room stays at the end as replies, pictures and re-rolls arrive. The
+panel's transcript keeps its own rule ([docs/22 §3.63](docs/22-forge-assistant.md)).
 
 **Taps and scrolling while pictures are being made** (2026-12-13). A double tap on a
 picture opens it even when a run ends or the next starts between your two taps: the
@@ -7614,6 +7670,38 @@ reply it is reading. And the Voice Box asks for a card under its engine's name
 alone (*Breeze TTS 2*), never a render's name, so the card's lines — *asked
 for*, *has*, *stays warm* — and the image model's park reasons name no render
 of yours.
+
+### What the log says about waiting
+
+Every wait a reply has, and whether what was done ahead of it helped, is one line in
+`model_chain.log`, in counts, tokens and seconds alone -- no prompt, no words of
+yours or the model's, no character's or thread's name, no file (2026-12-20: "set logs
+so we know if this is effective ... ensure no PII in logs. No prompts or names"):
+
+- *the reply's prompt was 26,412 tokens, 26,390 of them (100%) from llama-server's
+  cache; the other 22 read in 0.1s (220 a second); the read-ahead's 26,385 were ready,
+  read 41s before* -- how much of a reply's prompt was read already, and whether the
+  read-ahead was used (*were not all used: the prompt parted from them at token N*
+  when it was not). The notes, video and check questions say the same with their own
+  name (*the notes question's prompt was …*).
+- *read ahead the next message's start -- 26,385 tokens, 1,210 of them new, read in
+  2.3s (526 a second); 2.9s in all; the next message reads its own words alone*, or
+  *the next message's start was not read ahead: …* with why, in an error's kind or an
+  HTTP status.
+- *after the reply was shown, notes written in 14.2 s (1 message(s) waited in
+  line for it)* -- what was done after a reply was let go, and for how long.
+- *a message waited 9.8 s in line for the last reply's notes; its prompt was built
+  again with them*.
+- *Conversation+ — a thread was opened: the model was loaded in 21.4 s, it is read
+  ahead now*.
+- *not at full speed at 1,048,576 tokens -- the experts of 12 of 41 blocks in system
+  RAM, MTP off; full speed on this card runs up to 131,072 tokens; at 1,048,576 the
+  weights would have to come under 6.1 GB (this file's are 25.9 GB)* -- once, after a
+  start on a card that gave something up; and *Setup — the required context was set to
+  the full-speed length, 131,072 tokens (was 1,048,576)* after **Use**.
+
+Scrolling is not logged: a drag or a scroll writes nothing anywhere, as since the
+drag account was removed.
 
 ### Every error the page shows is in the log
 

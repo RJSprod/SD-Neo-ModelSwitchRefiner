@@ -10012,6 +10012,11 @@
     }
     NS.progressLine = progressLine;
 
+    /** The status line's Ready once a Conversation+ thread's next message has been read
+     *  ahead, the notes it carries in the cache already (mc_llm_next_turn.READY_LINE). */
+    const READY_AHEAD = "Ready: your next message starts at once.";
+    NS.READY_AHEAD = READY_AHEAD;
+
     Shell.prototype.renderStatus = function (view) {
         // Send again stands beside whatever the line says, for as long as the
         // thread ends with a message of yours that nothing is answering.
@@ -10101,7 +10106,9 @@
         }
         // A message of yours with nothing answering it -- after a reload, a
         // stop, a reply that ended in another window: Send again is beside it.
-        this.say(view.unanswered ? "Your last message has no reply." : "Ready.", "info");
+        // Ready says more once the next message has been read ahead (mc_llm_next_turn).
+        this.say(view.unanswered ? "Your last message has no reply."
+            : (view.readyAhead ? READY_AHEAD : "Ready."), "info");
     };
 
     Shell.prototype.dispose = function () {

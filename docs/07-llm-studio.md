@@ -9500,3 +9500,113 @@ Tests: `TestTheFolder`, `TestWhatWindowsSays` and `TestOnLinux` in
 `subprocess` stood in to hold that nothing is started), the system drive in
 `tests/test_ram_disk_check.py` and `tests/test_ram_disk_emptied.py`; `TestPowerShell`
 in `tests/test_startup_stall.py` went with what it tested.
+
+## 90. Always ready: the reply let go first, a line to wait in, the next message read ahead, full speed said (20 December 2026)
+
+The user, after §89 and a plan approved in conversation ("Sounds good"): "It should always be
+ready for me to hit the button ... I would be okay with that going into some sort of queue";
+"we definitely need more statuses as well, because now [I] often have to wait and it's not
+clear what is happening"; "tell me what context window I need to set in order to ensure that
+I get full 5090 speed ... give me a recommendation as well if it's not on the card"; "make
+sure you set logs so we know if this is effective ... ensure no PII in logs. No prompts or
+names". The room's side -- the read-ahead's request, Ready on open, room kept under the
+reader -- is docs/28 §89.
+
+### 90.1 The reply let go first
+
+`ops._finish` used to write a reply's picture notes (§79.3) and what the character saw of a
+video (§68) before it let the reply go, so Send stayed busy through them -- 10 to 20 s for a
+picture on the 5090. Now the reply is let go at once (`_release`, the views told, the
+operation ended) and what follows it runs on a thread of its own (`_follow_up`): the video's
+description, the notes, the check, then the cache update and the read-ahead. Each is said on
+the quiet line while it runs (`_noting`: *Noting @image.7 and @image.8 for later…*;
+`DESCRIBING_TEXT`; `CHECKING_TEXT`), and `_cache_reading` hands the pages that line
+(`ops.ready_line`) while `ops.getting_ready(key)` holds.
+
+A registry of what follows each thread's last reply (`_Ready`, keyed by character and thread)
+holds its line, whether anything was written (`changed`), how many messages waited for it
+and an event set when it is done. `drain()` waits for the registry to empty as it waits for
+operations, and `reset()` sets every one done.
+
+### 90.2 A line to wait in
+
+A message sent while what follows the last reply runs is not refused. `_execute` waits at
+`WAITING` (`_wait_ready`), its status *In line: {what is being done} Your message goes
+next.* (`QUEUED_TEXT`), polled every 0.2 s (`READY_POLL_SECONDS`), Stop taking it out of the
+line; past `READY_LIMIT_SECONDS` -- the note's and the description's limits and a minute --
+it goes ahead without them. When notes were written meanwhile its request is built again
+(`_rebuild`), so the notes in play reach it as they would have before.
+
+### 90.3 The next message's start, read ahead
+
+`mc_llm_next_turn.read(client, ahead, conversation, cancel, on_progress)` reads the request
+docs/28 §89.1 builds: rendered by llama-server's `/apply-template` with the thread's
+thinking fields, cut before `NEXT_MARK`, both the whole rendering and the cut tokenized as a
+chat request's prompt is (`/tokenize`, `add_special` and `parse_special`), and the tokens
+they share (`_common`) sent to a streamed `/completion` with `n_predict` 1, `cache_prompt`,
+temperature 0 and `return_progress`, to the conversation's own slot (`server.clean_slot`);
+the slot is noted KEPT, or STIRRED if the read failed. b13007 keeps a checkpoint 4 and
+`4 + n_ubatch` tokens before the end of every completion's prompt, so a hybrid model's next
+message resumes there and reads its own words alone. Nothing it reads is saved to disk.
+
+The cache update runs it after its own reading, on the same turn of the card
+(`_Update.ahead`, `_read_ahead`), its line *Reading ahead the notes your next message
+carries…* (`next_turn.LINE`) with how far. A message sent while it reads waits for it, as it
+waits for any reading update (§40.5), and says *Finishing the read-ahead of the notes this
+message carries…* (`AHEAD_WAITING`). When it ends with tokens kept, the update's last
+publication carries `ready`, and the pages' idle status says *Ready: your next message starts
+at once.* (`READY_LINE`, `NS.READY_AHEAD`) until a message takes it (`next_turn.taken`).
+
+### 90.4 What the log says
+
+Counts, tokens and seconds alone; no prompt, words, character, thread or file:
+
+- The reply's line (`sessions._say_cached`) adds how long the uncached part took and how
+  fast, and, for a reply after a read-ahead, `next_turn.verdict`: *the read-ahead's N were
+  ready, read S s before*, or *were not all used: the prompt parted from them at token M*
+  (within `SLACK_TOKENS`, 8, counts as found). The notes, video and check questions say the
+  same as *the notes question's prompt …* (`ChatRequest.purpose`, a log-only field).
+- The read-ahead: *read ahead the next message's start -- N tokens, M of them new, read in
+  X s (R a second); Y s in all; the next message reads its own words alone*, or *not read
+  ahead: …* with an error's kind or an HTTP status (`_why`).
+- *after the reply was shown, notes written in X s (N message(s) waited in line for it)*;
+  *a message waited X s in line for the last reply's notes[; its prompt was built again with
+  them]*; *Conversation+ — a thread was opened: the model was loaded in X s, it is read ahead
+  now*.
+
+### 90.5 Full speed in the Setup
+
+`mc_llm_runtime.full_speed(configuration, gguf=None, *, already_ours, vision,
+extra_reserve, draft)` prices each length `mc_llm_model_settings.choices_for` offers the
+model, longest first, as a required context with every block and expert on the card
+(`gpu_layers` all, `cpu_expert_layers` none), the draft where the start would build it and
+the writers' room from `SIDE_CACHE_FROM`, against `_spendable` less the safety margin and the
+projector, as `negotiate` would. `FullSpeed` carries the longest that fits (`context`), the
+required one (`required`, 0 for Automatic), the length the weights room is for (`target`),
+the file's weights and, for every length, the room left for weights (`rooms`, `reach`). None
+off a CUDA card.
+
+`mc_llm_setup_panel.price` keeps it on the price of a card (`Price.speed`), the running
+plan works it out with the running server's bytes counted as free (`_running_speed`), and
+`_speed_notes` says it under the plan: the longest full-speed length, whether the required
+one runs so, what the weights would have to come under at it, and the smaller files of the
+model that run longer (`_smaller_files`: the largest that gains, and the largest that runs
+the required length when that is another). **Use N tokens: full speed** (`speed`,
+`on_speed`, unqueued) sets the model's required context with `set_context`, only when the
+required one is longer (`Plan.speed_offered`).
+
+A start that moved experts, blocks or the draft (`speed_given_up`) prices full speed before
+it stops anything (`_full_speed_for_log`, with the room its negotiation saw) and says both
+after it has started (`_say_speed`): *not at full speed at 1,048,576 tokens -- the experts
+of 12 of 41 blocks in system RAM, MTP off; full speed on this card runs up to 131,072
+tokens; at 1,048,576 the weights would have to come under 6.1 GB (this file's are 25.9
+GB)*. No model or file is named.
+
+### 90.6 Tests
+
+`tests/test_plus_always_ready.py` (§90.1--90.4), `tests/test_llm_full_speed.py` (§90.5: the
+longest length on the real Qwen4 header at three cards, the draft, the weights room,
+Automatic, off a card, what a start gave up and its log line, a real start's line and
+silence at full speed, the Setup's notes, the files named, Use).
+`tests/test_picture_notes_limits.py`, `test_plus_objects_conversation.py` and
+`test_plus_pictures_choice.py` wait for what follows a reply (`drain`) before reading notes.

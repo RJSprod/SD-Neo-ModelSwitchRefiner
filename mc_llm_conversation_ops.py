@@ -406,7 +406,15 @@ def drain(timeout: float = 30.0) -> bool:
             if left <= 0:
                 return False
             _guard.wait(timeout=min(left, 0.2))
-    return True
+    # And what follows a reply shown -- its notes, its video, the read-ahead's scheduling
+    # (_follow_up) -- so "and then what happened" includes them.
+    while True:
+        with _ready_guard:
+            if not _ready:
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
 
 
 def reset() -> None:
@@ -416,6 +424,12 @@ def reset() -> None:
         _completions.clear()
         _unresolved.clear()
         _guard.notify_all()
+    with _ready_guard:
+        for ready in _ready.values():
+            ready.done.set()
+        _ready.clear()
+    with _opened_guard:
+        _opened_at.clear()
 
 
 def _publish(operation: Operation, kind: str, force: bool = False, **payload) -> None:
@@ -2001,7 +2015,10 @@ def _capture(envelope, key: Key, target_index: int, target_kind: str, target_ver
             # pictures and system prompt.
             "emotion": emotion, "emotion_mode": steer, "history": list(history), "every_picture": every,
             "context_size": context_size, "reply_tokens": tokens,
-            "thinking": thinking, "reasoning": reasoning, "plus": plus}
+            "thinking": thinking, "reasoning": reasoning, "plus": plus,
+            # What a message that waited in line for the last reply's notes is built
+            # again from, with them (:func:`_rebuild`).
+            "instruction": instruction}
 
 
 def _plus_plan(key: Key, history, target_kind: str) -> dict:
@@ -2651,10 +2668,15 @@ def rewarm(key: Key, said: str = "", restore: bool = False) -> bool:
 
         if not mc_llm_cache_update.warm():
             return False
+        # A Conversation+ thread's next message is read ahead up to its words -- the
+        # notes in play it will carry -- once the conversation is (2026-12-19).
+        ahead = {"ahead": lambda: _ahead_request(key)} if _plus_key(key) and not _learn(key) \
+            else {}
         if restore:
             return mc_llm_cache_update.schedule(key, lambda: _thread_request(key), said=said,
-                                                restore=True)
-        return mc_llm_cache_update.schedule(key, lambda: _thread_request(key), said=said)
+                                                restore=True, **ahead)
+        return mc_llm_cache_update.schedule(key, lambda: _thread_request(key), said=said,
+                                            **ahead)
     except Exception:
         logger.debug("Model Chain: could not start the cache update", exc_info=True)
         return False
@@ -2712,6 +2734,62 @@ def _thread_request(key: Key):
         saved=not _learn(key))
 
 
+NEXT_MARK = "MCNEXTMESSAGE7Q"
+"""The words of the message :func:`_ahead_request` builds: where the next message's own
+words will begin, found in the rendered prompt and cut off there. Nothing a person types."""
+
+
+def _ahead_request(key: Key) -> dict | None:
+    """The thread as its next message will be sent, up to that message's words -- every
+    line in play it carries before them, the notes of your last attachments and of the
+    last exchange -- for the read ahead of the next turn (:mod:`mc_llm_next_turn`):
+    ``{"messages", "thinking", "mark"}``, the words being :data:`NEXT_MARK`; or None for a
+    thread that does not end on a reply, whose next message would carry pictures, or
+    that is not Conversation+'s. Built as :func:`_thread_request` builds, with a message
+    of yours more, and nothing kept."""
+    from prompt_master.chat.history import USER, Message
+    from prompt_master.chat.prompt import build, needs_vision
+
+    import mc_llm_conversation_service as service
+
+    if not _plus_key(key) or _learn(key):
+        return None
+    conversation, _ = store_module.read(service.chats(), key)
+    history = list(conversation.messages)
+    if not history or not _ends_on_reply(history):
+        return None
+    history.append(Message(role=USER, versions=[NEXT_MARK]))
+    character = _character(key.character)
+    persona = _persona()
+    every = _every_picture(key)
+    state = _thread_state(key)
+    tokens = _reply_tokens(state.values if state is not None else _generation_of(key))
+    thinking, reasoning = _thinking_for(state, key)
+    window, extra, _ = _windowed(key, history, character, persona, reply_limit=tokens,
+                                 every=every, emotion=_emotion_of(key),
+                                 steer=_emotion_mode(), reasoning=reasoning, persist=False)
+    wire = _video_wire(build(character, persona, _sent(history, window, every, key),
+                             context_size=_context_of(key), reply_tokens=tokens,
+                             every_picture=every, system_extra=extra, trim=False))
+    if needs_vision(wire) or _carries_video(wire) or not _carries_before(wire, NEXT_MARK):
+        return None
+    return {"messages": _with_thinking(wire, reasoning), "thinking": thinking,
+            "mark": NEXT_MARK}
+
+
+def _carries_before(wire, mark: str) -> bool:
+    """Whether the last message of ``wire`` carries anything before ``mark`` -- the notes
+    in play: without them the cache update has read all there is to read ahead."""
+    if not wire:
+        return False
+    content = wire[-1].get("content") if isinstance(wire[-1], dict) else None
+    if isinstance(content, list):
+        content = "".join(str(part.get("text") or "") for part in content
+                          if isinstance(part, dict))
+    text = str(content or "")
+    return mark in text and bool(text[:text.index(mark)].strip())
+
+
 def _run(operation: Operation, plan: dict) -> None:
     """:func:`_execute`, and then, for a question in Learn's conversation, its answer's
     end told to :mod:`mc_plus_learn` however it ended."""
@@ -2760,6 +2838,13 @@ def _execute(operation: Operation, plan: dict) -> None:
     join_space = bool(opening) and not operation.fresh_opening and not opening[-1].isspace()
     last_checkpoint = 0.0
     failure = ""
+    try:
+        import mc_llm_next_turn
+
+        # A message has begun: the thread's Ready no longer holds (mc_llm_next_turn).
+        mc_llm_next_turn.taken(service.conversation_name(operation.key))
+    except Exception:
+        logger.debug("Model Chain: could not note that a message began", exc_info=True)
 
     turn = operation.turn
 
@@ -2789,6 +2874,11 @@ def _execute(operation: Operation, plan: dict) -> None:
         return
 
     _advance(operation, WAITING)
+    # The last reply's notes are still being written: this message waits in line for
+    # them, saying so, and its prompt is built again with them (:func:`_wait_ready`).
+    if not _wait_ready(operation, plan):
+        _finish(operation, plan, streamed, STOPPED)
+        return
     _deep_vision(operation, plan)
     opening_text, opening_join = streamed, join_space
     try:
@@ -3223,19 +3313,21 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
         operation, whole, plan)
     _stamp_pending(operation, plan, whole)
     _plus_jobs(operation, plan)
-    # A reply that watched a video: the character writes down what it saw, which
-    # is what it has of the video from the next message on (mc_llm_media).
-    described = _describe(operation, plan, whole) if outcome == COMPLETED else False
-    # A reply that saw pictures under *Only with its message*: the character notes
-    # each, which is what it has of them from the next message on.
-    if outcome == COMPLETED and _write_picture_notes(operation, plan, whole):
-        described = True
-    described = found or described
-    # Before the end is announced, so that a page reading the conversation on
-    # it already finds the update running and keeps listening for its end.
-    _update_cache_after(operation, plan, whole)
-    if described:
-        _read_ahead(operation.key)
+    # What follows the reply -- the character writing down what it saw in the video
+    # it watched and noting the pictures it saw, which is what it has of them from the
+    # next message on -- runs once the reply is shown (2026-12-19: "It should always be
+    # ready for me to hit the button"): registered here, before the end is announced,
+    # so a page reading the conversation on it finds it going and a message sent at
+    # once waits in line for it (:func:`_wait_ready`).
+    ready = _getting_ready(operation, plan) if outcome == COMPLETED else None
+    if ready is None:
+        # Before the end is announced, so that a page reading the conversation on
+        # it already finds the update running and keeps listening for its end.
+        _update_cache_after(operation, plan, whole)
+        if found:
+            _read_ahead(operation.key)
+        elif outcome == COMPLETED:
+            _plus_read_ahead(operation, plan)
     _release(operation)
     counting = outcome == COMPLETED and bool(operation.count_left)
     if counting:
@@ -3248,9 +3340,17 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
         _remember(operation, whole, outcome)
         service.publish(service.CONVERSATION_CHANGED, operation.key, revision=revision)
         _forget_checkpoint(operation)
+        if ready is not None:
+            threading.Thread(target=_follow_up, args=(operation, plan, whole, found, ready),
+                             name=f"mc-conversation-ready-{operation.operation_id[:8]}",
+                             daemon=True).start()
+            ready.started = True
         if counting:
             _next_of_count(operation)
     finally:
+        if ready is not None and not ready.started:
+            # Nothing will follow: no message may wait in line for it.
+            _ready_done(ready)
         if counting:
             with _guard:
                 _counting[0] -= 1
@@ -3537,7 +3637,13 @@ def _pictures_to_note(operation: Operation, plan: dict) -> list:
     return found
 
 
-def _write_picture_notes(operation: Operation, plan: dict, whole: str) -> bool:
+def _saying(operation: Operation):
+    """What a pass after the reply says its step with while the reply is still going:
+    the reply's own status."""
+    return lambda text: _advance(operation, SAVING, status=text)
+
+
+def _write_picture_notes(operation: Operation, plan: dict, whole: str, say=None) -> bool:
     """Ask the character, after a reply that saw pictures it has no note of, to write a
     note of each, and keep them (:mod:`mc_llm_picture_notes`): whether any was kept.
 
@@ -3557,7 +3663,7 @@ def _write_picture_notes(operation: Operation, plan: dict, whole: str) -> bool:
         return False
     logger.info("Model Chain: LLM conversation — the character is asked to note %d "
                 "picture(s)", len(wanted))
-    _advance(operation, SAVING, status=NOTING_TEXT)
+    (say or _saying(operation))(_noting(operation.key, [record for record, _ in wanted]))
     started = time.monotonic()
     deadline = started + NOTE_LIMIT_SECONDS
     answer, failure, why = _ask_check(operation, _note_request(operation, whole, len(wanted)),
@@ -3590,6 +3696,31 @@ def _write_picture_notes(operation: Operation, plan: dict, whole: str) -> bool:
     return kept > 0
 
 
+def _noting(key: Key, records) -> str:
+    """What the status says while pictures are noted: which, by number, when they have
+    numbers (*Noting @image.7 and @image.8 for later…*), else :data:`NOTING_TEXT`. Only a
+    Conversation+ thread numbers its pictures."""
+    if not _plus_key(key):
+        return NOTING_TEXT
+    try:
+        import mc_llm_media
+
+        words = []
+        for record in records:
+            number = mc_llm_media.number_of(key, record, False)
+            if number:
+                words.append(f"@image.{int(number)}")
+    except Exception:
+        words = []
+    if not words or len(words) != len(list(records)):
+        return NOTING_TEXT
+    said = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+    return NOTING_NUMBERED.format(said=said)
+
+
+NOTING_NUMBERED = "Noting {said} for later…"
+
+
 def _note_request(operation: Operation, whole: str, count: int, schema: bool = True):
     """The note question after the reply, on the reply's own wire (as the video's)."""
     import mc_llm_picture_notes as notes
@@ -3608,7 +3739,7 @@ def _note_request(operation: Operation, whole: str, count: int, schema: bool = T
         max_tokens=_reply_budget(notes.NOTE_TOKENS, thinking, _context_size()),
         seed=draw_seed(), temperature=NOTE_TEMPERATURE, top_p=DESCRIBE_TOP_P,
         conversation=request.conversation, prefilled=True, thinking=thinking,
-        fields=notes.note_schema(count) if schema else {})
+        fields=notes.note_schema(count) if schema else {}, purpose="notes")
 
 
 def _keep_findings(operation: Operation, whole: str, plan: dict | None = None) -> bool:
@@ -3669,7 +3800,31 @@ def describe_instruction(meta: dict) -> str:
             "would want to remember. Write only the timeline.")
 
 
-def _describe(operation: Operation, plan: dict, whole: str) -> bool:
+def _video_to_describe(operation: Operation, plan: dict):
+    """``(message, meta, video, again)`` for a reply whose request carried a video with
+    nothing of this character's written about it -- or one asked to be looked at again
+    (``.again``) -- else None."""
+    request = getattr(operation, "request", None)
+    if request is None or not getattr(request, "needs_video", False):
+        return None
+    import mc_llm_media
+    import mc_llm_video
+
+    history = list(plan.get("history") or [])
+    index = mc_llm_media.last_user(history)
+    message = history[index] if index is not None else None
+    meta = mc_llm_media.video_meta(message) if message is not None else None
+    if meta is None:
+        return None
+    character = operation.key.character
+    record = message.image_path
+    again = getattr(message, "shown_as", "") == mc_llm_media.AGAIN
+    if not again and mc_llm_media.described(character, meta, record) is not None:
+        return None
+    return message, meta, mc_llm_video.identity(record, meta), again
+
+
+def _describe(operation: Operation, plan: dict, whole: str, say=None) -> bool:
     """Ask the character, after a reply that watched a video, to write down what it
     saw, and keep it in the video description library: whether one was kept.
 
@@ -3683,29 +3838,21 @@ def _describe(operation: Operation, plan: dict, whole: str) -> bool:
     if request is None or not getattr(request, "needs_video", False):
         return False
     try:
-        import mc_llm_media
-        import mc_llm_video
         import mc_llm_video_descriptions as library
 
-        history = list(plan.get("history") or [])
-        index = mc_llm_media.last_user(history)
-        message = history[index] if index is not None else None
-        meta = mc_llm_media.video_meta(message) if message is not None else None
-        if meta is None:
+        found = _video_to_describe(operation, plan)
+        if found is None:
             return False
+        message, meta, video, again = found
         character = operation.key.character
         record = message.image_path
-        again = getattr(message, "shown_as", "") == mc_llm_media.AGAIN
-        if not again and mc_llm_media.described(character, meta, record) is not None:
-            return False
-        video = mc_llm_video.identity(record, meta)
     except Exception:
         logger.warning("Model Chain: could not tell whether a video needs describing",
                        exc_info=True)
         return False
     logger.info("Model Chain: LLM conversation — the character is asked to write down what "
                 "it saw in the video%s", " again" if again else "")
-    _advance(operation, SAVING, status=DESCRIBING_TEXT)
+    (say or _saying(operation))(DESCRIBING_TEXT)
     started = time.monotonic()
     answer, failure, why = _ask_check(operation, _describe_request(operation, whole, meta),
                                       started + DESCRIBE_LIMIT_SECONDS)
@@ -3762,7 +3909,8 @@ def _describe_request(operation: Operation, whole: str, meta: dict):
         # Never Learn's: Learn takes words alone, so no reply there watches a video.
         max_tokens=_reply_budget(DESCRIBE_TOKENS, thinking, _context_size()),
         seed=draw_seed(), temperature=DESCRIBE_TEMPERATURE, top_p=DESCRIBE_TOP_P,
-        conversation=request.conversation, prefilled=True, thinking=thinking)
+        conversation=request.conversation, prefilled=True, thinking=thinking,
+        purpose="video")
 
 
 def _model_label() -> str:
@@ -3786,6 +3934,336 @@ def _read_ahead(key: Key) -> None:
     except Exception:
         logger.debug("Model Chain: could not read ahead after a video was described",
                      exc_info=True)
+
+
+# --------------------------------------------------------------------------- #
+# Getting ready: what follows a reply, once it is shown
+# --------------------------------------------------------------------------- #
+#
+# 2026-12-19, the user: "a lot of stuff happens as soon as I hit the button ... I would
+# like to have that state never there. It should always be ready for me to hit the
+# button ... I would be okay with that going into some sort of queue". A reply is shown
+# and given back as soon as its words are saved; what the character writes down after it
+# -- what it saw in a video, its notes of the pictures -- follows on a thread of its own,
+# saying so on the pages' quiet line, and the conversation is read ahead after it. A
+# message sent meanwhile is taken at once and waits in line, saying what for, and its
+# prompt is built again with what was written.
+
+QUEUED_TEXT = "In line: {doing} Your message goes next."
+"""A reply's status while it waits for the last reply's notes (:func:`_wait_ready`)."""
+
+READY_LIMIT_SECONDS = NOTE_LIMIT_SECONDS + DESCRIBE_LIMIT_SECONDS + 60.0
+"""The most a message waits in line before it goes ahead anyway: what follows a reply is
+bounded by its own limits, and this is for one that hung."""
+
+READY_POLL_SECONDS = 0.2
+
+
+class _Ready:
+    """What follows one reply (:func:`_follow_up`): whether it is over, what it is doing
+    now, whether it wrote anything a prompt is built from, and how many messages wait
+    for it."""
+
+    def __init__(self, key: Key):
+        self.key = key
+        self.done = threading.Event()
+        self.line = ""
+        self.changed = False
+        self.started = False
+        self.began = time.monotonic()
+        self.waiting = 0
+
+    def say(self, text: str) -> None:
+        """What the pages' quiet line says while it lasts: what it is doing now."""
+        import mc_llm_conversation_service as service
+
+        self.line = str(text or "")
+        try:
+            service.publish(service.CACHE_UPDATE, self.key, updating=True, line=self.line)
+        except Exception:
+            logger.debug("Model Chain: could not tell the pages what follows a reply",
+                         exc_info=True)
+
+
+_ready_guard = threading.Lock()
+_ready: dict = {}
+
+
+def _ready_id(key: Key) -> tuple:
+    return (str(getattr(key, "character", "") or ""), str(getattr(key, "thread_id", "") or ""))
+
+
+def _ready_of(key: Key):
+    with _ready_guard:
+        found = _ready.get(_ready_id(key))
+    return found if found is not None and not found.done.is_set() else None
+
+
+def getting_ready(key: Key) -> bool:
+    """Whether what follows the last reply in ``key``'s thread is still being done."""
+    return _ready_of(key) is not None
+
+
+def ready_line(key: Key) -> str:
+    """What it is doing now, for the pages' quiet line, or ``""``."""
+    found = _ready_of(key)
+    return found.line if found is not None else ""
+
+
+def _follows(operation: Operation, plan: dict) -> bool:
+    """Whether anything is to be written down after this reply: a video it watched with
+    nothing written of it, or pictures it saw with no note. Never raises."""
+    try:
+        if _video_to_describe(operation, plan) is not None:
+            return True
+        return bool(_pictures_to_note(operation, plan))
+    except Exception:
+        logger.debug("Model Chain: could not tell whether anything follows a reply",
+                     exc_info=True)
+        return False
+
+
+def _getting_ready(operation: Operation, plan: dict):
+    """A :class:`_Ready` registered for this reply's thread when something follows it,
+    or None."""
+    if not _follows(operation, plan):
+        return None
+    ready = _Ready(operation.key)
+    with _ready_guard:
+        _ready[_ready_id(operation.key)] = ready
+    ready.say(NOTING_TEXT if _pictures_to_note(operation, plan) else DESCRIBING_TEXT)
+    return ready
+
+
+def _follow_up(operation: Operation, plan: dict, whole: str, found: bool,
+               ready: _Ready) -> None:
+    """Write down what the reply saw, then read the conversation ahead. On its own
+    thread, after the reply is shown; never raises."""
+    began = time.monotonic()
+    written = []
+    try:
+        if _describe(operation, plan, whole, say=ready.say):
+            written.append("video")
+            ready.changed = True
+        if _write_picture_notes(operation, plan, whole, say=ready.say):
+            written.append("notes")
+            ready.changed = True
+        _update_cache_after(operation, plan, whole)
+        if found or ready.changed:
+            _read_ahead(operation.key)
+        else:
+            _plus_read_ahead(operation, plan)
+    except Exception as exc:
+        # The error's kind alone: its words could carry a reply's or a note's.
+        logger.warning("Model Chain: what follows a reply stumbled: %s", type(exc).__name__)
+        logger.debug("Model Chain: what follows a reply stumbled", exc_info=True)
+    finally:
+        logger.info("Model Chain: LLM conversation — after the reply was shown, %s in %.1f s "
+                    "(%d message(s) waited in line for it)",
+                    " and ".join(written) + " written" if written else "nothing was written",
+                    time.monotonic() - began, ready.waiting)
+        _ready_done(ready)
+
+
+def _ready_done(ready: _Ready) -> None:
+    import mc_llm_conversation_service as service
+
+    with _ready_guard:
+        if _ready.get(_ready_id(ready.key)) is ready:
+            del _ready[_ready_id(ready.key)]
+    ready.done.set()
+    try:
+        import mc_llm_cache_update
+
+        if not mc_llm_cache_update.pending(service.conversation_name(ready.key)):
+            service.publish(service.CACHE_UPDATE, ready.key, updating=False)
+    except Exception:
+        logger.debug("Model Chain: could not tell the pages what follows a reply is done",
+                     exc_info=True)
+
+
+def _queued(line: str) -> str:
+    doing = str(line or "").strip() or "Finishing the last reply's notes…"
+    return QUEUED_TEXT.format(doing=doing)
+
+
+def _wait_ready(operation: Operation, plan: dict) -> bool:
+    """Wait in line for what follows the last reply in this thread, saying what for:
+    False when Stop was pressed meanwhile. A prompt built before the notes were written
+    is built again with them (:func:`_rebuild`)."""
+    ready = _ready_of(operation.key)
+    if ready is None:
+        return True
+    began = time.monotonic()
+    with _ready_guard:
+        ready.waiting += 1
+    said = None
+    while not ready.done.wait(READY_POLL_SECONDS):
+        if _stopping(operation):
+            return False
+        if time.monotonic() - began > READY_LIMIT_SECONDS:
+            logger.info("Model Chain: LLM conversation — a message waited %.0f s in line for "
+                        "the last reply's notes and went ahead without them",
+                        READY_LIMIT_SECONDS)
+            return True
+        if ready.line != said:
+            said = ready.line
+            _advance(operation, WAITING, status=_queued(said))
+    rebuilt = ready.changed and _rebuild(operation, plan)
+    logger.info("Model Chain: LLM conversation — a message waited %.1f s in line for the last "
+                "reply's notes%s", time.monotonic() - began,
+                "; its prompt was built again with them" if rebuilt else "")
+    _advance(operation, WAITING)
+    return True
+
+
+def _rebuild(operation: Operation, plan: dict) -> bool:
+    """Build this reply's request again from what its plan captured, with the notes
+    written since: the same history, settings, guides and start. Whether it was."""
+    import dataclasses
+
+    from prompt_master.chat.prompt import build, needs_vision
+
+    request = getattr(operation, "request", None)
+    if request is None or not plan.get("history"):
+        return False
+    try:
+        key = plan["key"]
+        history = list(plan["history"])
+        every = bool(plan.get("every_picture"))
+        tokens = plan.get("reply_tokens") or _reply_tokens({})
+        reasoning = plan.get("reasoning")
+        instruction = plan.get("instruction")
+        window, extra, _ = _windowed(key, history, plan["character"], plan["persona"],
+                                     reply_limit=tokens, every=every,
+                                     emotion=plan.get("emotion") or "",
+                                     steer=plan.get("emotion_mode") or _SYSTEM,
+                                     instruction=instruction, reasoning=reasoning)
+        wire = build(plan["character"], plan["persona"], _sent(history, window, every, key),
+                     context_size=plan.get("context_size") or _context_of(key),
+                     reply_tokens=tokens, instruction=instruction, every_picture=every,
+                     system_extra=extra, trim=False)
+        wire = _with_thinking(_video_wire(wire), reasoning)
+        guides = (plan.get("plus") or {}).get("guides")
+        if guides:
+            import mc_plus
+
+            wire = mc_plus.with_guides(wire, guides)
+        old = list(getattr(request, "messages", None) or ())
+        if getattr(request, "prefilled", False) and old and old[-1].get("role") == "assistant":
+            wire.append(dict(old[-1]))
+        operation.request = dataclasses.replace(request, messages=wire,
+                                                needs_vision=needs_vision(wire),
+                                                needs_video=_carries_video(wire))
+        return True
+    except Exception as exc:
+        logger.warning("Model Chain: a message that waited for the last reply's notes could "
+                       "not be built again (%s); it goes as it was built",
+                       type(exc).__name__)
+        logger.debug("Model Chain: the waiting message's rebuild failed", exc_info=True)
+        return False
+
+
+def _plus_read_ahead(operation: Operation, plan: dict) -> None:
+    """A Conversation+ reply that made nothing: read the conversation ahead now, as the
+    next message will begin it -- the message it answered without its notes, the reply
+    -- so the next message reads only itself (2026-12-19). A reply whose calls run is
+    read ahead once their results are in (``mc_plus_jobs._after_results``); a Count's
+    replies wait for the last of them. Never raises."""
+    try:
+        if operation.count_left or not ((plan.get("plus") or {}).get("plus")) \
+                or _learn(operation.key):
+            return
+        import mc_llm_cache_update
+        import mc_llm_conversation_service as service
+
+        if mc_llm_cache_update.pending(service.conversation_name(operation.key)):
+            return
+        try:
+            import mc_plus_jobs
+
+            if mc_plus_jobs._results_to_come(operation.key):
+                return
+        except Exception:
+            pass
+        if rewarm(operation.key, said=AHEAD_TEXT):
+            logger.info("Model Chain: LLM conversation — the reply made nothing; the "
+                        "conversation is read ahead so the next message reads only itself")
+    except Exception:
+        logger.debug("Model Chain: could not read a conversation ahead after its reply",
+                     exc_info=True)
+
+
+AHEAD_TEXT = "Reading ahead, so your next message starts at once…"
+"""The pages' quiet line while a conversation is read ahead after a reply."""
+
+OPENING_TEXT = "Getting this conversation ready…"
+"""The pages' quiet line while a Conversation+ thread just opened is read ahead."""
+
+LOADING_TEXT = "Getting this conversation ready: loading the model…"
+"""And while the model it needs is loaded for it."""
+
+OPEN_AGAIN_SECONDS = 20.0
+"""A thread opened again within this long is not read ahead again."""
+
+_opened_at: dict = {}
+_opened_guard = threading.Lock()
+
+
+def get_ready(key: Key) -> dict:
+    """A Conversation+ thread was opened (2026-12-19: "always be ready for me to hit the
+    button"): load the model if it is not up and read the thread ahead, in the
+    background, as its next message will begin. Nothing while a reply is being written,
+    while what follows one is being done or the thread is read already, or within
+    :data:`OPEN_AGAIN_SECONDS` of the last time. ``{"started": bool, "why": str}``."""
+    import mc_llm_cache_update
+    import mc_llm_conversation_service as service
+
+    if not _plus_key(key) or _learn(key):
+        return {"started": False, "why": "not a Conversation+ thread"}
+    if for_conversation(key) is not None or getting_ready(key) \
+            or mc_llm_cache_update.pending(service.conversation_name(key)):
+        return {"started": False, "why": "busy"}
+    now = time.monotonic()
+    ident = _ready_id(key)
+    with _opened_guard:
+        last = _opened_at.get(ident)
+        if last is not None and now - last < OPEN_AGAIN_SECONDS:
+            return {"started": False, "why": "recent"}
+        _opened_at[ident] = now
+    threading.Thread(target=_open_ready, args=(key,), name="mc-conversation-open",
+                     daemon=True).start()
+    return {"started": True, "why": ""}
+
+
+def _open_ready(key: Key) -> None:
+    import mc_llm_cache_update
+    import mc_llm_conversation_service as service
+
+    began = time.monotonic()
+    loaded = False
+    try:
+        if not mc_llm_cache_update.warm():
+            import mc_llm_sessions as sessions
+
+            service.publish(service.CACHE_UPDATE, key, updating=True, line=LOADING_TEXT)
+            loaded = sessions.preload(needs_vision=_sees())
+            if not loaded:
+                service.publish(service.CACHE_UPDATE, key, updating=False)
+                logger.info("Model Chain: Conversation+ — a thread was opened; the model could "
+                            "not be loaded ahead, so the first message loads it")
+                return
+        if for_conversation(key) is not None or getting_ready(key):
+            return
+        scheduled = rewarm(key, said=OPENING_TEXT)
+        if not scheduled and not mc_llm_cache_update.pending(service.conversation_name(key)):
+            service.publish(service.CACHE_UPDATE, key, updating=False)
+        logger.info("Model Chain: Conversation+ — a thread was opened: %s%s",
+                    f"the model was loaded in {time.monotonic() - began:.1f} s, "
+                    if loaded else "the model was up, ",
+                    "it is read ahead now" if scheduled else "nothing to read ahead")
+    except Exception:
+        logger.debug("Model Chain: could not get an opened conversation ready", exc_info=True)
 
 
 CHECKING_TEXT = "Checking whether to make something…"
@@ -3978,7 +4456,7 @@ def _check_request(operation: Operation, text: str, catalog, schema: bool = True
         messages=wire, needs_vision=request.needs_vision, needs_video=request.needs_video,
         max_tokens=mc_plus.CHECK_TOKENS, seed=draw_seed(), temperature=CHECK_TEMPERATURE,
         top_p=CHECK_TOP_P, conversation=request.conversation, prefilled=True,
-        fields=mc_plus.check_format(catalog) if schema else {})
+        fields=mc_plus.check_format(catalog) if schema else {}, purpose="check")
 
 
 def _ask_check(operation: Operation, request, deadline: float) -> tuple:

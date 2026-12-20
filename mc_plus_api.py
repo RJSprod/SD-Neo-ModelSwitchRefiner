@@ -140,12 +140,13 @@ GUIDE_DEFAULTS_ROUTE = f"{PREFIX}/guide-defaults"
 HISTORY_ROUTE = f"{PREFIX}/history"
 TOKENS_ROUTE = f"{PREFIX}/tokens"
 MADE_NOTES_ROUTE = f"{PREFIX}/made-notes"
+READY_ROUTE = f"{PREFIX}/ready"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
           SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
           LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE,
-          MADE_NOTES_ROUTE)
+          MADE_NOTES_ROUTE, READY_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -1133,6 +1134,27 @@ def settings_set(body: dict) -> tuple:
         return _error("The setting could not be kept; the log says why.", 500, "failed")
 
 
+def ready(body: dict) -> tuple:
+    """A Conversation+ thread was opened or came back into view: load the model if it is
+    not up and read the thread ahead in the background (``ops.get_ready``; 2026-12-19:
+    "It should always be ready for me to hit the button"). ``(status, body)``, with
+    whether it started and, when not, a word for why."""
+    try:
+        key = _key(str(body.get("character") or "").strip(), str(body.get("thread") or "").strip())
+    except Refused as said:
+        return _error(str(said))
+    try:
+        import mc_llm_conversation_ops as ops
+
+        found = ops.get_ready(key)
+    except Exception:
+        logger.debug("Model Chain: Conversation+ — an opened thread could not be got ready",
+                     exc_info=True)
+        return 200, {"ok": True, "started": False, "why": "failed"}
+    return 200, {"ok": True, "started": bool(found.get("started")),
+                 "why": str(found.get("why") or "")}
+
+
 def tokens(query: dict) -> tuple:
     """What a thread's next prompt is made of, for the token bar in Settings:
     ``(status, body)``. Counts and the numbers of pictures and videos alone."""
@@ -1481,6 +1503,13 @@ def install(_demo=None, app=None) -> bool:
             return answered(await _offload(made_notes_set, body))
         return answered(await _offload(made_notes))
 
+    async def ready_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        return answered(await _offload(ready, body))
+
     async def lane_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1515,7 +1544,8 @@ def install(_demo=None, app=None) -> bool:
                                        (GUIDE_DEFAULTS_ROUTE, guide_defaults_route, ["POST"]),
                                        (HISTORY_ROUTE, history_route, ["GET", "POST"]),
                                        (TOKENS_ROUTE, tokens_route, ["GET"]),
-                                       (MADE_NOTES_ROUTE, made_notes_route, ["GET", "POST"])):
+                                       (MADE_NOTES_ROUTE, made_notes_route, ["GET", "POST"]),
+                                       (READY_ROUTE, ready_route, ["POST"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -1528,12 +1558,12 @@ __all__ = ["ATTACHED_ROUTE", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_PICTURE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "MADE_NOTES_ROUTE",
-           "OUTPUT_ROUTE", "PREFIX", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
+           "OUTPUT_ROUTE", "PREFIX", "READY_ROUTE", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
            "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
            "THREAD_ROUTE", "attached", "guide", "guide_default_set", "history", "history_clear", "install", "lane_stop", "learn", "learn_close",
            "lora_save", "made_notes", "made_notes_set",
            "loras", "save_message", "settings", "settings_answer", "settings_set",
            "job_action", "jobs", "macro_delete", "macro_save", "macro_update", "macros_list",
-           "output_save", "retake", "snapshot", "thread_set", "thread_state", "threads",
+           "output_save", "ready", "retake", "snapshot", "thread_set", "thread_state", "threads",
            "where_now"]

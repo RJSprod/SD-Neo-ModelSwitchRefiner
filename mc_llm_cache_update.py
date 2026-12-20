@@ -147,6 +147,9 @@ class _Update:
         self.progress = None
         self.reports = 0
         self.told = 0.0
+        # A Conversation+ thread's: the request its next message will be sent as, up to
+        # its words, read after the conversation on the same turn (mc_llm_next_turn).
+        self.ahead = None
 
 
 _guard = threading.Lock()
@@ -240,8 +243,16 @@ def _told(update: _Update):
     with _guard:
         found, reports = update.progress, update.reports
     shown = mc_llm_reading.view(found)
-    waiting = RESTORE_WAITING if update.lead == RESTORE else WAITING
+    import mc_llm_next_turn
+
+    waiting = (RESTORE_WAITING if update.lead == RESTORE
+               else AHEAD_WAITING if update.lead == mc_llm_next_turn.LINE else WAITING)
     return mc_llm_reading.said(waiting, found), ({"progress": shown} if shown else None), reports
+
+
+AHEAD_WAITING = "Finishing the read-ahead of the notes this message carries…"
+"""What a reply says while it waits for the read-ahead of its own start
+(:mod:`mc_llm_next_turn`): the notes it reads are the ones it would have read itself."""
 
 
 REGROW = "Taking the whole card back from WanGP: reading the conversation into it…"
@@ -249,7 +260,8 @@ REGROW = "Taking the whole card back from WanGP: reading the conversation into i
 once WanGP has nothing left to do (mc_wangp's Full)."""
 
 
-def schedule(key, build, said: str = "", start: bool = False, restore: bool = False) -> bool:
+def schedule(key, build, said: str = "", start: bool = False, restore: bool = False,
+             ahead=None) -> bool:
     """Read this conversation again, on a thread of its own.
 
     ``said``: what the pages say while it reads, :data:`LINE` unless given --
@@ -263,6 +275,10 @@ def schedule(key, build, said: str = "", start: bool = False, restore: bool = Fa
 
     ``build`` makes the request -- the conversation as the next prompt will have
     it, or ``None`` for nothing to read -- once the update's turn has come.
+    ``ahead``: in a Conversation+ thread, makes the request its next message will be
+    sent as, up to its words (``mc_llm_conversation_ops._ahead_request``), read after the
+    conversation on the same turn of the card (:mod:`mc_llm_next_turn`).
+
     Registered before this returns, so a reply asked for a moment later finds
     it. One already waiting for its turn is replaced by this one; one already
     reading reads once more with ``build`` when it is done, and then this
@@ -279,6 +295,7 @@ def schedule(key, build, said: str = "", start: bool = False, restore: bool = Fa
     # Started for the whole card (mc_wangp's Full): the one update that may start a
     # server rather than keep the cache of one that runs.
     update.start = bool(start)
+    update.ahead = ahead
     with _guard:
         running = _pending.get(name)
         if running is not None and not running.done.is_set():
@@ -290,6 +307,8 @@ def schedule(key, build, said: str = "", start: bool = False, restore: bool = Fa
                 # reading is for; this one goes on saying what it is.
                 running.again = build
                 running.again_lead = said or LINE
+                if ahead is not None:
+                    running.ahead = ahead
                 return False
             running.cancel.cancel()
             running.replaced = True
@@ -334,9 +353,15 @@ def _run(key, name: str, build, update: _Update) -> None:
                 del _pending[name]
             replaced = update.replaced
         update.done.set()
-        # The update that took its place says when the pages are done.
+        # The update that took its place says when the pages are done -- and whether the
+        # next message's start is read ahead (mc_llm_next_turn), for their Ready.
         if not replaced:
-            service.publish(service.CACHE_UPDATE, key, updating=False)
+            import mc_llm_next_turn
+
+            if mc_llm_next_turn.ready(name):
+                service.publish(service.CACHE_UPDATE, key, updating=False, ready=True)
+            else:
+                service.publish(service.CACHE_UPDATE, key, updating=False)
 
 
 def _warm_client(needs_vision: bool, needs_video: bool = False):
@@ -505,12 +530,49 @@ def _update(build, update: _Update) -> str:
             how_much = f" ({mc_llm_reading.read(found):,} tokens"
             speed = mc_llm_reading.rate(found)
             how_much += f", {speed:,.0f} a second)" if speed else ")"
-        return (f"the cache update read the conversation again in "
+        said = (f"the cache update read the conversation again in "
                 f"{time.monotonic() - began:.1f}s" + how_much
                 + ("" if continued or not on_reply else ", the last reply as a past one")
                 + "; the next message reads only what is new")
+        ahead = _read_ahead(update, client, request)
+        if ahead:
+            logger.info("Model Chain: %s", said)
+            return ahead
+        return said
     finally:
         gpu.release()
+
+
+def _read_ahead(update: _Update, client, request) -> str:
+    """With the card still held, the next message's start read too, for a Conversation+
+    thread whose next message carries notes (:mod:`mc_llm_next_turn`): its console line,
+    or ``""``."""
+    build = getattr(update, "ahead", None)
+    if build is None or update.cancel.is_set() or not getattr(request, "conversation", ""):
+        return ""
+    try:
+        found = build()
+    except Exception:
+        logger.debug("Model Chain: could not build the next message's start", exc_info=True)
+        return ""
+    if not found:
+        return ""
+    import mc_llm_next_turn
+
+    with _guard:
+        update.progress = None
+        update.lead = mc_llm_next_turn.LINE
+    if update.key is not None:
+        try:
+            import mc_llm_conversation_service as service
+
+            service.publish(service.CACHE_UPDATE, update.key, updating=True,
+                            line=mc_llm_next_turn.LINE)
+        except Exception:
+            logger.debug("Model Chain: could not tell the pages about the read-ahead",
+                         exc_info=True)
+    return mc_llm_next_turn.read(client, found, request.conversation, update.cancel.event,
+                                 on_progress=_heard(update))
 
 
 def _given_back(update: _Update) -> bool:
@@ -575,5 +637,5 @@ def reset() -> None:
         _pending.clear()
 
 
-__all__ = ["LABEL", "LINE", "PROBE", "RESTORE", "RESTORE_WAITING", "TELL_EVERY", "WAITING", "WAIT_LIMIT",
+__all__ = ["AHEAD_WAITING", "LABEL", "LINE", "PROBE", "RESTORE", "RESTORE_WAITING", "TELL_EVERY", "WAITING", "WAIT_LIMIT",
            "continues", "lead", "line", "pending", "progress", "reset", "schedule", "wait", "warm"]

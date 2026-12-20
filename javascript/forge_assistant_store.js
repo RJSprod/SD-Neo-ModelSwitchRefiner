@@ -575,6 +575,7 @@
             storageAvailable: this.storageAvailable,
             cacheUpdate: this.updatingCache(),
             cacheReading: this.cacheReading(),
+            readyAhead: this.readyAhead(),
         };
     };
 
@@ -1194,6 +1195,9 @@
             if (shown && shown.conversation) {
                 const payload = event.payload || {};
                 shown.conversation.cache_update = !!payload.updating;
+                // The next message read ahead, notes and all (mc_llm_next_turn): the
+                // status line's Ready until a message is sent.
+                shown.conversation.ready_ahead = !payload.updating && !!payload.ready;
                 const reading = readingOf(payload.progress);
                 if (!payload.updating) {
                     shown.conversation.cache_reading = null;
@@ -2172,6 +2176,16 @@
         const key = conversationKey(this.selection.character, this.selection.thread);
         const shown = this.snapshots.get(key);
         return !!(shown && shown.conversation && shown.conversation.cache_update);
+    };
+
+    /** Whether the open thread's next message has been read ahead -- the notes it
+     *  carries in the cache already -- and nothing has been sent since: from the
+     *  snapshot's `ready_ahead` and the feed's last `cache_update`. */
+    Store.prototype.readyAhead = function () {
+        if (this.updatingCache()) return false;
+        const key = conversationKey(this.selection.character, this.selection.thread);
+        const shown = this.snapshots.get(key);
+        return !!(shown && shown.conversation && shown.conversation.ready_ahead);
     };
 
     /** How far the open thread's cache update has read it, and the line that

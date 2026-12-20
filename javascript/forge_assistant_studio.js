@@ -239,6 +239,14 @@
         this.handUntil = 0;
         this.flingUntil = 0;
         this.pressing = false;
+        // Room kept under the conversation's end while the reader is not docked, so what
+        // shrank under them never moves them (`holdRoom`), and how tall the conversation
+        // was last seen, so a scroll the browser made for its shrinking is told (`scrolled`).
+        this.roomBelow = 0;
+        this.seenHeight = 0;
+        // The place the room last scrolled the conversation to itself (`writeScroll`):
+        // the scroll that says so is the layout's, whoever's hand is on it.
+        this.wrote = null;
         // Where the reader is while the conversation is not docked at its end
         // (`notePlace`), and whether the full-screen view holds it (`holdPlace`).
         this.place = null;
@@ -494,6 +502,7 @@
         this.on(nodes.jump, "click", () => {
             this.following = true;
             this.place = null;
+            this.holdRoom(0);
             this.pressing = false;
             this.handUntil = 0;
             this.flingUntil = 0;
@@ -550,15 +559,31 @@
         // action does it; a scroll is the reader's only under their hand.
         const transcript = nodes.transcript;
         this.on(transcript, "click", (event) => this.tapTranscript(event));
-        this.on(transcript, "wheel", () => { this.handUntil = Date.now() + HAND_MS; }, {passive: true});
-        this.on(transcript, "touchstart", () => { this.handUntil = Date.now() + HAND_MS; }, {passive: true});
-        this.on(transcript, "touchmove", () => { this.handUntil = Date.now() + HAND_MS; }, {passive: true});
+        // A finger's start, for which way it goes (`onward`).
+        let fingerY = null;
+        this.on(transcript, "wheel", (event) => {
+            this.handUntil = Date.now() + HAND_MS;
+            if (event.deltaY > 0 && !event.ctrlKey && !event.metaKey) this.onward();
+        }, {passive: true});
+        this.on(transcript, "touchstart", (event) => {
+            this.handUntil = Date.now() + HAND_MS;
+            fingerY = event.touches && event.touches.length === 1 ? event.touches[0].clientY : null;
+        }, {passive: true});
+        this.on(transcript, "touchmove", (event) => {
+            this.handUntil = Date.now() + HAND_MS;
+            const y = event.touches && event.touches.length === 1 ? event.touches[0].clientY : null;
+            // A finger going up scrolls on toward the end.
+            if (fingerY !== null && y !== null && fingerY - y > 4) this.onward();
+        }, {passive: true});
         this.on(transcript, "pointerdown", (event) => {
             if (event.pointerType === "mouse" || event.pointerType === "pen") this.pressing = true;
         });
         this.on(transcript, "keydown", (event) => {
             if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].indexOf(event.key) !== -1) {
                 this.handUntil = Date.now() + HAND_MS;
+                if (["ArrowDown", "PageDown", "End", " "].indexOf(event.key) !== -1 && !event.shiftKey) {
+                    this.onward();
+                }
             }
         });
         const letGo = () => {
@@ -586,6 +611,7 @@
             const sized = new Watch(() => {
                 if (this.following) this.pin();
                 else this.keepPlace();
+                this.seenHeight = transcript.scrollHeight;
             });
             sized.observe(transcript);
             this.observers.push(sized);
@@ -689,6 +715,7 @@
             this.shownEpoch = epoch;
             this.following = true;
             this.place = null;
+            this.holdRoom(0);
             this.pressing = false;
             this.handUntil = 0;
             this.flingUntil = 0;
@@ -1168,6 +1195,8 @@
     Studio.prototype.pin = function () {
         const transcript = this.nodes.transcript;
         if (!transcript) return;
+        // Docked, the end is the conversation's own: no room is kept under it.
+        if (this.roomBelow) this.holdRoom(0);
         const end = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
         if (Math.abs(transcript.scrollTop - end) > 0.5) transcript.scrollTop = end;
     };
@@ -1191,15 +1220,40 @@
      *  is put back where it moves it (`keepPlace`, from the size watcher), and
      *  nothing else is: the browser's own find in the page is the reader's. */
     Studio.prototype.scrolled = function () {
-        if (!this.nodes.transcript) return;
+        const transcript = this.nodes.transcript;
+        if (!transcript) return;
+        // The conversation shorter than it was, and the view at its end: the browser
+        // moved the reader up to keep the end in view, whoever's hand was on it -- the
+        // tap on Again or Retry that made it shorter included. The layout's: their place
+        // is put back, with room under the end (`keepPlace`), and nothing docks them.
+        const height = transcript.scrollHeight;
+        const shrank = this.seenHeight > 0 && height < this.seenHeight - 0.5;
+        this.seenHeight = height;
+        const ours = this.wrote !== null && Math.abs(transcript.scrollTop - this.wrote) < 1;
+        this.wrote = null;
+        if (ours) {
+            if (this.following) this.pin();
+            this.showJump();
+            return;
+        }
+        if (shrank && !this.following && this.place && !this.placeHeld
+                && this.distanceToEnd() <= FOLLOW_END_PX) {
+            this.keepPlace();
+            this.seenHeight = transcript.scrollHeight;
+            this.showJump();
+            return;
+        }
         if (!this.placeHeld && this.readerScrolling()) {
             this.flingUntil = Date.now() + FLING_GAP_MS;
-            if (this.distanceToEnd() <= FOLLOW_END_PX) {
+            // The conversation's own end, not the room kept under it (`holdRoom`).
+            if (this.contentToEnd() <= FOLLOW_END_PX) {
                 this.following = true;
                 this.place = null;
+                if (this.roomBelow) this.pin();
             } else {
                 this.following = false;
                 this.notePlace();
+                this.trimRoom();
             }
         } else if (this.following) {
             this.pin();
@@ -1280,10 +1334,74 @@
         const found = this.placeNow(place);
         if (!found) return;
         const moved = found.node.getBoundingClientRect().top - transcript.getBoundingClientRect().top - found.offset;
-        if (Math.abs(moved) < 1) return;
-        const end = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
-        const to = Math.max(0, Math.min(end, transcript.scrollTop + moved));
-        if (Math.abs(to - transcript.scrollTop) >= 0.5) transcript.scrollTop = to;
+        if (Math.abs(moved) < 1) {
+            this.trimRoom();
+            return;
+        }
+        let end = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
+        const wanted = transcript.scrollTop + moved;
+        // What shrank under the reader -- a reply cleared for Retry, a card drawn again
+        // as Again or a re-roll starts -- left too little under them to stay where they
+        // were, and the browser had moved them up: room is kept under the end instead
+        // (2026-12-19: "I get scrolled to different locations when am waiting on reply
+        // to finish, or media, or requesting re roll or again").
+        if (wanted > end + 0.5) {
+            this.holdRoom(this.roomBelow + (wanted - end));
+            end = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
+        }
+        const to = Math.max(0, Math.min(end, wanted));
+        if (Math.abs(to - transcript.scrollTop) >= 0.5) this.writeScroll(to);
+        this.trimRoom();
+    };
+
+    /** The conversation scrolled to `top` by the room itself, to keep the reader's
+     *  place: noted, so the scroll it makes is not taken for theirs (`scrolled`). */
+    Studio.prototype.writeScroll = function (top) {
+        const transcript = this.nodes.transcript;
+        transcript.scrollTop = top;
+        this.wrote = transcript.scrollTop;
+    };
+
+    /** The reader's own hand going on toward the end -- a wheel turned down, a finger
+     *  going up, ↓, Page Down, End or Space -- where nothing is left to scroll but the
+     *  room kept under the conversation (`holdRoom`): they are at its end, and docked.
+     *  No scroll would come to say so. */
+    Studio.prototype.onward = function () {
+        if (!this.roomBelow || this.following || this.placeHeld) return;
+        if (this.distanceToEnd() > FOLLOW_END_PX) return;
+        this.following = true;
+        this.place = null;
+        this.pin();
+        this.showJump();
+    };
+
+    /** How far the view's foot is from the conversation's own end: the distance to the
+     *  scroller's end less the room kept under it. */
+    Studio.prototype.contentToEnd = function () {
+        return this.distanceToEnd() - (this.roomBelow || 0);
+    };
+
+    /** Room of `px` under the conversation's end, as padding the scroller already has
+     *  more of: a reader who is not docked is never moved by what shrinks under them
+     *  -- the browser would have to move them up to keep its end in view -- and the room
+     *  goes as the conversation grows into it or the reader scrolls up from it
+     *  (`trimRoom`), and at once when they are docked (`pin`). Nothing of it shows while
+     *  it is under the view. */
+    Studio.prototype.holdRoom = function (px) {
+        const transcript = this.nodes && this.nodes.transcript;
+        const room = Math.max(0, Math.ceil(Number(px) || 0));
+        if (!transcript || room === (this.roomBelow || 0)) return;
+        this.roomBelow = room;
+        transcript.style.paddingBottom = room ? "calc(var(--fade, 18px) + " + room + "px)" : "";
+    };
+
+    /** The room kept to what the view needs under the conversation's end now: no more
+     *  than the view's foot is past it. Taken in only: what is under the view goes, so
+     *  nothing in view moves. */
+    Studio.prototype.trimRoom = function () {
+        if (!this.roomBelow) return;
+        const needed = Math.max(0, -this.contentToEnd());
+        if (needed < this.roomBelow - 0.5) this.holdRoom(needed);
     };
 
     /** `change` made to what stands above the conversation -- a line come or gone
@@ -1302,7 +1420,7 @@
         const shift = transcript.getBoundingClientRect().top - top;
         if (Math.abs(shift) < 0.5) return;
         const was = transcript.scrollTop;
-        transcript.scrollTop = was + shift;
+        this.writeScroll(was + shift);
         const scrolled = transcript.scrollTop - was;
         const place = this.place;
         if (place) {
@@ -1342,9 +1460,10 @@
             this.placeHeld = Math.max(0, this.placeHeld - 1);
             if (this.placeHeld || !this.nodes.transcript) return;
             this.keepPlace();
-            if (this.heldDocked && this.distanceToEnd() <= FOLLOW_END_PX) {
+            if (this.heldDocked && this.contentToEnd() <= FOLLOW_END_PX) {
                 this.following = true;
                 this.place = null;
+                if (this.roomBelow) this.pin();
             }
             this.heldDocked = false;
             this.showJump();
@@ -1459,7 +1578,9 @@
             this.say("Loading the conversation…", "info");
             return;
         }
-        this.say(view.unanswered ? "Your last message has no reply." : "", "info");
+        this.say(view.unanswered ? "Your last message has no reply."
+            : (view.readyAhead ? (NS.READY_AHEAD || "Ready: your next message starts at once.") : ""),
+            "info");
     };
 
     /** What the line says while no thread is open. */

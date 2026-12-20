@@ -440,7 +440,8 @@ class TestAReplysOwnReading:
         said = [line for line in lines if "llama-server's cache" in line]
         assert len(said) == 1
         assert said[0].endswith("the reply's prompt was 26,113 tokens, 25,000 of them (96%) from "
-                                "llama-server's cache")
+                                "llama-server's cache; the other 1,113 read in 0.9s "
+                                "(1,237 a second)")
 
     def test_a_report_that_is_no_reading_keeps_the_last_one(self, serving, lines):
         serving(Reader([report(26113, cache=25000, processed=26113, time_ms=900),
