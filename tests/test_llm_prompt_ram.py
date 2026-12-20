@@ -187,7 +187,8 @@ class TestTheReplysLine:
 
         (line,) = [record.getMessage() for record in caplog.records]
         assert line.endswith("the reply's prompt was 26,113 tokens, 25,000 of them (96%) from "
-                             "llama-server's cache; it keeps 1.3 GB of conversations in system RAM")
+                             "llama-server's cache; the other 1,113 read in 0.0s; it keeps "
+                             "1.3 GB of conversations in system RAM")
 
     def test_without_a_word_from_the_server_the_counts_alone(self, monkeypatch, caplog):
         import mc_llm_sessions as sessions
@@ -200,4 +201,5 @@ class TestTheReplysLine:
             sessions._say_cached(None)
 
         (line,) = [record.getMessage() for record in caplog.records]
-        assert line.endswith("the reply's prompt was 400 tokens, 0 of them (0%) from llama-server's cache")
+        assert line.endswith("the reply's prompt was 400 tokens, 0 of them (0%) from llama-server's "
+                             "cache; the other 400 read in 0.0s")

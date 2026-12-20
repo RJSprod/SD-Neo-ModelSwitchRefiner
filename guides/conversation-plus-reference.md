@@ -1647,7 +1647,27 @@ The reply called no macro, and the model is asked once more (see *The check*).
 
 > Describing the video…
 
-The model writes down what it saw in a video.
+The model writes down what it saw in a video, after the reply is shown: Send is free at once.
+
+> Noting @image.7 and @image.8 for later…
+
+After a reply is shown, the notes of the pictures it made or was given are written.
+
+> In line: <DOING> Your message goes next.
+
+A message sent meanwhile waits for them, then goes with them. Stop takes it out of the line.
+
+> Reading ahead the notes your next message carries…
+
+The notes your next message carries are read ahead, so it reads only its own words. A message sent meanwhile says "Finishing the read-ahead of the notes this message carries…".
+
+> Ready: your next message starts at once.
+
+The read-ahead is done.
+
+> Getting this conversation ready…
+
+An opened thread is read ahead, the model loaded first if it was not running.
 
 > Bringing the conversation back after the re-roll…
 

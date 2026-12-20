@@ -870,6 +870,10 @@ class ChatRequest:
     as it is (2026-12-12: "I want the token limit adjusted so that I can actually do
     the learn chat. but not adjusted for the normal chat. they should have different
     values")."""
+    purpose: str = ""
+    """What the request is for, in the log alone: ``""`` a reply; ``"notes"``,
+    ``"video"``, ``"check"`` the questions after one (2026-12-19: "set logs so we know
+    if this is effective ... No prompts or names"). Never sent anywhere."""
 
 
 class _Thought:
@@ -1228,7 +1232,8 @@ def _conversation(request: ChatRequest, cancel: Cancellation, retried: bool = Fa
                 yield Event(CHUNK, held)
             text = mc_llm_emotions.without(line, text, trim=trim)
 
-        _say_cached(read)
+        _say_cached(read, getattr(request, "purpose", "") or "",
+                    conversation=getattr(request, "conversation", "") or "")
         if not retried and not cancel.is_set() and _stepped_aside(began):
             gpu.release()
             logger.info("Model Chain: WanGP took the card while a reply was written; it is "
@@ -1284,12 +1289,14 @@ def _last_reading(report, before):
     return found if found is not None else before
 
 
-def _say_cached(read) -> None:
+def _say_cached(read, purpose: str = "", conversation: str = "") -> None:
     """One line saying how much of a reply's prompt llama-server had already --
     in the slot it ran on, or brought back from the copy it keeps in system RAM
     (``--cache-ram``) -- and so did not read again. Counts only: a conversation
     left for another and come back to shows here as read from the cache, or not
-    (2026-12-12: "rather than writing to disk, can we just go to system RAM?")."""
+    (2026-12-12: "rather than writing to disk, can we just go to system RAM?").
+    A reply in a conversation whose start was read ahead says whether its prompt found it
+    (:func:`mc_llm_next_turn.verdict`)."""
     if not read:
         return
     total, cached = int(read["total"]), int(read["cache"])
@@ -1301,10 +1308,28 @@ def _say_cached(read) -> None:
     except Exception:
         logger.debug("Model Chain: could not read what llama-server keeps in system RAM",
                      exc_info=True)
-    logger.info("Model Chain: the reply's prompt was %s tokens, %s of them (%d%%) from "
-                "llama-server's cache%s", f"{total:,}", f"{cached:,}",
-                round(100 * cached / total) if total else 0,
-                f"; it keeps {held}" if held else "")
+    # How long the rest took, and how fast: what a warm cache is for (2026-12-19: "set
+    # logs so we know if this is effective").
+    fresh = max(total - cached, 0)
+    seconds = max(int(read.get("ms") or 0), 0) / 1000.0
+    timing = ""
+    if fresh:
+        timing = f"; the other {fresh:,} read in {seconds:.1f}s"
+        if seconds >= 0.05:
+            timing += f" ({fresh / seconds:,.0f} a second)"
+    ahead = ""
+    if conversation and not purpose:
+        try:
+            import mc_llm_next_turn
+
+            ahead = mc_llm_next_turn.verdict(conversation, cached)
+        except Exception:
+            logger.debug("Model Chain: could not say whether the read-ahead was used",
+                         exc_info=True)
+    logger.info("Model Chain: the %s's prompt was %s tokens, %s of them (%d%%) from "
+                "llama-server's cache%s%s%s", f"{purpose} question" if purpose else "reply",
+                f"{total:,}", f"{cached:,}", round(100 * cached / total) if total else 0,
+                timing, ahead, f"; it keeps {held}" if held else "")
 
 
 # --------------------------------------------------------------------------- #
@@ -1948,8 +1973,11 @@ def preload(needs_vision: bool = False, needs_video: bool = False) -> bool:
 
 
 def conversation(request: ChatRequest, cancel: Cancellation):
-    """One streamed conversation reply. See :func:`_conversation`."""
-    yield from _traced("a conversation reply", _conversation(request, cancel))
+    """One streamed conversation reply. See :func:`_conversation`. The question after a
+    reply is named for what it asks (``ChatRequest.purpose``) on the console."""
+    purpose = str(getattr(request, "purpose", "") or "")
+    label = f"a conversation {purpose} question" if purpose else "a conversation reply"
+    yield from _traced(label, _conversation(request, cancel))
 
 
 def _instructions(variant: str, image: str | None, system: str | None):

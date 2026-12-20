@@ -600,6 +600,9 @@ class Price:
     ram_detail: str = ""
     blocks_bytes: int = 0
     """Of ``ram_bytes``, whole blocks a partial offload left in system RAM."""
+    speed: object = None
+    """:class:`mc_llm_runtime.FullSpeed` on a card: the longest length that runs
+    with every expert and MTP on it. None elsewhere, or when it cannot be read."""
 
 
 def _device_fields(place: Place, device, base) -> dict:
@@ -803,10 +806,37 @@ def price(place: Place, choice: FileChoice | None) -> Price:
         detail = _ram_detail(configuration, placement, experts, blocks)
     # Read from disk as it is used: the shared n-gram table a file keeps apart.
     disk = int(getattr(choice, "shared_bytes", 0) or 0) if choice is not None else 0
+    speed = _full_speed(configuration, ours, vision) if place.kind == CARD else None
     return Price(place, choice, configuration, negotiated, refusal, "", card_bytes=card,
                  ram_bytes=ram, disk_bytes=disk,
                  context=int(getattr(placement, "context", 0) or 0), estimate=estimate,
-                 vision_bytes=projector, ram_detail=detail, blocks_bytes=blocks)
+                 vision_bytes=projector, ram_detail=detail, blocks_bytes=blocks, speed=speed)
+
+
+def _full_speed(configuration, ours: int = 0, vision: bool = False):
+    """:func:`mc_llm_runtime.full_speed` for the Setup: None rather than a failure."""
+    import mc_llm_runtime
+
+    try:
+        return mc_llm_runtime.full_speed(configuration, already_ours=int(ours or 0),
+                                         vision=bool(vision))
+    except Exception:
+        logger.debug("Model Chain: the full-speed length could not be priced", exc_info=True)
+        return None
+
+
+def _running_speed(place: Place, configuration):
+    """The full-speed answer for the card the running server is on, its own bytes
+    counted as free -- what a start there would count."""
+    import mc_llm_runtime
+
+    if place.kind != CARD:
+        return None
+    try:
+        ours = int(mc_llm_runtime.runtime.counted_bytes(card=place.index) or 0)
+    except Exception:
+        ours = 0
+    return _full_speed(configuration, ours, _projector_wanted(configuration))
 
 
 @dataclass
@@ -826,6 +856,19 @@ class Plan:
     other_file: bool = False
     recorded: bool = False
     """The device and file already recorded, with nothing running: Start, not Switch."""
+    speed: object = None
+    """:class:`mc_llm_runtime.FullSpeed` for a card, or None."""
+
+    @property
+    def speed_offered(self) -> int:
+        """The full-speed length Use offers: only when the required length is
+        longer, so the start moves experts or leaves MTP off; else 0."""
+        speed = self.speed
+        if speed is None or self.place is None or self.place.kind != CARD:
+            return 0
+        tokens = int(getattr(speed, "context", 0) or 0)
+        wanted = int(getattr(speed, "required", 0) or 0)
+        return tokens if 0 < tokens < wanted else 0
 
     @property
     def refusal_kind(self) -> str:
@@ -871,21 +914,109 @@ def plan(place_token, group_name: str | None = None) -> Plan:
                            + (f", a {size} download." if size else ".")],
                     downloadable=True, other_file=other_file)
     if current and running:
+        speed = _running_speed(place, configuration)
         return Plan(place, choice, None, title=f"Running on the {place.name} now",
-                    current=True)
+                    notes=_speed_notes(speed, configuration, group_name), current=True,
+                    speed=speed)
     found = price(place, choice)
     if found.note == "setup":
         return Plan(place, choice, found, title="Nothing to run yet",
                     notes=["Choose a model under Model first."])
     if found.note:
         return Plan(place, choice, found, title="Could not be priced", notes=[found.note])
+    advice = _speed_notes(found.speed, found.configuration, group_name)
     if found.refusal is not None:
         return Plan(place, choice, found, title=_refusal_title(found.refusal, place),
-                    notes=_refusal_notes(found.refusal, place), refusal=found.refusal,
-                    other_file=other_file)
+                    notes=[*_refusal_notes(found.refusal, place), *advice],
+                    refusal=found.refusal, other_file=other_file, speed=found.speed)
     return Plan(place, choice, found, title=_fits_title(found), rows=_rows(found),
-                notes=_notes(found), switchable=True, other_file=other_file and not current,
-                recorded=current)
+                notes=[*_notes(found), *advice], switchable=True,
+                other_file=other_file and not current, recorded=current, speed=found.speed)
+
+
+def _speed_notes(speed, configuration, group_name: str | None = None) -> list:
+    """Full speed in the Setup's words: the longest length that keeps every
+    expert (and MTP) on the card, and, when the required one is longer, what
+    the weights would have to come under and a smaller file of the model that
+    does. Nothing where there is no answer."""
+    if speed is None:
+        return []
+    kept = "every expert and MTP" if getattr(speed, "draft", False) else "every expert"
+    tokens = int(speed.context or 0)
+    wanted = int(speed.required or 0)
+    if not tokens:
+        line = (f"Full speed ({kept} on the card) fits at no length with this file.")
+    elif wanted and tokens >= wanted:
+        line = (f"Full speed: {kept} on the card up to {tokens:,} tokens, so the required "
+                f"{wanted:,} runs at full speed.")
+    elif wanted:
+        line = (f"Full speed: {kept} on the card up to {tokens:,} tokens. At the required "
+                f"{wanted:,}, experts move to system RAM"
+                + (" or MTP is left off" if getattr(speed, "draft", False) else "")
+                + ", and replies are slower.")
+    else:
+        line = f"Full speed: {kept} on the card up to {tokens:,} tokens."
+    notes = [line]
+    if getattr(speed, "short", False) and int(speed.weights_bytes or 0):
+        room = int(speed.weights_room or 0)
+        target = int(speed.target or 0)
+        if room > 0:
+            notes.append(f"For {target:,} tokens at full speed the weights must come under "
+                         f"{room / _GB:.1f} GB; this file's are "
+                         f"{speed.weights_bytes / _GB:.1f} GB.")
+        else:
+            notes.append(f"At {target:,} tokens the cache alone leaves no room on this card "
+                         f"for the weights at full speed, whatever the file.")
+        for tier, tokens in _smaller_files(configuration, group_name, speed):
+            notes.append(f"{tier}, a smaller file of this model, runs "
+                         + (f"the required {tokens:,} tokens" if tokens >= target
+                            else f"up to {tokens:,} tokens")
+                         + " at full speed here.")
+    return notes
+
+
+def _smaller_files(configuration, group_name: str | None, speed) -> list:
+    """Smaller files of the model that run longer at full speed than this one,
+    as ``(tier, tokens)``: the largest that runs any longer (the least given up
+    in quality for the gain), and, when it is another, the largest that runs
+    the required length. Empty when none does, or the model has no files to
+    choose from (a file of the user's own)."""
+    if configuration is None or speed is None or not getattr(speed, "rooms", ()):
+        return []
+    try:
+        name = current_group(configuration) if group_name is None else group_name
+        found = group_named(name) if name and name != OWN else None
+    except Exception:
+        found = None
+    if found is None:
+        return []
+    projector = 0
+    mmproj = getattr(configuration, "mmproj", None)
+    if mmproj is not None:
+        try:
+            projector = Path(mmproj).stat().st_size
+        except OSError:
+            projector = 0
+    mine = int(getattr(speed, "weights_bytes", 0) or 0)
+    gains = []
+    for tier in found.tiers:
+        weights = int(tier.device_bytes or 0) - projector
+        if weights <= 0 or (mine and weights >= mine) or _same_file(tier.path,
+                                                                     configuration.model):
+            continue
+        tokens = speed.reach(weights)
+        if tokens > int(speed.context or 0):
+            gains.append((weights, str(tier.tier), tokens))
+    if not gains:
+        return []
+    largest = max(gains)
+    named = [(largest[1], largest[2])]
+    target = int(getattr(speed, "target", 0) or 0)
+    reaching = [gain for gain in gains if gain[2] >= target]
+    if reaching and largest[2] < target:
+        whole = max(reaching)
+        named.append((whole[1], whole[2]))
+    return named
 
 
 def _fits_title(found: Price) -> str:
@@ -2279,7 +2410,7 @@ WRITER_PARTS = tuple(f"writer_{role}" for role in mc_llm_roles.ROLES)
 
 FULL_PARTS = ("notice", "status", "running",
               "run_on", "group", "own", "table",
-              "plan", "go", "wangp", "once", "again",
+              "plan", "go", "wangp", "once", "speed", "again",
               "download", "first", "first_intro", "drive", "first_folder", "target_row",
               "target",
               "context", "cache", "warm", "slots", "cache_type", "gemma",
@@ -2314,6 +2445,8 @@ def run_on_view(token, group_name: str | None = None, found: Plan | None = None)
         "wangp": gr.update(visible=found.refusal_kind == "wangp"),
         "once": gr.update(value=f"Start once at {found.fits_at:,} tokens",
                           visible=True) if found.once_offered else gr.update(visible=False),
+        "speed": gr.update(value=f"Use {found.speed_offered:,} tokens: full speed",
+                           visible=True) if found.speed_offered else gr.update(visible=False),
         "again": gr.update(visible=found.refusal is not None),
         "download": gr.update(visible=show),
         "first": gr.update(visible=first),
@@ -2446,6 +2579,32 @@ def on_once(token, group_name=None, progress=gr.Progress()):
     else:
         outcome = Outcome(False, ui.notice(found.title, "warn"))
     yield ordered(_safely(full_view, token, group_name, outcome.message))
+
+
+def on_speed(token, group_name=None):
+    """Use the full-speed length: the model requires it from its next start."""
+    import mc_llm_model_settings
+
+    found = plan(token, group_name)
+    tokens = found.speed_offered
+    model = context_model(token, group_name)
+    if not tokens or model is None:
+        return ordered(_safely(full_view, token, group_name,
+                               ui.notice("Nothing to change: this length already runs at "
+                                         "full speed.", "info")))
+    was = int(getattr(found.speed, "required", 0) or 0)
+    try:
+        mc_llm_model_settings.set_context(model, tokens)
+    except (TypeError, ValueError) as exc:
+        return ordered(_safely(full_view, token, group_name,
+                               ui.notice(str(exc) or "That is not a context length.", "warn")))
+    logger.info("Model Chain: Setup — the required context was set to the full-speed length, "
+                "%s tokens (was %s)", f"{tokens:,}", f"{was:,}")
+    kept = "every expert and MTP" if getattr(found.speed, "draft", False) else "every expert"
+    message = ui.notice(f"This model now requires {tokens:,} tokens, with {kept} on the card. "
+                        f"The next start uses it; a conversation longer than that leaves out "
+                        f"its oldest part.", "info")
+    return ordered(_safely(full_view, token, group_name, message))
 
 
 def _cancelled(exc) -> bool:
@@ -2896,6 +3055,8 @@ def build() -> dict:
                                            visible=False, elem_id=ui.ident("setup", "wangp"))
                 parts["once"] = gr.Button("Start once", size="sm", visible=False,
                                           elem_id=ui.ident("setup", "once"))
+                parts["speed"] = gr.Button("Use full speed", size="sm", visible=False,
+                                           elem_id=ui.ident("setup", "speed"))
                 parts["again"] = gr.Button("Try again", size="sm", visible=False,
                                            elem_id=ui.ident("setup", "again"))
 
@@ -3268,6 +3429,7 @@ def build() -> dict:
     changed.append(parts["wangp"].click(fn=on_wangp, inputs=where, outputs=full,
                                        queue=False))
     changed.append(parts["once"].click(fn=on_once, inputs=where, outputs=full))
+    changed.append(parts["speed"].click(fn=on_speed, inputs=where, outputs=full, queue=False))
 
     changed.append(download_go.click(fn=on_download,
                                      inputs=where + [parts["target"], make_default],

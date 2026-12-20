@@ -4520,6 +4520,8 @@
             this.lastMove = "";
             this.pending = null;
             this.shown = false;
+            // The thread last got ready for the next message (`getReady`).
+            this.readied = "";
             this.at = null;
             this.atRows = [];
             this.atIndex = 0;
@@ -4653,6 +4655,8 @@
             const now = !!shown;
             if (now === this.shown) return;
             this.shown = now;
+            // Back in view: the thread is got ready again at the next drawing.
+            if (now) this.readied = "";
             const store = this.store();
             if (store && typeof store.setPlusShown === "function") store.setPlusShown(now);
             const cards = this.plusCards();
@@ -5293,7 +5297,7 @@
         Plus.prototype.syncBar = function () {
             if (!this.nodes || !this.nodes.transcript) return;
             if (this.barNeeded()) this.showBar(true);
-            else if (this.distanceToEnd() <= BAR_SLACK_PX) this.showBar(false);
+            else if (this.contentToEnd() <= BAR_SLACK_PX) this.showBar(false);
         };
 
         /** A finger on the conversation: dragged down past ``BAR_DRAG_PX`` and still down
@@ -5371,7 +5375,7 @@
             const back = top < this.barTop - BAR_SLACK_PX;
             if (forward || back) this.barTop = top;
             if (this.barNeeded()) this.showBar(true);
-            else if (this.distanceToEnd() <= BAR_SLACK_PX) this.showBar(false);
+            else if (this.contentToEnd() <= BAR_SLACK_PX) this.showBar(false);
             // Forward by the reader's own hand -- a finger, a fling of theirs, a wheel, a
             // key -- never by the layout keeping their place as pictures come.
             else if (forward && this.readerScrolling()) this.showBar(false);
@@ -5507,6 +5511,24 @@
             this.renderLearn(view);
             this.keepToBank(view);
             this.afterStop(view);
+            this.getReady(view);
+        };
+
+        /** A Conversation+ thread in view is got ready for the next message: the server
+         *  loads the model if it is not up and reads the thread ahead, notes in play and
+         *  all, in the background (POST /ready; 2026-12-19: "It should always be ready
+         *  for me to hit the button"). Once a thread each time the room comes into view;
+         *  the server says no while a reply is written and within 20 s of the last. */
+        Plus.prototype.getReady = function (view) {
+            if (!this.shown) return;
+            const selection = (view && view.selection) || {};
+            const character = String(selection.character || "");
+            const thread = String(selection.thread || "");
+            if (!character || !thread || !this.plusThreads.has(thread)) return;
+            const key = character + "\u0000" + thread;
+            if (this.readied === key) return;
+            this.readied = key;
+            api("/ready", {json: {character, thread}}).catch(() => null);
         };
 
         /** Pictures from WanGP's page are the studio's, not Conversation+'s. */
@@ -6125,7 +6147,8 @@
             if (!node) return;
             this.forkHold = null;
             transcript.scrollTop += node.getBoundingClientRect().top - hold.top;
-            this.following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 2;
+            this.following = this.contentToEnd() < 2;
+            if (this.following) this.pin();
             if (typeof this.notePlace === "function") this.notePlace();
         };
 

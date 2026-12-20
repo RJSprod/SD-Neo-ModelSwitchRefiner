@@ -791,6 +791,181 @@ def _largest_context(fits, required_tokens: int) -> int:
     return low * step
 
 
+@dataclass(frozen=True)
+class FullSpeed:
+    """The longest context a card runs a model at with nothing given up.
+
+    Full speed is the placement a start asks for before :func:`negotiate`'s
+    ladder moves anything: every block and every expert on the card, the draft
+    (MTP) context on where the start would decode with it, and the writers'
+    room beside a long required context. ``context`` is the longest of the
+    lengths the Setup offers the model (:func:`mc_llm_model_settings.choices_for`)
+    that fits so; 0 when not even the shortest does. ``required`` is the length
+    the model requires now, 0 for Automatic. ``target`` is the length the
+    weights room is worked out for -- ``required``, else the longest offered --
+    and ``weights_room`` what the file's weights may weigh for ``target`` to run
+    at full speed: what a smaller file of the same model must come in under.
+    ``rooms`` is the same for every offered length, longest first, as
+    ``(tokens, bytes)``: the cache, working memory and draft are the length's
+    and not the file's, so a smaller file of the model runs a length at full
+    speed when its weights come under that length's room.
+    """
+
+    context: int = 0
+    required: int = 0
+    target: int = 0
+    draft: bool = False
+    weights_bytes: int = 0
+    weights_room: int = 0
+    rooms: tuple = ()
+
+    def reach(self, weights: int) -> int:
+        """The longest offered length that weights of ``weights`` bytes run at
+        full speed beside, by :attr:`rooms`; 0 for none."""
+        for tokens, room in self.rooms:
+            if 0 < int(weights) <= int(room):
+                return int(tokens)
+        return 0
+
+    @property
+    def required_fits(self) -> bool:
+        return bool(self.required) and self.context >= self.required
+
+    @property
+    def short(self) -> bool:
+        """Whether the length asked for runs with experts moved or MTP off."""
+        return self.context < self.target
+
+
+def full_speed(configuration: Config | None = None, gguf: mc_gguf.Gguf | None = None, *,
+               already_ours: int = 0, vision: bool = False,
+               extra_reserve: int = 0, draft: bool | None = None) -> "FullSpeed | None":
+    """The longest full-speed context for ``configuration`` on its card, or None.
+
+    None where the question has no answer: a placement on no CUDA card (the
+    processor, an Intel GPU's shared memory), or a file that cannot be read.
+    Priced with the reserve, projector and room a start would count, moving
+    nothing -- :func:`negotiate`'s numbers asked a different question.
+    ``draft`` is whether the start decodes with MTP, read from the accelerator
+    choice when None, as :func:`negotiate` reads it.
+    """
+    configuration = configuration or config()
+    if not configuration.configured or not getattr(configuration, "uses_cuda_compute", False):
+        return None
+    described = gguf if gguf is not None else mc_gguf.describe(configuration.model)
+    if described is None:
+        return None
+    asked = required(configuration)
+    wanted = int(getattr(configuration, "context_size", 0) or 0) if asked else 0
+    offered = sorted({int(tokens) for tokens in
+                      mc_llm_model_settings.choices_for(configuration.model)
+                      if int(tokens) >= MINIMUM_CONTEXT}, reverse=True)
+    if wanted and wanted not in offered:
+        offered = sorted({*offered, wanted}, reverse=True)
+    if not offered:
+        return None
+    reserve = (mc_broker.safety_margin_bytes() + max(int(extra_reserve), 0)
+               + projector_bytes(configuration, vision))
+    spendable = _spendable(already_ours, card_of(configuration), configuration=configuration)
+
+    def priced(tokens: int):
+        fixed = _replaced(configuration, context_mode="fixed", context_size=int(tokens),
+                          asked_context=0)
+        placement = _requested_placement(fixed, described, already_ours, context=int(tokens),
+                                         draft=draft)
+        if placement.uma or not placement.on_gpu:
+            return None
+        placement = _replaced(placement, gpu_layers=mc_llm_context.ALL_LAYERS,
+                              cpu_expert_layers=mc_llm_context.NO_EXPERTS)
+        return placement, mc_llm_context.estimate(configuration.model, placement, described)
+
+    found, drafted, weights = 0, False, 0
+    rooms: list[tuple[int, int]] = []
+    for tokens in offered:
+        answer = priced(tokens)
+        if answer is None:
+            return None
+        placement, estimate = answer
+        drafted = drafted or bool(placement.draft)
+        weights = int(estimate.weights_bytes)
+        others = int(estimate.total_bytes) - weights
+        rooms.append((tokens, max(int(spendable) - int(reserve) - others, 0)))
+        if not found and spendable >= estimate.total_bytes + reserve:
+            found = tokens
+    target = wanted or offered[0]
+    room = dict(rooms).get(target, 0)
+    return FullSpeed(context=found, required=wanted, target=target, draft=drafted,
+                     weights_bytes=weights, weights_room=room, rooms=tuple(rooms))
+
+
+def speed_given_up(negotiated: "Negotiation", total_blocks: int = 0) -> str:
+    """What a negotiated start on a card gave up of full speed, in counts alone
+    -- "the experts of 12 of 41 blocks in system RAM, MTP off" -- or "" when
+    nothing was: every block and expert on the card and the draft kept."""
+    placement = negotiated.placement
+    if not getattr(placement, "on_gpu", False) or getattr(placement, "uma", False):
+        return ""
+    parts = []
+    layers = int(getattr(placement, "gpu_layers", mc_llm_context.ALL_LAYERS))
+    if layers != mc_llm_context.ALL_LAYERS:
+        of = f" of {total_blocks}" if total_blocks else ""
+        parts.append(f"{max(layers, 0)}{of} blocks on the card")
+    experts = int(getattr(placement, "cpu_expert_layers", mc_llm_context.NO_EXPERTS))
+    if experts == mc_llm_context.ALL_EXPERTS:
+        parts.append("every expert in system RAM")
+    elif experts > 0:
+        of = f" of {total_blocks}" if total_blocks else ""
+        parts.append(f"the experts of {experts}{of} blocks in system RAM")
+    if getattr(negotiated, "draft_given_up", False):
+        parts.append("MTP off")
+    return ", ".join(parts)
+
+
+def _blocks_of(configuration: Config) -> int:
+    try:
+        described = mc_gguf.describe(configuration.model)
+        return int(getattr(described, "block_count", 0) or 0) if described is not None else 0
+    except Exception:
+        return 0
+
+
+def _full_speed_for_log(configuration: Config, negotiated: "Negotiation", already_ours: int,
+                        vision: bool, extra_reserve: int) -> "FullSpeed | None":
+    """:func:`full_speed` for a start whose placement gave something up; None for
+    one at full speed, a context that is not required, or a question that fails."""
+    if not required(configuration) or not speed_given_up(negotiated):
+        return None
+    try:
+        wanted = bool(negotiated.placement.draft or negotiated.draft_given_up)
+        return full_speed(configuration, already_ours=already_ours, vision=vision,
+                          extra_reserve=extra_reserve, draft=wanted)
+    except Exception:
+        logger.debug("Model Chain: the full-speed length could not be priced", exc_info=True)
+        return None
+
+
+def _say_speed(prefix: str, configuration: Config, negotiated: "Negotiation",
+               fastest: "FullSpeed | None") -> None:
+    """One line after a start on a card that moved experts or left MTP off:
+    what it gave up and the longest length that gives up nothing. Counts and
+    gigabytes alone -- no model, file or path (the log's privacy rule)."""
+    given = speed_given_up(negotiated, _blocks_of(configuration))
+    if not given:
+        return
+    tokens = int(getattr(negotiated.placement, "context", 0) or 0)
+    line = f"Model Chain: {prefix}not at full speed at {tokens:,} tokens -- {given}"
+    if fastest is not None:
+        if fastest.context:
+            line += f"; full speed on this card runs up to {fastest.context:,} tokens"
+        else:
+            line += "; full speed fits at no length on this card with this file"
+        if fastest.short and fastest.weights_bytes:
+            line += (f"; at {fastest.target:,} the weights would have to come under "
+                     f"{fastest.weights_room / _GB:.1f} GB (this file's are "
+                     f"{fastest.weights_bytes / _GB:.1f} GB)")
+    logger.info(line)
+
+
 def _card_refusal(configuration: Config, placement, estimate, gguf, reserve: int,
                   already_ours: int, expert_floor: int) -> "ContextRefused":
     """The sentence for a required context the card has no room for."""
@@ -6321,6 +6496,10 @@ class Runtime:
             if refusal is not None:
                 logger.info("Model Chain: %snot started — %s", self._said_for(), refusal)
                 raise refusal
+            # Full speed's own length, priced now against the room this
+            # negotiation saw: after the stop the card's reading is the new
+            # server's, and the question would be answered against itself.
+            fastest = _full_speed_for_log(configuration, negotiated, counted, vision, reserve)
 
             # An upgrade of a server that is working -- the same settings, the
             # card found roomier -- may go back to that server's placement if
@@ -6492,6 +6671,7 @@ class Runtime:
                 logger.info("Model Chain: %sllama-server is now vision-loaded — %s",
                             self._said_for(), self._projector.name)
             self._record(configuration, negotiated, observed, offload, launched, seen)
+            _say_speed(self._said_for(), configuration, negotiated, fastest)
             refused = self._refused
             if refused is not None and (refused.identity != self._identity or _covers(
                     placement, refused.placement, refused.total_layers)):

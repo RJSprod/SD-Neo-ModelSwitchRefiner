@@ -5610,3 +5610,82 @@ thread as it was); `test_plus_refer.py`'s
 `test_a_later_prompt_has_it_by_its_number_and_in_play_whole`;
 `test_plus_notes_in_play.py`'s lookup test attaches a second picture, so that `@image.1` is
 out of play; `test_plus_refer.py`'s in-play order puts your last attachments first.
+
+## 89. Always ready, and room kept under the reader (2026-12-20)
+
+"It should always be ready for me to hit the button ... I would be okay with that going into
+some sort of queue"; then "we definitely need more statuses as well, because now [I] often
+have to wait and it's not clear what is happening. Also the card redraw a lot and I get
+scrolled to different locations when [I] am waiting on reply to finish, or media, or
+requesting re roll or again ... reduce unwanted jumping while also respecting our sticky to
+bottom rules"; "make sure you set logs so we know if this is effective ... ensure no PII in
+logs. No prompts or names". The reply side is docs/07 §90; this section is the room's.
+
+### 89.1 The read-ahead of the next message's start
+
+§88 put the in-play notes before the words of the message being answered
+(`mc_llm_picture_notes._with_in_play`), so the prompt up to those words is the one the
+*next* message will begin with -- known as soon as a reply is out. `ops._ahead_request(key)`
+builds it: the thread as the next message will see it, with a user message of the sentinel
+`NEXT_MARK` (`MCNEXTMESSAGE7Q`) as its words, through the same `_windowed`, `_sent` and
+`_video_wire` a send uses (`persist=False`). None for a Learn thread, a thread whose history
+does not end on a reply, a prompt that needs vision or carries a video, or one in which the
+mark is not found where the words go (`_carries_before`). `rewarm` hands it to the cache
+update (`schedule(..., ahead=)`), which reads it after its own reading
+(`mc_llm_cache_update._read_ahead`, docs/07 §90.3).
+
+### 89.2 Ready
+
+The cache update publishes `ready` with its end when `mc_llm_next_turn.ready(conversation)`
+holds tokens for it; the store keeps `conversation.ready_ahead`
+(`!payload.updating && !!payload.ready`), the snapshot's conversation carries it
+(`service._ready_ahead`), and the room's, the studio's and the panel's idle status reads
+**Ready: your next message starts at once.** (`NS.READY_AHEAD`) for a thread whose start
+was read, *Ready.* otherwise. A message taken (`next_turn.taken`) puts it out.
+
+### 89.3 Ready on open
+
+The room and the studio post `POST …/plus/ready` (`mc_plus_api.ready`, `READY_ROUTE`) once a
+thread while shown (`getReady`, `readied`, reset by `setShown(true)`); `ops.get_ready` loads
+the model if it is not up (`sessions.preload`, *Getting this conversation ready: loading the
+model…*) and reads the thread ahead (`rewarm(said=OPENING_TEXT)`), on a thread of its own.
+Not for a Learn thread or a plain one, not while a reply or what follows one runs or a cache
+update is pending, and once in `OPEN_AGAIN_SECONDS` (20 s) a thread (`_opened_at`). The route
+answers `{"ok", "started", "why"}`; a bad key is a 400. A Conversation+ job does not start
+while the thread is getting ready (`mc_plus_jobs._conversation_busy`), as it does not while a
+reply is written.
+
+### 89.4 Room kept under the reader
+
+In the room and the studio (`javascript/forge_assistant_studio.js`) a reader away from the
+end keeps their place by `keepPlace` (rows 120, 121). When the conversation got *shorter*
+under them -- a reply cleared for Again or a re-roll, a card that lost its line -- the place
+wanted could lie past the scroller's new end, the browser clamped the scroll, and the reader
+was pulled up; the clamp's scroll event, arriving before the size watcher, also read as
+theirs while a finger was down and docked them. Now:
+
+- `keepPlace` adds padding under the conversation (`holdRoom(px)`: `padding-bottom:
+  calc(var(--fade, 18px) + Npx)`, `roomBelow`) when the place wanted is past the end, and
+  writes the scroll itself (`writeScroll`, which records `wrote`).
+- `scrolled()` takes a scroll at a place it wrote as its own, and a scroll that came with
+  the conversation shorter than last seen and at its end (`seenHeight`, kept by the size
+  watcher) as the layout's: `keepPlace`, never a dock or a new place.
+- The room goes as it stops being needed (`trimRoom`, after every place noted and every
+  `keepPlace`); `pin` and Jump to latest drop it; an epoch change and `letPlaceGo` too.
+- Docking measures the conversation's own end (`contentToEnd() <= FOLLOW_END_PX`), not the
+  scroller's. At the room's end, a wheel turned down, a finger moved up more than 4 px, or
+  ↓, Page Down, End or Space docks (`onward`), since the scroller can go no further.
+- The top bar's put-away and the fork's put-back read `contentToEnd()` too.
+
+Docked, nothing changed: the room pins to the end as before. No scroll is logged (CLAUDE.md,
+the drag account's row).
+
+### 89.5 Tests
+
+`tests/test_plus_always_ready.py` (release before the notes, the line and a message built
+again, Stop in line, `_ahead_request`, `rewarm` passing it, `next_turn.read`, `verdict` and
+`ready`, the reply's log line with the verdict, the cache update's read-ahead and its waiting
+line, the ready route and `get_ready`, Ready in the snapshot, the pages' sources);
+`tests/test_plus_room_held_page.py` (Playwright: a reply cleared under the reader keeps them
+in place with room that then goes; a press during the shrink does not dock; wheeling to the
+end docks with no room left).

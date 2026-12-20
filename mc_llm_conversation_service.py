@@ -1734,6 +1734,7 @@ def snapshot(character: str, thread_id: str, selection_epoch: str = "",
         "start_with": _start_of(key),
         "cache_update": _cache_updating(key),
         "cache_reading": _cache_reading(key),
+        "ready_ahead": _ready_ahead(key),
     }
     found["emotions"] = _emotions()
     found["emotion_mode"] = _emotion_mode()
@@ -1842,13 +1843,26 @@ def _emotions() -> list:
 
 
 def _cache_updating(key: Key) -> bool:
-    """Whether the last reply is being read again for this thread right now."""
+    """Whether the last reply is being read again for this thread right now, or what
+    follows it -- its notes -- is still being written (``ops.getting_ready``)."""
     try:
         import mc_llm_cache_update
+        import mc_llm_conversation_ops as ops
 
-        return mc_llm_cache_update.pending(conversation_name(key))
+        return mc_llm_cache_update.pending(conversation_name(key)) or ops.getting_ready(key)
     except Exception:
         logger.debug("Model Chain: could not ask about the cache update", exc_info=True)
+        return False
+
+
+def _ready_ahead(key: Key) -> bool:
+    """Whether this thread's next message has been read ahead, notes in play and all, and
+    nothing is being read or sent meanwhile (:mod:`mc_llm_next_turn`): the pages' Ready."""
+    try:
+        import mc_llm_next_turn
+
+        return mc_llm_next_turn.ready(conversation_name(key)) and not _cache_updating(key)
+    except Exception:
         return False
 
 
@@ -1860,7 +1874,13 @@ def _cache_reading(key: Key) -> dict | None:
         import mc_llm_cache_update
         import mc_llm_reading
 
+        import mc_llm_conversation_ops as ops
+
         name = conversation_name(key)
+        doing = ops.ready_line(key)
+        if doing and not mc_llm_cache_update.pending(name):
+            # The last reply's notes being written (2026-12-19).
+            return {"line": doing}
         found = mc_llm_cache_update.progress(name)
         said = mc_llm_cache_update.lead(name)
         shown = mc_llm_reading.view(found)
