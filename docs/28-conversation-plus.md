@@ -5689,3 +5689,92 @@ line, the ready route and `get_ready`, Ready in the snapshot, the pages' sources
 `tests/test_plus_room_held_page.py` (Playwright: a reply cleared under the reader keeps them
 in place with room that then goes; a press during the shrink does not dock; wheeling to the
 end docks with no room left).
+
+## 90. Guides and layouts whoever chose the macro, and pictures that start early (2026-12-20)
+
+The user's last reply of four pictures, BBox on and the macro the model's own choice: the
+reply wrote four calls in plain words, as the system note told it to, and each was then
+written again as a layout by a refine pass in the Forge lane right before its picture --
+20 to 22 s between pictures, 171 s for the four, about 90 of them drawing. "Can we just have
+it write BBOX right away with no intermediate step when BBOX is turned on?"; "I don't want
+macro to to determine if I want a BBOX prompt or not ... When BBOX is turned, thats when the
+model should be instructed to build BBOX prompts"; "If the model chooses the macro, i want it
+to use the how to prompt from that macro as well"; "Build it". Five parts.
+
+### 90.1 Layouts in the reply, whoever chose
+
+`mc_plus_layout.NOTE` asks a layout of **every** call of a macro marked layout, one the user
+names or one the model chooses, written in the reply. "Marked layout" is the macro's line in
+the list (`; layout`), from its model's family and kind (`LAYOUT_KINDS`), never from the
+macro's snapshot. `plus_note` no longer says a chosen macro is called with a plain
+description and asked for its prompt after: the prompt in a call is the final one.
+
+### 90.2 The guide as the call opens
+
+`ops._with_lookups` watches each part of a Conversation+ reply for a call's opening up to
+its name (`mc_plus.OPENING`). For a macro no guide came with -- not named by the message, not
+given one already this reply -- it stops the part there, as a lookup does, puts
+`mc_plus.chosen_guide` on the wire before the call (`done_wire`: the words before it, the
+guide, a blank line, the opening), and goes on from that prefill (`_continued`). The guide is
+`guide_block` as a message naming the macro brings it, the values the message asks about
+included, and `LAYOUT_REMINDER` after it for a layout macro while BBox is on. Nothing for a
+name that is no macro or a fixed prompt. Once a macro, at most `CHOSEN_GUIDES_MOST` (8)
+macros a reply; a lookup and a guide in the same part go in the order they were written. The
+status says `CHOSEN_GUIDE_TEXT`; the page is given a call's start only once its name is
+written (`opening_held`), so it never shows what came after the stop; the thread keeps the
+reply's own words. The log line names the macro by its tag (`logged`).
+
+### 90.3 Early start
+
+`ops._EarlyCalls`, made for each Conversation+ reply in `_with_lookups`, is handed the reply
+so far (lookups taken out) after each chunk. On a chunk with a `>` it reads the calls that are
+finished -- closed, in order up to the first open one -- through `mc_plus.settle` as the saved
+reply will (written as asked, settings kept or refused, the message's *each*), and starts each
+new one with `mc_plus_jobs.start_early`: the job `create` would make (`_job_for_call`, the same
+context, `_jobs_context`), registered at once and marked `early`, when it runs as written --
+queued, a Forge macro, its prompt final, no `@step.N` or `@output` picture. The first call
+that cannot start halts it for the reply; so does a `<tool_call>` (settle rewrites it in
+place). Allowed only where `mc_llm_sessions.apart_from_images()` -- the image plan does not
+apply to the language model's runtime: another card, the Intel GPU, the processor; False when
+it cannot be told -- with no deep look before the reply and no call in its opening.
+
+When the reply is saved, `_plus_calls` matches each started call to the settled call at its
+place by `_call_signature` (name, prompt, inputs, fixed, settings, refused) and keeps its id
+(`adopt`); the rest are stopped (`drop_early`: cancelled, marked written). `create` reuses a
+job already made: its step, steps and siblings set, and the reply's other jobs made at the
+time the first was (`created`), so the lanes run them in order and the passes after them. A
+reply that saves nothing, fails to commit, or whose calls or jobs cannot be read stops every
+one it started. A finished picture of an unsaved reply waits for its writer like any other:
+"busy" while the reply holds the thread, "gone" after.
+
+### 90.4 Write-ahead
+
+`create` marks every queued job that needs the refine pass (`ahead`); `_ensure_threads` starts
+one thread a reply (`_ensure_ahead_locked`, `_ahead`) that writes them in step order
+(`_write_ahead`): the job `writing` while its pass is asked (`_refine`, unchanged), then
+queued again with its prompt and `refine` false, so its lane runs it at once. A job its lane
+takes first is written there; Cancel while it is written ends it cancelled; a thread that
+stumbles leaves the job queued for its lane. Ask first's calls are written when Run is
+pressed, as before.
+
+### 90.5 Re-rolls
+
+A re-roll that goes on from the reply's words (`_reroll`'s prefill, `_reroll_pass`) is asked
+through `ops.plus_request(..., calling=)`, which now adds what the reply was written with
+(`_with_reply_guides`): the guides of the macros the message named after the message
+(`mc_plus.decide`, `with_guides`), and each chosen macro's guide before its first call in the
+prefill, or before the last call for a macro first called after it (`mc_plus.guided_prefill`).
+
+### 90.6 Logs
+
+Counts and tags only: *the reply chose @macro-3f2a; its guide went on its wire before the
+call (1 this reply)*; *reply called @macro-3f2a (started as the reply was still being
+written)*; *2 of the reply's 4 call(s) were started as it was written*; *N call(s) started
+as the reply was written were stopped: why*; *wrote N call prompt(s) of a reply ahead of
+their lane*.
+
+### 90.7 Tests
+
+`tests/test_plus_chosen_guides.py`; the shared fake model of `tests/test_plus_conversation.py`
+goes on from a prefill as llama-server does (`rest_of`), reading a guide on the wire as
+words the model never wrote.

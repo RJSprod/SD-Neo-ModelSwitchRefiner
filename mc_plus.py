@@ -1539,11 +1539,15 @@ def plus_note(key) -> str:
         lines.append("A macro runs at the settings it was saved with: a call carries its name, "
                      "its prompt and its pictures, and nothing else. Its settings are locked: "
                      "only the user can unlock one, in the macro's Settings list.")
+    # 2026-12-20: "If the model chooses the macro, i want it to use the how to prompt from
+    # that macro as well" -- a macro the model chooses has its guide put on the wire the
+    # moment its call opens (CHOSEN_GUIDE, mc_llm_conversation_ops._with_lookups), and the
+    # prompt in the call is the final one, whoever chose the macro: no pass after it.
     lines += [
-        "When the user names a macro, how to prompt it comes with their message: call that "
-        "macro in your reply, with a prompt written that way. When you choose a macro "
-        "yourself, call it with a plain description of what to make as its prompt; you are "
-        "then asked for its final prompt, with its guide.",
+        "When the user names a macro, how to prompt it comes with their message. When you "
+        "choose a macro yourself, how to prompt it comes the moment you write "
+        '<macro name="NAME": read it, then finish the call with a prompt written that way. '
+        "Either way the prompt in your call is the final one: nothing rewrites it.",
         "Pictures in this conversation are marked [@image.N]; a message of several marks "
         "each with its place, [picture 1: @image.N], in the order the user attached them, "
         "so \"image 1\" or \"the second picture\" is that one. @output.last is the newest "
@@ -2084,6 +2088,113 @@ def guide_block(record: dict, settings: bool = True, key=None, asked=frozenset()
         lines += data_lines(record, key, asked, history)
     lines.append(f'Call it in your reply as <macro name="{record["name"]}">the prompt</macro>.')
     return "\n".join(line for line in lines if line)
+
+
+OPENING = re.compile(r"""<macro\s+name\s*=\s*(?:"(?P<double>[^"<>\n]{1,200})"|'(?P<single>[^'<>\n]{1,200})')""",
+                     re.IGNORECASE)
+"""The start of a call, up to the end of its name: where a reply that chose a macro is
+given its guide (:func:`chosen_guide`)."""
+_OPENING_START = re.compile(r"""<(?:m(?:a(?:c(?:r(?:o(?:\s+(?:n(?:a(?:m(?:e(?:\s*(?:=\s*(?:["'][^"'<>\n]*)?)?)?)?)?)?)?)?)?)?)?)?)?\Z""",
+                            re.IGNORECASE)
+"""The end of a text that may be the start of :data:`OPENING`, its name not ended yet."""
+
+CHOSEN_GUIDES_MOST = 8
+"""The most macros one reply is given the guide of as it chooses them; a call of a ninth
+is written without its guide, and runs as written."""
+
+
+def opening_name(match) -> str:
+    """The name an :data:`OPENING` match calls."""
+    return str(match.group("double") or match.group("single") or "").strip()
+
+
+def opening_held(text) -> str:
+    """``text`` without its end when that end may still become the start of a call whose
+    name is not written yet (:data:`_OPENING_START`): the page is given a call's start
+    once its name is known, so a reply stopped there for a guide has shown nothing past
+    it."""
+    text = str(text or "")
+    at = text.rfind("<")
+    if at >= 0 and _OPENING_START.match(text, at):
+        return text[:at]
+    return text
+
+
+def chosen_guide(key, name, history=None, bbox: bool = False) -> str:
+    """What goes on a reply's wire the moment it opens a call of ``name`` that no guide
+    came with: the macro's guide, as a message that names it brings (:func:`guide_block`,
+    with the values the message asks about), and, for a macro whose model reads a layout
+    while ``bbox`` is on, that its prompt is one. ``""`` for a name that is no macro, and
+    for a macro with a fixed prompt, which takes none.
+
+    2026-12-20: "If the model chooses the macro, i want it to use the how to prompt from
+    that macro as well" -- the reply goes on with the guide in front of it, so the prompt
+    it writes is the final one and no pass of the model comes after it (docs/28 §90)."""
+    import mc_plus_layout
+    import mc_plus_macros
+
+    record = mc_plus_macros.get(name) or resolve(name)
+    if record is None:
+        try:
+            import mc_plus_objects
+
+            record = mc_plus_objects.temporary(key, name)
+        except Exception:
+            logger.debug("Model Chain: a thread's macros of objects could not be read",
+                         exc_info=True)
+            record = None
+    if record is None or record["prompt"]["mode"] == mc_plus_macros.FIXED:
+        return ""
+    last = history[-1] if history else None
+    asked = (asked_in(getattr(last, "text", "") or "")
+             if last is not None and getattr(last, "role", "") == "user" else frozenset())
+    block = guide_block(record, key=key, asked=asked, history=history)
+    if bbox and mc_plus_layout.takes_layout(record):
+        block += "\n" + mc_plus_layout.LAYOUT_REMINDER
+    return block
+
+
+def guided_prefill(key, prefill, named=(), history=None, bbox: bool = False, calling=()) -> str:
+    """A re-rolled call's prefill -- the reply's words up to the call (:func:`before_call`)
+    -- with each chosen macro's guide where the reply's own wire had it: before the first
+    call of each macro the reply called that ``named`` (the message's) does not hold
+    (:func:`chosen_guide`; ``mc_llm_conversation_ops._with_lookups``). ``calling``: the
+    macros of the calls written again; one not called before the last call of the prefill
+    has its guide put before that call. At most :data:`CHOSEN_GUIDES_MOST`, as a reply.
+
+    2026-12-20: a re-roll goes on from the reply's words, and without this read none of
+    the guides the reply was written with -- the message's own went with the message
+    alone, and a chosen macro's only on that reply's wire."""
+    prefill = str(prefill or "")
+    found = calls(prefill)
+    if not found:
+        return prefill
+    seen = {str(name).lstrip("@").lower() for name in named or ()}
+    inserts = []
+
+    def guide_at(name, at):
+        name = str(name or "").lstrip("@").lower()
+        if not name or name in seen or len(inserts) >= CHOSEN_GUIDES_MOST:
+            return
+        seen.add(name)
+        try:
+            guide = chosen_guide(key, name, history, bbox=bbox)
+        except Exception:
+            logger.debug("Model Chain: a chosen macro's guide could not be read", exc_info=True)
+            guide = ""
+        if guide:
+            inserts.append((at, guide))
+
+    for call in found:
+        guide_at(call["name"], call["span"][0])
+    last = found[-1]["span"][0]
+    for name in calling or ():
+        guide_at(name, last)
+    for at, guide in sorted(inserts, key=lambda item: item[0], reverse=True):
+        before = prefill[:at]
+        joint = "\n" if before and not before.endswith("\n") else ""
+        prefill = before + joint + guide + "\n\n" + prefill[at:]
+    return prefill
 
 
 def refine_instruction(record: dict, draft: str, layout: bool = False) -> str:

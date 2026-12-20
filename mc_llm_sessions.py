@@ -1924,6 +1924,24 @@ PRELOAD_LABEL = "loading the language model"
 """The preload's turn on the card, as a request waiting behind it names it."""
 
 
+def apart_from_images(role: str = "") -> bool:
+    """Whether ``role``'s language model runs where Forge's image model does not -- another
+    card, the Intel GPU or the processor -- so a picture can be drawn while a reply is
+    written (``mc_llm_conversation_ops._EarlyCalls``): the image plan says nothing about
+    it (:meth:`mc_llm_runtime.Runtime._plan_applies`). False when that cannot be read,
+    as a card that cannot be told apart is the image card there. Never raises."""
+    try:
+        runtime = _runtime_for(role).runtime
+        applies = getattr(runtime, "_plan_applies", None)
+        if not callable(applies):
+            return False
+        return not applies()
+    except Exception:
+        logger.debug("Model Chain: could not tell whether the language model shares the "
+                     "image card", exc_info=True)
+        return False
+
+
 def preload(needs_vision: bool = False, needs_video: bool = False) -> bool:
     """Start the conversation's server now, for a request about to be sent, and give the
     card back: whether it is up. Never raises.

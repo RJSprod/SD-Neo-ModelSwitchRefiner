@@ -10,6 +10,7 @@ from __future__ import annotations
 from mc_plus import logged as TAG  # a macro as a log line names it
 
 import io
+import re
 
 import pytest
 
@@ -120,6 +121,11 @@ class Model:
             yield from self.check(request, cancel)
             return
         answer = self.check if asked else self.reply
+        if not asked and not noted and getattr(request, "prefilled", False) \
+                and last.get("role") == "assistant":
+            # Written on from its own words, as llama-server writes on from a prefill: a
+            # reply stopped where a chosen macro's call opened goes on after the guide.
+            answer = rest_of(answer, str(last.get("content") or ""))
         yield sessions.Event(sessions.CHUNK, answer)
         yield sessions.Event(sessions.DONE, answer)
 
@@ -133,6 +139,31 @@ class Model:
         if isinstance(content, list):
             return "\n".join(part.get("text", "") for part in content if part.get("type") == "text")
         return content
+
+
+GUIDE_ON_WIRE = re.compile(r"\[How to prompt @[^\]\n]*\][\s\S]*?\n\n(?=<macro)")
+"""A chosen macro's guide as a reply's wire has it, before its call
+(``mc_llm_conversation_ops._with_lookups``)."""
+
+
+def rest_of(reply: str, written: str) -> str:
+    """What of ``reply`` comes after ``written``, the reply so far on its wire: its words,
+    with the guide of each macro it chose before that macro's call, which the model reads
+    and never wrote; the whole reply when nothing of it is written."""
+    words, at = "", 0
+    for match in GUIDE_ON_WIRE.finditer(written):
+        words += written[at:match.start()]
+        # The line a guide was put on after words that did not end one.
+        if not reply.startswith(words) and words.endswith("\n") and reply.startswith(words[:-1]):
+            words = words[:-1]
+        at = match.end()
+    words += written[at:]
+    if words and reply.startswith(words):
+        return reply[len(words):]
+    for size in range(len(reply), 0, -1):
+        if written.endswith(reply[:size]):
+            return reply[size:]
+    return reply
 
 
 def current(conversation):

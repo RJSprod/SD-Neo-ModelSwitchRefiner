@@ -157,6 +157,9 @@ _cancels: dict = {}
 _rollers: dict = {}
 """The threads writing rerolled runs' prompts ahead of their lane (:func:`_roll`), by the
 reply and the moment their runs were made (:func:`_root`)."""
+_ahead: dict = {}
+"""The threads writing a reply's refine passes ahead of their lane (:func:`_write_ahead`),
+by reply (:func:`_root`)."""
 
 
 class Refused(ValueError):
@@ -536,142 +539,25 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     to work from (:func:`mc_plus_refer.read`'s ``default``, ``{results, base}``): an edit
     whose call names no picture is given ``base`` -- what the last request worked from --
     and its card says which of the two it worked from (:func:`_from_offered`)."""
-    import mc_plus
-    import mc_plus_macros as macros
-
     _load()
-    pictures = [str(ref) for ref in pictures or () if str(ref or "").strip()]
-    wildcards = [dict(entry) for entry in (wildcards or []) if isinstance(entry, dict)]
-    wildcards = wildcards[:mc_plus.MAX_WILDCARDS]
-    now = time.time()
+    context = _context(named, ask_first, given, wildcards, bbox, loras, pictures, offered)
+    with _lock:
+        reused = [_jobs[job_id] for job_id in ids if job_id in _jobs]
+    # Calls started as the reply was written (:func:`start_early`) are its first jobs: the
+    # rest are made with them, as one reply's, at the time the first of them was made, so
+    # its lanes run them in order and its passes after them (``_next``'s ``created``).
+    now = min([float(job.get("created") or 0.0) for job in reused] or [time.time()])
     made = []
-    named = {str(name).lower() for name in named or ()}
+    kept = set()
     for step, (call, job_id) in enumerate(zip(calls, ids), start=1):
-        record = (macros.get(call["name"]) or mc_plus.resolve(call["name"])
-                  or _object_macro(key, call["name"]))
-        chosen = (record["name"] if record else call["name"]) not in named
-        job = {
-            "id": job_id,
-            "character": key.character,
-            "thread_id": key.thread_id,
-            "step": step,
-            "steps": len(ids),
-            "siblings": list(ids),
-            "macro": record["name"] if record else call["name"],
-            "macro_id": record["id"] if record else "",
-            "label": record["label"] if record else "",
-            "target": record["target"] if record else "",
-            "kind": record["kind"] if record else "",
-            "family": record["family"] if record else "",
-            "draft": str(call.get("prompt") or "")[:MAX_PROMPT],
-            "prompt": "",
-            "inputs": dict(call.get("inputs") or {}),
-            "given": given,
-            "refine": False,
-            "fixed": False,
-            "chosen": chosen,
-            "state": QUEUED,
-            "status": "",
-            "error": "",
-            "created": now,
-            "started": 0.0,
-            "finished": 0.0,
-            "task": "",
-            "wangp_job": "",
-            "outputs": [],
-            "size": None,
-            "changes": {},
-            # What a Forge run puts round its prompt (mc_plus_macros.literals_of), shown on
-            # its card; read again from its macro when it runs.
-            "literals": macros.literals_of(record) if record else None,
-            # How many pictures it makes: the thread's Batch size and count as they are
-            # when it is made, Again or Run is pressed (mc_plus.batch_for); None for WanGP.
-            "batch": mc_plus.batch_for(key, record) if record else None,
-            # The lines its message's wildcards drew, and whether the thread's BBox was
-            # on: a re-roll draws them again (_reroll); a run places them (_placed).
-            "wildcards": copy.deepcopy(wildcards),
-            "bbox": bool(bbox),
-            # The LoRAs the thread's @forge.lora add to its macro (mc_plus_loras): kept as
-            # they are when the reply was written, so its Again and its count's runs use
-            # them too; None for WanGP's.
-            "thread_loras": (copy.deepcopy((loras or {}).get(record["id"]) or [])
-                             if record and record.get("target") in mc_plus.FORGE_TARGETS
-                             else None),
-            "layout": False,
-            "note": "",
-            "written": False,
-            "seq": 1,
-        }
-        if record is None:
-            job["state"] = FAILED
-            job["error"] = f"There is no macro called @{call['name']}."
-            job["finished"] = now
-        elif call.get("cut"):
-            # Its prompt -- a layout, likely -- ends where the reply's limit ended it.
-            job["state"] = NOT_STARTED
-            job["error"] = CUT_CALL
-            job["finished"] = now
-        else:
-            own = str((record.get("prompt") or {}).get("own") or "").strip()
-            if record["prompt"]["mode"] == macros.FIXED:
-                job["prompt"] = record["prompt"]["text"]
-                job["fixed"] = True
-            elif own and not job["draft"].strip() and not call.get("added"):
-                # A macro of a picture's or a video's own settings, called with no prompt:
-                # another from its own prompt, as it was made (2026-12-12: "Let's say I just
-                # want to recreate the image ... none of the other data should be seen by
-                # the model. It should just be passed on to the temporary macro").
-                job["prompt"] = own
-            else:
-                # A call that carries the prompt the reply wrote runs it as written, the
-                # model's choice or yours: one reply's calls run back to back, with no pass
-                # of the model before each (2026-12-14: "the LLM create all the prompts and
-                # I expect the queue of 3 to run back to back with no delay because the
-                # prompt exist"). The refine pass is for a call with no words of its own,
-                # one the reply did not make (your words its draft), and one the check
-                # chose, whose prompt came from a one-line answer -- and a call that
-                # should be a layout (the thread's BBox on, a macro that takes one) but is
-                # words: the layout's form is in the macro's guide, which a reply that
-                # chose the macro itself never had.
-                job["refine"] = ((bool(call.get("added")) and not call.get("drafted"))
-                                 or bool(call.get("checked"))
-                                 or not job["draft"].strip()
-                                 or _layout_to_write(job, record))
-            # Where its prompt is written: the refine pass, or the reply's own call --
-            # where a re-roll writes it again (:func:`again`).
-            job["wrote"] = WROTE_FIXED if job["fixed"] else (WROTE_REFINE if job["refine"] else WROTE_REPLY)
-            if call.get("added") and call.get("drafted"):
-                job["note"] = ("The reply did not call it, so it ran from the layout deep "
-                               "vision wrote." if layout_for(job, record) else
-                               "The reply did not call it, so it ran from the layout deep "
-                               "vision wrote, as words.")
-            elif call.get("added"):
-                job["note"] = ("The reply did not call it, so it ran from your message"
-                               + ("." if job["fixed"] else ": your words were its draft."))
-            elif call.get("checked"):
-                # mc_plus.check_question: the reply called nothing, and the model,
-                # asked whether your message wanted something made, chose this one.
-                job["note"] = "The reply called no macro, so the model was asked again and chose it."
-            # The settings the call changes: only those the macro lets the model change,
-            # read as their kind of value; the rest run as the macro has them, said why --
-            # those mc_plus.settle left out of the reply (``refused``) as well.
-            job["changes"], said = macros.changes(record, {**(call.get("refused") or {}),
-                                                           **(call.get("settings") or {})})
-            if said:
-                job["note"] = " ".join(part for part in [job["note"]] + said[:3] if part)
-            # A WanGP macro makes one video a run: the bar's Batch size above 1 ran as 1,
-            # said here rather than refused (mc_plus.batch_note).
-            batch_said = mc_plus.batch_note(key, record)
-            if batch_said:
-                job["note"] = " ".join(part for part in (job["note"], batch_said) if part)
-            if job["fixed"] and _thread_reroll(key) > 1:
-                job["note"] = " ".join(part for part in (job["note"], FIXED_ONCE) if part)
-            _only_your_pictures(job, record, pictures)
-            _from_offered(job, record, offered)
-            if ask_first and chosen:
-                # The model chose it: under Ask first nothing it chose runs until you
-                # press Run, a fixed prompt included.
-                job["state"] = PROPOSED
+        with _lock:
+            job = _jobs.get(job_id)
+            if job is not None:
+                job.update(step=step, steps=len(ids), siblings=list(ids), created=now)
+                _touch(job)
+                kept.add(job_id)
+        if job is None:
+            job = _job_for_call(key, call, job_id, step, ids, context, now)
         made.append(job)
         # Its count's runs, kept with the reply already: each in the state it is in.
         extra = list((runs or {}).get(job_id) or [])
@@ -686,13 +572,357 @@ def create(key, calls: list, ids: list, *, named=(), ask_first: bool = False,
     for job in made:
         if job.get("count_of"):
             continue
-        runs = 1 + sum(1 for other in made if other.get("count_of") == job["id"])
+        runs_of = 1 + sum(1 for other in made if other.get("count_of") == job["id"])
+        if job["id"] in kept:
+            if runs_of > 1:
+                logger.info("Model Chain: Conversation+: a call started as its reply was written "
+                            "has %d runs, each after the first with its prompt re-rolled", runs_of)
+            continue
         logger.info("Model Chain: Conversation+ reply called @%s (%s%s)", _logged(job["macro"]),
                     STATE_TEXT[job["state"]].lower(),
-                    f", {runs} runs, each after the first with its prompt re-rolled" if runs > 1 else "")
+                    f", {runs_of} runs, each after the first with its prompt re-rolled" if runs_of > 1 else "")
         _say_failure(job)
+    _write_ahead_of(made)
     _wake()
     return [describe(job) for job in made]
+
+
+def _context(named=(), ask_first: bool = False, given: str = "", wildcards=None,
+             bbox: bool = False, loras=None, pictures=(), offered=None) -> dict:
+    """What every job of one reply is made with (:func:`create`, :func:`start_early`)."""
+    import mc_plus
+
+    wildcards = [dict(entry) for entry in (wildcards or []) if isinstance(entry, dict)]
+    return {"named": {str(name).lower() for name in named or ()},
+            "ask_first": bool(ask_first), "given": given,
+            "wildcards": wildcards[:mc_plus.MAX_WILDCARDS], "bbox": bool(bbox),
+            "loras": loras or {},
+            "pictures": [str(ref) for ref in pictures or () if str(ref or "").strip()],
+            "offered": offered}
+
+
+def _job_for_call(key, call: dict, job_id: str, step: int, ids: list, context: dict,
+                  now: float) -> dict:
+    """The job one call of a reply is: as :func:`create` describes."""
+    import mc_plus
+    import mc_plus_macros as macros
+
+    named = context["named"]
+    ask_first = context["ask_first"]
+    given = context["given"]
+    wildcards = context["wildcards"]
+    bbox = context["bbox"]
+    loras = context["loras"]
+    pictures = context["pictures"]
+    offered = context["offered"]
+    record = (macros.get(call["name"]) or mc_plus.resolve(call["name"])
+              or _object_macro(key, call["name"]))
+    chosen = (record["name"] if record else call["name"]) not in named
+    job = {
+        "id": job_id,
+        "character": key.character,
+        "thread_id": key.thread_id,
+        "step": step,
+        "steps": len(ids),
+        "siblings": list(ids),
+        "macro": record["name"] if record else call["name"],
+        "macro_id": record["id"] if record else "",
+        "label": record["label"] if record else "",
+        "target": record["target"] if record else "",
+        "kind": record["kind"] if record else "",
+        "family": record["family"] if record else "",
+        "draft": str(call.get("prompt") or "")[:MAX_PROMPT],
+        "prompt": "",
+        "inputs": dict(call.get("inputs") or {}),
+        "given": given,
+        "refine": False,
+        "fixed": False,
+        "chosen": chosen,
+        "state": QUEUED,
+        "status": "",
+        "error": "",
+        "created": now,
+        "started": 0.0,
+        "finished": 0.0,
+        "task": "",
+        "wangp_job": "",
+        "outputs": [],
+        "size": None,
+        "changes": {},
+        # What a Forge run puts round its prompt (mc_plus_macros.literals_of), shown on
+        # its card; read again from its macro when it runs.
+        "literals": macros.literals_of(record) if record else None,
+        # How many pictures it makes: the thread's Batch size and count as they are
+        # when it is made, Again or Run is pressed (mc_plus.batch_for); None for WanGP.
+        "batch": mc_plus.batch_for(key, record) if record else None,
+        # The lines its message's wildcards drew, and whether the thread's BBox was
+        # on: a re-roll draws them again (_reroll); a run places them (_placed).
+        "wildcards": copy.deepcopy(wildcards),
+        "bbox": bool(bbox),
+        # The LoRAs the thread's @forge.lora add to its macro (mc_plus_loras): kept as
+        # they are when the reply was written, so its Again and its count's runs use
+        # them too; None for WanGP's.
+        "thread_loras": (copy.deepcopy((loras or {}).get(record["id"]) or [])
+                         if record and record.get("target") in mc_plus.FORGE_TARGETS
+                         else None),
+        "layout": False,
+        "note": "",
+        "written": False,
+        "seq": 1,
+    }
+    if record is None:
+        job["state"] = FAILED
+        job["error"] = f"There is no macro called @{call['name']}."
+        job["finished"] = now
+    elif call.get("cut"):
+        # Its prompt -- a layout, likely -- ends where the reply's limit ended it.
+        job["state"] = NOT_STARTED
+        job["error"] = CUT_CALL
+        job["finished"] = now
+    else:
+        own = str((record.get("prompt") or {}).get("own") or "").strip()
+        if record["prompt"]["mode"] == macros.FIXED:
+            job["prompt"] = record["prompt"]["text"]
+            job["fixed"] = True
+        elif own and not job["draft"].strip() and not call.get("added"):
+            # A macro of a picture's or a video's own settings, called with no prompt:
+            # another from its own prompt, as it was made (2026-12-12: "Let's say I just
+            # want to recreate the image ... none of the other data should be seen by
+            # the model. It should just be passed on to the temporary macro").
+            job["prompt"] = own
+        else:
+            # A call that carries the prompt the reply wrote runs it as written, the
+            # model's choice or yours: one reply's calls run back to back, with no pass
+            # of the model before each (2026-12-14: "the LLM create all the prompts and
+            # I expect the queue of 3 to run back to back with no delay because the
+            # prompt exist"). The refine pass is for a call with no words of its own,
+            # one the reply did not make (your words its draft), and one the check
+            # chose, whose prompt came from a one-line answer -- and a call that
+            # should be a layout (the thread's BBox on, a macro that takes one) but is
+            # words anyway: since 2026-12-20 a reply writes the layout itself, whoever
+            # chose the macro (its guide comes with the message or the moment the call
+            # opens), so this is the exception. Each is written ahead of its lane,
+            # while the calls before it run (:func:`_write_ahead`).
+            job["refine"] = ((bool(call.get("added")) and not call.get("drafted"))
+                             or bool(call.get("checked"))
+                             or not job["draft"].strip()
+                             or _layout_to_write(job, record))
+        # Where its prompt is written: the refine pass, or the reply's own call --
+        # where a re-roll writes it again (:func:`again`).
+        job["wrote"] = WROTE_FIXED if job["fixed"] else (WROTE_REFINE if job["refine"] else WROTE_REPLY)
+        if call.get("added") and call.get("drafted"):
+            job["note"] = ("The reply did not call it, so it ran from the layout deep "
+                           "vision wrote." if layout_for(job, record) else
+                           "The reply did not call it, so it ran from the layout deep "
+                           "vision wrote, as words.")
+        elif call.get("added"):
+            job["note"] = ("The reply did not call it, so it ran from your message"
+                           + ("." if job["fixed"] else ": your words were its draft."))
+        elif call.get("checked"):
+            # mc_plus.check_question: the reply called nothing, and the model,
+            # asked whether your message wanted something made, chose this one.
+            job["note"] = "The reply called no macro, so the model was asked again and chose it."
+        # The settings the call changes: only those the macro lets the model change,
+        # read as their kind of value; the rest run as the macro has them, said why --
+        # those mc_plus.settle left out of the reply (``refused``) as well.
+        job["changes"], said = macros.changes(record, {**(call.get("refused") or {}),
+                                                       **(call.get("settings") or {})})
+        if said:
+            job["note"] = " ".join(part for part in [job["note"]] + said[:3] if part)
+        # A WanGP macro makes one video a run: the bar's Batch size above 1 ran as 1,
+        # said here rather than refused (mc_plus.batch_note).
+        batch_said = mc_plus.batch_note(key, record)
+        if batch_said:
+            job["note"] = " ".join(part for part in (job["note"], batch_said) if part)
+        if job["fixed"] and _thread_reroll(key) > 1:
+            job["note"] = " ".join(part for part in (job["note"], FIXED_ONCE) if part)
+        _only_your_pictures(job, record, pictures)
+        _from_offered(job, record, offered)
+        if ask_first and chosen:
+            # The model chose it: under Ask first nothing it chose runs until you
+            # press Run, a fixed prompt included.
+            job["state"] = PROPOSED
+    return job
+
+
+EARLY = "early"
+"""A job's mark: it was started as its reply was written (:func:`start_early`)."""
+
+
+def start_early(key, call: dict, job_id: str, step: int, ids: list, **context) -> bool:
+    """Start one call of a reply that is still being written (2026-12-20: images start as
+    each call is written, so the picture card is drawing while the model writes the next
+    call): the job :func:`create` would make for it, made now, when it runs as written --
+    queued, its prompt final, no pass of the model before it. ``ids``: the ids of the
+    reply's calls started so far, this one last. Whether it was started; one that would
+    not run as written is left for :func:`create`. Never raises."""
+    import mc_plus
+
+    try:
+        _load()
+        job = _job_for_call(key, call, job_id, step, list(ids), _context(**context), time.time())
+        if job["state"] != QUEUED or job.get("refine") or job.get("fixed") and not job.get("prompt"):
+            return False
+        # Forge's alone: WanGP shares the language model's card, and a run of it can stop
+        # the server under the reply (docs/07 §80).
+        if job.get("target") not in mc_plus.FORGE_TARGETS:
+            return False
+        # A picture of an earlier call's, or the newest a macro made, is read when the call
+        # runs: one made before the reply ends could be another's.
+        refs = " ".join(str(value) for value in (job.get("inputs") or {}).values()).lower()
+        if "@step" in refs or "@output" in refs:
+            return False
+        job[EARLY] = True
+        with _lock:
+            _jobs[job_id] = job
+            _save_locked()
+        logger.info("Model Chain: Conversation+ reply called @%s (started as the reply was "
+                    "still being written)", _logged(job["macro"]))
+        _wake()
+        return True
+    except Exception:
+        logger.warning("Model Chain: a call could not be started as its reply was written",
+                       exc_info=True)
+        return False
+
+
+AHEAD = "ahead"
+"""A job's mark: its refine pass is written ahead of its lane (:func:`_write_ahead`)."""
+
+
+def _write_ahead_of(made: list) -> None:
+    """Start writing ahead of their lane the prompts of a reply's calls that need the
+    refine pass (2026-12-20: in the user's last reply of four, each such pass ran in the
+    lane right before its picture, 20 s between pictures, while the card stood idle):
+    one thread for the reply writes them in the order of its calls while the lane draws
+    the calls before them (:func:`_write_ahead`), started with the lanes
+    (:func:`_ensure_threads`). A call waiting for Run under Ask first is written by its
+    lane once Run is pressed, as before. Never raises."""
+    try:
+        wanted = [job for job in made
+                  if job.get("refine") and not job.get("reroll") and not job.get("pass_wait")
+                  and job.get("state") == QUEUED]
+        if not wanted:
+            return
+        with _lock:
+            for job in wanted:
+                job[AHEAD] = True
+            _save_locked()
+    except Exception:
+        logger.warning("Model Chain: a reply's prompts could not be written ahead of their "
+                       "lane; each is written when its turn comes", exc_info=True)
+
+
+def _ensure_ahead_locked(job: dict) -> None:
+    """A thread writing ``job``'s reply's refine passes, started where none is (under the
+    lock)."""
+    root = _root(job)
+    thread = _ahead.get(root)
+    if thread is not None and thread.is_alive():
+        return
+    thread = threading.Thread(target=_write_ahead, args=(root,), name="mc-plus-ahead", daemon=True)
+    _ahead[root] = thread
+    thread.start()
+
+
+def _write_ahead(root: tuple) -> None:
+    """Write, one at a time in the reply's order, the refine passes of ``root``'s calls
+    marked :data:`AHEAD` that are still waiting. A call its lane took first is written
+    there; a call cancelled while it is written stops. What it writes is the lane's own
+    pass (:func:`_refine`), so its card says the same. Never raises."""
+    import mc_llm_sessions as sessions
+    import mc_plus_macros as macros
+
+    job = None
+    written = 0
+    try:
+        while True:
+            with _lock:
+                waiting = sorted((other for other in _jobs.values()
+                                  if other.get(AHEAD) and other.get("refine")
+                                  and other["state"] == QUEUED and _root(other) == root),
+                                 key=lambda other: int(other.get("step") or 0))
+                if not waiting:
+                    return
+                job = waiting[0]
+                held = {"job": sessions.Cancellation(), "model": sessions.Cancellation()}
+                _cancels[job["id"]] = held
+                job["state"] = WRITING
+                job["status"] = "Writing its prompt…"
+                _touch(job)
+                _save_locked()
+            record = macros.get(job.get("macro_id")) or macros.get(job.get("macro"))
+            try:
+                if record is None:
+                    raise Refused(f"The macro @{job['macro']} is gone.")
+                prompt, note = _refine(job, record, held["model"])
+            except Refused as said:
+                _end(job, FAILED, error=str(said))
+                job = None
+                continue
+            except Exception as exc:
+                logger.warning("Model Chain: a call's prompt could not be written ahead of "
+                               "its lane", exc_info=True)
+                said = f"{type(exc).__name__}: {exc}"
+                _explained(said)
+                _end(job, FAILED, error=said)
+                job = None
+                continue
+            finally:
+                with _lock:
+                    for job_id, tokens in list(_cancels.items()):
+                        if tokens is held:
+                            _cancels.pop(job_id, None)
+            with _lock:
+                if held["job"].is_set() or job["state"] in OVER:
+                    if job["state"] not in OVER:
+                        _end_locked(job, CANCELLED)
+                    job = None
+                    continue
+            said = f"Its draft ran as written: {note}." if note else ""
+            _set(job, QUEUED, prompt=prompt, refine=False, status="",
+                 note=_joined_note(job, said))
+            written += 1
+            job = None
+            _wake()
+    except Exception:
+        logger.warning("Model Chain: Conversation+'s prompts written ahead stumbled", exc_info=True)
+    finally:
+        with _lock:
+            if job is not None and job["state"] == WRITING:
+                # Left half done: its lane writes it.
+                job["state"] = QUEUED
+                job["status"] = ""
+                job.pop(AHEAD, None)
+                _touch(job)
+                _save_locked()
+            if _ahead.get(root) is threading.current_thread():
+                _ahead.pop(root, None)
+            _lanes.notify_all()
+        if written:
+            logger.info("Model Chain: Conversation+ wrote %d call prompt(s) of a reply ahead "
+                        "of their lane", written)
+
+
+def drop_early(job_ids, why: str) -> None:
+    """Stop calls started as their reply was written that the saved reply does not keep:
+    it was not saved, or it reads otherwise. Their pictures, if any, are no reply's. Never
+    raises."""
+    for job_id in job_ids or ():
+        try:
+            cancel(job_id)
+        except Refused:
+            continue
+        except Exception:
+            logger.debug("Model Chain: an early call could not be stopped", exc_info=True)
+        with _lock:
+            job = _jobs.get(job_id)
+            if job is not None:
+                job["written"] = True
+                _save_locked()
+    if job_ids:
+        logger.info("Model Chain: Conversation+: %d call(s) started as the reply was written "
+                    "were stopped: %s", len(job_ids), why)
 
 
 # ------------------------------------------------------------- what a page does --
@@ -1100,6 +1330,9 @@ def _ensure_threads() -> None:
         for job in list(_jobs.values()):
             if job.get("pass_wait") and job["state"] == QUEUED:
                 _ensure_roller_locked(job)
+            elif job.get(AHEAD) and job.get("refine") and job["state"] == QUEUED:
+                # A reply's refine passes are written ahead of their lane too (2026-12-20).
+                _ensure_ahead_locked(job)
 
 
 def _lane(lane: str) -> None:
@@ -2122,7 +2355,7 @@ def _reroll(job: dict, record: dict, token, stop=None) -> str:
     try:
         if prefill is not None:
             request = ops.plus_request(key, None, REFINE_TOKENS, upto=mc_plus.digest(text), prefill=prefill,
-                                       draws=drawn or None)
+                                       draws=drawn or None, calling=[job.get("macro") or ""])
         else:
             request = ops.plus_request(key, mc_plus.refine_instruction(record, draft,
                                                                        layout=layout_for(job, record)),
@@ -2411,7 +2644,8 @@ def _reroll_pass(jobs: list) -> dict:
     tokens = min(PASS_TOKENS_EACH * max(len(jobs), 1), PASS_TOKENS_MOST)
     try:
         request = ops.plus_request(key, None, tokens, upto=mc_plus.digest(text), prefill=prefill,
-                                   draws=drawn or None)
+                                   draws=drawn or None,
+                                   calling=[call["name"] for call in calls[low - 1:high]])
     except Exception:
         logger.debug("Model Chain: a pass of rerolls could not build its request", exc_info=True)
         return {}

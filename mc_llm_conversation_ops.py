@@ -296,6 +296,9 @@ class Operation:
     finish: str = ""
     """Why the reply ended, as llama-server said (``"stop"``, ``"length"``), or ``""``:
     a Conversation+ call its length limit cut off is never run (:func:`_plus_calls`)."""
+    early: object = None
+    """The Conversation+ calls started as the reply was written (:class:`_EarlyCalls`),
+    or None."""
 
     def describe(self) -> dict:
         return {"operation_id": self.operation_id, "phase": self.phase,
@@ -2043,7 +2046,7 @@ def _plus_plan(key: Key, history, target_kind: str) -> dict:
 
 
 def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", prefill=None,
-                 draws=None):
+                 draws=None, calling=()):
     """The thread as it stands, and one more message of yours: what Conversation+'s
     refine pass asks (:mod:`mc_plus_jobs`) -- the final prompt for a macro the model
     chose, written with its guide. ``None`` for a thread with nothing in it.
@@ -2065,7 +2068,12 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
     message's wildcards are read with instead of those it drew (:func:`_sent`), which
     a re-rolled prompt draws again. ``instruction`` may be a message's parts, pictures
     and words, instead of words alone: the notes of what a reply's macros made
-    (:mod:`mc_plus_made_notes`)."""
+    (:mod:`mc_plus_made_notes`).
+
+    With ``prefill`` the request carries the guides the reply was written with
+    (2026-12-20): those of the macros the message named, after it, and each chosen
+    macro's before its first call in the reply's words (:func:`mc_plus.guided_prefill`;
+    ``calling``: the macros of the calls written again)."""
     from prompt_master.chat.characters import DEFAULT_TEMPERATURE, DEFAULT_TOP_P
     from prompt_master.chat.prompt import build, needs_vision
     from prompt_master.core.models import draw_seed
@@ -2101,7 +2109,9 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
     wire = _with_thinking(wire, reasoning)
     if prefill is not None:
         # The model's own words up to the call: it writes on from there, as it did,
-        # without thinking first -- it is in the middle of its answer.
+        # without thinking first -- it is in the middle of its answer. With the guides
+        # it wrote them with: the message's, and each chosen macro's.
+        wire, prefill = _with_reply_guides(key, history, wire, prefill, calling)
         wire.append({"role": "assistant", "content": str(prefill)})
         thinking = {}
     elif isinstance(instruction, (list, tuple)):
@@ -2117,6 +2127,28 @@ def plus_request(key: Key, instruction, max_tokens: int, *, upto: str = "", pref
         top_p=_fraction(chosen.get("top_p"), DEFAULT_TOP_P),
         sampling=_sampling_of(chosen, {}, state), thinking=thinking,
         conversation=service.conversation_name(key), prefilled=True)
+
+
+def _with_reply_guides(key: Key, history, wire: list, prefill, calling=()) -> tuple:
+    """``(wire, prefill)`` for a re-roll that goes on from a reply's words: the guides of
+    the macros its message named after the message, as its request had them
+    (:func:`mc_plus.decide`), and each macro it chose's guide in its words
+    (:func:`mc_plus.guided_prefill`). As they were when nothing can be read. Never
+    raises."""
+    try:
+        import mc_plus
+
+        plus = mc_plus.decide(key, list(history), "")
+        if not plus.get("plus"):
+            return wire, prefill
+        if plus.get("guides"):
+            wire = mc_plus.with_guides(wire, plus["guides"])
+        prefill = mc_plus.guided_prefill(key, prefill, named=plus.get("named") or (),
+                                         history=list(history), bbox=bool(plus.get("bbox")),
+                                         calling=calling)
+    except Exception:
+        logger.debug("Model Chain: a re-roll's guides could not be read", exc_info=True)
+    return wire, prefill
 
 
 def _cut_at(history, digest: str) -> list:
@@ -2967,6 +2999,9 @@ after that is taken out of the reply and answered by nothing."""
 LOOKING_UP_TEXT = "Reading its notes of {word}…"
 """The status while a reply's lookup of a picture's notes is put on its wire."""
 
+CHOSEN_GUIDE_TEXT = "Reading how to prompt the macro it chose…"
+"""The status while a chosen macro's guide is put on a reply's wire (:func:`_with_lookups`)."""
+
 
 def _reply_events(operation: Operation, plan: dict):
     """The reply's events: ``mc_llm_sessions.conversation``'s, and in a Conversation+
@@ -3021,6 +3056,171 @@ def _continued(base, text: str, written: int):
                                max_tokens=max(512, int(base.max_tokens) - written // 3))
 
 
+class _EarlyCalls:
+    """The calls of a Conversation+ reply started as the reply is written.
+
+    2026-12-20, from the user's last reply of four pictures: each waited for the whole
+    reply, then for a pass of the model before it, 20 s between pictures ("Build it").
+    Each call the reply finishes -- closed, in order -- is made into its job at once and
+    the Forge lane takes it while the model writes the next (:func:`mc_plus_jobs.start_early`),
+    but only where the two do not share a card: the language model on another card than
+    Forge's, on the Intel GPU or the processor (:func:`mc_llm_sessions.apart_from_images`).
+    The first call that cannot start so -- a WanGP macro, one waiting for Run under Ask
+    first, one whose prompt is still to be written, one that takes an earlier call's
+    picture -- ends it for the reply: the rest are made when it is saved, as before. With
+    a deep look before the reply, a tool call in it, or an opening that holds a call,
+    nothing starts early.
+
+    The saved reply keeps the started jobs whose calls it reads the same, by their ids
+    (:meth:`adopt`); any other is stopped (:meth:`drop`), as is every one of a reply that
+    is not saved."""
+
+    def __init__(self, operation: Operation, plan: dict):
+        self.operation = operation
+        self.plan = plan
+        self.on = None
+        """Decided at the reply's first finished call (:meth:`_allowed`)."""
+        self.started = []
+        """``(job_id, signature)`` of each call started, in the reply's order."""
+        self.halted = False
+        self.context = None
+        self.extra = None
+        self.each = ()
+        self.length = 0
+        self.read = ""
+        """The reply up to its last finished call when it was last read."""
+        operation.early = self
+
+    def _allowed(self) -> bool:
+        import mc_llm_sessions as sessions
+
+        plus = self.plan.get("plus") or {}
+        if not plus.get("plus"):
+            return False
+        if getattr(self.operation, "deep_vision", None) is not None:
+            return False
+        if "<macro" in str(getattr(self.operation, "opening", "") or "").lower():
+            return False
+        return sessions.apart_from_images()
+
+    def saw(self, text) -> None:
+        """Start each call ``text`` -- the reply so far, without its lookups -- has
+        finished since the last time, while each can start. Never raises."""
+        try:
+            self._saw(str(text or ""))
+        except Exception:
+            self.halted = True
+            logger.debug("Model Chain: a call could not be started as its reply was written",
+                         exc_info=True)
+
+    def _saw(self, text: str) -> None:
+        import mc_plus
+
+        if self.halted or self.on is False:
+            return
+        fresh = text[max(self.length - 1, 0):]
+        self.length = len(text)
+        # A call ends in ">": a chunk without one finished none.
+        if ">" not in fresh:
+            return
+        found = mc_plus.calls(text)
+        finished = 0
+        for call in found:
+            if call["form"] == "open":
+                break
+            finished += 1
+        if not finished:
+            return
+        if self.on is None:
+            self.on = self._allowed()
+            if not self.on:
+                return
+            self.extra = _object_macros(self.operation.key)
+            self.each = _one_each(self.plan.get("plus") or {})
+        if "<tool_call" in text.lower():
+            # Written as a call where it stands when the reply is saved (mc_plus.settle):
+            # the calls after it would no longer be where they were read.
+            self.halted = True
+            return
+        upto = text[:found[finished - 1]["span"][1]]
+        if upto == self.read:
+            return
+        self.read = upto
+        # Each read as the saved reply will read it: written as asked, its settings kept
+        # or refused by its macro, a call of several pictures one call each where the
+        # message asks it (_one_each).
+        _, settled, _ = mc_plus.settle(upto, extra=self.extra, each=self.each)
+        for index, call in enumerate(settled):
+            signature = _call_signature(call)
+            if index < len(self.started):
+                if self.started[index][1] == signature:
+                    continue
+                # Written again otherwise (the reply was written again from a point).
+                self.drop(index, "the reply wrote its call again otherwise")
+            if not self._start(index, call, signature):
+                self.halted = True
+                return
+
+    def _start(self, index: int, call: dict, signature: tuple) -> bool:
+        import mc_plus_jobs
+
+        if self.context is None:
+            self.context = _jobs_context(self.operation, self.plan)
+        context = {name: value for name, value in self.context.items() if name != "runs"}
+        job_id = mc_plus_jobs.new_id()
+        ids = [started for started, _ in self.started] + [job_id]
+        if not mc_plus_jobs.start_early(self.operation.key, call, job_id, index + 1, ids, **context):
+            return False
+        self.started.append((job_id, signature))
+        return True
+
+    def adopt(self, calls: list, ids: list) -> list:
+        """``ids``, the saved reply's calls' ids, with each started call's own where the
+        reply reads that call the same, in order; the others started are stopped."""
+        ids = list(ids)
+        kept = 0
+        for index, (job_id, signature) in enumerate(self.started):
+            if index >= len(calls) or _call_signature(calls[index]) != signature:
+                break
+            ids[index] = job_id
+            kept += 1
+        self.drop(kept, "the saved reply reads its calls otherwise")
+        if kept:
+            logger.info("Model Chain: Conversation+: %d of the reply's %d call(s) were started "
+                        "as it was written", kept, len(calls))
+        return ids
+
+    def drop(self, at: int = 0, why: str = "the reply was not saved") -> None:
+        """Stop the calls started from the ``at``-th on. Never raises."""
+        dropped = [job_id for job_id, _ in self.started[at:]]
+        del self.started[at:]
+        if not dropped:
+            return
+        try:
+            import mc_plus_jobs
+
+            mc_plus_jobs.drop_early(dropped, why)
+        except Exception:
+            logger.debug("Model Chain: calls started early could not be stopped", exc_info=True)
+
+
+def _call_signature(call: dict) -> tuple:
+    """What a reply's call runs, as :func:`mc_plus.settle` keeps it: the same for a call
+    started as the reply was written and the call the saved reply reads, or another."""
+    def pairs(values):
+        return tuple(sorted((str(name), str(value)) for name, value in (values or {}).items()))
+
+    return (str(call.get("name") or ""), str(call.get("prompt") or "").strip(),
+            pairs(call.get("inputs")), bool(call.get("fixed")), pairs(call.get("settings")),
+            pairs(call.get("refused")))
+
+
+def _drop_early(operation: Operation, why: str) -> None:
+    early = getattr(operation, "early", None)
+    if early is not None:
+        early.drop(0, why)
+
+
 def _with_lookups(operation: Operation, plan: dict):
     """A Conversation+ reply's events, with each ``<notes of="@image.N"/>`` it writes
     answered (2026-12-19: "notes before that need to be pulled in by reference"): the
@@ -3029,73 +3229,146 @@ def _with_lookups(operation: Operation, plan: dict):
     :data:`MAX_LOOKUPS` times. The page is given the reply without its lookups, the start
     of one held back until it is one or is not (:func:`mc_llm_picture_notes.shown_so_far`),
     so what the reply shows, speaks and keeps never has them; the notes are on the wire
-    alone. Every other event goes on as it came."""
+    alone. Every other event goes on as it came.
+
+    A call of a macro the reply chose, whose guide no message brought, is stopped the same
+    way the moment its name is written (2026-12-20: "If the model chooses the macro, i want
+    it to use the how to prompt from that macro as well"): its guide goes on the wire just
+    before the call (:func:`mc_plus.chosen_guide`), and the model finishes the call from
+    there, once a macro, at most :data:`mc_plus.CHOSEN_GUIDES_MOST` macros. The page is
+    given a call's start once its name is known (:func:`mc_plus.opening_held`).
+
+    Each call the reply finishes is offered to :class:`_EarlyCalls` as it is written, which
+    starts its picture before the reply ends where it may."""
     import mc_llm_picture_notes as notes
     import mc_llm_sessions as sessions
+    import mc_plus
 
     base = operation.request
     history = list(plan.get("history") or [])
     character = operation.key.character
+    plus = plan.get("plus") or {}
+    guided = {str(name).lower() for name in plus.get("named") or ()}
+    """Macros whose guide is on the wire: those the message brought, and those given."""
+    bbox = bool(plus.get("bbox"))
+    early = _EarlyCalls(operation, plan)
     request = base
     done_raw = ""
     """What the model wrote before this part, its lookups included."""
     done_wire = ""
-    """The same with the notes each lookup put after it: the next part's prefill."""
+    """The same with the notes each lookup put after it, and the guide put before each
+    chosen call: the next part's prefill."""
     shown = ""
     looked = 0
+    given = 0
     resumed = False
+
+    def page_text(text):
+        return mc_plus.opening_held(notes.shown_so_far(text))
+
+    def next_opening(part, after):
+        """The first call opened in ``part`` from ``after`` on whose macro has no guide
+        on the wire yet, with its guide: ``(match, guide, name)``, or None. A name that
+        is no macro, or one with a fixed prompt, is not asked about again."""
+        if given >= mc_plus.CHOSEN_GUIDES_MOST:
+            return None
+        for match in mc_plus.OPENING.finditer(part, after):
+            name = mc_plus.opening_name(match).lstrip("@").lower()
+            if not name or name in guided:
+                continue
+            try:
+                guide = mc_plus.chosen_guide(operation.key, name, history, bbox=bbox)
+            except Exception:
+                logger.debug("Model Chain: a chosen macro's guide could not be read",
+                             exc_info=True)
+                guide = ""
+            if guide:
+                return match, guide, name
+            guided.add(name)
+        return None
+
     while True:
         link = _Linked(operation.cancel)
         part = ""
+        scanned = 0
         found = None
+        opened = None
         ended = None
         # Read to its end, never left: the stream holds the card until it ends
         # (``mc_llm_sessions._Gpu``), and the next part asks for it.
         stream = sessions.conversation(request, link.token)
         try:
             for event in stream:
-                if ended is not None or event.kind == sessions.THINKING and found is not None:
+                stopped = found is not None or opened is not None
+                if ended is not None or event.kind == sessions.THINKING and stopped:
                     continue
                 if event.kind == sessions.RESTART:
                     # The part is written again from its start, and the page's text from
                     # the reply's opening (_execute): what came before it is given again.
-                    part, found = "", None
+                    # A call started early that is written otherwise this time is stopped
+                    # as the new one is read (_EarlyCalls.saw), or when the reply is saved.
+                    part, found, opened, scanned = "", None, None, 0
                     yield event
-                    shown = notes.shown_so_far(done_raw)
+                    shown = page_text(done_raw)
                     if shown:
                         yield sessions.Event(sessions.CHUNK, shown)
                     continue
                 if event.kind == sessions.CHUNK:
-                    if found is not None:
+                    if stopped:
                         continue
                     if resumed:
-                        # The part after a lookup: its status was the lookup's.
+                        # The part after a lookup or a guide: its status was theirs.
                         resumed = False
                         _advance(operation, GENERATING)
                     part += event.text
                     match = notes.LOOKUP.search(part) if looked < MAX_LOOKUPS else None
-                    if match is not None:
+                    chosen = next_opening(part, scanned)
+                    # Up to where a call's name could still be cut short: the rest is
+                    # read again with the next chunk.
+                    scanned = max(scanned, len(mc_plus.opening_held(part)))
+                    if chosen is not None and (match is None or chosen[0].start() < match.start()):
+                        # What came after the call's name was written without its guide.
+                        opened = chosen
+                        part = part[:chosen[0].end()]
+                        link.token.cancel()
+                    elif match is not None:
                         # What came after the tag was written without its notes.
                         part = part[:match.end()]
                         found = match.group(1)
                         link.token.cancel()
-                    now = notes.shown_so_far(done_raw + part)
+                    now = page_text(done_raw + part)
                     if now.startswith(shown) and len(now) > len(shown):
                         yield sessions.Event(sessions.CHUNK, now[len(shown):])
                         shown = now
+                    early.saw(notes.without_lookups(done_raw + part))
                     continue
                 if event.kind in (sessions.DONE, sessions.CANCELLED, sessions.FAILED):
                     ended = event
                     continue
-                if found is None:
+                if not stopped:
                     yield event
         finally:
             close = getattr(stream, "close", None)
             if callable(close):
                 close()
             link.close()
-        if found is not None and not operation.cancel.is_set() \
-                and (ended is None or ended.kind != sessions.FAILED):
+        going_on = not operation.cancel.is_set() and (ended is None or ended.kind != sessions.FAILED)
+        if opened is not None and going_on:
+            given += 1
+            match, guide, name = opened
+            guided.add(name)
+            _advance(operation, GENERATING, status=CHOSEN_GUIDE_TEXT)
+            logger.info("Model Chain: LLM conversation — the reply chose @%s; its guide went "
+                        "on its wire before the call (%d this reply)",
+                        mc_plus.logged(mc_plus.opening_name(match)), given)
+            before, call = part[:match.start()], part[match.start():]
+            done_raw += part
+            done_wire += before + ("\n" if before and not before.endswith("\n") else "") \
+                + guide + "\n\n" + call
+            request = _continued(base, done_wire, len(done_raw))
+            resumed = True
+            continue
+        if found is not None and going_on:
             looked += 1
             _advance(operation, GENERATING, status=LOOKING_UP_TEXT.format(word=found))
             try:
@@ -3118,9 +3391,9 @@ def _with_lookups(operation: Operation, plan: dict):
         if ended is None:
             return
         if ended.kind == sessions.DONE:
-            # After a lookup the reply is the parts the page was given, not the last
-            # part's own text (_execute reads ``streamed`` for an empty one).
-            text = "" if looked else notes.without_lookups(ended.text)
+            # After a lookup or a guide the reply is the parts the page was given, not
+            # the last part's own text (_execute reads ``streamed`` for an empty one).
+            text = "" if looked or given else notes.without_lookups(ended.text)
             yield sessions.Event(sessions.DONE, text, data=ended.data)
             return
         yield ended
@@ -3274,6 +3547,7 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
         # Nothing was generated. Nothing is written: the provisional reply was
         # never in the file, so "remove the provisional assistant and restore
         # the prior selected version" is simply the absence of a write.
+        _drop_early(operation, "the reply was not saved")
         _release(operation)
         _advance(operation, outcome, error=error)
         _remember(operation, whole, outcome)
@@ -3289,6 +3563,7 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
     try:
         revision = _commit(operation, plan, whole)
     except store_module.StaleRevision as refusal:
+        _drop_early(operation, "the reply was not saved")
         _keep(operation, whole, "result_conflict")
         _release(operation)
         operation.recovery = "result_conflict"
@@ -3299,6 +3574,7 @@ def _finish(operation: Operation, plan: dict, streamed: str, outcome: str,
         _remember(operation, whole, outcome)
         return
     except store_module.StoreRefusal as refusal:
+        _drop_early(operation, "the reply was not saved")
         _keep(operation, whole, "save_failed")
         _release(operation)
         operation.recovery = "save_failed"
@@ -4321,6 +4597,10 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
                     said.append(checked)
         plan["plus_calls"] = found
         plan["plus_ids"] = [mc_plus_jobs.new_id() for _ in found]
+        early = getattr(operation, "early", None)
+        if early is not None:
+            # Calls started as the reply was written keep their jobs (_EarlyCalls).
+            plan["plus_ids"] = early.adopt(found, plan["plus_ids"])
         # The bar's Count, a run each with the prompt re-rolled after the first: kept with
         # the reply as its calls' own ids are (2026-12-11: "Count re-rolls the prompt").
         plan["plus_runs"] = mc_plus_jobs.count_runs(operation.key, found, plan["plus_ids"])
@@ -4329,6 +4609,8 @@ def _plus_calls(operation: Operation, plan: dict, whole: str, outcome: str = COM
     except Exception:
         logger.warning("Model Chain: a Conversation+ reply's calls could not be read",
                        exc_info=True)
+        _drop_early(operation, "the reply's calls could not be read")
+        plan["plus_calls"], plan["plus_ids"], plan["plus_runs"] = [], [], {}
         return whole
 
 
@@ -4548,31 +4830,37 @@ def _plus_jobs(operation: Operation, plan: dict) -> None:
     if not plan.get("plus_ids"):
         return
     try:
-        import mc_plus
         import mc_plus_jobs
 
-        settings = mc_plus.state(operation.key)
-        given = ""
-        yours = _your_pictures(operation.key, plan.get("history"))
-        for message in reversed(list(plan.get("history") or [])):
-            if getattr(message, "role", "") == "user" and getattr(message, "image_path", ""):
-                record = message.image_path
-                # A video is not a picture a macro can be given (mc_llm_media).
-                if not mc_plus._is_video_record(record):
-                    given = "@image.%d" % mc_plus.number_pictures(operation.key, [record])[record]
-                break
         mc_plus_jobs.create(operation.key, plan["plus_calls"], plan["plus_ids"],
-                            named=(plan.get("plus") or {}).get("named") or (),
-                            ask_first=settings["ask_first"], given=given,
-                            pictures=yours,
-                            offered=((plan.get("plus") or {}).get("refer") or {}).get("default"),
-                            runs=plan.get("plus_runs") or {},
-                            wildcards=(plan.get("plus") or {}).get("wildcards") or [],
-                            bbox=bool((plan.get("plus") or {}).get("bbox")),
-                            loras=_thread_loras(operation.key, plan.get("history")))
+                            runs=plan.get("plus_runs") or {}, **_jobs_context(operation, plan))
     except Exception:
         logger.warning("Model Chain: a Conversation+ reply's jobs could not be made",
                        exc_info=True)
+        # Those started as it was written are no saved reply's now.
+        _drop_early(operation, "the reply's jobs could not be made")
+
+
+def _jobs_context(operation: Operation, plan: dict) -> dict:
+    """What every job of a Conversation+ reply is made with (:func:`mc_plus_jobs.create`,
+    :func:`mc_plus_jobs.start_early`), from the reply's plan."""
+    import mc_plus
+
+    plus = plan.get("plus") or {}
+    given = ""
+    for message in reversed(list(plan.get("history") or [])):
+        if getattr(message, "role", "") == "user" and getattr(message, "image_path", ""):
+            record = message.image_path
+            # A video is not a picture a macro can be given (mc_llm_media).
+            if not mc_plus._is_video_record(record):
+                given = "@image.%d" % mc_plus.number_pictures(operation.key, [record])[record]
+            break
+    return {"named": plus.get("named") or (),
+            "ask_first": mc_plus.state(operation.key)["ask_first"], "given": given,
+            "pictures": _your_pictures(operation.key, plan.get("history")),
+            "offered": (plus.get("refer") or {}).get("default"),
+            "wildcards": plus.get("wildcards") or [], "bbox": bool(plus.get("bbox")),
+            "loras": _thread_loras(operation.key, plan.get("history"))}
 
 
 def _thread_loras(key: Key, history) -> dict:
