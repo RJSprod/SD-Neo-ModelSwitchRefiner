@@ -470,10 +470,21 @@ BOXES = ("A box is four whole numbers from 0 to 1000: left and right across the 
          "boxes only say where.")
 
 NOTE = ("[Layouts]\n"
-        "BBox is on: a macro marked layout is called with a layout as its prompt instead of "
-        "plain words, one line of JSON between its tags:\n"
+        "BBox is on: every call of a macro marked layout -- one the user names or one you "
+        "choose -- has a layout as its prompt, never plain words: one line of JSON between "
+        "its tags, written in your reply:\n"
         f'<macro name="NAME">{SHAPE}</macro>\n' + BOXES)
-"""What the model is told while its thread's BBox is on (:func:`mc_plus.plus_note`)."""
+"""What the model is told while its thread's BBox is on (:func:`mc_plus.plus_note`).
+
+"Marked layout" is the macro's entry in the list, ``; layout``: its model reads a layout
+(:data:`LAYOUT_KINDS`), which nothing the user saved in the macro says. Since 2026-12-20
+the reply writes the layout whoever chose the macro ("When BBOX is turned, thats when the
+model should be instructed to build BBOX prompts"); a call left as words is the
+exception, written as a layout ahead of its run (``mc_plus_jobs._write_ahead``)."""
+
+LAYOUT_REMINDER = "BBox is on: this call's prompt is a layout, one line of JSON as [Layouts] shows."
+"""What follows a chosen macro's guide on the reply's wire when its model reads a layout
+and the thread's BBox is on (``mc_llm_conversation_ops._with_lookups``)."""
 
 REFINE = f"Write it as a layout, one line of JSON: {SHAPE}\n{BOXES}\nReply with the JSON alone."
 """What the refine pass asks for a macro that takes a layout, after its guide."""

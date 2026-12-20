@@ -5758,7 +5758,10 @@ by the Clipboard. Mini Paint NEO calls this extension's `window.mcPlus.attach`
 
 **BBox** (2026-12-11). The bar's **BBox**, after Ask first, is the thread's, off until
 you turn it on. While it is on, a Krea 2 or MOSS-Image macro is called with a layout as
-its prompt -- one line of JSON, the same for both models: the whole picture described,
+its prompt, written in the reply itself whether you named the macro or the model chose
+it (2026-12-20: "When BBOX is turned, thats when the model should be instructed to build
+BBOX prompts"); which macros take one comes from their model, never from anything a
+macro's snapshot saved. The layout is one line of JSON, the same for both models: the whole picture described,
 what is behind, and a box for each person, thing or text that matters, four whole
 numbers from 0 to 1000 across and down the picture, at most twenty-four. **Every person
 must have a box for their head, their body and each arm and leg that is in the picture**
@@ -5946,12 +5949,34 @@ list of your macros by kind, and how to call one. When nothing fits, the model
 says so and suggests Snapshot as macro; it never makes up a macro, and it asks
 for a picture a macro needs. A macro's **guide** (how its model wants to be
 prompted) is never in the system prompt, so editing a guide never breaks the
-cache. The guide goes with a message that names the macro or pins it. A call
-the reply wrote with words of its own runs those words as written, whichever
-macro it named, so the calls of one reply run back to back with no pass of the
-model between them (2026-12-14). The guide reaches the model in a second, short
-question only for a call with no words of its own, one the check chose, or
-plain words where the thread's BBox wants a layout.
+cache. The guide goes with a message that names the macro or pins it. A macro
+the model chooses itself gets its guide the moment the reply writes
+`<macro name="NAME"`: the reply stops there, the guide goes on its wire just
+before the call, and the reply goes on and finishes the call written that way
+(2026-12-20: "If the model chooses the macro, i want it to use the how to
+prompt from that macro as well"), once a macro a reply, at most eight macros;
+the status line says *Reading how to prompt the macro it chose…* for that
+moment, and the page and the thread never see the guide. A call the reply wrote
+with words of its own runs those words as written, whichever macro it named, so
+the calls of one reply run back to back with no pass of the model between them
+(2026-12-14). The guide reaches the model in a second, short question only for
+a call with no words of its own, one the check chose, or plain words where the
+thread's BBox wants a layout -- and that question is written **ahead of its
+lane**, while the calls before it draw, not just before its own picture. A
+re-roll that goes on from the reply's words reads the guides the reply was
+written with: the message's after the message, and each chosen macro's before
+its first call.
+
+**Pictures start as their calls are written** (2026-12-20). When the language
+model runs where Forge's image model does not -- another card, the Intel GPU or
+the processor -- each Forge call the reply finishes starts drawing while the
+model writes the next. A call that cannot start so ends it for that reply: a
+WanGP call (WanGP shares the language model's card and can stop it), one
+waiting for Run under Ask first, one whose prompt is still to be written, or
+one that takes an earlier call's picture; it and the calls after it start when
+the reply is saved, as before. The saved reply keeps each started call that it
+reads the same; one it reads otherwise, and every one of a reply that is not
+saved, is stopped. On one card with the image model nothing changes.
 
 **Five ways, all at once:**
 - name a macro with `@`, and it runs -- with your words as its draft if the
