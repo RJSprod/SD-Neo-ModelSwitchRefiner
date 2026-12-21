@@ -342,6 +342,27 @@ def test_full_screen_attaches_with_a_hold_too_and_says_so(room):
 
 
 
+def test_a_right_click_in_full_screen_attaches_nothing_and_shows_no_menu(room):
+    """2026-12-21: "remove the ability to add as attachment from full screen gallery via
+    right click mouse. This gesture collides with two finger drag to scroll, when remote!"
+    The browser's menu stays away, nothing is attached, and a press held still still is."""
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    full_screen(room)
+    at = view_centre(room)
+    room.mouse.click(at["x"], at["y"], button="right")
+    settle(room, 300)
+    prevented = room.evaluate(f"""(at) => {{ const event = new MouseEvent('contextmenu', {{bubbles: true,
+        cancelable: true, composed: true, button: 2, clientX: at.x, clientY: at.y}});
+        {VIEWER_ROOT}.querySelector('.tap').dispatchEvent(event); return event.defaultPrevented; }}""", at)
+    settle(room, 300)
+    assert prevented is True
+    assert room.evaluate("marked()") == [] and room.evaluate("attachedNow()") is None
+    assert ring_of(room)["ring"] is None
+    assert room.evaluate("!!forgeAssistant.plus.viewing() && !forgeAssistant.plus.viewing().closed") is True
+    hold(room, None, at=at)
+    assert room.evaluate("marked()") == ["image.1"]
+
+
 # The ring of a picture attached in full screen (docs/28 §92.3; 2026-12-21: "If it's going
 # to show up, it needs to go away on its own, or only show up when I perform an action that
 # attaches that image"): only as it is attached, around the picture, gone by itself.

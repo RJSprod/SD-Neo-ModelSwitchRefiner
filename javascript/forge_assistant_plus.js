@@ -252,6 +252,30 @@
     const PINCH_PER_PX = 0.01;
     const WHEEL_LINE_PX = 16;
     const WHEEL_PAGE_PX = 800;
+    // The wheel's turns that come with no gap over ZOOM_GESTURE_MS are one gesture, which
+    // zooms around the point it began at, wherever the pointer drifts while it goes on -- a
+    // remote desktop moves it with the two fingers that scroll -- and holds where it is
+    // left. A turn the other way under ZOOM_TURN_PX within a gesture, fingers settling or
+    // lifting, is no turn back. A tap within ZOOM_QUIET_MS of the wheel presses no zone,
+    // and a press the wheel turned during is no tap, swipe, drag or hold (2026-12-21: "It
+    // should simply zoom into the area of the screen I'm scrolling. When release it should
+    // stay there. Right now it jumps and resets alot ... on touch screen remote desktop,
+    // scrolling is two fingers on the screen dragging").
+    const ZOOM_GESTURE_MS = 250;
+    const ZOOM_TURN_PX = 40;
+    const ZOOM_QUIET_MS = 600;
+    // Zoomed in, a drag let go of while moving glides on and slows (2026-12-21: "some
+    // momentum so I can flick drag the full screen image when zoomed in"): at the speed of
+    // the drag's last PAN_SAMPLE_MS, PAN_MOST_SPEED at most -- none when it was held still
+    // PAN_STALE_MS before it was let go, or went slower than PAN_FLICK_SPEED pixels a
+    // millisecond -- losing PAN_FRICTION of it a millisecond, until under PAN_STOP_SPEED,
+    // and at an edge that way: about a second from a fast flick.
+    const PAN_SAMPLE_MS = 100;
+    const PAN_STALE_MS = 80;
+    const PAN_FLICK_SPEED = 0.15;
+    const PAN_FRICTION = 0.004;
+    const PAN_STOP_SPEED = 0.05;
+    const PAN_MOST_SPEED = 5;
     // A picture or video attached to your next message from the full-screen view is ringed
     // for a moment around what it shows, and the ring goes by itself (2026-12-21: "If it's
     // going to show up, it needs to go away on its own, or only show up when I perform an
@@ -579,8 +603,13 @@
      *  menu, the browser's own menu never shown. Once a press: the context menu a
      *  touch screen sends for the same long press, and the click a mouse's release
      *  makes after it, are that press's. A press that moves first is a swipe or a
-     *  scroll, and one on a button, a field or a link is the control's. */
-    function pressHolds(node, hold) {
+     *  scroll, and one on a button, a field or a link is the control's. With
+     *  `menu: false` a context menu -- a mouse's right button, or what a remote sends
+     *  for two fingers -- is no hold: the browser's menu is still never shown, and a
+     *  press held still is the only way (2026-12-21, full screen: "This gesture
+     *  collides with two finger drag to scroll, when remote!"). */
+    function pressHolds(node, hold, options) {
+        const byMenu = !(options && options.menu === false);
         if (!node || typeof hold !== "function" || holdsWired.has(node)) return;
         holdsWired.add(node);
         let down = null;
@@ -620,10 +649,14 @@
             if (down && event.pointerId === down.id) stop();
         });
         node.addEventListener("pointercancel", stop);
+        // Nor is it a hold.
+        node.addEventListener("wheel", stop, {passive: true});
         node.addEventListener("contextmenu", (event) => {
             if (ownedPress(event)) return;
             event.preventDefault();
             event.stopPropagation();
+            // A touch screen's long press goes on to its own timer.
+            if (!byMenu) return;
             if (Date.now() - firedAt < HOLD_TAIL_MS) return;
             if (down && down.timer) {
                 window.clearTimeout(down.timer);
@@ -702,6 +735,10 @@
         node.addEventListener("pointercancel", () => {
             if (tapDown && tapDown.node === node) tapDown = null;
         });
+        // A press the wheel turned under -- a remote's two fingers scrolling -- is no tap.
+        node.addEventListener("wheel", () => {
+            if (tapDown && tapDown.node === node) tapDown = null;
+        }, {passive: true});
         node.addEventListener("pointerup", (event) => {
             const key = keyOf();
             const was = tapDown;
@@ -743,7 +780,7 @@
             event.preventDefault();
             event.stopPropagation();
         });
-        if (typeof handlers.hold === "function") pressHolds(node, handlers.hold);
+        if (typeof handlers.hold === "function") pressHolds(node, handlers.hold, {menu: handlers.menu});
     }
 
     // What a hold on a picture or video does, by the element that shows it -- a card's,
@@ -1754,6 +1791,12 @@
         // How far the wheel has zoomed what it shows, and where to: `scale` times its own
         // size, moved `x` and `y` pixels from the stage's corner (`zoomTo`).
         this.zoom = {scale: 1, x: 0, y: 0};
+        // The wheel's gesture going on (`wheelZoom`), when the wheel last turned, how many
+        // times it has (a press counts them as it goes down), and a glide's frame (`flick`).
+        this.wheeling = null;
+        this.wheeledAt = 0;
+        this.wheels = 0;
+        this.glide = 0;
     }
 
     Viewer.prototype.on = function (target, type, handler, options) {
@@ -1925,6 +1968,8 @@
         // Each one shows whole, at its own size, whatever the one before was zoomed to, and
         // with no ring: one that is attached already shows as any other.
         this.unring();
+        this.stopGlide();
+        this.wheeling = null;
         this.zoom = {scale: 1, x: 0, y: 0};
         nodes.viewer.removeAttribute("data-zoomed");
         nodes.viewer.setAttribute("data-kind", video ? "video" : "image");
@@ -2036,11 +2081,15 @@
         // A double tap leaves, over a picture as over a video (2026-12-21: "add back the
         // double tap to exit full screen gallery, we can keep the gallery buttons by making
         // them delayed, wait for pause"): a tap is its zone's (`zoneTap`) -- or pauses or
-        // plays a video -- once DOUBLE_TAP_MS have gone by with no second tap. A hold
-        // attaches what either shows to your next message, as on its card. A press that
-        // moves is a swipe or nothing, never a tap, so a swipe presses no zone.
+        // plays a video -- once DOUBLE_TAP_MS have gone by with no second tap. A press held
+        // still attaches what either shows to your next message; a right click does nothing
+        // here (`menu: false`), since a remote sends one for a two-finger scroll. A press
+        // that moves is a swipe or nothing, never a tap, so a swipe presses no zone.
         onTaps(nodes.tap, {single: (event) => this.tapped(event),
-                           double: () => this.close(), hold: () => this.attach()});
+                           double: () => {
+                               if (!this.justWheeled(0)) this.close();
+                           },
+                           hold: () => this.attach(), menu: false});
         this.on(win, "resize", () => {
             if (!this.video) this.layoutZones();
             this.placeZoom();
@@ -2069,6 +2118,9 @@
      *  pause. */
     Viewer.prototype.tapped = function (event) {
         if (this.closed) return;
+        // One that came with the wheel -- a remote's fingers landing or lifting as they
+        // scroll -- is none: it would move to another, or leave, under the zoom.
+        if (this.justWheeled(DOUBLE_TAP_MS)) return;
         if (!this.video) {
             this.zoneTap(event);
             return;
@@ -2083,12 +2135,18 @@
     Viewer.prototype.wireSwipe = function () {
         const tap = this.nodes.tap;
         let start = null;
+        // Never over a zoom: the transform is the zoom's then, and a swipe's would put it
+        // back to the picture's own size under the reader.
         const follow = (dx) => {
+            if (this.zoomed()) return;
             this.nodes.media.style.transform = dx ? "translateX(" + Math.round(dx) + "px)" : "";
         };
         const mine = (event) => !!start && event.pointerId === start.id;
+        const when = (event) => (event && event.timeStamp > 0 ? event.timeStamp : performance.now());
         tap.addEventListener("pointerdown", (event) => {
+            this.stopGlide();
             start = event.button ? null : {id: event.pointerId, x: event.clientX, y: event.clientY,
+                                           wheels: this.wheels, samples: [],
                                            pan: this.zoomed() ? {x: this.zoom.x, y: this.zoom.y} : null};
             if (start && start.pan) this.nodes.viewer.setAttribute("data-panning", "true");
             // Let go anywhere -- over ‹ ›, off the window -- it is still the swipe's.
@@ -2098,28 +2156,42 @@
         });
         tap.addEventListener("pointermove", (event) => {
             if (!mine(event)) return;
+            // The wheel turned while it was down: a remote's two fingers scrolling, not a
+            // hand on the picture.
+            if (start.wheels !== this.wheels) return;
             if (start.pan) {
                 this.panTo(start.pan.x + event.clientX - start.x, start.pan.y + event.clientY - start.y);
+                const at = when(event);
+                start.samples.push({t: at, x: event.clientX, y: event.clientY});
+                while (start.samples.length > 2 && at - start.samples[0].t > PAN_SAMPLE_MS) start.samples.shift();
             } else if (this.items.length > 1) {
                 follow(event.clientX - start.x);
             }
         });
         tap.addEventListener("pointerup", (event) => {
             if (!mine(event)) return;
-            const dx = event.clientX - start.x;
-            const dy = event.clientY - start.y;
-            const panned = !!start.pan;
+            const press = start;
             start = null;
             this.nodes.viewer.removeAttribute("data-panning");
-            if (panned) return;
+            if (press.wheels !== this.wheels) {
+                follow(0);
+                return;
+            }
+            if (press.pan) {
+                this.flick(press.samples, when(event));
+                return;
+            }
             follow(0);
+            // Zoomed while it was down: a swipe no more.
+            if (this.zoomed()) return;
+            const dx = event.clientX - press.x;
+            const dy = event.clientY - press.y;
             if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy)) this.move(dx < 0 ? 1 : -1);
         });
         tap.addEventListener("pointercancel", () => {
-            const panned = !!(start && start.pan);
             start = null;
             this.nodes.viewer.removeAttribute("data-panning");
-            if (!panned) follow(0);
+            follow(0);
         });
     };
 
@@ -2128,8 +2200,16 @@
         return this.zoom.scale > 1;
     };
 
-    /** The wheel over the view: in or out around the pointer -- never over a video's bar or
-     *  the corner's buttons, which are theirs -- from its own size up to ZOOM_MOST times. */
+    /** Whether the wheel turned in the last ZOOM_QUIET_MS and `more`. */
+    Viewer.prototype.justWheeled = function (more) {
+        return !!this.wheeledAt && Date.now() - this.wheeledAt < ZOOM_QUIET_MS + (Number(more) || 0);
+    };
+
+    /** The wheel over the view: in or out, from its own size up to ZOOM_MOST times, around
+     *  the point the gesture began at -- never over a video's bar or the corner's buttons,
+     *  which are theirs. A gesture is the wheel's turns with no gap over ZOOM_GESTURE_MS;
+     *  within one, a turn the other way counts once ZOOM_TURN_PX of it have come (a
+     *  trackpad's pinch, the wheel with Ctrl, at once). */
     Viewer.prototype.wheelZoom = function (event) {
         const nodes = this.nodes;
         if (this.closed || !nodes.media || !nodes.stage) return;
@@ -2138,23 +2218,97 @@
         const unit = event.deltaMode === 1 ? WHEEL_LINE_PX : (event.deltaMode === 2 ? WHEEL_PAGE_PX : 1);
         const delta = Number(event.deltaY || 0) * unit;
         if (!delta) return;
+        this.stopGlide();
+        this.wheels += 1;
+        const now = Date.now();
+        this.wheeledAt = now;
+        const way = delta > 0 ? 1 : -1;
+        let gesture = this.wheeling;
+        if (!gesture || gesture.media !== nodes.media || now - gesture.last > ZOOM_GESTURE_MS) {
+            const box = nodes.stage.getBoundingClientRect();
+            const ax = event.clientX - box.left;
+            const ay = event.clientY - box.top;
+            // The point of what it shows under the pointer as the gesture begins, in its own
+            // size: it stays there, as far as the edges allow, for the whole gesture.
+            gesture = {media: nodes.media, last: now, way, against: 0, ax, ay,
+                       px: (ax - this.zoom.x) / this.zoom.scale, py: (ay - this.zoom.y) / this.zoom.scale};
+            this.wheeling = gesture;
+        }
+        gesture.last = now;
+        if (way !== gesture.way && !event.ctrlKey) {
+            gesture.against += Math.abs(delta);
+            if (gesture.against < ZOOM_TURN_PX) return;
+            gesture.way = way;
+        }
+        gesture.against = 0;
         const scale = this.zoom.scale * Math.exp(-delta * (event.ctrlKey ? PINCH_PER_PX : ZOOM_PER_PX));
-        const box = nodes.stage.getBoundingClientRect();
-        this.zoomTo(scale, event.clientX - box.left, event.clientY - box.top);
+        this.zoomAround(scale, gesture);
+    };
+
+    /** Zoomed to `scale`, the point `at.px`, `at.py` of what it shows at its own size kept
+     *  at `at.ax`, `at.ay` of the stage, as far as its edges allow; back to its own size at 1
+     *  or under. Worked out from the gesture's point each time, never from where the edges
+     *  last held it, so nothing drifts. */
+    Viewer.prototype.zoomAround = function (scale, at) {
+        const next = Math.max(1, Math.min(ZOOM_MOST, Number(scale) || 1));
+        if (next <= 1.001) {
+            this.zoom = {scale: 1, x: 0, y: 0};
+        } else {
+            this.zoom = {scale: next, x: at.ax - at.px * next, y: at.ay - at.py * next};
+        }
+        this.placeZoom();
     };
 
     /** Zoomed to `scale`, the point at `cx`, `cy` of the stage staying under the pointer;
      *  back to its own size at 1 or under. */
     Viewer.prototype.zoomTo = function (scale, cx, cy) {
         const was = this.zoom;
-        const next = Math.max(1, Math.min(ZOOM_MOST, Number(scale) || 1));
-        if (next <= 1.001) {
-            this.zoom = {scale: 1, x: 0, y: 0};
-        } else {
-            const ratio = next / was.scale;
-            this.zoom = {scale: next, x: cx - (cx - was.x) * ratio, y: cy - (cy - was.y) * ratio};
+        this.zoomAround(scale, {ax: cx, ay: cy, px: (cx - was.x) / was.scale, py: (cy - was.y) / was.scale});
+    };
+
+    /** A zoomed drag let go of while moving: what it shows glides on the way it went and
+     *  slows, from the speed of its last `samples` (`{t, x, y}`); `at`, when it was let
+     *  go. Stopped by a press, the wheel, another shown, the view put away, or an edge. */
+    Viewer.prototype.flick = function (samples, at) {
+        this.stopGlide();
+        const last = samples[samples.length - 1];
+        if (!last || !this.zoomed() || at - last.t > PAN_STALE_MS) return;
+        const first = samples.find((sample) => last.t - sample.t <= PAN_SAMPLE_MS) || samples[0];
+        const span = last.t - first.t;
+        if (!(span > 0)) return;
+        let vx = (last.x - first.x) / span;
+        let vy = (last.y - first.y) / span;
+        const speed = Math.hypot(vx, vy);
+        if (speed < PAN_FLICK_SPEED) return;
+        if (speed > PAN_MOST_SPEED) {
+            vx *= PAN_MOST_SPEED / speed;
+            vy *= PAN_MOST_SPEED / speed;
         }
-        this.placeZoom();
+        const win = this.doc.defaultView || window;
+        let before = performance.now();
+        const step = (now) => {
+            this.glide = 0;
+            if (this.closed || !this.zoomed()) return;
+            const dt = Math.min(Math.max(now - before, 0), 50);
+            before = now;
+            const aimed = {x: this.zoom.x + vx * dt, y: this.zoom.y + vy * dt};
+            this.panTo(aimed.x, aimed.y);
+            // Held by an edge: that way it stops.
+            if (Math.abs(this.zoom.x - aimed.x) > 0.5) vx = 0;
+            if (Math.abs(this.zoom.y - aimed.y) > 0.5) vy = 0;
+            const kept = Math.exp(-PAN_FRICTION * dt);
+            vx *= kept;
+            vy *= kept;
+            if (Math.hypot(vx, vy) < PAN_STOP_SPEED) return;
+            this.glide = win.requestAnimationFrame(step);
+        };
+        this.glide = win.requestAnimationFrame(step);
+    };
+
+    Viewer.prototype.stopGlide = function () {
+        if (!this.glide) return;
+        (this.doc.defaultView || window).cancelAnimationFrame(this.glide);
+        this.glide = 0;
     };
 
     /** Zoomed in, what it shows moved to `x`, `y` from the stage's corner, as far as its
@@ -2573,6 +2727,7 @@
         if (this.closed) return;
         this.closed = true;
         if (viewing === this) viewing = null;
+        this.stopGlide();
         Object.keys(this.zoneTimers).forEach((name) => window.clearTimeout(this.zoneTimers[name]));
         this.unring();
         const doc = this.doc;
@@ -3166,13 +3321,13 @@
                 const kept = this.drawnCards.get(id);
                 const card = kept && kept.key === key && kept.node.ownerDocument === doc
                     ? kept.node : this.card(job, doc);
-                // Its details as the reader left them, whichever run it shows.
-                showDetails(card, this.detailsShown(group.call));
+                // Its details while its message shows its actions, whichever run it shows.
+                if (setDetails(card, this.messageOpen(node, row))) moved = true;
                 this.keepCardShape(card, before.get(group.call), group);
                 this.paintLabel(card, job, doc);
                 this.paintGallery(card, group, id, doc);
                 this.paintStopAll(card, group, doc);
-                drawn.set(id, {node: card, key, call: group.call, ids: group.ids});
+                drawn.set(id, {node: card, key, call: group.call, ids: group.ids, bubble: node, row});
                 return card;
             });
             if (said) wanted.push(this.madeNothing(box, said, doc));
@@ -3405,7 +3560,7 @@
             return !!job && !isOver(job);
         });
         // A card whose details were shown then and are not now, or the other way, was
-        // another height: never held to it (`toggleDetails`).
+        // another height: never held to it (`setDetails`).
         const same = !!shape.details === card.hasAttribute("data-details");
         if ((making || this.chosen.has(group.call)) && shape.height > 0 && same) {
             card.style.minHeight = shape.height + "px";
@@ -3812,7 +3967,7 @@
     Cards.prototype.strip = function (group, doc) {
         const strip = make(doc, "div", "job-strip");
         // Said only where nothing else has words of its own: the space around the pictures.
-        strip.title = "Tap the space around the pictures to show or hide the details";
+        strip.title = "Tap the message or the space around the pictures to show or hide its actions and details";
         const row = make(doc, "div", "strip-row");
         row.setAttribute("role", "list");
         strip.appendChild(row);
@@ -4522,50 +4677,70 @@
         return moved;
     };
 
-    // The space around a card's pictures, where a tap shows the card's details or puts them
-    // away: the card's own background, its gallery's, its row's between and after the
-    // tiles, the line under the row, and the head's between its words. Never a tile, the
-    // scrubber, the slider, a word or a button.
-    const BLANK_PARTS = ["job", "job-strip", "strip-row", "strip-foot", "job-head"];
+    // What of a card is its own to tap: its controls, its pictures and videos, its row's
+    // tiles and the scrubber under them. A tap anywhere else on it is a tap on its message
+    // (`tapCard`), as a tap on the message's words is.
+    const CARD_OWN = "button, a, input, textarea, select, summary, label, [role=\"scrollbar\"], "
+        + "[role=\"slider\"], .strip-item, .strip-scrubber, .job-media, .job-frame, .job-out, "
+        + "figure, img, video, canvas";
 
-    function blankSpace(target, card) {
-        if (!target || !card || !card.contains(target) || !target.classList) return false;
-        return BLANK_PARTS.some((name) => target.classList.contains(name));
+    function tapsMessage(target, card) {
+        if (!target || !card || !card.contains(target) || typeof target.closest !== "function") return false;
+        const own = target.closest(CARD_OWN);
+        return !own || !card.contains(own);
     }
 
-    /** Whether the reply's card at `call` shows its details: kept with its gallery, which
-     *  stays the reply's as its card is drawn again for another run (`paintGallery`). */
-    Cards.prototype.detailsShown = function (call) {
-        const kept = this.strips.get(call);
-        return !!(kept && kept.details);
+    /** Whether a reply's cards show their details: while its message shows its actions --
+     *  tapped open, or the studio's newest reply -- and never while it is being written
+     *  (2026-12-21: "The reply and the message media gallery options should show / hide at
+     *  the same time"; the owner's `messageOpen`). */
+    Cards.prototype.messageOpen = function (node, row) {
+        return !!this.ask("messageOpen", node, row);
     };
 
-    /** A card's details shown, or put away: the card at its own height after it, no room
-     *  kept for another run's lines. A second tap of a double tap does nothing more. */
-    Cards.prototype.toggleDetails = function (card) {
-        if (!card || card.getAttribute("data-state") === "proposed") return false;
-        let kept = null;
-        this.strips.forEach((one) => {
-            if (one.node.parentNode === card) kept = one;
+    /** A tap on a card that is not one of its controls or pictures: its message's actions
+     *  shown, or put away, and its cards' details with them (the owner's `tapMessage`). A
+     *  second tap of a double tap does nothing more. */
+    Cards.prototype.tapCard = function (card) {
+        let entry = null;
+        this.drawnCards.forEach((one) => {
+            if (one.node === card) entry = one;
         });
-        if (!kept) return false;
+        if (!entry || !entry.bubble) return false;
         const now = Date.now();
-        if (now - (kept.toggledAt || 0) < DOUBLE_TAP_MS) return false;
-        kept.toggledAt = now;
-        kept.details = !kept.details;
-        showDetails(card, kept.details);
-        if (card.style.minHeight) card.style.minHeight = "";
-        Array.prototype.slice.call(card.querySelectorAll(":scope > .job-line-kept"))
-            .forEach((room) => card.removeChild(room));
-        this.noteCardShapes();
-        this.ask("drawn");
+        if (now - (this.tappedAt || 0) < DOUBLE_TAP_MS) return false;
+        this.tappedAt = now;
+        this.ask("tapMessage", entry.bubble, entry.row);
+        this.syncDetails();
         return true;
     };
 
-    function showDetails(card, shown) {
-        if (card.hasAttribute("data-details") === !!shown) return;
+    /** Every card's details as its message's actions are now: for a view that shows or
+     *  puts away a message's actions without drawing its cards again (the panel's
+     *  `reveal`). */
+    Cards.prototype.syncDetails = function () {
+        let changed = false;
+        this.drawnCards.forEach((entry) => {
+            if (!entry.bubble || !entry.node.isConnected) return;
+            if (setDetails(entry.node, this.messageOpen(entry.bubble, entry.row))) changed = true;
+        });
+        if (changed) {
+            this.noteCardShapes();
+            this.ask("drawn");
+        }
+        return changed;
+    };
+
+    /** A card's details shown, or put away: the card at its own height after it, no room
+     *  kept for another run's lines. Whether it changed. */
+    function setDetails(card, shown) {
+        if (card.hasAttribute("data-details") === !!shown) return false;
         if (shown) card.setAttribute("data-details", "");
         else card.removeAttribute("data-details");
+        if (card.style.minHeight) card.style.minHeight = "";
+        Array.prototype.slice.call(card.querySelectorAll(":scope > .job-line-kept"))
+            .forEach((room) => card.removeChild(room));
+        return true;
     }
 
     /** The pictures a message of yours shows, in the order they are drawn: its own
@@ -4581,13 +4756,14 @@
         const card = make(doc, "div", "job");
         card.dataset.job = cssId(job.id);
         card.dataset.state = job.state || "";
-        // A tap on the space around the pictures shows what is under them, or puts it away.
+        // A tap on it that is not one of its controls or pictures is a tap on its message:
+        // the message's actions and the card's details shown, or put away, together.
         card.addEventListener("click", (event) => {
-            if (!blankSpace(event.target, card)) return;
+            if (!tapsMessage(event.target, card)) return;
             const selection = card.ownerDocument.defaultView && card.ownerDocument.defaultView.getSelection
                 ? card.ownerDocument.defaultView.getSelection() : null;
             if (selection && !selection.isCollapsed && selection.anchorNode && card.contains(selection.anchorNode)) return;
-            this.toggleDetails(card);
+            this.tapCard(card);
         });
         const head = make(doc, "div", "job-head");
         head.appendChild(make(doc, "span", "job-name", job.macro ? "@" + job.macro : "A macro"));
@@ -7938,11 +8114,12 @@
         "  border: 1px solid var(--border-color-primary, currentColor);",
         "  background: var(--background-fill-primary, transparent); line-height: 1.4; }",
         // Everything under a card's gallery -- its macro and state, its prompt, its size and
-        // seed, its meter, its buttons -- only once a tap on the space around the pictures
-        // asks for it, and put away by the next (2026-12-21: "i would like it to be hidden
-        // by default, and only see it when reveal it by tapping on blank space in that black
-        // gallery background area. Design it nice and compact"; `toggleDetails`). A run
-        // waiting for your Run shows its own: it is there to be pressed.
+        // seed, its meter, its buttons -- only while its message shows its actions: a tap on
+        // the message, or on the card but for its controls and pictures, shows both and the
+        // next puts both away (2026-12-21: "i would like it to be hidden by default";
+        // then "The reply and the message media gallery options should show / hide at the
+        // same time"; `setDetails`). A run waiting for your Run shows its own: it is there
+        // to be pressed.
         ".job:not([data-details]):not([data-state=\"proposed\"]) > :not(.job-strip) { display: none !important; }",
         ".job:not([data-details]):not([data-state=\"proposed\"]) { padding-bottom: 6px; }",
         ".job[data-details] > .job-strip, .job[data-state=\"proposed\"] > .job-strip { padding-bottom: 6px;",

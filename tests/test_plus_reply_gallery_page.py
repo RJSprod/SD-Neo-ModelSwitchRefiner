@@ -314,7 +314,7 @@ def test_a_paused_reply_opened_goes_on_and_a_thread_left_on_screen_stays_held(pa
     page.wait_for_function("requests('POST', '/plus/resume').length === 1")
 
 
-# -- the details on a tap (docs/28 §97.1) ------------------------------------------ #
+# -- the details with the message's actions, on a tap of the message (docs/28 §98.1) -- #
 
 DETAILS = """() => $$('.job').map((card) => {
     const seen = (node) => !!node && node.getClientRects().length > 0;
@@ -326,20 +326,70 @@ DETAILS = """() => $$('.job').map((card) => {
 HIDDEN = {"shown": False, "head": False, "state": False, "buttons": False, "gallery": True}
 SHOWN = {"shown": True, "head": True, "state": True, "buttons": True, "gallery": True}
 
+# Which messages show their actions, by their place in the thread.
+ACTIONS = """() => $$('.bubble').filter((node) => [...node.children].some((child) =>
+    child.classList.contains('actions'))).map((node) => Number(node.dataset.index))"""
 
-def test_a_replys_details_are_hidden_until_a_tap_on_the_space_around_its_pictures(page):
+
+def tap_words(page, index):
+    spot = page.evaluate("""(index) => { const words = $(`.bubble[data-index="${index}"] .text`);
+        words.scrollIntoView({block: 'nearest'});
+        const r = words.getBoundingClientRect();
+        return {x: r.left + 6, y: r.top + r.height / 2}; }""", index)
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 150)
+
+
+def test_a_replys_details_show_and_hide_with_its_actions_on_a_tap_of_its_card(page):
     three(page)
     assert page.evaluate(DETAILS) == [HIDDEN]
+    assert page.evaluate(ACTIONS) == []
     show_details(page)
     assert page.evaluate(DETAILS) == [SHOWN]
-    # Kept with the gallery through a redraw, and a run tapped.
+    assert page.evaluate(ACTIONS) == [1]
+    # Kept through a redraw, and a run tapped.
     page.evaluate("setPlus(fake.view.conversation.plus)")
     settle(page, 150)
     assert page.evaluate(DETAILS) == [SHOWN]
     tap_tile(page, "j5")
     assert page.evaluate(DETAILS) == [SHOWN]
-    # The next tap on the space puts them away.
+    assert page.evaluate(ACTIONS) == [1]
+    # The next tap on the card puts both away.
     show_details(page)
+    assert page.evaluate(DETAILS) == [HIDDEN]
+    assert page.evaluate(ACTIONS) == []
+
+
+def test_a_tap_on_the_replys_words_shows_its_actions_and_its_cards_details(page):
+    """2026-12-21: "tapping anybody of the message causes the options to appear ... The reply
+    and the message media gallery options should show / hide at the same time"."""
+    three(page)
+    tap_words(page, 1)
+    assert page.evaluate(ACTIONS) == [1]
+    assert page.evaluate(DETAILS) == [SHOWN]
+    tap_words(page, 1)
+    assert page.evaluate(ACTIONS) == []
+    assert page.evaluate(DETAILS) == [HIDDEN]
+
+
+def test_a_tap_on_a_cards_words_is_a_tap_on_its_message(page):
+    three(page)
+    show_details(page)
+    settle(page, 300)
+    spot = page.evaluate("""() => { const r = $('.job .job-state').getBoundingClientRect();
+        return {x: r.left + 2, y: r.top + r.height / 2}; }""")
+    page.mouse.click(spot["x"], spot["y"])
+    settle(page, 400)
+    assert page.evaluate(DETAILS) == [HIDDEN]
+    assert page.evaluate(ACTIONS) == []
+
+
+def test_another_message_tapped_puts_the_replys_details_away(page):
+    three(page)
+    show_details(page)
+    assert page.evaluate(ACTIONS) == [1]
+    tap_words(page, 0)
+    assert page.evaluate(ACTIONS) == [0]
     assert page.evaluate(DETAILS) == [HIDDEN]
 
 
@@ -347,21 +397,24 @@ def test_a_tap_on_a_tile_or_the_slider_is_theirs_alone(page):
     three(page)
     tap_tile(page, "j5")
     assert page.evaluate(DETAILS) == [HIDDEN]
+    assert page.evaluate(ACTIONS) == []
     assert [one["current"] for one in tiles(page)] == [False, True, False]
     spot = page.evaluate("""() => { const r = $('.strip-size-input').getBoundingClientRect();
         return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }""")
     page.mouse.click(spot["x"], spot["y"])
     settle(page, 400)
     assert page.evaluate(DETAILS) == [HIDDEN]
+    assert page.evaluate(ACTIONS) == []
 
 
-def test_a_double_tap_on_the_space_is_one_tap(page):
+def test_a_double_tap_on_the_card_is_one_tap(page):
     three(page)
     spot = page.evaluate("""() => { const box = $('.job').getBoundingClientRect();
         return {x: box.left + 4, y: box.top + Math.min(box.height / 2, 60)}; }""")
     page.mouse.dblclick(spot["x"], spot["y"])
     settle(page, 400)
     assert page.evaluate(DETAILS) == [SHOWN]
+    assert page.evaluate(ACTIONS) == [1]
 
 
 def test_a_card_waiting_for_run_shows_its_details_always(page):
@@ -369,5 +422,11 @@ def test_a_card_waiting_for_run_shows_its_details_always(page):
           ids=("j1",))
     found = page.evaluate(DETAILS)[0]
     assert found["head"] and found["state"] and found["buttons"]
+    # Its message opened and put away: what it shows stays.
     show_details(page)
+    assert page.evaluate(ACTIONS) == [1]
+    assert {**page.evaluate(DETAILS)[0], "shown": False} == found
+    settle(page, 300)
+    show_details(page)
+    assert page.evaluate(ACTIONS) == []
     assert page.evaluate(DETAILS)[0] == found

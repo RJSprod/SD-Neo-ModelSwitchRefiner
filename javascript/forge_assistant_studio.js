@@ -944,6 +944,11 @@
             // videos, and gone again (`holdPlace`, `letPlaceGo`).
             hold: (source) => this.holdPlace(source),
             letGo: () => this.letPlaceGo(),
+            // A reply's cards show their details while it shows its actions, and a tap on
+            // a card is a tap on its message (2026-12-21: "The reply and the message media
+            // gallery options should show / hide at the same time").
+            messageOpen: (node) => this.messageOpen(node),
+            tapMessage: (node) => this.tapMessage(node),
         });
         return this.cards;
     };
@@ -1096,12 +1101,27 @@
             this.doAct(act.dataset.act, row, act);
             return;
         }
+        // A tap on a card is the card's to judge (Cards' `tapCard`).
         if (target.closest("summary, a, button, img, figure, .jobs")) return;
         const bubble = target.closest(this.tappable());
         if (!bubble) return;
-        const index = Number(bubble.dataset.index);
+        this.tapMessage(bubble);
+    };
+
+    /** A message tapped: its actions shown, or put away, and its cards' details with them. */
+    Studio.prototype.tapMessage = function (node) {
+        if (!node || typeof node.matches !== "function" || !node.matches(this.tappable())) return false;
+        const index = Number(node.dataset.index);
+        if (!Number.isFinite(index)) return false;
         this.opened = this.opened === index ? -1 : index;
         if (this.view) this.render(this.view);
+        return true;
+    };
+
+    /** Whether a message shows its actions now (`showsActions`, drawn by `bubble`). */
+    Studio.prototype.messageOpen = function (node) {
+        return !!node && Array.prototype.some.call(node.children || [], (child) =>
+            !!child.classList && child.classList.contains("actions"));
     };
 
     Studio.prototype.rowAt = function (index) {

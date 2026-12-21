@@ -9055,6 +9055,17 @@
             // A card that grows its bubble is followed by the rows' own watch
             // (`observeRows`) while the conversation is docked at its end.
             drawn: () => {},
+            // A reply's cards show their details while its actions show, and a tap on a
+            // card is a tap on its message (2026-12-21: "The reply and the message media
+            // gallery options should show / hide at the same time"; `reveal`).
+            messageOpen: (node) => !!this.revealed && !!node && !!node.dataset
+                && !!node.dataset.actions && node.dataset.key === this.revealed,
+            tapMessage: (node) => {
+                if (!node || !node.dataset || !node.dataset.actions) return false;
+                const key = node.dataset.key || "";
+                this.reveal(this.revealed === key ? "" : key);
+                return true;
+            },
         });
         return this.cards;
     };
@@ -9522,10 +9533,10 @@
                 node.setAttribute("aria-expanded", String(open));
             }
         });
-        if (!found) {
-            this.revealed = "";
-            return;
-        }
+        if (!found) this.revealed = "";
+        // Its cards' details with its actions (Cards' `messageOpen`).
+        if (this.cards && typeof this.cards.syncDetails === "function") this.cards.syncDetails();
+        if (!found) return;
         // A row opened under the last message would open below the fold.
         if (typeof found.getBoundingClientRect === "function"
             && typeof transcript.getBoundingClientRect === "function") {

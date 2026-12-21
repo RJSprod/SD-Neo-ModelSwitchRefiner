@@ -1437,6 +1437,7 @@ right-clicked, is attached to your next message (`pressHolds`, `Cards.attach`):
 - a double tap is still full screen, and a hold is never a tap as well: the click a
   mouse's release makes after it, and the context menu a touch screen sends for the
   same long press, are the hold's (`HOLD_TAIL_MS`). The browser's own menu never shows;
+  *(in full screen a right click attaches nothing since §98.2: a hold does)*
 - the one attached is marked wherever the place draws it (`markAttached`): an outline
   in the accent on a card's picture, and on a picture of yours;
 - the composer says what is attached by its name: *@image.3* in the panel's chip,
@@ -5985,6 +5986,8 @@ cursor) and is neither a swipe nor a tap; a tap that does not move is still its 
 wheel over a video's bar or the corner's buttons zooms nothing. Moving to another picture or
 video (a zone, a key, a swipe at its own size, ‹ ›) shows it whole (`show`). A window resized
 keeps the zoom inside the view. The page behind never scrolls while the view shows, as before.
+*(Since §98.3 the wheel zooms a gesture at a time, around where the gesture began, and a flick
+glides on: §98.4.)*
 
 ### 92.3 The attached ring: only as it is attached, and gone by itself
 
@@ -6003,7 +6006,8 @@ hold or a right click that attaches it rings the picture itself -- its box insid
 zoomed or not, as much of it as is in view (`fittedBox`, `shownBox`) -- for 1.2 s
 (`ATTACHED_RING_MS`), the ring then fading over 0.3 s (`RING_FADE_MS`) and gone
 (`ringAttached`, `unring`, `.ring`); moving to another and leaving end it at once. Opening
-one that is attached already draws nothing around it.
+one that is attached already draws nothing around it. *(A right click there attaches nothing
+since §98.2.)*
 
 A hold on one that is attached takes it off, and that has a ring of its own (the user, next:
 "how about a different color border for removing it by the same action? Make it subtle"):
@@ -6247,6 +6251,9 @@ Compact: the card's gap is 4 px, the head 0.92 em, the buttons 26 px tall at 0.8
 meter 2 px; shown, the details sit under a hairline under the gallery. The gallery's title
 says *Tap the space around the pictures to show or hide the details*.
 
+*(Replaced by §98.1 the same day: the details show exactly while the message shows its
+actions, opened by a tap on the message or on the card but for its controls and pictures.)*
+
 ### 97.2 The row sideways only
 
 The row no longer turns an upright wheel into a sideways scroll: it scrolls by the browser's
@@ -6334,3 +6341,124 @@ nor given a guide; what is held back while it may still become one; a pass of re
 no call out of one). Translated: tests that tap a tile or need every tile in view set a
 shorter height; tests that press a card's buttons show its details first (`show_details`);
 the waiting frame's shape is read off the tile's `--ratio`.
+
+## 98. A reply's details with its actions, no right click in full screen, the wheel's zoom by the gesture, a flick, and a model's file alone in the log (2026-12-21)
+
+The user, the next round: "remove the checkpoint folder from that log line, but also, let's
+remove the ability to add as attachment from full screen gallery via right click mouse. This
+gesture collides with two finger drag to scroll, when remote! Also, I want to make that show
+hide of image generation have a new trigger. It should be tapping anybody of the message
+causes the options to appear. Just like now where the message options for return and continue
+etc, those buttons show up when I tap on message body. So lets make the gallery details and
+buttons in message tied to this same action. The reply and the message media gallery options
+should show / hide at the same time." Then: "the scroll to zoom in full screen gallery is
+weird. It should simply zoom into the area of the screen I'm scrolling. When release it should
+stay there. Right now it jumps and resets alot ... Do we need some debounce here? Again, on
+touch screen remote desktop, scrolling is two fingers on the screen dragging. Maybe that's
+causing the jumps?" And: "would like some momentum so I can flick drag the full screen image
+when zoomed in."
+
+### 98.1 The details with the message's actions
+
+A reply's cards show their details exactly while its message shows its actions, in every
+place that draws them -- the room, the Forge Assistant's panel and the WanGP studio. Cards no
+longer keep a state of their own (`kept.details`, `detailsShown`, `toggleDetails`,
+`BLANK_PARTS` and `blankSpace` are gone): each card asks its place whether its message is open
+(the owner's `messageOpen`, Cards' `messageOpen`) as it is drawn, and `setDetails` sets
+`data-details`, letting go of any height or room kept for another run's lines when it changes.
+
+- **A tap on the message** -- its words, as before -- opens its actions and its cards'
+  details, and the next puts both away. A tap on another message moves both there; in the
+  panel a press anywhere else puts both away (`dismissActions`).
+- **A tap on a card** is a tap on its message, but for what is the card's own to tap
+  (`CARD_OWN`, `tapsMessage`): a button, a field, a link, a fold's summary, the slider, the
+  scrubber, a tile, a picture or a video. So its words and the space round its pictures open
+  and close the message too (the owner's `tapMessage`, through Cards' `tapCard`); a tap that
+  ends a selection of text does nothing, and a double tap is one tap (`DOUBLE_TAP_MS`).
+- **The room** asks for the actions bar on the bubble (`Studio.messageOpen`), so its rule is
+  the actions' rule: the message tapped (`opened`), never a reply being written. A tap
+  toggles `opened` and draws the room again (`Studio.tapMessage`, which `tapTranscript` now
+  calls too).
+- **The studio** follows the same rule, and since its newest finished reply always shows Use,
+  Use & Generate and Copy (`showsActions`), that reply's cards show their details too; an
+  older one's once tapped.
+- **The panel** opens a message by its key (`reveal`); its cards are in a shadow root the
+  panel's own tap never sees, so a card tells the panel (`tapMessage` calls `reveal`) and
+  `reveal` -- after a tap, a press elsewhere and every redraw -- brings the cards' details to
+  the actions' state (`Cards.syncDetails`).
+- A card waiting for **Run** shows its details always, as before; a tap on it still opens or
+  closes its message's actions.
+- The gallery's title says *Tap the message or the space around the pictures to show or hide
+  its actions and details*.
+
+### 98.2 Full screen: a right click attaches nothing
+
+In full screen a right click no longer attaches or takes off what is shown (`pressHolds`'s
+`menu: false`, `onTaps`' `menu`, the viewer's): on a remote desktop it is what a touch screen
+sends as two fingers land to scroll. The browser's own menu still never shows there. A hold
+still attaches -- a finger, a pen or the mouse's left button held still for `HOLD_MS` -- and
+rings the picture as §92.3 says. On a card, in the row of runs, on your own pictures and in
+the Gallery a right click attaches as before (§21.1).
+
+### 98.3 The wheel's zoom, a gesture at a time
+
+Why it jumped: a remote desktop sends two fingers scrolling as the wheel, with the pointer
+moving under them, and often a press as they land or lift. Each turn zoomed around where the
+pointer was then, so the picture slid; the press, read as a swipe, set the media's transform
+back to a swipe's (`follow`), the picture's own size under the reader; and read as a tap it
+pressed a zone, whose ‹ or › showed the next one whole (`show`). A small turn back as the
+fingers lifted zoomed out again.
+
+- **One gesture.** Turns of the wheel with no gap over `ZOOM_GESTURE_MS` (250 ms) are one
+  gesture, on one picture. It zooms around the point under the pointer where it began
+  (`wheelZoom`'s anchor, `zoomAround`), wherever the pointer drifts while it goes on, and
+  what it leaves stays: nothing settles or springs back after it. The next gesture anchors
+  where it begins.
+- **A turn back is a turn back** only once `ZOOM_TURN_PX` (40 px) of it have come within the
+  gesture; a pinch (Ctrl) turns at once.
+- **The quiet after it.** For `ZOOM_QUIET_MS` (600 ms) after the wheel, a tap presses no
+  zone and a double tap does not leave (`justWheeled`). A press the wheel turns under is no
+  swipe, tap, drag or hold: it moves nothing when let go (`wheels`, counted by `wheelZoom`),
+  and the wheel ends a hold and a tap under way (`pressHolds`, `onTaps`).
+- **A swipe never draws over a zoom** (`follow` does nothing while zoomed), and zoomed, a
+  press is a drag alone, as before.
+
+Moving to another picture or video, and leaving, still shows the next one whole.
+
+### 98.4 A flick
+
+Zoomed in, a drag let go of while still moving glides on (`flick`, `stopGlide`): at the speed
+of its last `PAN_SAMPLE_MS` (100 ms), at most `PAN_MOST_SPEED` (5 px a millisecond), losing
+`PAN_FRICTION` of it a millisecond, until under `PAN_STOP_SPEED` -- about a second from a fast
+flick. None when it was held still for `PAN_STALE_MS` (80 ms) before being let go, or moved
+slower than `PAN_FLICK_SPEED`. An edge stops it that way and it slides on along the other.
+A press, the wheel, moving to another picture and leaving stop it at once.
+
+### 98.5 A model's file alone in the log
+
+A checkpoint is named by its file in the log, never with the folder it is in under the models
+folder (`Krea\kroma....safetensors` was a folder of the user's): `mc_log_privacy.model_file`
+at each line of `mc_memory` that names one -- the RAM cache's holds, restores, releases and
+refusals, the cold LoRA lines, the preload's two lines -- and, as a backstop for any line
+from anywhere, the logger's filter takes the folders off a name that ends in a model's file
+type (`unfolder`, `MODEL_FILES`: safetensors, ckpt, gguf, sft, pt, pth, bin, onnx). A web
+address, a route and a fraction are left alone.
+
+### 98.6 Tests
+
+`tests/test_plus_reply_gallery_page.py` (the room: a tap on the card opens the reply's actions
+and its details and the next closes both, kept through a redraw and a run tapped; the reply's
+words do the same; a card's words are its message's; another message tapped puts the details
+away; a tile and the slider are theirs alone; a double tap is one tap; a proposed card's
+details stay as its message opens and closes), `tests/test_plus_cards_page.py` (the panel: a
+card's words open the reply's actions and its card's details, a card's button opens nothing,
+the reply's words close and open both, a press on another message puts both away; the studio:
+an older reply's card once tapped, the newest reply's always),
+`tests/test_plus_attach_page.py` (a right click in full screen attaches nothing and shows no
+menu, a hold still does), `tests/test_plus_viewer_zones_page.py` (a gesture zooms where it
+began wherever the pointer drifts and holds when it ends; a small turn back within it is none;
+a press the wheel turns under is no swipe, tap or hold; a tap just after the wheel presses no
+zone; a flick glides on, slows and stops), `tests/test_log_privacy.py` (a model's folders
+taken off in any line, its file and hash kept; an address, a route and a fraction left alone;
+the preload's line names the file alone). Translated: `show_details` taps the card's edge, the
+message's tap now.

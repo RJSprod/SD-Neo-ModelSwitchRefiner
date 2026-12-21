@@ -9,6 +9,10 @@ from should be nothing. Models and LoRAs are named as the host names them,
 because a log that cannot say which model was loaded explains nothing;
 presets, profiles, layouts and characters are named, because they are choices
 from a list; counts, sizes and durations are what the lines are made of.
+A model is named by its file alone, never the folders it sits in under the
+models folder (2026-12-21: "remove the checkpoint folder from that log line"):
+``kroma-v0.3.1-turbo.safetensors``, not ``Krea\\kroma-v0.3.1-turbo.safetensors``
+(:func:`model_file` where a line is written, :func:`unfolder` on every record).
 
 Two layers hold it. The lines themselves: every logger call in the extension
 was read and the ones that carried a path or a user's file were rewritten
@@ -28,7 +32,8 @@ a POSIX path under one of the roots a user's files or an installation live
 in (``/home``, ``/Users``, ``/mnt``, ...), a home-relative path (``~/...``)
 and a ``file:`` URL. A route of this extension's own (``/model-chain/...``)
 is not one, a checkpoint's name under the models folder (``Krea\\x.safetensors``)
-is not one, and a clock (``13:35:43``) is not one.
+is not one -- its folder is dropped by :func:`unfolder` instead -- and a clock
+(``13:35:43``) is not one.
 """
 
 from __future__ import annotations
@@ -115,6 +120,33 @@ def unquote(text: str) -> str:
     return text[:mark.start()] + QUOTED
 
 
+MODEL_FILES = ("safetensors", "ckpt", "gguf", "sft", "pt", "pth", "bin", "onnx")
+"""What a model's or a LoRA's file ends in: the folders before one are dropped."""
+
+_IN_FOLDER = re.compile(
+    r"(?<![\w\\/.:~-])(?:[^\s\\/\"'<>|:*?]+[\\/])+"
+    r"(?=[^\s\\/\"'<>|:*?]+\.(?:" + "|".join(MODEL_FILES) + r")\b)",
+    re.IGNORECASE)
+"""The folders before a model's file -- ``Krea\\`` in ``Krea\\x.safetensors`` -- where
+they do not start inside a URL or a path already taken out."""
+
+
+def model_file(name) -> str:
+    """A checkpoint or a LoRA as a log line names it: its file -- and Forge's hash after
+    it, if the name has one -- without the folders it is in under the models folder.
+    Forge's own name for a checkpoint (``sd_model_checkpoint``) carries them."""
+    text = str(name or "")
+    return re.split(r"[\\/]", text)[-1]
+
+
+def unfolder(text: str) -> str:
+    """``text`` with the folders before every model's file taken out (:func:`model_file`
+    for the lines that know they name one): the backstop on every record."""
+    if not text or ("\\" not in text and "/" not in text):
+        return text
+    return _IN_FOLDER.sub("", text)
+
+
 _SALT = os.urandom(16)
 """New at every start, so a tag says which lines are about one macro without saying
 which: the same name in another log is another tag, and a short name cannot be
@@ -175,16 +207,16 @@ class NoPaths(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = record.getMessage()
-            cleaned = unmacro(unquote(redact(message)))
+            cleaned = unmacro(unquote(unfolder(redact(message))))
             if cleaned != message or record.args:
                 record.msg = cleaned
                 record.args = ()
             if record.exc_text:
-                record.exc_text = redact(record.exc_text)
+                record.exc_text = unfolder(redact(record.exc_text))
             elif record.exc_info and record.exc_info != (None, None, None):
                 # Cached on the record, which is what every handler's formatter
                 # reads before it would format the traceback itself.
-                record.exc_text = redact(_format_exception(record.exc_info))
+                record.exc_text = unfolder(redact(_format_exception(record.exc_info)))
             if record.stack_info:
                 record.stack_info = redact(record.stack_info)
         except Exception:
