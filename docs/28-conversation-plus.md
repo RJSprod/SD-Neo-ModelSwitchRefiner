@@ -6174,7 +6174,8 @@ row over (`takeOver`) or, when it has one already, the row it was written in goe
 No live preview is asked for or drawn: the progress route is asked with `live_preview: false`
 and `id_live_preview: -1`, and `paintLive` paints the bar and the state line alone (`runTile`
 and the `.job-preview` styles are gone). A tile is its waiting frame -- *Waiting for image* or
-*Waiting for video* -- until its own picture is there.
+*Waiting for video* -- until its own picture is there; since §99 the frame says how far its
+run has got.
 
 ### 96.4 Drawn as soon as it can be, and never gone
 
@@ -6462,3 +6463,53 @@ zone; a flick glides on, slows and stops), `tests/test_log_privacy.py` (a model'
 taken off in any line, its file and hash kept; an address, a route and a fraction left alone;
 the preload's line names the file alone). Translated: `show_details` taps the card's edge, the
 message's tap now.
+
+## 99. How far a waiting frame has got (2026-12-21)
+
+The user, the next round: "I want the media content placeholder to properly contain
+progress. A progress bar right on that media would be good. started at 0% up to 100% when
+the media is done being generated. 100% technically shouldnt be seen, but maybe makes sense
+as we wait for the media to arrive on the page."
+
+### 99.1 The bar and the number
+
+A waiting frame (`waitingFrame`) has, under its words, the percent (`.strip-percent`) and,
+along its foot, a bar (`.strip-progress`, a `progressbar` with `aria-valuenow`, named *How far
+the image has got* or *How far the video has got*): 4 px tall, 8 px inside the frame's foot,
+from 12% to 88% of its width, the track the border's colour and the fill the accent's. The
+words and the number are centred in the room over the bar (the frame's `with-bar`, 16 px of
+padding at its foot). A frame whose room inside its padding is under 48 px tall or 72 px wide
+-- too small for the words on two lines and the number -- shows the number without the words
+while it has one (a container query on the frame); one with no number keeps its words.
+
+### 99.2 What it says
+
+Each tile is its own run's, whichever run the card shows (`tileShare`, `paintTile`):
+
+- **0%** while the run is queued, waits for Run, has its prompt written (`writing`, a
+  re-roll's reading included -- that progress is the prompt's, not the picture's), or is a
+  frame a call being written was given before its job came. Forge running but still queued
+  behind another of its jobs (its progress has `textinfo`) is 0% too.
+- **The run's share** while it runs: WanGP's `progress.fraction`, else Forge's share
+  (`Cards.progress`, every `PROGRESS_EVERY_MS`), shown as whole percent rounded down, so 99%
+  until it is made. Every tile of a Forge batch shows the run's one share. The share never goes
+  back while the run goes on (`tileShares`, the most seen): Forge's starts again for a Hires
+  fix pass and WanGP's for a phase.
+- **A moving bar** with no number for a WanGP run that reports only its time, or its status.
+- **100%** once the run is made and its picture is on its way: the tile that is `arriving`
+  keeps its face, at 100%, until the picture has loaded (`reveal`), then the face goes.
+
+The fill moves to each reading over 1.2 s, so the 1.5 s readings read as one movement; with
+reduced motion it jumps and the moving bar stands still. The tiles are painted where the
+gallery is placed (`fillStrip`) and with every reading (`paintLive` calls `paintTiles`).
+
+### 99.3 Tests
+
+`tests/test_plus_tile_progress_page.py` (a queued frame says 0%, the number under the words
+and the bar inside the frame's foot; a stand-in frame says 0%; a Forge batch's tiles and the
+card's meter say the one share; the bar never goes back; 99.6% says 99%; Forge still queueing
+says 0%; WanGP with a status alone 0%, with time alone a moving bar, with a fraction its
+share and the video's name; a prompt being re-rolled 0%; a made picture loading 100% and the
+bar gone once it is there; every run's frame its own run's whichever the card shows).
+Translated: `tests/test_plus_versions_page.py` reads the frame's words and its 0%, not its
+whole text.

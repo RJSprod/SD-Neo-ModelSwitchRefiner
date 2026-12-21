@@ -205,7 +205,8 @@ def test_again_shows_its_run_in_the_gallery_at_once(page):
     # end of the same card's gallery.
     assert [card["runs"] for card in found] == [["j1", "j7"]]
     assert page.evaluate("""() => { const tile = $('.strip-item[data-run="j7"]');
-        return [tile.classList.contains('waiting'), tile.textContent.trim()]; }""") == [True, "Waiting for image"]
+        return [tile.classList.contains('waiting'), tile.querySelector('.strip-wait-words').textContent,
+                tile.querySelector('.strip-percent').textContent]; }""") == [True, "Waiting for image", "0%"]
     # Its frame turns the card to it, queued.
     tap_run(page, "j7")
     assert page.evaluate(GALLERY)[0]["job"] == "j7"

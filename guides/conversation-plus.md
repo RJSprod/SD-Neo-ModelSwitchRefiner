@@ -230,8 +230,8 @@ its macros make, left to right.
 - A card's name, status, prompt and buttons show and hide with the reply's
   buttons. **Tap the reply**, or its card away from pictures and buttons, for
   both.
-- **Progress:** Forge shows how far it has got. WanGP shows the
-  step, what it is doing and the time.
+- **Progress:** each frame fills a bar from 0% to 100%. WanGP also shows
+  the step, what it is doing and the time.
 - **Cancel** stops a run. New runs go at the gallery's right end.
 - **Again** makes one more run at the bar's **Batch** size, with the same
   prompt and a new seed. **Re-roll prompt** makes as many runs as **Reroll**

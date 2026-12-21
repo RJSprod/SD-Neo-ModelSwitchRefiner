@@ -137,8 +137,9 @@ def test_it_stays_within_its_words():
     until pictures named in words, and what a message that names none works from,
     2026-12-19; 24,300 until the lines of what follows a reply, the line to wait in, the
     read-ahead and Ready, 2026-12-20; 24,400 until one gallery a reply, full screen's zones
-    and another thread's work waiting for yours, 2026-12-21.)"""
-    assert len(text().split()) <= 25_000
+    and another thread's work waiting for yours, 2026-12-21; 25,000 until a waiting frame's
+    own progress, the same day.)"""
+    assert len(text().split()) <= 25_100
 
 
 def test_it_names_nothing_of_the_code():
