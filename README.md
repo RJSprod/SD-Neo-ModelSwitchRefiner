@@ -6233,11 +6233,20 @@ only as they come near ([docs/28 §97](docs/28-conversation-plus.md)).
 the reply is known, the UI should be painted on display and filled with waiting state
 for missing content ... an always keep rule"). As soon as the model writes a macro's
 name in its reply, the gallery has a frame for each picture that call will make, at
-the picture's shape, saying *Waiting for image…* or *Waiting for video…*; Forge's live
-preview and then the picture fill that same frame. Frames are added and filled, never
-drawn again or taken out, so nothing in or under the card jumps as pictures come. The
-reply's words no longer show its calls (`@krea.cat` lines): the gallery does
+the picture's shape, saying *Waiting for image…* or *Waiting for video…*, and then the
+picture fills that same frame. Frames are added and filled, never drawn again or taken
+out, so nothing in or under the card jumps as pictures come. The reply's words no longer
+show its calls (`@krea.cat` lines): the gallery does
 ([docs/28 §91.4](docs/28-conversation-plus.md)).
+
+**How far each one has got** (2026-12-21: "A progress bar right on that media would be
+good. started at 0% up to 100% when the media is done being generated"). A waiting frame
+has a bar along its foot and the percent over it, for its own run whichever run the card
+shows: 0% while its run waits its turn, waits for Run or has its prompt written, then
+Forge's share or WanGP's, never going back, and 100% once it is made, while the picture
+is on its way to the page. A frame too short for both shows the percent alone; a WanGP
+run that reports no steps, a moving bar
+([docs/28 §99](docs/28-conversation-plus.md)).
 
 **A picture set up as its call opens** (2026-12-21). The moment the model writes a
 macro's name, the picture is put first in its queue and set up -- its macro, the

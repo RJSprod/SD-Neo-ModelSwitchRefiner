@@ -2853,6 +2853,9 @@
         // (`paintGallery`).
         this.galleries = new Map();
         this.strips = new Map();
+        // How far each run had got, by its id, as its tiles' bars last said: never less
+        // while it is made (`tileShare`).
+        this.tileShares = new Map();
         // The reply being written at each place in a thread (`p:<thread>:<index>`): the key
         // of its row, which names the reply (`provisional`), so another reply written there
         // after it was not saved starts a row of its own, and the reply saved takes its row
@@ -4118,17 +4121,103 @@
 
     /** A frame waiting for a picture or a video: at the picture's shape once its size is
      *  known, its words with dots that move (2026-12-21: "media frames can say "waiting
-     *  image" or "waiting for video""). */
+     *  image" or "waiting for video""), and how far it has got -- a bar along its foot and
+     *  the number over it, 0% until its run is made and 100% once it is made and on its way
+     *  to the page (the next round: "A progress bar right on that media would be good.
+     *  started at 0% up to 100% when the media is done being generated"; `paintTileBar`). */
     function waitingFrame(doc, state) {
         const parts = state.split("|");
         const video = parts[1] === "video";
-        const frame = shapedFrame(doc, "");
-        frame.appendChild(make(doc, "span", "strip-wait-words", video ? "Waiting for video" : "Waiting for image"));
+        const frame = shapedFrame(doc, "with-bar");
+        const line = make(doc, "span", "strip-wait-line");
+        line.appendChild(make(doc, "span", "strip-wait-words", video ? "Waiting for video" : "Waiting for image"));
         const dots = make(doc, "span", "strip-dots");
         dots.setAttribute("aria-hidden", "true");
-        frame.appendChild(dots);
+        line.appendChild(dots);
+        frame.appendChild(line);
+        const percent = make(doc, "span", "strip-percent", "0%");
+        percent.setAttribute("aria-hidden", "true");
+        frame.appendChild(percent);
+        const bar = make(doc, "span", "strip-progress");
+        bar.setAttribute("role", "progressbar");
+        bar.setAttribute("aria-label", video ? "How far the video has got" : "How far the image has got");
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+        bar.setAttribute("aria-valuenow", "0");
+        bar.appendChild(make(doc, "span", "strip-progress-fill"));
+        frame.appendChild(bar);
         return frame;
     }
+
+    /** A waiting tile's bar and its number at `share`, 0 to 1 -- or moving, with no
+     *  number, while only that its run goes on is known (a WanGP that reports no steps).
+     *  The number is whole percent, rounded down: 100% is a run that is made. */
+    function paintTileBar(item, share) {
+        const bar = item.querySelector(".strip-progress");
+        if (!bar) return;
+        const fill = bar.firstChild;
+        const known = typeof share === "number";
+        if (bar.classList.contains("moving") === known) bar.classList.toggle("moving", !known);
+        const percent = known ? Math.floor(Math.min(Math.max(share, 0), 1) * 100) : null;
+        const width = known ? Math.round(Math.min(Math.max(share, 0), 1) * 1000) / 10 + "%" : "";
+        if (fill && fill.style.width !== width) fill.style.width = width;
+        if (known) {
+            if (bar.getAttribute("aria-valuenow") !== String(percent)) bar.setAttribute("aria-valuenow", String(percent));
+        } else if (bar.hasAttribute("aria-valuenow")) {
+            bar.removeAttribute("aria-valuenow");
+        }
+        const words = item.querySelector(".strip-percent");
+        const text = known ? percent + "%" : "";
+        if (words && words.textContent !== text) words.textContent = text;
+    }
+
+    /** How far a tile's run has got, 0 to 1, or null while only that it goes on is known:
+     *  0 until it is made -- waiting its turn, Run, its prompt being written -- then
+     *  WanGP's own share or Forge's (`progress`), 1 once it is made. While it is made it
+     *  never goes back (Forge's share starts again for a Hires fix pass, WanGP's for a
+     *  phase), so the bar only fills. */
+    Cards.prototype.tileShare = function (job, runId) {
+        const key = String((job && job.id) || runId || "");
+        if (job && job.state === "done") {
+            this.tileShares.delete(key);
+            return 1;
+        }
+        if (!job || job.state !== "running") {
+            this.tileShares.delete(key);
+            return 0;
+        }
+        const progress = job.progress;
+        const live = this.live.get(job.id);
+        let share = null;
+        if (progress && typeof progress.fraction === "number") share = progress.fraction;
+        else if (live && typeof live.share === "number" && !live.text) share = live.share;
+        else if (job.lane === "forge" || !progress || live) share = 0;
+        if (share === null) return null;
+        const most = Math.max(this.tileShares.get(key) || 0, Math.min(Math.max(Number(share) || 0, 0), 1));
+        this.tileShares.set(key, most);
+        return most;
+    };
+
+    /** A tile's bar as its run is now: a frame still waiting at its run's share, one whose
+     *  picture came and is loading behind it at 100%. */
+    Cards.prototype.paintTile = function (item) {
+        const waiting = (item.getAttribute("data-state") || "").indexOf("wait|") === 0;
+        const arriving = item.classList.contains("arriving");
+        if (!waiting && !arriving) return;
+        const runId = item.getAttribute("data-run") || "";
+        paintTileBar(item, arriving ? 1 : this.tileShare(this.jobs.get(runId), runId));
+    };
+
+    /** Every drawn tile of a run -- or of every run -- painted as its run is now. */
+    Cards.prototype.paintTiles = function (id) {
+        this.strips.forEach((kept) => {
+            const row = kept && kept.node && kept.node.querySelector(".strip-row");
+            if (!row) return;
+            Array.prototype.forEach.call(row.children, (item) => {
+                if (!id || item.getAttribute("data-run") === id) this.paintTile(item);
+            });
+        });
+    };
 
     /** Put the gallery's tiles in: a tile not there yet added at its place, one whose
      *  picture came filled in place, the rest left as they are (2026-12-21, the always-keep
@@ -4169,6 +4258,7 @@
             const next = before ? before.nextSibling : row.firstChild;
             if (next !== item) row.insertBefore(item, next);
             before = item;
+            this.paintTile(item);
         });
         if (!group.provisional) {
             have.forEach((item) => {
@@ -5157,6 +5247,8 @@
      *  a picture that was not being made. A tile stays its waiting frame until its own
      *  picture is there (`fillTile`). */
     Cards.prototype.paintLive = function (id) {
+        // Its tiles' bars, whichever run the card shows.
+        this.paintTiles(id);
         const entry = this.drawnCards.get(id);
         const card = entry && entry.node;
         if (!card) return;
@@ -8305,11 +8397,31 @@
         ".strip-face { display: flex; flex-direction: column; align-items: center; justify-content: center;",
         "  width: 100%; height: 100%; min-height: 0; }",
         ".strip-item.waiting { border: none; }",
-        ".strip-wait { box-sizing: border-box; display: flex; flex-direction: column; align-items: center;",
+        ".strip-wait { position: relative; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;",
         "  justify-content: center; gap: 2px; width: 100%; max-width: 100%; max-height: var(--strip-tile);",
         "  aspect-ratio: var(--ratio, 1); border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor);",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.06)); overflow: hidden;",
         "  font-size: 0.78em; color: var(--body-text-color-subdued, inherit); text-align: center; padding: 4px; }",
+        ".strip-wait-line { display: block; max-width: 100%; }",
+        // How far it has got: the number over a bar along the frame's foot, both filled
+        // smoothly between readings (Forge's every 1.5 s). The words and the number are
+        // centred in the room over the bar; in a frame too small for both -- its room inside
+        // the padding under two lines and the number, or too narrow for the words on two
+        // lines -- the number alone.
+        ".strip-wait.with-bar { container-type: size; padding-bottom: 16px; }",
+        "@container (max-height: 48px) or (max-width: 72px) {",
+        "  .with-bar:has(.strip-percent:not(:empty)) .strip-wait-line { display: none; } }",
+        ".strip-percent { font-size: 1.15em; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums;",
+        "  color: var(--body-text-color, inherit); }",
+        ".strip-percent:empty { display: none; }",
+        ".strip-progress { position: absolute; left: 12%; right: 12%; bottom: 8px; height: 4px; border-radius: 2px;",
+        "  overflow: hidden; background: var(--border-color-primary, rgba(127, 127, 127, 0.3)); }",
+        ".strip-progress-fill { display: block; height: 100%; width: 0; border-radius: inherit;",
+        "  background: var(--color-accent, currentColor); transition: width 1.2s linear; }",
+        ".strip-progress.moving .strip-progress-fill { width: 30%; transition: none;",
+        "  animation: mc-plus-meter 1.6s ease-in-out infinite; }",
+        "@media (prefers-reduced-motion: reduce) { .strip-progress-fill { transition: none; }",
+        "  .strip-progress.moving .strip-progress-fill { animation: none; } }",
         ".strip-dots::after { content: \"\"; display: inline-block; width: 1.2em; text-align: left;",
         "  animation: mc-plus-dots 1.2s steps(4, end) infinite; }",
         "@keyframes mc-plus-dots { 0% { content: \"\"; } 25% { content: \".\"; } 50% { content: \"..\"; }",

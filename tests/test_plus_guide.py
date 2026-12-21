@@ -258,7 +258,7 @@ class TestWhatTheGuideSays:
         # (2026-12-18). And for the notes of what macros make (2026-12-19). And for
         # pictures named in words, and what a message that names none works from (the same day).
         # And for one gallery a reply, full screen's zones and a thread that waits for
-        # yours (2026-12-21).
+        # yours (2026-12-21). And for a waiting frame's own progress (the same day).
         assert len(GUIDE.split()) < 6700
 
     def test_its_sentences_are_short(self):
