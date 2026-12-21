@@ -27,10 +27,17 @@ then.
 for its turn exactly as a reply does -- the same acquisition
 (``mc_llm_sessions._Gpu``): for an image generation on its card, a Voice Box
 render, another language-model job -- under the name *the cache update*, and
-it gives up only when a message in the same conversation takes its place
+it gives up when a message in the same conversation takes its place
 (below) or when no server is running, in which case there is no cache to
 update and the next message reads the conversation as it would anyway. It
 never starts or restarts a server (``warm_client``).
+
+**The thread you are on goes first** (2026-12-21: a message waited 3.5 minutes
+behind two other threads read whole after a restart). A message sent in any
+conversation, and a Conversation+ thread opened, stop every *other* conversation's
+update -- waiting or reading, the reading's request ended where it is -- but a
+re-roll's giving back (:func:`give_way`); and while a reply of another conversation
+is under way an update does not take the card (:func:`_after_replies`).
 
 **Two forms, the same reading.** Where the chat template renders a reply that a
 request ends on (which llama-server continues) the same way as a past reply --
@@ -150,17 +157,88 @@ class _Update:
         # A Conversation+ thread's: the request its next message will be sent as, up to
         # its words, read after the conversation on the same turn (mc_llm_next_turn).
         self.ahead = None
+        # Why another conversation stopped it (:func:`give_way`), for its console line;
+        # and whether it has said once that it waits for another conversation's reply.
+        self.stopped = ""
+        self.said_behind = False
 
 
 _guard = threading.Lock()
 _pending: dict[str, _Update] = {}
 
+SENT = "a message was sent in another conversation"
+"""Why an update stopped when a reply of another conversation was asked for."""
+
+OPENED = "another conversation was opened"
+"""Why it stopped when another Conversation+ thread came on screen."""
+
+BEHIND = ("a cache update waits for a reply in another conversation before it takes "
+          "the card")
+
+
+def give_way(conversation: str, why: str = SENT) -> list:
+    """Every other conversation's update stops, for ``conversation``'s reply or because
+    it is the thread on screen now (2026-12-21: "if I send a new message, i really need
+    all the cache loading for none relevant content to be halted ... It looks like its
+    loading cache for a thread im not even on"). One waiting for its turn is dropped; one
+    reading has its request ended, which llama-server stops at its next report; one reading
+    ahead the next message's start the same. A re-roll's giving back (``holds``) is left
+    to finish: it is seconds, and it keeps what the re-roll held. What the stopped ones
+    read so far stays in their slot, so reading them again later goes on from there.
+
+    The answer: ``[(key, was_reading)]`` for each stopped. Never raises."""
+    name = str(conversation or "")
+    stopped = []
+    try:
+        with _guard:
+            for other, update in _pending.items():
+                if other == name or update.done.is_set() or update.cancel.is_set():
+                    continue
+                if update.holds:
+                    continue
+                update.stopped = why
+                update.cancel.cancel()
+                stopped.append((update.key, bool(update.reading)))
+    except Exception:
+        logger.debug("Model Chain: could not stop the other conversations' cache updates",
+                     exc_info=True)
+    return stopped
+
+
+def _replying_besides(name: str) -> bool:
+    """Whether a reply of a conversation other than ``name`` is asked for and not yet
+    over (``mc_llm_conversation_ops.replying``): an update of another conversation then
+    waits, so it never takes the card from under a message. Never raises."""
+    try:
+        import mc_llm_conversation_ops as ops
+
+        return bool(ops.replying(besides=name))
+    except Exception:
+        logger.debug("Model Chain: could not ask whether a reply is under way", exc_info=True)
+        return False
+
+
+def _after_replies(update: _Update) -> bool:
+    """Wait while a reply of another conversation is under way (:func:`_replying_besides`):
+    True to go on, False when it was stopped meanwhile. A re-roll's giving back is not
+    held: a reply of its own conversation may be waiting for it."""
+    if getattr(update, "holds", False):
+        return True
+    while _replying_besides(update.name):
+        if not update.said_behind:
+            update.said_behind = True
+            logger.info("Model Chain: %s", BEHIND)
+        if update.cancel.event.wait(POLL):
+            return False
+    return not update.cancel.is_set()
+
 
 def pending(conversation: str) -> bool:
-    """Whether this conversation is waiting to be, or being, read again right now."""
+    """Whether this conversation is waiting to be, or being, read again right now. One
+    stopped (:func:`give_way`) is not: it is on its way out."""
     with _guard:
         update = _pending.get(str(conversation or ""))
-    return update is not None and not update.done.is_set()
+    return update is not None and not update.done.is_set() and not update.cancel.is_set()
 
 
 def progress(conversation: str) -> dict | None:
@@ -246,13 +324,17 @@ def _told(update: _Update):
     import mc_llm_next_turn
 
     waiting = (RESTORE_WAITING if update.lead == RESTORE
-               else AHEAD_WAITING if update.lead == mc_llm_next_turn.LINE else WAITING)
+               else AHEAD_WAITING if update.lead == mc_llm_next_turn.LINE
+               else FIRST_WAITING if update.lead == mc_llm_next_turn.FIRST_LINE else WAITING)
     return mc_llm_reading.said(waiting, found), ({"progress": shown} if shown else None), reports
 
 
 AHEAD_WAITING = "Finishing the read-ahead of the notes this message carries…"
 """What a reply says while it waits for the read-ahead of its own start
 (:mod:`mc_llm_next_turn`): the notes it reads are the ones it would have read itself."""
+
+FIRST_WAITING = "Finishing the read-ahead of how this conversation begins…"
+"""And a new thread's first message, waiting for the read-ahead of its system prompt."""
 
 
 REGROW = "Taking the whole card back from WanGP: reading the conversation into it…"
@@ -298,7 +380,11 @@ def schedule(key, build, said: str = "", start: bool = False, restore: bool = Fa
     update.ahead = ahead
     with _guard:
         running = _pending.get(name)
-        if running is not None and not running.done.is_set():
+        if running is not None and not running.done.is_set() and running.cancel.is_set():
+            # Stopped and on its way out (give_way): this one takes its place, and the
+            # pages hear when this one is done, not that one.
+            running.replaced = True
+        elif running is not None and not running.done.is_set():
             if running.holds and not running.reading and restore:
                 # The giving back that is waiting already gives back the same.
                 return False
@@ -461,10 +547,15 @@ def _update(build, update: _Update) -> str:
     starting = bool(getattr(update, "start", False))
     if not starting and _warm_client(False) is None:
         return ""
+    # A reply of another conversation goes first, however this got in line
+    # (2026-12-21: a message waited 3.5 minutes behind other threads' reads).
+    if not _after_replies(update):
+        return ""
     gpu = sessions._Gpu(LABEL, update.cancel)
     try:
         # A reply's own wait: the image job on this card, a speech guest's
-        # turn, the lock. Stopped only by a message that takes its place.
+        # turn, the lock. Stopped by a message that takes its place, and by a
+        # message or an opening in another conversation (give_way).
         if not _drive(gpu.acquire()):
             return ""
         if getattr(update, "restore", False):
@@ -475,9 +566,15 @@ def _update(build, update: _Update) -> str:
             if _given_back(update):
                 return (f"the conversation's cache was given back from the RAM disk after the re-roll "
                         f"in {time.monotonic() - began:.1f}s; nothing was read again")
+            # Not given back: what follows is a reading like any other, and another
+            # conversation's message may stop it.
+            with _guard:
+                update.holds = False
         request = build()
         if request is None:
-            return ""
+            # Nothing to read again -- a new thread -- but its first message's start,
+            # the system prompt, may be read ahead (mc_llm_next_turn).
+            return _ahead_alone(update)
         # Asked again with the card held: the server may have been stopped or
         # replaced while this waited, and then there is no cache to update.
         client = _started(request) if starting else _warm(request)
@@ -515,16 +612,22 @@ def _update(build, update: _Update) -> str:
         if request.conversation and callable(saving):
             if sessions._takes(saving, "on_progress"):
                 kept["on_progress"] = heard
-            saving(request.conversation, messages, 1, request.seed, _discard, None,
-                   temperature=request.temperature, top_p=request.top_p, **kept)
+            # Its stop given to the request, so a message in another conversation ends
+            # the reading where it is (give_way), not when it is done.
+            saving(request.conversation, messages, 1, request.seed, _discard,
+                   update.cancel.event, temperature=request.temperature,
+                   top_p=request.top_p, **kept)
         else:
             sent = {"fields": thinking} if thinking else {}
             if sessions._takes(client.stream_chat, "on_progress"):
                 sent["on_progress"] = heard
-            client.stream_chat(messages, 1, request.seed, _discard,
+            client.stream_chat(messages, 1, request.seed, _discard, update.cancel.event,
                                temperature=request.temperature, top_p=request.top_p, **sent)
         with _guard:
             found = update.progress
+            stopped = update.stopped if update.cancel.is_set() else ""
+        if stopped:
+            return _stopped_line(stopped, found, time.monotonic() - began)
         how_much = ""
         if found and mc_llm_reading.read(found):
             how_much = f" ({mc_llm_reading.read(found):,} tokens"
@@ -543,12 +646,43 @@ def _update(build, update: _Update) -> str:
         gpu.release()
 
 
+def _stopped_line(why: str, found: dict | None, seconds: float) -> str:
+    """The console line of a reading another conversation stopped: why, and how far it
+    had read -- counts and seconds alone."""
+    import mc_llm_reading
+
+    how_far = ""
+    if found:
+        how_far = (f" after {mc_llm_reading.read(found):,} of "
+                   f"{mc_llm_reading.to_read(found):,} tokens")
+    return (f"the cache update stopped reading a conversation, because {why},"
+            f"{how_far} in {seconds:.1f}s")
+
+
+def _ahead_alone(update: _Update) -> str:
+    """With the card held, a thread with nothing to read again -- a new one -- has its
+    first message's start read ahead alone, its system prompt: the console line, or
+    ``""``."""
+    if getattr(update, "ahead", None) is None or not update.name:
+        return ""
+    client = _warm_client(False)
+    if client is None:
+        return ""
+    with _guard:
+        if update.cancel.is_set():
+            return ""
+        update.reading = True
+    return _read_ahead(update, client, None)
+
+
 def _read_ahead(update: _Update, client, request) -> str:
     """With the card still held, the next message's start read too, for a Conversation+
-    thread whose next message carries notes (:mod:`mc_llm_next_turn`): its console line,
-    or ``""``."""
+    thread whose next message carries notes, or a new thread's first message
+    (:mod:`mc_llm_next_turn`): its console line, or ``""``. ``request`` None for a thread
+    with nothing read before it."""
     build = getattr(update, "ahead", None)
-    if build is None or update.cancel.is_set() or not getattr(request, "conversation", ""):
+    conversation = getattr(request, "conversation", "") if request is not None else update.name
+    if build is None or update.cancel.is_set() or not conversation:
         return ""
     try:
         found = build()
@@ -559,19 +693,19 @@ def _read_ahead(update: _Update, client, request) -> str:
         return ""
     import mc_llm_next_turn
 
+    said = mc_llm_next_turn.FIRST_LINE if found.get("first") else mc_llm_next_turn.LINE
     with _guard:
         update.progress = None
-        update.lead = mc_llm_next_turn.LINE
+        update.lead = said
     if update.key is not None:
         try:
             import mc_llm_conversation_service as service
 
-            service.publish(service.CACHE_UPDATE, update.key, updating=True,
-                            line=mc_llm_next_turn.LINE)
+            service.publish(service.CACHE_UPDATE, update.key, updating=True, line=said)
         except Exception:
             logger.debug("Model Chain: could not tell the pages about the read-ahead",
                          exc_info=True)
-    return mc_llm_next_turn.read(client, found, request.conversation, update.cancel.event,
+    return mc_llm_next_turn.read(client, found, conversation, update.cancel.event,
                                  on_progress=_heard(update))
 
 
@@ -637,5 +771,7 @@ def reset() -> None:
         _pending.clear()
 
 
-__all__ = ["AHEAD_WAITING", "LABEL", "LINE", "PROBE", "RESTORE", "RESTORE_WAITING", "TELL_EVERY", "WAITING", "WAIT_LIMIT",
-           "continues", "lead", "line", "pending", "progress", "reset", "schedule", "wait", "warm"]
+__all__ = ["AHEAD_WAITING", "BEHIND", "FIRST_WAITING", "LABEL", "LINE", "OPENED", "PROBE", "RESTORE",
+           "RESTORE_WAITING", "SENT", "TELL_EVERY", "WAITING", "WAIT_LIMIT",
+           "continues", "give_way", "lead", "line", "pending", "progress", "reset", "schedule",
+           "wait", "warm"]

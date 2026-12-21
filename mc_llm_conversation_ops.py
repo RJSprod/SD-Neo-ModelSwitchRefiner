@@ -357,6 +357,19 @@ def running() -> list:
                 if operation.phase not in TERMINAL]
 
 
+def replying(besides: str = "") -> bool:
+    """Whether a reply is asked for and not yet over in a conversation other than
+    ``besides`` (a conversation's name, ``mc_llm_conversation_service.conversation_name``):
+    what a cache update of another conversation waits for before it takes the card
+    (:mod:`mc_llm_cache_update`), so a message never waits behind a background read."""
+    import mc_llm_conversation_service as service
+
+    with _guard:
+        keys = [operation.key for operation in _operations.values()
+                if operation.phase not in TERMINAL]
+    return any(service.conversation_name(key) != str(besides or "") for key in keys)
+
+
 def last_failure(key: Key, revision) -> dict | None:
     """The thread's newest reply, when it failed and the thread is as it left it.
 
@@ -431,8 +444,10 @@ def reset() -> None:
         for ready in _ready.values():
             ready.done.set()
         _ready.clear()
+    global _on_screen
     with _opened_guard:
         _opened_at.clear()
+        _on_screen = None
 
 
 def _publish(operation: Operation, kind: str, force: bool = False, **payload) -> None:
@@ -612,6 +627,10 @@ def begin(envelope, scope: str) -> dict:
                        {"action": action, "page_id": envelope.page_id})
     with _guard:
         _operations[operation.operation_id] = operation
+    # Every other conversation's background reading stops, so this reply takes the card
+    # at once (2026-12-21: a message waited 3.5 minutes behind two others'); one asked for
+    # from now on waits for it (replying), so nothing gets in front of it.
+    _others_give_way(operation.key, SENT_WORDS)
     _publish(operation, service.OPERATION_ACCEPTED, force=True, phase=ACCEPTED,
              status=operation.status_text, revision=plan["result_revision"] or None,
              target_index=operation.target_index, target_kind=operation.target_kind)
@@ -642,6 +661,44 @@ def begin(envelope, scope: str) -> dict:
             # panel, so every reply sent from it was synthesised for thirty
             # seconds for nobody and dropped -- mc_voice_turn.CLIENT_WAIT).
             "speech_turn_id": operation.speech_turn_id}
+
+
+SENT_WORDS = "a message was sent"
+OPENED_WORDS = "Conversation+ — a thread was opened"
+
+
+def _others_give_way(key: Key, said: str) -> None:
+    """Every other conversation's cache update stops (``mc_llm_cache_update.give_way``):
+    for a reply of ``key``'s (``said`` :data:`SENT_WORDS`) or because ``key``'s thread is
+    the one on screen now (:data:`OPENED_WORDS`). A thread whose reading stopped may be
+    got ready again at once when it is opened again. Counts alone in the log. Never
+    raises."""
+    try:
+        import mc_llm_cache_update
+        import mc_llm_conversation_service as service
+
+        why = mc_llm_cache_update.SENT if said == SENT_WORDS else mc_llm_cache_update.OPENED
+        stopped = mc_llm_cache_update.give_way(service.conversation_name(key), why)
+    except Exception:
+        logger.debug("Model Chain: could not stop the other conversations' cache updates",
+                     exc_info=True)
+        return
+    if not stopped:
+        return
+    with _opened_guard:
+        for other, _ in stopped:
+            if other is not None:
+                _opened_at.pop(_ready_id(other), None)
+    reading = sum(1 for _, was in stopped if was)
+    waiting = len(stopped) - reading
+    parts = []
+    if reading:
+        parts.append(f"{reading} other conversation's reading stopped" if reading == 1
+                     else f"{reading} other conversations' readings stopped")
+    if waiting:
+        parts.append(f"{waiting} waiting dropped")
+    logger.info("Model Chain: %s: the cache updates of other conversations gave way -- %s",
+                said, ", ".join(parts))
 
 
 def _made_notes_give_way() -> None:
@@ -2788,7 +2845,11 @@ def _ahead_request(key: Key) -> dict | None:
         return None
     conversation, _ = store_module.read(service.chats(), key)
     history = list(conversation.messages)
-    if not history or not _ends_on_reply(history):
+    # A new thread's first message begins with the system prompt -- the macros, the
+    # notes on how to call them -- which is read ahead whole (2026-12-21: a first
+    # message read 11,109 tokens of it after it was sent).
+    first = not history
+    if history and not _ends_on_reply(history):
         return None
     history.append(Message(role=USER, versions=[NEXT_MARK]))
     character = _character(key.character)
@@ -2803,10 +2864,15 @@ def _ahead_request(key: Key) -> dict | None:
     wire = _video_wire(build(character, persona, _sent(history, window, every, key),
                              context_size=_context_of(key), reply_tokens=tokens,
                              every_picture=every, system_extra=extra, trim=False))
-    if needs_vision(wire) or _carries_video(wire) or not _carries_before(wire, NEXT_MARK):
+    if needs_vision(wire) or _carries_video(wire):
         return None
-    return {"messages": _with_thinking(wire, reasoning), "thinking": thinking,
-            "mark": NEXT_MARK}
+    if not first and not _carries_before(wire, NEXT_MARK):
+        return None
+    found = {"messages": _with_thinking(wire, reasoning), "thinking": thinking,
+             "mark": NEXT_MARK}
+    if first:
+        found["first"] = True
+    return found
 
 
 def _carries_before(wire, mark: str) -> bool:
@@ -3015,6 +3081,12 @@ def _reply_events(operation: Operation, plan: dict):
     yield from _with_lookups(operation, plan)
 
 
+PAUSED_FOR_GUIDE = "the guide of the macro it chose goes on its wire, and it goes on"
+PAUSED_FOR_NOTES = "the notes it looked up go on its wire, and it goes on"
+"""What the console says of a part of a reply stopped at a chosen macro's call or a lookup
+(``mc_llm_sessions.Cancellation.pause``): it was paused, not cancelled."""
+
+
 class _Linked:
     """A stop of a reply's own, which the user's Stop also sets: what ends one part of a
     reply at a lookup without stopping the reply."""
@@ -3031,6 +3103,8 @@ class _Linked:
     def _follow(self) -> None:
         while not self._over.is_set():
             if self._parent.event.wait(0.2):
+                # The user's Stop: a cancel, whatever this part was stopped for.
+                self.token.paused = ""
                 self.token.cancel()
                 return
 
@@ -3330,12 +3404,12 @@ def _with_lookups(operation: Operation, plan: dict):
                         # What came after the call's name was written without its guide.
                         opened = chosen
                         part = part[:chosen[0].end()]
-                        link.token.cancel()
+                        link.token.pause(PAUSED_FOR_GUIDE)
                     elif match is not None:
                         # What came after the tag was written without its notes.
                         part = part[:match.end()]
                         found = match.group(1)
-                        link.token.cancel()
+                        link.token.pause(PAUSED_FOR_NOTES)
                     now = page_text(done_raw + part)
                     if now.startswith(shown) and len(now) > len(shown):
                         yield sessions.Event(sessions.CHUNK, now[len(shown):])
@@ -4484,24 +4558,33 @@ OPEN_AGAIN_SECONDS = 20.0
 
 _opened_at: dict = {}
 _opened_guard = threading.Lock()
+_on_screen = None
+"""The thread last opened (:func:`_ready_id`): the one a model's load is finished for."""
 
 
 def get_ready(key: Key) -> dict:
     """A Conversation+ thread was opened (2026-12-19: "always be ready for me to hit the
     button"): load the model if it is not up and read the thread ahead, in the
-    background, as its next message will begin. Nothing while a reply is being written,
-    while what follows one is being done or the thread is read already, or within
-    :data:`OPEN_AGAIN_SECONDS` of the last time. ``{"started": bool, "why": str}``."""
+    background, as its next message will begin -- a new thread its system prompt. It is
+    the thread on screen now (2026-12-21: "It looks like its loading cache for a thread im
+    not even on"): every other conversation's reading stops first (:func:`_others_give_way`).
+    Nothing more while a reply is being written, while what follows one is being done or
+    the thread is read already, or within :data:`OPEN_AGAIN_SECONDS` of the last time.
+    ``{"started": bool, "why": str}``."""
     import mc_llm_cache_update
     import mc_llm_conversation_service as service
 
+    global _on_screen
     if not _plus_key(key) or _learn(key):
         return {"started": False, "why": "not a Conversation+ thread"}
+    ident = _ready_id(key)
+    with _opened_guard:
+        _on_screen = ident
+    _others_give_way(key, OPENED_WORDS)
     if for_conversation(key) is not None or getting_ready(key) \
             or mc_llm_cache_update.pending(service.conversation_name(key)):
         return {"started": False, "why": "busy"}
     now = time.monotonic()
-    ident = _ready_id(key)
     with _opened_guard:
         last = _opened_at.get(ident)
         if last is not None and now - last < OPEN_AGAIN_SECONDS:
@@ -4510,6 +4593,12 @@ def get_ready(key: Key) -> dict:
     threading.Thread(target=_open_ready, args=(key,), name="mc-conversation-open",
                      daemon=True).start()
     return {"started": True, "why": ""}
+
+
+def _still_on_screen(key: Key) -> bool:
+    """Whether ``key``'s thread is still the one last opened."""
+    with _opened_guard:
+        return _on_screen == _ready_id(key)
 
 
 def _open_ready(key: Key) -> None:
@@ -4530,6 +4619,16 @@ def _open_ready(key: Key) -> None:
                             "not be loaded ahead, so the first message loads it")
                 return
         if for_conversation(key) is not None or getting_ready(key):
+            return
+        if not _still_on_screen(key):
+            # Another thread was opened while the model loaded: that one is read.
+            service.publish(service.CACHE_UPDATE, key, updating=False)
+            with _opened_guard:
+                _opened_at.pop(_ready_id(key), None)
+            logger.info("Model Chain: Conversation+ — a thread was opened: %s; another "
+                        "was opened since, so this one is not read",
+                        f"the model was loaded in {time.monotonic() - began:.1f} s"
+                        if loaded else "the model was up")
             return
         scheduled = rewarm(key, said=OPENING_TEXT)
         if not scheduled and not mc_llm_cache_update.pending(service.conversation_name(key)):

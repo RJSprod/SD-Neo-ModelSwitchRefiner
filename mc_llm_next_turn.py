@@ -19,6 +19,10 @@ for and thrown away, to the conversation's own slot. llama-server keeps a checkp
 tokens before the end of every prompt it reads (b13007's ``checkpoint_offsets``), so the
 next message resumes there and reads its own words alone.
 
+A new thread has nothing to read again, and its first message begins with the system
+prompt -- the macros and how to call them, some ten thousand tokens: that is read ahead
+alone, the same way, once the thread is opened (2026-12-21).
+
 Nothing it reads is kept on disk: its slot is not saved. A message that names other
 pictures parts from it earlier and reads from there, as it would have anyway.
 
@@ -39,6 +43,9 @@ logger = logging.getLogger("model_chain")
 
 LINE = "Reading ahead the notes your next message carries…"
 """What the pages' quiet line says while it reads."""
+
+FIRST_LINE = "Reading ahead how this conversation begins…"
+"""And while it reads a new thread's system prompt, for its first message."""
 
 TOKENIZE_TIMEOUT = 15.0
 READ_TIMEOUT = 600.0
@@ -122,7 +129,7 @@ def read(client, ahead: dict, conversation: str, cancel=None, on_progress=None) 
         except Exception:
             logger.debug("Model Chain: could not note the read-ahead's slot", exc_info=True)
     if stopped:
-        return (f"the next message's start was read ahead in part: a message came "
+        return (f"the next message's start was read ahead in part: it was stopped "
                 f"{time.monotonic() - began:.1f}s in")
     timings = finished.get("timings") if isinstance(finished.get("timings"), dict) else {}
     fresh = _int(timings.get("prompt_n"))
@@ -255,5 +262,5 @@ def _why(exc: Exception) -> str:
     return f"{type(exc).__name__}" + (f" {status}" if status else "")
 
 
-__all__ = ["LINE", "READY_LINE", "SLACK_TOKENS", "forget", "read", "ready", "reset", "taken",
+__all__ = ["FIRST_LINE", "LINE", "READY_LINE", "SLACK_TOKENS", "forget", "read", "ready", "reset", "taken",
            "verdict"]
