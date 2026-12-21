@@ -295,9 +295,8 @@ its macros make, left to right.
   **⬇ Download** (or **⬇ Folder**), **✕ Back** and **💾 Save**. Along the
   bottom: **◀ Previous** and **Next ▶**. Their words show for a
   moment when it opens. Tap once and wait a moment for a zone to act. Two
-  quick taps leave instead. A tap draws nothing over the picture. On a wide
-  window with a mouse they are a pad at one side; drag or click its grip to
-  move it.
+  quick taps leave instead. A tap draws nothing over the picture. The zones
+  always cover the whole screen.
 - The **mouse wheel** zooms in and out around the pointer. Zoomed in, drag to
   look around. The next one shows whole.
 - **Swipe**, or press **← →**, to move to the next or the one before. A swipe

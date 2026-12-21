@@ -9,12 +9,16 @@ image tab!"; then "don't apply the gallery tap areas to videos. Ohh, and swipe s
 work, swiper left and right on a gallery, I would like that gesture to not trigger the
 buttons"; and later the same day "do not render those semi transparent overlay when I tap
 a tap area in full screen gallery" and "give the conversation + full screen gallery some
-scroll wheel zoom support when in full screen" (docs/28 §92.1, §92.2).
+scroll wheel zoom support when in full screen" (docs/28 §92.1, §92.2); and "every time I'm
+in full screen, the button should be in full screen. There should be no ability to drag a
+smaller touch area" (docs/28 §95).
 
 The room is drawn as ``test_plus_page`` draws it, with Forge's settings as
 ``test_plus_versions_page`` declares them.
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
 from test_plus_versions_page import CLIP, OUT, VIEWER, double_tap, run, with_forge
@@ -61,8 +65,8 @@ def state(page):
         const shows = (node) => !!node && getComputedStyle(node).display !== 'none' && !node.hidden;
         return {{count: root.querySelector('.count').textContent,
                 kind: root.querySelector('.viewer').dataset.kind,
-                zones: shows(zones), hint: zones.classList.contains('hint'), pad: zones.classList.contains('pad'),
-                side: zones.dataset.side || '',
+                zones: shows(zones), hint: zones.classList.contains('hint'),
+                extra: [...zones.children].filter((node) => !node.classList.contains('zone')).length,
                 words: [...root.querySelectorAll('.zone')].map((cell) => cell.textContent),
                 painted: [...root.querySelectorAll('.zone')].filter((cell) =>
                     getComputedStyle(cell).backgroundColor !== 'rgba(0, 0, 0, 0)'
@@ -73,8 +77,7 @@ def state(page):
 
 
 def zone_spot(page, zone):
-    """The middle of a zone: the top half in thirds, the bottom in halves, of the view or
-    of the pad."""
+    """The middle of a zone: the top half in thirds, the bottom in halves, of the view."""
     return page.evaluate(f"""(zone) => {{ const root = {VIEWER}.shadowRoot;
         const r = root.querySelector('.z-' + zone).getBoundingClientRect();
         return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""", zone)
@@ -246,39 +249,38 @@ def test_a_video_has_no_zones_and_a_tap_pauses_it(page):
     page.wait_for_function(f"!{VIEWER}")
 
 
-def test_on_a_wide_window_with_a_mouse_the_zones_are_a_pad_at_one_side(page):
+def test_on_a_wide_window_with_a_mouse_the_zones_are_still_the_whole_view(page):
+    """No pad at one side and no grip to drag it by (docs/28 §95), whatever the Gallery
+    Quadrant's old pad setting and side were left as."""
     page.set_viewport_size({"width": 1400, "height": 760})
     drawn(page, video=False)
+    page.evaluate("localStorage.setItem('mc-gallery-quadrant:pad-side', 'left')")
+    page.evaluate("opts = Object.assign({}, opts, {model_chain_gallery_quadrant_pad: true})")
     open_on(page, "j1")
     found = state(page)
-    assert (found["pad"], found["side"]) == (True, "right")
-    pad = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.zones').getBoundingClientRect();
-        return {{left: r.left, right: r.right, width: r.width}}; }}""")
-    assert pad["width"] == 240 and pad["right"] > 1300
-    # Its Next moves; a tap outside it does nothing.
-    tap_zone(page, "br")
-    assert state(page)["count"] == "3 of 3"
-    page.mouse.click(300, 400)
+    assert (found["zones"], found["extra"]) == (True, 0), "the five zones, and nothing to drag"
+    zones = page.evaluate(f"""() => {{ const root = {VIEWER}.shadowRoot;
+        const z = root.querySelector('.zones').getBoundingClientRect();
+        const v = root.querySelector('.viewer').getBoundingClientRect();
+        return {{zones: [z.left, z.top, z.width, z.height], view: [v.left, v.top, v.width, v.height]}}; }}""")
+    assert zones["zones"] == zones["view"], zones
+    # Next is the bottom right half of the window, Previous the bottom left half.
+    page.mouse.click(1100, 600)
     page.wait_for_timeout(PAST_DOUBLE_MS)
-    assert state(page) is not None and state(page)["count"] == "3 of 3"
-    # A click on its grip sends it to the other side, kept where the quadrant keeps its own.
-    grip = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.grip').getBoundingClientRect();
-        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""")
-    page.mouse.click(grip["x"], grip["y"])
-    settle(page, 80)
-    assert state(page)["side"] == "left"
-    assert page.evaluate("localStorage.getItem('mc-gallery-quadrant:pad-side')") == "left"
-    # Outside the pad a double tap still leaves.
-    double_tap(page, 900, 400)
+    assert state(page)["count"] == "3 of 3"
+    page.mouse.click(300, 600)
+    page.wait_for_timeout(PAST_DOUBLE_MS)
+    assert state(page)["count"] == "2 of 3"
+    # A double tap anywhere still leaves.
+    double_tap(page, 700, 400)
     page.wait_for_function(f"!{VIEWER}")
 
 
-def test_the_pad_follows_the_quadrants_own_setting(page):
-    page.set_viewport_size({"width": 1400, "height": 760})
-    drawn(page, video=False)
-    page.evaluate("opts = Object.assign({}, opts, {model_chain_gallery_quadrant_pad: false})")
-    open_on(page, "j1")
-    assert state(page)["pad"] is False
+def test_the_viewer_has_no_pad_left_in_it():
+    source = (Path(__file__).resolve().parent.parent / "javascript" / "forge_assistant_plus.js").read_text(
+        encoding="utf-8")
+    for gone in ("model_chain_gallery_quadrant_pad", "pad-side", "wireGrip", ".zones.pad", "PAD_FROM_PX"):
+        assert gone not in source, gone
 
 
 # -- nothing drawn over a zone (docs/28 §92.1) ---------------------------------------- #

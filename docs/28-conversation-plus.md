@@ -5906,10 +5906,10 @@ nothing, never a tap, so a swipe moves and presses no zone. A hold still attache
 picture ‹ › and the ✕ give way to the zones; the count stays, and the keys stay the view's
 (`keepFocus`: the hidden ✕ had them, and Escape went on to the Gallery under the view too).
 
-On a window at least 900 pixels wide and 1.5 times as wide as tall, with a mouse, and the
-quadrant's own pad setting on, the zones are its pad at one side (`.zones.pad`), its grip
-dragged or clicked to the other side, the side kept where the quadrant keeps its own
-(`mc-gallery-quadrant:pad-side`). Outside the pad a tap does nothing and a double tap leaves.
+*(As first built, on a window at least 900 pixels wide and 1.5 times as wide as tall, with a
+mouse, and the quadrant's own pad setting on, the zones were its pad at one side
+(`.zones.pad`), its grip dragged or clicked to the other side, the side kept where the quadrant
+kept its own (`mc-gallery-quadrant:pad-side`). Since §95 the zones are always the whole view.)*
 
 A video has no zones: a tap plays or pauses it, a double tap leaves, ‹ › and the ✕ stay.
 Full screen also moves through the pictures of a reply still being written (`mediaList`).
@@ -5958,8 +5958,8 @@ said in words over the view (`refuse`). The mouse coming into a zone draws nothi
 remote desktop's tap is the mouse coming into the zone and then pressing, so the lighting on
 the mouse was the same overlay at the same moment, and both are gone (`light`, `hover`,
 `ZONE_LIT_MS`, `ZONE_REFUSED_MS`, `.zone.lit`, `.zone.refused`). The zones' words still show
-for half a second when the first picture shows, and the pad on a wide window with a mouse is
-still drawn faintly so it can be found.
+for half a second when the first picture shows. *(The pad on a wide window with a mouse was
+still drawn faintly so it could be found, until §95 took it out.)*
 
 ### 92.2 The wheel's zoom
 
@@ -6021,10 +6021,10 @@ gallery buttons, but a double tap exits back to Conversation view."
 Over a picture a tap is no longer its zone's at once (§91.5's `onTaps`' `now`, gone with its
 one caller). The tap layer counts taps as it does everywhere else (`onTaps`): a second tap
 within `DOUBLE_TAP_MS` (300 ms) and `DOUBLE_TAP_PX` (32 px) of the first leaves full screen
-for the conversation (`close`), wherever the two landed -- on any zone, outside the pad, or
-over a video -- and nothing else happens: no move, no save, no download. One tap with no
+for the conversation (`close`), wherever the two landed -- on any zone or over a video -- and
+nothing else happens: no move, no save, no download. One tap with no
 second in that time is its zone's then (`Viewer.tapped`, `zoneTap`): ⬇, ✕ Back, 💾, ◀ or ▶,
-as before, 300 ms after the tap. Outside the pad a lone tap still does nothing. A video is as
+as before, 300 ms after the tap. A video is as
 it was: a lone tap plays or pauses it, a double tap leaves. A hold attaches, a press that moves
 is a swipe or a zoomed picture's drag and never a tap, and the keys are unchanged.
 
@@ -6079,4 +6079,37 @@ this one is not read*.
 ### 94.3 Tests
 
 `tests/test_plus_open_while_loading.py`.
+
+## 95. Full screen: the zones are always the whole view (2026-12-21)
+
+The user: "Some time ago, we introduced gallery buttons behavior where if the screen's so big,
+it would only render the 5 buttons on one side of the screen. On the other side, and I can drag
+it. I want to remove that behavior. So every time I'm in full screen, the button should be in
+full screen. There should be no ability to drag a smaller touch area."
+
+### 95.1 No pad
+
+Over a picture the five zones are the whole view, whatever the window's size and whatever the
+pointer (`Viewer.zoneAt` reads the view's box alone): the top half in thirds, the bottom in
+halves, as on a phone. There is no pad at one side, no grip and nothing to drag: §91.5's
+`.zones.pad`, `wireGrip`, `QUADRANT_PAD`, `PAD_FROM_PX`, `PAD_ASPECT`, `PAD_SIDE_KEY`,
+`PAD_DRAG_PX` and `FINE_POINTER` are gone, and `layoutZones` only writes the top-left zone's
+words (⬇ Download or ⬇ Folder). A tap acts on its zone once no second tap has come, a double
+tap leaves (§93), and a video keeps its own tap (§91.5).
+
+### 95.2 The Gallery Quadrant too
+
+Forge's own gallery preview had the pad first (2026-12-01; README, *Gallery Quadrant*), and the
+full-screen view only followed it. It goes there too, with its switch: the zones are the whole
+preview however wide it is (`javascript/model_chain_gallery_quadrant.js` loses "The pad", its
+ResizeObserver and the `gqaPads` marker; the stylesheet loses `.gqa-pad` and `.gqa-grip`;
+`mc_gallery_quadrant.OPT_PAD` and its Settings row are gone). A value Forge kept for
+`model_chain_gallery_quadrant_pad`, and the side kept in `mc-gallery-quadrant:pad-side`, are
+read by nothing.
+
+### 95.3 Tests
+
+`tests/test_plus_viewer_zones_page.py` (a wide window with a mouse, an old pad setting and side:
+the whole view, no grip; the source holds no pad), `tests/test_gallery_quadrant_js.py`
+(`TestNoPad`), `tests/test_gallery_quadrant.py` (the section's three settings).
 

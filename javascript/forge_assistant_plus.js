@@ -215,10 +215,10 @@
     // The full-screen view's five zones over a picture, as the Gallery Quadrant draws them
     // over Forge's gallery (2026-12-21: "I want the gallery buttons there ... Basically
     // the same transparent button overlay as text to image tab!"; "don't apply the gallery
-    // tap areas to videos"): its words, how long they show when a picture first does, and
-    // its pad -- a column at one side of the view on a window at least PAD_FROM_PX wide and
-    // PAD_ASPECT times as wide as tall, with a mouse, while the quadrant's own pad setting is
-    // on -- on the side the quadrant keeps for its own. A zone is never darkened or reddened
+    // tap areas to videos"): its words, and how long they show when a picture first does.
+    // They are always the whole view, whatever its size (2026-12-21: "every time I'm in full
+    // screen, the button should be in full screen. There should be no ability to drag a
+    // smaller touch area"): no pad at one side. A zone is never darkened or reddened
     // by a tap or the mouse (2026-12-21: "do not render those semi transparent overlay when I
     // tap a tap area in full screen gallery"): a remote's tap is the mouse coming into the
     // zone and pressing, so neither lights it.
@@ -245,12 +245,6 @@
     // action that attaches that image"): one opened while attached already is drawn as any.
     const ATTACHED_RING_MS = 1200;
     const RING_FADE_MS = 300;
-    const QUADRANT_PAD = "model_chain_gallery_quadrant_pad";
-    const PAD_FROM_PX = 900;
-    const PAD_ASPECT = 1.5;
-    const PAD_SIDE_KEY = "mc-gallery-quadrant:pad-side";
-    const PAD_DRAG_PX = 4;
-    const FINE_POINTER = "(hover: hover) and (pointer: fine)";
     // A Conversation+ thread whose work waits while another conversation's message goes
     // first (mc_llm_conversation_ops.HELD_TEXT, its reply's status) -- and its pictures'
     // (mc_plus_jobs.HELD_STATUS, `held` on each job): opened again, it goes on.
@@ -1778,14 +1772,11 @@
         const tap = make(doc, "div", "tap");
         stage.appendChild(tap);
         viewer.appendChild(stage);
-        // Over a picture, the Gallery Quadrant's five zones: drawn, never pressed -- a tap
-        // is the tap layer's, and the zone is where it landed (`zoneAt`) -- but for the
-        // pad's grip.
+        // Over a picture, the Gallery Quadrant's five zones across the whole view: drawn,
+        // never pressed -- a tap is the tap layer's, and the zone is where it landed
+        // (`zoneAt`).
         const zones = make(doc, "div", "zones");
         zones.setAttribute("aria-hidden", "true");
-        const grip = make(doc, "div", "grip");
-        grip.title = "Drag to either side, or click to send it to the other side";
-        zones.appendChild(grip);
         const cells = {};
         ZONES.forEach((one) => {
             const cell = make(doc, "div", "zone z-" + one.zone, one.word);
@@ -1818,7 +1809,7 @@
         viewer.appendChild(corner);
         root.appendChild(viewer);
         this.host = host;
-        this.nodes = {host, viewer, stage, tap, zones, grip, cells, back, next, corner, count, close, goto};
+        this.nodes = {host, viewer, stage, tap, zones, cells, back, next, corner, count, close, goto};
         this.before = doc.activeElement;
         // Where it was opened from is where the reader comes back to, whatever came
         // in, was drawn again or moved meanwhile and whichever one the view moved on
@@ -2037,7 +2028,6 @@
         // moves is a swipe or nothing, never a tap, so a swipe presses no zone.
         onTaps(nodes.tap, {single: (event) => this.tapped(event),
                            double: () => this.close(), hold: () => this.attach()});
-        this.wireGrip();
         this.on(win, "resize", () => {
             if (!this.video) this.layoutZones();
             this.placeZoom();
@@ -2062,8 +2052,8 @@
         });
     };
 
-    /** A tap that stayed one: a picture's zone's where it landed -- nothing outside the
-     *  pad -- and a video's play or pause. */
+    /** A tap that stayed one: a picture's zone's where it landed, and a video's play or
+     *  pause. */
     Viewer.prototype.tapped = function (event) {
         if (this.closed) return;
         if (!this.video) {
@@ -2227,19 +2217,12 @@
     };
 
     /** The zone of the picture's five at a point -- "tl", "tm", "tr", "bl", "br" -- or ""
-     *  where there is none: over a video, or outside the pad. As the Gallery Quadrant
-     *  splits its preview: the top half in thirds, the bottom in halves. */
+     *  where there is none: over a video, or off the view. As the Gallery Quadrant splits
+     *  its preview, over the whole view: the top half in thirds, the bottom in halves. */
     Viewer.prototype.zoneAt = function (x, y) {
         const nodes = this.nodes;
         if (this.video || this.closed || !nodes.zones) return "";
-        let area = null;
-        if (nodes.zones.classList.contains("pad")) {
-            const first = nodes.cells.tl.getBoundingClientRect();
-            const last = nodes.cells.br.getBoundingClientRect();
-            area = {left: first.left, top: first.top, right: last.right, bottom: last.bottom};
-        } else {
-            area = nodes.viewer.getBoundingClientRect();
-        }
+        const area = nodes.viewer.getBoundingClientRect();
         if (x < area.left || x >= area.right || y < area.top || y >= area.bottom) return "";
         const width = area.right - area.left;
         const across = x - area.left;
@@ -2252,7 +2235,7 @@
     /** A tap on a picture that no second tap followed: its zone's, with nothing drawn over
      *  the picture -- ⬇ to the browser's downloads or the Gallery Quadrant's folder as its
      *  setting says, ✕ back to the conversation, 💾 Forge's Save, ◀ the one before, ▶ the
-     *  next. False where no zone is -- a video, or outside the pad -- and nothing is done. */
+     *  next. False where no zone is -- a video -- and nothing is done. */
     Viewer.prototype.zoneTap = function (event) {
         const zone = this.zoneAt(event.clientX, event.clientY);
         if (!zone) return false;
@@ -2281,88 +2264,13 @@
         this.zoneTimers.hint = window.setTimeout(() => zones.classList.remove("hint"), ZONE_HINT_MS);
     };
 
-    /** The zones as the whole view, or as the pad at one side of it -- the quadrant's
-     *  own pad setting on, a mouse, and a window wide enough -- with its words as the
-     *  settings say now. */
+    /** The top-left zone's words as the settings say now: ⬇ Download or ⬇ Folder. The
+     *  zones are the whole view, whatever its size. */
     Viewer.prototype.layoutZones = function () {
         const nodes = this.nodes;
-        const zones = nodes.zones;
-        if (!zones || this.closed) return;
-        const folder = savesToFolder();
-        const left = folder ? FOLDER_LABEL : DOWNLOAD_LABEL;
+        if (!nodes.zones || this.closed) return;
+        const left = savesToFolder() ? FOLDER_LABEL : DOWNLOAD_LABEL;
         if (nodes.cells.tl.textContent !== left) nodes.cells.tl.textContent = left;
-        const win = this.doc.defaultView || window;
-        let fine = false;
-        try {
-            fine = !!(win.matchMedia && win.matchMedia(FINE_POINTER).matches);
-        } catch (error) {
-            fine = false;
-        }
-        const box = nodes.viewer.getBoundingClientRect();
-        const pad = fine && !!forgeSetting(QUADRANT_PAD, true)
-            && box.width >= PAD_FROM_PX && box.width >= box.height * PAD_ASPECT;
-        if (zones.classList.contains("pad") !== pad) zones.classList.toggle("pad", pad);
-        let side = "right";
-        try {
-            side = win.localStorage.getItem(PAD_SIDE_KEY) === "left" ? "left" : "right";
-        } catch (error) { /* the right */ }
-        if (zones.getAttribute("data-side") !== side) zones.setAttribute("data-side", side);
-    };
-
-    /** The pad's grip: dragged to either side, or clicked to send the pad to the other;
-     *  the side kept where the Gallery Quadrant keeps its own. */
-    Viewer.prototype.wireGrip = function () {
-        const grip = this.nodes.grip;
-        const zones = this.nodes.zones;
-        if (!grip || !zones) return;
-        const win = this.doc.defaultView || window;
-        const put = (side) => {
-            try {
-                win.localStorage.setItem(PAD_SIDE_KEY, side);
-            } catch (error) { /* this view's alone */ }
-            zones.style.transform = "";
-            this.layoutZones();
-        };
-        let drag = null;
-        grip.addEventListener("pointerdown", (event) => {
-            if (!zones.classList.contains("pad") || (event.button && event.button !== 0)) return;
-            event.preventDefault();
-            event.stopPropagation();
-            const box = zones.getBoundingClientRect();
-            const room = this.nodes.viewer.getBoundingClientRect();
-            drag = {id: event.pointerId, x: event.clientX, moved: false, left: box.left, width: box.width, room,
-                    min: room.left + 8 - box.left, max: room.right - 8 - box.right, dx: 0};
-            try {
-                grip.setPointerCapture(event.pointerId);
-            } catch (error) { /* followed without it */ }
-        });
-        grip.addEventListener("pointermove", (event) => {
-            if (!drag || event.pointerId !== drag.id) return;
-            const dx = event.clientX - drag.x;
-            if (!drag.moved && Math.abs(dx) < PAD_DRAG_PX) return;
-            drag.moved = true;
-            zones.classList.add("dragging");
-            drag.dx = Math.max(drag.min, Math.min(drag.max, dx));
-            zones.style.transform = "translateX(" + Math.round(drag.dx) + "px)";
-        });
-        const end = (event, cancelled) => {
-            if (!drag || event.pointerId !== drag.id) return;
-            const done = drag;
-            drag = null;
-            zones.classList.remove("dragging");
-            if (cancelled) {
-                zones.style.transform = "";
-                return;
-            }
-            if (!done.moved) {
-                put(zones.getAttribute("data-side") === "left" ? "right" : "left");
-                return;
-            }
-            const middle = done.left + done.dx + done.width / 2;
-            put(middle < done.room.left + done.room.width / 2 ? "left" : "right");
-        };
-        grip.addEventListener("pointerup", (event) => end(event, false));
-        grip.addEventListener("pointercancel", (event) => end(event, true));
     };
 
     /** The picture shown, saved: `download` to the browser's downloads, the whole
@@ -8033,23 +7941,6 @@
         // Zoomed in by the wheel, a drag moves what it shows.
         ".viewer[data-zoomed=\"true\"] .tap { cursor: grab; }",
         ".viewer[data-zoomed=\"true\"][data-panning=\"true\"] .tap { cursor: grabbing; }",
-        ".grip { display: none; }",
-        // The pad: on a wide window with a mouse, a column at one side -- a grip, then the
-        // same five -- clear of the corner, always drawn faintly so it can be found.
-        ".zones.pad { inset: auto; top: max(62px, env(safe-area-inset-top)); bottom: max(8px, env(safe-area-inset-bottom));",
-        "  width: 240px; grid-template-rows: 18px 1fr 1fr; border-radius: 8px; overflow: hidden;",
-        "  background: rgba(0, 0, 0, 0.35); }",
-        ".zones.pad[data-side=\"left\"] { left: max(8px, env(safe-area-inset-left)); }",
-        ".zones.pad[data-side=\"right\"] { right: max(8px, env(safe-area-inset-right)); }",
-        ".zones.pad .grip { display: block; grid-column: 1 / 7; grid-row: 1; cursor: grab; pointer-events: auto;",
-        "  touch-action: none; }",
-        ".zones.pad .grip::before { content: \"\"; display: block; width: 28px; height: 6px; margin: 6px auto 0;",
-        "  border-top: 2px solid rgba(255, 255, 255, 0.6); border-bottom: 2px solid rgba(255, 255, 255, 0.6); }",
-        ".zones.pad.dragging, .zones.pad.dragging .grip { cursor: grabbing; }",
-        ".zones.pad .z-tl, .zones.pad .z-tm, .zones.pad .z-tr { grid-row: 2; }",
-        ".zones.pad .z-bl, .zones.pad .z-br { grid-row: 3; }",
-        ".zones.pad .zone { color: rgba(255, 255, 255, 0.85); text-shadow: 0 1px 4px rgba(0, 0, 0, 1);",
-        "  border-top: 1px solid rgba(255, 255, 255, 0.12); }",
     ].join("\n");
 
     // -- the macros manager ---------------------------------------------------------------- //
