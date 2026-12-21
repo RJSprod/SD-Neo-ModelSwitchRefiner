@@ -422,10 +422,18 @@ def test_a_double_tap_shows_a_picture_full_screen_and_its_back_zone_leaves(page)
                 src: root.querySelector('.media').getAttribute('src'),
                 bar: !!root.querySelector('.bar'), role: {VIEWER}.getAttribute('role')}}; }}""")
     assert found == {"kind": "image", "src": page.evaluate("GIF"), "bar": False, "role": "dialog"}
-    # Over a picture a tap is its zone's at once, so a double tap is two of them (docs/28
-    # §91.5): the top middle's ✕ Back leaves.
+    # Over a picture a tap is its zone's once no second tap comes (docs/28 §93): the top
+    # middle's ✕ Back leaves.
     spot = zone_centre(page, "tm")
     page.mouse.click(spot["x"], spot["y"])
+    page.wait_for_function(f"!{VIEWER} && !document.fullscreenElement")
+    # And a double tap anywhere over it leaves too.
+    spot = centre_of(page, ".job-frame")
+    double_tap(page, spot["x"], spot["y"])
+    page.wait_for_function(f"!!{VIEWER} && document.fullscreenElement === {VIEWER}")
+    page.wait_for_timeout(400)
+    x, y = viewer_centre(page)
+    double_tap(page, x, y)
     page.wait_for_function(f"!{VIEWER} && !document.fullscreenElement")
 
 

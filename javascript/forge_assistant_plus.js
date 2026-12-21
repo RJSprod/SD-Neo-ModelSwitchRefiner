@@ -707,16 +707,6 @@
                 return;
             }
             if (Math.hypot(event.clientX - was.x, event.clientY - was.y) > TAP_SLOP_PX) return;
-            // A tap its node answers at once, never the first of a double tap: the
-            // full-screen view's zones over a picture, so two quick taps on Next move twice.
-            if (typeof handlers.now === "function" && handlers.now(event)) {
-                if (tapLast && !tapLast.done) {
-                    tapLast.done = true;
-                    window.clearTimeout(tapLast.timer);
-                }
-                tapLast = null;
-                return;
-            }
             const now = Date.now();
             const last = tapLast;
             if (last && !last.done && sameTapped(last, node, key) && now - last.at <= DOUBLE_TAP_MS
@@ -2039,11 +2029,13 @@
         const nodes = this.nodes;
         const doc = this.doc;
         const win = doc.defaultView || window;
-        // A tap on a picture is its zone's, at once (`zoneTap`); a tap pauses or plays a
-        // video, and a double tap leaves it; a hold attaches what either shows to your next
-        // message, as on its card. A press that moves is a swipe or nothing, never a tap,
-        // so a swipe presses no zone.
-        onTaps(nodes.tap, {now: (event) => this.zoneTap(event), single: () => this.playPause(),
+        // A double tap leaves, over a picture as over a video (2026-12-21: "add back the
+        // double tap to exit full screen gallery, we can keep the gallery buttons by making
+        // them delayed, wait for pause"): a tap is its zone's (`zoneTap`) -- or pauses or
+        // plays a video -- once DOUBLE_TAP_MS have gone by with no second tap. A hold
+        // attaches what either shows to your next message, as on its card. A press that
+        // moves is a swipe or nothing, never a tap, so a swipe presses no zone.
+        onTaps(nodes.tap, {single: (event) => this.tapped(event),
                            double: () => this.close(), hold: () => this.attach()});
         this.wireGrip();
         this.on(win, "resize", () => {
@@ -2068,6 +2060,17 @@
         ["fullscreenchange", "webkitfullscreenchange"].forEach((type) => {
             this.on(doc, type, () => this.screenChanged());
         });
+    };
+
+    /** A tap that stayed one: a picture's zone's where it landed -- nothing outside the
+     *  pad -- and a video's play or pause. */
+    Viewer.prototype.tapped = function (event) {
+        if (this.closed) return;
+        if (!this.video) {
+            this.zoneTap(event);
+            return;
+        }
+        this.playPause();
     };
 
     /** A swipe along the view moves: to the left the next, to the right the one
@@ -2246,10 +2249,10 @@
         return across < width / 2 ? "bl" : "br";
     };
 
-    /** A tap on a picture: its zone's, at once, with nothing drawn over the picture -- ⬇
-     *  to the browser's downloads or the Gallery Quadrant's folder as its setting says, ✕
-     *  back to the conversation, 💾 Forge's Save, ◀ the one before, ▶ the next. False where
-     *  no zone is -- a video, or outside the pad -- so the tap is a tap as before. */
+    /** A tap on a picture that no second tap followed: its zone's, with nothing drawn over
+     *  the picture -- ⬇ to the browser's downloads or the Gallery Quadrant's folder as its
+     *  setting says, ✕ back to the conversation, 💾 Forge's Save, ◀ the one before, ▶ the
+     *  next. False where no zone is -- a video, or outside the pad -- and nothing is done. */
     Viewer.prototype.zoneTap = function (event) {
         const zone = this.zoneAt(event.clientX, event.clientY);
         if (!zone) return false;

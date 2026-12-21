@@ -285,12 +285,13 @@ its macros make, left to right.
 
 ## Full screen
 
-- **Double tap** a picture or a video to see it full screen. **Escape**
-  leaves.
+- **Double tap** a picture or a video to see it full screen. **Double tap**
+  again, or press **Escape**, to leave.
 - A picture has the gallery's five tap zones, as on Txt2Img. Along the top:
   **⬇ Download** (or **⬇ Folder**), **✕ Back** and **💾 Save**. Along the
   bottom: **◀ Previous** and **Next ▶**. Their words show for a
-  moment when it opens. A tap draws nothing over the picture. On a wide
+  moment when it opens. Tap once and wait a moment for a zone to act. Two
+  quick taps leave instead. A tap draws nothing over the picture. On a wide
   window with a mouse they are a pad at one side; drag or click its grip to
   move it.
 - The **mouse wheel** zooms in and out around the pointer. Zoomed in, drag to
