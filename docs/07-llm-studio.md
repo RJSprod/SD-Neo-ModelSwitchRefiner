@@ -9765,3 +9765,48 @@ all of them would not do, nothing is removed and the save is not made, as before
 
 `tests/test_plus_on_screen_first.py` and
 `tests/test_llm_saved_cache_drive.py::test_a_full_ram_disk_gives_up_its_oldest_copies_first`.
+
+## 93. A thread shows while the model starts (21 December 2026)
+
+The user, after a restart, opening a Conversation+ thread while the model loaded: "it should
+show me the conversation as soon as possible. right now, its waiting for load. the load should
+only possibly block or delay a response, not the viewing on a thread!" Then: "make it show asap
+while load is in background. Load get interrupted if I send a prompt from a different thread
+than what's loading".
+
+### 93.1 What held the view
+
+Every view draws a thread from its snapshot (`mc_llm_conversation_service.snapshot`), which
+carries the context meter (`ops.context_reading`) and how the thread's injected words are read
+(`_injection_of`), each counted in the running model's tokens. To learn whether a model ran,
+both asked `Runtime.warm_client`, which takes the runtime's lock -- and a start holds that lock
+from its first step to the server's answer (`client` → `_launch`): 23.2 s in the user's log.
+The snapshot waited for all of it, in LLM Studio, the room, the panel and the WanGP studio, and
+so did LLM Studio's own Conversation drawing a thread (`mc_llm_chat_panel._context_reading`).
+
+### 93.2 A page never waits for a start
+
+A page's counts ask `Runtime.client_now` (`mc_llm_tokens.for_view`), which waits for the lock
+`CLIENT_NOW_SECONDS` (0.25 s) at most -- anything quick the lock is held for -- and answers
+None if it is still held, and then, for `CLIENT_NOW_MEMORY` (2 s), does not wait at all: one
+snapshot asks twice. The page's counts are estimated meanwhile, as with no server up
+(`exact` false), and the store draws the thread again when a cache update ends while they are
+(`forge_assistant_store.js`'s `cache_update`), counted in the model's own tokens. The views
+that do so: the context meter, Conversation+'s token bar (`ops.prompt_parts`) and the
+injection's view, in the snapshot, after a change of it and in LLM Studio's own menus.
+What a request is built with still asks `warm_client` (`for_server`) and waits: a reply's
+window, Trim to the latest, compacting, a call's token counts.
+
+### 93.3 The preload's stop
+
+`mc_llm_sessions.preload` takes `waiting`, a Cancellation of its caller's: set while the
+card's turn is still waited for, it starts nothing (`_Gpu.acquire` reads it on each pass, and
+it is read again once the turn is taken); set once the start is under way, the start is let
+finish, its own stop never the caller's. Its log line says what it was loaded for (`why`:
+*the language model was loaded for a Conversation+ thread opened (23.2 s)*, or *while pose and
+depth were read* as before). Conversation+'s use of it: docs/28 §94.
+
+### 93.4 Tests
+
+`tests/test_plus_open_while_loading.py`.
+

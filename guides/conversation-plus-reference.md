@@ -1679,7 +1679,7 @@ The read-ahead is done.
 
 > Getting this conversation ready…
 
-An opened thread is read ahead, the model loaded first if it was not running.
+An opened thread is read ahead, the model loaded first if it was not running. The thread shows meanwhile; only a message waits for it. A message sent in another thread stops it, and the model loads for that message instead.
 
 > Bringing the conversation back after the re-roll…
 

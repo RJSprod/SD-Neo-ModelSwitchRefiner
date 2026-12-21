@@ -6038,3 +6038,45 @@ the window has passed; two quick taps on Next leave without moving; two quick ta
 and save nothing; every zone tap there and in `tests/test_plus_viewer_moves_page.py` waits past
 the window (`PAST_DOUBLE_MS`, 400 ms). `tests/test_plus_versions_page.py`: ✕ Back leaves after
 the pause, and a double tap in the middle of a picture leaves.
+
+## 94. Opened while the model loads, and a message elsewhere stops its load (2026-12-21)
+
+The user: "when. open conversation +, it should show me the conversation as soon as possible.
+right now, its waiting for load. the load should only possibly block or delay a response, not
+the viewing on a thread!"; then "make it show asap while load is in background. Load get
+interrupted if I send a prompt from a different thread than what's loading".
+
+### 94.1 It shows at once
+
+The thread's snapshot waited for the model's start, through its token counts (docs/07 §93.1).
+It no longer does (docs/07 §93.2): the thread, its cards and its status line show at once, the
+meter and the token bar estimated until the model is up. The opening's getting ready (§89, the
+room's `/ready`) goes on in the background as before -- *Getting this conversation ready:
+loading the model…*, then *Getting this conversation ready…* -- and only a message sent meanwhile
+waits for the model.
+
+### 94.2 A message in another thread stops it
+
+The thread being got ready keeps a stop (`ops._opened_now`, by thread); your message in another
+thread sets it (`_stop_openings`, from `begin`, before the other conversations' readings give
+way, §90; a Count's next reply does not). Then:
+
+- waiting for the card's turn, nothing is started (`preload`'s `waiting`): the message's own
+  reply takes the turn and starts the model;
+- with the model starting, the start goes on, since the message needs the same model;
+- it is not read ahead once the model is up (`_stood_down`), and a reading scheduled just as
+  the message came is stopped (`mc_llm_cache_update.drop`); a reading already under way is
+  stopped by the message as before (§90);
+- its line is put away at once, unless it was opened again since, and it is got ready again
+  as soon as it is opened again (its `OPEN_AGAIN_SECONDS` mark forgotten).
+
+A message in the thread itself stops nothing: its reply waits for the model, as before. The log
+says it in counts: *a message was sent: 1 other conversation(s) being got ready as opened
+stopped -- a model's start under way goes on for the message*, and *Conversation+ — a thread
+was opened: the model was loaded in 23.2 s; a message was sent in another conversation, so
+this one is not read*.
+
+### 94.3 Tests
+
+`tests/test_plus_open_while_loading.py`.
+

@@ -88,6 +88,16 @@ Long enough to outlast anything but a model load, short enough that a wedged
 one delays a generation rather than joining it. See the note in ``release``.
 """
 
+CLIENT_NOW_SECONDS = 0.25
+"""Seconds :meth:`Runtime.client_now` waits for the runtime lock before answering None:
+long enough for anything quick the lock is held for, far shorter than a model's start.
+"""
+
+CLIENT_NOW_MEMORY = 2.0
+"""Seconds after :meth:`Runtime.client_now` found the lock held for which it does not wait
+for it again: a start is most likely still under way, and one page drawn asks more than
+once."""
+
 HOST_RAM_READ_TIMEOUT = 1.0
 """Seconds :meth:`Runtime.host_ram_bytes` waits for the runtime lock before
 answering zero.
@@ -7613,6 +7623,28 @@ class Runtime:
             if self._lacks_video(configuration, needs_video):
                 return None
             return self._client(configuration)
+
+    def client_now(self, needs_vision: bool = False, needs_video: bool = False):
+        """:meth:`warm_client` for a page being drawn: None at once while a start, a stop or
+        a move holds the runtime, rather than waiting for it (2026-12-21: "it should show
+        me the conversation as soon as possible. right now, its waiting for load. the load
+        should only possibly block or delay a response, not the viewing on a thread!").
+        What the page counts is then estimated, as with no server up, and counted in the
+        model's own tokens the next time it is drawn. Waits :data:`CLIENT_NOW_SECONDS` at
+        most, and not at all within :data:`CLIENT_NOW_MEMORY` of finding it held."""
+        missed = getattr(self, "_client_now_missed", None)
+        if missed is not None and time.monotonic() - missed < CLIENT_NOW_MEMORY:
+            taken = self._lock.acquire(blocking=False)
+        else:
+            taken = self._lock.acquire(timeout=CLIENT_NOW_SECONDS)
+        if not taken:
+            self._client_now_missed = time.monotonic()
+            return None
+        try:
+            self._client_now_missed = None
+            return self.warm_client(needs_vision, needs_video)
+        finally:
+            self._lock.release()
 
     def _lacks_video(self, configuration: Config, needs_video: bool) -> bool:
         """Whether a video request finds the running server started without ffmpeg.

@@ -348,7 +348,7 @@ class TestTheRoomGetsAThreadReady:
     def test_it_loads_the_model_and_reads_the_thread_ahead(self, plus, monkeypatch, caplog):
         loaded, warmed = [], []
         monkeypatch.setattr(cache_update, "warm", lambda: False)
-        monkeypatch.setattr(sessions, "preload", lambda needs_vision=False: loaded.append(1) or True)
+        monkeypatch.setattr(sessions, "preload", lambda needs_vision=False, **_: loaded.append(1) or True)
         monkeypatch.setattr(ops, "rewarm", lambda key, said="": warmed.append(said) or True)
         with caplog.at_level(logging.INFO, logger="model_chain"):
             assert ops.get_ready(key_of(plus))["started"] is True
