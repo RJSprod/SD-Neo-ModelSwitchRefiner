@@ -36,7 +36,7 @@ SHOWN = f"""() => {{ const root = {VIEWER} && {VIEWER}.shadowRoot;
     const toast = root && root.querySelector('.toast');
     return {{open: !!forgeAssistant.plus.viewing() && !forgeAssistant.plus.viewing().closed,
              toast: toast && !toast.hidden ? toast.textContent : '',
-             ringed: root ? root.querySelector('.viewer').getAttribute('data-attached') : null}}; }}"""
+             ringed: root ? !!root.querySelector('.ring') : null}}; }}"""
 
 
 def full_view(page, index):
@@ -65,12 +65,12 @@ def test_one_of_this_threads_is_attached_by_its_number_and_a_second_hold_takes_i
     hold_the_view(room)
 
     assert room.evaluate(SHOWN) == {"open": True, "toast": "@image.1 is attached to your next message",
-                                    "ringed": "true"}
+                                    "ringed": True}
     assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 1}]
 
     hold_the_view(room)
     assert room.evaluate("attachedAll()") == []
-    assert room.evaluate(SHOWN) == {"open": True, "toast": "@image.1 is no longer attached", "ringed": "false"}
+    assert room.evaluate(SHOWN) == {"open": True, "toast": "@image.1 is no longer attached", "ringed": False}
 
 
 def test_another_threads_picture_and_clip_are_attached_by_reference_to_that_thread(room):
@@ -84,7 +84,7 @@ def test_another_threads_picture_and_clip_are_attached_by_reference_to_that_thre
     settle(room, 100)
 
     assert room.evaluate(SHOWN) == {"open": True, "toast": "This picture is attached to your next message",
-                                    "ringed": "true"}
+                                    "ringed": True}
     assert room.evaluate("attachedAll()") == [{"kind": "image", "number": 1, "thread": "t3"}]
 
     hold_the_view(room)

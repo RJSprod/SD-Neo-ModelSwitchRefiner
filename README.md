@@ -6513,7 +6513,11 @@ In full screen a hold or a right click attaches what it shows to your next messa
 (2026-12-13): one of the thread the room is on by its number, as a hold on its card
 does, and one of another thread by its number and that thread (2026-12-14): the file
 kept on this machine goes with the message, nothing is uploaded again, and in this
-thread it gets a number of its own; a second hold takes it off. Each picture and
+thread it gets a number of its own; a second hold takes it off. Attached in full
+screen, it is ringed around the picture itself for a moment and the ring goes by
+itself (2026-12-21: "it needs to go away on its own, or only show up when I perform an
+action that attaches that image"); opening one that is attached already draws
+nothing around it ([docs/28 §92.3](docs/28-conversation-plus.md)). Each picture and
 video is listed once, in the oldest thread it is in: a branch copies the messages and
 replies before it, which are the same files on disk. Only one video plays at a time -- in the room, the Gallery
 and full screen: one that starts stops the one that was playing, back at its start.

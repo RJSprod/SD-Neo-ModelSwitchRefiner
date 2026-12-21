@@ -239,6 +239,12 @@
     const PINCH_PER_PX = 0.01;
     const WHEEL_LINE_PX = 16;
     const WHEEL_PAGE_PX = 800;
+    // A picture or video attached to your next message from the full-screen view is ringed
+    // for a moment around what it shows, and the ring goes by itself (2026-12-21: "If it's
+    // going to show up, it needs to go away on its own, or only show up when I perform an
+    // action that attaches that image"): one opened while attached already is drawn as any.
+    const ATTACHED_RING_MS = 1200;
+    const RING_FADE_MS = 300;
     const QUADRANT_PAD = "model_chain_gallery_quadrant_pad";
     const PAD_FROM_PX = 900;
     const PAD_ASPECT = 1.5;
@@ -1922,7 +1928,9 @@
         if (nodes.missing && nodes.missing.parentNode) nodes.missing.parentNode.removeChild(nodes.missing);
         this.item = item;
         this.video = video;
-        // Each one shows whole, at its own size, whatever the one before was zoomed to.
+        // Each one shows whole, at its own size, whatever the one before was zoomed to, and
+        // with no ring: one that is attached already shows as any other.
+        this.unring();
         this.zoom = {scale: 1, x: 0, y: 0};
         nodes.viewer.removeAttribute("data-zoomed");
         nodes.viewer.setAttribute("data-kind", video ? "video" : "image");
@@ -2151,6 +2159,37 @@
         this.placeZoom();
     };
 
+    /** Where the picture or video itself is in the stage at its own size: the element fills
+     *  the stage and shows it `object-fit: contain`, so this is the box the picture takes in
+     *  it -- the whole stage while its size is not known. */
+    Viewer.prototype.fittedBox = function () {
+        const nodes = this.nodes;
+        const media = nodes.media;
+        const box = nodes.stage ? nodes.stage.getBoundingClientRect() : {width: 0, height: 0};
+        const width = box.width;
+        const height = box.height;
+        const natural = !media ? {w: 0, h: 0} : (media.tagName === "VIDEO"
+            ? {w: media.videoWidth, h: media.videoHeight} : {w: media.naturalWidth, h: media.naturalHeight});
+        if (!(natural.w > 0 && natural.h > 0 && width > 0 && height > 0)) return {left: 0, top: 0, width, height};
+        const fit = Math.min(width / natural.w, height / natural.h);
+        const w = natural.w * fit;
+        const h = natural.h * fit;
+        return {left: (width - w) / 2, top: (height - h) / 2, width: w, height: h};
+    };
+
+    /** Where the picture or video is on the screen now, zoomed or not, as much of it as the
+     *  view shows: the stage's own box from its corner. */
+    Viewer.prototype.shownBox = function () {
+        const fit = this.fittedBox();
+        const box = this.nodes.stage ? this.nodes.stage.getBoundingClientRect() : {width: 0, height: 0};
+        const scale = this.zoom.scale;
+        const left = Math.max(0, this.zoom.x + fit.left * scale);
+        const top = Math.max(0, this.zoom.y + fit.top * scale);
+        const right = Math.min(box.width, this.zoom.x + (fit.left + fit.width) * scale);
+        const bottom = Math.min(box.height, this.zoom.y + (fit.top + fit.height) * scale);
+        return {left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top)};
+    };
+
     /** The zoom drawn: what it shows kept over the view -- never an edge of it pulled in
      *  past the view's while it is larger than the view, and centred along a side where it
      *  is smaller -- by its own picture's box inside the element (`object-fit: contain`). */
@@ -2168,15 +2207,7 @@
         const box = nodes.stage.getBoundingClientRect();
         const width = box.width;
         const height = box.height;
-        const natural = media.tagName === "VIDEO"
-            ? {w: media.videoWidth, h: media.videoHeight} : {w: media.naturalWidth, h: media.naturalHeight};
-        let shown = {left: 0, top: 0, width, height};
-        if (natural.w > 0 && natural.h > 0 && width > 0 && height > 0) {
-            const fit = Math.min(width / natural.w, height / natural.h);
-            const w = natural.w * fit;
-            const h = natural.h * fit;
-            shown = {left: (width - w) / 2, top: (height - h) / 2, width: w, height: h};
-        }
+        const shown = this.fittedBox();
         const scale = this.zoom.scale;
         const along = (at, start, size, room) => {
             const drawn = size * scale;
@@ -2393,8 +2424,40 @@
             this.say(done === "attached" ? attacher.word + " is attached to your next message"
                 : attacher.word + " is no longer attached");
         }
+        if (done === "attached") this.ringAttached();
+        else this.unring();
         this.paint();
         return done;
+    };
+
+    /** Just attached: a ring around what it shows, for ATTACHED_RING_MS, then faded out and
+     *  gone. Never drawn for one that was attached before the view showed it. */
+    Viewer.prototype.ringAttached = function () {
+        const nodes = this.nodes;
+        if (this.closed || !nodes.viewer) return;
+        this.unring();
+        const box = this.shownBox();
+        const ring = make(this.doc, "div", "ring");
+        ring.setAttribute("aria-hidden", "true");
+        ring.style.left = box.left.toFixed(1) + "px";
+        ring.style.top = box.top.toFixed(1) + "px";
+        ring.style.width = box.width.toFixed(1) + "px";
+        ring.style.height = box.height.toFixed(1) + "px";
+        nodes.viewer.appendChild(ring);
+        nodes.ring = ring;
+        this.ringTimers = [
+            window.setTimeout(() => ring.classList.add("fading"), ATTACHED_RING_MS),
+            window.setTimeout(() => this.unring(), ATTACHED_RING_MS + RING_FADE_MS),
+        ];
+    };
+
+    /** The ring, gone at once: taken off, moved on, or closed. */
+    Viewer.prototype.unring = function () {
+        (this.ringTimers || []).forEach((timer) => window.clearTimeout(timer));
+        this.ringTimers = [];
+        const ring = this.nodes && this.nodes.ring;
+        if (ring && ring.parentNode) ring.parentNode.removeChild(ring);
+        if (this.nodes) this.nodes.ring = null;
     };
 
     /** A line over the view for a moment. */
@@ -2550,12 +2613,8 @@
         });
         nodes.back.disabled = this.at === 0;
         nodes.next.disabled = this.at === count - 1;
-        // Marked as its card is while it is attached to your next message.
-        const attacher = this.attacherOf(this.item);
-        const attached = !!(attacher && attacher.attached());
-        if (nodes.viewer && (nodes.viewer.getAttribute("data-attached") === "true") !== attached) {
-            nodes.viewer.setAttribute("data-attached", String(attached));
-        }
+        // Nothing lasting says it is attached to your next message: the chip over Send and
+        // its card do; here only the ring for a moment as it is attached (`ringAttached`).
         if (!this.video) return;
         const media = nodes.media;
         const playing = !media.paused && !media.ended;
@@ -2588,6 +2647,7 @@
         this.closed = true;
         if (viewing === this) viewing = null;
         Object.keys(this.zoneTimers).forEach((name) => window.clearTimeout(this.zoneTimers[name]));
+        this.unring();
         const doc = this.doc;
         const media = this.nodes.media;
         if (this.video && media) {
@@ -7925,9 +7985,12 @@
         ".time { flex: 0 0 auto; font-size: 0.9em; font-variant-numeric: tabular-nums; }",
         ".scrub { flex: 1 1 auto; min-width: 60px; height: 28px; margin: 0; cursor: pointer;",
         "  accent-color: var(--color-accent, #fff); }",
-        // Attached to your next message by a hold here or on its card: ringed, and said.
-        ".viewer[data-attached=\"true\"] .media { outline: 4px solid var(--color-accent, #2563eb);",
-        "  outline-offset: -4px; }",
+        // Attached to your next message by a hold here: said, and ringed around the picture
+        // itself for a moment, the ring then fading by itself (`ringAttached`).
+        ".ring { position: absolute; z-index: 1; pointer-events: none; box-sizing: border-box;",
+        "  border: 4px solid var(--color-accent, #2563eb); opacity: 1;",
+        "  transition: opacity " + RING_FADE_MS + "ms ease; }",
+        ".ring.fading { opacity: 0; }",
         ".toast { position: absolute; z-index: 3; left: 50%; top: max(16px, env(safe-area-inset-top));",
         "  transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; font-size: 0.95em;",
         "  background: rgba(0, 0, 0, 0.7); border: 1px solid rgba(255, 255, 255, 0.35); pointer-events: none; }",

@@ -5974,8 +5974,30 @@ wheel over a video's bar or the corner's buttons zooms nothing. Moving to anothe
 video (a zone, a key, a swipe at its own size, ‹ ›) shows it whole (`show`). A window resized
 keeps the zoom inside the view. The page behind never scrolls while the view shows, as before.
 
-### 92.3 Tests
+### 92.3 The attached ring: only as it is attached, and gone by itself
+
+The user, the same day, with full screen of the last picture framed in a light line along the
+screen's edges: "I dont want it to show like it is now ... I just opened the last image and
+there was the white border. And it wasn't temporary ... If it's going to show up, it needs to
+go away on its own, or only show up when I perform an action that attaches that image." The
+view was marked while what it showed was attached to your next message, for as long as it
+was (`data-attached`, painted on every `paint`), as an outline of the media element -- which
+fills the screen and shows the picture `object-fit: contain`, so the outline was the screen's
+edges, not the picture's, and in the theme's accent. A picture held on its card, or by a
+remote's long press (a right click), was framed every time it was opened.
+
+Now nothing lasting says so in full screen: the chip over Send and its card's outline do. A
+hold or a right click that attaches it rings the picture itself -- its box inside the element,
+zoomed or not, as much of it as is in view (`fittedBox`, `shownBox`) -- for 1.2 s
+(`ATTACHED_RING_MS`), the ring then fading over 0.3 s (`RING_FADE_MS`) and gone
+(`ringAttached`, `unring`, `.ring`); taking it off, moving to another and leaving end it at
+once. Opening one that is attached already draws nothing around it.
+
+### 92.4 Tests
 
 `tests/test_plus_viewer_zones_page.py`: no zone's classes or style change on the mouse coming
 in or a tap; the wheel around the pointer, its limit and back out; a drag zoomed in, held at
 the edges, moving to no other; the next one whole; a video's zoom, not from its bar.
+`tests/test_plus_attach_page.py`: the ring around the picture's own box as it is attached,
+gone by itself, the part in view when zoomed, never on opening one attached already;
+`tests/test_plus_gallery_hold_page.py` reads the ring for the Gallery's holds.

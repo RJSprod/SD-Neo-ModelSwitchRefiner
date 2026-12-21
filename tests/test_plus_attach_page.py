@@ -327,13 +327,81 @@ def test_full_screen_attaches_with_a_hold_too_and_says_so(room):
                         " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
     hold(room, None, at=box)
     found = room.evaluate(f"""() => ({{toast: {viewer}.querySelector('.toast').textContent,
-        ringed: {viewer}.querySelector('.viewer').getAttribute('data-attached'),
+        ringed: !!{viewer}.querySelector('.ring'),
         open: !!forgeAssistant.plus.viewing() && !forgeAssistant.plus.viewing().closed}})""")
-    assert found == {"toast": "@image.1 is attached to your next message", "ringed": "true", "open": True}
+    assert found == {"toast": "@image.1 is attached to your next message", "ringed": True, "open": True}
+    assert room.evaluate("marked()") == ["image.1"]
+    # The ring goes by itself (2026-12-21); it is still attached.
+    room.wait_for_function(f"!{viewer}.querySelector('.ring')", timeout=3000)
     assert room.evaluate("marked()") == ["image.1"]
     hold(room, None, at=box)
     assert room.evaluate("attachedNow()") is None
-    assert room.evaluate(f"{viewer}.querySelector('.viewer').getAttribute('data-attached')") == "false"
+    assert room.evaluate(f"!!{viewer}.querySelector('.ring')") is False
+
+
+
+# The ring of a picture attached in full screen (docs/28 §92.3; 2026-12-21: "If it's going
+# to show up, it needs to go away on its own, or only show up when I perform an action that
+# attaches that image"): only as it is attached, around the picture, gone by itself.
+
+VIEWER_ROOT = "document.querySelector('.mc-plus-viewer').shadowRoot"
+
+
+def full_screen(room):
+    room.wait_for_function("!!$('.job-out img[src]')")
+    room.evaluate("forgeAssistant.plus.fullScreen($('.job-out img'))")
+    settle(room, 120)
+
+
+def view_centre(room):
+    return room.evaluate(f"() => {{ const r = {VIEWER_ROOT}.querySelector('.tap').getBoundingClientRect();"
+                         " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
+
+
+def ring_of(room):
+    """The ring's box, and whether anything else marks the view: the picture's outline,
+    the view's old lasting mark."""
+    return room.evaluate(f"""() => {{ const root = {VIEWER_ROOT}; const found = root.querySelector('.ring');
+        const r = found ? found.getBoundingClientRect() : null;
+        return {{ring: r ? [r.left, r.top, r.width, r.height].map(Math.round) : null,
+                outline: getComputedStyle(root.querySelector('.media')).outlineStyle,
+                marked: root.querySelector('.viewer').hasAttribute('data-attached')}}; }}""")
+
+
+def test_attached_in_full_screen_the_picture_itself_is_ringed_for_a_moment(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    full_screen(room)
+    hold(room, None, at=view_centre(room))
+    # The picture is a square as tall as the 760-pixel view, 120 from its left: the ring is
+    # the picture's box, never the screen's edges.
+    assert ring_of(room) == {"ring": [120, 0, 760, 760], "outline": "none", "marked": False}
+    room.wait_for_function(f"!{VIEWER_ROOT}.querySelector('.ring')", timeout=3000)
+    assert ring_of(room) == {"ring": None, "outline": "none", "marked": False}
+    assert room.evaluate("marked()") == ["image.1"]
+
+
+def test_a_picture_attached_already_opens_full_screen_with_nothing_around_it(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    hold(room, ".job-frame")
+    assert room.evaluate("marked()") == ["image.1"]
+    full_screen(room)
+    room.wait_for_timeout(300)
+    assert ring_of(room) == {"ring": None, "outline": "none", "marked": False}
+
+
+def test_zoomed_in_the_ring_is_the_part_of_the_picture_in_view(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    full_screen(room)
+    centre = view_centre(room)
+    room.mouse.move(centre["x"], centre["y"])
+    for _ in range(5):
+        room.mouse.wheel(0, -100)
+        room.wait_for_timeout(30)
+    hold(room, None, at=centre)
+    assert ring_of(room)["ring"] == [0, 0, 1000, 760]
+    # Taken off again: no ring at once.
+    hold(room, None, at=centre)
+    assert ring_of(room)["ring"] is None
 
 
 def test_a_picture_of_yours_is_attached_by_its_number_and_says_what_made_it(room):
