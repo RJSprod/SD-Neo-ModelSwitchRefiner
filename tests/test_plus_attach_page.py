@@ -336,7 +336,9 @@ def test_full_screen_attaches_with_a_hold_too_and_says_so(room):
     assert room.evaluate("marked()") == ["image.1"]
     hold(room, None, at=box)
     assert room.evaluate("attachedNow()") is None
-    assert room.evaluate(f"!!{viewer}.querySelector('.ring')") is False
+    # Taken off by the same hold: the subtle ring of a removal, gone by itself too.
+    assert room.evaluate(f"!!{viewer}.querySelector('.ring.off')") is True
+    room.wait_for_function(f"!{viewer}.querySelector('.ring')", timeout=3000)
 
 
 
@@ -366,6 +368,14 @@ def ring_of(room):
         return {{ring: r ? [r.left, r.top, r.width, r.height].map(Math.round) : null,
                 outline: getComputedStyle(root.querySelector('.media')).outlineStyle,
                 marked: root.querySelector('.viewer').hasAttribute('data-attached')}}; }}""")
+
+
+def ring_look(room):
+    """How the ring is drawn: removal's or not, its width and its colour."""
+    return room.evaluate(f"""() => {{ const found = {VIEWER_ROOT}.querySelector('.ring');
+        if (!found) return null; const look = getComputedStyle(found);
+        return {{off: found.classList.contains('off'), width: look.borderTopWidth,
+                colour: look.borderTopColor}}; }}""")
 
 
 def test_attached_in_full_screen_the_picture_itself_is_ringed_for_a_moment(room):
@@ -399,9 +409,29 @@ def test_zoomed_in_the_ring_is_the_part_of_the_picture_in_view(room):
         room.wait_for_timeout(30)
     hold(room, None, at=centre)
     assert ring_of(room)["ring"] == [0, 0, 1000, 760]
-    # Taken off again: no ring at once.
+    # Taken off again: the removal's ring, over the same part.
     hold(room, None, at=centre)
-    assert ring_of(room)["ring"] is None
+    assert ring_of(room)["ring"] == [0, 0, 1000, 760]
+    assert ring_look(room)["off"] is True
+
+
+def test_taken_off_by_the_same_hold_the_ring_is_a_subtle_other_colour_and_goes(room):
+    # 2026-12-21: "If I try to attach an item that's already attached, then it gets
+    # detached. So how about a different color border for removing it by the same action?
+    # Make it subtle."
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    full_screen(room)
+    centre = view_centre(room)
+    hold(room, None, at=centre)
+    on = ring_look(room)
+    assert (on["off"], on["width"]) == (False, "4px")
+    hold(room, None, at=centre)
+    assert room.evaluate("attachedNow()") is None
+    off = ring_look(room)
+    assert (off["off"], off["width"], off["colour"]) == (True, "2px", "rgba(248, 113, 113, 0.55)")
+    assert ring_of(room)["ring"] == [120, 0, 760, 760]
+    room.wait_for_function(f"!{VIEWER_ROOT}.querySelector('.ring')", timeout=3000)
+    assert ring_of(room) == {"ring": None, "outline": "none", "marked": False}
 
 
 def test_a_picture_of_yours_is_attached_by_its_number_and_says_what_made_it(room):

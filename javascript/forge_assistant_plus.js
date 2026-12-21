@@ -2424,20 +2424,23 @@
             this.say(done === "attached" ? attacher.word + " is attached to your next message"
                 : attacher.word + " is no longer attached");
         }
-        if (done === "attached") this.ringAttached();
+        if (done === "attached") this.ringAttached(false);
+        else if (done === "taken off") this.ringAttached(true);
         else this.unring();
         this.paint();
         return done;
     };
 
-    /** Just attached: a ring around what it shows, for ATTACHED_RING_MS, then faded out and
-     *  gone. Never drawn for one that was attached before the view showed it. */
-    Viewer.prototype.ringAttached = function () {
+    /** Just attached -- or, `off`, just taken off by the same hold (2026-12-21: "a different
+     *  color border for removing it by the same action ... Make it subtle"): a ring around
+     *  what it shows, for ATTACHED_RING_MS, then faded out and gone; taken off, a thinner one
+     *  in a soft red. Never drawn for one that was attached before the view showed it. */
+    Viewer.prototype.ringAttached = function (off) {
         const nodes = this.nodes;
         if (this.closed || !nodes.viewer) return;
         this.unring();
         const box = this.shownBox();
-        const ring = make(this.doc, "div", "ring");
+        const ring = make(this.doc, "div", off ? "ring off" : "ring");
         ring.setAttribute("aria-hidden", "true");
         ring.style.left = box.left.toFixed(1) + "px";
         ring.style.top = box.top.toFixed(1) + "px";
@@ -2451,7 +2454,7 @@
         ];
     };
 
-    /** The ring, gone at once: taken off, moved on, or closed. */
+    /** The ring, gone at once: moved on, closed, or another drawn in its place. */
     Viewer.prototype.unring = function () {
         (this.ringTimers || []).forEach((timer) => window.clearTimeout(timer));
         this.ringTimers = [];
@@ -7990,6 +7993,8 @@
         ".ring { position: absolute; z-index: 1; pointer-events: none; box-sizing: border-box;",
         "  border: 4px solid var(--color-accent, #2563eb); opacity: 1;",
         "  transition: opacity " + RING_FADE_MS + "ms ease; }",
+        // Taken off by the same hold: thinner, in a soft red, half seen.
+        ".ring.off { border: 2px solid rgba(248, 113, 113, 0.55); }",
         ".ring.fading { opacity: 0; }",
         ".toast { position: absolute; z-index: 3; left: 50%; top: max(16px, env(safe-area-inset-top));",
         "  transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; font-size: 0.95em;",

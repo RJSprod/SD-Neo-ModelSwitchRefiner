@@ -905,7 +905,7 @@ Forge also saves every picture a Forge macro makes, as Generate does.
 
 ### Hold to attach
 
-- Hold a picture or a video for half a second, or right-click it, to attach it to your next message. This works on a card, in the reply's gallery, in full screen and on a picture of yours. It gets an outline, and the line says. In full screen the outline is around the picture for a moment as you attach it, then goes by itself; opening one that is attached already draws nothing around it.
+- Hold a picture or a video for half a second, or right-click it, to attach it to your next message. This works on a card, in the reply's gallery, in full screen and on a picture of yours. It gets an outline, and the line says. In full screen the outline is around the picture for a moment as you attach it, then goes by itself. Taking it off draws a thinner, soft red outline for a moment instead. Opening one that is attached already draws nothing around it.
 
 > <REFERENCE> is attached to your next message.
 

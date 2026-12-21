@@ -5990,8 +5990,13 @@ Now nothing lasting says so in full screen: the chip over Send and its card's ou
 hold or a right click that attaches it rings the picture itself -- its box inside the element,
 zoomed or not, as much of it as is in view (`fittedBox`, `shownBox`) -- for 1.2 s
 (`ATTACHED_RING_MS`), the ring then fading over 0.3 s (`RING_FADE_MS`) and gone
-(`ringAttached`, `unring`, `.ring`); taking it off, moving to another and leaving end it at
-once. Opening one that is attached already draws nothing around it.
+(`ringAttached`, `unring`, `.ring`); moving to another and leaving end it at once. Opening
+one that is attached already draws nothing around it.
+
+A hold on one that is attached takes it off, and that has a ring of its own (the user, next:
+"how about a different color border for removing it by the same action? Make it subtle"):
+the same box and the same 1.2 s and fade, thinner -- 2 px, not 4 -- and a soft red at 55%
+(`ringAttached(true)`, `.ring.off`), whatever the theme's accent.
 
 ### 92.4 Tests
 
@@ -5999,5 +6004,6 @@ once. Opening one that is attached already draws nothing around it.
 in or a tap; the wheel around the pointer, its limit and back out; a drag zoomed in, held at
 the edges, moving to no other; the next one whole; a video's zoom, not from its bar.
 `tests/test_plus_attach_page.py`: the ring around the picture's own box as it is attached,
-gone by itself, the part in view when zoomed, never on opening one attached already;
+gone by itself, the part in view when zoomed, never on opening one attached already; the
+removal's thinner soft red ring as a second hold takes it off, gone by itself too;
 `tests/test_plus_gallery_hold_page.py` reads the ring for the Gallery's holds.
