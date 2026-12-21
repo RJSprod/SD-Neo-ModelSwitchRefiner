@@ -290,8 +290,11 @@ its macros make, left to right.
 - A picture has the gallery's five tap zones, as on Txt2Img. Along the top:
   **⬇ Download** (or **⬇ Folder**), **✕ Back** and **💾 Save**. Along the
   bottom: **◀ Previous** and **Next ▶**. Their words show for a
-  moment when it opens. On a wide window with a mouse they are a pad at one
-  side; drag or click its grip to move it.
+  moment when it opens. A tap draws nothing over the picture. On a wide
+  window with a mouse they are a pad at one side; drag or click its grip to
+  move it.
+- The **mouse wheel** zooms in and out around the pointer. Zoomed in, drag to
+  look around. The next one shows whole.
 - **Swipe**, or press **← →**, to move to the next or the one before. A swipe
   never presses a zone. It goes through every picture and video in the chat,
   in order. The corner says where you are, like *3 of 17*.

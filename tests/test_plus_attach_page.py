@@ -327,13 +327,111 @@ def test_full_screen_attaches_with_a_hold_too_and_says_so(room):
                         " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
     hold(room, None, at=box)
     found = room.evaluate(f"""() => ({{toast: {viewer}.querySelector('.toast').textContent,
-        ringed: {viewer}.querySelector('.viewer').getAttribute('data-attached'),
+        ringed: !!{viewer}.querySelector('.ring'),
         open: !!forgeAssistant.plus.viewing() && !forgeAssistant.plus.viewing().closed}})""")
-    assert found == {"toast": "@image.1 is attached to your next message", "ringed": "true", "open": True}
+    assert found == {"toast": "@image.1 is attached to your next message", "ringed": True, "open": True}
+    assert room.evaluate("marked()") == ["image.1"]
+    # The ring goes by itself (2026-12-21); it is still attached.
+    room.wait_for_function(f"!{viewer}.querySelector('.ring')", timeout=3000)
     assert room.evaluate("marked()") == ["image.1"]
     hold(room, None, at=box)
     assert room.evaluate("attachedNow()") is None
-    assert room.evaluate(f"{viewer}.querySelector('.viewer').getAttribute('data-attached')") == "false"
+    # Taken off by the same hold: the subtle ring of a removal, gone by itself too.
+    assert room.evaluate(f"!!{viewer}.querySelector('.ring.off')") is True
+    room.wait_for_function(f"!{viewer}.querySelector('.ring')", timeout=3000)
+
+
+
+# The ring of a picture attached in full screen (docs/28 §92.3; 2026-12-21: "If it's going
+# to show up, it needs to go away on its own, or only show up when I perform an action that
+# attaches that image"): only as it is attached, around the picture, gone by itself.
+
+VIEWER_ROOT = "document.querySelector('.mc-plus-viewer').shadowRoot"
+
+
+def full_screen(room):
+    room.wait_for_function("!!$('.job-out img[src]')")
+    room.evaluate("forgeAssistant.plus.fullScreen($('.job-out img'))")
+    settle(room, 120)
+
+
+def view_centre(room):
+    return room.evaluate(f"() => {{ const r = {VIEWER_ROOT}.querySelector('.tap').getBoundingClientRect();"
+                         " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }")
+
+
+def ring_of(room):
+    """The ring's box, and whether anything else marks the view: the picture's outline,
+    the view's old lasting mark."""
+    return room.evaluate(f"""() => {{ const root = {VIEWER_ROOT}; const found = root.querySelector('.ring');
+        const r = found ? found.getBoundingClientRect() : null;
+        return {{ring: r ? [r.left, r.top, r.width, r.height].map(Math.round) : null,
+                outline: getComputedStyle(root.querySelector('.media')).outlineStyle,
+                marked: root.querySelector('.viewer').hasAttribute('data-attached')}}; }}""")
+
+
+def ring_look(room):
+    """How the ring is drawn: removal's or not, its width and its colour."""
+    return room.evaluate(f"""() => {{ const found = {VIEWER_ROOT}.querySelector('.ring');
+        if (!found) return null; const look = getComputedStyle(found);
+        return {{off: found.classList.contains('off'), width: look.borderTopWidth,
+                colour: look.borderTopColor}}; }}""")
+
+
+def test_attached_in_full_screen_the_picture_itself_is_ringed_for_a_moment(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    full_screen(room)
+    hold(room, None, at=view_centre(room))
+    # The picture is a square as tall as the 760-pixel view, 120 from its left: the ring is
+    # the picture's box, never the screen's edges.
+    assert ring_of(room) == {"ring": [120, 0, 760, 760], "outline": "none", "marked": False}
+    room.wait_for_function(f"!{VIEWER_ROOT}.querySelector('.ring')", timeout=3000)
+    assert ring_of(room) == {"ring": None, "outline": "none", "marked": False}
+    assert room.evaluate("marked()") == ["image.1"]
+
+
+def test_a_picture_attached_already_opens_full_screen_with_nothing_around_it(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    hold(room, ".job-frame")
+    assert room.evaluate("marked()") == ["image.1"]
+    full_screen(room)
+    room.wait_for_timeout(300)
+    assert ring_of(room) == {"ring": None, "outline": "none", "marked": False}
+
+
+def test_zoomed_in_the_ring_is_the_part_of_the_picture_in_view(room):
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    full_screen(room)
+    centre = view_centre(room)
+    room.mouse.move(centre["x"], centre["y"])
+    for _ in range(5):
+        room.mouse.wheel(0, -100)
+        room.wait_for_timeout(30)
+    hold(room, None, at=centre)
+    assert ring_of(room)["ring"] == [0, 0, 1000, 760]
+    # Taken off again: the removal's ring, over the same part.
+    hold(room, None, at=centre)
+    assert ring_of(room)["ring"] == [0, 0, 1000, 760]
+    assert ring_look(room)["off"] is True
+
+
+def test_taken_off_by_the_same_hold_the_ring_is_a_subtle_other_colour_and_goes(room):
+    # 2026-12-21: "If I try to attach an item that's already attached, then it gets
+    # detached. So how about a different color border for removing it by the same action?
+    # Make it subtle."
+    shown(room, ["j1"], {"j1": run("j1", 1)})
+    full_screen(room)
+    centre = view_centre(room)
+    hold(room, None, at=centre)
+    on = ring_look(room)
+    assert (on["off"], on["width"]) == (False, "4px")
+    hold(room, None, at=centre)
+    assert room.evaluate("attachedNow()") is None
+    off = ring_look(room)
+    assert (off["off"], off["width"], off["colour"]) == (True, "2px", "rgba(248, 113, 113, 0.55)")
+    assert ring_of(room)["ring"] == [120, 0, 760, 760]
+    room.wait_for_function(f"!{VIEWER_ROOT}.querySelector('.ring')", timeout=3000)
+    assert ring_of(room) == {"ring": None, "outline": "none", "marked": False}
 
 
 def test_a_picture_of_yours_is_attached_by_its_number_and_says_what_made_it(room):

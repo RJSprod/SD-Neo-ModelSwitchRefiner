@@ -7,7 +7,9 @@ left and right through gallery. Our two save buttons on top, with the middle top
 return to conversation view. Basically the same transparent button overlay as text to
 image tab!"; then "don't apply the gallery tap areas to videos. Ohh, and swipe should still
 work, swiper left and right on a gallery, I would like that gesture to not trigger the
-buttons".
+buttons"; and later the same day "do not render those semi transparent overlay when I tap
+a tap area in full screen gallery" and "give the conversation + full screen gallery some
+scroll wheel zoom support when in full screen" (docs/28 §92.1, §92.2).
 
 The room is drawn as ``test_plus_page`` draws it, with Forge's settings as
 ``test_plus_versions_page`` declares them.
@@ -62,8 +64,10 @@ def state(page):
                 zones: shows(zones), hint: zones.classList.contains('hint'), pad: zones.classList.contains('pad'),
                 side: zones.dataset.side || '',
                 words: [...root.querySelectorAll('.zone')].map((cell) => cell.textContent),
-                lit: [...root.querySelectorAll('.zone.lit')].map((cell) => cell.dataset.zone),
-                refused: [...root.querySelectorAll('.zone.refused')].map((cell) => cell.dataset.zone),
+                painted: [...root.querySelectorAll('.zone')].filter((cell) =>
+                    getComputedStyle(cell).backgroundColor !== 'rgba(0, 0, 0, 0)'
+                    || [...cell.classList].some((name) => name !== 'zone' && !name.startsWith('z-')))
+                    .map((cell) => cell.dataset.zone),
                 moves: shows(root.querySelector('.move.next')), close: shows(root.querySelector('.close')),
                 toast: (root.querySelector('.toast:not([hidden])') || {{}}).textContent || ''}}; }}""")
 
@@ -99,14 +103,14 @@ def test_the_bottom_zones_move_and_stop_at_either_end(page):
     open_on(page, "j1")
     tap_zone(page, "br")
     found = state(page)
-    assert (found["count"], found["lit"]) == ("3 of 4", ["br"])
+    assert (found["count"], found["painted"]) == ("3 of 4", [])
     tap_zone(page, "bl")
     tap_zone(page, "bl")
     assert state(page)["count"] == "1 of 4"
-    # Past the first, nothing, and the zone says so in red.
+    # Past the first, nothing: no move, and nothing drawn over the zone.
     tap_zone(page, "bl")
     found = state(page)
-    assert (found["count"], found["refused"]) == ("1 of 4", ["bl"])
+    assert (found["count"], found["painted"], found["toast"]) == ("1 of 4", [], "")
 
 
 def test_two_quick_taps_on_next_move_twice(page):
@@ -138,7 +142,7 @@ def test_a_swipe_moves_and_presses_no_zone(page):
     settle(page, 120)
     found = state(page)
     assert found["count"] == "3 of 4"
-    assert found["lit"] == [] and found["refused"] == []
+    assert found["painted"] == []
     saved = page.evaluate("calls.filter((c) => c[0] === 'request' && /\\/save$/.test(c[2]) "
                           "|| c[0] === 'downloaded')")
     assert saved == []
@@ -163,7 +167,7 @@ def test_the_top_corners_save_what_a_macro_made(page):
     page.wait_for_function("calls.some((c) => c[0] === 'downloaded')")
     downloaded = page.evaluate("calls.filter((c) => c[0] === 'downloaded').map((c) => c[1])")
     assert downloaded == ["krea.cat-j1-1.png"]
-    assert state(page)["refused"] == []
+    assert state(page)["painted"] == []
 
 
 def test_with_the_gallery_saving_to_a_folder_the_top_left_zone_saves_there(page):
@@ -183,7 +187,8 @@ def test_a_picture_of_yours_downloads_and_forges_save_says_why_not(page):
     assert state(page)["count"] == "1 of 4"
     tap_zone(page, "tr")
     found = state(page)
-    assert found["refused"] == ["tr"]
+    # Said in words over the view; nothing drawn over the zone.
+    assert found["painted"] == []
     assert "Forge's Save keeps what a macro made" in found["toast"]
     assert page.evaluate("requests('POST', '/plus/output/')") == []
     tap_zone(page, "tl")
@@ -242,3 +247,147 @@ def test_the_pad_follows_the_quadrants_own_setting(page):
     page.evaluate("opts = Object.assign({}, opts, {model_chain_gallery_quadrant_pad: false})")
     open_on(page, "j1")
     assert state(page)["pad"] is False
+
+
+# -- nothing drawn over a zone (docs/28 §92.1) ---------------------------------------- #
+
+
+def watch_zones(page):
+    """Every change of a zone's classes or style from now on, recorded."""
+    page.evaluate(f"""() => {{ const root = {VIEWER}.shadowRoot; window.zoneChanges = [];
+        const seen = new MutationObserver((changes) => changes.forEach((change) =>
+            window.zoneChanges.push([change.target.dataset.zone, change.attributeName,
+                                     change.target.getAttribute(change.attributeName)])));
+        root.querySelectorAll('.zone').forEach((cell) =>
+            seen.observe(cell, {{attributes: true, attributeFilter: ['class', 'style']}})); }}""")
+
+
+def test_neither_a_tap_nor_the_mouse_coming_in_draws_anything_over_a_zone(page):
+    drawn(page)
+    open_on(page, "j1")
+    page.wait_for_timeout(600)
+    watch_zones(page)
+    # The mouse comes into every zone, as a remote's tap does before it presses.
+    for zone in ("tl", "tm", "tr", "bl", "br"):
+        spot = zone_spot(page, zone)
+        page.mouse.move(spot["x"], spot["y"], steps=4)
+        assert state(page)["painted"] == []
+    spot = zone_spot(page, "br")
+    page.mouse.click(spot["x"], spot["y"])
+    assert state(page)["painted"] == []
+    settle(page, 60)
+    found = state(page)
+    assert (found["count"], found["painted"]) == ("3 of 4", [])
+    assert page.evaluate("window.zoneChanges") == []
+
+
+# -- the wheel's zoom (docs/28 §92.2) -------------------------------------------------- #
+
+
+def zoom(page):
+    """How the shown picture or video is zoomed: its scale and where it is moved to,
+    from its transform; scale 1 and no move when it has none."""
+    return page.evaluate(f"""() => {{ const root = {VIEWER}.shadowRoot;
+        const media = root.querySelector('.media'); const text = media.style.transform || '';
+        const found = /translate\\(([-\\d.]+)px, ([-\\d.]+)px\\) scale\\(([\\d.]+)\\)/.exec(text);
+        return {{zoomed: root.querySelector('.viewer').dataset.zoomed === 'true', transform: text,
+                scale: found ? Number(found[3]) : 1, x: found ? Number(found[1]) : 0,
+                y: found ? Number(found[2]) : 0}}; }}""")
+
+
+def wheel_at(page, x, y, notches):
+    page.mouse.move(x, y)
+    for _ in range(abs(notches)):
+        page.mouse.wheel(0, -100 if notches > 0 else 100)
+        page.wait_for_timeout(30)
+    settle(page, 40)
+
+
+def under(found, x, y):
+    """The point of the picture's own box at the screen's `x`, `y`."""
+    return ((x - found["x"]) / found["scale"], (y - found["y"]) / found["scale"])
+
+
+def test_the_wheel_zooms_a_picture_around_the_pointer_and_back_out(page):
+    drawn(page)
+    open_on(page, "j1")
+    before = page.evaluate("scrollY")
+    # The view is 1000 by 760 and the picture a square: 760 across, 120 from the left.
+    wheel_at(page, 500, 380, 5)
+    found = zoom(page)
+    assert found["zoomed"] and 2.0 < found["scale"] < 2.2
+    assert all(abs(a - b) < 0.5 for a, b in zip(under(found, 500, 380), (500, 380)))
+    # Once larger than the view, another notch keeps the point under the pointer.
+    point = under(found, 300, 200)
+    wheel_at(page, 300, 200, 1)
+    again = zoom(page)
+    assert again["scale"] > found["scale"]
+    assert all(abs(a - b) < 0.5 for a, b in zip(under(again, 300, 200), point))
+    # Never past eight times.
+    wheel_at(page, 300, 200, 30)
+    assert abs(zoom(page)["scale"] - 8) < 0.01
+    # Out again, back to its own size, its transform gone; the page behind never scrolled.
+    wheel_at(page, 300, 200, -40)
+    found = zoom(page)
+    assert (found["zoomed"], found["transform"], found["scale"]) == (False, "", 1)
+    assert page.evaluate("scrollY") == before
+    assert state(page)["count"] == "2 of 4"
+
+
+def test_zoomed_in_a_drag_moves_the_picture_within_its_edges_and_moves_to_no_other(page):
+    drawn(page)
+    open_on(page, "j1")
+    wheel_at(page, 500, 380, 5)
+    found = zoom(page)
+    page.mouse.move(500, 380)
+    page.mouse.down()
+    page.mouse.move(600, 430, steps=6)
+    page.mouse.up()
+    settle(page, 80)
+    moved = zoom(page)
+    assert abs(moved["x"] - (found["x"] + 100)) < 0.5 and abs(moved["y"] - (found["y"] + 50)) < 0.5
+    assert moved["scale"] == found["scale"]
+    # Not a swipe and not a tap: still the same one, still open.
+    found = state(page)
+    assert (found["count"], found["painted"]) == ("2 of 4", [])
+    # As far as its edges: its left edge (120 of its own box in) and its top stop at the view's.
+    page.mouse.move(500, 380)
+    page.mouse.down()
+    page.mouse.move(2400, 2400, steps=10)
+    page.mouse.up()
+    settle(page, 80)
+    edge = zoom(page)
+    assert abs(edge["x"] + 120 * edge["scale"]) < 0.5 and abs(edge["y"]) < 0.5
+    assert state(page)["count"] == "2 of 4"
+
+
+def test_the_next_one_shows_whole_and_a_swipe_moves_again_at_its_own_size(page):
+    drawn(page)
+    open_on(page, "j1")
+    wheel_at(page, 500, 380, 4)
+    assert zoom(page)["zoomed"]
+    page.keyboard.press("ArrowRight")
+    settle(page, 60)
+    found = zoom(page)
+    assert (state(page)["count"], found["zoomed"], found["transform"]) == ("3 of 4", False, "")
+    start = zone_spot(page, "tr")
+    page.mouse.move(start["x"], start["y"])
+    page.mouse.down()
+    page.mouse.move(start["x"] + 400, start["y"], steps=8)
+    page.mouse.up()
+    settle(page, 120)
+    assert state(page)["count"] == "2 of 4"
+
+
+def test_a_video_zooms_too_but_not_from_its_bar(page):
+    drawn(page)
+    open_on(page, "j5")
+    tap_zone(page, "br")
+    page.wait_for_function(f"{VIEWER}.shadowRoot.querySelector('.media').getAttribute('src') === window.clip")
+    bar = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.bar').getBoundingClientRect();
+        return {{x: r.left + r.width / 2, y: r.top + r.height / 2, shown: r.height > 0}}; }}""")
+    assert bar["shown"]
+    wheel_at(page, bar["x"], bar["y"], 3)
+    assert zoom(page)["zoomed"] is False
+    wheel_at(page, 500, 300, 3)
+    assert zoom(page)["zoomed"] is True

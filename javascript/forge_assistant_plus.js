@@ -215,11 +215,13 @@
     // The full-screen view's five zones over a picture, as the Gallery Quadrant draws them
     // over Forge's gallery (2026-12-21: "I want the gallery buttons there ... Basically
     // the same transparent button overlay as text to image tab!"; "don't apply the gallery
-    // tap areas to videos"): its words, how long they show when a picture first does and
-    // a zone is lit when it is tapped or the mouse comes into it, its red when it could
-    // not do it, and its pad -- a column at one side of the view on a window at least
-    // PAD_FROM_PX wide and PAD_ASPECT times as wide as tall, with a mouse, while the
-    // quadrant's own pad setting is on -- on the side the quadrant keeps for its own.
+    // tap areas to videos"): its words, how long they show when a picture first does, and
+    // its pad -- a column at one side of the view on a window at least PAD_FROM_PX wide and
+    // PAD_ASPECT times as wide as tall, with a mouse, while the quadrant's own pad setting is
+    // on -- on the side the quadrant keeps for its own. A zone is never darkened or reddened
+    // by a tap or the mouse (2026-12-21: "do not render those semi transparent overlay when I
+    // tap a tap area in full screen gallery"): a remote's tap is the mouse coming into the
+    // zone and pressing, so neither lights it.
     const ZONES = [
         {zone: "tl", word: ""},
         {zone: "tm", word: "\u2715 Back"},
@@ -228,8 +230,21 @@
         {zone: "br", word: "Next \u25b6"},
     ];
     const ZONE_HINT_MS = 500;
-    const ZONE_LIT_MS = 250;
-    const ZONE_REFUSED_MS = 600;
+    // The wheel zooms what the view shows (2026-12-21: "give the conversation + full screen
+    // gallery some scroll wheel zoom support"), around the pointer, from its own size up to
+    // ZOOM_MOST times it: a notch of the wheel (100 px) about 16%, a trackpad's pinch --
+    // the wheel with Ctrl, as the browser sends it -- a step of PINCH_PER_PX a pixel.
+    const ZOOM_MOST = 8;
+    const ZOOM_PER_PX = 0.0015;
+    const PINCH_PER_PX = 0.01;
+    const WHEEL_LINE_PX = 16;
+    const WHEEL_PAGE_PX = 800;
+    // A picture or video attached to your next message from the full-screen view is ringed
+    // for a moment around what it shows, and the ring goes by itself (2026-12-21: "If it's
+    // going to show up, it needs to go away on its own, or only show up when I perform an
+    // action that attaches that image"): one opened while attached already is drawn as any.
+    const ATTACHED_RING_MS = 1200;
+    const RING_FADE_MS = 300;
     const QUADRANT_PAD = "model_chain_gallery_quadrant_pad";
     const PAD_FROM_PX = 900;
     const PAD_ASPECT = 1.5;
@@ -1736,10 +1751,12 @@
         this.undo = [];
         // The conversation it was opened from, holding the reader's place at it.
         this.holder = null;
-        // The zones' words shown once, when a picture first shows; the zone the mouse is in.
+        // The zones' words shown once, when a picture first shows.
         this.hinted = false;
-        this.hovered = "";
         this.zoneTimers = {};
+        // How far the wheel has zoomed what it shows, and where to: `scale` times its own
+        // size, moved `x` and `y` pixels from the stage's corner (`zoomTo`).
+        this.zoom = {scale: 1, x: 0, y: 0};
     }
 
     Viewer.prototype.on = function (target, type, handler, options) {
@@ -1911,10 +1928,19 @@
         if (nodes.missing && nodes.missing.parentNode) nodes.missing.parentNode.removeChild(nodes.missing);
         this.item = item;
         this.video = video;
+        // Each one shows whole, at its own size, whatever the one before was zoomed to, and
+        // with no ring: one that is attached already shows as any other.
+        this.unring();
+        this.zoom = {scale: 1, x: 0, y: 0};
+        nodes.viewer.removeAttribute("data-zoomed");
         nodes.viewer.setAttribute("data-kind", video ? "video" : "image");
         nodes.host.setAttribute("aria-label", video ? "The video, full screen" : "The picture, full screen");
         const media = make(doc, video ? "video" : "img", "media");
         nodes.media = media;
+        // Zoomed before its size was known, it is kept over the view once it is.
+        media.addEventListener(video ? "loadedmetadata" : "load", () => {
+            if (this.showing(media) && this.zoomed()) this.placeZoom();
+        });
         if (video) {
             media.playsInline = true;
             media.loop = true;
@@ -2019,13 +2045,10 @@
         // so a swipe presses no zone.
         onTaps(nodes.tap, {now: (event) => this.zoneTap(event), single: () => this.playPause(),
                            double: () => this.close(), hold: () => this.attach()});
-        nodes.tap.addEventListener("pointermove", (event) => this.hover(event));
-        nodes.tap.addEventListener("pointerleave", () => {
-            this.hovered = "";
-        });
         this.wireGrip();
         this.on(win, "resize", () => {
             if (!this.video) this.layoutZones();
+            this.placeZoom();
         });
         nodes.close.addEventListener("click", () => this.close());
         nodes.goto.addEventListener("click", () => {
@@ -2036,8 +2059,11 @@
         nodes.back.addEventListener("click", () => this.move(-1));
         nodes.next.addEventListener("click", () => this.move(1));
         this.wireSwipe();
-        // Nothing behind it moves while it shows.
-        nodes.host.addEventListener("wheel", (event) => event.preventDefault(), {passive: false});
+        // Nothing behind it moves while it shows; the wheel zooms what it shows.
+        nodes.host.addEventListener("wheel", (event) => {
+            event.preventDefault();
+            this.wheelZoom(event);
+        }, {passive: false});
         this.on(win, "keydown", (event) => this.key(event), true);
         ["fullscreenchange", "webkitfullscreenchange"].forEach((type) => {
             this.on(doc, type, () => this.screenChanged());
@@ -2046,7 +2072,8 @@
 
     /** A swipe along the view moves: to the left the next, to the right the one
      *  before -- more along than across, SWIPE_PX or more. What it shows follows the
-     *  finger while there is another to go to, and goes back when it is let go. */
+     *  finger while there is another to go to, and goes back when it is let go. Zoomed in,
+     *  the same drag moves what it shows instead, and moves to no other (`panBy`). */
     Viewer.prototype.wireSwipe = function () {
         const tap = this.nodes.tap;
         let start = null;
@@ -2055,27 +2082,145 @@
         };
         const mine = (event) => !!start && event.pointerId === start.id;
         tap.addEventListener("pointerdown", (event) => {
-            start = event.button ? null : {id: event.pointerId, x: event.clientX, y: event.clientY};
+            start = event.button ? null : {id: event.pointerId, x: event.clientX, y: event.clientY,
+                                           pan: this.zoomed() ? {x: this.zoom.x, y: this.zoom.y} : null};
+            if (start && start.pan) this.nodes.viewer.setAttribute("data-panning", "true");
             // Let go anywhere -- over ‹ ›, off the window -- it is still the swipe's.
             try {
                 tap.setPointerCapture(event.pointerId);
             } catch (error) { /* followed without it */ }
         });
         tap.addEventListener("pointermove", (event) => {
-            if (mine(event) && this.items.length > 1) follow(event.clientX - start.x);
+            if (!mine(event)) return;
+            if (start.pan) {
+                this.panTo(start.pan.x + event.clientX - start.x, start.pan.y + event.clientY - start.y);
+            } else if (this.items.length > 1) {
+                follow(event.clientX - start.x);
+            }
         });
         tap.addEventListener("pointerup", (event) => {
             if (!mine(event)) return;
             const dx = event.clientX - start.x;
             const dy = event.clientY - start.y;
+            const panned = !!start.pan;
             start = null;
+            this.nodes.viewer.removeAttribute("data-panning");
+            if (panned) return;
             follow(0);
             if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy)) this.move(dx < 0 ? 1 : -1);
         });
         tap.addEventListener("pointercancel", () => {
+            const panned = !!(start && start.pan);
             start = null;
-            follow(0);
+            this.nodes.viewer.removeAttribute("data-panning");
+            if (!panned) follow(0);
         });
+    };
+
+    /** Whether the wheel has zoomed in on what the view shows. */
+    Viewer.prototype.zoomed = function () {
+        return this.zoom.scale > 1;
+    };
+
+    /** The wheel over the view: in or out around the pointer -- never over a video's bar or
+     *  the corner's buttons, which are theirs -- from its own size up to ZOOM_MOST times. */
+    Viewer.prototype.wheelZoom = function (event) {
+        const nodes = this.nodes;
+        if (this.closed || !nodes.media || !nodes.stage) return;
+        const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+        if ((nodes.bar && path.indexOf(nodes.bar) !== -1) || path.indexOf(nodes.corner) !== -1) return;
+        const unit = event.deltaMode === 1 ? WHEEL_LINE_PX : (event.deltaMode === 2 ? WHEEL_PAGE_PX : 1);
+        const delta = Number(event.deltaY || 0) * unit;
+        if (!delta) return;
+        const scale = this.zoom.scale * Math.exp(-delta * (event.ctrlKey ? PINCH_PER_PX : ZOOM_PER_PX));
+        const box = nodes.stage.getBoundingClientRect();
+        this.zoomTo(scale, event.clientX - box.left, event.clientY - box.top);
+    };
+
+    /** Zoomed to `scale`, the point at `cx`, `cy` of the stage staying under the pointer;
+     *  back to its own size at 1 or under. */
+    Viewer.prototype.zoomTo = function (scale, cx, cy) {
+        const was = this.zoom;
+        const next = Math.max(1, Math.min(ZOOM_MOST, Number(scale) || 1));
+        if (next <= 1.001) {
+            this.zoom = {scale: 1, x: 0, y: 0};
+        } else {
+            const ratio = next / was.scale;
+            this.zoom = {scale: next, x: cx - (cx - was.x) * ratio, y: cy - (cy - was.y) * ratio};
+        }
+        this.placeZoom();
+    };
+
+    /** Zoomed in, what it shows moved to `x`, `y` from the stage's corner, as far as its
+     *  edges allow. */
+    Viewer.prototype.panTo = function (x, y) {
+        if (!this.zoomed()) return;
+        this.zoom = {scale: this.zoom.scale, x, y};
+        this.placeZoom();
+    };
+
+    /** Where the picture or video itself is in the stage at its own size: the element fills
+     *  the stage and shows it `object-fit: contain`, so this is the box the picture takes in
+     *  it -- the whole stage while its size is not known. */
+    Viewer.prototype.fittedBox = function () {
+        const nodes = this.nodes;
+        const media = nodes.media;
+        const box = nodes.stage ? nodes.stage.getBoundingClientRect() : {width: 0, height: 0};
+        const width = box.width;
+        const height = box.height;
+        const natural = !media ? {w: 0, h: 0} : (media.tagName === "VIDEO"
+            ? {w: media.videoWidth, h: media.videoHeight} : {w: media.naturalWidth, h: media.naturalHeight});
+        if (!(natural.w > 0 && natural.h > 0 && width > 0 && height > 0)) return {left: 0, top: 0, width, height};
+        const fit = Math.min(width / natural.w, height / natural.h);
+        const w = natural.w * fit;
+        const h = natural.h * fit;
+        return {left: (width - w) / 2, top: (height - h) / 2, width: w, height: h};
+    };
+
+    /** Where the picture or video is on the screen now, zoomed or not, as much of it as the
+     *  view shows: the stage's own box from its corner. */
+    Viewer.prototype.shownBox = function () {
+        const fit = this.fittedBox();
+        const box = this.nodes.stage ? this.nodes.stage.getBoundingClientRect() : {width: 0, height: 0};
+        const scale = this.zoom.scale;
+        const left = Math.max(0, this.zoom.x + fit.left * scale);
+        const top = Math.max(0, this.zoom.y + fit.top * scale);
+        const right = Math.min(box.width, this.zoom.x + (fit.left + fit.width) * scale);
+        const bottom = Math.min(box.height, this.zoom.y + (fit.top + fit.height) * scale);
+        return {left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top)};
+    };
+
+    /** The zoom drawn: what it shows kept over the view -- never an edge of it pulled in
+     *  past the view's while it is larger than the view, and centred along a side where it
+     *  is smaller -- by its own picture's box inside the element (`object-fit: contain`). */
+    Viewer.prototype.placeZoom = function () {
+        const nodes = this.nodes;
+        const media = nodes.media;
+        if (!media || !nodes.stage || !nodes.viewer) return;
+        if (!this.zoomed()) {
+            this.zoom = {scale: 1, x: 0, y: 0};
+            nodes.viewer.removeAttribute("data-zoomed");
+            media.style.transform = "";
+            media.style.transformOrigin = "";
+            return;
+        }
+        const box = nodes.stage.getBoundingClientRect();
+        const width = box.width;
+        const height = box.height;
+        const shown = this.fittedBox();
+        const scale = this.zoom.scale;
+        const along = (at, start, size, room) => {
+            const drawn = size * scale;
+            if (drawn <= room) return (room - drawn) / 2 - start * scale;
+            return Math.min(-start * scale, Math.max(room - (start + size) * scale, at));
+        };
+        const x = along(this.zoom.x, shown.left, shown.width, width);
+        const y = along(this.zoom.y, shown.top, shown.height, height);
+        this.zoom = {scale, x, y};
+        nodes.viewer.setAttribute("data-zoomed", "true");
+        media.style.transformOrigin = "0 0";
+        media.style.transform = "translate(" + x.toFixed(1) + "px, " + y.toFixed(1) + "px) scale("
+            + scale.toFixed(4) + ")";
     };
 
     /** The zone of the picture's five at a point -- "tl", "tm", "tr", "bl", "br" -- or ""
@@ -2101,14 +2246,13 @@
         return across < width / 2 ? "bl" : "br";
     };
 
-    /** A tap on a picture: its zone's, at once, lit for a moment -- ⬇ to the browser's
-     *  downloads or the Gallery Quadrant's folder as its setting says, ✕ back to the
-     *  conversation, 💾 Forge's Save, ◀ the one before, ▶ the next. False where no zone
-     *  is -- a video, or outside the pad -- so the tap is a tap as before. */
+    /** A tap on a picture: its zone's, at once, with nothing drawn over the picture -- ⬇
+     *  to the browser's downloads or the Gallery Quadrant's folder as its setting says, ✕
+     *  back to the conversation, 💾 Forge's Save, ◀ the one before, ▶ the next. False where
+     *  no zone is -- a video, or outside the pad -- so the tap is a tap as before. */
     Viewer.prototype.zoneTap = function (event) {
         const zone = this.zoneAt(event.clientX, event.clientY);
         if (!zone) return false;
-        this.light(zone);
         if (zone === "tm") {
             this.close();
         } else if (zone === "bl" || zone === "br") {
@@ -2119,25 +2263,10 @@
         return true;
     };
 
-    /** A zone lit for a moment: tapped, or the mouse come into it. */
-    Viewer.prototype.light = function (zone) {
-        const cell = this.nodes.cells && this.nodes.cells[zone];
-        if (!cell) return;
-        cell.classList.add("lit");
-        window.clearTimeout(this.zoneTimers[zone]);
-        this.zoneTimers[zone] = window.setTimeout(() => cell.classList.remove("lit"), ZONE_LIT_MS);
-    };
-
-    /** A zone that could not do it, red for a moment; `words` said over the view. */
+    /** A zone that could not do it: `words`, when there are any, said over the view; the
+     *  zone itself drawn as it was (at either end, nothing happens). */
     Viewer.prototype.refuse = function (zone, words) {
-        const cell = this.nodes.cells && this.nodes.cells[zone];
         if (words) this.say(words);
-        if (!cell) return;
-        cell.classList.remove("lit");
-        cell.classList.add("refused");
-        window.clearTimeout(this.zoneTimers[zone + ":refused"]);
-        this.zoneTimers[zone + ":refused"] = window.setTimeout(() => cell.classList.remove("refused"),
-                                                               ZONE_REFUSED_MS);
     };
 
     /** The zones' words, for a moment. */
@@ -2147,15 +2276,6 @@
         zones.classList.add("hint");
         window.clearTimeout(this.zoneTimers.hint);
         this.zoneTimers.hint = window.setTimeout(() => zones.classList.remove("hint"), ZONE_HINT_MS);
-    };
-
-    /** The mouse over a picture: the zone it comes into lit, as the gallery's are. */
-    Viewer.prototype.hover = function (event) {
-        if (event.pointerType !== "mouse" || event.buttons) return;
-        const zone = this.zoneAt(event.clientX, event.clientY);
-        if (zone === this.hovered) return;
-        this.hovered = zone;
-        if (zone) this.light(zone);
     };
 
     /** The zones as the whole view, or as the pad at one side of it -- the quadrant's
@@ -2304,8 +2424,43 @@
             this.say(done === "attached" ? attacher.word + " is attached to your next message"
                 : attacher.word + " is no longer attached");
         }
+        if (done === "attached") this.ringAttached(false);
+        else if (done === "taken off") this.ringAttached(true);
+        else this.unring();
         this.paint();
         return done;
+    };
+
+    /** Just attached -- or, `off`, just taken off by the same hold (2026-12-21: "a different
+     *  color border for removing it by the same action ... Make it subtle"): a ring around
+     *  what it shows, for ATTACHED_RING_MS, then faded out and gone; taken off, a thinner one
+     *  in a soft red. Never drawn for one that was attached before the view showed it. */
+    Viewer.prototype.ringAttached = function (off) {
+        const nodes = this.nodes;
+        if (this.closed || !nodes.viewer) return;
+        this.unring();
+        const box = this.shownBox();
+        const ring = make(this.doc, "div", off ? "ring off" : "ring");
+        ring.setAttribute("aria-hidden", "true");
+        ring.style.left = box.left.toFixed(1) + "px";
+        ring.style.top = box.top.toFixed(1) + "px";
+        ring.style.width = box.width.toFixed(1) + "px";
+        ring.style.height = box.height.toFixed(1) + "px";
+        nodes.viewer.appendChild(ring);
+        nodes.ring = ring;
+        this.ringTimers = [
+            window.setTimeout(() => ring.classList.add("fading"), ATTACHED_RING_MS),
+            window.setTimeout(() => this.unring(), ATTACHED_RING_MS + RING_FADE_MS),
+        ];
+    };
+
+    /** The ring, gone at once: moved on, closed, or another drawn in its place. */
+    Viewer.prototype.unring = function () {
+        (this.ringTimers || []).forEach((timer) => window.clearTimeout(timer));
+        this.ringTimers = [];
+        const ring = this.nodes && this.nodes.ring;
+        if (ring && ring.parentNode) ring.parentNode.removeChild(ring);
+        if (this.nodes) this.nodes.ring = null;
     };
 
     /** A line over the view for a moment. */
@@ -2461,12 +2616,8 @@
         });
         nodes.back.disabled = this.at === 0;
         nodes.next.disabled = this.at === count - 1;
-        // Marked as its card is while it is attached to your next message.
-        const attacher = this.attacherOf(this.item);
-        const attached = !!(attacher && attacher.attached());
-        if (nodes.viewer && (nodes.viewer.getAttribute("data-attached") === "true") !== attached) {
-            nodes.viewer.setAttribute("data-attached", String(attached));
-        }
+        // Nothing lasting says it is attached to your next message: the chip over Send and
+        // its card do; here only the ring for a moment as it is attached (`ringAttached`).
         if (!this.video) return;
         const media = nodes.media;
         const playing = !media.paused && !media.ended;
@@ -2499,6 +2650,7 @@
         this.closed = true;
         if (viewing === this) viewing = null;
         Object.keys(this.zoneTimers).forEach((name) => window.clearTimeout(this.zoneTimers[name]));
+        this.unring();
         const doc = this.doc;
         const media = this.nodes.media;
         if (this.video && media) {
@@ -7836,9 +7988,14 @@
         ".time { flex: 0 0 auto; font-size: 0.9em; font-variant-numeric: tabular-nums; }",
         ".scrub { flex: 1 1 auto; min-width: 60px; height: 28px; margin: 0; cursor: pointer;",
         "  accent-color: var(--color-accent, #fff); }",
-        // Attached to your next message by a hold here or on its card: ringed, and said.
-        ".viewer[data-attached=\"true\"] .media { outline: 4px solid var(--color-accent, #2563eb);",
-        "  outline-offset: -4px; }",
+        // Attached to your next message by a hold here: said, and ringed around the picture
+        // itself for a moment, the ring then fading by itself (`ringAttached`).
+        ".ring { position: absolute; z-index: 1; pointer-events: none; box-sizing: border-box;",
+        "  border: 4px solid var(--color-accent, #2563eb); opacity: 1;",
+        "  transition: opacity " + RING_FADE_MS + "ms ease; }",
+        // Taken off by the same hold: thinner, in a soft red, half seen.
+        ".ring.off { border: 2px solid rgba(248, 113, 113, 0.55); }",
+        ".ring.fading { opacity: 0; }",
         ".toast { position: absolute; z-index: 3; left: 50%; top: max(16px, env(safe-area-inset-top));",
         "  transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; font-size: 0.95em;",
         "  background: rgba(0, 0, 0, 0.7); border: 1px solid rgba(255, 255, 255, 0.35); pointer-events: none; }",
@@ -7859,17 +8016,20 @@
         ".z-tr { grid-column: 5 / 7; grid-row: 1; }",
         ".z-bl { grid-column: 1 / 4; grid-row: 2; }",
         ".z-br { grid-column: 4 / 7; grid-row: 2; }",
+        // A tap or the mouse draws nothing over a zone (2026-12-21): only the words, for a
+        // moment when the first picture shows.
         ".zone { display: flex; align-items: center; justify-content: center; padding: 4px; text-align: center;",
         "  font-size: 13px; font-weight: 600; line-height: 1.3; color: rgba(255, 255, 255, 0);",
-        "  text-shadow: 0 1px 4px rgba(0, 0, 0, 0); background: rgba(0, 0, 0, 0);",
-        "  transition: color 0.12s ease, text-shadow 0.12s ease, background 0.12s ease; }",
+        "  text-shadow: 0 1px 4px rgba(0, 0, 0, 0); background: none;",
+        "  transition: color 0.12s ease, text-shadow 0.12s ease; }",
         ".zones.hint .zone { color: rgba(255, 255, 255, 0.9); text-shadow: 0 1px 4px rgba(0, 0, 0, 1); }",
-        ".zone.lit { background: rgba(0, 0, 0, 0.5); }",
-        ".zone.refused { background: rgba(170, 30, 30, 0.55); }",
-        ".zones.hint .z-tl, .zones.hint .z-tm, .z-tl.lit, .z-tm.lit {",
+        ".zones.hint .z-tl, .zones.hint .z-tm {",
         "  border-right: 1px solid rgba(255, 255, 255, 0.12); border-bottom: 1px solid rgba(255, 255, 255, 0.12); }",
-        ".zones.hint .z-tr, .z-tr.lit { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }",
-        ".zones.hint .z-bl, .z-bl.lit { border-right: 1px solid rgba(255, 255, 255, 0.12); }",
+        ".zones.hint .z-tr { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }",
+        ".zones.hint .z-bl { border-right: 1px solid rgba(255, 255, 255, 0.12); }",
+        // Zoomed in by the wheel, a drag moves what it shows.
+        ".viewer[data-zoomed=\"true\"] .tap { cursor: grab; }",
+        ".viewer[data-zoomed=\"true\"][data-panning=\"true\"] .tap { cursor: grabbing; }",
         ".grip { display: none; }",
         // The pad: on a wide window with a mouse, a column at one side -- a grip, then the
         // same five -- clear of the corner, always drawn faintly so it can be found.

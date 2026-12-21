@@ -5896,10 +5896,10 @@ its scrubber stay, shown once the gallery has more than one picture.
 Over a picture the full-screen view has the Gallery Quadrant's five zones (`ZONES`, the view's
 `.zones`): ⬇ Download or ⬇ Folder at the top left, as its setting says (§19); ✕ Back in the top
 middle; 💾 Save, Forge's Save, at the top right; ◀ Previous and Next ▶ along the bottom. They
-are clear but for their words when the first picture shows (500 ms, `ZONE_HINT_MS`), a zone lit
-for 250 ms when it is tapped or the mouse comes into it, and red for 600 ms when it cannot do
-it -- the first or the last, Forge's Save of a picture of yours (said, a picture of yours goes
-to the downloads). A tap is the zone's at once, never the first of a double tap
+are clear but for their words when the first picture shows (500 ms, `ZONE_HINT_MS`). *(As
+first built a zone was also lit for 250 ms when it was tapped or the mouse came into it, and
+red for 600 ms when it could not do it; neither is drawn since §92.1.)* Forge's Save of a
+picture of yours is said in words (a picture of yours goes to the downloads). A tap is the zone's at once, never the first of a double tap
 (`onTaps`' `now`), so two quick taps on Next move twice. A press that moves is a swipe or
 nothing, never a tap, so a swipe moves and presses no zone. A hold still attaches. Over a
 picture ‹ › and the ✕ give way to the zones; the count stays, and the keys stay the view's
@@ -5942,3 +5942,68 @@ generator takes as before (§49).
 writer), `tests/test_plus_on_screen_first.py` (holding and going on, the queue's order),
 `tests/test_plus_reply_gallery_page.py` (the gallery) and
 `tests/test_plus_viewer_zones_page.py` (the zones).
+
+## 92. Full screen: no overlay on a tap, and the wheel's zoom (2026-12-21)
+
+The user, the same day, after §91.5 was in: "give the conversation + full screen gallery some
+scroll wheel zoom support when in full screen. And also, do not render those semi transparent
+overlay when I tap a tap area in full screen gallery."
+
+### 92.1 Nothing drawn over a zone
+
+A tap on a zone acts and draws nothing (`Viewer.zoneTap`): no darkening, and no red where it
+cannot act -- at either end nothing happens, and Forge's Save of a picture of yours is still
+said in words over the view (`refuse`). The mouse coming into a zone draws nothing either: a
+remote desktop's tap is the mouse coming into the zone and then pressing, so the lighting on
+the mouse was the same overlay at the same moment, and both are gone (`light`, `hover`,
+`ZONE_LIT_MS`, `ZONE_REFUSED_MS`, `.zone.lit`, `.zone.refused`). The zones' words still show
+for half a second when the first picture shows, and the pad on a wide window with a mouse is
+still drawn faintly so it can be found.
+
+### 92.2 The wheel's zoom
+
+The wheel over the full-screen view zooms what it shows, a picture or a video, around the
+pointer (`wheelZoom`, `zoomTo`): a notch (100 px) about 16% (`ZOOM_PER_PX`), a trackpad's
+pinch -- the wheel with Ctrl, as the browser sends it -- `PINCH_PER_PX` a pixel, from its own
+size up to eight times it (`ZOOM_MOST`). The point under the pointer stays under it while
+the picture is larger than the view along that side; where it is smaller it is centred on
+that side, and it is never pulled in past the view's edge (`placeZoom`, by the picture's own
+box inside the element, `object-fit: contain`). Zoomed in, a drag moves it (`panTo`, a grab
+cursor) and is neither a swipe nor a tap; a tap that does not move is still its zone's. The
+wheel over a video's bar or the corner's buttons zooms nothing. Moving to another picture or
+video (a zone, a key, a swipe at its own size, ‹ ›) shows it whole (`show`). A window resized
+keeps the zoom inside the view. The page behind never scrolls while the view shows, as before.
+
+### 92.3 The attached ring: only as it is attached, and gone by itself
+
+The user, the same day, with full screen of the last picture framed in a light line along the
+screen's edges: "I dont want it to show like it is now ... I just opened the last image and
+there was the white border. And it wasn't temporary ... If it's going to show up, it needs to
+go away on its own, or only show up when I perform an action that attaches that image." The
+view was marked while what it showed was attached to your next message, for as long as it
+was (`data-attached`, painted on every `paint`), as an outline of the media element -- which
+fills the screen and shows the picture `object-fit: contain`, so the outline was the screen's
+edges, not the picture's, and in the theme's accent. A picture held on its card, or by a
+remote's long press (a right click), was framed every time it was opened.
+
+Now nothing lasting says so in full screen: the chip over Send and its card's outline do. A
+hold or a right click that attaches it rings the picture itself -- its box inside the element,
+zoomed or not, as much of it as is in view (`fittedBox`, `shownBox`) -- for 1.2 s
+(`ATTACHED_RING_MS`), the ring then fading over 0.3 s (`RING_FADE_MS`) and gone
+(`ringAttached`, `unring`, `.ring`); moving to another and leaving end it at once. Opening
+one that is attached already draws nothing around it.
+
+A hold on one that is attached takes it off, and that has a ring of its own (the user, next:
+"how about a different color border for removing it by the same action? Make it subtle"):
+the same box and the same 1.2 s and fade, thinner -- 2 px, not 4 -- and a soft red at 55%
+(`ringAttached(true)`, `.ring.off`), whatever the theme's accent.
+
+### 92.4 Tests
+
+`tests/test_plus_viewer_zones_page.py`: no zone's classes or style change on the mouse coming
+in or a tap; the wheel around the pointer, its limit and back out; a drag zoomed in, held at
+the edges, moving to no other; the next one whole; a video's zoom, not from its bar.
+`tests/test_plus_attach_page.py`: the ring around the picture's own box as it is attached,
+gone by itself, the part in view when zoomed, never on opening one attached already; the
+removal's thinner soft red ring as a second hold takes it off, gone by itself too;
+`tests/test_plus_gallery_hold_page.py` reads the ring for the Gallery's holds.
