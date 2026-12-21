@@ -328,6 +328,20 @@ class TestAMacrosSizes:
         unknown = made("ltx.old", target="wangp", family="ltx23", kind="video")
         assert macros.update(unknown["id"], {"size": {"width": 1000, "height": 600}})["size"]["width"] == 1000
 
+    def test_a_calls_size_written_as_the_model_was_shown_it_is_its_two_numbers(self):
+        """2026-12-21: "the macro are not able to properly grab what the LLM wants for
+        resolution" -- a call wrote size="1920x1088 (16:9)", as its macro's sizes are listed
+        to the model, and was refused and run at the macro's own size."""
+        record = made()
+        for written in ("1344x768 (16:9)", "1344 x 768 16:9", "1344×768", "1344px x 768px"):
+            assert macros.changes(record, {"size": written}) == ({"size": "1344x768"}, []), written
+        # WanGP's labels hold a bracket of their own.
+        assert size.parse("1920x1088 (1080p (16:9))") == (1920, 1088)
+        # Still two numbers, and nothing else after them.
+        kept, notes = macros.changes(record, {"size": "1344x768 please"})
+        assert kept == {} and notes == [
+            'size is two numbers, as 1024x768, not "1344x768 please". It ran as the macro has it.']
+
     def test_the_sizes_unticked_are_edited_as_a_list(self):
         record = made()
         assert macros.update(record["id"], {"sizes_off": ["1344x768", "1344x768"]})["sizes_off"] == ["1344x768"]
@@ -355,8 +369,8 @@ class TestWhatTheModelIsTold:
         cat = made()
         note = mc_plus.plus_note(plus)
         assert "@krea.cat (Krea 2; you may set size, seed; its sizes 1 MP: 1024x1024 (1:1)," in note
-        assert ('A size is written size="WIDTHxHEIGHT" and is one of the sizes its macro\'s entry lists.'
-                in note)
+        assert ('A size is written size="WIDTHxHEIGHT", the two numbers alone, and is one of the sizes '
+                "its macro's entry lists.") in note
         assert 'seed="same" fixes the seed the macro last used here' in note
         assert mc_plus.settable_keys(cat) == ["size", "seed"]
         assert "a call carries its name, its prompt and its pictures, and nothing else" not in note

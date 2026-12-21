@@ -84,9 +84,12 @@ def test_a_double_tap_while_the_next_run_starts_opens_the_picture_and_the_row_st
     assert (between["left"], between["row"]) == (before["left"], before["row"])
 
 
-def test_a_double_tap_counts_across_the_row_made_again(page):
-    """A run that ends makes the row again -- new elements for every picture -- and
-    the second tap, on the new one, still opens the picture."""
+def test_a_double_tap_counts_across_a_run_that_ends(page):
+    """A run that ended between the two taps made the row again -- new elements for
+    every picture -- and the second tap, on the new one, still had to open the picture.
+    Since 2026-12-21 the gallery's tiles are only added and filled in place, never made
+    again (docs/28 §91.4): the picture tapped is the same element, and the second tap
+    opens it."""
     opened(page, count(done=2, now=3), thread(after=0))
     spot = centre_of_media(page, "image.2")
     first = page.evaluate("$$('figure[data-media=\"image.2\"]').find((f) => f.getClientRects().length)"
@@ -96,8 +99,9 @@ def test_a_double_tap_counts_across_the_row_made_again(page):
     page.mouse.click(spot["x"], spot["y"])
     draw(page, count(done=3, now=0), thread(after=0))
     settle(page, 60)
-    # Made again, where it was.
-    assert page.evaluate("!tile.isConnected") is True
+    # Kept, where it was; the run that ended filled in its own tile.
+    assert page.evaluate("tile.isConnected") is True
+    assert page.evaluate("!!$('.strip-item[data-run=\"j3\"] figure[data-media=\"image.3\"]')") is True
     page.mouse.click(spot["x"], spot["y"])
 
     page.wait_for_function(f"!!{VIEWER}", timeout=2000)

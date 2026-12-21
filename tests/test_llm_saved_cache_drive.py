@@ -344,6 +344,22 @@ class TestASaveMadeOnlyWhenItFits:
         assert running.save(CONVERSATION, slot) is True
         assert there_at_the_write == [False]
 
+    def test_a_full_ram_disk_gives_up_its_oldest_copies_first(
+            self, server, folder, free, host):  # noqa: F811
+        """2026-12-21: "If the 16 GB RAM disk fills, the oldest copy is dropped": within
+        the budget, but short of the drive's room, the conversations used longest ago
+        give up their copies -- only as many as it takes -- and this one is saved."""
+        host.shared.opts.set(cache.OPT_BUDGET_GB, 100)
+        slot = self.a_slot(server, tokens=1_000_000)
+        running = self.a_qwen4(folder)
+        oldest = saved_file(folder, running, "Bea/thread-2", size=3 * MB, age=7200)
+        newer = saved_file(folder, running, "Cy/thread-3", size=3 * MB, age=60)
+        expected = cache.expected_bytes(1_000_000, running.per_token, running.fixed)
+        free["bytes"] = expected + cache.FREE_LEFT_BYTES - 2 * MB
+
+        assert running.save(CONVERSATION, slot) is True
+        assert not oldest.exists() and newer.exists()
+
     def test_a_save_that_does_not_fit_removes_nothing(self, server, folder, free,
                                                       host):  # noqa: F811
         host.shared.opts.set(cache.OPT_BUDGET_GB, 4)

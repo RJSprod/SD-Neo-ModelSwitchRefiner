@@ -6209,3 +6209,22 @@ sent as words. `@NAME.update` alone still goes the way it went. docs/28 §60.
 
 Checks: `tests/test_plus_new_js.py` (node, the panel's Send among them) and
 `tests/test_plus_new_page.py` (Chromium, through the room, which is a studio).
+
+## 3.82 One gallery a reply, full screen's zones, and a paused thread opened again, in the panel and the studio (2026-12-21)
+
+The panel and the WanGP studio draw Conversation+'s cards with the room (`Cards`), so they
+change with it (docs/28 §91): one card a reply, its gallery of every picture its calls make
+at its top, a frame waiting at each picture's shape from the moment its call's name is
+written and filled in place, the card under it the run selected; no "`@name`" lines in a
+reply; and in full screen over a picture the Gallery Quadrant's five zones, a swipe moving
+without pressing one, none over a video.
+
+A Conversation+ thread opened in the panel or the studio while its work waits for another
+conversation's message -- its reply paused, its pictures held (docs/07 §92, docs/28 §91.3) --
+goes on: the place posts `POST …/plus/resume` once, at the opening, when its reply's status
+says it is paused or a job of it says `held` (`Cards.resumeHeld`). The room does the same
+through `/ready` (`readies`). A thread that was already on screen when the message was sent
+elsewhere stays held until it is opened again.
+
+Checks: `tests/test_plus_reply_gallery_page.py` and `tests/test_plus_viewer_zones_page.py`
+(Chromium, through the room, which is a studio).

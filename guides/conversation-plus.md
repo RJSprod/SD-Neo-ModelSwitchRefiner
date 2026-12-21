@@ -216,11 +216,19 @@ Ask for a size in words: "bigger", "smaller", "wider", "portrait", "16:9".
 
 ## The cards
 
-Each macro that runs is a card under the reply.
+A reply has one card. Along its top is its gallery: every picture and video
+its macros make, left to right.
 
+- As soon as the model names a macro, the gallery has a frame for each picture
+  it will make. It says *Waiting for image…* or *Waiting for video…*.
+  The live preview and then the picture fill that same frame. Nothing is
+  drawn again, so nothing jumps.
+- **Tap** a picture to select it. The card under the gallery is the selected
+  one's: its status, *Its prompt*, its size and seed, and its buttons. Until you
+  tap one, it follows the picture being made.
 - **Progress:** Forge shows its progress and a live preview. WanGP shows the
   step, what it is doing and the time.
-- **Cancel** stops a run. **Again** runs it once more on the same card.
+- **Cancel** stops a run. New runs go at the gallery's right end.
 - **Again** makes one more run at the bar's **Batch** size, with the same
   prompt and a new seed. **Re-roll prompt** makes as many runs as **Reroll**
   says, each with a new prompt.
@@ -228,20 +236,34 @@ Each macro that runs is a card under the reply.
   never a picture made since.
 - Pictures and videos on a card have no names under them. Point at one to see
   its number, like `@image.3`, or open the **@image** list.
-- A card with more than one run shows every run in one row. Swipe the row, or
-  drag the scrubber under it, to move along it. **In view** sets how many show
-  at once. A short bar under a run marks the one the card is on.
-- The row follows the run being made, with Forge's live preview, until you move
-  it yourself.
-- A single picture or video is as tall as one picture of that row, so **In
+- With more than one picture, swipe the gallery, or drag the scrubber under it,
+  to move along it. **In view** sets how many show at once. A short bar under a
+  picture marks the selected one.
+- The gallery follows the picture being made until you move it yourself.
+- A single picture or video is as tall as one picture of the gallery, so **In
   view** sizes it too. **Settings** has the same slider.
-- **▦** switches a card to one run at a time, and back. One at a time, swipe the
-  picture or press **‹ ›** to see each run.
-- **Re-roll prompt** writes a new prompt from the same message and runs it.
+- **Stop all images** stays on the card while any picture of the reply is still
+  to be made.
+- The reply's words do not name its macros: the gallery shows what they make.
 - **⬇ Download** saves the picture or video to your downloads. It says **⬇
   Folder** when the Gallery Quadrant setting saves to a folder instead.
 - **💾 Save** saves a picture the way Forge's Save button does.
 - Cards show in Conversation+, the Forge Assistant's panel and the WanGP studio.
+- A picture is set up as soon as the model names its macro. It starts as the
+  call closes.
+
+## Another thread waits for yours
+
+- Sending a message in one thread pauses the others. A reply being written
+  stops where it is and keeps its words. Pictures waiting in the queue wait;
+  the one being drawn finishes.
+- The paused thread says *Paused: a message in another conversation goes
+  first*. Its pictures say *Waiting: a message in another conversation goes
+  first*.
+- Open that thread again and it all goes on: the reply from its words, the
+  pictures where the queue left them.
+- The thread on screen's pictures always go first. Only looking at another
+  thread pauses nothing.
 
 ## Stopping
 
@@ -263,13 +285,19 @@ Each macro that runs is a card under the reply.
 
 ## Full screen
 
-- **Double tap** a picture or a video to see it full screen. Double tap again,
-  or press **✕** or **Escape**, to leave.
-- **Swipe**, press **← →**, or press **‹ ›** to move to the next or the one
-  before. It goes through every picture and video in the chat, in order. The
-  corner says where you are, like *3 of 17*.
-- A video in full screen plays or pauses with a tap. Its bar has a scrubber and
-  the sound. **Hide controls** puts the bar away.
+- **Double tap** a picture or a video to see it full screen. **Escape**
+  leaves.
+- A picture has the gallery's five tap zones, as on Txt2Img. Along the top:
+  **⬇ Download** (or **⬇ Folder**), **✕ Back** and **💾 Save**. Along the
+  bottom: **◀ Previous** and **Next ▶**. Their words show for a
+  moment when it opens. On a wide window with a mouse they are a pad at one
+  side; drag or click its grip to move it.
+- **Swipe**, or press **← →**, to move to the next or the one before. A swipe
+  never presses a zone. It goes through every picture and video in the chat,
+  in order. The corner says where you are, like *3 of 17*.
+- A video has no zones. A tap plays or pauses it, a double tap or **✕** leaves,
+  and **‹ ›** move. Its bar has a scrubber and the sound. **Hide controls**
+  puts the bar away.
 - Keys for a video: **Space** plays or pauses, **Shift + ← →** jump five
   seconds, **M** mutes.
 

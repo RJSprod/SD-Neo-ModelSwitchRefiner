@@ -212,6 +212,36 @@
     const VIEWER_BAR_KEY = "plus-viewer-bar";
     const VIEWER_LAYER = 2900;
     const SEEK_STEP_S = 5;
+    // The full-screen view's five zones over a picture, as the Gallery Quadrant draws them
+    // over Forge's gallery (2026-12-21: "I want the gallery buttons there ... Basically
+    // the same transparent button overlay as text to image tab!"; "don't apply the gallery
+    // tap areas to videos"): its words, how long they show when a picture first does and
+    // a zone is lit when it is tapped or the mouse comes into it, its red when it could
+    // not do it, and its pad -- a column at one side of the view on a window at least
+    // PAD_FROM_PX wide and PAD_ASPECT times as wide as tall, with a mouse, while the
+    // quadrant's own pad setting is on -- on the side the quadrant keeps for its own.
+    const ZONES = [
+        {zone: "tl", word: ""},
+        {zone: "tm", word: "\u2715 Back"},
+        {zone: "tr", word: SAVE_LABEL},
+        {zone: "bl", word: "\u25c0 Previous"},
+        {zone: "br", word: "Next \u25b6"},
+    ];
+    const ZONE_HINT_MS = 500;
+    const ZONE_LIT_MS = 250;
+    const ZONE_REFUSED_MS = 600;
+    const QUADRANT_PAD = "model_chain_gallery_quadrant_pad";
+    const PAD_FROM_PX = 900;
+    const PAD_ASPECT = 1.5;
+    const PAD_SIDE_KEY = "mc-gallery-quadrant:pad-side";
+    const PAD_DRAG_PX = 4;
+    const FINE_POINTER = "(hover: hover) and (pointer: fine)";
+    // A Conversation+ thread whose work waits while another conversation's message goes
+    // first (mc_llm_conversation_ops.HELD_TEXT, its reply's status) -- and its pictures'
+    // (mc_plus_jobs.HELD_STATUS, `held` on each job): opened again, it goes on.
+    const HELD_REPLY = "Paused: a message in another conversation goes first";
+    // What a macro made, by its address (mc_plus_jobs.output_url): its job and its place.
+    const OUTPUT_ADDRESS = /\/plus\/output\/([^/?#]+)\/(\d+)(?:[?#]|$)/;
     // The room's open thread, per character, kept by this browser (its bank).
     const ROOM_THREAD_KEY = "plus-room-thread:";
     // Whether this browser shows the strip over the room's composer.
@@ -387,6 +417,12 @@
      *  shares and which is never a property of `window` -- read by its name, as
      *  the Gallery Quadrant's script reads it. */
     function savesToFolder() {
+        return forgeSetting(QUADRANT_DESTINATION, "") === QUADRANT_FOLDER;
+    }
+
+    /** A setting of Forge's Settings page as the page has it now, `fallback` when it has
+     *  none (see `savesToFolder`). */
+    function forgeSetting(name, fallback) {
         let settings = null;
         try {
             // eslint-disable-next-line no-undef
@@ -394,8 +430,16 @@
         } catch (error) {
             settings = null;
         }
-        return !!settings && typeof settings === "object"
-            && settings[QUADRANT_DESTINATION] === QUADRANT_FOLDER;
+        if (!settings || typeof settings !== "object") return fallback;
+        const value = settings[name];
+        return value === undefined || value === null ? fallback : value;
+    }
+
+    /** `{job, index}` of what a macro made, from the address it is shown by; null for
+     *  anything else -- a picture of yours. */
+    function outputOf(url) {
+        const found = OUTPUT_ADDRESS.exec(String(url || ""));
+        return found ? {job: decodeURIComponent(found[1]), index: Number(found[2])} : null;
     }
 
     /** A file for the browser's downloads, from an address of this page's. */
@@ -617,7 +661,8 @@
         win.addEventListener("pointercancel", ended, true);
     }
 
-    /** One tap and two on `node`: `single(event)` once no second has followed
+    /** One tap and two on `node`: `now(event)` first, when given -- a tap it answers
+     *  (true) is that and nothing more -- else `single(event)` once no second has followed
      *  within DOUBLE_TAP_MS (only when given), `double(event)` on the second, and
      *  `hold(event)` on a hold (`pressHolds`), which is never a tap as well. A
      *  press that moves is a drag, never a tap; one on a button, a field or a link
@@ -647,6 +692,16 @@
                 return;
             }
             if (Math.hypot(event.clientX - was.x, event.clientY - was.y) > TAP_SLOP_PX) return;
+            // A tap its node answers at once, never the first of a double tap: the
+            // full-screen view's zones over a picture, so two quick taps on Next move twice.
+            if (typeof handlers.now === "function" && handlers.now(event)) {
+                if (tapLast && !tapLast.done) {
+                    tapLast.done = true;
+                    window.clearTimeout(tapLast.timer);
+                }
+                tapLast = null;
+                return;
+            }
             const now = Date.now();
             const last = tapLast;
             if (last && !last.done && sameTapped(last, node, key) && now - last.at <= DOUBLE_TAP_MS
@@ -764,17 +819,15 @@
         return "";
     }
 
-    /** What a reply says, as it is shown: each call as the macro's name, and the
-     *  result lines left to the cards. A call left open shows its name and its
-     *  words as they are -- the server closes it there once the reply is saved
-     *  (mc_plus.settle) -- and while a reply is being written the last call, or
-     *  tool call, is one still arriving, shown by its name alone, so markup never
-     *  flickers through. */
+    /** What a reply says, as it is shown: its words, its calls and result lines left to
+     *  its gallery. A call left open shows the words after its opening as they are --
+     *  the server closes it there once the reply is saved (mc_plus.settle) -- and while a
+     *  reply is being written the last call, or tool call, is one still arriving, and
+     *  nothing of it is shown, so markup never flickers through. */
     function shownText(text, provisional) {
-        let shown = String(text || "").replace(CALL, (whole, attrs) => {
-            const named = nameIn(attrs);
-            return named ? "`@" + named + "`" : "";
-        });
+        // A call is its reply's gallery, never a line of the reply (2026-12-21: the bare
+        // `@moss.image` lines are dropped).
+        let shown = String(text || "").replace(CALL, "");
         shown = shown.replace(RESULT_LINE, "");
         if (provisional) {
             let open = -1;
@@ -782,9 +835,7 @@
             for (let seen = found.exec(shown); seen; seen = found.exec(shown)) open = seen.index;
             const tool = shown.search(TOOL_OPEN);
             if (open !== -1 && open > tool) {
-                const ends = shown.indexOf(">", open);
-                const named = nameIn(ends === -1 ? shown.slice(open) : shown.slice(open, ends), ends === -1);
-                shown = shown.slice(0, open) + (named ? "`@" + named + "`…" : "…");
+                shown = shown.slice(0, open);
             } else if (tool !== -1) {
                 shown = shown.slice(0, tool) + "…";
             } else {
@@ -792,11 +843,8 @@
                 if (tail) shown = shown.slice(0, tail.index);
             }
         }
-        shown = shown.replace(OPEN_TAG, (whole, attrs) => {
-            const named = nameIn(attrs);
-            return named ? "`@" + named + "`" : "";
-        }).replace(/<macro\b[^<>]*$/i, "");
-        return shown.replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trim();
+        shown = shown.replace(OPEN_TAG, "").replace(/<macro\b[^<>]*$/i, "");
+        return shown.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     }
 
     /** A reply's words with neither its calls nor its result lines: what a prompt
@@ -1688,6 +1736,10 @@
         this.undo = [];
         // The conversation it was opened from, holding the reader's place at it.
         this.holder = null;
+        // The zones' words shown once, when a picture first shows; the zone the mouse is in.
+        this.hinted = false;
+        this.hovered = "";
+        this.zoneTimers = {};
     }
 
     Viewer.prototype.on = function (target, type, handler, options) {
@@ -1719,6 +1771,22 @@
         const tap = make(doc, "div", "tap");
         stage.appendChild(tap);
         viewer.appendChild(stage);
+        // Over a picture, the Gallery Quadrant's five zones: drawn, never pressed -- a tap
+        // is the tap layer's, and the zone is where it landed (`zoneAt`) -- but for the
+        // pad's grip.
+        const zones = make(doc, "div", "zones");
+        zones.setAttribute("aria-hidden", "true");
+        const grip = make(doc, "div", "grip");
+        grip.title = "Drag to either side, or click to send it to the other side";
+        zones.appendChild(grip);
+        const cells = {};
+        ZONES.forEach((one) => {
+            const cell = make(doc, "div", "zone z-" + one.zone, one.word);
+            cell.setAttribute("data-zone", one.zone);
+            cells[one.zone] = cell;
+            zones.appendChild(cell);
+        });
+        viewer.appendChild(zones);
         // The one before and the next, at the view's sides, half way down: clear of a
         // video's bar along its foot.
         const back = button(doc, "move back", "‹", "The one before (←, or swipe right)");
@@ -1743,7 +1811,7 @@
         viewer.appendChild(corner);
         root.appendChild(viewer);
         this.host = host;
-        this.nodes = {host, viewer, stage, tap, back, next, corner, count, close, goto};
+        this.nodes = {host, viewer, stage, tap, zones, grip, cells, back, next, corner, count, close, goto};
         this.before = doc.activeElement;
         // Where it was opened from is where the reader comes back to, whatever came
         // in, was drawn again or moved meanwhile and whichever one the view moved on
@@ -1769,6 +1837,18 @@
         } catch (error) { /* fine */ }
         this.show(this.items[this.at], true);
         return true;
+    };
+
+    /** The keys stay the view's: what had them hidden -- the ✕ over a picture -- they go to
+     *  the view itself, never to the page under it. */
+    Viewer.prototype.keepFocus = function () {
+        const host = this.nodes && this.nodes.host;
+        if (!host || !host.isConnected) return;
+        const inside = host.shadowRoot && host.shadowRoot.activeElement;
+        if (inside && inside.getClientRects().length) return;
+        try {
+            host.focus({preventScroll: true});
+        } catch (error) { /* fine */ }
     };
 
     /** The conversation's pictures and videos as its cards have them now, and where
@@ -1870,7 +1950,16 @@
             });
         }
         if (video && fromSource) this.start();
+        if (!video) {
+            this.layoutZones();
+            // Its zones' words for a moment, the first time a picture shows.
+            if (!this.hinted) {
+                this.hinted = true;
+                this.hint();
+            }
+        }
         this.paint();
+        this.keepFocus();
     };
 
     /** What it shows could not be had: said where it would be. */
@@ -1924,10 +2013,20 @@
         const nodes = this.nodes;
         const doc = this.doc;
         const win = doc.defaultView || window;
-        // A tap pauses or plays a video; a double tap leaves, on either; a hold
-        // attaches what it shows to your next message, as on its card.
-        onTaps(nodes.tap, {single: () => this.playPause(), double: () => this.close(),
-                           hold: () => this.attach()});
+        // A tap on a picture is its zone's, at once (`zoneTap`); a tap pauses or plays a
+        // video, and a double tap leaves it; a hold attaches what either shows to your next
+        // message, as on its card. A press that moves is a swipe or nothing, never a tap,
+        // so a swipe presses no zone.
+        onTaps(nodes.tap, {now: (event) => this.zoneTap(event), single: () => this.playPause(),
+                           double: () => this.close(), hold: () => this.attach()});
+        nodes.tap.addEventListener("pointermove", (event) => this.hover(event));
+        nodes.tap.addEventListener("pointerleave", () => {
+            this.hovered = "";
+        });
+        this.wireGrip();
+        this.on(win, "resize", () => {
+            if (!this.video) this.layoutZones();
+        });
         nodes.close.addEventListener("click", () => this.close());
         nodes.goto.addEventListener("click", () => {
             const go = this.item && typeof this.item.goTo === "function" ? this.item.goTo : null;
@@ -1977,6 +2076,200 @@
             start = null;
             follow(0);
         });
+    };
+
+    /** The zone of the picture's five at a point -- "tl", "tm", "tr", "bl", "br" -- or ""
+     *  where there is none: over a video, or outside the pad. As the Gallery Quadrant
+     *  splits its preview: the top half in thirds, the bottom in halves. */
+    Viewer.prototype.zoneAt = function (x, y) {
+        const nodes = this.nodes;
+        if (this.video || this.closed || !nodes.zones) return "";
+        let area = null;
+        if (nodes.zones.classList.contains("pad")) {
+            const first = nodes.cells.tl.getBoundingClientRect();
+            const last = nodes.cells.br.getBoundingClientRect();
+            area = {left: first.left, top: first.top, right: last.right, bottom: last.bottom};
+        } else {
+            area = nodes.viewer.getBoundingClientRect();
+        }
+        if (x < area.left || x >= area.right || y < area.top || y >= area.bottom) return "";
+        const width = area.right - area.left;
+        const across = x - area.left;
+        if (y - area.top < (area.bottom - area.top) / 2) {
+            return across < width / 3 ? "tl" : (across < width * 2 / 3 ? "tm" : "tr");
+        }
+        return across < width / 2 ? "bl" : "br";
+    };
+
+    /** A tap on a picture: its zone's, at once, lit for a moment -- ⬇ to the browser's
+     *  downloads or the Gallery Quadrant's folder as its setting says, ✕ back to the
+     *  conversation, 💾 Forge's Save, ◀ the one before, ▶ the next. False where no zone
+     *  is -- a video, or outside the pad -- so the tap is a tap as before. */
+    Viewer.prototype.zoneTap = function (event) {
+        const zone = this.zoneAt(event.clientX, event.clientY);
+        if (!zone) return false;
+        this.light(zone);
+        if (zone === "tm") {
+            this.close();
+        } else if (zone === "bl" || zone === "br") {
+            if (!this.move(zone === "bl" ? -1 : 1)) this.refuse(zone);
+        } else {
+            this.saveShown(zone === "tr" ? "forge" : (savesToFolder() ? "folder" : "download"), zone);
+        }
+        return true;
+    };
+
+    /** A zone lit for a moment: tapped, or the mouse come into it. */
+    Viewer.prototype.light = function (zone) {
+        const cell = this.nodes.cells && this.nodes.cells[zone];
+        if (!cell) return;
+        cell.classList.add("lit");
+        window.clearTimeout(this.zoneTimers[zone]);
+        this.zoneTimers[zone] = window.setTimeout(() => cell.classList.remove("lit"), ZONE_LIT_MS);
+    };
+
+    /** A zone that could not do it, red for a moment; `words` said over the view. */
+    Viewer.prototype.refuse = function (zone, words) {
+        const cell = this.nodes.cells && this.nodes.cells[zone];
+        if (words) this.say(words);
+        if (!cell) return;
+        cell.classList.remove("lit");
+        cell.classList.add("refused");
+        window.clearTimeout(this.zoneTimers[zone + ":refused"]);
+        this.zoneTimers[zone + ":refused"] = window.setTimeout(() => cell.classList.remove("refused"),
+                                                               ZONE_REFUSED_MS);
+    };
+
+    /** The zones' words, for a moment. */
+    Viewer.prototype.hint = function () {
+        const zones = this.nodes.zones;
+        if (!zones) return;
+        zones.classList.add("hint");
+        window.clearTimeout(this.zoneTimers.hint);
+        this.zoneTimers.hint = window.setTimeout(() => zones.classList.remove("hint"), ZONE_HINT_MS);
+    };
+
+    /** The mouse over a picture: the zone it comes into lit, as the gallery's are. */
+    Viewer.prototype.hover = function (event) {
+        if (event.pointerType !== "mouse" || event.buttons) return;
+        const zone = this.zoneAt(event.clientX, event.clientY);
+        if (zone === this.hovered) return;
+        this.hovered = zone;
+        if (zone) this.light(zone);
+    };
+
+    /** The zones as the whole view, or as the pad at one side of it -- the quadrant's
+     *  own pad setting on, a mouse, and a window wide enough -- with its words as the
+     *  settings say now. */
+    Viewer.prototype.layoutZones = function () {
+        const nodes = this.nodes;
+        const zones = nodes.zones;
+        if (!zones || this.closed) return;
+        const folder = savesToFolder();
+        const left = folder ? FOLDER_LABEL : DOWNLOAD_LABEL;
+        if (nodes.cells.tl.textContent !== left) nodes.cells.tl.textContent = left;
+        const win = this.doc.defaultView || window;
+        let fine = false;
+        try {
+            fine = !!(win.matchMedia && win.matchMedia(FINE_POINTER).matches);
+        } catch (error) {
+            fine = false;
+        }
+        const box = nodes.viewer.getBoundingClientRect();
+        const pad = fine && !!forgeSetting(QUADRANT_PAD, true)
+            && box.width >= PAD_FROM_PX && box.width >= box.height * PAD_ASPECT;
+        if (zones.classList.contains("pad") !== pad) zones.classList.toggle("pad", pad);
+        let side = "right";
+        try {
+            side = win.localStorage.getItem(PAD_SIDE_KEY) === "left" ? "left" : "right";
+        } catch (error) { /* the right */ }
+        if (zones.getAttribute("data-side") !== side) zones.setAttribute("data-side", side);
+    };
+
+    /** The pad's grip: dragged to either side, or clicked to send the pad to the other;
+     *  the side kept where the Gallery Quadrant keeps its own. */
+    Viewer.prototype.wireGrip = function () {
+        const grip = this.nodes.grip;
+        const zones = this.nodes.zones;
+        if (!grip || !zones) return;
+        const win = this.doc.defaultView || window;
+        const put = (side) => {
+            try {
+                win.localStorage.setItem(PAD_SIDE_KEY, side);
+            } catch (error) { /* this view's alone */ }
+            zones.style.transform = "";
+            this.layoutZones();
+        };
+        let drag = null;
+        grip.addEventListener("pointerdown", (event) => {
+            if (!zones.classList.contains("pad") || (event.button && event.button !== 0)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const box = zones.getBoundingClientRect();
+            const room = this.nodes.viewer.getBoundingClientRect();
+            drag = {id: event.pointerId, x: event.clientX, moved: false, left: box.left, width: box.width, room,
+                    min: room.left + 8 - box.left, max: room.right - 8 - box.right, dx: 0};
+            try {
+                grip.setPointerCapture(event.pointerId);
+            } catch (error) { /* followed without it */ }
+        });
+        grip.addEventListener("pointermove", (event) => {
+            if (!drag || event.pointerId !== drag.id) return;
+            const dx = event.clientX - drag.x;
+            if (!drag.moved && Math.abs(dx) < PAD_DRAG_PX) return;
+            drag.moved = true;
+            zones.classList.add("dragging");
+            drag.dx = Math.max(drag.min, Math.min(drag.max, dx));
+            zones.style.transform = "translateX(" + Math.round(drag.dx) + "px)";
+        });
+        const end = (event, cancelled) => {
+            if (!drag || event.pointerId !== drag.id) return;
+            const done = drag;
+            drag = null;
+            zones.classList.remove("dragging");
+            if (cancelled) {
+                zones.style.transform = "";
+                return;
+            }
+            if (!done.moved) {
+                put(zones.getAttribute("data-side") === "left" ? "right" : "left");
+                return;
+            }
+            const middle = done.left + done.dx + done.width / 2;
+            put(middle < done.room.left + done.room.width / 2 ? "left" : "right");
+        };
+        grip.addEventListener("pointerup", (event) => end(event, false));
+        grip.addEventListener("pointercancel", (event) => end(event, true));
+    };
+
+    /** The picture shown, saved: `download` to the browser's downloads, the whole
+     *  picture; `folder` into the Gallery Quadrant's folder and `forge` into Forge's Save
+     *  folder, by the server, for what a macro made (mc_plus_jobs.save_output). A picture
+     *  of yours goes to the downloads, and Forge's Save keeps only what a macro made. */
+    Viewer.prototype.saveShown = function (to, zone) {
+        const item = this.item;
+        if (!item) return;
+        const made = outputOf(item.url);
+        if (!made && to === "forge") {
+            this.refuse(zone, "Forge's Save keeps what a macro made: ⬇ downloads your own picture.");
+            return;
+        }
+        if (to === "download" || !made) {
+            const macro = String((item.made && item.made.macro) || (made ? "macro" : "picture"))
+                .replace(/[^a-z0-9._-]/gi, "") || "picture";
+            const name = macro + (made ? "-" + made.job + "-" + made.index : "") + ".png";
+            const media = this.nodes.media;
+            const shown = media && (media.currentSrc || media.getAttribute("src"));
+            const whole = this.load && item.url ? () => this.load(item.url) : () => shown;
+            if (to === "folder") this.say("Downloading: only what a macro made goes into the folder.");
+            Promise.resolve().then(whole).then((href) => {
+                if (!href) throw new Error("It has not loaded yet.");
+                download(this.doc, href, name);
+            }).catch((error) => this.refuse(zone, failure(error, "It could not be downloaded.")));
+            return;
+        }
+        api("/output/" + encodeURIComponent(made.job) + "/" + made.index + "/save", {json: {to}})
+            .catch((error) => this.refuse(zone, failure(error, "It could not be saved.")));
     };
 
     /** What a hold does to `item` (`attachers`): what the element it was opened on
@@ -2205,6 +2498,7 @@
         if (this.closed) return;
         this.closed = true;
         if (viewing === this) viewing = null;
+        Object.keys(this.zoneTimers).forEach((name) => window.clearTimeout(this.zoneTimers[name]));
         const doc = this.doc;
         const media = this.nodes.media;
         if (this.video && media) {
@@ -2291,7 +2585,8 @@
     //   doc()               the document its nodes are made in
     //   store()             the conversation's store
     //   shown()             whether the place is on screen now
-    //   bubbles()           every message drawn: [{node, row}], `row` null while it is written
+    //   bubbles()           every message drawn: [{node, row}], the reply being written
+    //                       its row as drawn, `provisional`, with the words so far
     //   holder(node, make)  {box, host}: where a bubble's cards, or a picture's number, go,
     //                       made when `make`; `host` is what is taken out when nothing goes
     //   tell(text, kind)    the place's status line
@@ -2473,10 +2768,52 @@
      *  while one of them runs. */
     Cards.prototype.draw = function (view) {
         if (!view) return;
+        const key = viewKey(view);
+        // A thread opened here: asked once, at its opening, whether its work waits.
+        if (!this.opened || this.opened.key !== key) this.opened = {key, asked: false, polled: false};
         this.view = view;
         this.merge(view);
         this.paint();
         this.schedule();
+        this.resumeHeld();
+    };
+
+    /** A Conversation+ thread opened in this place while what it was doing waits for
+     *  another conversation's message -- its reply paused, its pictures held -- goes on
+     *  (POST /resume; 2026-12-21: "switching back to that thread should continue what was
+     *  queued for generation, or text that being written"). Asked at the opening alone,
+     *  from what the view and the first answer about its jobs show: a thread left on
+     *  screen while a message is sent in another stays held until it is opened again.
+     *  The room asks it of /ready itself (`readies`). */
+    Cards.prototype.resumeHeld = function () {
+        const opened = this.opened;
+        const view = this.view;
+        if (!opened || opened.asked) return;
+        // The room's own /ready, posted as it opens a thread, goes on with what waits there.
+        if (this.owner.readies) {
+            opened.asked = true;
+            return;
+        }
+        if (!view || !plusOn(view) || !this.shown()) return;
+        const selection = view.selection || {};
+        if (!selection.character || !selection.thread || viewKey(view) !== opened.key) return;
+        const operation = view.operation;
+        const reply = !!operation && !operation.terminal
+            && String(operation.status || "").indexOf(HELD_REPLY) === 0;
+        const pictures = this.idsOf().some((id) => {
+            const job = this.jobs.get(id);
+            return !!job && !!job.held;
+        });
+        if (!reply && !pictures) {
+            // Nothing waits that the view knows of: the thread's first answer about its jobs
+            // has the last word.
+            if (opened.polled) opened.asked = true;
+            return;
+        }
+        opened.asked = true;
+        api("/resume", {json: {character: selection.character, thread: selection.thread}}).then(() => {
+            if (this.view && viewKey(this.view) === opened.key) this.poll();
+        }, () => null);
     };
 
     /** On screen again: asked after once, for a Conversation+ thread or one whose
@@ -2542,6 +2879,9 @@
         ((view.conversation && view.conversation.messages) || []).forEach((row) => {
             (row.plus_jobs || []).forEach((id) => ids.add(id));
         });
+        // The thread's jobs the view brought are the thread's, as the poll's are -- a job
+        // started as its call was written among them, before any reply names it.
+        if (plus && plus.jobs) Object.keys(plus.jobs).forEach((id) => ids.add(id));
         this.idsByKey.set(key, Array.from(ids));
         if (plus && plus.jobs) {
             Object.keys(plus.jobs).forEach((id) => this.mergeJob(plus.jobs[id]));
@@ -2576,6 +2916,10 @@
     Cards.prototype.needsPoll = function () {
         if (!this.view) return false;
         if (this.busyByKey.get(viewKey(this.view))) return true;
+        // A Conversation+ reply being written: the jobs its calls start as they are
+        // written fill its gallery's frames (`provisional`).
+        const operation = this.view.operation;
+        if (plusOn(this.view) && operation && !operation.terminal) return true;
         return this.idsOf().some((id) => isActive(this.jobs.get(id)) || this.starting(id));
     };
 
@@ -2632,6 +2976,10 @@
             this.idsByKey.set(key, Array.from(ids));
             this.busyByKey.set(key, !!found.busy);
             if (changed && this.view) this.paint();
+            if (this.opened && this.opened.key === key) {
+                this.opened.polled = true;
+                this.resumeHeld();
+            }
             return true;
         }).catch(() => false).then((done) => {
             this.polling = false;
@@ -2711,8 +3059,9 @@
                 if (this.paintBadge(node, row, doc)) moved = true;
                 return;
             }
-            const ids = Array.isArray(row.plus_jobs) ? row.plus_jobs : [];
-            const said = typeof row.plus_note === "string" ? row.plus_note : "";
+            const pending = row.provisional ? this.provisional(row) : null;
+            const ids = pending ? pending.ids : (Array.isArray(row.plus_jobs) ? row.plus_jobs : []);
+            const said = pending ? "" : (typeof row.plus_note === "string" ? row.plus_note : "");
             if (!ids.length && !said) {
                 if (this.unhold(node)) moved = true;
                 return;
@@ -2720,11 +3069,20 @@
             const place = this.ask("holder", node, true);
             if (!place || !place.box) return;
             const box = place.box;
-            // One card a call: Again's runs of it are versions of that card,
-            // the newest shown until the reader turns to another.
+            // One card a reply: its gallery of every picture its calls made, the card
+            // under it the run selected (2026-12-21).
             const wanted = this.groupsOf(ids).map((group) => {
+                if (pending) {
+                    group.call = pending.call;
+                    group.slots = pending.slots;
+                    group.provisional = true;
+                    group.callAt = new Map(ids.map((id, at) => [id, at]));
+                } else {
+                    this.takeOver(pending, row, group);
+                }
                 const id = this.versionOf(group);
-                const known = this.jobs.get(id) || {id, state: "gone", outputs: []};
+                const known = this.jobs.get(id) || group.slots && group.slots.get(id)
+                    || {id, state: "gone", outputs: []};
                 const job = known.state === "gone" && this.starting(id)
                     ? Object.assign({}, known, {starting: true}) : known;
                 const key = cardKey(job);
@@ -2733,8 +3091,8 @@
                     ? kept.node : this.card(job, doc);
                 this.keepCardShape(card, before.get(group.call), group);
                 this.paintLabel(card, job, doc);
-                this.paintPager(card, group, id, doc);
                 this.paintGallery(card, group, id, doc);
+                this.paintStopAll(card, group, doc);
                 drawn.set(id, {node: card, key, call: group.call, ids: group.ids});
                 return card;
             });
@@ -2767,6 +3125,104 @@
         if (viewing && viewing.cards === this) viewing.refresh();
     };
 
+    /** Stop all images -- or videos -- on the reply's card while any of its runs is still
+     *  to be made, whichever run is selected (2026-12-21: "Stop all images stays for the
+     *  whole reply"). */
+    Cards.prototype.paintStopAll = function (card, group, doc) {
+        const active = group.ids.map((id) => this.jobs.get(id) || (group.slots && group.slots.get(id)))
+            .filter((job) => job && isActive(job));
+        const own = card.querySelector(".job-act.lane:not([data-reply-lane])");
+        const ownQueue = own ? own.getAttribute("data-lane") : "";
+        // A reply with pictures and videos still to be made has both, but the selected run's
+        // own (2026-12-21: a finished picture selected hid the videos' Stop).
+        const wanted = ["image", "video"].filter((queue) => queue !== ownQueue
+            && active.some((job) => (makesVideo(job) ? "video" : "image") === queue));
+        Array.prototype.slice.call(card.querySelectorAll("[data-reply-lane]")).forEach((added) => {
+            if (wanted.indexOf(added.getAttribute("data-lane")) === -1) added.parentNode.removeChild(added);
+        });
+        wanted.forEach((queue) => {
+            if (card.querySelector("[data-reply-lane][data-lane=\"" + queue + "\"]")) return;
+            let acts = card.querySelector(".job-acts");
+            if (!acts) {
+                acts = make(doc, "div", "job-acts");
+                card.appendChild(acts);
+            }
+            const video = queue === "video";
+            const added = button(doc, "job-act lane", video ? "Stop all videos" : "Stop all images",
+                                 video ? "Stop the video queue: every video Conversation+ is making or has "
+                                     + "waiting, in every thread, is cancelled"
+                                     : "Stop the image queue: every picture Conversation+ is making or has "
+                                     + "waiting, in every thread, is cancelled");
+            added.setAttribute("data-lane", queue);
+            added.setAttribute("data-reply-lane", "1");
+            added.addEventListener("click", () => {
+                if (!added.disabled) this.stopLane(queue, added);
+            });
+            acts.appendChild(added);
+        });
+    };
+
+    /** A reply still being written, as its gallery stands: a frame for every call its
+     *  words have opened -- the macro's name known -- each the job started for it as it
+     *  was written where there is one (mc_llm_conversation_ops._EarlyCalls, the jobs the
+     *  thread's poll brings), else a stand-in, `slot:N` (2026-12-21: "as soon as the
+     *  structure of the reply is known, the UI should be painted on display and filled
+     *  with waiting state for missing content"). `{ids, slots, call}`: `call` the reply's
+     *  place in its thread, which its saved card takes over (`takeOver`). */
+    Cards.prototype.provisional = function (row) {
+        const view = this.view;
+        const rows = (view && view.conversation && view.conversation.messages) || [];
+        const saved = new Set();
+        rows.forEach((one) => (one.plus_jobs || []).forEach((id) => saved.add(id)));
+        const byStep = new Map();
+        this.idsOf().forEach((id) => {
+            const job = this.jobs.get(id);
+            if (!job || !job.early || saved.has(id) || job.state === "cancelled" || job.state === "gone") return;
+            const step = Number(job.step) || 0;
+            if (step > 0 && !byStep.has(step)) byStep.set(step, id);
+        });
+        const names = [];
+        const opened = /<macro\b([^<>]*)/gi;
+        const text = String(row.text || "");
+        for (let seen = opened.exec(text); seen; seen = opened.exec(text)) {
+            const named = nameIn(seen[1], true);
+            if (named) names.push(named);
+        }
+        const count = Math.max(names.length, byStep.size ? Math.max.apply(null, Array.from(byStep.keys())) : 0);
+        const ids = [];
+        const slots = new Map();
+        for (let at = 0; at < count; at += 1) {
+            const id = byStep.get(at + 1);
+            if (id) {
+                ids.push(id);
+                continue;
+            }
+            const slot = "slot:" + at;
+            const macro = names[at] ? macroNamed(names[at]) : null;
+            slots.set(slot, {id: slot, slot: true, state: "queued", outputs: [], macro: names[at] || "",
+                             kind: macro && macro.kind, target: macro && macro.target,
+                             status: "Its call is being written…"});
+            ids.push(slot);
+        }
+        return {ids, slots, call: "p:" + viewKey(view) + ":" + (Number(row.index) || 0)};
+    };
+
+    /** The reply just saved takes over the gallery it had while it was written: its
+     *  frames, where the reader moved it and the run they tapped -- the same tiles, now
+     *  the reply's (`fillStrip` keys a call's first run by its place among the calls). */
+    Cards.prototype.takeOver = function (pending, row, group) {
+        const was = "p:" + viewKey(this.view) + ":" + (Number(row.index) || 0);
+        const kept = this.strips.get(was);
+        if (!kept || this.strips.has(group.call)) return;
+        this.strips.delete(was);
+        this.strips.set(group.call, kept);
+        kept.call = group.call;
+        kept.key = "";
+        const chosen = this.chosen.get(was);
+        this.chosen.delete(was);
+        if (chosen && group.ids.indexOf(chosen) !== -1) this.chosen.set(group.call, chosen);
+    };
+
     // The lines over a card's pictures that differ from run to run: its prompt, what
     // the call changed, its size and seed, the conversation's LoRAs (`card`).
     const RUN_LINES = ["job-words", "job-changes", "job-specs"];
@@ -2781,10 +3237,10 @@
             if (list.contains("job-strip") || list.contains("job-media")) return true;
             const line = list.contains("job-line-kept") ? child.getAttribute("data-line")
                 : (RUN_LINES.some((name) => list.contains(name)) ? child.className : "");
-            if (line) lines.push({line, height: child.offsetHeight});
+            if (line) lines.push({line, height: child.getBoundingClientRect().height});
             return false;
         });
-        return {height: card.offsetHeight, lines};
+        return {height: card.getBoundingClientRect().height, lines};
     }
 
     /** A card whose runs show as the row keeps its shape as it is drawn again for
@@ -2861,6 +3317,8 @@
         const view = this.view;
         const rows = (view && view.conversation && view.conversation.messages) || [];
         const items = [];
+        const seen = new Set();
+        const self = this;
         rows.forEach((row) => {
             const attachment = row.attachment;
             if (attachment) {
@@ -2868,19 +3326,25 @@
                     if (one.url && one.available) items.push({kind: "image", url: one.url, own: true});
                 });
             }
-            this.groupsOf(row.plus_jobs || []).forEach((group) => group.ids.forEach((id) => {
-                const job = this.jobs.get(id);
-                if (!job) return;
-                const made = {macro: job.macro, prompt: job.prompt};
-                (job.outputs || []).forEach((output) => {
-                    if (!output.url) return;
-                    const kind = output.kind === "video" ? "video" : "image";
-                    const number = Number(output.number) || 0;
-                    items.push({kind, url: output.url, ref: number ? {kind, number} : null, made});
-                });
-            }));
+            this.groupsOf(row.plus_jobs || []).forEach((group) => group.ids.forEach(add));
         });
+        // The reply being written: what its gallery has made so far, in its order.
+        this.drawnCards.forEach((entry) => (entry.ids || []).forEach(add));
         return items;
+
+        function add(id) {
+            if (seen.has(id)) return;
+            seen.add(id);
+            const job = self.jobs.get(id);
+            if (!job) return;
+            const made = {macro: job.macro, prompt: job.prompt};
+            (job.outputs || []).forEach((output) => {
+                if (!output.url) return;
+                const kind = output.kind === "video" ? "video" : "image";
+                const number = Number(output.number) || 0;
+                items.push({kind, url: output.url, ref: number ? {kind, number} : null, made});
+            });
+        }
     };
 
     /** The element showing a picture of a message where this place draws it -- one a
@@ -2893,46 +3357,66 @@
         return found;
     };
 
-    /** A reply's jobs as calls: `[{call, ids}]` in the order the reply made them,
-     *  each call's runs in the order they ran -- the first, then each Again
-     *  (mc_plus_jobs.call_of) -- with the runs an Again just made that the reply
-     *  does not list yet. */
+    /** A reply's jobs as one gallery (2026-12-21: "I have only one sub component "in
+     *  reply card" gallery. Just stack them all left to right"): `[{call, ids, calls,
+     *  callAt}]` -- one group, or none for no jobs -- its ids every run of every call,
+     *  in the order the reply made its calls and the runs made after them -- Again,
+     *  Re-roll prompt, the Reroll's passes, and the runs an Again just made that the reply
+     *  does not list yet -- at the right end. `call` is the reply's own key, its first
+     *  call's id, which a run's selection is kept by (`chosen`); `callAt` the place of
+     *  each call's first run among the reply's calls. */
     Cards.prototype.groupsOf = function (ids) {
-        const groups = [];
-        const byCall = new Map();
+        if (!ids || !ids.length) return [];
+        const order = [];
+        const calls = [];
+        const callAt = new Map();
         ids.forEach((id) => {
+            if (order.indexOf(id) !== -1) return;
+            order.push(id);
             const job = this.jobs.get(id);
             const call = String((job && job.call) || id);
-            let group = byCall.get(call);
-            if (!group) {
-                group = {call, ids: []};
-                byCall.set(call, group);
-                groups.push(group);
+            if (calls.indexOf(call) === -1) {
+                calls.push(call);
+                callAt.set(id, calls.length - 1);
             }
-            if (group.ids.indexOf(id) === -1) group.ids.push(id);
         });
-        groups.forEach((group) => {
-            (this.added.get(group.call) || []).forEach((id) => {
-                if (group.ids.indexOf(id) === -1) group.ids.push(id);
+        calls.forEach((call) => {
+            (this.added.get(call) || []).forEach((id) => {
+                if (order.indexOf(id) === -1) order.push(id);
             });
         });
-        return groups;
+        return [{call: "reply:" + order[0], ids: order, calls, callAt}];
     };
 
-    /** The run of a call its card shows: the one the reader turned to, else the
-     *  newest -- and the newest again once another run comes. A run of a count that
-     *  has not started (docs/28 §27: waiting its turn, or ended before it) is never the
-     *  newest: its card shows the run before it until it starts, and ‹ › turn to it. */
+    /** The run of a reply its card shows: the one the reader tapped, kept until they
+     *  press Again or Re-roll prompt; else the one being made, followed as each starts
+     *  (2026-12-21: "The selection follows the picture being made until the reader
+     *  taps one" -- the one that started last); else a run the reader's Again or Re-roll
+     *  prompt made, waiting its turn; else the newest that has started or ended; else the
+     *  first. */
     Cards.prototype.versionOf = function (group) {
-        const count = group.ids.length;
-        const before = this.counts.get(group.call);
-        this.counts.set(group.call, count);
-        if (before !== undefined && count > before) this.chosen.delete(group.call);
+        this.counts.set(group.call, group.ids.length);
         const kept = this.chosen.get(group.call);
         if (kept && group.ids.indexOf(kept) !== -1) return kept;
-        let at = count - 1;
-        while (at > 0 && this.notStartedInCount(group.ids[at])) at -= 1;
-        return group.ids[at];
+        const jobs = group.ids.map((id) => this.jobs.get(id));
+        let making = -1;
+        jobs.forEach((job, at) => {
+            if (!job || (job.state !== "running" && job.state !== "writing")) return;
+            if (making === -1 || (Number(job.started) || 0) >= (Number(jobs[making].started) || 0)) making = at;
+        });
+        if (making !== -1) return group.ids[making];
+        // A run the reader's Again or Re-roll prompt made, still to start: the newest.
+        const asked = [];
+        (group.calls || []).forEach((call) => (this.added.get(call) || []).forEach((id) => asked.push(id)));
+        for (let at = asked.length - 1; at >= 0; at -= 1) {
+            const job = this.jobs.get(asked[at]);
+            if (job && !isOver(job) && group.ids.indexOf(asked[at]) !== -1) return asked[at];
+        }
+        for (let at = group.ids.length - 1; at >= 0; at -= 1) {
+            const job = jobs[at];
+            if (job && (Number(job.started) > 0 || (isOver(job) && (job.outputs || []).length))) return group.ids[at];
+        }
+        return group.ids[0];
     };
 
     /** A run after the first of a count that the lane has not taken on. */
@@ -2941,116 +3425,6 @@
         return Boolean(job && job.count_of && !(Number(job.started) > 0));
     };
 
-    /** "‹ Run 2 of 3 ›" under a card's head while its call has run more than once. */
-    Cards.prototype.paintPager = function (card, group, id, doc) {
-        let pager = card.querySelector(".job-pager");
-        if (group.ids.length < 2) {
-            if (pager) pager.hidden = true;
-            return;
-        }
-        if (!pager) {
-            pager = make(doc, "div", "job-pager");
-            const back = button(doc, "job-turn", "\u2039", "The run before (swipe right)");
-            back.setAttribute("data-turn", "-1");
-            back.setAttribute("aria-label", "The run before");
-            const run = make(doc, "span", "job-run");
-            run.setAttribute("aria-live", "polite");
-            const on = button(doc, "job-turn", "\u203a", "The next run (swipe left)");
-            on.setAttribute("data-turn", "1");
-            on.setAttribute("aria-label", "The next run");
-            // Every run in one row, and back to one at a time.
-            const gallery = button(doc, "job-gallery", "\u25a6", "See every run in one row");
-            gallery.setAttribute("aria-pressed", "false");
-            gallery.setAttribute("aria-label", "Every run in one row");
-            [back, run, on, gallery].forEach((node) => pager.appendChild(node));
-            back.addEventListener("click", () => this.turn(id, -1));
-            on.addEventListener("click", () => this.turn(id, 1));
-            gallery.addEventListener("click", () => this.toggleGallery(group.call));
-            const head = card.querySelector(".job-head");
-            card.insertBefore(pager, head ? head.nextSibling : card.firstChild);
-        }
-        const at = group.ids.indexOf(id);
-        const words = "Run " + (at + 1) + " of " + group.ids.length;
-        const run = pager.querySelector(".job-run");
-        if (run.textContent !== words) run.textContent = words;
-        const turns = pager.querySelectorAll(".job-turn");
-        turns[0].disabled = at <= 0;
-        turns[1].disabled = at >= group.ids.length - 1;
-        pager.hidden = false;
-    };
-
-    /** Another run of the call `id` is a run of: `step` 1 the next, -1 the one before. */
-    Cards.prototype.turn = function (id, step) {
-        const entry = this.drawnCards.get(id);
-        if (!entry || !entry.ids || entry.ids.length < 2) return false;
-        const at = entry.ids.indexOf(id);
-        const next = Math.min(Math.max(at + step, 0), entry.ids.length - 1);
-        if (next === at || at === -1) return false;
-        this.chosen.set(entry.call, entry.ids[next]);
-        // A run turned to is brought into view in the row, wherever it was moved to.
-        const kept = this.strips.get(entry.call);
-        if (kept) kept.moved = false;
-        this.paint();
-        return true;
-    };
-
-    /** A swipe along what a card made turns its runs: to the left the next, to
-     *  the right the one before. A press on a button or on a video's own controls
-     *  is theirs; one that goes more up or down than along is the page's scroll. */
-    Cards.prototype.wireSwipe = function (media, job) {
-        let start = null;
-        const reset = () => {
-            media.style.transform = "";
-            media.classList.remove("dragging");
-            start = null;
-        };
-        media.addEventListener("pointerdown", (event) => {
-            const target = event.target;
-            if ((event.button && event.button !== 0)
-                || (target && typeof target.closest === "function" && target.closest("button, video, a"))) {
-                start = null;
-                return;
-            }
-            const entry = this.drawnCards.get(job.id);
-            if (!entry || !entry.ids || entry.ids.length < 2) return;
-            start = {id: event.pointerId, x: event.clientX, y: event.clientY, along: false};
-        });
-        media.addEventListener("pointermove", (event) => {
-            if (!start || event.pointerId !== start.id) return;
-            const dx = event.clientX - start.x;
-            const dy = event.clientY - start.y;
-            if (!start.along) {
-                if (Math.abs(dy) > SWIPE_START_PX && Math.abs(dy) >= Math.abs(dx)) {
-                    start = null;
-                    return;
-                }
-                if (Math.abs(dx) < SWIPE_START_PX || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
-                start.along = true;
-                media.classList.add("dragging");
-                try {
-                    media.setPointerCapture(event.pointerId);
-                } catch (error) { /* followed without it */ }
-            }
-            media.style.transform = "translateX(" + Math.round(dx) + "px)";
-        });
-        const end = (event, cancelled) => {
-            if (!start || event.pointerId !== start.id) return;
-            const dx = event.clientX - start.x;
-            const along = start.along;
-            reset();
-            if (!along || cancelled || Math.abs(dx) < SWIPE_PX) return;
-            this.turn(job.id, dx < 0 ? 1 : -1);
-        };
-        media.addEventListener("pointerup", (event) => end(event, false));
-        media.addEventListener("pointercancel", (event) => end(event, true));
-        // A mouse pressed on a picture and moved is the browser's drag of it, which
-        // takes the pointer away before a swipe is known: on a card with runs to turn
-        // the press is the swipe's. A card of one run keeps the browser's drag.
-        media.addEventListener("dragstart", (event) => {
-            const entry = this.drawnCards.get(job.id);
-            if (entry && entry.ids && entry.ids.length > 1) event.preventDefault();
-        });
-    };
 
     // -- Again's runs in one row ------------------------------------------------------- //
     //
@@ -3212,28 +3586,10 @@
 
     /** The shape a job's picture or video has, or would have had: its own size, else
      *  its macro's, else square. Width over height. */
-    function ratioOf(job) {
+    /** The size a run's picture will have: its job's, else its macro's; `{}` unknown. */
+    function plannedSize(job) {
         const macro = job ? macroNamed(job.macro) : null;
-        const sized = (job && job.size) || (macro && macro.size) || null;
-        const width = Number(sized && sized.width) || 0;
-        const height = Number(sized && sized.height) || 0;
-        return width > 0 && height > 0 ? width / height : 1;
-    }
-
-    /** What a run stopped before it made anything leaves in its place: a soft tile,
-     *  the shape its picture would have had, with a quiet stop mark (2026-12-12: "if i
-     *  stop a queue so media is abandoned, those media placheholder should have a simple
-     *  soft graphic for cancelled"). Words only for a pointer resting on it and a screen
-     *  reader: the view is kept compact. */
-    function cancelledTile(doc, job, title) {
-        const tile = make(doc, "div", "job-cancelled");
-        const said = title || "Cancelled";
-        tile.setAttribute("role", "img");
-        tile.setAttribute("aria-label", said);
-        tile.title = said;
-        tile.style.setProperty("--job-ratio", String(Math.round(ratioOf(job) * 1000) / 1000));
-        tile.appendChild(stopMark(doc));
-        return tile;
+        return (job && job.size) || (macro && macro.size) || {};
     }
 
     /** The stop mark: a rounded square in a ring, drawn in the text's own colour. */
@@ -3261,69 +3617,49 @@
         return svg;
     }
 
-    /** Whether a call's runs show as the row: from the first, until ▦ says otherwise. */
-    Cards.prototype.rowOpen = function (call) {
-        const state = this.galleries.get(call);
-        return state ? !!state.open : ROW_FIRST;
+    /** The gallery is always the reply's row (2026-12-21: one gallery a reply; the ▦ that
+     *  turned a card to one run at a time is gone). */
+    Cards.prototype.rowOpen = function () {
+        return true;
     };
 
-    Cards.prototype.toggleGallery = function (call) {
-        this.galleries.set(call, {open: !this.rowOpen(call)});
-        this.paint();
-        this.ask("drawn");
-    };
-
-    /** The row of `group`'s runs on `card` while it is open, in place of the run shown;
-     *  the run shown again when it is not. The row is the call's, moved to whichever of
-     *  its runs' cards is drawn, and made again only when its runs or what they made
-     *  change. */
+    /** The reply's gallery at the top of its card, the card under it showing the run
+     *  selected. The gallery is the reply's, moved to the card each time the card is
+     *  drawn again for another run, and never drawn again itself: its tiles are added and
+     *  filled in place (`fillStrip`). */
     Cards.prototype.paintGallery = function (card, group, id, doc) {
         const call = group.call;
-        const open = this.rowOpen(call) && group.ids.length > 1;
         const media = card.querySelector(".job-media");
-        if (card.classList.contains("gallery-open") !== open) card.classList.toggle("gallery-open", open);
-        const toggle = card.querySelector(".job-gallery");
-        if (toggle) {
-            toggle.setAttribute("aria-pressed", String(open));
-            toggle.title = open ? "Back to one run at a time" : "See every run in one row";
-        }
-        let kept = this.strips.get(call);
-        if (!open) {
-            if (media && media.hidden) media.hidden = false;
-            if (kept && kept.node.parentNode) kept.node.parentNode.removeChild(kept.node);
-            return;
-        }
+        if (!card.classList.contains("gallery-open")) card.classList.add("gallery-open");
         if (media && !media.hidden) media.hidden = true;
         // What the row is drawn from: each run's pictures, and whether one that made
-        // none has ended ("Nothing made") or not ("Not yet made").
-        const key = JSON.stringify(group.ids.map((runId) => {
-            const job = this.jobs.get(runId);
-            return [runId, ((job && job.outputs) || []).map((output) => output.url || ""), isOver(job),
-                    !!job && job.state === "cancelled"];
-        }));
-        if (!kept || kept.key !== key || kept.node.ownerDocument !== doc) {
-            const grew = !!kept && kept.ids.length < group.ids.length;
-            const before = kept;
+        // none has ended ("Nothing made") or not ("Waiting for image").
+        const key = JSON.stringify(this.tilesOf(group).map((tile) => [tile.key, tile.state]));
+        let kept = this.strips.get(call);
+        if (!kept || kept.node.ownerDocument !== doc) {
             if (kept) dropStrip(kept);
-            kept = {node: this.strip(group, doc), key, ids: group.ids.slice(), call,
-                    // A run that came while it was open is shown: the row goes to its end
-                    // -- unless the reader has moved it, which only they move again.
-                    scroll: grew && !(before && before.moved) ? Infinity : (before ? before.scroll : 0),
-                    laid: false,
-                    // Drawn again, it keeps the reader's hand: a row they moved stays put.
-                    moved: !!(before && before.moved)};
+            kept = {node: this.strip(group, doc), key: "", ids: [], call, scroll: 0, laid: false,
+                    moved: false};
             this.strips.set(call, kept);
             this.wireStrip(kept);
         }
-        // The row drawn, or another run the card's -- one of a count that started, one
-        // turned to: the row brings the card's run into view, unless the reader has
-        // moved it by hand since (`settleStrips`).
+        if (kept.key !== key) {
+            const grew = kept.ids.length && kept.ids.length < group.ids.length;
+            this.fillStrip(kept, group, doc);
+            kept.key = key;
+            kept.ids = group.ids.slice();
+            // A run that came is shown: the row goes to it -- unless the reader has moved
+            // the row, which only they move again.
+            if (grew && !kept.moved) kept.reveal = true;
+        }
+        // Another run the card's -- the one being made, one tapped: the row brings it
+        // into view, unless the reader has moved it by hand since (`settleStrips`).
         if (kept.current !== id) {
             if (!kept.moved) kept.reveal = true;
             kept.current = id;
         }
-        if (kept.node.parentNode !== card || kept.node.nextSibling !== media) {
-            card.insertBefore(kept.node, media || null);
+        if (kept.node.parentNode !== card || card.firstChild !== kept.node) {
+            card.insertBefore(kept.node, card.firstChild);
             kept.laid = false;
         }
         Array.prototype.forEach.call(kept.node.querySelectorAll(".strip-item"), (item) => {
@@ -3332,10 +3668,12 @@
         });
     };
 
-    /** The row of a call's runs: each run's pictures and videos. Which run a tile is,
-     *  and its number, are its `title` and `aria-label`, never words under it (the view
-     *  kept compact, as a card's picture is: `output`); the card's own run is marked by
-     *  a bar under its tiles (`.current`). */
+    /** The reply's gallery: every picture and video its calls made, left to right, in
+     *  the order its calls were written and every run after them at the right end. Which
+     *  run a tile is, and its number, are its `title` and `aria-label`, never words under
+     *  it (the view kept compact, as a card's picture is: `output`); the run the card
+     *  shows is marked by a bar under its tiles (`.current`). Its tiles are put in by
+     *  `fillStrip`, which only ever adds a tile or fills one in place. */
     Cards.prototype.strip = function (group, doc) {
         const strip = make(doc, "div", "job-strip");
         const head = make(doc, "div", "strip-head");
@@ -3352,58 +3690,19 @@
         strip.appendChild(head);
         const row = make(doc, "div", "strip-row");
         row.setAttribute("role", "list");
-        group.ids.forEach((runId, at) => {
-            const job = this.jobs.get(runId) || {id: runId, outputs: []};
-            const outputs = job.outputs || [];
-            const choose = () => {
-                this.chosen.set(group.call, runId);
-                this.paint();
-            };
-            if (!outputs.length) {
-                const empty = make(doc, "div", "strip-item empty");
-                // A run stopped before it made anything: the soft stop mark in its place,
-                // and the word for a pointer resting on it alone.
-                const stopped = job.state === "cancelled";
-                const note = stopped ? "Cancelled" : (isOver(job) ? "Nothing made" : "Not yet made");
-                empty.setAttribute("data-run", runId);
-                empty.setAttribute("role", "listitem");
-                empty.title = "Run " + (at + 1) + " \u00b7 " + note;
-                empty.setAttribute("aria-label", empty.title);
-                if (stopped) {
-                    empty.classList.add("cancelled");
-                    empty.appendChild(stopMark(doc));
-                } else {
-                    empty.appendChild(make(doc, "span", "strip-note", note));
-                }
-                onTaps(empty, {single: choose, key: "run:" + runId});
-                row.appendChild(empty);
-                return;
-            }
-            outputs.forEach((output, index) => {
-                const item = make(doc, "div", "strip-item");
-                const named = "Run " + (at + 1) + " \u00b7 @"
-                    + (output.kind === "video" ? "video." : "image.") + (output.number || "?");
-                item.setAttribute("data-run", runId);
-                item.setAttribute("data-at", String(at + 1));
-                item.setAttribute("role", "listitem");
-                item.setAttribute("aria-label", named);
-                item.appendChild(this.output(output, doc, job, index + 1, {chosen: choose, small: true, title: named}));
-                row.appendChild(item);
-            });
-        });
         strip.appendChild(row);
         const bar = make(doc, "div", "strip-scrubber");
         bar.setAttribute("role", "scrollbar");
         bar.setAttribute("aria-orientation", "horizontal");
-        bar.setAttribute("aria-label", "Move through the runs");
+        bar.setAttribute("aria-label", "Move through the pictures");
         bar.setAttribute("aria-valuemin", "0");
         bar.setAttribute("aria-valuemax", "100");
         bar.setAttribute("aria-valuenow", "0");
-        bar.title = "Drag, or press anywhere on it, to move through the runs";
+        bar.title = "Drag, or press anywhere on it, to move through the pictures";
         bar.appendChild(make(doc, "span", "strip-rail"));
         bar.appendChild(make(doc, "span", "strip-handle"));
         const mark = make(doc, "span", "strip-mark");
-        mark.title = "The run the card shows: press to bring it into view";
+        mark.title = "The picture the card shows: press to bring it into view";
         mark.hidden = true;
         bar.appendChild(mark);
         const bubble = make(doc, "span", "strip-bubble");
@@ -3412,6 +3711,183 @@
         bar.appendChild(bubble);
         strip.appendChild(bar);
         return strip;
+    };
+
+    /** How many pictures a run is to make: its batch's on Forge, one video on WanGP. */
+    function plannedOf(job) {
+        if (!job || job.lane === "wangp" || job.target === "wangp") return 1;
+        const batch = job.batch || {};
+        return Math.max((Number(batch.size) || 1) * (Number(batch.count) || 1), 1);
+    }
+
+    /** Whether a run makes a video: its macro's, as the job or the macros' list says. */
+    function makesVideo(job) {
+        if (!job) return false;
+        if (job.kind === "video" || job.target === "wangp" || job.lane === "wangp") return true;
+        const macro = job.macro ? macroNamed(job.macro) : null;
+        return !!(macro && (macro.kind === "video" || macro.target === "wangp"));
+    }
+
+    /** The gallery's tiles as they should be: `[{key, runId, job, at, output, n, state}]`.
+     *  A call's first run is keyed by its place among the reply's calls, so the frame a
+     *  call still being written was given (`slot:N`) is the one its picture fills; every
+     *  other run by its own id. A run not yet over has a frame waiting for each picture
+     *  it is to make. */
+    Cards.prototype.tilesOf = function (group) {
+        const tiles = [];
+        group.ids.forEach((runId, at) => {
+            const job = this.jobs.get(runId) || (group.slots && group.slots.get(runId))
+                || {id: runId, outputs: []};
+            const first = group.callAt && group.callAt.has(runId);
+            const base = first ? "c" + group.callAt.get(runId) : "r:" + runId;
+            const outputs = job.outputs || [];
+            const planned = plannedOf(job);
+            const over = isOver(job) && !job.slot;
+            const count = Math.max(outputs.length, over ? Math.max(outputs.length, 1) : planned);
+            // Its shape, from the first: the frame the picture fills, or the run's end keeps.
+            const size = plannedSize(job);
+            const sides = (Number(size.width) || 0) + "x" + (Number(size.height) || 0);
+            for (let n = 1; n <= count; n += 1) {
+                const output = outputs[n - 1] || null;
+                let state;
+                if (output) state = "out|" + (output.url || "");
+                else if (over) state = "over|" + (job.state === "cancelled" ? "cancelled" : "none") + "|" + sides;
+                else state = "wait|" + (makesVideo(job) ? "video" : "image") + "|" + sides;
+                tiles.push({key: base + ":" + n, runId, job, at, output, n, state, place: tiles.length + 1});
+            }
+        });
+        return tiles;
+    };
+
+    /** A tile moved along by one put in before it: its words say its new place. */
+    function relabel(item, place) {
+        const swapped = (text) => String(text || "").replace(/^Picture \d+/, "Picture " + place);
+        if (item.hasAttribute("title")) item.title = swapped(item.title);
+        if (item.hasAttribute("aria-label")) item.setAttribute("aria-label", swapped(item.getAttribute("aria-label")));
+        const figure = item.querySelector(".job-out");
+        if (figure && figure.title) figure.title = swapped(figure.title);
+    }
+
+    /** A tile's frame at its picture's shape, `WxH` (square while it is not known). */
+    function shapedFrame(doc, sides, name) {
+        const frame = make(doc, "div", "strip-wait" + (name ? " " + name : ""));
+        const [width, height] = String(sides || "0x0").split("x").map(Number);
+        if (width > 0 && height > 0) {
+            frame.style.aspectRatio = width + " / " + height;
+            // A tall picture's frame is the tile's height, a wide one's its width.
+            if (height > width) {
+                frame.style.height = "var(--strip-tile)";
+                frame.style.width = "auto";
+            }
+        }
+        return frame;
+    }
+
+    /** A frame waiting for a picture or a video: at the picture's shape once its size is
+     *  known, its words with dots that move (2026-12-21: "media frames can say "waiting
+     *  image" or "waiting for video""). */
+    function waitingFrame(doc, state) {
+        const parts = state.split("|");
+        const video = parts[1] === "video";
+        const frame = shapedFrame(doc, parts[2], "");
+        frame.appendChild(make(doc, "span", "strip-wait-words", video ? "Waiting for video" : "Waiting for image"));
+        const dots = make(doc, "span", "strip-dots");
+        dots.setAttribute("aria-hidden", "true");
+        frame.appendChild(dots);
+        return frame;
+    }
+
+    /** Put the gallery's tiles in: a tile not there yet added at its place, one whose
+     *  picture came filled in place, the rest left as they are (2026-12-21, the always-keep
+     *  rule: "if we simply have an always keep rule based on deterministic UI components
+     *  being drawn and filled with placeholder content"). Only once the reply is saved is
+     *  a frame no call of it fills taken out. */
+    Cards.prototype.fillStrip = function (kept, group, doc) {
+        const row = kept.node.querySelector(".strip-row");
+        const tiles = this.tilesOf(group);
+        const have = new Map();
+        Array.prototype.forEach.call(row.children, (child) => {
+            have.set(child.getAttribute("data-key"), child);
+        });
+        const choose = (runId) => () => {
+            this.chosen.set(group.call, runId);
+            this.paint();
+        };
+        let before = null;
+        tiles.forEach((tile) => {
+            let item = have.get(tile.key);
+            have.delete(tile.key);
+            if (!item) {
+                item = make(doc, "div", "strip-item");
+                item.setAttribute("data-key", tile.key);
+                item.setAttribute("role", "listitem");
+            }
+            if (item.getAttribute("data-run") !== tile.runId) item.setAttribute("data-run", tile.runId);
+            item.setAttribute("data-at", String(tile.at + 1));
+            tile.lone = tiles.length === 1;
+            if (item.getAttribute("data-state") !== tile.state) this.fillTile(item, tile, doc, choose(tile.runId));
+            else if (item.getAttribute("data-place") !== String(tile.place)) relabel(item, tile.place);
+            item.setAttribute("data-place", String(tile.place));
+            const next = before ? before.nextSibling : row.firstChild;
+            if (next !== item) row.insertBefore(item, next);
+            before = item;
+        });
+        if (!group.provisional) {
+            have.forEach((item) => {
+                if (item.parentNode === row) row.removeChild(item);
+            });
+        }
+        const strip = kept.node;
+        const many = row.children.length > 1;
+        if (strip.classList.contains("many") !== many) strip.classList.toggle("many", many);
+    };
+
+    /** One tile drawn for what it is now: a picture or video, a frame waiting for one, or
+     *  the mark of a run that ended with nothing. The tile itself stays. */
+    Cards.prototype.fillTile = function (item, tile, doc, choose) {
+        while (item.firstChild) item.removeChild(item.firstChild);
+        item.setAttribute("data-state", tile.state);
+        const job = tile.job;
+        const output = tile.output;
+        const run = "Picture " + tile.place;
+        item.classList.remove("cancelled", "ended");
+        if (output) {
+            item.classList.remove("empty", "waiting");
+            const named = run + " \u00b7 @" + (output.kind === "video" ? "video." : "image.") + (output.number || "?");
+            item.setAttribute("aria-label", named);
+            item.removeAttribute("title");
+            item.appendChild(this.output(output, doc, job, tile.n, {chosen: choose, small: !tile.lone, tile: true, title: named}));
+            return;
+        }
+        item.classList.add("empty");
+        // What the tile shows until its picture comes -- and Forge's live preview over it
+        // while it is made (`runTile`) -- takes the taps: gone with it when it is filled.
+        const face = make(doc, "div", "strip-face");
+        let note;
+        if (tile.state.indexOf("wait|") === 0) {
+            item.classList.add("waiting");
+            note = tile.state.indexOf("|video|") !== -1 ? "Waiting for video" : "Waiting for image";
+            face.appendChild(waitingFrame(doc, tile.state));
+        } else {
+            // Ended with nothing: the same frame, its mark in it, so nothing moves.
+            item.classList.remove("waiting");
+            item.classList.add("ended");
+            const parts = tile.state.split("|");
+            const stopped = parts[1] === "cancelled";
+            note = stopped ? "Cancelled" : "Nothing made";
+            const frame = shapedFrame(doc, parts[2], "strip-ended");
+            if (stopped) {
+                item.classList.add("cancelled");
+                frame.appendChild(stopMark(doc));
+            } else {
+                frame.appendChild(make(doc, "span", "strip-note", note));
+            }
+            face.appendChild(frame);
+        }
+        item.appendChild(face);
+        item.title = run + " \u00b7 " + note;
+        item.setAttribute("aria-label", item.title);
+        onTaps(face, {single: choose, double: () => {}, key: "run:" + tile.key});
     };
 
     /** A row's own listeners: its size, its scroll, the wheel, its scrubber. */
@@ -3667,7 +4143,7 @@
         const atEnd = row.scrollLeft >= row.scrollWidth - row.clientWidth - 1;
         const at = atEnd ? items[items.length - 1]
             : items.find((item) => item.offsetLeft + item.offsetWidth / 2 >= row.scrollLeft) || items[items.length - 1];
-        const words = at ? "Run " + (at.getAttribute("data-at") || "?") + " of " + kept.ids.length : "";
+        const words = at ? "Picture " + (items.indexOf(at) + 1) + " of " + items.length : "";
         if (bubble.textContent !== words) bubble.textContent = words;
         bubble.hidden = false;
         bubble.style.left = Math.round(left + size / 2) + "px";
@@ -3913,17 +4389,11 @@
         const added = threadLorasWords(job);
         if (added) card.appendChild(make(doc, "div", "job-changes job-loras", "LoRAs from this conversation: " + added));
 
+        // What a run made is in its reply's gallery, at the card's top (`paintGallery`): the
+        // card's own place for it stays empty and out of sight, so nothing is drawn or asked
+        // for twice -- a picture was fetched whole for a place never shown.
         const media = make(doc, "div", "job-media");
-        // A batch's pictures are a grid of small copies, each asked for as it comes
-        // into view; the whole picture is asked for full screen and for a save.
-        const many = (job.outputs || []).length > 1;
-        if (many) media.classList.add("many");
-        (job.outputs || []).forEach((output, at) => media.appendChild(this.output(output, doc, job, at + 1,
-                                                                                 {small: many})));
-        // Stopped before it made anything -- its Cancel, its queue's Stop, the run of a
-        // count after one cancelled: a soft tile where the picture would have been.
-        if (job.state === "cancelled" && !(job.outputs || []).length) media.appendChild(cancelledTile(doc, job));
-        this.wireSwipe(media, job);
+        media.hidden = true;
         card.appendChild(media);
         const meter = make(doc, "div", "job-meter");
         meter.appendChild(make(doc, "span", "job-fill"));
@@ -3951,7 +4421,8 @@
             act("run", "Run", "Run @" + job.macro + " with this prompt (Ctrl+Enter)", true);
             act("dismiss", "Not now", "Leave it unrun; the model is told so");
         } else if (isActive(job)) {
-            act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
+            // A call still being written has no job to cancel yet (`provisional`).
+            if (!job.slot) act("cancel", "Cancel", "Stop it: one waiting is not run, one running is stopped");
             // Its whole queue, on the media being made (2026-12-12: "if there's a bunch of
             // image or video requests sitting in the pipeline, it's going to stop me from
             // doing something that I might want to do immediately. So I can see the queue
@@ -4016,7 +4487,9 @@
         const video = output.kind === "video";
         // A tile of a batch or of the row of runs: a small copy, asked for once it is near.
         const small = !video && !!(options && options.small);
-        const figure = make(doc, "figure", "job-out" + (video ? " video" : "") + (small ? " small" : ""));
+        const tile = !!(options && (options.tile || options.small));
+        const figure = make(doc, "figure", "job-out" + (video ? " video" : "") + (small ? " small" : "")
+                            + (tile ? " tile" : ""));
         const word = "@" + (video ? "video." : "image.") + (output.number || "?");
         figure.title = (options && options.title) || word;
         const ref = {kind: video ? "video" : "image", number: Number(output.number) || 0};
@@ -4111,7 +4584,7 @@
         const left = button(doc, "job-save", folder ? FOLDER_LABEL : DOWNLOAD_LABEL,
                             folder ? "Save into the Gallery Quadrant's folder" : "Download it");
         left.setAttribute("data-save", "left");
-        // On a tile, the glyph alone (`.job-out.small`).
+        // On a tile, the glyph alone (`.job-out.tile`).
         left.setAttribute("data-glyph", (folder ? FOLDER_LABEL : DOWNLOAD_LABEL).split(" ")[0]);
         left.addEventListener("click", (event) => {
             event.stopPropagation();
@@ -4244,7 +4717,7 @@
     Cards.prototype.runTile = function (card, id) {
         const items = card.querySelectorAll(".job-strip .strip-item.empty");
         for (let at = 0; at < items.length; at += 1) {
-            if (items[at].getAttribute("data-run") === id) return items[at];
+            if (items[at].getAttribute("data-run") === id) return items[at].querySelector(".strip-face") || items[at];
         }
         return null;
     };
@@ -4289,7 +4762,9 @@
             if (action === "run") this.edits.delete(id);
             if (found && found.job) this.mergeJob(found.job);
             if ((action === "again" || action === "reroll") && found && found.job && found.job.id) {
-                // A run of the same call: shown on its card at once, before the
+                // The gallery's selection follows the run it makes, at the right end.
+                if (entry && entry.call) this.chosen.delete(entry.call);
+                // A run of the same call: shown in its reply's gallery at once, before the
                 // reply is read again with it.
                 const call = String(found.job.call || job.call || id);
                 const added = this.added.get(call) || [];
@@ -4877,6 +5352,8 @@
             const made = !this.cards;
             const cards = base.plusCards.call(this);
             if (cards && made) {
+                // The room's opening is POST /ready (`getReady`), which goes on with held work.
+                cards.owner.readies = true;
                 cards.owner.painted = () => {
                     if (!this.view) return;
                     this.paintSend(this.view);
@@ -7162,10 +7639,10 @@
         ".job-media.many .job-frame { width: 100%; }",
         ".job-out.small img { width: 100%; height: auto;",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.12)); }",
-        // A tile's two saves are their glyphs alone.
-        ".job-out.small .job-saves { top: 4px; left: 4px; right: 4px; }",
-        ".job-out.small .job-save { min-height: 24px; padding: 0 6px; font-size: 0; }",
-        ".job-out.small .job-save::before { content: attr(data-glyph); font-size: 13px; line-height: 24px; }",
+        // A tile's two saves are their glyphs alone, a video's too.
+        ".job-out.tile .job-saves { top: 4px; left: 4px; right: 4px; }",
+        ".job-out.tile .job-save { min-height: 24px; padding: 0 6px; font-size: 0; }",
+        ".job-out.tile .job-save::before { content: attr(data-glyph); font-size: 13px; line-height: 24px; }",
         ".job-batch { flex: 0 0 auto; padding: 0 6px; border-radius: 999px; font-size: 0.85em;",
         "  border: 1px solid var(--color-accent, currentColor); }",
         ".job-media:empty { display: none; }",
@@ -7185,13 +7662,8 @@
         ".job.compact-media .job-media:not(.many) .job-save { min-height: 24px; padding: 0 6px; font-size: 0; }",
         ".job.compact-media .job-media:not(.many) .job-save::before { content: attr(data-glyph);",
         "  font-size: 13px; line-height: 24px; }",
-        // A run stopped before it made anything: a soft tile the shape its picture would
-        // have had, with a quiet stop mark -- in a card, and in its row of runs.
-        ".job-cancelled { display: flex; align-items: center; justify-content: center; max-width: 100%;",
-        "  height: var(--job-tile, 14em); aspect-ratio: var(--job-ratio, 1); border-radius: 8px;",
-        "  color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8));",
-        "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08));",
-        "  border: 1px dashed var(--border-color-primary, rgba(127, 127, 127, 0.35)); }",
+        // A run stopped before it made anything: its gallery frame, at the shape its picture
+        // would have had, with a quiet stop mark (`fillTile`).
         ".job-stopped-mark { display: block; width: 36%; max-width: 44px; height: auto; opacity: 0.5; }",
         ".strip-item.empty.cancelled { color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8));",
         "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.08)); }",
@@ -7261,6 +7733,9 @@
         "  color: var(--body-text-color-subdued, inherit); }",
         ".strip-size-input { width: 120px; margin: 0; accent-color: var(--color-accent, currentColor); }",
         ".strip-size-count { min-width: 1.5em; text-align: right; font-variant-numeric: tabular-nums; }",
+        // As wide as the bubble may be (a width a percentage cannot hold it to while the
+        // bubble fits its content), so the tiles' size never follows the card's buttons.
+        ".job-strip { width: 100vw; max-width: 100%; }",
         ".strip-row { position: relative; display: flex; gap: " + GALLERY_GAP + "px; overflow-x: auto;",
         "  overflow-y: hidden; scrollbar-width: none; padding-bottom: 2px; }",
         ".strip-row::-webkit-scrollbar { display: none; }",
@@ -7278,7 +7753,28 @@
         ".strip-item.empty .job-preview { width: 100%; height: var(--strip-tile);",
         "  max-height: none; object-fit: contain; border-radius: 8px; }",
         ".strip-item.empty .job-preview ~ .strip-note { display: none; }",
-        ".strip-item.empty:has(> .job-preview) { height: auto; }",
+        ".strip-item.empty:has(.job-preview) { height: auto; }",
+        // What a tile shows until its picture comes (`fillTile`): the frame of a picture
+        // or video still to be made, at its shape once its size is known, words with dots
+        // that move; Forge's live preview over it while it is made.
+        ".strip-face { display: flex; flex-direction: column; align-items: center; justify-content: center;",
+        "  width: 100%; height: 100%; min-height: 0; }",
+        ".strip-item.waiting { border: none; }",
+        ".strip-wait { box-sizing: border-box; display: flex; flex-direction: column; align-items: center;",
+        "  justify-content: center; gap: 2px; width: 100%; max-width: 100%; max-height: var(--strip-tile);",
+        "  aspect-ratio: 1 / 1; border-radius: 8px; border: 1px dashed var(--border-color-primary, currentColor);",
+        "  background: var(--background-fill-secondary, rgba(127, 127, 127, 0.06)); overflow: hidden;",
+        "  font-size: 0.78em; color: var(--body-text-color-subdued, inherit); text-align: center; padding: 4px; }",
+        ".strip-dots::after { content: \"\"; display: inline-block; width: 1.2em; text-align: left;",
+        "  animation: mc-plus-dots 1.2s steps(4, end) infinite; }",
+        "@keyframes mc-plus-dots { 0% { content: \"\"; } 25% { content: \".\"; } 50% { content: \"..\"; }",
+        "  75%, 100% { content: \"...\"; } }",
+        ".strip-face .job-preview ~ .strip-wait { display: none; }",
+        // A run that ended with nothing keeps its frame: the frame carries the outline.
+        ".strip-item.empty.ended { border: none; background: none; }",
+        ".strip-ended { color: var(--body-text-color-subdued, rgba(127, 127, 127, 0.8)); }",
+        // "In view" and the scrubber only for a gallery of more than one tile.
+        ".job-strip:not(.many) .strip-head, .job-strip:not(.many) .strip-scrubber { display: none; }",
         ".strip-note { font-size: 0.8em; color: var(--body-text-color-subdued, inherit); }",
         // The card's own run: a bar under its tiles. No words under a tile: which run it
         // is, and its number, are its title (`strip`).
@@ -7347,6 +7843,50 @@
         "  transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; font-size: 0.95em;",
         "  background: rgba(0, 0, 0, 0.7); border: 1px solid rgba(255, 255, 255, 0.35); pointer-events: none; }",
         ".toast[hidden] { display: none; }",
+        // A picture's five zones, the Gallery Quadrant's (style.css, its section): drawn
+        // over the whole view and never pressed -- the tap layer under them takes the
+        // press -- clear until their words show on the first picture or a zone is lit;
+        // none over a video, and over a picture the zones stand in for ‹ › and the ✕.
+        // The corner's count lets a tap through to the zone under it.
+        ".corner { pointer-events: none; }",
+        ".corner > * { pointer-events: auto; }",
+        ".viewer[data-kind=\"image\"] .move, .viewer[data-kind=\"image\"] .close { display: none; }",
+        ".zones { position: absolute; inset: 0; z-index: 1; display: grid; grid-template-columns: repeat(6, 1fr);",
+        "  grid-template-rows: 1fr 1fr; pointer-events: none; }",
+        ".viewer:not([data-kind=\"image\"]) .zones { display: none; }",
+        ".z-tl { grid-column: 1 / 3; grid-row: 1; }",
+        ".z-tm { grid-column: 3 / 5; grid-row: 1; }",
+        ".z-tr { grid-column: 5 / 7; grid-row: 1; }",
+        ".z-bl { grid-column: 1 / 4; grid-row: 2; }",
+        ".z-br { grid-column: 4 / 7; grid-row: 2; }",
+        ".zone { display: flex; align-items: center; justify-content: center; padding: 4px; text-align: center;",
+        "  font-size: 13px; font-weight: 600; line-height: 1.3; color: rgba(255, 255, 255, 0);",
+        "  text-shadow: 0 1px 4px rgba(0, 0, 0, 0); background: rgba(0, 0, 0, 0);",
+        "  transition: color 0.12s ease, text-shadow 0.12s ease, background 0.12s ease; }",
+        ".zones.hint .zone { color: rgba(255, 255, 255, 0.9); text-shadow: 0 1px 4px rgba(0, 0, 0, 1); }",
+        ".zone.lit { background: rgba(0, 0, 0, 0.5); }",
+        ".zone.refused { background: rgba(170, 30, 30, 0.55); }",
+        ".zones.hint .z-tl, .zones.hint .z-tm, .z-tl.lit, .z-tm.lit {",
+        "  border-right: 1px solid rgba(255, 255, 255, 0.12); border-bottom: 1px solid rgba(255, 255, 255, 0.12); }",
+        ".zones.hint .z-tr, .z-tr.lit { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }",
+        ".zones.hint .z-bl, .z-bl.lit { border-right: 1px solid rgba(255, 255, 255, 0.12); }",
+        ".grip { display: none; }",
+        // The pad: on a wide window with a mouse, a column at one side -- a grip, then the
+        // same five -- clear of the corner, always drawn faintly so it can be found.
+        ".zones.pad { inset: auto; top: max(62px, env(safe-area-inset-top)); bottom: max(8px, env(safe-area-inset-bottom));",
+        "  width: 240px; grid-template-rows: 18px 1fr 1fr; border-radius: 8px; overflow: hidden;",
+        "  background: rgba(0, 0, 0, 0.35); }",
+        ".zones.pad[data-side=\"left\"] { left: max(8px, env(safe-area-inset-left)); }",
+        ".zones.pad[data-side=\"right\"] { right: max(8px, env(safe-area-inset-right)); }",
+        ".zones.pad .grip { display: block; grid-column: 1 / 7; grid-row: 1; cursor: grab; pointer-events: auto;",
+        "  touch-action: none; }",
+        ".zones.pad .grip::before { content: \"\"; display: block; width: 28px; height: 6px; margin: 6px auto 0;",
+        "  border-top: 2px solid rgba(255, 255, 255, 0.6); border-bottom: 2px solid rgba(255, 255, 255, 0.6); }",
+        ".zones.pad.dragging, .zones.pad.dragging .grip { cursor: grabbing; }",
+        ".zones.pad .z-tl, .zones.pad .z-tm, .zones.pad .z-tr { grid-row: 2; }",
+        ".zones.pad .z-bl, .zones.pad .z-br { grid-row: 3; }",
+        ".zones.pad .zone { color: rgba(255, 255, 255, 0.85); text-shadow: 0 1px 4px rgba(0, 0, 0, 1);",
+        "  border-top: 1px solid rgba(255, 255, 255, 0.12); }",
     ].join("\n");
 
     // -- the macros manager ---------------------------------------------------------------- //

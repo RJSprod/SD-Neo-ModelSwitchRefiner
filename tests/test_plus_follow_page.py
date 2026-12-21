@@ -89,7 +89,8 @@ def test_each_picture_drawn_keeps_the_room_at_its_end(page):
         settle(page, 600)
         seen.append(page.evaluate(DOCK))
 
-    assert page.evaluate("$$('.job img[src^=\"data:image/svg\"]').length") == 3
+    # Each in its tile of the reply's gallery (one gallery a reply, docs/28 §91.4).
+    assert page.evaluate("$$('.job .strip-item img[src^=\"data:image/svg\"]').length") == 3
     assert seen == [{"end": 0, "jump": False}] * 3
 
 

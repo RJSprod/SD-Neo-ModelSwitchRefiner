@@ -9,7 +9,7 @@ scheduling".
 
 from __future__ import annotations
 
-from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
+from test_plus_page import browser, job, page, pick_run, reply_with, settle  # noqa: F401
 
 READING = ("Re-rolling its prompt: setting the conversation aside, reading it up to this "
            "call… 40% of 2,000 tokens")
@@ -40,11 +40,16 @@ def test_a_card_whose_prompt_the_model_wrote_offers_reroll_and_a_fixed_one_does_
                 "j2": job(id="j2", fixed=True, wrote="fixed", prompt="a cat, always"),
                 "j3": job(id="j3", state="failed", state_text="Failed", wrote="refine",
                           error="Forge stopped.")})
-    found = page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-act')]"
-                          ".map((b) => [b.textContent, b.dataset.jobAct]))")
+    # One card a reply, showing the run tapped in its gallery (docs/28 §91.4).
+    found = []
+    for run in ("j1", "j2", "j3"):
+        pick_run(page, run)
+        found.extend(page.evaluate("$$('.job').map((c) => [...c.querySelectorAll('.job-act')]"
+                                   ".map((b) => [b.textContent, b.dataset.jobAct]))"))
     assert found == [[["Again", "again"], ["Re-roll prompt", "reroll"]],
                      [["Again", "again"]],
                      [["Again", "again"], ["Re-roll prompt", "reroll"]]]
+    pick_run(page, "j1")
     page.locator("#mc-plus-room [data-job=j1][data-job-act=reroll]").click()
     settle(page, 150)
     assert page.evaluate("requests('POST', '/plus/jobs/').map((c) => c[2])") == [

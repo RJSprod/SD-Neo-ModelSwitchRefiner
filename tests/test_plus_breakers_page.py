@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from test_plus_page import browser, job, page, reply_with, settle  # noqa: F401
+from test_plus_page import browser, job, page, pick_run, reply_with, settle  # noqa: F401
 
 SEND = """() => { const send = $('.send');
     return {text: send.textContent, stop: send.dataset.stop, disabled: send.disabled, title: send.title}; }"""
@@ -203,28 +203,55 @@ QUEUES = {"on": True, "busy": True, "jobs": {
     "j6": job(id="j6", macro="ltx.move", family="ltx23", kind="frame_video", lane="wangp",
               state="queued", state_text="Queued", over=False),
     "j7": job(id="j7", state="done", state_text="Done")}}
-CALLS = '<macro name="krea.cat">a</macro> <macro name="krea.cat">b</macro> ' \
-        '<macro name="ltx.move">c</macro> <macro name="krea.cat">d</macro>'
+CALLS = [("krea.cat", "a", "j4"), ("krea.cat", "b", "j5"), ("ltx.move", "c", "j6"), ("krea.cat", "d", "j7")]
+LANES = """$$('.job').map((card) => [card.dataset.job || card.querySelector('[data-job]')
+    && card.querySelector('[data-job]').dataset.job,
+    [...card.querySelectorAll('.job-act.lane')].map((b) => [b.textContent, b.dataset.lane])])"""
 
 
 def queues(page):
+    """Each call a reply of its own: one card a reply (2026-12-21, docs/28 §91.4), so
+    every run here has a card of its own on screen at once."""
     opened(page)
-    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [QUEUES, reply_with(CALLS, ["j4", "j5", "j6", "j7"])])
+    rows = []
+    for at, (macro, words, run) in enumerate(CALLS):
+        rows.append({"index": 2 * at, "role": "user", "text": "Make one."})
+        rows.append({"index": 2 * at + 1, "role": "assistant", "text": f'<macro name="{macro}">{words}</macro>',
+                     "plus_jobs": [run]})
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)", [QUEUES, rows])
     settle(page, 150)
 
 
 def test_each_card_being_made_offers_its_queues_breaker(page):
     queues(page)
 
-    found = page.evaluate("""$$('.job').map((card) => [card.dataset.job || card.querySelector('[data-job]')
-        && card.querySelector('[data-job]').dataset.job,
-        [...card.querySelectorAll('.job-act.lane')].map((b) => [b.textContent, b.dataset.lane])])""")
+    found = page.evaluate(LANES)
 
     assert [lane for _, lane in found] == [[["Stop all images", "image"]], [["Stop all images", "image"]],
                                            [["Stop all videos", "video"]], []]
     title = page.evaluate("$$('.job-act.lane')[0].title")
     assert title == ("Stop the image queue: every picture Conversation+ is making or has waiting, in "
                      "every thread, is cancelled")
+
+
+def test_a_replys_card_keeps_its_breaker_while_any_of_its_runs_is_to_be_made(page):
+    """The four calls in one reply: its card shows the run tapped in its gallery, and its
+    breaker stays while any run of the reply is still to be made, the finished run's too
+    (2026-12-21: "Stop all images stays for the whole reply"), a queue's each."""
+    opened(page)
+    page.evaluate("([plus, rows]) => setPlus(plus, rows)",
+                  [QUEUES, reply_with(" ".join(f'<macro name="{macro}">{words}</macro>' for macro, words, _ in CALLS),
+                                      [run for _, _, run in CALLS])])
+    settle(page, 150)
+    found = []
+    for _, _, run in CALLS:
+        pick_run(page, run)
+        found.extend(page.evaluate(LANES))
+
+    # Pictures and a video still to be made: both queues' Stop, the selected run's own first,
+    # whichever run is selected -- a finished picture selected hid the video's Stop.
+    both = [["Stop all images", "image"], ["Stop all videos", "video"]]
+    assert found == [["j4", both], ["j5", both], ["j6", both[::-1]], ["j7", both]]
 
 
 def test_stop_all_images_stops_the_image_queue_and_says_how_many(page):
@@ -287,13 +314,21 @@ def test_a_refused_stop_says_why_and_gives_the_buttons_back(page):
 # ------------------------------------------------------------ a stopped run's tile --
 
 
-TILE = """(at) => { const card = $$('.job')[at || 0]; const tile = card.querySelector('.job-media .job-cancelled');
-    if (!tile) return null;
+# A run's tile in its reply's gallery, while it is a stopped run's soft mark; null otherwise.
+TILE = """(run) => { const tile = $(`.strip-item[data-run="${run}"]`);
+    if (!tile || !tile.classList.contains('cancelled')) return null;
     const box = tile.getBoundingClientRect();
+    const strip = tile.closest('.job-strip');
     return {label: tile.getAttribute('aria-label'), title: tile.title, words: tile.textContent,
-            role: tile.getAttribute('role'), mark: !!tile.querySelector('svg.job-stopped-mark'),
-            ratio: Math.round(box.width / box.height * 100) / 100, height: Math.round(box.height),
-            tile: Math.round(parseFloat(card.style.getPropertyValue('--job-tile')))}; }"""
+            mark: !!tile.querySelector('svg.job-stopped-mark'),
+            width: Math.round(box.width), height: Math.round(box.height),
+            tile: Math.round(parseFloat(strip.style.getPropertyValue('--strip-tile')))}; }"""
+# A run's tile while it waits: its frame at the shape it is to make, and the tile's box.
+WAITING = """(run) => { const tile = $(`.strip-item[data-run="${run}"]`);
+    const frame = tile.querySelector('.strip-wait').getBoundingClientRect();
+    const box = tile.getBoundingClientRect();
+    return {ratio: Math.round(frame.width / frame.height * 100) / 100,
+            width: Math.round(box.width), height: Math.round(box.height)}; }"""
 
 
 def stopped(page, jobs, text):
@@ -304,27 +339,49 @@ def stopped(page, jobs, text):
 
 
 def test_a_run_stopped_before_it_made_anything_leaves_a_soft_tile(page):
+    """Its place in its reply's gallery (one gallery a reply, docs/28 §91.4): the soft
+    mark, as big as a picture of the gallery, with no words but its title."""
     stopped(page, {"j1": job(id="j1", state="cancelled", state_text="Cancelled", outputs=[],
                              size={"width": 1024, "height": 512})},
             '<macro name="krea.cat">a</macro>')
 
-    found = page.evaluate(TILE)
+    found = page.evaluate(TILE, "j1")
 
-    assert found["label"] == found["title"] == "Cancelled" and found["role"] == "img"
+    assert found["label"] == found["title"] == "Picture 1 · Cancelled"
     assert found["words"] == "" and found["mark"] is True
-    assert found["ratio"] == 2.0, "the shape its picture would have had"
-    assert abs(found["height"] - found["tile"]) <= 1, "as tall as a picture of its row"
+    # A picture's tile is the gallery's tile wide, and as tall with the room under it
+    # for the bar that marks the card's run.
+    assert abs(found["width"] - found["tile"]) <= 1, "as wide as a picture of its gallery"
+    assert abs(found["height"] - (found["tile"] + 5)) <= 1, "as tall as a picture of its gallery"
 
 
-def test_without_a_size_of_its_own_the_tile_takes_its_macros_or_is_square(page):
-    stopped(page, {"j1": job(id="j1", state="cancelled", state_text="Cancelled", outputs=[]),
+def test_a_stopped_runs_tile_keeps_the_room_its_frame_had(page):
+    """While a run waits its frame is the shape it is to make -- its own size, else
+    square -- and once its run is stopped the soft mark takes the same room in the
+    gallery, so nothing under it moves (2026-12-21, the always-keep rule; docs/28 §91.4).
+    The card's own lone tile the shape of its picture is gone with the card's picture:
+    the gallery took its place. The reply has words enough to fill a reply's width, as
+    a reply with words does: one with no words is only as wide as its card's buttons."""
+    stopped(page, {"j1": job(id="j1", state="queued", state_text="Queued", outputs=[], over=False,
+                             size={"width": 1024, "height": 512}),
                    "j2": job(id="j2", macro="ltx.move", family="ltx23", kind="frame_video",
-                             lane="wangp", state="cancelled", state_text="Cancelled", outputs=[])},
-            '<macro name="krea.cat">a</macro> <macro name="ltx.move">b</macro>')
+                             lane="wangp", state="queued", state_text="Queued", outputs=[], over=False)},
+            'Here are both of them: the grey cat asleep on the sill in the morning light, and the '
+            'dog running through the long grass down by the river. <macro name="krea.cat">a</macro> '
+            '<macro name="ltx.move">b</macro>')
+    waiting = [page.evaluate(WAITING, run) for run in ("j1", "j2")]
+    # 1024 by 512; ltx.move keeps no size.
+    assert [one["ratio"] for one in waiting] == [2.0, 1.0]
 
-    # krea.cat is 1024 by 768; ltx.move keeps no size.
-    assert page.evaluate(TILE, 0)["ratio"] == 1.33
-    assert page.evaluate(TILE, 1)["ratio"] == 1.0
+    page.evaluate("""() => { const plus = fake.view.conversation.plus;
+        ['j1', 'j2'].forEach((id) => { plus.jobs[id] = Object.assign({}, plus.jobs[id],
+            {state: 'cancelled', state_text: 'Cancelled', over: true}); });
+        setPlus(plus); }""")
+    settle(page, 200)
+
+    now = [page.evaluate(TILE, run) for run in ("j1", "j2")]
+    assert all(one and one["mark"] for one in now)
+    assert [(one["width"], one["height"]) for one in now] == [(one["width"], one["height"]) for one in waiting]
 
 
 def test_a_run_that_failed_or_is_done_leaves_no_such_tile(page):
@@ -332,7 +389,8 @@ def test_a_run_that_failed_or_is_done_leaves_no_such_tile(page):
                    "j2": job(id="j2", state="queued", state_text="Queued", outputs=[], over=False)},
             '<macro name="krea.cat">a</macro> <macro name="krea.cat">b</macro>')
 
-    assert page.evaluate(TILE, 0) is None and page.evaluate(TILE, 1) is None
+    assert page.evaluate("$$('.strip-item').map((tile) => tile.dataset.run)") == ["j1", "j2"]
+    assert page.evaluate(TILE, "j1") is None and page.evaluate(TILE, "j2") is None
 
 
 def test_in_a_row_of_runs_a_stopped_run_is_the_same_soft_mark(page):
@@ -351,9 +409,9 @@ def test_in_a_row_of_runs_a_stopped_run_is_the_same_soft_mark(page):
         note: (item.querySelector('.strip-note') || {}).textContent || ''}))""")
 
     assert found == [
-        {"run": "j2", "title": "Run 2 · Cancelled", "label": "Run 2 · Cancelled", "cancelled": True,
+        {"run": "j2", "title": "Picture 2 · Cancelled", "label": "Picture 2 · Cancelled", "cancelled": True,
          "mark": True, "note": ""},
-        {"run": "j3", "title": "Run 3 · Nothing made", "label": "Run 3 · Nothing made",
+        {"run": "j3", "title": "Picture 3 · Nothing made", "label": "Picture 3 · Nothing made",
          "cancelled": False, "mark": False, "note": "Nothing made"}]
 
 
@@ -362,7 +420,7 @@ def test_the_mark_is_drawn_in_the_text_colour_softly(page, state):
     stopped(page, {"j1": job(id="j1", state=state, state_text="Cancelled", outputs=[])},
             '<macro name="krea.cat">a</macro>')
 
-    found = page.evaluate("""() => { const mark = $('.job-cancelled svg');
+    found = page.evaluate("""() => { const mark = $('.strip-item.cancelled svg.job-stopped-mark');
         const style = getComputedStyle(mark);
         return {opacity: style.opacity, ring: mark.querySelector('circle').getAttribute('stroke'),
                 square: mark.querySelector('rect').getAttribute('fill')}; }""")

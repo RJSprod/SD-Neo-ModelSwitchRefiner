@@ -124,22 +124,32 @@ def a_video(identifier, number):
 
 PLAYING = "(videos) => videos.map((one) => [one.paused, Math.round(one.currentTime * 100) / 100])"
 
+# The reply's videos as its gallery shows them (docs/28 §91.4): the card's own `.job-media`
+# under it is always hidden, its copy of the selected run's video never played.
+VIDEOS_SHOWN = "$$('.job-out video').filter((one) => one.getClientRects().length > 0)"
+
+
+def start(page, index):
+    """A video of the reply's gallery started as its own controls start it: a tap on a
+    tile of the gallery selects its run, and plays nothing (docs/28 §91.4)."""
+    page.evaluate(f"(index) => {VIDEOS_SHOWN}[index].play()", index)
+
 
 def test_a_video_that_starts_stops_the_one_that_was_playing(page):
     serve_gallery(page, GROUPS)
     page.evaluate(VIDEOS, ["j4", "j5"])
     page.evaluate(ONE_IN_VIEW)
     shown(page, ["j4", "j5"], {"j4": a_video("j4", 1), "j5": a_video("j5", 2)})
-    page.wait_for_function("$$('.job-out video[src]').length === 2"
-                           " && $$('.job-out video').every((one) => one.readyState >= 1)")
-    page.locator(".job-tap").nth(0).click()
-    page.wait_for_function("!$$('.job-out video')[0].paused && $$('.job-out video')[0].currentTime > 0.3")
+    page.wait_for_function(f"{VIDEOS_SHOWN}.filter((one) => one.getAttribute('src')).length === 2"
+                           f" && {VIDEOS_SHOWN}.every((one) => one.readyState >= 1)")
+    start(page, 0)
+    page.wait_for_function(f"!{VIDEOS_SHOWN}[0].paused && {VIDEOS_SHOWN}[0].currentTime > 0.3")
 
-    page.locator(".job-tap").nth(1).click()
-    page.wait_for_function("!$$('.job-out video')[1].paused")
+    start(page, 1)
+    page.wait_for_function(f"!{VIDEOS_SHOWN}[1].paused")
     settle(page, 150)
 
-    first, second = page.evaluate(f"({PLAYING})($$('.job-out video'))")
+    first, second = page.evaluate(f"({PLAYING})({VIDEOS_SHOWN})")
     # Stopped, not paused: back at its start.
     assert first == [True, 0]
     assert second[0] is False
@@ -150,9 +160,10 @@ def test_the_gallerys_and_the_full_views_videos_stop_it_too(page):
     page.evaluate(VIDEOS, ["j2", "j4"])
     page.evaluate(ONE_IN_VIEW)
     shown(page, ["j4"], {"j4": a_video("j4", 1)})
-    page.wait_for_function("!!$('.job-out video[src]') && $('.job-out video').readyState >= 1")
-    page.locator(".job-tap").first.click()
-    page.wait_for_function("!$('.job-out video').paused && $('.job-out video').currentTime > 0.3")
+    page.wait_for_function(f"!!{VIDEOS_SHOWN}[0] && !!{VIDEOS_SHOWN}[0].getAttribute('src')"
+                           f" && {VIDEOS_SHOWN}[0].readyState >= 1")
+    start(page, 0)
+    page.wait_for_function(f"!{VIDEOS_SHOWN}[0].paused && {VIDEOS_SHOWN}[0].currentTime > 0.3")
 
     # The Gallery's video, played in its tile.
     gallery(page)
@@ -161,7 +172,7 @@ def test_the_gallerys_and_the_full_views_videos_stop_it_too(page):
     page.wait_for_function("(() => { const one = document.querySelector('.mc-plus-gallery-video');"
                            " return !!one && !one.paused && one.currentTime > 0.3; })()")
     settle(page, 150)
-    assert page.evaluate(f"({PLAYING})([$('.job-out video')])") == [[True, 0]]
+    assert page.evaluate(f"({PLAYING})({VIDEOS_SHOWN})") == [[True, 0]]
 
     # The full view's: opened on the picture after it, then back to the video.
     full_view(page, 2)

@@ -86,6 +86,13 @@ wrote into it), each a request and its answer -- nothing is held open
     POST   {PREFIX}/lanes/{lane}/stop       ``image``'s or ``video``'s queue stopped: every
                                             Conversation+ job in it waiting or running,
                                             from every thread (``mc_plus_jobs.stop_lane``)
+    POST   {PREFIX}/ready                   ``{character, thread}``: the room opened it --
+                                            its held work goes on and it is read ahead
+                                            (``mc_llm_conversation_ops.get_ready``)
+    POST   {PREFIX}/resume                  ``{character, thread}``: the panel or the
+                                            studio opened it while its work was held --
+                                            that work goes on, nothing read ahead
+                                            (``mc_llm_conversation_ops.resume``)
 
 What blocks -- a file read, a snapshot that waits for its values -- runs off the event
 loop. Nothing here logs a prompt, a value or a path.
@@ -141,12 +148,13 @@ HISTORY_ROUTE = f"{PREFIX}/history"
 TOKENS_ROUTE = f"{PREFIX}/tokens"
 MADE_NOTES_ROUTE = f"{PREFIX}/made-notes"
 READY_ROUTE = f"{PREFIX}/ready"
+RESUME_ROUTE = f"{PREFIX}/resume"
 ROUTES = (MACROS_ROUTE, MACRO_ROUTE, SNAPSHOT_ROUTE, THREAD_ROUTE, THREADS_ROUTE, JOBS_ROUTE,
           JOB_ROUTE, OUTPUT_ROUTE, SAVE_ROUTE, GUIDE_ROUTE, GALLERY_ROUTE, WILDCARDS_ROUTE,
           OBJECTS_ROUTE, OBJECT_PICTURE_ROUTE, LORAS_ROUTE, LORA_PICTURE_ROUTE, LORA_SAVE_ROUTE,
           SAVE_MESSAGE_ROUTE, ATTACHED_ROUTE, LEARN_ROUTE, LEARN_CLOSE_ROUTE, SETTINGS_ROUTE,
           LANE_ROUTE, GUIDE_DEFAULTS_ROUTE, HISTORY_ROUTE, STRIP_ROUTE, TOKENS_ROUTE,
-          MADE_NOTES_ROUTE, READY_ROUTE)
+          MADE_NOTES_ROUTE, READY_ROUTE, RESUME_ROUTE)
 
 GUIDE_FILE = Path(__file__).resolve().parent / "guides" / "conversation-plus.md"
 """Learn's guide: Conversation+ in plain words, what Learn in the room shows
@@ -1155,6 +1163,28 @@ def ready(body: dict) -> tuple:
                  "why": str(found.get("why") or "")}
 
 
+def resume(body: dict) -> tuple:
+    """A Conversation+ thread was opened in the Forge Assistant's panel or the WanGP
+    studio while what it was doing waited for another conversation's message (2026-12-21:
+    "switching back to that thread should continue what was queued for generation, or
+    text that being written"): its reply goes on from its words, its pictures are taken
+    again, first, and its Count goes on (``ops.resume``). Nothing is read ahead: the room
+    asks that of ``/ready``. ``(status, body)`` with whether anything was waiting."""
+    try:
+        key = _key(str(body.get("character") or "").strip(), str(body.get("thread") or "").strip())
+    except Refused as said:
+        return _error(str(said))
+    try:
+        import mc_llm_conversation_ops as ops
+
+        went_on = ops.resume(key)
+    except Exception:
+        logger.debug("Model Chain: Conversation+ — an opened thread's work could not go on",
+                     exc_info=True)
+        return 200, {"ok": True, "resumed": False}
+    return 200, {"ok": True, "resumed": bool(went_on)}
+
+
 def tokens(query: dict) -> tuple:
     """What a thread's next prompt is made of, for the token bar in Settings:
     ``(status, body)``. Counts and the numbers of pictures and videos alone."""
@@ -1510,6 +1540,13 @@ def install(_demo=None, app=None) -> bool:
         body = await _json_body(request)
         return answered(await _offload(ready, body))
 
+    async def resume_route(request: Request):  # type: ignore[valid-type]
+        refused = gate(request)
+        if refused is not None:
+            return refused
+        body = await _json_body(request)
+        return answered(await _offload(resume, body))
+
     async def lane_route(request: Request):  # type: ignore[valid-type]
         refused = gate(request)
         if refused is not None:
@@ -1545,7 +1582,8 @@ def install(_demo=None, app=None) -> bool:
                                        (HISTORY_ROUTE, history_route, ["GET", "POST"]),
                                        (TOKENS_ROUTE, tokens_route, ["GET"]),
                                        (MADE_NOTES_ROUTE, made_notes_route, ["GET", "POST"]),
-                                       (READY_ROUTE, ready_route, ["POST"])):
+                                       (READY_ROUTE, ready_route, ["POST"]),
+                                       (RESUME_ROUTE, resume_route, ["POST"])):
             if path not in existing:
                 app.add_api_route(path, handler, methods=methods)
     except Exception:
@@ -1558,7 +1596,7 @@ __all__ = ["ATTACHED_ROUTE", "CLEARED", "GUIDE_DEFAULTS_ROUTE", "HISTORY_ROUTE",
            "LANES", "LANE_ROUTE", "LEARN_CLOSE_ROUTE", "LEARN_ROUTE", "LORAS_ROUTE",
            "LORA_PICTURE_ROUTE",
            "LORA_SAVE_ROUTE", "MACROS_ROUTE", "MACRO_ROUTE", "MADE_NOTES_ROUTE",
-           "OUTPUT_ROUTE", "PREFIX", "READY_ROUTE", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
+           "OUTPUT_ROUTE", "PREFIX", "READY_ROUTE", "RESUME_ROUTE", "ROUTES", "SAVE_MESSAGE_ROUTE", "SAVE_ROUTE",
            "SETTINGS_ROUTE", "SNAPSHOT_ROUTE",
            "THREADS_ROUTE",
            "THREAD_ROUTE", "attached", "guide", "guide_default_set", "history", "history_clear", "install", "lane_stop", "learn", "learn_close",

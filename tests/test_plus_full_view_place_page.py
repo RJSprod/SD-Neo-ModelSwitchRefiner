@@ -11,6 +11,9 @@ auto scroll or force the position to jump. Only user action should! ... Sometime
 just submitting a reply causing a scroll jump! ... It should either stay docked or
 move when i move it!"
 
+Since 2026-12-21 the view over a picture is left by its ✕ Back zone, not a second
+double tap: a tap there is its zone's at once (docs/28 §91.5).
+
 The room of ``tests/test_plus_page.py``, fitted to the window as LLM Studio fits it,
 so the browser's full screen -- a window grown, then given back -- reaches it.
 """
@@ -20,8 +23,7 @@ from __future__ import annotations
 import base64
 
 from test_plus_page import browser, job, page, settle  # noqa: F401
-from test_plus_row_first_page import making
-from test_plus_versions_page import VIEWER, counted, double_tap, run, viewer_centre
+from test_plus_versions_page import VIEWER, counted, double_tap, run
 
 # LLM Studio fits the room to the window (llm_studio.js, `fitOne`): the full screen's
 # window is a taller room.
@@ -52,6 +54,14 @@ SPOT = """(media) => { const t = $('.transcript');
 
 IDS = [f"j{at}" for at in range(1, 7)]
 WORDS = " ".join(["Words to scroll past."] * 14)
+
+
+def making(identifier, at):
+    """Run ``at`` of the count whose first is j1, being made by Forge now (as
+    ``test_plus_row_first_page`` makes one)."""
+    return job(id=identifier, call="j1", seq=at, count_of="j1", run=at, state="running",
+               state_text="Running…", over=False, outputs=[], started=100.0 + at,
+               task=f"task(plus-{identifier})")
 
 
 def count(done, now):
@@ -120,9 +130,13 @@ def double_tap_on(page, media):
     settle(page, 150)
 
 
-def leave_by_double_tap(page):
-    x, y = viewer_centre(page)
-    double_tap(page, x, y)
+def leave_by_back(page):
+    """Out of the view over a picture: its ✕ Back, the top middle zone. Since
+    2026-12-21 a tap over a picture is its zone's at once, never the first of a double
+    tap ("the middle top row should return to conversation view", docs/28 §91.5)."""
+    spot = page.evaluate(f"""() => {{ const r = {VIEWER}.shadowRoot.querySelector('.z-tm').getBoundingClientRect();
+        return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }}""")
+    page.mouse.click(spot["x"], spot["y"])
     page.wait_for_function(f"!{VIEWER}")
 
 
@@ -148,7 +162,7 @@ def test_a_count_still_making_comes_back_to_the_picture_it_was_opened_on(page):
     page.set_viewport_size({"width": 1000, "height": 920})
     settle(page, 200)
     page.keyboard.press("ArrowLeft")
-    leave_by_double_tap(page)
+    leave_by_back(page)
     page.set_viewport_size({"width": 1000, "height": 760})
     settle(page, 900)
 
@@ -169,7 +183,7 @@ def test_a_room_docked_at_its_end_comes_back_to_the_picture_when_more_came(page)
     jobs = count(done=3, now=4)
     draw(page, jobs, thread(after=3))
     settle(page, 300)
-    leave_by_double_tap(page)
+    leave_by_back(page)
     settle(page, 900)
 
     after = page.evaluate(SPOT, "image.2")
@@ -195,7 +209,7 @@ def test_the_window_grown_as_the_view_opens_is_not_the_readers_scroll(page):
     rows.append({"index": 9, "role": "user", "text": "One more."})
     draw(page, count(done=3, now=4), rows)
     settle(page, 300)
-    leave_by_double_tap(page)
+    leave_by_back(page)
     # The browser gives the window back a moment after its full screen has gone.
     settle(page, 150)
     page.set_viewport_size({"width": 1000, "height": 760})
@@ -232,7 +246,7 @@ def test_a_window_grown_under_a_reader_near_the_end_does_not_dock_them(page):
 def test_a_room_docked_at_its_end_stays_docked_when_nothing_came(page):
     opened(page, count(done=2, now=3), thread(after=0))
     double_tap_on(page, "image.2")
-    leave_by_double_tap(page)
+    leave_by_back(page)
     settle(page, 900)
     assert page.evaluate(SPOT, "image.2")["end"] == 0
     assert page.evaluate(SPOT, "image.2")["jump"] is False

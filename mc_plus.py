@@ -1520,8 +1520,8 @@ def plus_note(key) -> str:
         # recommended ones by what the user asks ("our LLM should be left to decide from
         # whast is recommmended... which is a subset table").
         lines.append(
-            'A size is written size="WIDTHxHEIGHT" and is one of the sizes its macro\'s entry '
-            "lists. Pick the one that matches what the user asks for -- bigger or smaller, "
+            'A size is written size="WIDTHxHEIGHT", the two numbers alone, and is one of the '
+            "sizes its macro's entry lists. Pick the one that matches what the user asks for -- bigger or smaller, "
             "wider or taller, a shape such as 16:9 or portrait -- from the size it is at now, "
             "which comes with a message that asks about a size.")
     if any("seed" in settable_keys(record) for record in catalog):

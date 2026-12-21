@@ -8417,6 +8417,9 @@
                            versions: [text], active: 0, provisional: true});
             }
         }
+        // The rows as drawn, the reply being written among them, for its gallery's
+        // frames (`cardBubbles`).
+        this.drawnRows = rows;
 
         // What a skipped redraw has to agree on. The revision is in here
         // because a thread that moved is not the thread that was drawn: the
@@ -9080,7 +9083,13 @@
         Array.prototype.forEach.call(transcript.children || [], (node) => {
             if (!node.dataset || node.dataset.index === undefined) return;
             const written = node.classList && node.classList.contains("forge-assistant-provisional");
-            found.push({node, row: written ? null : rows.get(Number(node.dataset.index)) || null});
+            const index = Number(node.dataset.index);
+            // The reply being written is its row as drawn, `provisional`: its gallery's
+            // frames are painted from its words while they come (Cards' `provisional`).
+            const row = written
+                ? (this.drawnRows || []).find((one) => one.provisional && one.index === index)
+                : rows.get(index);
+            found.push({node, row: row || null});
         });
         return found;
     };

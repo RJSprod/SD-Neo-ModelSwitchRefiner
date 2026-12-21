@@ -706,7 +706,10 @@ def read_value(row: dict, value):
                 return choice
         raise Refused(f"{key} {_shown(value)} is not one of its choices.")
     if kind == "size":
-        found = re.match(r"^\s*(\d{2,5})\s*[x×*,]\s*(\d{2,5})\s*$", str(value), re.IGNORECASE)
+        import mc_plus_size
+
+        # The shape after the numbers, as the model was shown the sizes, is passed over.
+        found = mc_plus_size.SIZE.match(str(value))
         if not found:
             raise Refused(f"size is two numbers, as 1024x768, not {_shown(value)}.")
         width, height = int(found.group(1)), int(found.group(2))

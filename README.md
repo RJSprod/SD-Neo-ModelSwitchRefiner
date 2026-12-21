@@ -5428,6 +5428,20 @@ update stopped reading a conversation, because a message was sent in another
 conversation, after 84,211 of 185,707 tokens in 104.2s*)
 ([docs/07 §91](docs/07-llm-studio.md)).
 
+**Another thread's work waits, and goes on when you open it** (2026-12-21: "switching
+back to that thread should continue what was queued for generation, or text that being
+written"). A message sent in one Conversation+ thread pauses the others: a reply being
+written stops where it is and keeps its words (*Paused: a message in another
+conversation goes first. It goes on when you open this one.*), and their pictures
+waiting in the queue wait (*Waiting: a message in another conversation goes first*) --
+the one being drawn finishes -- with their Count, the prompts written ahead and the
+Reroll's passes. Open the thread again, in the room, the panel or the WanGP studio, and
+it all goes on: the reply from the words it had, the pictures where the queue left
+them. Of what is not held, the queue always makes the thread on screen's pictures
+first. Only looking at another thread pauses nothing. A conversation's cache is kept
+only on the RAM disk; when it is full, the caches used longest ago make room
+([docs/07 §92](docs/07-llm-studio.md), [docs/28 §91.3](docs/28-conversation-plus.md)).
+
 ### Conversation+
 
 Conversation+ (2026-12-09) is a conversation in which the model makes pictures
@@ -5495,13 +5509,15 @@ cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-con
    - Name a file of your objects folder: `@object.manual.txt` hands the model its
      words, `@object.cars/cary.png` shows it the picture, and
      `@object.info.cars/cary.png` hands it that picture's settings as a macro.
-4. **Watch the cards.** Each macro the reply runs is a card under it, with
-   Forge's progress and live preview, then the picture or the video. **Cancel**
-   stops a run and **Again** runs it once more on the same card: swipe it left
-   and right, or press **‹ ›**, to see every run. **⬇** and **💾** on a picture
-   save it as the gallery's two buttons do. Double tap a picture or a video to
-   see it full screen, and double tap again to leave. The cards are in the Forge
-   Assistant's panel and the WanGP studio too.
+4. **Watch the gallery.** A reply has one card, its gallery along the top: a
+   frame for each picture or video its macros make, waiting at its shape from
+   the moment the model names the macro, then Forge's live preview, then the
+   picture or the video, left to right. Tap one to select it: the card under the
+   gallery is its -- its status, its prompt, its buttons. **Cancel** stops a run
+   and **Again** runs it once more at the gallery's right end. **⬇** and **💾**
+   on a picture save it as the gallery's two buttons do. Double tap a picture or
+   a video to see it full screen. The card is in the Forge Assistant's panel and
+   the WanGP studio too.
 5. **Switches over the conversation.**
    - **Ask first:** a macro the model picks waits for **Run**, and you can
      change its prompt first.
@@ -5511,9 +5527,8 @@ cache when the model's own start runs again ([docs/28 §43 and §56](docs/28-con
 6. **Tap a message** for Continue, Branch, New thread, Copy, Delete and Delete
    from here.
 7. **More at once.** **Batch size** and **Batch count** on the bar make up to
-   10 × 10 pictures for every Forge macro's run in the thread, and a card that has
-   run more than once lays every run out in one row (**▦** turns it to one at a
-   time).
+   10 × 10 pictures for every Forge macro's run in the thread, every one in the
+   reply's gallery.
 
 **Macros…** lists every macro. Edit one there (its name, what it is for, its
 prompt, size, LoRAs, a Forge macro's literals, guide and which settings the model
@@ -6168,31 +6183,38 @@ one it replaced is kept behind ‹ › beside the reply (*1/2*); an earlier repl
 written again in a branch of its own, which opens. A retried reply's macros run
 again ([docs/28 §30](docs/28-conversation-plus.md)).
 
-**Again's runs, on one card.** Again does not add a card: the new run is another run
-of the same card, which says *Run 2 of 3* between ‹ and › and lays every run out in
-one row (below). Turned to one run at a time by **▦**, it shows the newest: swipe
-what the card made to the left for the next run and to the right for the one
-before; a swipe more up or down than along scrolls the page.
+**One gallery a reply** (2026-12-21: "I have only one sub component "in reply card"
+gallery. Just stack them all left to right, tapping one loads its prompt for drop down
+and buttons activate for it, as well as status represent.. The content should reflect
+the selected card"). A reply has one card whatever its macros made. Along its top is
+its gallery: every picture and video of every call, in the order the reply wrote its
+calls, and every run made after -- Again, Re-roll prompt, the Reroll's passes -- at the
+right end. The card under it is the selected picture's run: its macro, its status,
+*Its prompt*, the size and seed line, and its buttons. The selection follows the run
+being made until you tap one; then it stays on yours until you press Again or
+Re-roll prompt. **Stop all images** (or videos) stays on the card while any of the
+reply's runs is still to be made, whichever is selected. With more than one picture,
+the Clipboard's scrubber on its side moves the gallery along, and **In view**, a
+slider over it, says how many show at once, from 1 to as many as fit, 3 until you
+change it, kept by this browser. A tap selects, a double tap shows full screen, a hold
+attaches. The gallery's pictures are small copies, asked for only as they come near.
 
-**Again's runs in one row** (2026-12-10; from the first since 2026-12-11). A card
-that has run more than once -- Again, a count -- shows one row of every run's
-pictures in place of its picture, the oldest on the left, moved sideways by the
-Clipboard's scrubber laid on its side: a rail with a handle to drag or press along,
-*Run N of M* over it while it is held, and a mark where the card's own run is. **▦**
-beside *‹ Run N of M ›* turns that card to one run at a time, and back, while the
-page is open. **In view**, a slider over the row, says how many show at once, from
-1 to as many as fit, 3 until you change it, kept by this browser. A wheel moves the
-row along too. A tap on a picture makes its run the card's, a double tap shows it
-full screen, and a hold attaches it. The row's pictures are small copies, asked for
-only as they come near.
+**Drawn as soon as it is known, and kept** (2026-12-21: "as soon as the structure of
+the reply is known, the UI should be painted on display and filled with waiting state
+for missing content ... an always keep rule"). As soon as the model writes a macro's
+name in its reply, the gallery has a frame for each picture that call will make, at
+the picture's shape, saying *Waiting for image…* or *Waiting for video…*; Forge's live
+preview and then the picture fill that same frame. Frames are added and filled, never
+drawn again or taken out, so nothing in or under the card jumps as pictures come. The
+reply's words no longer show its calls (`@krea.cat` lines): the gallery does
+([docs/28 §91.4](docs/28-conversation-plus.md)).
 
-The row opens on the card's run, and brings it into view whenever it changes -- the
-next run of a count starts, ‹ › turns to another -- by as little as it must, until
-you move the row yourself (a wheel, a finger, the scrubber): then it stays where you
-put it, and its mark brings the card's run back and has the row follow it again. The
-run being made shows Forge's live preview in its own place, and a run that ended with
-nothing made says *Nothing made*. A reply drawn again for a new revision keeps its
-row where it was ([docs/28 §32](docs/28-conversation-plus.md)).
+**A picture set up as its call opens** (2026-12-21). The moment the model writes a
+macro's name, the picture is put first in its queue and set up -- its macro, the
+pictures it takes and its size, shown on its card -- and it waits only for the words of
+its prompt (*Its prompt is being written…*); as the call closes it starts. A call whose
+prompt needs another pass of the model, or a fixed prompt, starts as before
+([docs/28 §91.1](docs/28-conversation-plus.md)).
 
 **No names under pictures** (2026-12-11: "I need my view to be compact, so i cannot waste
 space on titles / name spamming"). What a card made has no words under it -- in
@@ -6384,10 +6406,24 @@ remembers; Shift with ← → moves five seconds (the arrows alone used to). On 
 a tap plays or pauses its video, and its own controls along its foot are its own
 ([docs/28 §28](docs/28-conversation-plus.md)).
 
+**The gallery's zones over a picture** (2026-12-21: "I want the gallery buttons there
+... Basically the same transparent button overlay as text to image tab!"; "don't apply
+the gallery tap areas to videos ... swipe should still work ... I would like that
+gesture to not trigger the buttons"). Full screen over a picture has the Gallery
+Quadrant's five tap zones: **⬇ Download** (or **⬇ Folder**, as its setting says) at the
+top left, **✕ Back** to the conversation in the top middle, **💾 Save** at the top right,
+**◀ Previous** and **Next ▶** along the bottom. Their words show for half a second when
+the first picture shows, a zone darkens for a moment when tapped, and goes red when it
+cannot -- at either end, or Forge's Save of a picture of yours, which ⬇ downloads. A tap
+acts at once, so two quick taps on Next move twice; a swipe moves and presses no zone;
+a hold still attaches. On a wide window with a mouse the zones are the quadrant's pad
+at one side, its grip moving it to the other. A video keeps its own: a tap plays or
+pauses, a double tap leaves, ‹ › and ✕ on the screen ([docs/28 §91.5](docs/28-conversation-plus.md)).
+
 **Where you are stays where you are** (2026-12-13). Leaving full screen puts the room
 back on the picture or video you opened, where it was on screen, whatever you moved
 to in the view and whatever came meanwhile -- runs of a count made, messages added,
-the window grown by the browser's full screen. A row of runs you opened it from
+the window grown by the browser's full screen. A reply's gallery you opened it from
 stays where it was, as one you have moved does. Opened at the end with nothing new
 since, the room is docked again; with something new, **Jump to latest** says so.
 Away from the end, only your own scroll moves the room: a message drawn again, a
@@ -6412,14 +6448,12 @@ changes: the room stays at the end as replies, pictures and re-rolls arrive. The
 panel's transcript keeps its own rule ([docs/22 §3.63](docs/22-forge-assistant.md)).
 
 **Taps and scrolling while pictures are being made** (2026-12-13). A double tap on a
-picture opens it even when a run ends or the next starts between your two taps: the
-row of runs does not slide to the new run while you are pressing or tapping, and
+picture opens it even when a run ends or the next starts between your two taps: a
+reply's gallery does not slide to the new run while you are pressing or tapping, and
 goes to it once you have let go; a picture drawn again meanwhile counts as the one
-you tapped. A single tap on a run in the row makes it the card's without moving the
-row or anything under it, and so do runs starting and ending: while the row shows,
-a card keeps room for a line another run had -- a seed, a re-rolled prompt -- and,
-while a run of it is still being made or it shows a run you chose, never grows
-shorter; once neither, it is its own height again, so no empty room is left under
+you tapped. A single tap on a picture in the gallery selects it without moving the
+gallery, and so do runs starting and ending: the card, while a run of it is still
+being made or it shows a run you chose, never grows shorter; once neither, it is its own height again, so no empty room is left under
 **Again** and **Re-roll prompt** (2026-12-15). Scrolling yourself, what changes above
 you meanwhile is put back as it is when you are not, and the **Last:** line coming
 over the box you write in leaves you where you were on the screen.
@@ -6503,7 +6537,7 @@ model that thinks. They are the character's, the same in every Conversation+ thr
 them and in their Learn conversation; LLM Studio's Conversation keeps its own. A setting you
 have not changed is the model's default, and **Back to the model's defaults** forgets the
 ones you changed. They are kept in `plus-generation.json` in the LLM data folder, a set a
-character. **In view** under **Pictures** is the row of runs' own (below)
+character. **In view** under **Pictures** is the reply gallery's own (above)
 ([docs/28 §44](docs/28-conversation-plus.md)).
 
 **This conversation's prompt** (2026-12-18: "a token visualizer that i can access in
