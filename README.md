@@ -6413,12 +6413,19 @@ gesture to not trigger the buttons"). Full screen over a picture has the Gallery
 Quadrant's five tap zones: **⬇ Download** (or **⬇ Folder**, as its setting says) at the
 top left, **✕ Back** to the conversation in the top middle, **💾 Save** at the top right,
 **◀ Previous** and **Next ▶** along the bottom. Their words show for half a second when
-the first picture shows, a zone darkens for a moment when tapped, and goes red when it
-cannot -- at either end, or Forge's Save of a picture of yours, which ⬇ downloads. A tap
+the first picture shows. A tap or the mouse draws nothing over a zone (the same day: "do
+not render those semi transparent overlay when I tap a tap area"); at either end a tap does
+nothing, and Forge's Save of a picture of yours says why, ⬇ downloading it. A tap
 acts at once, so two quick taps on Next move twice; a swipe moves and presses no zone;
 a hold still attaches. On a wide window with a mouse the zones are the quadrant's pad
 at one side, its grip moving it to the other. A video keeps its own: a tap plays or
 pauses, a double tap leaves, ‹ › and ✕ on the screen ([docs/28 §91.5](docs/28-conversation-plus.md)).
+
+**The wheel zooms full screen** (2026-12-21: "give the conversation + full screen gallery
+some scroll wheel zoom support"). The wheel over a picture or a video full screen zooms it
+around the pointer, up to eight times its size, a trackpad's pinch too; zoomed in, a drag
+moves it, never past its edges, and is not a swipe; the next one shows whole; the wheel over
+a video's bar zooms nothing ([docs/28 §92](docs/28-conversation-plus.md)).
 
 **Where you are stays where you are** (2026-12-13). Leaving full screen puts the room
 back on the picture or video you opened, where it was on screen, whatever you moved
